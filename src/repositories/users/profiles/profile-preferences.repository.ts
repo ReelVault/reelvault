@@ -29,7 +29,7 @@ import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access
 import { unique } from "@/utils/array/array.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { safeParseJson } from "@/utils/text/json.utils";
-import { isRecord } from "@/utils/types/type.utils";
+import { isNotNullish, isRecord } from "@/utils/types/type.utils";
 
 const preferences = defineTableAccess("profilePreferenceOverrides", { primaryKeyColumn: "profileId" });
 
@@ -114,8 +114,8 @@ function normalizePreferenceValue(key: ProfilePreferenceKey, value: PreferenceFi
 	return value;
 }
 
-/** Layers parsed stored overrides on top of the admin-configured defaults. */
-function mergePreferenceOverrides(profileId: string, overrides: ProfilePreferenceOverrideRows): ProfilePreferences {
+/** The stored overrides parsed through their per-field codecs; invalid values drop out. */
+function parsePreferenceOverrides(overrides: ProfilePreferenceOverrideRows): Record<string, unknown> {
 	const parsed: Record<string, unknown> = {};
 	for (const [key, raw] of Object.entries(overrides)) {
 		if (!isProfilePreferenceKey(key)) continue;
@@ -124,11 +124,88 @@ function mergePreferenceOverrides(profileId: string, overrides: ProfilePreferenc
 		if (value !== null) parsed[key] = value;
 	}
 
+	return parsed;
+}
+
+/** Layers parsed stored overrides on top of the admin-configured defaults. */
+function mergePreferenceOverrides(profileId: string, parsed: Record<string, unknown>): ProfilePreferences {
 	// Override rows are parsed through the per-field codecs, so the spread is
 	// guaranteed to satisfy every contract field.
 	const merged: ProfilePreferences = { profileId, ...profileDefaultPreferences(), ...parsed };
 
 	return merged;
+}
+
+/**
+ * Parsed derivations of one cached override-row set, keyed by the rows object
+ * itself: the MemoryCache returns the same object until a write replaces it,
+ * and a replaced object misses and recomputes. Derivations are frozen because
+ * getters hand the shared object to every caller.
+ */
+const derivedByRows = new WeakMap<ProfilePreferenceOverrideRows, Map<string, unknown>>();
+
+function freezeDerived<T extends object>(value: T): T {
+	Object.freeze(value);
+
+	return value;
+}
+
+function memoDerived(
+	rows: ProfilePreferenceOverrideRows,
+	key: "effectiveParsed",
+	compute: () => Record<string, unknown>,
+): Record<string, unknown>;
+function memoDerived(rows: ProfilePreferenceOverrideRows, key: "pins", compute: () => string[]): string[];
+function memoDerived(
+	rows: ProfilePreferenceOverrideRows,
+	key: "policies",
+	compute: () => Record<string, SpecialsPolicy>,
+): Record<string, SpecialsPolicy>;
+function memoDerived(
+	rows: ProfilePreferenceOverrideRows,
+	key: "episodeOrders",
+	compute: () => Record<string, EpisodeOrdering>,
+): Record<string, EpisodeOrdering>;
+function memoDerived(rows: ProfilePreferenceOverrideRows, key: "rules", compute: () => NextUpRules): NextUpRules;
+function memoDerived(
+	rows: ProfilePreferenceOverrideRows,
+	key: "subtitleFiles",
+	compute: () => Record<string, number>,
+): Record<string, number>;
+function memoDerived(
+	rows: ProfilePreferenceOverrideRows,
+	key: "subtitleSeries",
+	compute: () => Record<string, number>,
+): Record<string, number>;
+function memoDerived(rows: ProfilePreferenceOverrideRows, key: string, compute: () => unknown): unknown {
+	let derived = derivedByRows.get(rows);
+	if (!derived) {
+		derived = new Map();
+		derivedByRows.set(rows, derived);
+	}
+	const cached = derived.get(key);
+	if (isNotNullish(cached)) return cached;
+
+	const value = compute();
+	derived.set(key, value);
+
+	return value;
+}
+
+function freezeEpisodeOrders(orders: Record<string, EpisodeOrdering>): Record<string, EpisodeOrdering> {
+	for (const ordering of Object.values(orders)) {
+		Object.freeze(ordering.episodeIds);
+		Object.freeze(ordering);
+	}
+
+	return freezeDerived(orders);
+}
+
+function freezeRules(rules: NextUpRules): NextUpRules {
+	freezeDerived(rules.rejectedSeriesIds);
+	freezeDerived(rules.rewatchSeriesIds);
+
+	return freezeDerived(rules);
 }
 
 export class ProfilePreferencesRepository {
@@ -181,14 +258,16 @@ export class ProfilePreferencesRepository {
 	async getEffective({ profileId, tx }: { profileId: string; tx?: DatabaseTransaction | undefined }): Promise<ProfilePreferences> {
 		const overrides = await this.listByProfileId({ profileId, tx });
 
-		return mergePreferenceOverrides(profileId, overrides);
+		const parsed = memoDerived(overrides, "effectiveParsed", () => freezeDerived(parsePreferenceOverrides(overrides)));
+
+		return mergePreferenceOverrides(profileId, parsed);
 	}
 
 	/** Pinned title ids of this profile; the JSON value is stored alongside its other preference overrides. */
 	async getContinueWatchingPins({ profileId }: { profileId: string }): Promise<string[]> {
 		const raw = await this.listByProfileId({ profileId });
 
-		return continueWatchingPinsCodec.parse(raw[CONTINUE_WATCHING_PINS_KEY] ?? "") ?? [];
+		return memoDerived(raw, "pins", () => freezeDerived(continueWatchingPinsCodec.parse(raw[CONTINUE_WATCHING_PINS_KEY] ?? "") ?? []));
 	}
 
 	/** Adds or removes one title from this profile's pins, pruning the key when the list empties. */
@@ -224,7 +303,7 @@ export class ProfilePreferencesRepository {
 	async getSeriesSpecialsPolicies({ profileId }: { profileId: string }): Promise<Record<string, SpecialsPolicy>> {
 		const raw = await this.listByProfileId({ profileId });
 
-		return parseSeriesSpecialsPolicies(raw[SERIES_SPECIALS_POLICIES_KEY]);
+		return memoDerived(raw, "policies", () => freezeDerived(parseSeriesSpecialsPolicies(raw[SERIES_SPECIALS_POLICIES_KEY])));
 	}
 
 	/** Stores one series policy; the default removes the entry so the profile keeps inheriting future defaults. */
@@ -255,7 +334,7 @@ export class ProfilePreferencesRepository {
 	async getSeriesEpisodeOrders({ profileId }: { profileId: string }): Promise<Record<string, EpisodeOrdering>> {
 		const raw = await this.listByProfileId({ profileId });
 
-		return parseSeriesEpisodeOrders(raw[SERIES_EPISODE_ORDERS_KEY]);
+		return memoDerived(raw, "episodeOrders", () => freezeEpisodeOrders(parseSeriesEpisodeOrders(raw[SERIES_EPISODE_ORDERS_KEY])));
 	}
 
 	/** Stores one series order; a default airing order removes the entry so future defaults still apply. */
@@ -288,7 +367,7 @@ export class ProfilePreferencesRepository {
 	async getNextUpRules({ profileId }: { profileId: string }): Promise<NextUpRules> {
 		const raw = await this.listByProfileId({ profileId });
 
-		return parseNextUpRules(raw[NEXT_UP_RULES_KEY]);
+		return memoDerived(raw, "rules", () => freezeRules(parseNextUpRules(raw[NEXT_UP_RULES_KEY])));
 	}
 
 	/** The three smart-play preference sets, parsed from a single read of the overrides. */
@@ -296,9 +375,9 @@ export class ProfilePreferencesRepository {
 		const raw = await this.listByProfileId({ profileId });
 
 		return {
-			policies: parseSeriesSpecialsPolicies(raw[SERIES_SPECIALS_POLICIES_KEY]),
-			rules: parseNextUpRules(raw[NEXT_UP_RULES_KEY]),
-			episodeOrders: parseSeriesEpisodeOrders(raw[SERIES_EPISODE_ORDERS_KEY]),
+			policies: memoDerived(raw, "policies", () => freezeDerived(parseSeriesSpecialsPolicies(raw[SERIES_SPECIALS_POLICIES_KEY]))),
+			rules: memoDerived(raw, "rules", () => freezeRules(parseNextUpRules(raw[NEXT_UP_RULES_KEY]))),
+			episodeOrders: memoDerived(raw, "episodeOrders", () => freezeEpisodeOrders(parseSeriesEpisodeOrders(raw[SERIES_EPISODE_ORDERS_KEY]))),
 		};
 	}
 
@@ -325,8 +404,8 @@ export class ProfilePreferencesRepository {
 		const raw = await this.listByProfileId({ profileId });
 
 		return {
-			files: parseSubtitleDelays(raw[MEDIA_SUBTITLE_DELAYS_KEY]),
-			series: parseSubtitleDelays(raw[SERIES_SUBTITLE_DELAYS_KEY]),
+			files: memoDerived(raw, "subtitleFiles", () => freezeDerived(parseSubtitleDelays(raw[MEDIA_SUBTITLE_DELAYS_KEY]))),
+			series: memoDerived(raw, "subtitleSeries", () => freezeDerived(parseSubtitleDelays(raw[SERIES_SUBTITLE_DELAYS_KEY]))),
 		};
 	}
 

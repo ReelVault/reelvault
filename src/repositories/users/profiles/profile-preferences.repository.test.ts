@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import type { EpisodeOrdering } from "@/config/playback-rules.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -354,5 +356,220 @@ describe("profilePreferencesRepository: concurrent smart-play reads", () => {
 
 		expect(calls).toBe(1);
 		expect(result).toEqual({ ...expected, policies: { "meta-1": "hidden" } });
+	});
+});
+
+describe("profilePreferencesRepository: cached row derivations", () => {
+	const emptyRules = { rejectedSeriesIds: [], maxAgeDays: null, rewatchSeriesIds: [] };
+
+	test("returns empty stored preference sets twice for a profile without overrides", async () => {
+		await seedProfile("p-derived-empty");
+		const repository = createRepository();
+
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-empty" })).toEqual({});
+		expect(await repository.getSubtitleDelays({ profileId: "p-derived-empty" })).toEqual({ files: {}, series: {} });
+		expect(await repository.getSmartPlayPreferences({ profileId: "p-derived-empty" })).toEqual({
+			policies: {},
+			rules: emptyRules,
+			episodeOrders: {},
+		});
+
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-empty" })).toEqual({});
+		expect(await repository.getNextUpRules({ profileId: "p-derived-empty" })).toEqual(emptyRules);
+		expect(await repository.getContinueWatchingPins({ profileId: "p-derived-empty" })).toEqual([]);
+	});
+
+	test("normalizes one manual series identically on a second read", async () => {
+		await seedProfile("p-derived-one");
+		await databaseFactory.getClient().insert(schema.profilePreferenceOverrides).values({
+			profileId: "p-derived-one",
+			key: "seriesEpisodeOrders",
+			value:
+				'{"meta-1":{"mode":"manual","episodeIds":["ep-2","ep-1","ep-2","",42]},"meta-2":{"mode":"absolute","episodeIds":["ep-x"]},"meta-3":{"mode":"bogus","episodeIds":["ep-y"]}}',
+		});
+		const repository = createRepository();
+		const expectedOrders: Record<string, EpisodeOrdering> = {
+			"meta-1": { mode: "manual", episodeIds: ["ep-2", "ep-1"] },
+			"meta-2": { mode: "absolute", episodeIds: [] },
+			"meta-3": { mode: "airing", episodeIds: [] },
+		};
+
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-one" })).toEqual(expectedOrders);
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-one" })).toEqual(expectedOrders);
+	});
+
+	test("keeps a hundred manual series intact on a second read", async () => {
+		await seedProfile("p-derived-many");
+		const stored: Record<string, unknown> = {};
+		for (let series = 0; series < 100; series++) {
+			const episodeIds: string[] = [];
+			for (let episode = 0; episode < 300; episode++) episodeIds.push(`ep-${series}-${episode}`);
+			stored[`meta-${series}`] = { mode: "manual", episodeIds };
+		}
+		await databaseFactory
+			.getClient()
+			.insert(schema.profilePreferenceOverrides)
+			.values({
+				profileId: "p-derived-many",
+				key: "seriesEpisodeOrders",
+				value: JSON.stringify(stored),
+			});
+		const repository = createRepository();
+
+		const first = await repository.getSeriesEpisodeOrders({ profileId: "p-derived-many" });
+		expect(Object.keys(first).length).toBe(100);
+		expect(first["meta-0"]?.mode).toBe("manual");
+		expect(first["meta-0"]?.episodeIds.length).toBe(300);
+		expect(first["meta-0"]?.episodeIds[0]).toBe("ep-0-0");
+		expect(first["meta-0"]?.episodeIds[299]).toBe("ep-0-299");
+		expect(first["meta-99"]?.episodeIds[299]).toBe("ep-99-299");
+
+		const second = await repository.getSeriesEpisodeOrders({ profileId: "p-derived-many" });
+		expect(second["meta-0"]?.episodeIds.length).toBe(300);
+		expect(second["meta-0"]?.episodeIds[0]).toBe("ep-0-0");
+		expect(second["meta-99"]?.mode).toBe("manual");
+		expect(second["meta-99"]?.episodeIds[299]).toBe("ep-99-299");
+	});
+});
+
+describe("profilePreferencesRepository: invalid cached row derivations", () => {
+	const emptyRules = { rejectedSeriesIds: [], maxAgeDays: null, rewatchSeriesIds: [] };
+
+	test("falls back to empty derivations for stored values that are not JSON objects", async () => {
+		await seedProfile("p-derived-invalid");
+		await databaseFactory
+			.getClient()
+			.insert(schema.profilePreferenceOverrides)
+			.values([
+				{ profileId: "p-derived-invalid", key: "seriesEpisodeOrders", value: "not-json{{" },
+				{ profileId: "p-derived-invalid", key: "seriesSpecialsPolicies", value: '["seasonZero"]' },
+				{ profileId: "p-derived-invalid", key: "nextUpRules", value: "also-not-json" },
+				{ profileId: "p-derived-invalid", key: "continueWatchingPins", value: "meta-1,meta-2" },
+				{ profileId: "p-derived-invalid", key: "mediaFileSubtitleDelays", value: "nope" },
+				{ profileId: "p-derived-invalid", key: "seriesSubtitleDelays", value: '{"meta-1":100}' },
+			]);
+		const repository = createRepository();
+
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-invalid" })).toEqual({});
+		expect(await repository.getSeriesSpecialsPolicies({ profileId: "p-derived-invalid" })).toEqual({});
+		expect(await repository.getNextUpRules({ profileId: "p-derived-invalid" })).toEqual(emptyRules);
+		expect(await repository.getContinueWatchingPins({ profileId: "p-derived-invalid" })).toEqual(["meta-1", "meta-2"]);
+		expect(await repository.getSubtitleDelays({ profileId: "p-derived-invalid" })).toEqual({ files: {}, series: { "meta-1": 100 } });
+
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-invalid" })).toEqual({});
+		expect(await repository.getSmartPlayPreferences({ profileId: "p-derived-invalid" })).toEqual({
+			policies: {},
+			rules: emptyRules,
+			episodeOrders: {},
+		});
+	});
+
+	test("keeps only well-formed entries of a partly invalid stored map", async () => {
+		await seedProfile("p-derived-partly-invalid");
+		await databaseFactory
+			.getClient()
+			.insert(schema.profilePreferenceOverrides)
+			.values([
+				{
+					profileId: "p-derived-partly-invalid",
+					key: "seriesEpisodeOrders",
+					value: '{"meta-1":"manual","meta-2":null,"meta-3":{"mode":"manual","episodeIds":["ep-1",42,"","ep-1"]},"meta-4":[1,2]}',
+				},
+				{ profileId: "p-derived-partly-invalid", key: "seriesSpecialsPolicies", value: '{"meta-1":42,"meta-2":"hidden"}' },
+				{ profileId: "p-derived-partly-invalid", key: "nextUpRules", value: '{"maxAgeDays":7}' },
+			]);
+		const repository = createRepository();
+
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-partly-invalid" })).toEqual({
+			"meta-3": { mode: "manual", episodeIds: ["ep-1"] },
+		});
+		expect(await repository.getSeriesSpecialsPolicies({ profileId: "p-derived-partly-invalid" })).toEqual({ "meta-2": "hidden" });
+		expect(await repository.getNextUpRules({ profileId: "p-derived-partly-invalid" })).toEqual({
+			rejectedSeriesIds: [],
+			maxAgeDays: 7,
+			rewatchSeriesIds: [],
+		});
+
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-partly-invalid" })).toEqual({
+			"meta-3": { mode: "manual", episodeIds: ["ep-1"] },
+		});
+	});
+});
+
+describe("profilePreferencesRepository: effective reads of cached rows", () => {
+	test("layers scalar overrides over defaults identically on a second effective read", async () => {
+		await seedProfile("p-derived-effective");
+		await databaseFactory
+			.getClient()
+			.insert(schema.profilePreferenceOverrides)
+			.values([
+				{ profileId: "p-derived-effective", key: "autoplay", value: "true" },
+				{ profileId: "p-derived-effective", key: "audioLanguage", value: "pl" },
+				{ profileId: "p-derived-effective", key: "subtitleSize", value: "gigantic" },
+				{ profileId: "p-derived-effective", key: "subtitleColor", value: "cyan" },
+			]);
+		const repository = createRepository();
+
+		const first = await repository.getEffective({ profileId: "p-derived-effective" });
+		expect(first.autoplay).toBe(true);
+		expect(first.audioLanguage).toBe("pl");
+		expect(first.subtitleSize).toBe("normal");
+		expect(first.subtitleColor).toBe("cyan");
+		expect(first.language).toBe("en");
+
+		const second = await repository.getEffective({ profileId: "p-derived-effective" });
+		expect(second.autoplay).toBe(true);
+		expect(second.audioLanguage).toBe("pl");
+		expect(second.subtitleSize).toBe("normal");
+		expect(second.subtitleColor).toBe("cyan");
+		expect(second.language).toBe("en");
+	});
+
+	test("reflects a changed admin default on the next effective read without a profile write", async () => {
+		await seedProfile("p-derived-default-change");
+		await databaseFactory.getClient().insert(schema.profilePreferenceOverrides).values({
+			profileId: "p-derived-default-change",
+			key: "autoplay",
+			value: "true",
+		});
+		const repository = createRepository();
+
+		expect((await repository.getEffective({ profileId: "p-derived-default-change" })).theme).toBe("system");
+
+		systemSettingsStore.setRuntimeValue("profiles.defaultPreferences.theme", "dark");
+		try {
+			const changed = await repository.getEffective({ profileId: "p-derived-default-change" });
+			expect(changed.theme).toBe("dark");
+			expect(changed.autoplay).toBe(true);
+		} finally {
+			systemSettingsStore.deleteRuntimeValues(["profiles.defaultPreferences.theme"]);
+		}
+	});
+
+	test("reads the replacement manual order after a write replaces the stored rows", async () => {
+		await seedProfile("p-derived-replaced");
+		await databaseFactory.getClient().insert(schema.profilePreferenceOverrides).values({
+			profileId: "p-derived-replaced",
+			key: "seriesEpisodeOrders",
+			value: '{"meta-1":{"mode":"manual","episodeIds":["ep-1"]}}',
+		});
+		const repository = createRepository();
+
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-replaced" })).toEqual({
+			"meta-1": { mode: "manual", episodeIds: ["ep-1"] },
+		});
+
+		await repository.setSeriesEpisodeOrder({
+			profileId: "p-derived-replaced",
+			metadataId: "meta-1",
+			ordering: { mode: "manual", episodeIds: ["ep-9"] },
+		});
+
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-replaced" })).toEqual({
+			"meta-1": { mode: "manual", episodeIds: ["ep-9"] },
+		});
+		expect(await repository.getSeriesEpisodeOrders({ profileId: "p-derived-replaced" })).toEqual({
+			"meta-1": { mode: "manual", episodeIds: ["ep-9"] },
+		});
 	});
 });

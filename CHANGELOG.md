@@ -122,6 +122,7 @@
 
 ### Performance
 
+- **Preference getters stop re-parsing the same cached rows** — parsed and normalized derivations are memoized per cached rows object (and per stored ordering), invalidated exactly when rows are replaced: worst case **2,495 → 0.155 µs** per read, episode-order resolver **8.69 → 0.03 µs**; a 1.17 MB golden output is byte-identical.
 - **Recording the end of a playback session is one insert** — the read-then-insert transaction is replaced by the existing conflict-arbitrated insert: **3 → 2** statements (the transaction's begin/commit also gone), wall **−55…−58%** per session end; 8 golden scenarios byte-identical.
 - **Watch-status pages read a lean aggregate instead of the whole smart-play batch** — one SQL statement returns only the counts and latest progress the status needs (the full batch stays for its other consumers): **6.52 → 2.95 ms** per page (−55%), transferred payload **2.04 MB → 8.6 KB** (−99.6%); 23 golden scenarios byte-identical.
 - **Smart-play builds a display only for the suggestion it returns** — per-file display objects, a second identical sort and redundant copies are gone: **32.2 → 9.3 µs** at 100 episodes (−71%), **90.7 → 26.0 µs** at 300, a 50-title batch **−72%**; 25 golden scenarios byte-identical.

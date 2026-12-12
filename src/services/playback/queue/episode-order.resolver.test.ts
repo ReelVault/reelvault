@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { EpisodeOrdering } from "@/config/playback-rules.config";
 import { effectiveEpisodeOrder, orderEpisodes, resolveEpisodeOrdering } from "./episode-order.resolver";
 
 // Deliberately out of order: airing is c (1,2), a (2,1), b (1,1); absolute is a (1), b (2), c (3).
@@ -129,5 +130,14 @@ describe("episode order policy", () => {
 	test("a title without a stored order keeps its absolute numbering mode", () => {
 		expect(resolveEpisodeOrdering({}, "meta-1", "absolute")).toEqual({ mode: "absolute", episodeIds: [] });
 		expect(resolveEpisodeOrdering({}, "meta-1", "seasonal")).toEqual({ mode: "airing", episodeIds: [] });
+	});
+
+	test("normalizes a repeated stored order identically and recomputes a replaced stored order", () => {
+		const stored: Record<string, EpisodeOrdering> = { "meta-1": { mode: "manual", episodeIds: ["ep-c", "ep-c", ""] } };
+		const replacement: Record<string, EpisodeOrdering> = { "meta-1": { mode: "manual", episodeIds: ["ep-a"] } };
+
+		expect(resolveEpisodeOrdering(stored, "meta-1", "absolute")).toEqual({ mode: "manual", episodeIds: ["ep-c"] });
+		expect(resolveEpisodeOrdering(stored, "meta-1", "absolute")).toEqual({ mode: "manual", episodeIds: ["ep-c"] });
+		expect(resolveEpisodeOrdering(replacement, "meta-1", "absolute")).toEqual({ mode: "manual", episodeIds: ["ep-a"] });
 	});
 });

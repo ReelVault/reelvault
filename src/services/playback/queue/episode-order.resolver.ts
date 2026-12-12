@@ -85,6 +85,9 @@ export function orderEpisodes<E extends OrderableEpisode>(
 	});
 }
 
+/** Normalized order per stored object; a replaced stored object misses and recomputes. */
+const normalizedByStored = new WeakMap<EpisodeOrdering, EpisodeOrdering>();
+
 /** The profile's stored preference, or the title's existing numbering behavior when it has none. */
 export function resolveEpisodeOrdering(
 	orderings: Readonly<Record<string, EpisodeOrdering>>,
@@ -92,8 +95,17 @@ export function resolveEpisodeOrdering(
 	numberingMode?: string | null,
 ): EpisodeOrdering {
 	const stored = orderings[metadataId];
+	if (!stored) return defaultOrderingFor(numberingMode);
 
-	return stored ? normalizeEpisodeOrdering(stored) : defaultOrderingFor(numberingMode);
+	let normalized = normalizedByStored.get(stored);
+	if (!normalized) {
+		normalized = normalizeEpisodeOrdering(stored);
+		Object.freeze(normalized.episodeIds);
+		Object.freeze(normalized);
+		normalizedByStored.set(stored, normalized);
+	}
+
+	return normalized;
 }
 
 /** Full ordered id list of a series, including episodes outside a partial manual list. */
