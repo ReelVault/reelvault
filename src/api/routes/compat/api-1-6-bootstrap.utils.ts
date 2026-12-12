@@ -8,7 +8,7 @@ import { bodyOf, type Dispatch, enc, jsonOf, jsonResponse, NO_BYTES, targetReque
  */
 export async function composeBootstrap(request: Request, dispatch: Dispatch): Promise<Response> {
 	const get = (path: string, query?: Record<string, string>): Promise<Response> =>
-		dispatch(targetRequest(request, { method: "GET", path, query }, NO_BYTES));
+		dispatch(targetRequest(request, { method: "GET", path, query }, NO_BYTES, { parseAnswer: true }));
 	const [server, setup, announcement] = await Promise.all([
 		get("/server", { include: "capabilities" }),
 		get("/setup"),

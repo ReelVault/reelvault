@@ -58,6 +58,7 @@
 
 ### Fixes
 
+- **Legacy clients no longer get a 500 from compat routes when answers are compressed** — inner dispatches whose answer is parsed no longer forward `Accept-Encoding`, so cached compressed responses are not fed to `response.json()`. Every affected reply and composed route returned `SyntaxError` 500 before and now returns the same 200 bytes as without the header; pass-through routes still negotiate compression.
 - **Manifests and plugin settings survive a power loss** — `writeFileAtomic` gained an opt-in durable mode that fsyncs the file before the rename and the directory after (0 → 2 syncs, deterministic), used for plugin config/lockfile, library icons, adoption/download/backup manifests and the restore marker; ordinary cache writes keep the non-durable path unchanged.
 - **Cancelling a plugin or update install now interrupts archive extraction** — the extract worker takes the install's abort signal, checks it between entries and is terminated on abort, while its deadline timer no longer keeps the process alive. Abort to settle: **~310 ms → 0.4 ms**, partial files removed; a completed extraction is byte-identical.
 - **AC3 and EAC3 audio no longer break playback** — they are still copied untouched when the track starts at the beginning of the video, and re-encoded to AAC only when it starts later, which fMP4 cannot describe. TrueHD is always re-encoded to AAC. Video is always copied.
@@ -114,6 +115,7 @@
 
 ### Performance
 
+- **The compat layer stops decoding bodies nobody reads** — request bodies are parsed lazily, one shared decoder is reused and an unchanged body is forwarded as its original bytes. Raw upload dispatch: **3,083 → 54 µs** at 1 MB and **26,016 → 648 µs** at 8 MB; a 12.6 KB JSON bulk request is **−21%** end to end.
 - **Image requests stop paying a full stat to re-confirm what realpath proved** — a bounded exists with a stat fallback keeps every outcome (directory rows, races, degraded storage) at **38.0 → 29.7 µs** of filesystem work per request (−21–22%); 10 golden cases identical.
 - **NFO reads and watcher checks make one metadata call instead of two or three** — a bounded lstat replaces the stat+lstat pairs, closing an unbounded-lstat hang on dead mounts. Per NFO document: **3 → 1** metadata calls, wall **−41%** (load) / **−30%** (read); watcher-changed file: **−50%**; 13 golden cases identical.
 - **Hook-change validation walks keys in order instead of building a Set** — two loops over the original and changed keys keep the same first-error field. A 2-key candidate: **80 → 22 ns** (−72%), 8-key: **290 → 95 ns** (−67%); 29 golden cases byte-identical.

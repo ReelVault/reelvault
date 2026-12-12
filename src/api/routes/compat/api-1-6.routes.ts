@@ -1,5 +1,5 @@
 import Elysia from "elysia";
-import { type Dispatch, parseBody, type RequestParts, reportUse, targetRequest, withDeprecation } from "./api-1-6.utils";
+import { type Dispatch, lazyRequestParts, reportUse, targetRequest, withDeprecation } from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
 import { ADMIN_REWRITES } from "./api-1-6-admin.definitions";
 import { composeBootstrap } from "./api-1-6-bootstrap.utils";
@@ -40,17 +40,15 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 			async ({ request, params }) => {
 				reportUse(`${rewrite.method} /v1${rewrite.from}`);
 				const bytes = await request.arrayBuffer();
-				const parts: RequestParts = {
-					params,
-					query: new URL(request.url).searchParams,
-					body: parseBody(bytes),
-					cookie: request.headers.get("cookie") ?? "",
-				};
-				if ("run" in rewrite) return withDeprecation(await rewrite.run(request, parts, dispatch));
-				const answer = await dispatch(targetRequest(request, rewrite.to(parts), bytes));
+				const source = lazyRequestParts(params, new URL(request.url).searchParams, request.headers.get("cookie") ?? "", bytes);
+				if ("run" in rewrite) return withDeprecation(await rewrite.run(request, source.parts, dispatch));
+				const target = rewrite.to(source.parts);
+				const answer = await dispatch(
+					targetRequest(request, target, bytes, { parseAnswer: rewrite.reply !== undefined, callerBody: source.parsedBody }),
+				);
 				if (!rewrite.reply) return withDeprecation(answer);
 
-				return withDeprecation(await rewrite.reply(answer, parts));
+				return withDeprecation(await rewrite.reply(answer, source.parts));
 			},
 			hidden,
 		);

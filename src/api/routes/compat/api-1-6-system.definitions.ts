@@ -12,7 +12,8 @@ const dashboard: Composed = {
 	method: "GET",
 	from: "/admin/dashboard",
 	run: async (request, _parts, dispatch: Dispatch) => {
-		const get = (path: string): Promise<Response> => dispatch(targetRequest(request, { method: "GET", path }, new ArrayBuffer(0)));
+		const get = (path: string): Promise<Response> =>
+			dispatch(targetRequest(request, { method: "GET", path }, new ArrayBuffer(0), { parseAnswer: true }));
 		const [stats, resources, providers, plugins, settings] = await Promise.all([
 			get("/admin/system"),
 			get("/admin/system/resources"),

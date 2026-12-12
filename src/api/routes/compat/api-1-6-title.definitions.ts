@@ -102,10 +102,10 @@ async function seriesDelayReply(response: Response, parts: RequestParts): Promis
 /** 1.6 toggled the watchlist in one call; 1.7 sets and clears it, so the current membership decides. */
 async function toggleWatchlist(request: Request, parts: RequestParts, dispatch: Dispatch): Promise<Response> {
 	const path = `/me/watchlist/${enc(stringField(parts.body, "metadataId"))}`;
-	const current = await dispatch(targetRequest(request, { method: "GET", path }, NO_BYTES));
+	const current = await dispatch(targetRequest(request, { method: "GET", path }, NO_BYTES, { parseAnswer: true }));
 	if (!current.ok) return current;
 	const wasOnList = (await jsonOf(current)).inWatchlist === true;
-	const changed = await dispatch(targetRequest(request, { method: wasOnList ? "DELETE" : "PUT", path }, NO_BYTES));
+	const changed = await dispatch(targetRequest(request, { method: wasOnList ? "DELETE" : "PUT", path }, NO_BYTES, { parseAnswer: true }));
 
 	return changed.ok ? jsonResponse({ added: !wasOnList }) : changed;
 }

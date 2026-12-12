@@ -8,7 +8,7 @@ import { bodyOf, type Dispatch, jsonOf, jsonResponse, NO_BYTES, targetRequest } 
  */
 export async function composeDashboardView(request: Request, dispatch: Dispatch): Promise<Response> {
 	const get = (path: string, query?: Record<string, string>): Promise<Response> =>
-		dispatch(targetRequest(request, { method: "GET", path, query }, NO_BYTES));
+		dispatch(targetRequest(request, { method: "GET", path, query }, NO_BYTES, { parseAnswer: true }));
 	const [stats, libraries, operations, audit, logs, update] = await Promise.all([
 		get("/admin/system"),
 		get("/libraries", { limit: "50" }),

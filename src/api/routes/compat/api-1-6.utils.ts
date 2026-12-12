@@ -213,9 +213,12 @@ export function nextUpRewrites(from: string, flag: "rejected" | "rewatch"): Rewr
 	];
 }
 
+/** One decoder for every legacy body; constructing one per request is measurable waste on uploads. */
+const bodyDecoder = new TextDecoder();
+
 /** Parsed JSON body, or `undefined` when the request carries none (or something that is not JSON). */
 export function parseBody(bytes: ArrayBuffer): unknown {
-	const text = new TextDecoder().decode(bytes);
+	const text = bodyDecoder.decode(bytes);
 	if (text === "") return undefined;
 	try {
 		return JSON.parse(text);
@@ -224,18 +227,82 @@ export function parseBody(bytes: ArrayBuffer): unknown {
 	}
 }
 
-export function targetRequest(source: Request, target: Target, upload: ArrayBuffer): Request {
+/** The caller's parts, plus the body once a route has actually read it. Peeking never parses. */
+export interface LazyRequestParts {
+	parts: RequestParts;
+	/** The parsed body when a route has read `parts.body`, otherwise `undefined`. Reading this never parses. */
+	readonly parsedBody: unknown;
+}
+
+/**
+ * The caller's parts with the body parsed lazily on first read (and memoized): a route that never reads
+ * its body — a bodyless GET, a raw upload — never pays to decode bytes it discards, and a route that reads
+ * the body several times parses it once.
+ */
+export function lazyRequestParts(
+	params: Record<string, string>,
+	query: URLSearchParams,
+	cookie: string,
+	bytes: ArrayBuffer,
+): LazyRequestParts {
+	let parsedBody: unknown;
+	let bodyParsed = false;
+	const parts: RequestParts = {
+		params,
+		query,
+		cookie,
+		get body(): unknown {
+			if (!bodyParsed) {
+				parsedBody = parseBody(bytes);
+				bodyParsed = true;
+			}
+
+			return parsedBody;
+		},
+	};
+
+	return {
+		parts,
+		get parsedBody(): unknown {
+			return bodyParsed ? parsedBody : undefined;
+		},
+	};
+}
+
+export interface TargetRequestOptions {
+	/**
+	 * The dispatched answer will be parsed by a reply mapper or a composed run. Cached 1.7 answers compress
+	 * at 1 KiB and above, and `response.json()` cannot read gzip bytes, so never ask for them; a pass-through
+	 * answer keeps the caller's negotiated compression.
+	 */
+	parseAnswer?: boolean | undefined;
+	/** The caller's parsed body, when a route has read it. A target body identical to it forwards the caller's bytes untouched instead of a parse-then-stringify round trip. */
+	callerBody?: unknown;
+}
+
+export function targetRequest(source: Request, target: Target, upload: ArrayBuffer, options: TargetRequestOptions = {}): Request {
 	const url = new URL(source.url);
 	url.pathname = `/v1${target.path}`;
 	url.search = new URLSearchParams(target.query).toString();
 	const headers = new Headers(source.headers);
 	headers.delete("content-length");
+	if (options.parseAnswer) headers.delete("accept-encoding");
 	if (target.raw) return new Request(url, { method: target.method, headers, body: upload });
-	const hasBody = target.body !== undefined;
-	if (hasBody) headers.set("content-type", "application/json");
-	else headers.delete("content-type");
 
-	return new Request(url, { method: target.method, headers, body: hasBody ? JSON.stringify(target.body) : null });
+	const hasBody = target.body !== undefined;
+	const unchanged = hasBody && options.callerBody !== undefined && target.body === options.callerBody;
+	let payload: string | ArrayBuffer | null = null;
+	if (unchanged) {
+		headers.set("content-type", "application/json");
+		payload = upload;
+	} else if (hasBody) {
+		headers.set("content-type", "application/json");
+		payload = JSON.stringify(target.body);
+	} else {
+		headers.delete("content-type");
+	}
+
+	return new Request(url, { method: target.method, headers, body: payload });
 }
 
 const reported = new Set<string>();
@@ -279,6 +346,12 @@ interface MovedOptions {
 
 const FILL_PARAM = /:(\w+)/g;
 
+/**
+ * Target methods that carry a body. Every method but GET: several DELETE targets read one (plugin
+ * uninstall confirmation, plugin config reset keys, call-stats reset), and a GET target never does.
+ */
+const BODY_METHODS: ReadonlySet<LegacyMethod> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 /** `/admin/users/:id` with `:id` replaced by the matching (encoded) path parameter of the request. */
 function fillPath(template: string, parts: RequestParts): string {
 	return template.replaceAll(FILL_PARAM, (_, name: string) => enc(parts.params[name] ?? ""));
@@ -292,13 +365,25 @@ export function moved(method: LegacyMethod, from: string, to: string, options: M
 	return {
 		method,
 		from,
-		to: (parts) => ({
-			method: options.as ?? method,
-			path: fillPath(to, parts),
-			query: options.query ? options.query(parts) : queryRecord(parts.query),
-			body: options.body ? options.body(parts) : parts.body,
-			raw: options.raw,
-		}),
+		to: (parts) => {
+			const targetMethod = options.as ?? method;
+			let body: unknown;
+			if (options.body) {
+				body = options.body(parts);
+			} else if (BODY_METHODS.has(targetMethod) && options.raw !== true) {
+				// The caller's own body, forwarded untouched by `targetRequest`; a raw upload never
+				// reads it, so it never decodes it either.
+				body = parts.body;
+			}
+
+			return {
+				method: targetMethod,
+				path: fillPath(to, parts),
+				query: options.query ? options.query(parts) : queryRecord(parts.query),
+				body,
+				raw: options.raw,
+			};
+		},
 		...(options.reply ? { reply: options.reply } : {}),
 	};
 }
