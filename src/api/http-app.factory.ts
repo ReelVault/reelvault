@@ -17,6 +17,7 @@ import { isCastStreamPath } from "@/api/utils/route-classification.utils";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { isOriginAllowed } from "@/utils/http/origin-trust.utils";
 import { apiRouter } from "./routes/api.routes";
+import { createLegacyApiRoutes } from "./routes/compat/api-1-6.routes";
 import { metricsRoutes } from "./routes/metrics.routes";
 import { webStaticPlugin } from "./web/web-static.plugin";
 
@@ -100,6 +101,8 @@ export function createHttpApp(): HttpApp {
 		.use(clientIpMiddleware)
 		.use(rateLimitMiddleware)
 		.use(apiRouter)
+		// 1.6 clients until their update lands: translations onto the router above, outside its contract table.
+		.use(createLegacyApiRoutes((request) => apiRouter.handle(request)))
 		// Root-level scrape path before the SPA wildcard; scrapers need no /v1 prefix.
 		.use(metricsRoutes)
 		// After the API router: the wildcard serves the bundled web UI without ever

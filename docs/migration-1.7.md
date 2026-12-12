@@ -312,6 +312,10 @@ A coverage test compares the left column with the old route table and the right 
 | `POST /admin/plugins/validate`, `POST /admin/plugins/install-upload`                           | `POST /admin/plugins/uploads/validate`, `POST /admin/plugins/uploads` (multipart)                                         |
 | `POST /admin/plugins/:id/uninstall`                                                            | `DELETE /admin/plugins/:id`                                                                                               |
 
+## Compatibility with 1.6 clients
+
+`src/api/routes/compat/api-1-6.routes.ts` is the one place that keeps the 1.6 paths answering, so the mobile and TV app keeps working until its update is installed. Each route there rewrites the request onto the 1.7 route that owns the behavior, dispatches it to the real router, and maps the answer back to the 1.6 shape; no rule is repeated, so authorization, validation and rate limits are the 1.7 route's own. The routes are hidden from OpenAPI, absent from the SDK, and every answer carries `Deprecation: true`; the first use of each route per process is logged. The scope is the routes the released app (0.5.x, SDK 1.6.1) calls and that 1.7 renamed; the website ships with the server and needs none. Remove the file and its mount in `http-app.factory.ts` when the 1.6 clients are gone.
+
 ## Decisions confirmed during implementation
 
 These follow from the rules and need no product decision:

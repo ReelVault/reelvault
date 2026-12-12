@@ -2,6 +2,7 @@
 
 ### Features
 
+- **1.6 clients keep working** — the server still answers the 1.6 paths the released mobile and TV app calls, so that app works until its update is installed. The answers carry `Deprecation: true`, and the routes are hidden from the API description and the SDK.
 - **Filter options moved and statuses folded in** — `GET /metadata/filter-options` replaces `GET /catalog/filter-options`, and `GET /metadata/statuses` is gone: the distinct statuses are the `statuses` values of the filter options.
 - **External searches live under `/lookup`** — `GET /lookup/metadata?type=&q=&year=&providerId=&externalId=` replaces `POST /providers/search`, and `GET /lookup/subtitles?mediaFileId=&language=` replaces `POST /subtitles/search` (`language` is one code or a comma-separated list).
 - **Series progress and episode neighbors moved** — `GET /me/series/:metadataId/progress` replaces `GET /metadata/:id/progress`, and `GET /episodes/:episodeId/neighbors` replaces `GET /metadata/:id/episodes/:episodeId/neighbors`; the responses are unchanged.
