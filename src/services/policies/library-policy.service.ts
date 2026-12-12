@@ -132,8 +132,10 @@ export async function resolveRecognitionStrategy(filePath: string): Promise<"aut
 	return policy === "inherit" ? "auto" : policy;
 }
 
-export async function resolveArtworkPolicy(filePath: string): Promise<"download" | "local_only" | "none"> {
-	const policy = await resolvePathPolicy<ArtworkPolicy>(
+/** Artwork policy for one path against entries loaded once; a loaded-once failure reads as the download fallback. */
+export function artworkPolicyForPath(entries: readonly LibraryPathPolicies[], filePath: string): "download" | "local_only" | "none" {
+	const policy = pickPathPolicy<ArtworkPolicy>(
+		entries,
 		filePath,
 		"download",
 		(entry) => entry.artworkPolicy,
@@ -141,6 +143,10 @@ export async function resolveArtworkPolicy(filePath: string): Promise<"download"
 	);
 
 	return policy === "inherit" ? "download" : policy;
+}
+
+export async function resolveArtworkPolicy(filePath: string): Promise<"download" | "local_only" | "none"> {
+	return artworkPolicyForPath(await loadPathPolicyEntries(), filePath);
 }
 
 export async function resolveScanIgnorePatterns(filePath: string): Promise<string[]> {

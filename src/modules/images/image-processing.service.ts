@@ -103,7 +103,7 @@ export class ImageProcessingService {
 			async () => {
 				// One policy resolution for the whole batch. Skipping leaves any
 				// already-persisted artwork in place; nothing is deleted.
-				const policy = await this.artworkPolicyFor(metadataId);
+				const policy = await this.resolveArtworkPolicyForMetadata(metadataId);
 				await mapConcurrent(
 					images,
 					// Downloads are network/file IO, not CPU work: bound them by the IO
@@ -167,7 +167,7 @@ export class ImageProcessingService {
 		artwork: { posterPath?: string | null | undefined; backdropPath?: string | null | undefined; logoPath?: string | null | undefined },
 		signal?: AbortSignal,
 	): Promise<void> {
-		if ((await this.artworkPolicyFor(metadataId)) !== "download") return;
+		if ((await this.resolveArtworkPolicyForMetadata(metadataId)) !== "download") return;
 
 		await Promise.all([
 			artwork.posterPath ? this.replaceMetadataImage(metadataId, "poster", artwork.posterPath, signal) : Promise.resolve(),
@@ -235,7 +235,13 @@ export class ImageProcessingService {
 	}
 
 	async processSeason(
-		input: { metadataId: string; seasonId: string; imagesUrl: string; force?: boolean | undefined },
+		input: {
+			metadataId: string;
+			seasonId: string;
+			imagesUrl: string;
+			force?: boolean | undefined;
+			artworkPolicy?: ArtworkPolicy | undefined;
+		},
 		signal?: AbortSignal,
 	) {
 		if (!input.imagesUrl) return;
@@ -244,7 +250,8 @@ export class ImageProcessingService {
 			this,
 			"processSeason",
 			async () => {
-				if (!artworkAllowed(await this.artworkPolicyFor(input.metadataId), input.imagesUrl)) return;
+				const policy = input.artworkPolicy ?? (await this.resolveArtworkPolicyForMetadata(input.metadataId));
+				if (!artworkAllowed(policy, input.imagesUrl)) return;
 
 				await this.syncOwnerImage({
 					url: input.imagesUrl,
@@ -261,7 +268,13 @@ export class ImageProcessingService {
 	}
 
 	async processEpisode(
-		input: { metadataId: string; episodeId: string; imagesUrl: string; force?: boolean | undefined },
+		input: {
+			metadataId: string;
+			episodeId: string;
+			imagesUrl: string;
+			force?: boolean | undefined;
+			artworkPolicy?: ArtworkPolicy | undefined;
+		},
 		signal?: AbortSignal,
 	) {
 		if (!input.imagesUrl) return;
@@ -270,7 +283,8 @@ export class ImageProcessingService {
 			this,
 			"processEpisode",
 			async () => {
-				if (!artworkAllowed(await this.artworkPolicyFor(input.metadataId), input.imagesUrl)) return;
+				const policy = input.artworkPolicy ?? (await this.resolveArtworkPolicyForMetadata(input.metadataId));
+				if (!artworkAllowed(policy, input.imagesUrl)) return;
 
 				await this.syncOwnerImage({
 					url: input.imagesUrl,
@@ -307,8 +321,14 @@ export class ImageProcessingService {
 		);
 	}
 
-	/** One path lookup and one resolver call per operation; no media path means no override. */
-	private async artworkPolicyFor(metadataId: string): Promise<ArtworkPolicy> {
+	/**
+	 * The artwork policy for one metadata batch: one media-path lookup and one
+	 * active-library-paths load. Batch callers resolve it once and pass the
+	 * snapshot to every per-item task, so a policy change mid-batch applies to
+	 * the next batch, not the next item; single-item callers omit the threaded
+	 * value and resolve fresh here. No media path means no override.
+	 */
+	async resolveArtworkPolicyForMetadata(metadataId: string): Promise<ArtworkPolicy> {
 		const filePath = await this.dependencies.findMediaPathForMetadata(metadataId);
 		if (!filePath) return "download";
 

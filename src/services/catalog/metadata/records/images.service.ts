@@ -203,6 +203,16 @@ async function syncSeasonEpisodeImages(
 		seasonEpisodesFetcher(providerLinks, await resolveMetadataLanguage(metadataId)),
 	);
 
+	// One policy resolution for the whole sync (every task carries this
+	// metadataId): a snapshot taken before the tasks start, so a library
+	// policy change mid-sync applies to the next sync, not the next episode.
+	// Tasks run concurrently, so per-episode resolution could not order such
+	// a change deterministically anyway. No tasks: no resolution.
+	let artworkPolicy: Awaited<ReturnType<typeof imageProcessingService.resolveArtworkPolicyForMetadata>> | undefined;
+	if (seasonImages.some((img) => img.urls)) {
+		artworkPolicy = await imageProcessingService.resolveArtworkPolicyForMetadata(metadataId);
+	}
+
 	// Thunks: image tasks must not start until mapConcurrent schedules them,
 	// otherwise the IO concurrency limit would have no effect.
 	const imageTasks: Array<() => Promise<void>> = [];
@@ -216,6 +226,7 @@ async function syncSeasonEpisodeImages(
 						seasonId: img.seasonId,
 						imagesUrl: img.urls,
 						force: isForce,
+						artworkPolicy,
 					},
 					signal,
 				);
@@ -229,6 +240,7 @@ async function syncSeasonEpisodeImages(
 						episodeId: img.episodeId,
 						imagesUrl: img.urls,
 						force: isForce,
+						artworkPolicy,
 					},
 					signal,
 				);

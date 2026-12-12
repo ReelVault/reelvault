@@ -142,6 +142,7 @@ function createService(config: ServiceConfig = {}) {
 		placedUploads: [] as Array<{ ownerStableKey: string; imageType: string; sourceHash: string }>,
 		existenceChecks: [] as string[],
 		localArtwork: [] as Array<{ sourcePath: string; variant: string; imageType: string; ownerStableKey: string }>,
+		mediaPathLookups: [] as string[],
 		adoptions: [] as string[],
 		manifests: [] as Array<{ owner: string; imageType: string; stableKey: string }>,
 		maxConcurrentEncodes: 0,
@@ -209,7 +210,11 @@ function createService(config: ServiceConfig = {}) {
 
 			return Promise.resolve(config.fileExists ?? true);
 		},
-		findMediaPathForMetadata: () => Promise.resolve(config.mediaPath),
+		findMediaPathForMetadata: (metadataId) => {
+			spies.mediaPathLookups.push(metadataId);
+
+			return Promise.resolve(config.mediaPath);
+		},
 		getIoConcurrency: () => config.ioConcurrency ?? 16,
 		downloadAndPrepare: createDownloadStub(config, spies, runEncode),
 		placeAtStablePath: (localPath, source) => {
@@ -503,5 +508,103 @@ describe("ImageProcessingService library artwork policy", () => {
 		await service.replaceProviderArtwork("m1", { posterPath: "https://x/poster.jpg" });
 
 		expect(spies.downloads.map((download) => download.url)).toEqual(["https://x/poster.jpg"]);
+	});
+});
+
+describe("ImageProcessingService threaded artwork policy", () => {
+	test("a season-and-episode batch resolves the artwork policy once for the whole batch", async () => {
+		await seedArtworkPolicy("download", "path");
+		const { service, spies } = createService({ mediaPath: "/media/movie.mkv" });
+
+		const artworkPolicy = await service.resolveArtworkPolicyForMetadata("m1");
+		await service.processSeason({ metadataId: "m1", seasonId: "s1", imagesUrl: "https://x/season.jpg", artworkPolicy });
+		await service.processEpisode({ metadataId: "m1", episodeId: "e1", imagesUrl: "https://x/e1.jpg", artworkPolicy });
+		await service.processEpisode({ metadataId: "m1", episodeId: "e2", imagesUrl: "https://x/e2.jpg", artworkPolicy });
+
+		expect(artworkPolicy).toBe("download");
+		expect(spies.mediaPathLookups).toEqual(["m1"]);
+		expect(spies.downloads.map((download) => download.url)).toEqual(["https://x/season.jpg", "https://x/e1.jpg", "https://x/e2.jpg"]);
+		expect(spies.replaced).toEqual([
+			{ owner: "s1", stableKey: "v1:local:stable" },
+			{ owner: "e1", stableKey: "v1:local:stable" },
+			{ owner: "e2", stableKey: "v1:local:stable" },
+		]);
+	});
+
+	test("a threaded none policy skips every provider artwork item in the batch", async () => {
+		const { service, spies } = createService({ mediaPath: "/media/movie.mkv" });
+
+		await service.processSeason({ metadataId: "m1", seasonId: "s1", imagesUrl: "https://x/season.jpg", artworkPolicy: "none" });
+		await service.processEpisode({ metadataId: "m1", episodeId: "e1", imagesUrl: "https://x/e1.jpg", artworkPolicy: "none" });
+
+		expect(spies.mediaPathLookups).toEqual([]);
+		expect(spies.downloads).toEqual([]);
+		expect(spies.localArtwork).toEqual([]);
+		expect(spies.replaced).toEqual([]);
+	});
+
+	test("a threaded local_only policy keeps local batch artwork and skips provider URLs", async () => {
+		const { service, spies } = createService({ mediaPath: "/media/movie.mkv" });
+
+		await service.processSeason({ metadataId: "m1", seasonId: "s1", imagesUrl: "https://x/season.jpg", artworkPolicy: "local_only" });
+		await service.processEpisode({ metadataId: "m1", episodeId: "e1", imagesUrl: "/media/e1.jpg", artworkPolicy: "local_only" });
+
+		expect(spies.mediaPathLookups).toEqual([]);
+		expect(spies.downloads).toEqual([]);
+		expect(spies.localArtwork).toEqual([
+			{ sourcePath: "/media/e1.jpg", variant: "backdrop", imageType: "poster", ownerStableKey: "episode:m1:e1" },
+		]);
+		expect(spies.replaced).toEqual([{ owner: "e1", stableKey: "v1:local:stable" }]);
+	});
+
+	test("a batch keeps its resolved artwork policy after the library policy changes mid-batch", async () => {
+		await seedArtworkPolicy("download", "path");
+		const { service, spies } = createService({ mediaPath: "/media/movie.mkv" });
+		const artworkPolicy = await service.resolveArtworkPolicyForMetadata("m1");
+
+		await db.client().update(schema.libraryPaths).set({ artworkPolicy: "none" });
+		await service.processEpisode({ metadataId: "m1", episodeId: "e1", imagesUrl: "https://x/e1.jpg", artworkPolicy });
+		await service.processEpisode({ metadataId: "m1", episodeId: "e2", imagesUrl: "https://x/e2.jpg" });
+
+		expect(spies.downloads.map((download) => download.url)).toEqual(["https://x/e1.jpg"]);
+		expect(spies.replaced).toEqual([{ owner: "e1", stableKey: "v1:local:stable" }]);
+		expect(spies.mediaPathLookups).toEqual(["m1", "m1"]);
+	});
+
+	test("single episode calls without a threaded policy resolve the artwork policy per call", async () => {
+		await seedArtworkPolicy("download", "path");
+		const { service, spies } = createService({ mediaPath: "/media/movie.mkv" });
+
+		await service.processEpisode({ metadataId: "m1", episodeId: "e1", imagesUrl: "https://x/e1.jpg" });
+		await service.processEpisode({ metadataId: "m1", episodeId: "e2", imagesUrl: "https://x/e2.jpg" });
+
+		expect(spies.mediaPathLookups).toEqual(["m1", "m1"]);
+		expect(spies.downloads.map((download) => download.url)).toEqual(["https://x/e1.jpg", "https://x/e2.jpg"]);
+		expect(spies.replaced).toEqual([
+			{ owner: "e1", stableKey: "v1:local:stable" },
+			{ owner: "e2", stableKey: "v1:local:stable" },
+		]);
+	});
+
+	test("a threaded episode whose download fails reports an internal error and replaces nothing", async () => {
+		const { service, spies } = createService({ downloadErrorFor: (url) => (url.includes("dead") ? new Error("dead url") : undefined) });
+
+		await expect(
+			service.processEpisode({ metadataId: "m1", episodeId: "e1", imagesUrl: "https://x/dead.jpg", artworkPolicy: "download" }),
+		).rejects.toMatchObject({ category: "internal" });
+
+		expect(spies.mediaPathLookups).toEqual([]);
+		expect(spies.downloads.map((download) => download.url)).toEqual(["https://x/dead.jpg"]);
+		expect(spies.replaced).toEqual([]);
+	});
+
+	test("an episode without an image URL resolves no artwork policy", async () => {
+		const { service, spies } = createService({ mediaPath: "/media/movie.mkv" });
+
+		await service.processEpisode({ metadataId: "m1", episodeId: "e1", imagesUrl: "" });
+
+		expect(spies.mediaPathLookups).toEqual([]);
+		expect(spies.downloads).toEqual([]);
+		expect(spies.replaced).toEqual([]);
 	});
 });
