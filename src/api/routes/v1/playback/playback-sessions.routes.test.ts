@@ -16,7 +16,7 @@ import { insertMediaMarkers } from "../../../../../tests/helpers/rows.fixture";
 import { useStreamRouteFixtures } from "../../../../../tests/helpers/stream-route.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
-const { playbackSessionsRoutes } = await import("./playback-sessions.routes");
+const { mePlaybackSessionsRoutes, playbackSessionsRoutes } = await import("./playback-sessions.routes");
 const app = new Elysia().use(domainErrorsMiddleware).use(playbackSessionsRoutes);
 const CAST_LINK_IN_PLAYLIST_URL = /\/cast\/([^/]+)\/playlist$/;
 const { client } = useTestDatabase();
@@ -106,7 +106,11 @@ test("playlist is refused when the stream-access policy denies the session's med
  * the `app.handle()` path has no Bun server, so the extension is only observable over a socket.
  */
 async function withPlaylistTimeoutSpy(run: (baseUrl: string, timeouts: MethodStub) => Promise<void>): Promise<void> {
-	const listening = new Elysia().use(domainErrorsMiddleware).use(playbackSessionsRoutes).listen({ port: 0, hostname: "127.0.0.1" });
+	const listening = new Elysia()
+		.use(domainErrorsMiddleware)
+		.use(playbackSessionsRoutes)
+		.use(mePlaybackSessionsRoutes)
+		.listen({ port: 0, hostname: "127.0.0.1" });
 	const server = listening.server;
 	if (!server) throw new Error("test setup: listening routes have no server");
 	const timeouts = stubMethod(server, "timeout", () => undefined);
@@ -140,7 +144,7 @@ test("keeps the global idle timeout on the playback sessions list", async () => 
 	stubs.push(stubSignedInSession("user-1"));
 
 	await withPlaylistTimeoutSpy(async (baseUrl, timeouts) => {
-		const response = await fetch(`${baseUrl}/playback-sessions/mine`, {
+		const response = await fetch(`${baseUrl}/me/playback-sessions`, {
 			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
 		});
 
