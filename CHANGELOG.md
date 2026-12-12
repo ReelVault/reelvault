@@ -122,6 +122,7 @@
 
 ### Performance
 
+- **Smaller image variants are derived from a cached larger one** — the smallest cached variant at least as wide (same height class, quality and source version) is re-encoded instead of the original: 600w with a 1000w cached **94.8 → 57.2 ms** (−40%), 300w **40.3 → 15.6 ms** (−61%). Derivation is one generation deep and invalidates with its parent.
 - **A room message is serialized once instead of per member** — one wire event, one seq and one replay entry per user scope are dispatched to every connection. Small payload **33.5 → 9.8 µs** (3.4×), 4 KB **68.1 → 11.6 µs** (5.9×), stringify calls per message **129 → 4**; clients see the shared seq (documented), everything else byte-identical.
 - **Title and season artwork refresh at the same time** — both image phases now run concurrently and settle together (single error rethrown unchanged, double failure as an `AggregateError`, a shared cancellation once): harness **181 → 120 ms** per refresh.
 - **An image manifest is written once per title instead of three times** — entries are collected after stable-path placement and flushed as one durable write before the DB rows are replaced (the manifest-before-row invariant is kept). Durable writes **3 → 1**, fsyncs **6 → 2**: tmpfs **0.645 → 0.220 ms** per title, with a 5 ms fsync-injected disk **31.3 → 10.4 ms**.

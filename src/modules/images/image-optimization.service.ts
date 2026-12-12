@@ -1,5 +1,5 @@
 import { basename, join } from "node:path";
-import type { ImageQuery } from "@reelvault/sdk/common";
+import { IMAGE_SUPPORTED_WIDTHS, type ImageQuery } from "@reelvault/sdk/common";
 import type { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { optimizeImage } from "@/integrations/sharp/sharp.actions";
@@ -14,7 +14,12 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { imageCacheEviction } from "./cache/image-cache.eviction";
 import { parseImageRequest } from "./cache/image-request.parser";
 import { sourceVersionCache } from "./cache/source-version.cache";
-import { buildImageCacheKey, getOptimizedImageCacheDir } from "./image-cache-key.utils";
+import {
+	buildDerivedVariantCacheKey,
+	buildImageCacheKey,
+	getOptimizedImageCacheDir,
+	selectParentVariantWidth,
+} from "./image-cache-key.utils";
 import { getCachedImageVariant, rememberImageVariant } from "./image-variant.cache";
 import { OPTIMIZED_IMAGE_CONTENT_TYPE } from "./optimized-image.utils";
 
@@ -52,14 +57,89 @@ class ImageOptimizationService {
 			if (cached)
 				return { file: cached.file, contentType: CONTENT_TYPE, options, etag: cached.etag, lastModifiedMs: cached.lastModifiedMs };
 
-			if (!(await boundedFileExists(cachePath))) {
-				return await this.optimizeAndCache(cacheDir, cachePath, sourcePath, options, signal);
+			if (await boundedFileExists(cachePath)) {
+				const variant = rememberImageVariant(cacheKey, cachePath, CONTENT_TYPE);
+
+				return { file: variant.file, contentType: CONTENT_TYPE, options, etag: variant.etag, lastModifiedMs: variant.lastModifiedMs };
 			}
 
-			const variant = rememberImageVariant(cacheKey, cachePath, CONTENT_TYPE);
+			// A miss with a larger plain variant already cached derives from it
+			// instead of decoding the original again. Derivation is a second
+			// lossy pass, so the bytes differ from a from-original encode while
+			// the dimensions stay identical.
+			const parent = await this.findParentVariant({ cacheDir, cacheKey, imageId, sourcePath, options, sourceVersion });
+			if (parent) {
+				const derivedCached = getCachedImageVariant(parent.childCacheKey);
+				if (derivedCached)
+					return {
+						file: derivedCached.file,
+						contentType: CONTENT_TYPE,
+						options,
+						etag: derivedCached.etag,
+						lastModifiedMs: derivedCached.lastModifiedMs,
+					};
 
-			return { file: variant.file, contentType: CONTENT_TYPE, options, etag: variant.etag, lastModifiedMs: variant.lastModifiedMs };
+				const derivedPath = join(cacheDir, parent.childCacheKey);
+				if (await boundedFileExists(derivedPath)) {
+					const variant = rememberImageVariant(parent.childCacheKey, derivedPath, CONTENT_TYPE);
+
+					return { file: variant.file, contentType: CONTENT_TYPE, options, etag: variant.etag, lastModifiedMs: variant.lastModifiedMs };
+				}
+
+				return await this.optimizeAndCache(cacheDir, derivedPath, parent.path, options, signal);
+			}
+
+			return await this.optimizeAndCache(cacheDir, cachePath, sourcePath, options, signal);
 		});
+	}
+
+	/**
+	 * The smallest plain cached variant that still covers the requested width,
+	 * or null when none does. Candidates share the requested height, quality
+	 * and source version, so a stale or differently-shaped variant never
+	 * becomes a parent; derived (`_from…`) files are never parents, which
+	 * keeps every derivation one generation from an original encode.
+	 */
+	private async findParentVariant(request: {
+		cacheDir: string;
+		cacheKey: string;
+		imageId: string | undefined;
+		sourcePath: string;
+		options: SharpImageOptions;
+		sourceVersion: string;
+	}): Promise<{ path: string; childCacheKey: string } | null> {
+		const availableWidths: number[] = [];
+		for (const width of IMAGE_SUPPORTED_WIDTHS) {
+			if (width <= request.options.width) continue;
+
+			const candidateKey = buildImageCacheKey(
+				request.imageId,
+				request.sourcePath,
+				{
+					width,
+					height: request.options.height,
+					quality: request.options.quality,
+				},
+				request.sourceVersion,
+			);
+			if (await boundedFileExists(join(request.cacheDir, candidateKey))) availableWidths.push(width);
+		}
+
+		const parentWidth = selectParentVariantWidth(request.options.width, availableWidths);
+		if (parentWidth === null) return null;
+
+		const parentKey = buildImageCacheKey(
+			request.imageId,
+			request.sourcePath,
+			{
+				width: parentWidth,
+				height: request.options.height,
+				quality: request.options.quality,
+			},
+			request.sourceVersion,
+		);
+
+		return { path: join(request.cacheDir, parentKey), childCacheKey: buildDerivedVariantCacheKey(request.cacheKey, parentWidth) };
 	}
 
 	private async optimizeAndCache(
