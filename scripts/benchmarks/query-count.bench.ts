@@ -36,6 +36,7 @@ const { collectionRepository } = await import("@/repositories/catalog/collection
 const { genreRepository } = await import("@/repositories/catalog/genres.repository");
 const { mediaRepository } = await import("@/repositories/media/media-files/media-files.repository");
 const { metadataRepository } = await import("@/repositories/catalog/metadata/metadata.repository");
+const { clearSimilarIdsCache } = await import("@/repositories/catalog/metadata/metadata-recommendations.reader");
 const { playbackRepository } = await import("@/repositories/playback/playback.repository");
 const { watchedHistoryRepository } = await import("@/repositories/users/watched-history/watched-history.repository");
 const { workerOperationRepository } = await import("@/repositories/workers/worker-operation/worker-operation.repository");
@@ -139,6 +140,8 @@ const EXPLICIT_FIELDS_CASE = "loadRelations (50 ids, explicit fields, all relati
 const METADATA_FACETS_CASE = "metadataRepository.findFacets (non-default metadata facets)";
 const CATALOG_FILTER_OPTIONS_CASE = "readCatalogFilterValues (all options)";
 const WORKER_CLAIM_BLOCKED_CASE = "workerJobRepository.claimNextBatch (6 blocked roots with dependent chains)";
+const WORKER_POLL_PROBE_CASE = "workerJobRepository.findPendingWorkerIdsAmong (24 registered workers)";
+const SIMILAR_PAGES_CASE = "metadataRepository.getMoreLikeThis (limit 24 after limit 12)";
 
 interface OperationCase {
 	name: string;
@@ -288,6 +291,51 @@ function metadataWriteCases(): OperationCase[] {
 	];
 }
 
+/**
+ * The ranked similar-id window is cached once per title: the limit-12 warmup
+ * pays the source-trait and scoring statements, so the measured limit-24 page
+ * must only hydrate its ids. The limit-24 page has to extend the limit-12 page.
+ */
+function similarTitlesCases(): OperationCase[] {
+	let firstPageIds: string[] = [];
+
+	return [
+		{
+			name: SIMILAR_PAGES_CASE,
+			target: 4,
+			warmup: async () => {
+				clearSimilarIdsCache();
+				const page = await metadataRepository.getMoreLikeThis({ metadataId: MOVIE_ID, limit: 12, offset: 0 });
+				firstPageIds = page.data.map((row) => row.id);
+			},
+			run: async () => {
+				const page = await metadataRepository.getMoreLikeThis({ metadataId: MOVIE_ID, limit: 24, offset: 0 });
+				const pageIds = page.data.map((row) => row.id);
+				console.log(`[query-count] similar pages: limit12=${firstPageIds.length} ids, limit24=${pageIds.length} ids, total=${page.total}`);
+				if (pageIds.slice(0, firstPageIds.length).join("\u0000") !== firstPageIds.join("\u0000")) {
+					throw new Error("[query-count] similar limit-24 page does not extend the limit-12 page");
+				}
+
+				return page;
+			},
+		},
+	];
+}
+
+/**
+ * Every track is already cached (the sidecar probe always hits), so the pass
+ * walks all 120 candidates looking for an uncached one; the media file path
+ * must ride that candidate statement instead of a lookup per candidate.
+ */
+const PRE_EXTRACTION_DEPENDENCIES = {
+	findCandidates: async (limit: number, offset?: number) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
+	scanCachedVtt: () => Promise.resolve({ paths: new Set<string>(), bytes: 0 }),
+	vttLocations: (subtitleId: string) => [subtitleId],
+	hasSidecarCachedVtt: () => Promise.resolve(true),
+	extract: () => Promise.resolve(null),
+	getConcurrency: () => 1,
+};
+
 function repositoryOperationCases(): OperationCase[] {
 	return [
 		{
@@ -393,19 +441,9 @@ function repositoryOperationCases(): OperationCase[] {
 			run: () => metadataRepository.findRecentlyAddedByTypes(["movie", "tv_show"], 50),
 		},
 		{
-			// Every track is already cached, so the pass walks all 120 candidates
-			// looking for an uncached one; the media file path must ride that
-			// candidate statement instead of a lookup per candidate.
 			name: PRE_EXTRACTION_CASE,
 			target: 1,
-			run: () =>
-				preExtractTextSubtitles({
-					findCandidates: async (limit, offset) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
-					hasCachedVtt: () => Promise.resolve(true),
-					extract: () => Promise.resolve(null),
-					cachedVttBytes: () => Promise.resolve(0),
-					getConcurrency: () => 1,
-				}),
+			run: () => preExtractTextSubtitles(PRE_EXTRACTION_DEPENDENCIES),
 		},
 		{
 			// The batched list reader binds the id list as one JSON parameter, so
@@ -715,9 +753,29 @@ function seedWorkerClaimBlocked(): void {
 	insertJob.run("bench-claim-runnable", null, "pending", now - 10, createdAt, createdAt);
 }
 
+/** One due pending job for the poll probe's first worker; the other 23 probe workers stay idle. */
+function seedWorkerPollProbe(): void {
+	const now = Math.floor(Date.now() / 1000);
+	databaseFactory.sqlite
+		.prepare(
+			"INSERT INTO worker_jobs (id, worker_id, operation_id, depends_on_job_id, data, status, run_at, created_at, updated_at) VALUES ('bench-poll-job', 'bench-poll-a', NULL, NULL, '{}', 'pending', ?, ?, ?)",
+		)
+		.run(now - 10, now - 10, now - 10);
+}
+
+const WORKER_POLL_PROBE_IDS = ["bench-poll-a", ...Array.from({ length: 23 }, (_, index) => `bench-poll-empty-${index}`)];
+
 /** Worker claim over a poisoned dependency subtree: every blocked root cancels with its chain, then the runnable job claims. */
 function workerClaimCases(): OperationCase[] {
 	return [
+		{
+			name: WORKER_POLL_PROBE_CASE,
+			// One statement for the whole registered set: the per-worker EXISTS probes
+			// ride a single json_each scan instead of one query per worker.
+			target: 1,
+			warmup: () => Promise.resolve(seedWorkerPollProbe()),
+			run: () => workerJobRepository.findPendingWorkerIdsAmong(WORKER_POLL_PROBE_IDS),
+		},
 		{
 			name: WORKER_CLAIM_BLOCKED_CASE,
 			// Six blocked roots: the recover/candidate/parent reads, one bulk root
@@ -835,6 +893,7 @@ function operationMetrics(results: OperationResult[]) {
 	const catalogFilterOptions = results.find((result) => result.name === CATALOG_FILTER_OPTIONS_CASE);
 	if (!(metadataFacets && catalogFilterOptions)) throw new Error("[query-count] facet/filter-options case did not run");
 	const workerClaimBlocked = findCase(results, WORKER_CLAIM_BLOCKED_CASE);
+	const workerPollProbe = findCase(results, WORKER_POLL_PROBE_CASE);
 	const pluginStorageSet = results.find((result) => result.name === PLUGIN_STORAGE_SET_CASE);
 	const pluginStorageUpdate = results.find((result) => result.name === PLUGIN_STORAGE_UPDATE_CASE);
 	if (!(pluginStorageSet && pluginStorageUpdate)) throw new Error("[query-count] plugin storage case did not run");
@@ -884,6 +943,8 @@ function operationMetrics(results: OperationResult[]) {
 		[`${CATALOG_FILTER_OPTIONS_CASE} ms`]: metric(catalogFilterOptions.ms, false),
 		[`${WORKER_CLAIM_BLOCKED_CASE} statements`]: metric(workerClaimBlocked.statements, false),
 		[`${WORKER_CLAIM_BLOCKED_CASE} ms`]: metric(workerClaimBlocked.ms, false),
+		[`${WORKER_POLL_PROBE_CASE} statements`]: metric(workerPollProbe.statements, false),
+		[`${WORKER_POLL_PROBE_CASE} ms`]: metric(workerPollProbe.ms, false),
 		[`${PLUGIN_STORAGE_SET_CASE} statements`]: metric(pluginStorageSet.statements, false),
 		[`${PLUGIN_STORAGE_SET_CASE} ms`]: metric(pluginStorageSet.ms, false),
 		[`${PLUGIN_STORAGE_UPDATE_CASE} statements`]: metric(pluginStorageUpdate.statements, false),
@@ -917,6 +978,8 @@ task("query-count: statement counts per operation", async () => {
 
 	const sidecar = createSidecarFixture();
 	const cases = [
+		// Similar-pages runs first: the provider-sync repository cases write links for MOVIE_ID.
+		...similarTitlesCases(),
 		...repositoryOperationCases(),
 		...apiKeyAuthCases(),
 		...playbackOperationCases(sidecar),

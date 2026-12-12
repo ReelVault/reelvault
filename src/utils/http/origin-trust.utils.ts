@@ -227,6 +227,29 @@ function allowedHostName(entry: string): string | null {
 	}
 }
 
+/** Normalized hostnames of `network.allowedHosts`, memoized per settings revision like the allowed origins — the
+ * entries are static between writes, so `new URL` normalization runs once per revision instead of per request. */
+const normalizedAllowedHosts = revisionMemo((): ReadonlySet<string> => {
+	const hosts = new Set<string>();
+	for (const entry of dynamicAllowedHosts()) {
+		const hostname = allowedHostName(entry);
+		if (hostname !== null) hosts.add(hostname);
+	}
+
+	return hosts;
+});
+
+/** Whether `network.allowedHosts` names any host, from the revision-memoized clone — no per-request array copy.
+ * Entries that normalize to nothing still count: a list of only invalid entries keeps the host check on. */
+export function hasAllowedHosts(): boolean {
+	return dynamicAllowedHosts().length > 0;
+}
+
+/** Normalized host names of `network.allowedHosts` for the current settings revision (see above). */
+export function getNormalizedAllowedHosts(): ReadonlySet<string> {
+	return normalizedAllowedHosts();
+}
+
 /**
  * Whether the host a request arrived on may be trusted as the server's own host: loopback, a private or
  * local-network host, a non-public IP literal (unique-local/link-local IPv6, which `isLocalNetworkHost`
@@ -245,7 +268,7 @@ function isTrustedSelfHost(hostname: string): boolean {
 	const publicOrigin = getPublicUrlOrigin();
 	if (publicOrigin !== null && normalizedHostName(parseOriginUrl(publicOrigin)?.hostname ?? "") === normalized) return true;
 
-	return dynamicAllowedHosts().some((entry) => allowedHostName(entry) === normalized);
+	return normalizedAllowedHosts().has(normalized);
 }
 
 /**
@@ -310,6 +333,24 @@ export function isOriginAllowed(
 	}
 
 	return false;
+}
+
+/**
+ * Per-request memo for {@link isOriginAllowed}: CORS credentials, the CORS origin callback and
+ * the auth origin guard all ask about the same request with no explicit allowlist, so one
+ * evaluation serves every site. A changed `Origin` header string recomputes.
+ */
+const requestOriginCache = new WeakMap<Request, { origin: string | null; allowed: boolean }>();
+
+export function isRequestOriginAllowed(request: Request): boolean {
+	const origin = request.headers.get("origin");
+	const cached = requestOriginCache.get(request);
+	if (cached?.origin === origin) return cached.allowed;
+
+	const allowed = isOriginAllowed(origin, undefined, request.url);
+	requestOriginCache.set(request, { origin, allowed });
+
+	return allowed;
 }
 
 /** Origins named in settings, env or the public URL — no LAN-suffix or native-shell wildcard trust. */

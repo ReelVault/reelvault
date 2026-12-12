@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { deleteFile as actualDeleteFile, fileExists as actualFileExists } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
@@ -77,6 +78,16 @@ afterAll(() => {
 	restoreModuleMocks();
 });
 
+/** A promise the test settles by hand, to hold ffmpeg at a known point. */
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+	let settle!: () => void;
+	const promise = new Promise<void>((resolve) => {
+		settle = resolve;
+	});
+
+	return { promise, resolve: settle };
+}
+
 describe("pluginFfmpegService.runAnalyse", () => {
 	test("hands ffmpeg the 1000 ms timeout floor when a plugin asks for less", async () => {
 		const stub = stubMethod(ffMpegService, "runToCompletion", () => Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: "" }));
@@ -85,6 +96,57 @@ describe("pluginFfmpegService.runAnalyse", () => {
 		await pluginFfmpegService.runAnalyse(["-i", await libraryInput(), "-f", "null", "-"], { timeoutMs: 500 });
 
 		expect(stub.calls[0]?.[1]).toMatchObject({ timeoutMs: 1_000 });
+	});
+
+	test("never pipes ffmpeg stdout when extracting a frame, because the result is read from the output file", async () => {
+		const stub = stubMethod(ffMpegService, "runToCompletion", (args: string[]) => {
+			for (const arg of args) {
+				if (OUTPUT_FILE_RE.test(arg)) writeFileSync(arg, Buffer.from(FAKE_FRAME_BYTES));
+			}
+
+			return Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: "" });
+		});
+		activeStubs.push(stub);
+
+		const frame = await pluginFfmpegService.extractFrame({ mediaFileId, timeMs: 1_000, width: 320 });
+
+		expect(frame.contentType).toBe("image/webp");
+		expect(stub.calls.map((call) => call[1])).toEqual([expect.objectContaining({ stdout: "ignore" })]);
+	});
+
+	test("runs only one analysis at a time when the heavy-subprocess budget is one", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getHeavySubprocessConcurrency", () => 1));
+		let entered = 0;
+		let peak = 0;
+		const gate = deferred();
+		const firstEntered = deferred();
+		activeStubs.push(
+			stubMethod(ffMpegService, "runToCompletion", async () => {
+				entered++;
+				peak = Math.max(peak, entered);
+				firstEntered.resolve();
+				await gate.promise;
+				entered--;
+
+				return { exitCode: 0, stdout: new Uint8Array(), stderr: "" };
+			}),
+		);
+
+		const input = await libraryInput();
+		const runs = [1, 2, 3].map(() => pluginFfmpegService.runAnalyse(["-i", input, "-f", "null", "-"]));
+
+		await firstEntered.promise;
+		// Let the queued analyses finish hardening and reach the semaphore.
+		for (let turn = 0; turn < 20; turn++)
+			await new Promise<void>((resolve) => {
+				setImmediate(resolve);
+			});
+		expect(peak).toBe(1);
+
+		gate.resolve();
+		const results = await Promise.all(runs);
+		expect(results.map((result) => result.exitCode)).toEqual([0, 0, 0]);
+		expect(peak).toBe(1);
 	});
 });
 
@@ -136,6 +198,35 @@ describe("pluginFfmpegService.extractSprite", () => {
 			columns: 2,
 			rows: 1,
 		});
+		expect(contentBytes(sprite.content)).toBe(FAKE_FRAME_BYTES.length);
+	});
+
+	test("extracts sprite frames in batches of five per ffmpeg spawn", async () => {
+		const spawns: string[][] = [];
+		activeStubs.push(
+			stubMethod(ffMpegService, "runToCompletion", (args: string[]) => {
+				spawns.push(args);
+				for (const arg of args) {
+					if (OUTPUT_FILE_RE.test(arg)) writeFileSync(arg, Buffer.from(FAKE_FRAME_BYTES));
+				}
+
+				return Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: "" });
+			}),
+		);
+
+		const sprite = await pluginFfmpegService.extractSprite({
+			mediaFileId,
+			timeMs: [1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 7_000, 8_000, 9_000, 10_000, 11_000, 12_000],
+			width: 256,
+			height: 144,
+			columns: 4,
+		});
+
+		const batches = spawns.filter((args) => args.includes("-map"));
+		expect(batches.map((args) => args.filter((arg) => OUTPUT_FILE_RE.test(arg)).length).toSorted((a, b) => b - a)).toEqual([5, 5, 2]);
+		expect(sprite.columns).toBe(4);
+		expect(sprite.rows).toBe(3);
+		expect(sprite.contentType).toBe("image/webp");
 		expect(contentBytes(sprite.content)).toBe(FAKE_FRAME_BYTES.length);
 	});
 

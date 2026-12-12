@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	BatchGarbageCollector,
 	capTotalMemoryKiB,
+	deferGarbagePurge,
 	isMemoryCacheEntryFresh,
 	parseCgroupLimitKiB,
 	parseCgroupUsageKiB,
@@ -180,5 +181,17 @@ describe("BatchGarbageCollector", () => {
 
 		collector.tick();
 		expect(collections).toBe(1);
+	});
+});
+
+describe("deferGarbagePurge", () => {
+	test("runs the deferred collection once per call", () => {
+		let collections = 0;
+
+		deferGarbagePurge(() => collections++);
+		expect(collections).toBe(1);
+
+		deferGarbagePurge(() => collections++);
+		expect(collections).toBe(2);
 	});
 });

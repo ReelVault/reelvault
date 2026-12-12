@@ -220,7 +220,6 @@ function relationsGroupTwo(r: RelationsHelpers) {
 		},
 		people: {
 			image: r.one.images({ from: r.people.imageId, to: r.images.id }),
-			providers: r.many.personProviders(),
 			cast: r.many.metadataCast(),
 			crew: r.many.metadataCrew(),
 		},
@@ -229,10 +228,6 @@ function relationsGroupTwo(r: RelationsHelpers) {
 
 function relationsGroupThree(r: RelationsHelpers) {
 	return {
-		personProviders: {
-			person: r.one.people({ from: r.personProviders.personId, to: r.people.id }),
-			provider: r.one.providers({ from: r.personProviders.providerId, to: r.providers.id }),
-		},
 		playbackEvents: {
 			profile: r.one.profiles({ from: r.playbackEvents.profileId, to: r.profiles.id }),
 			mediaFile: r.one.mediaFiles({ from: r.playbackEvents.mediaFileId, to: r.mediaFiles.id }),
@@ -274,7 +269,6 @@ function relationsGroupThree(r: RelationsHelpers) {
 			genres: r.many.genreProviders(),
 			keywords: r.many.keywordProviders(),
 			metadata: r.many.metadataProviders(),
-			people: r.many.personProviders(),
 			seasons: r.many.seasonProviders(),
 		},
 		seasons: {

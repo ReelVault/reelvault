@@ -17,6 +17,7 @@ import {
 	softwareTranscodeConcurrency,
 	trickplayConcurrency,
 	workerAutoConcurrency,
+	xmlParsePoolSize,
 } from "./system-resources/budgets.utils";
 import { detectHostCores } from "./system-resources/hardware.utils";
 import { readCpuSettings, readPositiveNumber } from "./system-resources/settings.reader";
@@ -31,8 +32,8 @@ export interface SystemResourcesOverrides {
 	readonly cores?: () => number;
 	/** Fixed single-core speed factor (0-∞; clamped like a real measurement). */
 	readonly speedFactor?: () => number;
-	/** Fixed total memory in KiB; skips os/cgroup/meminfo detection. */
-	readonly totalMemoryKiB?: () => number;
+	/** Fixed total memory in KiB (`undefined` = unknown RAM); skips os/cgroup/meminfo detection. */
+	readonly totalMemoryKiB?: () => number | undefined;
 }
 
 /** Pure core of {@link SystemResourcesService.scaledTimeoutMs}: fast cores
@@ -169,8 +170,17 @@ export class SystemResourcesService {
 		return this.getMetrics().ffmpegThreads;
 	}
 
+	/** Concurrent sharp encodes. The CPU budget is not the only limit: one
+	 * decode pipeline holds its whole input as native RGBA (48 MB at the
+	 * 12 MP ceiling small hosts allow, 160 MB at 40 MP), so concurrent
+	 * encodes multiply that buffer — a fast-core 2 GiB VM must not run two
+	 * just because its cores fund two. One encode per 2 GiB of RAM (two
+	 * from 4 GiB, the 4 cap from 8 GiB); unknown RAM takes the minimum (1),
+	 * like every other RAM-scaled budget. */
 	getSharpConcurrency(): number {
-		return this.getMetrics().sharpConcurrency;
+		const cpuBudget = this.getMetrics().sharpConcurrency;
+
+		return Math.min(cpuBudget, ramScaled(this.getTotalMemoryKiB(), 1 / 2, 1, 4));
 	}
 
 	/** How many CPU-heavy subprocesses (parallel ffmpeg decodes, test encodes)
@@ -203,19 +213,18 @@ export class SystemResourcesService {
 	 * one grid even when its thread count would fund two. */
 	getTrickplayConcurrency(): number {
 		const cpuBudget = trickplayConcurrency(this.getMetrics().backgroundBudgetCores);
-		const totalKiB = this.getTotalMemoryKiB();
-		if (totalKiB === undefined) return cpuBudget;
 
-		// One grid per 8 GiB of RAM: 1 below 16 GiB, 2 from 16 GiB.
-		return Math.min(cpuBudget, ramScaled(totalKiB, 1 / 8, 1, 2));
+		// One grid per 8 GiB of RAM: 1 below 16 GiB, 2 from 16 GiB. Unknown RAM
+		// takes the minimum (1), like every other RAM-scaled budget.
+		return Math.min(cpuBudget, ramScaled(this.getTotalMemoryKiB(), 1 / 8, 1, 2));
 	}
 
 	/** Frames decoded at once inside one grid. Two single-thread decoders fit an
 	 * 8 GB+ host; a smaller host or a low-capacity CPU keeps one. */
 	getTrickplayFrameConcurrency(): number {
 		const capacityBudget = this.getMetrics().capacity >= 3 ? 2 : 1;
-		const totalKiB = this.getTotalMemoryKiB();
-		const ramBudget = totalKiB === undefined ? 2 : ramScaled(totalKiB, 1 / 4, 1, 2);
+		// Unknown RAM takes the minimum (1) through ramScaled, like every budget.
+		const ramBudget = ramScaled(this.getTotalMemoryKiB(), 1 / 4, 1, 2);
 
 		return Math.min(2, capacityBudget, ramBudget);
 	}
@@ -223,6 +232,11 @@ export class SystemResourcesService {
 	/** media-file-ingest tasks each run an ffprobe plus catalog writes. */
 	getIngestConcurrency(): number {
 		return ingestConcurrency(this.getMetrics().capacity);
+	}
+
+	/** Pooled XML sidecar parse workers (1-2), derived from measured capacity. */
+	getXmlParsePoolSize(): number {
+		return xmlParsePoolSize(this.getMetrics().capacity);
 	}
 
 	/** Software video transcodes that may run at once before HTTP loses its cores. */
@@ -284,3 +298,8 @@ export class SystemResourcesService {
 }
 
 export const systemResourcesService = new SystemResourcesService();
+
+// Measure the speed factor now, at startup: it is a synchronous ~11 ms loop, and whichever
+// request or background sweep happened to be the first metrics caller would otherwise pay it
+// as an event-loop stall in the middle of that operation.
+systemResourcesService.getSpeedFactor();

@@ -2,12 +2,14 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { StreamingSession } from "@reelvault/sdk/common";
 import { $, sleep, spawn } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
+import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { PlaylistWaiter } from "./playlist.waiter";
@@ -60,6 +62,26 @@ async function cleanUp(): Promise<void> {
 	}
 
 	await $`rm -rf ${root}`.quiet();
+}
+
+/**
+ * `exitOrFallback` is private, and whether its race branch settles has no public
+ * observable — the waiter outcome is already decided by the winning branch — so
+ * the loser tests drive that branch directly.
+ */
+function runExitOrFallback(
+	waiter: PlaylistWaiter,
+	invocation: {
+		sessionId: string;
+		playlistPath: string;
+		spawned: Bun.Subprocess | undefined;
+		retryWithSoftwareEncoder: (sessionId: string, session: StreamingSession) => Promise<boolean>;
+		signal: AbortSignal;
+	},
+): Promise<unknown> {
+	const args = [invocation.sessionId, invocation.playlistPath, invocation.spawned, invocation.retryWithSoftwareEncoder, invocation.signal];
+
+	return Reflect.apply(Reflect.get(waiter, "exitOrFallback"), waiter, args);
 }
 
 /** The state a playlist request meets right after session creation: reserved, ffmpeg still being spawned. */
@@ -202,6 +224,68 @@ describe("playlist waiter", () => {
 	});
 });
 
+describe("playlist waiter when storage is degraded or the client disconnects", () => {
+	test("raises storage.unavailable for a playlist on a degraded root instead of reporting the process missing", async () => {
+		const { waiter } = createWaiter("degraded-root");
+		registerStorageHealthPort({
+			getRootForPath: () => root,
+			isRootDegraded: () => true,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+
+		try {
+			await expect(waiter.waitForPlaylist("s1", 5_000, () => Promise.resolve(false))).rejects.toMatchObject({
+				category: "internal",
+				code: "storage.unavailable",
+			});
+		} finally {
+			registerStorageHealthPort(undefined);
+		}
+	});
+
+	test("rejects with the client disconnect while the playlist of a pending reservation is still missing", async () => {
+		const { waiter } = createWaiter("pending-aborted", { pending: true });
+		const controller = new AbortController();
+		const reason = new Error("client gone");
+		controller.abort(reason);
+
+		await expect(waiter.waitForPlaylist("s1", 60_000, () => Promise.resolve(false), controller.signal)).rejects.toBe(reason);
+	});
+});
+
+describe("playlist waiter cushion cache reuse", () => {
+	afterAll(cleanUp);
+
+	test("reuses the generation-keyed cache entry primed for the session during the cushion wait", async () => {
+		const { waiter, dir, store } = createWaiter("cushion-generation", { session: { exitCode: null } });
+		await mkdir(dir, { recursive: true });
+		const playlistPath = join(dir, "playlist.m3u8");
+		await writeFile(playlistPath, "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n#EXTINF:4.0,\nseg_1.m4s\n");
+		const generation = store.get("s1")?.generation;
+		if (generation === undefined) throw new Error("test setup did not register a session");
+		const cushion = stubMethod(systemResourcesService, "scaledTimeoutMs", () => CUSHION_MS);
+		playlistFileCache.invalidate("s1");
+
+		try {
+			// The playlist service primes the shared cache at the session generation
+			// before the waiter polls it for the cushion.
+			const primed = await playlistFileCache.read("s1", playlistPath, 4, generation);
+			if (!primed.ok) throw new Error("expected the priming playlist read to succeed");
+			await waiter.waitForPlaylist("s1", 60_000, () => Promise.resolve(false));
+			const after = await playlistFileCache.read("s1", playlistPath, 4, generation);
+			if (!after.ok) throw new Error("expected the playlist read after the cushion wait to succeed");
+
+			// A cushion read at the same generation is a cache hit, so the primed
+			// views survive the wait untouched instead of being re-read and re-parsed.
+			expect(after.playlist).toBe(primed.playlist);
+		} finally {
+			cushion.restore();
+			playlistFileCache.invalidate("s1");
+		}
+	});
+});
+
 describe("playlist waiter when ffmpeg dies while it spawns", () => {
 	afterAll(cleanUp);
 
@@ -256,5 +340,44 @@ describe("playlist waiter when ffmpeg dies while it spawns", () => {
 			failure: { category: "internal", code: "streaming_process_exited" },
 			quick: true,
 		});
+	});
+});
+
+describe("playlist waiter race loser", () => {
+	afterAll(cleanUp);
+
+	test("settles on abort while ffmpeg runs and the playlist is still missing", async () => {
+		const { waiter, dir, process } = createWaiter("loser-running-process", { session: { exitCode: null } });
+		if (!process) throw new Error("test setup did not create a process");
+		const controller = new AbortController();
+		const reason = new DOMException("The client disconnected", "AbortError");
+		const losing = runExitOrFallback(waiter, {
+			sessionId: "s1",
+			playlistPath: join(dir, "playlist.m3u8"),
+			spawned: process,
+			retryWithSoftwareEncoder: async () => false,
+			signal: controller.signal,
+		});
+
+		controller.abort(reason);
+
+		await expect(losing).rejects.toBe(reason);
+	});
+
+	test("settles on abort while still waiting for ffmpeg to spawn", async () => {
+		const { waiter, dir } = createWaiter("loser-awaiting-spawn", { pending: true });
+		const controller = new AbortController();
+		const reason = new DOMException("The client disconnected", "AbortError");
+		const losing = runExitOrFallback(waiter, {
+			sessionId: "s1",
+			playlistPath: join(dir, "playlist.m3u8"),
+			spawned: undefined,
+			retryWithSoftwareEncoder: async () => false,
+			signal: controller.signal,
+		});
+
+		controller.abort(reason);
+
+		await expect(losing).rejects.toBe(reason);
 	});
 });

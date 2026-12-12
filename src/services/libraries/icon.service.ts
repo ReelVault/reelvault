@@ -42,7 +42,7 @@ export async function uploadLibraryIcon(libraryId: string, file: File, context?:
 
 		// awaits: sequential — the icon directory exists before the file is written into it
 		await createDirectory(dirname(path));
-		await writeFileAtomic(path, source);
+		await writeFileAtomic(path, source, { durable: true });
 		// The previous upload may be another format; keep exactly one file per library.
 		await removeOtherFormats(libraryId, format.extension);
 

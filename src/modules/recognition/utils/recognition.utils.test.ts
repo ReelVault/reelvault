@@ -136,6 +136,30 @@ describe("parseFileName", () => {
 	});
 });
 
+describe("parseFileName corpus edges", () => {
+	const cases: Array<[string, MediaIdentity | null]> = [
+		["Some.Movie.(2001).[2160p].mkv", { title: "Some Movie", type: "movie", year: 2001 }],
+		["Movie.Name.2019.1080p.BluRay.x264-GROUP.mkv", { title: "Movie Name", type: "movie", year: 2019 }],
+		["Amélie.2001.1080p.mkv", { title: "Amélie", type: "movie", year: 2001 }],
+		["千と千尋の神隠し.2001.mkv", { title: "千と千尋の神隠し", type: "movie", year: 2001 }],
+		["Movie__With__Underscores__2020.mkv", { title: "Movie With Underscores", type: "movie", year: 2020 }],
+		["Movie (2019) (2020).mkv", { title: "Movie (2019)", type: "movie", year: 2020 }],
+		["1993.mkv", { title: "1993", type: "movie", year: undefined }],
+		["Movie.1899.mkv", { title: "Movie 1899", type: "movie", year: undefined }],
+		["Movie.2100.mkv", { title: "Movie 2100", type: "movie", year: undefined }],
+		["Movie].2019[.mkv", { title: "Movie] 2019[", type: "movie", year: undefined }],
+		["\tMovie\tWith\tTabs\t2023.mkv", { title: "Movie With Tabs", type: "movie", year: 2023 }],
+		["Movie.2019.[tmdbid-42].1080p.mkv", { title: "Movie", type: "movie", year: 2019 }],
+		["Show Name S01E02 720p WEB-DL.mkv", { title: "Show Name", type: "episode", season: 1, episode: 2, year: undefined }],
+		["", null],
+		[".mkv", null],
+		["   ", null],
+	];
+	test.each(cases)("%s", (fileName, expected) => {
+		expect(parseFileName(fileName)).toEqual(expected);
+	});
+});
+
 describe("multi-episode ranges and copy suffixes", () => {
 	test("parses an SxxExx-Eyy range", () => {
 		expect(parseFileName("Show.S01E01-E02.mkv")).toMatchObject({ title: "Show", season: 1, episode: 1, episodeEnd: 2 });

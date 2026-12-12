@@ -6,7 +6,8 @@ const MATROSKA_CONTAINER_RE = /matroska|webm/;
 /**
  * Full fallback budgets — 10-20× ffmpeg's own defaults. Only containers known
  * to hide streams late (MPEG-TS, VOB, RMVB…) should ever pay them; a session
- * that fails to produce its init segment retries once with these.
+ * whose first ffmpeg process dies before producing output retries once with
+ * these (see `ProcessManager.retryWithFullProbeBudget`).
  */
 export const FULL_PROBE_BUDGET: ProbeBudget = { analyzeduration: "50M", probesize: "100M" };
 

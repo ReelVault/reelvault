@@ -2,8 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { checkProperty, custom, stringOf } from "../../../../tests/helpers/property.helper";
 import { seededRandom } from "../../../../tests/helpers/random.helper";
 import { bigramDice, writeBigramCodes } from "./bigram.utils";
-import { boundedLevenshtein, fuzzyTitleDistance, fuzzyTitleDistancePrepared, prepareFuzzyQuery } from "./fuzzy.matcher";
-import { extractYear, normalizeForFuzzy, normalizeTitle } from "./normalize.utils";
+import {
+	boundedLevenshtein,
+	fuzzyTitleDistance,
+	fuzzyTitleDistancePrepared,
+	type PreparedFuzzyQuery,
+	prepareFuzzyQuery,
+} from "./fuzzy.matcher";
+import { extractYear, normalizeForFuzzy, normalizeTitle, WHITESPACE_COLLAPSE } from "./normalize.utils";
 import { generateQueryVariants } from "./query-variants.utils";
 import { pickBestMatch, pickBestMatchFromScored, rankCandidates } from "./ranking.utils";
 import { isSequelMismatch, prepareTitleCached, scoreCandidate } from "./score.matcher";
@@ -95,6 +101,80 @@ describe("fuzzyTitleDistance", () => {
 		expect(fuzzyTitleDistancePrepared(prepared, "Żółć żeberka")).toBe(0);
 		expect(fuzzyTitleDistancePrepared(prepared, "A Quiet Place")).toBeNull();
 	});
+});
+
+/** The split-token implementation the range scan replaced — the distance it must reproduce. */
+function referenceFuzzyTitleDistancePrepared(prepared: PreparedFuzzyQuery, title: string): number | null {
+	if (!prepared.query) return null;
+
+	const words = normalizeForFuzzy(title).split(WHITESPACE_COLLAPSE).filter(Boolean);
+	let best: number | null = null;
+	for (const word of words) {
+		if (word === prepared.query) return 0;
+
+		if (word.includes(prepared.query) || prepared.query.includes(word)) {
+			const gap = Math.abs(word.length - prepared.query.length);
+			if (gap <= prepared.maxDistance && (best === null || gap < best)) best = gap;
+
+			continue;
+		}
+
+		const distance = boundedLevenshtein(prepared.query, word, prepared.maxDistance);
+		if (distance !== null && (best === null || distance < best)) best = distance;
+	}
+
+	return best;
+}
+
+test("keeps the reference distance on edge-case and generated titles", () => {
+	const titles = [
+		"",
+		" ",
+		"   \t\n  ",
+		"!!! ??? ...",
+		"a",
+		"a  b   c",
+		"  leading and trailing  ",
+		"\tTabbed\nNewline\r\nMixed",
+		"a\u00a0b c",
+		"a\u3000b",
+		"\ufeffbomword next",
+		"Warsaw Pact: Legacy",
+		"Spider-Man Far From Home",
+		"Żółć żeberka",
+		"한국 영화 제목 테스트",
+		"😀😀 movie night 🎬",
+		"Æon Flux Straße",
+		"12345 678",
+		"The The The",
+		"x".repeat(10_000),
+		Array.from({ length: 2000 }, (_, index) => `tok${index}`).join(" "),
+	];
+	const queries = ["", "a", "!!!", "war", "warsaw", "x", "żółć", "한국", "😀", "movie", "tok1999", "tok", "a b", "the", "legacy", "straße"];
+	for (const title of titles) {
+		for (const query of queries) {
+			for (const maxDistance of [0, 1, 2, 4, 7]) {
+				const prepared = prepareFuzzyQuery(query, maxDistance);
+
+				expect(fuzzyTitleDistancePrepared(prepared, title)).toBe(referenceFuzzyTitleDistancePrepared(prepared, title));
+			}
+		}
+	}
+
+	const random = seededRandom(20261212);
+	const alphabet = "abcxyz019 -. \t\u00a0\u3000żółć";
+	const generated = () => {
+		const length = Math.floor(random() * 24);
+		let value = "";
+		for (let index = 0; index < length; index++) value += alphabet[Math.floor(random() * alphabet.length)];
+		return value;
+	};
+	for (let index = 0; index < 300; index++) {
+		const prepared = prepareFuzzyQuery(generated(), Math.floor(random() * 6));
+		const title = generated();
+
+		expect(fuzzyTitleDistancePrepared(prepared, title)).toBe(referenceFuzzyTitleDistancePrepared(prepared, title));
+	}
 });
 
 test("picks best match when filename is English and provider title is translated but originalTitle matches", () => {
@@ -322,6 +402,32 @@ describe("titlePrefixPatterns", () => {
 	});
 });
 
+/** The previous tier loop, kept as the oracle the optimized scoring must reproduce. */
+function referenceTitleSearchRelevance(needle: string, title: string): number {
+	const haystack = normalizeForFuzzy(title)
+		.replaceAll(/[^\p{L}\p{N}]+/gu, " ")
+		.trim();
+	if (!needle) return 5;
+	if (haystack === needle) return 0;
+
+	let best = 5;
+	let from = 0;
+	for (let index = haystack.indexOf(needle, from); index !== -1; index = haystack.indexOf(needle, from)) {
+		let tier: number;
+		if (index === 0) {
+			tier = haystack.startsWith(`${needle} `) ? 1 : 2;
+		} else {
+			tier = haystack.at(index - 1) === " " ? 3 : 4;
+		}
+
+		if (tier < best) best = tier;
+		if (best === 1) return 1;
+		from = index + 1;
+	}
+
+	return best;
+}
+
 describe("titleSearchRelevance", () => {
 	const relevance = (term: string, title: string): number => titleSearchRelevancePrepared(prepareSearchNeedle(term), title);
 
@@ -360,6 +466,63 @@ describe("titleSearchRelevance", () => {
 		expect(titleSearchRelevancePrepared(needle, "Zolcik")).toBe(2);
 		expect(titleSearchRelevancePrepared(needle, "Matrix")).toBe(5);
 	});
+
+	test("reproduces the previous tiers across catalog titles and derived queries", () => {
+		const titles = [
+			"#Jestem M. Misfit",
+			"'Ohana: Najcenniejszy skarb",
+			"...Gdziekolwiek jesteś, panie prezydencie...",
+			"10 000 lat przed naszą erą",
+			"101 dalmatyńczyków",
+			"100 dni do matury",
+			"1000 Lat po Ziemi",
+			"Żółć",
+			"Żółć 2",
+			"Zolcik",
+			"Łódź",
+			"Dom dobry",
+			"Wielki dom",
+			"Niedomówienie",
+			"Bezdomny dom",
+			"Dom2",
+			"Matrix",
+			"The Dark Knight",
+			"Spider-Man",
+			"Spider Man 2",
+			"Star Wars",
+			"Stardust Memories",
+			"A Star Is Born",
+			"The Star Chamber",
+			"Dark Star Rising",
+			"Superstar Cop",
+			"Finding ʻOhana",
+			"Straße Æon",
+			"the the the",
+			"aaaa aaaa",
+			"",
+			"!!!",
+			"  leading and  trailing  ",
+			"Wielki dom ".repeat(40).trim(),
+		];
+		const queries = new Set<string>(["", "!!!", "   ", "the", "dom!", "zzzzqq"]);
+		for (const title of titles) {
+			const words = normalizeSearchText(title).split(" ").filter(Boolean);
+			const first = words[0] ?? "";
+			queries.add(first);
+			queries.add(first.slice(0, -1));
+			queries.add((words[1] ?? first).slice(0, 3));
+			queries.add(words.slice(0, 2).join(" "));
+			queries.add(title.toUpperCase());
+			queries.add(normalizeSearchText(title));
+		}
+
+		for (const term of queries) {
+			const needle = prepareSearchNeedle(term);
+			for (const title of titles) {
+				expect(titleSearchRelevancePrepared(needle, title)).toBe(referenceTitleSearchRelevance(needle, title));
+			}
+		}
+	});
 });
 
 describe("extractYear", () => {
@@ -392,6 +555,25 @@ test("pins Dice values for duplicated bigrams and the one-character fallback", (
 	expect(bigramDice(aa, aaa)).toBe(2 / 3);
 	expect(bigramDice(one, one)).toBe(1);
 	expect(bigramDice(one, other)).toBe(0);
+});
+
+test("scores identical Hangul, emoji and mixed titles as fully matching", () => {
+	const diceOf = (left: string, right: string): number => {
+		const codesA: number[] = [];
+		const codesB: number[] = [];
+		writeBigramCodes(left, codesA);
+		writeBigramCodes(right, codesB);
+
+		return bigramDice(codesA, codesB);
+	};
+
+	expect(diceOf("한국 영화 제목 테스트", "한국 영화 제목 테스트")).toBe(1);
+	expect(diceOf("😀😀 movie night", "😀😀 movie night")).toBe(1);
+	expect(diceOf("한국 😀 movie 제목", "한국 😀 movie 제목")).toBe(1);
+	// Only the (국, a)/(국, b) pair differs, so one of two bigrams matches.
+	expect(diceOf("한국 a", "한국 b")).toBe(0.5);
+	// ASCII regression pin: the shifted encoding must not move ASCII scores.
+	expect(diceOf("benchmark odyssey", "benchmark oddyssey")).toBe(30 / 31);
 });
 
 test("matches the multiset Dice value over random, duplicate and empty titles", () => {

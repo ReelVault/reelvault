@@ -1,7 +1,7 @@
 import { createPluginEventPayload, type PluginEventHandler, type PluginEventInput, type PluginEventName } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { detach, mapConcurrent, withTimeout } from "@/utils/async/promise.utils";
+import { detach, mapConcurrent, withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { PluginHandlerTable } from "./plugin-handler.registry";
 
@@ -54,6 +54,10 @@ export class PluginEventBus {
 
 	/** Fire-and-forget publish; failures are logged rather than surfaced to the caller. */
 	publish<TEvent extends PluginEventName>(event: TEvent, payload: PluginEventInput<TEvent>): void {
+		// No subscriber (the common case) — skip the promise allocation entirely.
+		const table = this.handlersByEvent.get(event);
+		if (!table || table.size === 0) return;
+
 		detach(this.emitLogged(event, payload));
 	}
 
@@ -72,13 +76,24 @@ export class PluginEventBus {
 
 		const payload = createPluginEventPayload(input);
 		const handlers = table.all();
+		const [soleHandler] = handlers;
+		if (handlers.length === 1 && soleHandler !== undefined) {
+			try {
+				// Same erased dispatch and time-box as the pool path below.
+				const run: unknown = Reflect.apply(soleHandler, undefined, [payload]);
+				await withTimeoutIfThenable(run, this.timeoutMs, `Plugin event ${event}`);
+			} catch (error) {
+				this.logger.error(`Plugin event handler failed: ${event}`, error);
+			}
+			return;
+		}
 		// Time-box each handler: a hung plugin must not stall core event emission.
 		const results = await mapConcurrent(handlers, systemResourcesService.getIoConcurrency(), async (handler) => {
 			try {
 				// ErasedPluginHandler accepts `never`, so dispatch goes through the
 				// untyped apply channel and is re-boxed as unknown before awaiting.
 				const run: unknown = Reflect.apply(handler, undefined, [payload]);
-				await withTimeout(Promise.resolve(run), this.timeoutMs, `Plugin event ${event}`);
+				await withTimeoutIfThenable(run, this.timeoutMs, `Plugin event ${event}`);
 
 				return { status: "fulfilled" as const, value: undefined };
 			} catch (error) {

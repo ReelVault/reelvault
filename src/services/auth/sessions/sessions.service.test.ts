@@ -171,12 +171,14 @@ describe("SessionsService.revoke", () => {
 		});
 
 		try {
-			expect((await sessionResolver.fromSessionCookie(request, undefined, undefined)).user).toMatchObject({ id: "user-1" });
+			expect((await sessionResolver.fromSessionCookie(request, undefined, undefined, "token-session-2")).user).toMatchObject({
+				id: "user-1",
+			});
 
 			await sessionsService.revoke("session-2", headers, "session-1", "user-1");
 			sessionValid = false;
 
-			expect(await sessionResolver.fromSessionCookie(request, undefined, undefined)).toEqual({
+			expect(await sessionResolver.fromSessionCookie(request, undefined, undefined, "token-session-2")).toEqual({
 				user: null,
 				session: null,
 				profile: null,

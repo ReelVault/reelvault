@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+	cosineSimilarity,
+	RecommendationFeatureInterner,
 	type RecommendationFeatureRow,
 	type RecommendationFeatureStats,
 	recommendationFeatureKey,
@@ -533,5 +535,76 @@ describe("genre and resemblance gates", () => {
 
 		expect(recommendationSimilarityScale([vector], profile(vector, { seedVectors: [close] }))).toBeCloseTo(1, 10);
 		expect(recommendationSimilarityScale([vector], profile(vector, { seedVectors: [far] }))).toBeCloseTo(0.3333333333, 8);
+	});
+});
+
+describe("dense int-id vectors", () => {
+	test("score bit-identically to the string-keyed vectors built from the same rows", () => {
+		const drama = recommendationFeatureKey("genre", "drama");
+		const alpha = recommendationFeatureKey("keyword", "alpha");
+		const beta = recommendationFeatureKey("keyword", "beta");
+		const gamma = recommendationFeatureKey("keyword", "gamma");
+		const stats = catalogStats(
+			new Map([
+				[drama, 40],
+				[alpha, 3],
+				[beta, 5],
+				[gamma, 2],
+			]),
+		);
+		const seedRows = [feature("genre", "drama"), feature("keyword", "alpha"), feature("keyword", "beta")];
+		const candidateRows = [feature("genre", "drama"), feature("keyword", "alpha"), feature("keyword", "gamma")];
+
+		const plainSeed = buildRecommendationItemVector("seed", seedRows, stats);
+		const plainCandidate = buildRecommendationItemVector("title", candidateRows, stats);
+
+		const interner = new RecommendationFeatureInterner();
+		const denseSeed = buildRecommendationItemVector("seed", seedRows, stats, interner);
+		const denseCandidate = buildRecommendationItemVector("title", candidateRows, stats, interner);
+
+		// Same keys in the same order with the same doubles; only the ids are added.
+		expect([...denseCandidate.weights.entries()]).toEqual([...plainCandidate.weights.entries()]);
+		expect([...denseCandidate.features.keys()]).toEqual([...plainCandidate.features.keys()]);
+		for (const [key, denseFeature] of denseCandidate.features) {
+			const plainFeature = plainCandidate.features.get(key);
+			expect(plainFeature).toBeDefined();
+			expect(denseFeature.featureId).toBe(interner.intern(key));
+			if (plainFeature) expect({ ...denseFeature, featureId: undefined }).toEqual({ ...plainFeature, featureId: undefined });
+		}
+		// One id per key across every vector interned together.
+		expect(denseSeed.features.get(alpha)?.featureId).toBe(denseCandidate.features.get(alpha)?.featureId);
+
+		expect(cosineSimilarity(denseSeed, denseCandidate)).toBe(cosineSimilarity(plainSeed, plainCandidate));
+		// A dense/plain pair (different interners) keeps the string path and its result.
+		expect(cosineSimilarity(denseSeed, plainCandidate)).toBe(cosineSimilarity(plainSeed, plainCandidate));
+
+		const denseSeedEntry: RecommendationSeedVector = {
+			seed: { metadataId: "seed", type: "movie", weight: 1, watchlistOnly: false },
+			vector: denseSeed,
+		};
+		const plainSeedEntry: RecommendationSeedVector = {
+			seed: { metadataId: "seed", type: "movie", weight: 1, watchlistOnly: false },
+			vector: plainSeed,
+		};
+		const denseResult = scoreRecommendationCandidate(
+			candidate(),
+			denseCandidate,
+			profile(denseSeed, { seedVectors: [denseSeedEntry] }),
+			CONTEXT,
+		);
+		const plainResult = scoreRecommendationCandidate(
+			candidate(),
+			plainCandidate,
+			profile(plainSeed, { seedVectors: [plainSeedEntry] }),
+			CONTEXT,
+		);
+
+		expect(denseResult.score).toBe(plainResult.score);
+		expect(denseResult.profileSimilarity).toBe(plainResult.profileSimilarity);
+		expect(denseResult.maxSeedSimilarity).toBe(plainResult.maxSeedSimilarity);
+		expect(denseResult.qualifies).toBe(plainResult.qualifies);
+		expect(denseResult.themeCount).toBe(plainResult.themeCount);
+		expect(denseResult.specificScore).toBe(plainResult.specificScore);
+		expect(denseResult.sharedGenres).toBe(plainResult.sharedGenres);
 	});
 });

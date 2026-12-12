@@ -21,7 +21,7 @@ const unrelatedKey = responseCacheKey({ pathWithQuery: "/v1/admin/settings", coo
 
 test("a metadata refresh flushes cached catalog lists but leaves unrelated responses alone", async () => {
 	stubs.push(stubMethod(metadataRefreshService, "refresh", () => Promise.resolve({ metadataId: "m1", providerId: "tmdb" })));
-	const body = { etag: "e", body: "{}", expiresAt: Date.now() + 60_000, encoded: new Map() };
+	const body = { etag: "e", body: new TextEncoder().encode("{}"), bodyByteLength: 2, expiresAt: Date.now() + 60_000, encoded: new Map() };
 	setCachedResponseBody(listKey, body);
 	setCachedResponseBody(unrelatedKey, body);
 

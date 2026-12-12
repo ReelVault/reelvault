@@ -22,7 +22,10 @@ function driftExpression() {
 }
 
 const writer = createDerivedColumnWriter({
+	table: schema.metadata,
 	column: schema.metadata.castOrder,
+	primaryKeyColumn: schema.metadata.id,
+	set: { castOrder: castOrderExpression() },
 	expression: castOrderExpression(),
 	driftExpression: driftExpression(),
 });

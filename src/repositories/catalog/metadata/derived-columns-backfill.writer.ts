@@ -1,10 +1,12 @@
 import { SERVER_VERSION } from "@/config/version.constants";
 import { systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
+import { backfillDefaultVideoHeight } from "@/repositories/media/media-files/default-video-height.writer";
 import { backfillCastOrder } from "./cast-order.writer";
 import { backfillLatestMediaCreatedAt } from "./media-presence.writer";
 import { backfillHasPoster } from "./poster-presence.writer";
 import { backfillRatingValue } from "./rating-value.writer";
 import { backfillRuntimeSeconds } from "./runtime-seconds.writer";
+import { backfillSortTitleKey, backfillTitleKey } from "./sort-key.writer";
 
 /**
  * Internal `system_settings` key (not a defined, admin-facing setting) holding
@@ -20,6 +22,9 @@ const DERIVED_COLUMN_BACKFILLS: ReadonlyArray<() => Promise<void>> = [
 	backfillCastOrder,
 	backfillHasPoster,
 	backfillRatingValue,
+	backfillTitleKey,
+	backfillSortTitleKey,
+	backfillDefaultVideoHeight,
 ];
 
 /**

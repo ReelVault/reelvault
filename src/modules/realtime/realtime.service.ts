@@ -35,6 +35,26 @@ function legacyEnvelope(wire: RealtimeWireEvent): string {
 	return `${wire.compact.slice(0, wire.dataEnd)},"payload":${data},"occurredAt":${JSON.stringify(wire.timestamp)}}`;
 }
 
+/** Fixed bytes around the duplicated data and quoted timestamp in the legacy frame: `,"payload":`, `,"occurredAt":` and the closing brace. */
+const LEGACY_ENVELOPE_FIXED_BYTES = Buffer.byteLength(',"payload":', "utf8") + Buffer.byteLength(',"occurredAt":', "utf8") + 1;
+
+/**
+ * UTF-8 length of `legacyEnvelope(wire)` without building it, from one scan of
+ * the compact frame. The prefix before `data` (fixed keys, numeric version and
+ * seq, the ASCII event name and the ISO timestamp built in `serializeMessage`)
+ * is ASCII, so its byte length is the `dataStart` char offset and the data
+ * slice bytes follow from the compact total minus that prefix and the closing
+ * brace. The ISO timestamp is 24 ASCII chars needing no JSON escaping, so its
+ * quoted form is `timestamp.length + 2`. The data counts again for the
+ * `payload` alias; the replay budget keeps its exact legacy byte accounting.
+ */
+export function legacyByteLength(wire: RealtimeWireEvent): number {
+	const compactBytes = Buffer.byteLength(wire.compact, "utf8");
+	const dataBytes = compactBytes - wire.dataStart - 1;
+
+	return compactBytes - 1 + dataBytes + LEGACY_ENVELOPE_FIXED_BYTES + wire.timestamp.length + 2;
+}
+
 /** Decides whether an open socket may stay open; supplied by the composition root so this module needs no account data. */
 export type ConnectionAuthorizer = (connection: {
 	userId: string;
@@ -51,15 +71,21 @@ export class RealtimeService {
 	private readonly replayBuffer: BufferedRealtimeEvent[] = [];
 	private replayBufferBytes = 0;
 	private readonly now: () => number;
+	private readonly buildLegacyEnvelope: (wire: RealtimeWireEvent) => string;
 	private seq = 0;
 	private totalMessagesSent = 0;
 	private sweepTimer: RecurringTimer | null = null;
 	private authorizer: ConnectionAuthorizer | null = null;
 	private sweepTicks = 0;
 
-	/** `now` is a seam for the bounded replay window; production uses the wall clock. */
-	constructor(now: () => number = Date.now) {
+	/**
+	 * `now` is a seam for the bounded replay window; production uses the wall
+	 * clock. `buildLegacyEnvelope` is a seam so a test can count legacy builds;
+	 * production builds the frame lazily, only for a legacy socket.
+	 */
+	constructor(now: () => number = Date.now, buildLegacyEnvelope: (wire: RealtimeWireEvent) => string = legacyEnvelope) {
 		this.now = now;
+		this.buildLegacyEnvelope = buildLegacyEnvelope;
 		this.startStaleSweep();
 	}
 
@@ -135,7 +161,7 @@ export class RealtimeService {
 			const event = this.replayBuffer[index];
 			if (!event || event.seq <= request.since || !authorized.has(event.scope)) continue;
 			connection.lastReplayedSeq = event.seq;
-			this.sendOne(connection, connection.compact ? event.wire.compact : legacyEnvelope(event.wire));
+			this.sendOne(connection, connection.compact ? event.wire.compact : this.buildLegacyEnvelope(event.wire));
 		}
 
 		if (!connection.isResyncPending) return;
@@ -330,10 +356,10 @@ export class RealtimeService {
 		};
 		// Budget in legacy bytes: the cap must hold for a reconnecting legacy
 		// socket even though only the smaller compact frame is retained.
-		const bytes = Buffer.byteLength(legacyEnvelope(wire), "utf8");
+		const bytes = legacyByteLength(wire);
 		this.replayBuffer.push({ seq, at, scope, wire, bytes });
 		this.replayBufferBytes += bytes;
-		this.trimReplayBuffer();
+		this.trimReplayBuffer(at);
 
 		return wire;
 	}
@@ -378,8 +404,8 @@ export class RealtimeService {
 		return since < oldest - 1;
 	}
 
-	private trimReplayBuffer(): void {
-		const cutoff = this.now() - RESYNC_BUFFER_MAX_AGE_MS;
+	private trimReplayBuffer(at: number): void {
+		const cutoff = at - RESYNC_BUFFER_MAX_AGE_MS;
 		let oldest = this.replayBuffer[0];
 		while (
 			oldest &&
@@ -429,11 +455,18 @@ export class RealtimeService {
 	/** Sends each socket the wire shape it negotiated, returns how many were delivered. */
 	private dispatch(connections: Iterable<ClientConnection>, wire: RealtimeWireEvent): number {
 		let delivered = 0;
-		// One derivation serves every legacy socket in this fan-out; the compact
-		// form is already serialized and shared by all compact sockets.
-		const legacy = legacyEnvelope(wire);
+		// One derivation serves every legacy socket in this fan-out, built only
+		// when a legacy socket is present; the compact form is already
+		// serialized and shared by all compact sockets.
+		let legacy: string | undefined;
 		for (const conn of connections) {
-			const message = conn.compact ? wire.compact : legacy;
+			let message: string;
+			if (conn.compact) {
+				message = wire.compact;
+			} else {
+				legacy ??= this.buildLegacyEnvelope(wire);
+				message = legacy;
+			}
 			if (conn.resyncPending) {
 				if (!conn.queueWhileResyncing(message)) this.resetResyncQueue(conn);
 				continue;

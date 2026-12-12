@@ -1,5 +1,5 @@
 import { DomainError } from "@/utils/errors/domain.errors";
-import { isOriginAllowed, isWebSocketOriginAllowed } from "@/utils/http/origin-trust.utils";
+import { isRequestOriginAllowed, isWebSocketOriginAllowed } from "@/utils/http/origin-trust.utils";
 
 /**
  * Origin check for state-changing auth requests. Better Auth's own CSRF
@@ -23,7 +23,7 @@ export function assertAuthRequestOrigin(request: Request): void {
  */
 export function assertPresentOriginAllowed(request: Request): void {
 	const origin = request.headers.get("origin");
-	if (origin && !isOriginAllowed(origin, undefined, request.url)) {
+	if (origin && !isRequestOriginAllowed(request)) {
 		throw new DomainError("forbidden", "Request origin is not allowed", { code: "auth.origin_denied" });
 	}
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type CreatePlaybackSession, DEFAULT_BROWSER_CAPABILITIES } from "@reelvault/sdk/common";
+import type { CreatePlaybackSession } from "@reelvault/sdk/common";
 import { assertSafeId, parseCapabilities, toPlaybackSessionInput } from "./session-request.mapper";
 
 describe("session request mapper", () => {
@@ -9,19 +9,29 @@ describe("session request mapper", () => {
 		expect(() => assertSafeId("")).toThrow(expect.objectContaining({ category: "validation", code: "stream.id_invalid" }));
 	});
 
-	test("parseCapabilities splits, deduplicates and sorts codec lists", () => {
+	test("parseCapabilities splits, deduplicates and sorts codec lists under their canonical names", () => {
 		expect(parseCapabilities({ videoCodecs: "H264, hevc, h264", audioCodecs: " aac " })).toEqual({
-			videoCodecs: ["h264", "hevc"],
+			videoCodecs: ["h264", "h265"],
 			audioCodecs: ["aac"],
 			hdrTransfers: [],
 			maxBitrate: undefined,
 		});
 	});
 
+	test("parseCapabilities reads the names real clients send as the codecs files are normalized to", () => {
+		const capabilities = parseCapabilities({
+			videoCodecs: "avc1.640028,hvc1.1.6.L93.B0,hevc-10bit,av01.0.08M.08,vp09.00.10.08",
+			audioCodecs: "ec-3,e-ac-3,ac-3,mp4a.40.2,dca",
+		});
+
+		expect(capabilities.videoCodecs).toEqual(["av1", "h264", "h265", "h265-10bit", "vp9"]);
+		expect(capabilities.audioCodecs).toEqual(["aac", "ac3", "dts", "eac3"]);
+	});
+
 	test("parseCapabilities falls back to browser codecs for empty lists and keeps the bitrate cap", () => {
 		const capabilities = parseCapabilities({});
-		expect(capabilities.videoCodecs).toEqual(DEFAULT_BROWSER_CAPABILITIES.videoCodecs);
-		expect(capabilities.audioCodecs).toEqual(DEFAULT_BROWSER_CAPABILITIES.audioCodecs);
+		expect(capabilities.videoCodecs).toEqual(["av1", "h264", "h265", "vp9"]);
+		expect(capabilities.audioCodecs).toEqual(["aac", "mp3", "opus"]);
 		expect(parseCapabilities({ videoCodecs: "", maxBitrate: 8000 }).maxBitrate).toBe(8000);
 	});
 

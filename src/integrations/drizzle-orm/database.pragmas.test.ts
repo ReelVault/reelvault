@@ -1,9 +1,10 @@
+import type { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
-import { DatabaseFactory, queryCacheEntriesForMemoryKiB } from "./database.factory";
+import { DatabaseFactory, pageCacheKiBForMemoryKiB, queryCacheEntriesForMemoryKiB } from "./database.factory";
 
 const root = mkdtempSync(join(tmpdir(), "reelvault-pragmas-"));
 const created: DatabaseFactory[] = [];
@@ -21,11 +22,15 @@ function createFactory(totalMemoryKiB: number): DatabaseFactory {
 	return factory;
 }
 
-function pragmaValue(factory: DatabaseFactory, name: string): number {
-	const row = factory.sqlite.query(`PRAGMA ${name}`).get() as Record<string, unknown> | null;
+function pragmaValueOn(connection: Database, name: string): number {
+	const row = connection.query(`PRAGMA ${name}`).get() as Record<string, unknown> | null;
 	const value = row ? Object.values(row)[0] : undefined;
 
 	return typeof value === "number" ? value : Number(value);
+}
+
+function pragmaValue(factory: DatabaseFactory, name: string): number {
+	return pragmaValueOn(factory.sqlite, name);
 }
 
 afterAll(() => {
@@ -40,13 +45,25 @@ describe("database connection pragmas", () => {
 		expect(pragmaValue(factory, "temp_store")).toBe(1); // 1 = FILE
 		expect(pragmaValue(factory, "threads")).toBe(2);
 		expect(pragmaValue(factory, "mmap_size")).toBe(67_108_864);
+		expect(pragmaValue(factory, "cache_size")).toBe(-16_384); // 16 MiB page-cache floor, in KiB
 	});
 
-	test("uses four threads and maps the 819 MiB database with 10% headroom on a 32 GiB host", () => {
+	test("caps helper threads at two per connection and maps the 819 MiB database with 10% headroom on a 32 GiB host", async () => {
 		const factory = createFactory(32 * 1_024 * 1_024); // 32 GiB
 		expect(pragmaValue(factory, "temp_store")).toBe(2); // 2 = MEMORY
-		expect(pragmaValue(factory, "threads")).toBe(4);
+		// Measured flat from 0 to 4 on the real catalog (census, boot ANALYZE,
+		// CREATE INDEX); two per connection keeps the pair under Bun's
+		// MAX_WORKER_THREADS=8 build cap instead of saturating it.
+		expect(pragmaValue(factory, "threads")).toBe(2);
 		expect(pragmaValue(factory, "mmap_size")).toBe(944_662_118);
+
+		let txThreads: number | undefined;
+		await factory.transaction((tx) => {
+			txThreads = pragmaValueOn(tx.$client, "threads");
+
+			return Promise.resolve();
+		});
+		expect(txThreads).toBe(2);
 	});
 
 	test("sizes the compiled-statement cache from installed memory", () => {
@@ -54,7 +71,15 @@ describe("database connection pragmas", () => {
 		expect(queryCacheEntriesForMemoryKiB(4 * 1_024 * 1_024)).toBe(256);
 		expect(queryCacheEntriesForMemoryKiB(8 * 1_024 * 1_024)).toBe(512);
 		expect(queryCacheEntriesForMemoryKiB(64 * 1_024 * 1_024)).toBe(512);
-		expect(queryCacheEntriesForMemoryKiB(undefined)).toBe(512);
+		// Unknown RAM takes the minimum, like the RAM-scaled cache budgets.
+		expect(queryCacheEntriesForMemoryKiB(undefined)).toBe(128);
+	});
+
+	test("sizes the page cache from installed memory with the minimum for unknown RAM", () => {
+		expect(pageCacheKiBForMemoryKiB(1 * 1_024 * 1_024)).toBe(16_384);
+		expect(pageCacheKiBForMemoryKiB(8 * 1_024 * 1_024)).toBe(104_857);
+		expect(pageCacheKiBForMemoryKiB(32 * 1_024 * 1_024)).toBe(131_072);
+		expect(pageCacheKiBForMemoryKiB(undefined)).toBe(16_384);
 	});
 
 	test("refreshes planner statistics without leaving the analyze sample limit behind", async () => {

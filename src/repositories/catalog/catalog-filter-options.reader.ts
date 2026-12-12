@@ -215,6 +215,9 @@ async function readHdr(): Promise<CatalogFilterOption[]> {
 	]);
 }
 
+/** Work between hand-backs across the filter-option queries (the retention prune's slice). */
+const FILTER_OPTIONS_SLICE_MS = 2;
+
 /**
  * Reads every catalog filter value with one grouped query per source, never one query per row.
  * SQLite runs each query to completion on the calling thread, so the queries run one after
@@ -222,7 +225,7 @@ async function readHdr(): Promise<CatalogFilterOption[]> {
  * (about 30 ms on 50,000 titles), not for all ten.
  */
 export async function readCatalogFilterValues(): Promise<FilterValues> {
-	const yieldLoop = createLoopYielder(0);
+	const yieldLoop = createLoopYielder(FILTER_OPTIONS_SLICE_MS);
 	const genres = await readGenres();
 	await yieldLoop();
 	const libraries = await readLibraries();

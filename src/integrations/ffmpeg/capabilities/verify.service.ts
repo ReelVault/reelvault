@@ -128,7 +128,7 @@ function buildTestEncodeArgs(hw: DetectedHwaccel): string[] {
 }
 
 async function runTestEncode(hw: DetectedHwaccel): Promise<HwaccelVerification> {
-	const { exitCode, stderr } = await runFfmpegDiagnostic(buildTestEncodeArgs(hw), HW_VERIFY_TIMEOUT_MS);
+	const { exitCode, stderr } = await runFfmpegDiagnostic(buildTestEncodeArgs(hw), HW_VERIFY_TIMEOUT_MS, { stdout: "ignore" });
 
 	return { encoder: hw.h264Encoder, ...diagnosticResult(exitCode, stderr, "ffmpeg.hwaccel.verify_failed") };
 }
@@ -176,6 +176,7 @@ export async function runHwaccelDecodeTest(hw: DetectedHwaccel): Promise<DecodeT
 				probePath,
 			],
 			decodeTestTimeoutMs(),
+			{ stdout: "ignore" },
 		);
 		const generated = diagnosticResult(generate.exitCode, generate.stderr, "ffmpeg.decode_test.generate_failed");
 		if (!generated.ok) return generated;
@@ -183,6 +184,7 @@ export async function runHwaccelDecodeTest(hw: DetectedHwaccel): Promise<DecodeT
 		const decode = await runFfmpegDiagnostic(
 			[...FFMPEG_QUIET_ARGS, ...hardwareDecodeArgs(hw), "-i", probePath, "-frames:v", "2", "-f", "null", "-"],
 			decodeTestTimeoutMs(),
+			{ stdout: "ignore" },
 		);
 		return diagnosticResult(decode.exitCode, decode.stderr, "ffmpeg.decode_test.decode_failed");
 	});

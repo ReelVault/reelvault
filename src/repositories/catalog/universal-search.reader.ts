@@ -1,10 +1,13 @@
 import type { SearchResult, SearchResultType, UniversalSearchResponse } from "@reelvault/sdk/common";
 import { inArray, type SQL, sql } from "drizzle-orm";
 import { type SQLiteColumn, type SQLiteTable, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { MINUTE } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import { ftsMatchQuery } from "@/utils/media/media-match/fts-query.utils";
 import { normalizeSearchText, titlePrefixPatterns } from "@/utils/media/media-match/search-relevance.utils";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "./metadata-filters.utils";
@@ -26,6 +29,24 @@ const peopleFts = sqliteTable("people_fts", {
 
 const IMAGE_PATH_PREFIX = "/v1/images/";
 const YEAR_PATTERN = "[0-9][0-9][0-9][0-9]-*";
+
+/**
+ * Named entities (collections, genres, keywords, companies) have no FTS
+ * index, so a contains-match scans their table on every page. The matched
+ * rows depend only on the normalized needle, so they are cached per
+ * (needle, generation) — the generation is bumped by every catalog write
+ * path (see `clearUniversalSearchNamedCache`), retiring stale rows the way
+ * the similar-ids cache retires its windows. A cached page feeds the union
+ * as a VALUES branch, so titles/people still page in SQL and the total
+ * stays exact. Above the row cap a VALUES branch would bind more
+ * parameters than the scan costs, so those terms keep the scanning branch.
+ */
+const NAMED_SOURCE_CACHE_TTL_MS = 10 * MINUTE;
+const NAMED_SOURCE_CACHE_MAX_SIZE = 256;
+const NAMED_SOURCE_CACHE_MAX_WEIGHT = 8 * MIB;
+const NAMED_SOURCE_MAX_CACHED_ROWS = 512;
+/** Object and array overhead per cached named row, on top of its strings. */
+const NAMED_ROW_OVERHEAD_BYTES = 128;
 /** Ranking groups follow the SDK's type order; titles rank before all other entity kinds. */
 const TYPE_ORDER: Readonly<Record<SearchResultType, number>> = {
 	movie: 0,
@@ -63,6 +84,43 @@ interface NamedSource {
 	table: SQLiteTable & { id: SQLiteColumn; name: SQLiteColumn };
 	imageId?: SQLiteColumn | SQL | undefined;
 	subtitle?: SQLiteColumn | undefined;
+}
+
+/** One named-entity match, in the shape the union's named branch selects. */
+interface NamedHitRow {
+	id: string;
+	title: string;
+	subtitle: string | null;
+	imagePath: string | null;
+	rankTier: number;
+	rankSecondary: number;
+}
+
+type UniversalSearchClient = ReturnType<typeof databaseFactory.getClient>;
+
+function weighNamedRows(rows: readonly NamedHitRow[]): number {
+	let weight = 64;
+	for (const row of rows) {
+		weight += row.id.length + row.title.length + (row.subtitle?.length ?? 0) + (row.imagePath?.length ?? 0) + NAMED_ROW_OVERHEAD_BYTES;
+	}
+
+	return weight;
+}
+
+const namedSourceCache = new MemoryCache<NamedHitRow[]>({
+	ttlMs: NAMED_SOURCE_CACHE_TTL_MS,
+	maxSize: NAMED_SOURCE_CACHE_MAX_SIZE,
+	maxWeight: NAMED_SOURCE_CACHE_MAX_WEIGHT,
+	weigh: weighNamedRows,
+	name: "catalog.universalNamed",
+});
+
+let namedGeneration = 0;
+
+/** Drops the cached named-entity matches — call on catalog writes that can rename, add or remove one. */
+export function clearUniversalSearchNamedCache(): void {
+	namedGeneration++;
+	namedSourceCache.clear();
 }
 
 function typeSet(types: UniversalSearchInput["types"]): ReadonlySet<SearchResultType> | undefined {
@@ -134,6 +192,11 @@ function metadataPoster(metadataId: SQL): SQL {
 		where mi.metadata_id = ${metadataId} and mi.image_type = 'poster' limit 1)`;
 }
 
+/** A person's image is resolved only for the rows that survive paging, like a title's poster. */
+function personImage(personId: SQL): SQL {
+	return sql`(select pe.image_id from ${schema.people} pe where pe.id = ${personId} limit 1)`;
+}
+
 /** A collection has no image of its own; its poster comes from one of its titles. */
 function collectionPoster(collectionId: SQL): SQL {
 	return sql`(select mi.image_id from ${schema.metadataCollections} mc
@@ -161,13 +224,14 @@ function scoreExpression(): SQL {
 	end`;
 }
 
-function personFields(rankTier: SQL, rankSecondary: SQL, rankSource: number): SQL {
+/** Person hits carry no image; the outer page resolves it, so both branches stay on their index/FTS alone. */
+function personFields(id: SQLiteColumn, title: SQLiteColumn, rankTier: SQL, rankSecondary: SQL, rankSource: number): SQL {
 	return sql`
 		${"person"} as type,
-		${schema.people.id} as id,
-		${schema.people.name} as title,
+		${id} as id,
+		${title} as title,
 		null as subtitle,
-		${imageExpression(schema.people.imageId)} as imagePath,
+		null as imagePath,
 		null as year,
 		1 as rankGroup,
 		${rankTier} as rankTier,
@@ -196,6 +260,82 @@ function namedSource(source: NamedSource, needle: string, patterns: readonly str
 		${TYPE_ORDER[type]} as rankType
 		from ${table}
 		where ${filterLike(table.name, needle)}`;
+}
+
+/** The named branch's rows on their own, so a miss can cache them for later pages and terms. */
+function namedHitRows(
+	source: NamedSource,
+	needle: string,
+	patterns: readonly string[],
+	wordPatterns: readonly string[],
+	client: UniversalSearchClient,
+): NamedHitRow[] {
+	const { table } = source;
+	const tier = titleTier(needle, patterns, wordPatterns, [table.name]);
+	const subtitle = source.subtitle ?? sql`null`;
+
+	return client.all<NamedHitRow>(sql`select
+		${table.id} as id,
+		${table.name} as title,
+		${subtitle} as subtitle,
+		${imageExpression(source.imageId)} as imagePath,
+		${tier} as rankTier,
+		length(${table.name}) as rankSecondary
+		from ${table}
+		where ${filterLike(table.name, needle)}`);
+}
+
+/** Cached named rows as a VALUES branch: same columns and rank constants as `namedSource`, no table scan. */
+function namedValuesSource(source: NamedSource, rows: readonly NamedHitRow[]): SQL {
+	const rankGroup = TYPE_ORDER[source.type];
+	const values = sql.join(
+		rows.map((row) => sql`(${row.id}, ${row.title}, ${row.subtitle}, ${row.imagePath}, ${row.rankTier}, ${row.rankSecondary})`),
+		sql`, `,
+	);
+
+	return sql`select
+		${source.type} as type,
+		v.column1 as id,
+		v.column2 as title,
+		v.column3 as subtitle,
+		v.column4 as imagePath,
+		null as year,
+		${rankGroup} as rankGroup,
+		v.column5 as rankTier,
+		0 as rankSource,
+		v.column6 as rankSecondary,
+		${rankGroup} as rankType
+		from (values ${values}) as v`;
+}
+
+/**
+ * The named branch for one entity kind: cached rows when the needle was
+ * seen this generation, a fresh scan (now cached) on a miss, and the
+ * original scanning branch when the match set is too wide to cache.
+ * Returns nothing when the entity kind matched nothing.
+ */
+function namedBranch(
+	source: NamedSource,
+	needle: string,
+	patterns: readonly string[],
+	wordPatterns: readonly string[],
+	client: UniversalSearchClient,
+): SQL | undefined {
+	const key = `${namedGeneration}\u0000${source.type}\u0000${needle}`;
+	const cached = namedSourceCache.get(key);
+	if (cached !== null) {
+		if (cached.length === 0) return undefined;
+
+		return namedValuesSource(source, cached);
+	}
+
+	const rows = namedHitRows(source, needle, patterns, wordPatterns, client);
+	if (rows.length > NAMED_SOURCE_MAX_CACHED_ROWS) return namedSource(source, needle, patterns, wordPatterns);
+
+	namedSourceCache.set(key, rows);
+	if (rows.length === 0) return undefined;
+
+	return namedValuesSource(source, rows);
 }
 
 interface TitleSourceOptions {
@@ -250,7 +390,12 @@ function titleSources({ needle, patterns, wordPatterns, match, types, contentRat
 	];
 }
 
-/** People use the same split; `subtitle` carries the first cast role or crew job. */
+/**
+ * People use the same split; `subtitle` carries the first cast role or crew job.
+ * The FTS branch reads id and name from `people_fts` itself — trigger-maintained
+ * from `people`, so the values are the same — instead of joining `people` for
+ * every match only to fetch the image the outer page resolves anyway.
+ */
 function peopleSources(
 	needle: string,
 	patterns: readonly string[],
@@ -263,13 +408,13 @@ function peopleSources(
 	const columns = [schema.people.name];
 	const tier = titleTier(needle, patterns, wordPatterns, columns);
 	const prefix = prefixCondition(patterns, columns);
+	const ftsPrefix = prefixCondition(patterns, [peopleFts.name]);
 
 	return [
-		sql`select ${personFields(sql`3`, sql`bm25(${peopleFts}, 1.0)`, 1)}
+		sql`select ${personFields(peopleFts.personId, peopleFts.name, sql`3`, sql`bm25(${peopleFts}, 1.0)`, 1)}
 			from ${peopleFts}
-			join ${schema.people} on ${schema.people.id} = ${peopleFts.personId}
-			where ${peopleFts} match ${match} and not (${prefix})`,
-		sql`select ${personFields(tier, sql`length(${schema.people.name})`, 0)}
+			where ${peopleFts} match ${match} and not (${ftsPrefix})`,
+		sql`select ${personFields(schema.people.id, schema.people.name, tier, sql`length(${schema.people.name})`, 0)}
 			from ${schema.people}
 			where ${prefix}`,
 	];
@@ -306,8 +451,9 @@ export function searchUniversal({ q, types, page, limit, contentRatingPolicy }: 
 	if (!needle || patterns.length === 0 || !match) return Promise.resolve(emptyPage(page, limit));
 
 	const selected = typeSet(types);
-	// Lookup tables have no FTS index; escaped LIKE scans them, but they stay
-	// small and the union is still counted and paged as a whole in SQL.
+	// Lookup tables have no FTS index; their matches are cached per needle
+	// (see the named-source cache above), but the union is still
+	// counted and paged as a whole in SQL.
 	const namedSources: NamedSource[] = [
 		// Collection posters need a join through metadata_collections; the outer
 		// page query resolves them for the few rows it returns.
@@ -316,11 +462,17 @@ export function searchUniversal({ q, types, page, limit, contentRatingPolicy }: 
 		{ type: "keyword", table: schema.keywords },
 		{ type: "company", table: schema.companies, imageId: schema.companies.imageId, subtitle: schema.companies.originalName },
 	];
+	const client = databaseFactory.getClient();
 	const branches = [
 		...titleSources({ needle, patterns, wordPatterns, match, types: selected, contentRatingPolicy }),
 		...peopleSources(needle, patterns, wordPatterns, match, selected),
-		...namedSources.filter((source) => wanted(selected, source.type)).map((source) => namedSource(source, needle, patterns, wordPatterns)),
 	];
+	for (const source of namedSources) {
+		if (!wanted(selected, source.type)) continue;
+
+		const branch = namedBranch(source, needle, patterns, wordPatterns, client);
+		if (branch) branches.push(branch);
+	}
 	if (branches.length === 0) return Promise.resolve(emptyPage(page, limit));
 
 	const union = sql.join(branches, sql` union all `);
@@ -332,6 +484,7 @@ export function searchUniversal({ q, types, page, limit, contentRatingPolicy }: 
 		case when p.type = 'person' then ${personRole(sql`p.id`)} else p.subtitle end as subtitle,
 		case
 			when p.type in ('movie', 'tv_show') then ${IMAGE_PATH_PREFIX} || (${metadataPoster(sql`p.id`)})
+			when p.type = 'person' then ${IMAGE_PATH_PREFIX} || (${personImage(sql`p.id`)})
 			when p.type = 'collection' then ${IMAGE_PATH_PREFIX} || (${collectionPoster(sql`p.id`)})
 			else p.imagePath
 		end as imagePath,
@@ -339,7 +492,6 @@ export function searchUniversal({ q, types, page, limit, contentRatingPolicy }: 
 		from (select counted.* from (${countedUnion}) as counted
 			order by rankGroup, rankTier, rankSource, rankSecondary, rankType, id
 			limit ${limit} offset ${(page - 1) * limit}) as p`;
-	const client = databaseFactory.getClient();
 	const rows = client.all<HitRow & { total: number }>(pageQuery);
 	// A page past the end has no row to carry the count; probe it only then.
 	// On page 1 an empty page means the union had no hits at all, so its total is 0.

@@ -21,17 +21,22 @@ export class WorkerWatchdogService {
 	private readonly checkTimer = new RecurringTimer(
 		() => this.checkHealth(),
 		() => serverConfig.workers.scheduling.watchdogIntervalMs,
+		(error) => this.logger.error("Worker watchdog health check failed", error),
 	);
-	private readonly recoveryTimer = new RecurringTimer(async () => {
-		try {
-			await this.recoverOrphaned();
-		} catch {
-			// Orphan recovery is fire-and-forget; failures are logged inside.
-		}
-		// Idle servers skip the 5 s check. A poll wedged while no job was running
-		// must still be detected, so the always-on recovery tick covers that case.
-		if (!this.hasActiveWork()) this.runHealthCheck();
-	}, MINUTE);
+	private readonly recoveryTimer = new RecurringTimer(
+		async () => {
+			try {
+				await this.recoverOrphaned();
+			} catch {
+				// Orphan recovery is fire-and-forget; failures are logged inside.
+			}
+			// Idle servers skip the 5 s check. A poll wedged while no job was running
+			// must still be detected, so the always-on recovery tick covers that case.
+			if (!this.hasActiveWork()) this.runHealthCheck();
+		},
+		MINUTE,
+		(error) => this.logger.error("Worker watchdog recovery tick failed", error),
+	);
 	private getLastPollAtFn: () => number = () => Date.now();
 	private isPollInFlightFn: (() => boolean) | undefined;
 	private onStallDetectedFn: () => void = () => {

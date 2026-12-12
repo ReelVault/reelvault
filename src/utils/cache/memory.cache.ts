@@ -137,33 +137,36 @@ export class MemoryCache<T, K extends string = string> {
 	}
 
 	get(key: K): T | null {
-		const result = this.lookup(key);
+		const entry = this.lookup(key);
 
-		return result.hit ? result.value : null;
+		return entry ? entry.value : null;
 	}
 
 	/**
-	 * Presence-aware lookup. `get()` cannot distinguish a miss from a cached
-	 * `null`, which broke negative caching (a cached "not found" was re-queried).
+	 * Presence-aware lookup: returns the stored entry itself on a fresh hit,
+	 * `undefined` on a miss or expiry. `get()` cannot distinguish a miss from
+	 * a cached `null`, which broke negative caching (a cached "not found" was
+	 * re-queried), so presence-aware callers read the entry directly instead
+	 * of allocating a `{ hit, value }` result per call.
 	 */
-	private lookup(key: K): { hit: false } | { hit: true; value: T } {
+	private lookup(key: K): CacheEntry<T, K> | undefined {
 		if (storageDisabled) {
 			this.misses++;
 
-			return { hit: false };
+			return undefined;
 		}
 
 		const entry = this.cache.get(key);
 		if (!entry) {
 			this.misses++;
 
-			return { hit: false };
+			return undefined;
 		}
 
 		if (this.dropIfExpired(key, entry)) {
 			this.misses++;
 
-			return { hit: false };
+			return undefined;
 		}
 
 		this.hits++;
@@ -172,7 +175,7 @@ export class MemoryCache<T, K extends string = string> {
 		// oldest entry too, so the order matters even without an entry-count limit.
 		this.touch(entry);
 
-		return { hit: true, value: entry.value };
+		return entry;
 	}
 
 	set(key: K, value: T): void {
@@ -214,8 +217,8 @@ export class MemoryCache<T, K extends string = string> {
 	 * callers awaiting that key.
 	 */
 	getOrSet(key: K, loader: () => Promise<T>): Promise<T> {
-		const cached = this.lookup(key);
-		if (cached.hit) return Promise.resolve(cached.value);
+		const entry = this.lookup(key);
+		if (entry) return Promise.resolve(entry.value);
 
 		const inFlight = this.pending.get(key);
 		if (inFlight) return inFlight;
@@ -262,7 +265,7 @@ export class MemoryCache<T, K extends string = string> {
 		const result = new Map<K, T>();
 		for (const key of keys) {
 			const entry = this.lookup(key);
-			if (entry.hit) result.set(key, entry.value);
+			if (entry) result.set(key, entry.value);
 		}
 
 		return result;

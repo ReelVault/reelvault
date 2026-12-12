@@ -49,10 +49,29 @@ const normalizeFuzzyCache = new MemoryCache<string>({
 	name: NORMALIZE_FUZZY_CACHE_NAME,
 });
 
+/** The lowercased value when every code unit is ASCII, else null. ASCII has no combining marks or foldable letters, so lowercasing is the whole fuzzy normalization. */
+function asciiLowercase(value: string): string | null {
+	let hasUppercase = false;
+	for (let index = 0; index < value.length; index++) {
+		const code = value.charCodeAt(index);
+		if (code >= 128) return null;
+		if (code >= 65 && code <= 90) hasUppercase = true;
+	}
+
+	return hasUppercase ? value.toLowerCase() : value;
+}
+
 /** Lowercases and folds diacritics/ligatures so titles compare across languages and spellings. */
 export function normalizeForFuzzy(value: string): string {
 	const cached = normalizeFuzzyCache.get(value);
 	if (cached !== null) return cached;
+
+	const ascii = asciiLowercase(value);
+	if (ascii !== null) {
+		normalizeFuzzyCache.set(value, ascii);
+
+		return ascii;
+	}
 
 	// Strip first, fold second: a precomposed letter can decompose into a stroke
 	// letter plus a mark (`ǿ` → `ø` + acute), and the stroke letter is only
@@ -97,10 +116,153 @@ const ROMAN_NUMERALS: Record<string, string> = {
 // and a library scan normalizes every title it sees (a 2k bound thrashed on a 5k-title set).
 const normalizeTitleCache = new MemoryCache<string>({ ttlMs: -1, maxSize: 10_000, name: "normalize-title" });
 
+/** Whether the token `value[start..end)` equals `word`, ignoring ASCII case. */
+function tokenEqualsWord(value: string, start: number, end: number, word: string): boolean {
+	if (end - start !== word.length) return false;
+	for (let index = start; index < end; index++) {
+		let code = value.charCodeAt(index);
+		if (code >= 65 && code <= 90) code += 32;
+		if (code !== word.charCodeAt(index - start)) return false;
+	}
+
+	return true;
+}
+
+/** Whether the token is a roman numeral the full pipeline would rewrite to digits (codes below are for `i`, `v`, `x`). */
+function isRomanToken(value: string, start: number, end: number): boolean {
+	const firstCode = value.charCodeAt(start);
+	const first = firstCode >= 65 && firstCode <= 90 ? firstCode + 32 : firstCode;
+	switch (end - start) {
+		case 1:
+			return first === 105 || first === 118 || first === 120;
+		case 2: {
+			const secondCode = value.charCodeAt(start + 1);
+			const second = secondCode >= 65 && secondCode <= 90 ? secondCode + 32 : secondCode;
+			return (
+				(first === 105 && second === 105) ||
+				(first === 105 && second === 118) ||
+				(first === 118 && second === 105) ||
+				(first === 105 && second === 120)
+			);
+		}
+		case 3:
+			return tokenEqualsWord(value, start, end, "iii") || tokenEqualsWord(value, start, end, "vii");
+		case 4:
+			return tokenEqualsWord(value, start, end, "viii");
+		default:
+			return false;
+	}
+}
+
+/** Edition-noise tokens that match on their own, dispatched by length. */
+function isStandaloneEditionToken(value: string, start: number, end: number): boolean {
+	switch (end - start) {
+		case 4:
+			return tokenEqualsWord(value, start, end, "imax");
+		case 5:
+			return tokenEqualsWord(value, start, end, "uncut");
+		case 7:
+			return tokenEqualsWord(value, start, end, "unrated");
+		case 8:
+			return tokenEqualsWord(value, start, end, "extended");
+		case 10:
+			return tokenEqualsWord(value, start, end, "theatrical") || tokenEqualsWord(value, start, end, "remastered");
+		default:
+			return false;
+	}
+}
+
+/** Openers whose edition-noise match needs a following `cut`/`edition` token, dispatched by length. */
+function editionFollowUpToken(value: string, start: number, end: number): "cut" | "edition" | null {
+	switch (end - start) {
+		case 5:
+			return tokenEqualsWord(value, start, end, "final") ? "cut" : null;
+		case 7:
+			return tokenEqualsWord(value, start, end, "special") ? "edition" : null;
+		case 8:
+			if (tokenEqualsWord(value, start, end, "director") || tokenEqualsWord(value, start, end, "ultimate")) return "cut";
+
+			return null;
+		case 9:
+			return tokenEqualsWord(value, start, end, "directors") ? "cut" : null;
+		default:
+			return null;
+	}
+}
+
+/**
+ * The follow-up the next token must avoid, or "disqualify" when this token alone
+ * (leading "the", a completed edition phrase, a roman numeral, standalone edition
+ * noise) sends the title to the full pipeline.
+ */
+function nextEditionFollowUp(
+	value: string,
+	start: number,
+	end: number,
+	followUp: "cut" | "edition" | null,
+	isLeadingToken: boolean,
+): "disqualify" | "cut" | "edition" | null {
+	if (isLeadingToken && tokenEqualsWord(value, start, end, "the")) return "disqualify";
+	if (followUp === "cut" && tokenEqualsWord(value, start, end, "cut")) return "disqualify";
+	if (followUp === "edition" && tokenEqualsWord(value, start, end, "edition")) return "disqualify";
+	if (isRomanToken(value, start, end)) return "disqualify";
+	if (isStandaloneEditionToken(value, start, end)) return "disqualify";
+
+	return editionFollowUpToken(value, start, end);
+}
+
+/** Whether the code is an ASCII lowercase letter or a digit. */
+function isAsciiLowerOrDigit(code: number): boolean {
+	return (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
+}
+
+/**
+ * The normalized title when the full pipeline would only lowercase `value`, else null.
+ * Eligible titles are ASCII letters/digits joined by single spaces, with no leading
+ * "the" (unless it is the whole title), no roman-numeral token and no edition-noise
+ * match — punctuation, other whitespace and symbols all fall back to the full path.
+ */
+function tryAsciiNormalizeTitle(value: string): string | null {
+	const length = value.length;
+	if (length === 0) return "";
+	let hasUppercase = false;
+	let tokenStart = 0;
+	let editionFollowUp: "cut" | "edition" | null = null;
+
+	for (let index = 0; index <= length; index++) {
+		const atEnd = index === length;
+		const code = atEnd ? 32 : value.charCodeAt(index);
+		if (code === 32) {
+			if (index === tokenStart) return null;
+			const followUp = nextEditionFollowUp(value, tokenStart, index, editionFollowUp, !atEnd && tokenStart === 0);
+			if (followUp === "disqualify") return null;
+			editionFollowUp = followUp;
+			tokenStart = index + 1;
+			continue;
+		}
+		if (code >= 65 && code <= 90) {
+			hasUppercase = true;
+			continue;
+		}
+		if (isAsciiLowerOrDigit(code)) continue;
+
+		return null;
+	}
+
+	return hasUppercase ? value.toLowerCase() : value;
+}
+
 /** Strips diacritics, punctuation, edition tags, a leading "the", and normalizes roman numerals so titles compare fairly across languages/formats. */
 export function normalizeTitle(value: string): string {
 	const cached = normalizeTitleCache.get(value);
 	if (cached !== null) return cached;
+
+	const ascii = tryAsciiNormalizeTitle(value);
+	if (ascii !== null) {
+		normalizeTitleCache.set(value, ascii);
+
+		return ascii;
+	}
 
 	const withoutDiacritics = normalizeForFuzzy(value);
 	const withoutEdition = withoutDiacritics.replace(EDITION_NOISE, " ");
@@ -117,10 +279,18 @@ export function normalizeTitle(value: string): string {
 }
 
 /** The year a date text starts with (`2020`, `2020-05-01`); a longer digit run (`12345`) is no year. */
-const YEAR_PREFIX_REGEX = /^(\d{4})(?!\d)/;
-
 export function extractYear(date: string | undefined): number | undefined {
-	const year = Number(YEAR_PREFIX_REGEX.exec(date ?? "")?.[1]);
+	if (date === undefined || date.length < 4) return undefined;
+	const thousands = date.charCodeAt(0) - 48;
+	const hundreds = date.charCodeAt(1) - 48;
+	const tens = date.charCodeAt(2) - 48;
+	const ones = date.charCodeAt(3) - 48;
+	if (thousands < 0 || thousands > 9 || hundreds < 0 || hundreds > 9 || tens < 0 || tens > 9 || ones < 0 || ones > 9) return undefined;
+	if (date.length > 4) {
+		const fifth = date.charCodeAt(4) - 48;
+		if (fifth >= 0 && fifth <= 9) return undefined;
+	}
+	const year = thousands * 1000 + hundreds * 100 + tens * 10 + ones;
 
 	return year > 0 ? year : undefined;
 }

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { OutgoingNotification, PluginNotificationChannel } from "@reelvault/sdk/plugin";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { notificationChannelLimiter } from "@/services/notifications/delivery/notification-channel.limiter";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { dispatchNotificationToChannels, onNotificationChannelFailure, registerNotificationChannel } from "./notification-channel.registry";
 
@@ -29,7 +30,10 @@ function registerChannel(pluginId: string, pluginChannel: PluginNotificationChan
 	return unsubscribe;
 }
 
+const stubs: Array<{ restore(): void }> = [];
+
 afterEach(() => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 	for (const unsubscribe of unsubscribers.splice(0).toReversed()) unsubscribe();
 	systemSettingsStore.clearRuntimeValues();
 	notificationChannelLimiter.clear();
@@ -186,6 +190,67 @@ describe("notification channel failure reporting", () => {
 		} finally {
 			stop();
 		}
+	});
+
+	test("a limiter failure in one channel does not reject the dispatch or block the other channel", async () => {
+		const failure = new Error("limiter unavailable");
+		stubs.push(
+			stubMethod(notificationChannelLimiter, "decide", (key: string) => {
+				if (key === "plugin-limiter-broken:broken") throw failure;
+
+				return { allowed: true, digest: null };
+			}),
+		);
+		const brokenSeen: OutgoingNotification[] = [];
+		const okSeen: OutgoingNotification[] = [];
+		registerChannel("plugin-limiter-broken", channel("broken", brokenSeen));
+		registerChannel("plugin-limiter-ok", channel("working", okSeen));
+		const reports: Array<{ pluginId: string; channelId: string; message: string }> = [];
+		const stop = onNotificationChannelFailure((report) =>
+			reports.push({ pluginId: report.pluginId, channelId: report.channelId, message: report.message }),
+		);
+
+		try {
+			await expect(dispatchNotificationToChannels({ ...sample })).resolves.toBeUndefined();
+		} finally {
+			stop();
+		}
+
+		expect(brokenSeen).toHaveLength(0);
+		expect(okSeen.map((notification) => notification.id)).toEqual(["n-1"]);
+		expect(reports).toEqual([{ pluginId: "plugin-limiter-broken", channelId: "broken", message: "limiter unavailable" }]);
+	});
+
+	test("a setting read failure in one channel does not reject the dispatch or block the other channel", async () => {
+		const failure = new Error("settings unavailable");
+		const realGet = systemSettingsStore.get.bind(systemSettingsStore);
+		let reads = 0;
+		stubs.push(
+			stubMethod(systemSettingsStore, "get", (key: string) => {
+				reads++;
+				if (reads === 1) throw failure;
+
+				return realGet(key);
+			}),
+		);
+		const brokenSeen: OutgoingNotification[] = [];
+		const okSeen: OutgoingNotification[] = [];
+		registerChannel("plugin-settings-broken", channel("broken", brokenSeen));
+		registerChannel("plugin-settings-ok", channel("working", okSeen));
+		const reports: Array<{ pluginId: string; channelId: string; message: string }> = [];
+		const stop = onNotificationChannelFailure((report) =>
+			reports.push({ pluginId: report.pluginId, channelId: report.channelId, message: report.message }),
+		);
+
+		try {
+			await expect(dispatchNotificationToChannels({ ...sample })).resolves.toBeUndefined();
+		} finally {
+			stop();
+		}
+
+		expect(brokenSeen).toHaveLength(0);
+		expect(okSeen.map((notification) => notification.id)).toEqual(["n-1"]);
+		expect(reports).toEqual([{ pluginId: "plugin-settings-broken", channelId: "broken", message: "settings unavailable" }]);
 	});
 
 	test("removing a failure listener stops later failure reports", async () => {

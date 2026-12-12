@@ -1,10 +1,11 @@
-import { and, asc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { MINUTE, serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
@@ -14,6 +15,7 @@ import { refreshHasPoster } from "@/repositories/catalog/metadata/poster-presenc
 import { peopleRepository } from "@/repositories/catalog/people.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { assertExists, DomainError } from "@/utils/errors/domain.errors";
 import { normalizePath } from "@/utils/filesystem/path.utils";
@@ -41,6 +43,9 @@ const AVATAR_URL_IMAGE_PREFIX = "/v1/images/";
 
 /** Keyset page size for image sweep queries (optimization candidates, orphan scan). */
 const IMAGE_SWEEP_PAGE_SIZE = 1000;
+
+/** Work between event-loop hand-backs during the orphan sweep (the retention prune's slice). */
+const IMAGE_SWEEP_SLICE_MS = 2;
 
 const IMAGE_FILE_CACHE_TTL_MS = 30 * MINUTE;
 const IMAGE_FILE_CACHE_MAX_ENTRIES = 5000;
@@ -130,6 +135,16 @@ const overrides = {
 	},
 
 	async findOutdatedImageIds(currentVersion: number) {
+		const outdated = or(isNull(schema.images.optimizationVersion), lt(schema.images.optimizationVersion, currentVersion));
+		// Probe first: the version index answers "any outdated?" without the ordered
+		// keyset sweep walking the PK index over a library where nothing matches.
+		const [probe] = await databaseFactory
+			.getClient()
+			.select({ count: sql<number>`count(*)`.mapWith(Number) })
+			.from(schema.images)
+			.where(outdated);
+		if ((probe?.count ?? 0) === 0) return [];
+
 		// Keyset-paged sweep — the optimization worker only needs the id list, but a
 		// single SELECT over a huge library would pin the event loop.
 		const ids: string[] = [];
@@ -140,12 +155,7 @@ const overrides = {
 					.getClient()
 					.select({ id: schema.images.id })
 					.from(schema.images)
-					.where(
-						and(
-							or(isNull(schema.images.optimizationVersion), lt(schema.images.optimizationVersion, currentVersion)),
-							cursor ? gt(schema.images.id, cursor) : undefined,
-						),
-					)
+					.where(and(outdated, cursor ? gt(schema.images.id, cursor) : undefined))
 					.orderBy(asc(schema.images.id))
 					.limit(IMAGE_SWEEP_PAGE_SIZE),
 			onPage: (rows) => {
@@ -188,13 +198,19 @@ const overrides = {
 		fileReadCache.delete(imageId);
 	},
 
-	async findAllImageStorageIdentifiers(tx?: DatabaseTransaction): Promise<{ localPaths: Set<string>; imageIds: Set<string> }> {
+	/**
+	 * Every local path an image row claims, normalized. Keyset-paged with an
+	 * event-loop hand-back between pages: SQLite reads are synchronous, so
+	 * without it one orphan sweep would starve HTTP for its full duration.
+	 * Image ids are deliberately not collected here — the purge only needs
+	 * the `.cache/` filename prefixes actually on disk, which
+	 * `findExistingImageIds` probes instead of a second full-library set.
+	 */
+	async findAllImageLocalPaths(tx?: DatabaseTransaction): Promise<Set<string>> {
 		const client = databaseFactory.getClient({ tx });
 		const localPaths = new Set<string>();
-		const imageIds = new Set<string>();
+		const yieldLoop = createLoopYielder(IMAGE_SWEEP_SLICE_MS);
 
-		// Keyset-paged sweep — orphan detection still needs the full set, but the
-		// query must not materialize every row in one go.
 		await collectKeysetPages({
 			pageSize: IMAGE_SWEEP_PAGE_SIZE,
 			fetchPage: (cursor) =>
@@ -210,13 +226,24 @@ const overrides = {
 			onPage: (rows) => {
 				for (const row of rows) {
 					if (row.localPath) localPaths.add(normalizePath(row.localPath));
-
-					imageIds.add(row.id);
 				}
 			},
+			betweenPages: () => yieldLoop(),
 		});
 
-		return { localPaths, imageIds };
+		return localPaths;
+	},
+
+	/** Which of the given ids have an image row — the orphan purge's `.cache/` prefix probe. */
+	async findExistingImageIds(imageIds: readonly string[]): Promise<Set<string>> {
+		if (imageIds.length === 0) return new Set<string>();
+
+		const client = databaseFactory.getClient();
+		const existing = await mapChunked(imageIds, async (chunkItems) =>
+			client.select({ id: schema.images.id }).from(schema.images).where(inArray(schema.images.id, chunkItems)),
+		);
+
+		return new Set(existing.map((row) => row.id));
 	},
 
 	async getMetadataTarget(metadataId: string, type: CatalogImageType): Promise<ImageOwnerTarget> {

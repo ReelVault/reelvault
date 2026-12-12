@@ -7,9 +7,9 @@
  * temporary directory so every iteration is a cold census and the catalog copy
  * is never written to. The two large statements are checked against
  * `EXPLAIN QUERY PLAN`: the role-weight scan must ride the covering crew index
- * without a GROUP BY temp B-tree, the credit document frequency must not
- * materialize a second DISTINCT temp B-tree over the crew table, and both
- * junctions of the keyword×genre concentration must stream in one scan.
+ * without a GROUP BY temp B-tree, each kept-job credit slice must ride the same
+ * index without a temp B-tree, and both junctions of the keyword×genre
+ * concentration must stream in one scan.
  * Pinned values cover the credit and keyword document frequencies and the
  * concentration of a real keyword on the catalog.
  */
@@ -35,9 +35,8 @@ const PINNED_KEYWORD_DF = 666;
 const PINNED_KEYWORD_CONCENTRATION = 0.15643139542406415;
 const PINNED_KEYWORD_CONCENTRATION_COUNT = 12669;
 
-/** The credit scan emitted by `readRecommendationFeatureStats` (roles bound from `findCrewRoleWeights`). */
-const CREDIT_DF_SQL = `SELECT person_id AS id, COUNT(DISTINCT metadata_id) AS df
-	FROM metadata_crew WHERE job IN (SELECT value FROM json_each(?)) GROUP BY person_id`;
+/** One kept-job slice of the credit document-frequency stream in `readRecommendationFeatureStats`. */
+const CREDIT_DF_SQL = "SELECT person_id, metadata_id FROM metadata_crew WHERE job = ? ORDER BY person_id ASC, metadata_id ASC";
 
 function assertResults(weights: ReadonlyMap<string, number>, stats: RecommendationFeatureStats): string {
 	if (weights.size !== 28 || weights.get("Director") !== DIRECTOR_WEIGHT) {
@@ -70,7 +69,7 @@ function planOf(sqlite: Database, sql: string, params: SQLQueryBindings[] = []):
 	return rows.map((row) => row.detail.trim());
 }
 
-function assertPlans(sqlite: Database, rolesJson: string): void {
+function assertPlans(sqlite: Database): void {
 	const rolePlan = planOf(sqlite, "SELECT job, metadata_id FROM metadata_crew ORDER BY job ASC, person_id ASC, metadata_id ASC");
 	if (!rolePlan.includes("SCAN metadata_crew USING COVERING INDEX metadata_crew_job_person_metadata_idx")) {
 		throw new Error("role weights no longer scan the covering crew index");
@@ -79,9 +78,12 @@ function assertPlans(sqlite: Database, rolesJson: string): void {
 		throw new Error(`role weights gained a temp B-tree: ${rolePlan.join(" | ")}`);
 	}
 
-	const creditPlan = planOf(sqlite, CREDIT_DF_SQL, [rolesJson]);
-	if (creditPlan.some((line) => line.includes("FOR DISTINCT"))) {
-		throw new Error(`credit document frequency materializes a second DISTINCT temp B-tree: ${creditPlan.join(" | ")}`);
+	const creditPlan = planOf(sqlite, CREDIT_DF_SQL, ["Director"]);
+	if (!creditPlan.some((line) => line.includes("SEARCH metadata_crew USING COVERING INDEX metadata_crew_job_person_metadata_idx"))) {
+		throw new Error(`credit document frequency no longer rides the covering crew index: ${creditPlan.join(" | ")}`);
+	}
+	if (creditPlan.some((line) => line.includes("TEMP B-TREE"))) {
+		throw new Error(`credit document frequency gained a temp B-tree: ${creditPlan.join(" | ")}`);
 	}
 
 	// The concentration census streams both junctions and counts pairs in memory;
@@ -109,8 +111,8 @@ if (dbPath) {
 		try {
 			const weights = reader.findCrewRoleWeights();
 			const stats = reader.findRecommendationFeatureStats();
-			const rolesJson = assertResults(weights, stats);
-			assertPlans(sqlite, rolesJson);
+			assertResults(weights, stats);
+			assertPlans(sqlite);
 
 			const timings: Array<[string, string, string, string]> = [];
 			for (const [name, read] of [

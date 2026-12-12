@@ -16,14 +16,16 @@ import { isNotNullish } from "@/utils/types/type.utils";
  * The "more like this" scoring pass depends only on the source title's traits,
  * but a viewer's rating ceiling filters the ranked page before it is paged, so
  * the cache key carries that ceiling: profiles sharing a ceiling share one
- * ranked id page. The TTL outlives the client's 60 s max-age; a generation
- * prefix makes every catalog write an atomic invalidation, including a load
- * that raced the write.
+ * cached ranked window and slice their page from it. The TTL outlives the
+ * client's 60 s max-age; a generation prefix makes every catalog write an
+ * atomic invalidation, including a load that raced the write.
  */
 const SIMILAR_IDS_TTL_MS = 10 * MINUTE;
 /** A cached id is a UUID string plus its array slot; the rest covers the page object. */
 const SIMILAR_ID_BYTES = 96;
 const SIMILAR_PAGE_OVERHEAD_BYTES = 256;
+/** Ranked ids cached per title and ceiling. At ~96 B per id a full window weighs ~49 KiB, inside the RAM-scaled budgets below; pages ending past it rank in SQL. */
+const SIMILAR_IDS_WINDOW = 512;
 
 export function weighSimilarIds(page: { ids: string[]; total: number }): number {
 	return page.ids.length * SIMILAR_ID_BYTES + SIMILAR_PAGE_OVERHEAD_BYTES;
@@ -329,6 +331,17 @@ function pageIds(rows: RankedRow[], limit: number): string[] {
 	return (rows.length > limit ? rows.slice(0, limit) : rows).map((row) => row.id);
 }
 
+function sliceSimilarWindow(ranked: { ids: string[]; total: number }, limit: number, offset: number): { ids: string[]; total: number } {
+	return { ids: ranked.ids.slice(offset, offset + limit), total: ranked.total };
+}
+
+/** A window holds every ranked id when its length reaches the total; otherwise only pages ending inside it can slice. */
+function canServeFromSimilarWindow(ranked: { ids: string[]; total: number }, limit: number, offset: number): boolean {
+	if (limit < 0 || offset < 0) return false;
+
+	return ranked.ids.length >= ranked.total || offset + limit <= ranked.ids.length;
+}
+
 function rankSimilarIds(
 	client: MoreLikeThisClient,
 	metadataId: string,
@@ -388,19 +401,22 @@ export async function getMoreLikeThis<F extends string>(
 	},
 ): Promise<{ total: number; data: Array<SelectFields<MetadataWithRelation, F>> }> {
 	const client = databaseFactory.getClient({ tx });
-	// The generation prefix retires a page the moment a catalog write clears the
-	// cache, so a load that started before the write cannot republish old traits.
-	// Traits (and therefore ranking) are viewer-independent; the rating ceiling
-	// is part of the key because it filters the page before paging, and fields
-	// only shape the hydration below, which runs once per request.
+	// The generation prefix retires a window the moment a catalog write clears
+	// the cache, so a load that started before the write cannot republish old
+	// traits. Traits (and therefore ranking) are viewer-independent; the rating
+	// ceiling is part of the key because it filters the page before paging, and
+	// fields only shape the hydration below, which runs once per request.
 	let ratingKey = "all-ratings";
 	if (contentRatingPolicy) {
 		ratingKey = `${contentRatingPolicy.includeUnrated}:${[...contentRatingPolicy.allowedRatings].toSorted().join("|")}`;
 	}
-	const cacheKey = `${similarGeneration}\u0000${metadataId}\u0000${limit}\u0000${offset}\u0000${ratingKey}`;
+	const cacheKey = `${similarGeneration}\u0000${metadataId}\u0000${ratingKey}`;
 	const shared = preFetchedSource === undefined && tx === undefined;
-	const cached = shared ? similarIdsCache.get(cacheKey) : undefined;
-	let page = cached;
+	const cached = shared ? similarIdsCache.get(cacheKey) : null;
+	let page: { ids: string[]; total: number } | undefined;
+	if (cached !== null && canServeFromSimilarWindow(cached, limit, offset)) {
+		page = sliceSimilarWindow(cached, limit, offset);
+	}
 
 	if (!page) {
 		let source = preFetchedSource;
@@ -413,8 +429,18 @@ export async function getMoreLikeThis<F extends string>(
 			}
 		}
 
-		page = rankSimilarIds(client, metadataId, source, { limit, offset, tx, contentRatingPolicy });
-		if (shared) similarIdsCache.set(cacheKey, page);
+		if (shared && limit >= 0 && offset >= 0 && offset + limit <= SIMILAR_IDS_WINDOW) {
+			const ranked = rankSimilarIds(client, metadataId, source, {
+				limit: SIMILAR_IDS_WINDOW,
+				offset: 0,
+				tx,
+				contentRatingPolicy,
+			});
+			similarIdsCache.set(cacheKey, ranked);
+			page = sliceSimilarWindow(ranked, limit, offset);
+		} else {
+			page = rankSimilarIds(client, metadataId, source, { limit, offset, tx, contentRatingPolicy });
+		}
 	}
 
 	const { ids, total } = page;

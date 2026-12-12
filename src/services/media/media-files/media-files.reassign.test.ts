@@ -21,7 +21,13 @@ afterEach(() => {
 test("moving a file to another movie stores the new title and drops the cached title lists", async () => {
 	const mediaFileId = await insertMovieMediaFile(db.client(), "/movies/wrong.mkv", "wrong-title");
 	await insertMovieMediaFile(db.client(), "/movies/right.mkv", "right-title");
-	setCachedResponseBody(metadataListKey, { etag: "e", body: "[]", expiresAt: Date.now() + 60_000, encoded: new Map() });
+	setCachedResponseBody(metadataListKey, {
+		etag: "e",
+		body: new TextEncoder().encode("[]"),
+		bodyByteLength: 2,
+		expiresAt: Date.now() + 60_000,
+		encoded: new Map(),
+	});
 
 	await mediaService.reassign(mediaFileId, { targetMetadataId: "right-title" });
 

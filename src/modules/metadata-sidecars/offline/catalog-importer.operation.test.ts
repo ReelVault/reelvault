@@ -36,6 +36,16 @@ describe("insertMetadataRow", () => {
 		expect(storedReleaseDate(database, "movie-2")).toBe("1999-01-01");
 	});
 
+	test("stores the folded title keys for an accented title", async () => {
+		const database = await createDatabase();
+		insertMetadataRow(database, { id: "movie-4", type: "movie", document: movieDocument({ title: "Łowca" }), now: NOW });
+
+		const stored = database
+			.query<{ title_key: string; sort_title_key: string }, [string]>("SELECT title_key, sort_title_key FROM metadata WHERE id = ?")
+			.get("movie-4");
+		expect(stored).toEqual({ title_key: "lowca", sort_title_key: "lowca" });
+	});
+
 	test("keeps the full release date the document names", async () => {
 		const database = await createDatabase();
 		insertMetadataRow(database, {

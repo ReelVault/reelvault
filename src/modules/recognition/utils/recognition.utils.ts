@@ -23,11 +23,19 @@ const EXT_PATTERN = /\.(?:mkv|mp4|avi|mov|wmv|flv|webm|m4v|ts|m2ts|vob|ogv|divx|
 const SERIES_PATTERN =
 	/^(?:(?<title>.+?)(?:[\s._(-]+)(?:(?<year>(?:19|20)\d{2})(?:-(?:19|20)?\d{2})?)?(?:\))?(?:[\s._(-]+)?)?(?<episodeMarker>(?:s\d{1,4}e\d{1,4}(?!\d)|\d{1,2}x\d{1,2})(?:(?:-e?|[._ ]{1,2}e|e)\d{1,3}(?!\d))?)/i;
 const DOT_UNDERSCORE_PATTERN = /[._]/g;
+const WHITESPACE_PATTERN = /\s+/g;
 /** Separators and an opening bracket left dangling in front of the year that was cut off. */
 const TITLE_TAIL_PATTERN = /[\s._([-]+$/;
+/** A provider tag opens with one of these brackets; without one the strip cannot match. */
+const PROVIDER_TAG_OPEN_PATTERN = /[[{(]/;
+/**
+ * Superset of `SERIES_PATTERN`'s episode marker (`s\d+e\d+` contains `s\d`,
+ * `\d+x\d+` contains `\dx\d`): names without it skip the anchored series scan.
+ */
+const SERIES_MARKER_PREFILTER = /(?:s\d|\dx\d)/i;
 
 function cleanTitle(str: string): string {
-	return str.replaceAll(DOT_UNDERSCORE_PATTERN, " ").replaceAll(/\s+/g, " ").trim();
+	return str.replaceAll(DOT_UNDERSCORE_PATTERN, " ").replaceAll(WHITESPACE_PATTERN, " ").trim();
 }
 
 /**
@@ -90,34 +98,25 @@ export function parseFileName(fileName: string, providerIds: readonly string[] =
 }
 
 function parseFileNameUncached(fileName: string, providerIds: readonly string[]): MediaIdentity | null {
-	const nameWithoutExt = stripProviderIdTags(fileName.replace(EXT_PATTERN, ""), providerIds);
+	let nameWithoutExt = fileName.replace(EXT_PATTERN, "");
+	if (PROVIDER_TAG_OPEN_PATTERN.test(nameWithoutExt)) {
+		nameWithoutExt = stripProviderIdTags(nameWithoutExt, providerIds);
+	}
 
 	// 1. Series marker (SxxExx / NxN): title/year come from the anchored
 	// pattern, the season/episode numbers from the shared extractor.
-	const seriesMatch = SERIES_PATTERN.exec(nameWithoutExt);
-	if (seriesMatch?.groups) {
-		const { title, year, episodeMarker } = seriesMatch.groups;
-		const { season, episode, episodeEnd } = extractSeasonEpisode(episodeMarker ?? "");
-
-		if (episode !== undefined) {
-			return {
-				title: cleanTitle((title ?? nameWithoutExt).replace(RESOLUTION_NOISE, "")),
-				type: "episode",
-				season,
-				episode,
-				...(episodeEnd === undefined ? {} : { episodeEnd }),
-				year: year ? Number.parseInt(year, 10) : undefined,
-			};
-		}
+	if (SERIES_MARKER_PREFILTER.test(nameWithoutExt)) {
+		const episode = parseEpisodeWithMarker(nameWithoutExt);
+		if (episode) return episode;
 	}
 
 	// 2. If no season was found, look for a movie with a year
-	const movie = parseMovieWithYear(nameWithoutExt);
+	const { identity: movie, head } = parseMovieWithYear(nameWithoutExt);
 	if (movie) return movie;
 
 	// 3. Fallback — no year and no season pattern in the name: strip scene noise and treat the rest as the title
-	const stripped = nameWithoutExt.replace(SCENE_NOISE, "").trim();
-	const title = cleanTitle(stripped || nameWithoutExt);
+	const strippedHead = head?.trim() ?? "";
+	const title = cleanTitle(strippedHead === "" ? nameWithoutExt : strippedHead);
 	if (!title) return null;
 
 	return {
@@ -127,29 +126,60 @@ function parseFileNameUncached(fileName: string, providerIds: readonly string[])
 	};
 }
 
+/** Episode identity when the name carries an SxxExx / NxN marker, else `null`. */
+function parseEpisodeWithMarker(nameWithoutExt: string): MediaIdentity | null {
+	const seriesMatch = SERIES_PATTERN.exec(nameWithoutExt);
+	if (!seriesMatch?.groups) return null;
+
+	const { title, year, episodeMarker } = seriesMatch.groups;
+	const { season, episode, episodeEnd } = extractSeasonEpisode(episodeMarker ?? "");
+	if (episode === undefined) return null;
+
+	return {
+		title: cleanTitle((title ?? nameWithoutExt).replace(RESOLUTION_NOISE, "")),
+		type: "episode",
+		season,
+		episode,
+		...(episodeEnd === undefined ? {} : { episodeEnd }),
+		year: year ? Number.parseInt(year, 10) : undefined,
+	};
+}
+
 /**
  * Movie names that carry a year: `Title (YYYY) ...` / `Title.YYYY.1080p...` (the LAST year before
  * the scene noise wins, so "Blade Runner 2049 (2017)" is the 2017 film) and year-first names such as
- * `(1993) Title` / `1993 - Title`.
+ * `(1993) Title` / `1993 - Title`. `head` is the scene-noise-stripped name, returned so the no-year
+ * fallback reuses it instead of stripping twice; `undefined` when the leading-year branch returned
+ * before any stripping was needed.
  */
-function parseMovieWithYear(name: string): MediaIdentity | null {
+function parseMovieWithYear(name: string): { identity: MediaIdentity | null; head: string | undefined } {
 	const leading = name.match(LEADING_YEAR_PATTERN)?.groups;
 	const leadingTitle = leading?.title?.replace(SCENE_NOISE, "");
 	if (leading && leadingTitle && !BRACKETED_YEAR_PATTERN.test(leadingTitle)) {
 		const title = cleanTitle(leadingTitle);
-		if (title) return { title, type: "movie", year: Number.parseInt(leading.parenYear ?? leading.dashYear ?? "", 10) };
+		if (title) {
+			return {
+				identity: { title, type: "movie", year: Number.parseInt(leading.parenYear ?? leading.dashYear ?? "", 10) },
+				head: undefined,
+			};
+		}
 	}
 
 	const head = name.replace(SCENE_NOISE, "");
 	let lastYear: RegExpExecArray | undefined;
-	for (const match of head.matchAll(YEAR_TOKEN_PATTERN)) lastYear = match;
+	YEAR_TOKEN_PATTERN.lastIndex = 0;
+	let match = YEAR_TOKEN_PATTERN.exec(head);
+	while (match !== null) {
+		lastYear = match;
+		match = YEAR_TOKEN_PATTERN.exec(head);
+	}
 
-	if (lastYear?.index === undefined || !lastYear.groups?.year) return null;
+	if (lastYear?.index === undefined || !lastYear.groups?.year) return { identity: null, head };
 
 	const title = cleanTitle(head.slice(0, lastYear.index).replace(TITLE_TAIL_PATTERN, ""));
-	if (!title) return null;
+	if (!title) return { identity: null, head };
 
-	return { title, type: "movie", year: Number.parseInt(lastYear.groups.year, 10) };
+	return { identity: { title, type: "movie", year: Number.parseInt(lastYear.groups.year, 10) }, head };
 }
 
 /**

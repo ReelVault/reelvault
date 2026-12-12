@@ -53,3 +53,16 @@ export async function hasCachedSubtitleVtt(subtitlesRoot: string, subtitleId: st
 
 	return false;
 }
+
+/**
+ * Whether the sidecar folder beside the video holds this rendition. The scan
+ * roots only cover sidecars at a library root, so pre-extraction probes this
+ * one location directly for videos in subfolders.
+ */
+export async function hasSidecarCachedSubtitleVtt(subtitlesRoot: string, subtitleId: string, mediaFilePath: string): Promise<boolean> {
+	const locations = subtitleVttLocations(subtitlesRoot, mediaFilePath, subtitleId);
+	const sidecar = locations.at(-1);
+	if (sidecar === undefined || locations.length < 3) return false;
+
+	return isSubpath(sidecar.path, sidecar.root) && (await fileExists(sidecar.path));
+}

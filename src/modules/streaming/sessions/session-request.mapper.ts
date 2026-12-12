@@ -1,5 +1,10 @@
 import { DEFAULT_BROWSER_CAPABILITIES } from "@reelvault/sdk/common";
-import { HDR_TRANSFER_ALLOWLIST } from "@/modules/streaming/decisions/codec-maps.constants";
+import {
+	AUDIO_CODEC_MAP,
+	HDR_TRANSFER_ALLOWLIST,
+	normalizeClientCodecs,
+	VIDEO_CODEC_MAP,
+} from "@/modules/streaming/decisions/codec-maps.constants";
 import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
 import type { CreatePlaybackSessionWithHdr, PlaybackSessionInput } from "@/modules/streaming/streaming.types";
 import { normalizeStringList } from "@/modules/streaming/utils/string-list.utils";
@@ -33,8 +38,9 @@ export function parseCapabilities(query: {
 	const hdrTransfers = parseList(query.hdrTransfers).filter((transfer) => HDR_TRANSFER_ALLOWLIST.has(transfer));
 
 	return {
-		videoCodecs: videoCodecs.length > 0 ? videoCodecs : DEFAULT_BROWSER_CAPABILITIES.videoCodecs,
-		audioCodecs: audioCodecs.length > 0 ? audioCodecs : DEFAULT_BROWSER_CAPABILITIES.audioCodecs,
+		// Clients name codecs their own way (hevc/hvc1, avc1.64001f, ec-3): files are compared by canonical name.
+		videoCodecs: normalizeClientCodecs(videoCodecs.length > 0 ? videoCodecs : DEFAULT_BROWSER_CAPABILITIES.videoCodecs, VIDEO_CODEC_MAP),
+		audioCodecs: normalizeClientCodecs(audioCodecs.length > 0 ? audioCodecs : DEFAULT_BROWSER_CAPABILITIES.audioCodecs, AUDIO_CODEC_MAP),
 		hdrTransfers,
 		maxBitrate: query.maxBitrate,
 	};

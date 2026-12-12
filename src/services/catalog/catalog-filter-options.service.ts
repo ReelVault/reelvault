@@ -1,9 +1,8 @@
 import type { CatalogFilterOptions } from "@reelvault/sdk/common";
 import { readCatalogFilterValues } from "@/repositories/catalog/catalog-filter-options.reader";
+import { catalogFilterOptionsCache } from "./catalog-filter-options.cache";
 
-/** Server-driven filter values for the catalog, with the time they were computed. */
+/** Server-driven filter values for the catalog, served from the global cache with the time they were computed. */
 export async function getCatalogFilterOptions(): Promise<CatalogFilterOptions> {
-	const values = await readCatalogFilterValues();
-
-	return { ...values, updatedAt: new Date().toISOString() };
+	return await catalogFilterOptionsCache.getCatalogFilterOptions(readCatalogFilterValues);
 }

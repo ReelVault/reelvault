@@ -248,3 +248,12 @@ export class BatchGarbageCollector {
 		}
 	}
 }
+
+/**
+ * One deferred forced purge for the end of a known transient (e.g. the census
+ * refresh): `gc(true)` also returns the freed pages to the OS, unlike the
+ * eden-only `gc(false)` above. Off the request path only — never per request.
+ */
+export function deferGarbagePurge(collect: () => void = () => setTimeout(() => gc(true), 0).unref()): void {
+	collect();
+}

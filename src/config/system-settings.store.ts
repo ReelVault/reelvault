@@ -1,6 +1,12 @@
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
-import { isSystemSettingKey, SYSTEM_SETTINGS, type SystemSettingKey, type SystemSettingValue } from "./system-settings.definitions";
+import {
+	isSystemSettingKey,
+	SETTING_KEYS,
+	SYSTEM_SETTINGS,
+	type SystemSettingKey,
+	type SystemSettingValue,
+} from "./system-settings.definitions";
 import type { SettingDefinition } from "./system-settings.types";
 import { serializeStringArray } from "./value-codecs.utils";
 
@@ -15,7 +21,8 @@ function cloneSettingValue<K extends SystemSettingKey>(value: unknown, key: K): 
 
 function cloneSettingValue(value: unknown, _key?: SystemSettingKey): unknown {
 	if (Array.isArray(value)) {
-		const copy: unknown[] = value.map((item: unknown) => item);
+		const items: unknown[] = value;
+		const copy: unknown[] = [...items];
 
 		return copy;
 	}
@@ -23,6 +30,10 @@ function cloneSettingValue(value: unknown, _key?: SystemSettingKey): unknown {
 	if (isRecord(value)) return { ...value };
 
 	return value;
+}
+
+function throwUnknownSystemSettingKey(key: string): never {
+	throw new DomainError("internal", `Unknown system setting key: ${key}`, { code: "settings.unknown_key" });
 }
 
 /**
@@ -39,10 +50,19 @@ export function serializeSettingValue(value: unknown): string {
 class SystemSettingsStore {
 	// Settings should not expire or be evicted by a size limit — this is not a "cache" in the TTL sense,
 	// but a runtime-override layer on top of the hardcoded defaults.
-	// A plain Map (instead of MemoryCache) keeps lookups allocation-free on the hottest path:
-	// every serverConfig getter goes through get().
+	// A plain Map (instead of MemoryCache) holds the overrides; get() reads the
+	// resolved table below it, so the hottest path (every serverConfig getter)
+	// allocates nothing for scalar settings.
 	private readonly runtime = new Map<SystemSettingKey, unknown>();
 	private revisionValue = 0;
+	// Resolved value per key (runtime override over default), rebuilt lazily
+	// whenever `revisionValue` moves. The table is internal only — get()
+	// clones array/object values on the way out, so no caller ever receives
+	// a reference to a stored value. It has a null prototype so a miss reads
+	// as `undefined` even for keys like "__proto__" (which then throw below
+	// instead of leaking inherited properties).
+	private resolved: Record<string, unknown> = {};
+	private resolvedRevision = -1;
 
 	/**
 	 * Bumped on every write. `get()` clones array/object values, so identity
@@ -54,9 +74,7 @@ class SystemSettingsStore {
 	}
 
 	private definition<K extends SystemSettingKey = SystemSettingKey>(key: string): SettingDefinition<SystemSettingValue<K>> {
-		if (!isSystemSettingKey(key)) {
-			throw new DomainError("internal", `Unknown system setting key: ${key}`, { code: "settings.unknown_key" });
-		}
+		if (!isSystemSettingKey(key)) throwUnknownSystemSettingKey(key);
 
 		return SYSTEM_SETTINGS[key];
 	}
@@ -64,7 +82,29 @@ class SystemSettingsStore {
 	get<K extends SystemSettingKey>(key: K): SystemSettingValue<K>;
 	get(key: string): unknown;
 	get(key: string): unknown {
-		return cloneSettingValue(this.lookup(key).value);
+		if (this.resolvedRevision !== this.revisionValue) this.rebuildResolved();
+
+		const value = this.resolved[key];
+		// A stored `undefined` is a real override, so only a genuine miss
+		// (no own property) is an unknown key.
+		if (value === undefined && !Object.hasOwn(this.resolved, key)) throwUnknownSystemSettingKey(key);
+
+		return cloneSettingValue(value);
+	}
+
+	private rebuildResolved(): void {
+		const table: Record<string, unknown> = {};
+		Object.setPrototypeOf(table, null);
+		for (const key of SETTING_KEYS) {
+			table[key] = SYSTEM_SETTINGS[key].default;
+		}
+
+		for (const [key, value] of this.runtime) {
+			table[key] = value;
+		}
+
+		this.resolved = table;
+		this.resolvedRevision = this.revisionValue;
 	}
 
 	/**

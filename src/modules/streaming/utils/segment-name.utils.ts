@@ -8,19 +8,9 @@ export const SEGMENT_OUTPUT_PATTERN = `${SEGMENT_PREFIX}%d${SEGMENT_SUFFIX}`;
 const SEGMENT_SUFFIX_ESCAPED = SEGMENT_SUFFIX.replace(".", String.raw`\.`);
 /** Exact server-generated segment names accepted by the segments route. */
 const SEGMENT_NAME_PATTERN = new RegExp(`^${SEGMENT_PREFIX}\\d+${SEGMENT_SUFFIX_ESCAPED}$`);
-/** Segment URI inside an HLS playlist line (optional path prefix and query). */
-const SEGMENT_URI_PATTERN = new RegExp(`(?:^|/)${SEGMENT_PREFIX}(\\d+)${SEGMENT_SUFFIX_ESCAPED}(?:\\?.*)?$`);
-
 /** True for the server-generated names the segments route accepts (`init.mp4` or `seg_N.m4s`). */
 export function isSegmentFile(segmentName: string): boolean {
 	return segmentName === INIT_SEGMENT_FILE_NAME || SEGMENT_NAME_PATTERN.test(segmentName);
-}
-
-/** Segment index from a playlist URI line, or null for non-segment lines. */
-export function parseSegmentUriIndex(uri: string): number | null {
-	const index = SEGMENT_URI_PATTERN.exec(uri)?.[1];
-
-	return index === undefined ? null : Number(index);
 }
 
 // seg_N.m4s is a server-generated fixed format. A/B-benchmarked ~2x faster

@@ -41,14 +41,21 @@ export function themesOnlyVector(vector: RecommendationItemVector): Recommendati
 		if (feature && isThemeKind(feature.kind)) weights.set(key, weight);
 	}
 
-	const normalized = normalizeRecommendationVector(weights);
+	const normalized = normalizeRecommendationVector(weights, vector.interner);
 	const features = new Map<string, WeightedRecommendationFeature>();
 	for (const [key, weight] of normalized.weights) {
 		const feature = vector.features.get(key);
 		if (feature) features.set(key, { ...feature, weight });
 	}
 
-	const projection = { ...vector, weights: normalized.weights, norm: normalized.norm, features };
+	const projection = {
+		...vector,
+		weights: normalized.weights,
+		norm: normalized.norm,
+		features,
+		featureIds: normalized.featureIds,
+		interner: normalized.interner,
+	};
 	themeVectorCache.set(vector, projection);
 	return projection;
 }

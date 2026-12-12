@@ -25,6 +25,7 @@ interface SessionReaperDeps {
 	seeker: SessionSeeker;
 	playlistWaiter: { invalidate(id: string): void; clear(): void };
 	softwareFallbackSessions: Set<string>;
+	fullProbeRetrySessions?: Set<string> | undefined;
 	implicitSeek: { invalidate(id: string): void };
 }
 
@@ -48,6 +49,7 @@ export class SessionReaper {
 	private readonly playlistWaiter: { invalidate(id: string): void; clear(): void };
 	private readonly implicitSeek: { invalidate(id: string): void };
 	private readonly softwareFallbackSessions: Set<string>;
+	private readonly fullProbeRetrySessions: Set<string>;
 	private lastTerminationAt = 0;
 
 	constructor(deps: SessionReaperDeps) {
@@ -58,6 +60,7 @@ export class SessionReaper {
 		this.seeker = deps.seeker;
 		this.playlistWaiter = deps.playlistWaiter;
 		this.softwareFallbackSessions = deps.softwareFallbackSessions;
+		this.fullProbeRetrySessions = deps.fullProbeRetrySessions ?? new Set<string>();
 		this.implicitSeek = deps.implicitSeek;
 	}
 
@@ -210,6 +213,7 @@ export class SessionReaper {
 		} finally {
 			this.store.delete(sessionId);
 			this.softwareFallbackSessions.delete(sessionId);
+			this.fullProbeRetrySessions.delete(sessionId);
 			this.reservations.release(sessionId);
 			this.reservations.unbindUser(sessionId);
 			this.playlistFiles.invalidate(sessionId);

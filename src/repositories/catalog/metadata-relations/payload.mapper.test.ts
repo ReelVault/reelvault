@@ -53,4 +53,47 @@ describe("nested relation payload timestamps", () => {
 		expect(relations.images[0]?.data?.createdAt).toEqual(IMAGE_CREATED);
 		expect(relations.images[0]?.data?.updatedAt).toEqual(IMAGE_UPDATED);
 	});
+
+	test("revives a truncated nested person only after a well-shaped nested person", () => {
+		const fullPerson = {
+			id: "p-full",
+			stableKey: "p-full",
+			imageId: null,
+			name: "Full Person",
+			biography: null,
+			gender: null,
+			birthday: null,
+			knownCredits: null,
+			popularity: 0,
+			providerName: null,
+			providerExternalId: null,
+			createdAt: 1700000100,
+			updatedAt: 1700000100,
+		};
+		const relations = emptyRelationData();
+		applyDetailRelations(relations, {
+			collections: "[]",
+			companies: "[]",
+			genres: "[]",
+			keywords: "[]",
+			cast: "[]",
+			crew: JSON.stringify([
+				{ job: "Ahead", department: "Directing", data: { id: "p-ahead", createdAt: 1700000000, updatedAt: 1700000000 } },
+				{ job: "Full", department: "Directing", data: fullPerson },
+				{ job: "Truncated", department: "Directing", data: { id: "p-truncated", createdAt: 1700000200, updatedAt: 1700000300 } },
+			]),
+			images: "[]",
+			rating: "[]",
+			providers: "[]",
+			lockedFields: "[]",
+		});
+
+		const aheadCreatedAt: unknown = relations.crew[0]?.data?.createdAt;
+		expect(relations.crew.map((item) => item.data?.id)).toEqual(["p-ahead", "p-full", "p-truncated"]);
+		expect(aheadCreatedAt).toBe(1700000000);
+		expect(relations.crew[1]?.data?.createdAt).toEqual(new Date("2023-11-14T22:15:00.000Z"));
+		expect(relations.crew[2]?.data?.name).toBeUndefined();
+		expect(relations.crew[2]?.data?.createdAt).toEqual(new Date("2023-11-14T22:16:40.000Z"));
+		expect(relations.crew[2]?.data?.updatedAt).toEqual(new Date("2023-11-14T22:18:20.000Z"));
+	});
 });

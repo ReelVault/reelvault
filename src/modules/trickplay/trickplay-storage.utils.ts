@@ -4,6 +4,8 @@ import type { TrickplayStorageMode } from "@/config/definitions/trickplay.defini
 import { serverConfig } from "@/config/server/server.config";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isSubpath, normalizePath } from "@/utils/filesystem/path.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isNullableNumber, isRecord } from "@/utils/types/type.utils";
 
 export const TRICKPLAY_SIDECAR_DIR = ".reelvault-trickplay";
 /** The shared name used before manifests were per video; sidecar folders holding several videos overwrote each other's. */
@@ -161,26 +163,13 @@ export function toTrickplayManifestContentType(value: string): TrickplayManifest
 	});
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNullableNumber(value: unknown): value is number | null {
-	return value === null || (typeof value === "number" && Number.isFinite(value));
-}
-
 function isContentType(value: unknown): value is TrickplayManifestArtifact["contentType"] {
 	return value === "image/webp" || value === "text/vtt";
 }
 
 /** Reads an untrusted on-disk manifest; anything malformed is treated as absent. */
 export function parseTrickplayManifest(raw: string): TrickplayManifest | undefined {
-	let decoded: unknown;
-	try {
-		decoded = JSON.parse(raw);
-	} catch {
-		return undefined;
-	}
+	const decoded = safeParseJson(raw);
 	if (!isRecord(decoded) || decoded.version !== MANIFEST_VERSION) return undefined;
 	if (typeof decoded.pathKey !== "string" || typeof decoded.filePath !== "string") return undefined;
 	if (!(isNullableNumber(decoded.size) && isNullableNumber(decoded.mtimeMs))) return undefined;

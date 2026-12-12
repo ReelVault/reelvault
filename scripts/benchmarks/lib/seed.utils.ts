@@ -27,6 +27,8 @@ export interface CatalogSeedOptions {
 	variedReleaseYears?: boolean;
 	/** keywords + collections + metadata_crew rows (repository read paths). */
 	repositoryExtras?: boolean;
+	/** Each title also carries the next two genres in rotation, so multi-genre filters (genreMode=all) match rows. */
+	multiGenreTitles?: boolean;
 	/** Watched-history rows: every Nth catalog row for one profile. */
 	history?: {
 		profileId: string;
@@ -187,6 +189,10 @@ function seedMovieRow(statements: CatalogStatements, options: CatalogSeedOptions
 	statements.insertMovie.run(`movie-${id}`, id, id, createdAt, createdAt);
 	statements.insertMediaFile.run(`mf-${id}`, id, `movie-${id}`, `/media/m-${i}.mkv`, `m-${i}.mkv`, createdAt, createdAt);
 	statements.insertMetadataGenre.run(id, `genre-${i % 10}`);
+	if (options.multiGenreTitles) {
+		statements.insertMetadataGenre.run(id, `genre-${(i + 1) % 10}`);
+		statements.insertMetadataGenre.run(id, `genre-${(i + 2) % 10}`);
+	}
 	statements.insertCast.run(id, `person-${i % people}`);
 
 	if (options.repositoryExtras) {
@@ -212,7 +218,8 @@ function seedTechnicalFilters(db: Database, options: CatalogSeedOptions, now: nu
 /**
  * Fills the metadata summaries the media and credit writers maintain. The
  * seeder writes rows directly, so it derives them once from the same rule the
- * writers use: MAX file duration and MIN cast order with the 9999 sentinel.
+ * writers use: MAX file duration, MIN cast order with the 9999 sentinel, and
+ * each file's default-stream height for the resolution sort.
  * Runs after every branch (movies and series) has inserted its rows.
  */
 function seedTechnicalSummaries(db: Database): void {
@@ -224,6 +231,15 @@ function seedTechnicalSummaries(db: Database): void {
 					FROM metadata_cast WHERE metadata_cast.metadata_id = metadata.id),
 				9999
 			)`,
+	);
+	db.run(
+		`UPDATE media_files SET default_video_height = (
+			SELECT COALESCE((
+				SELECT height FROM media_file_video_streams
+				WHERE media_file_video_streams.media_file_id = media_files.id
+				ORDER BY is_default DESC, "index"
+				LIMIT 1
+			), 0))`,
 	);
 }
 

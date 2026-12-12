@@ -1,6 +1,6 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
-import { errorCodeOf } from "@/utils/errors/domain.errors";
+import { cachedBackupManifestInspection } from "@/services/admin/database/backup-manifest.utils";
+import { errorCodeOf, isMissingFile } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { getTargetStatus, pruneTargetStatuses, recordTargetFailure, recordTargetSuccess } from "./backup-targets.store";
 import type { BackupReplication, BackupTarget, BackupTargetView, ReplicableBackup, TargetResult } from "./backup-targets.types";
@@ -24,7 +24,15 @@ function findTarget(id: string, targets: readonly BackupTarget[]): BackupTarget 
 }
 
 async function replicationOf(backup: ReplicableBackup): Promise<BackupReplication | null> {
-	const inspection = await inspectBackupManifest(backup.filePath);
+	// Reuse the verification remembered at creation/listing (keyed by path|size|mtime) instead of hashing the
+	// whole backup again; a file changed since then misses the key and is re-verified in full.
+	let inspection: Awaited<ReturnType<typeof cachedBackupManifestInspection>>;
+	try {
+		inspection = await cachedBackupManifestInspection(backup.filePath);
+	} catch (error) {
+		if (isMissingFile(error)) return null;
+		throw error;
+	}
 	if (inspection.status !== "valid" || !inspection.manifest) return null;
 
 	return { fileName: backup.fileName, filePath: backup.filePath, manifest: inspection.manifest };

@@ -198,6 +198,18 @@ const PROFILE_SORT_COLUMNS = {
 	fileName: downloads.table.fileName,
 } as const;
 
+const downloadColumns = getTableColumns(downloads.table);
+
+const profilePageColumns = {
+	...downloadColumns,
+	metadataId: schema.metadata.id,
+	mediaType: schema.metadata.type,
+	title: schema.metadata.title,
+	seasonNumber: schema.seasons.seasonNumber,
+	episodeNumber: schema.episodes.episodeNumber,
+	episodeTitle: schema.episodes.title,
+};
+
 /** `profileId` and `status` lead with the indexed columns; the joins only narrow an already-small page. */
 function profilePageWhere(query: DownloadProfilePageQuery) {
 	const conditions = [eq(downloads.table.profileId, query.profileId)];
@@ -268,21 +280,12 @@ const overrides = {
 		const sortOrder = query.sortOrder ?? DOWNLOAD_SORT_DEFAULTS.sortOrder;
 		const orderColumn = PROFILE_SORT_COLUMNS[sortBy];
 		const order = withTiebreaker(sortOrder === "asc" ? asc(orderColumn) : desc(orderColumn), downloads.table.id, sortOrder);
-		const columns = {
-			...getTableColumns(downloads.table),
-			metadataId: schema.metadata.id,
-			mediaType: schema.metadata.type,
-			title: schema.metadata.title,
-			seasonNumber: schema.seasons.seasonNumber,
-			episodeNumber: schema.episodes.episodeNumber,
-			episodeTitle: schema.episodes.title,
-		};
 
 		const client = databaseFactory.getClient();
 		// Both queries share the joins so the page and its COUNT see the same rows; each join is on a primary key.
 		const [rows, totals] = await Promise.all([
 			client
-				.select(columns)
+				.select(profilePageColumns)
 				.from(downloads.table)
 				.leftJoin(schema.mediaFiles, eq(downloads.table.mediaFileId, schema.mediaFiles.id))
 				.leftJoin(schema.metadata, eq(schema.mediaFiles.metadataId, schema.metadata.id))
@@ -370,7 +373,7 @@ const overrides = {
 	async findWatchedExpired(days: number, limit = 500): Promise<DownloadRow[]> {
 		return await databaseFactory
 			.getClient()
-			.select(getTableColumns(downloads.table))
+			.select(downloadColumns)
 			.from(downloads.table)
 			.innerJoin(schema.playbackProgress, watchedProgressJoin(days))
 			.leftJoin(schema.downloadPins, eq(schema.downloadPins.downloadId, downloads.table.id))

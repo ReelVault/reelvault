@@ -5,6 +5,8 @@ import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.c
 import { segmentStartNumber } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 import { killFfmpegProcessGracefully, waitForExitWithTimeout } from "@/integrations/ffmpeg/process/ffmpeg.process";
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
+import { FULL_PROBE_BUDGET, probeBudgetForFormat } from "@/integrations/ffprobe/ffprobe.probe-budgets";
+import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";
 import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
 import { withTimeout } from "@/utils/async/promise.utils";
@@ -24,6 +26,8 @@ interface ProcessStartInput {
 	/** The session this start replaces; its attached slot is discounted from the server cap. */
 	excludeSessionId?: string | undefined;
 	operationId?: string | undefined;
+	/** FULL-budget override for the one-shot probe retry; absent on the normal path. */
+	probeBudget?: ProbeBudget | undefined;
 	signal?: AbortSignal | undefined;
 }
 
@@ -50,6 +54,7 @@ export class ProcessManager {
 		timelineStart,
 		excludeSessionId,
 		operationId,
+		probeBudget,
 		signal,
 	}: ProcessStartInput): Promise<void> {
 		signal?.throwIfAborted();
@@ -96,6 +101,7 @@ export class ProcessManager {
 			decision,
 			startTime,
 			operationId: session.operationId,
+			probeBudget,
 		});
 		try {
 			// A worker timeout may fire while ffmpeg was spawning; the job is
@@ -136,6 +142,51 @@ export class ProcessManager {
 			await waitForExitWithTimeout(process);
 			ffmpegProcessTracker.forgetStderrTail(process);
 			this.store.detachProcess(sessionId, process);
+		}
+	}
+
+	/**
+	 * One-shot retry with FULL probe budgets when the first ffmpeg process died
+	 * before producing output: a tiered-down budget can miss streams that hide
+	 * late in the file, so ffmpeg exits without an init segment. Returns true
+	 * only when a new process was actually started — false (spent, already on
+	 * FULL budgets, or the restart failed) lets the caller fall through to the
+	 * software-encoder fallback. Unlike that fallback there is no spent-is-true
+	 * case: the playlist waiter must be able to try the next fallback.
+	 */
+	async retryWithFullProbeBudget(options: {
+		sessionId: string;
+		session: StreamingSession;
+		fullProbeRetrySessions: Set<string>;
+		prepareSession: (sessionId: string) => Promise<void>;
+		startSession: (sessionId: string, session: StreamingSession, probeBudget: ProbeBudget) => Promise<void>;
+	}): Promise<boolean> {
+		const { sessionId, session, fullProbeRetrySessions, prepareSession, startSession } = options;
+
+		if (fullProbeRetrySessions.has(sessionId)) return false;
+
+		const tier = probeBudgetForFormat(session.decision.formatName);
+		if (tier.analyzeduration === FULL_PROBE_BUDGET.analyzeduration && tier.probesize === FULL_PROBE_BUDGET.probesize) return false;
+
+		fullProbeRetrySessions.add(sessionId);
+		this.logger.warn("Streaming process died before producing output — retrying once with FULL probe budgets", {
+			sessionId,
+			mode: session.decision.mode,
+			exitCode: session.process?.exitCode,
+		});
+		try {
+			// awaits: sequential — the session is prepared before it starts
+			await prepareSession(sessionId);
+			await startSession(sessionId, session, FULL_PROBE_BUDGET);
+
+			return true;
+		} catch (error) {
+			// Clear the one-shot guard so a transient restart failure neither
+			// permanently marks the session nor blocks the next fallback.
+			fullProbeRetrySessions.delete(sessionId);
+			this.logger.error("FULL probe budget retry failed", error, { sessionId });
+
+			return false;
 		}
 	}
 

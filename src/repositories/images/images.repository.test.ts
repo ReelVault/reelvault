@@ -363,6 +363,35 @@ describe("imageRepository replacement write cost", () => {
 	});
 });
 
+describe("imageRepository outdated sweep", () => {
+	async function insertImage(id: string, optimizationVersion: number | null): Promise<void> {
+		await db
+			.client()
+			.insert(schema.images)
+			.values({
+				id,
+				stableKey: `stable-${id}`,
+				localPath: `/images/${id}.webp`,
+				contentType: "image/webp",
+				optimizationVersion,
+			});
+	}
+
+	test("returns only unversioned and below-current images", async () => {
+		await insertImage("a-outdated-null", null);
+		await insertImage("b-outdated-old", 1);
+		await insertImage("c-current", 2);
+
+		expect(await imageRepository.findOutdatedImageIds(2)).toEqual(["a-outdated-null", "b-outdated-old"]);
+	});
+
+	test("returns no ids when every image is at the current optimization version", async () => {
+		await insertImage("a-current", 2);
+
+		expect(await imageRepository.findOutdatedImageIds(2)).toEqual([]);
+	});
+});
+
 describe("imageRepository delete cache invalidation", () => {
 	test("a read racing the open delete transaction cannot re-cache the deleted row", async () => {
 		const id = "delete-cache-race";

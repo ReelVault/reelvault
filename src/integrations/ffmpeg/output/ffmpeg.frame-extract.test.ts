@@ -256,6 +256,47 @@ describe("batched frame extraction commands", () => {
 	});
 });
 
+describe("five-seek batched frame extraction commands", () => {
+	it("batches five seeks into one spawn with a mapped single-threaded output per seek", () => {
+		const command = buildBatchedFrameExtractionCommand({
+			inputPath: "/library/movie.mkv",
+			frames: [
+				{ timeMs: 5_000, outputPath: "/tmp/frames/frame_0000.webp" },
+				{ timeMs: 15_000, outputPath: "/tmp/frames/frame_0001.webp" },
+				{ timeMs: 25_000, outputPath: "/tmp/frames/frame_0002.webp" },
+				{ timeMs: 35_000, outputPath: "/tmp/frames/frame_0003.webp" },
+				{ timeMs: 45_000, outputPath: "/tmp/frames/frame_0004.webp" },
+			],
+			width: 320,
+			height: 180,
+			format: "webp",
+		});
+
+		expect(command.flatMap((arg, index) => (arg === "-ss" ? [command[index + 1]] : []))).toEqual([
+			"5.000",
+			"15.000",
+			"25.000",
+			"35.000",
+			"45.000",
+		]);
+		expect(command.flatMap((arg, index) => (arg === "-threads" ? [command[index + 1]] : []))).toEqual(["1", "1", "1", "1", "1"]);
+		expect(command.flatMap((arg, index) => (arg === "-map" ? [command[index + 1]] : []))).toEqual([
+			"0:v:0",
+			"1:v:0",
+			"2:v:0",
+			"3:v:0",
+			"4:v:0",
+		]);
+		expect(command.filter((arg) => arg.endsWith(".webp"))).toEqual([
+			"/tmp/frames/frame_0000.webp",
+			"/tmp/frames/frame_0001.webp",
+			"/tmp/frames/frame_0002.webp",
+			"/tmp/frames/frame_0003.webp",
+			"/tmp/frames/frame_0004.webp",
+		]);
+	});
+});
+
 describe("placeholder frame commands", () => {
 	it("renders one black WebP at the tile size", () => {
 		expect(buildPlaceholderFrameCommand(320, 180, "/tmp/placeholder.webp")).toEqual([

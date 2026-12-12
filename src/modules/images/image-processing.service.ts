@@ -40,7 +40,7 @@ interface ServiceDependencies {
 	fileExists: (path: string) => Promise<boolean>;
 	/** One bounded lookup per operation: the title's media path locates its library policy. */
 	findMediaPathForMetadata: (metadataId: string) => Promise<string | undefined>;
-	getSharpConcurrency: () => number;
+	getIoConcurrency: () => number;
 	downloadAndPrepare: ImageDownloadPipeline["downloadAndPrepare"];
 	prepareLocalArtwork: ImageDownloadPipeline["prepareLocalArtwork"];
 	placeAtStablePath: ImageDownloadPipeline["placeAtStablePath"];
@@ -67,9 +67,9 @@ const defaultDependencies: ServiceDependencies = {
 
 		return files.find((file) => file.filePath)?.filePath;
 	},
-	getSharpConcurrency: () => systemResourcesService.getSharpConcurrency(),
-	downloadAndPrepare: (url, target, variant, imageType, signal) =>
-		imageDownloadPipeline.downloadAndPrepare(url, target, variant, imageType, signal),
+	getIoConcurrency: () => systemResourcesService.getIoConcurrency(),
+	downloadAndPrepare: (url, target, variant, imageType, options) =>
+		imageDownloadPipeline.downloadAndPrepare(url, target, variant, imageType, options),
 	prepareLocalArtwork: (sourcePath, target, variant, imageType, signal) =>
 		imageDownloadPipeline.prepareLocalArtwork(sourcePath, target, variant, imageType, signal),
 	placeAtStablePath: (localPath, source) => imageDownloadPipeline.placeAtStablePath(localPath, source),
@@ -106,8 +106,10 @@ export class ImageProcessingService {
 				const policy = await this.artworkPolicyFor(metadataId);
 				await mapConcurrent(
 					images,
-					// Each item is a sharp decode+encode — derive from measured capacity.
-					this.dependencies.getSharpConcurrency,
+					// Downloads are network/file IO, not CPU work: bound them by the IO
+					// budget (which also bounds in-flight temp files) and let the sharp
+					// semaphore inside sharp.actions bound the encodes alone.
+					this.dependencies.getIoConcurrency,
 					async (image) => {
 						throwIfAborted(signal);
 						if (!(image.url && artworkAllowed(policy, image.url))) return;
@@ -149,7 +151,9 @@ export class ImageProcessingService {
 				this.persistOwnerImage({
 					signal,
 					fetchTarget: () => this.dependencies.getMetadataTarget(metadataId, type),
-					persist: (target) => this.dependencies.downloadAndPrepare(url, { ...target, currentLocalPath: undefined }, type, type, signal),
+					// A single request-path replacement takes the sharp priority lane.
+					persist: (target) =>
+						this.dependencies.downloadAndPrepare(url, { ...target, currentLocalPath: undefined }, type, type, { signal, priority: true }),
 					replace: (persisted) => this.dependencies.replaceMetadataImage(metadataId, type, persisted),
 					collectGarbage: true,
 				}),
@@ -194,7 +198,7 @@ export class ImageProcessingService {
 			() =>
 				this.persistOwnerImage({
 					fetchTarget: () => this.dependencies.getProfileAvatarTarget(profileId),
-					persist: (target) => this.dependencies.downloadAndPrepare(url, target, "avatar", "avatar"),
+					persist: (target) => this.dependencies.downloadAndPrepare(url, target, "avatar", "avatar", { priority: true }),
 					replace: (persisted) => this.dependencies.replaceProfileAvatar(profileId, persisted),
 				}),
 			{ logContext: { profileId } },
@@ -382,7 +386,7 @@ export class ImageProcessingService {
 		if (isAbsolute(url)) {
 			persisted = await this.dependencies.prepareLocalArtwork(url, target, variant, imageType, signal);
 		} else {
-			persisted = await this.dependencies.downloadAndPrepare(url, target, variant, imageType, signal);
+			persisted = await this.dependencies.downloadAndPrepare(url, target, variant, imageType, { signal });
 		}
 		await replace(persisted);
 		this.gc.tick();

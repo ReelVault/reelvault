@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { TranscodeConfig } from "@reelvault/sdk/common";
+import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 
@@ -50,6 +50,31 @@ export function buildDecisionStreamMapArgs(decision: DecisionStreamMap): string[
 /** Strip source metadata and chapters — neither is meaningful for an HLS stream. */
 export function buildMetadataStripArgs(): string[] {
 	return ["-map_metadata", "-1", "-map_chapters", "-1"];
+}
+
+const HEVC_CODECS = new Set(["hevc", "h265"]);
+
+/**
+ * `-tag:v:0 hvc1` for a copied HEVC stream. The MP4 muxer defaults to `hev1`,
+ * which Apple clients and MSE refuse; an encoded stream is H.264 and needs no tag.
+ */
+export function hevcTagArgs(videoCodec: string | null | undefined): string[] {
+	if (!(videoCodec && HEVC_CODECS.has(videoCodec.toLowerCase()))) return [];
+
+	return ["-tag:v:0", "hvc1"];
+}
+
+/**
+ * AAC copied out of MPEG-TS/ADTS carries per-frame ADTS headers, which the MP4 muxer
+ * rejects ("Malformed AAC bitstream"). The filter turns them into a stream-level config
+ * and passes MP4/Matroska AAC through untouched. It fails on any other codec, so it is
+ * added only when the decision names a copied AAC track.
+ */
+export function aacCopyBitstreamArgs(decision: Pick<PlaybackDecision, "audioTranscode" | "reasons">): string[] {
+	if (decision.audioTranscode) return [];
+	if (decision.reasons?.audio.params?.codec !== "aac") return [];
+
+	return ["-bsf:a:0", "aac_adtstoasc"];
 }
 
 /**

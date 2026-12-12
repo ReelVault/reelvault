@@ -14,7 +14,15 @@ import { BaseStreamingStrategy } from "./base-streaming.strategy";
  * timestamps for fMP4 muxing.
  */
 export class DirectStreamStrategy extends BaseStreamingStrategy {
-	async startSession({ sessionId, inputPath, outputDir, decision, startTime = 0, operationId }: StreamStartInput): Promise<Subprocess> {
+	async startSession({
+		sessionId,
+		inputPath,
+		outputDir,
+		decision,
+		startTime = 0,
+		operationId,
+		probeBudget,
+	}: StreamStartInput): Promise<Subprocess> {
 		const { segmentPattern, startNumber } = await this.prepareSession(inputPath, outputDir, startTime);
 
 		this.logger.debug(`Starting direct-stream at ${startTime}s (seg ${startNumber})`, { sessionId, startTime, startNumber });
@@ -22,7 +30,7 @@ export class DirectStreamStrategy extends BaseStreamingStrategy {
 		const outputArgs = buildDirectStreamOutputArgs(decision, this.config, startNumber, segmentPattern);
 
 		const inputArgs = [
-			...this.buildProbeInputArgs(decision.formatName),
+			...this.buildProbeInputArgs(decision.formatName, probeBudget),
 			"-fflags",
 			"+genpts",
 			...this.inputSeekArgs(startTime, ["-noaccurate_seek"]),

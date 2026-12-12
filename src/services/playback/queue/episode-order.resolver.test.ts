@@ -63,6 +63,62 @@ describe("episode order policy", () => {
 		expect(effectiveEpisodeOrder(episodes, { mode: "manual", episodeIds: ["ep-a", "ep-c"] })).toEqual(["ep-a", "ep-c", "ep-b"]);
 	});
 
+	test("a repeated manual id keeps its last rank", () => {
+		const numbered = [
+			{ id: "ep-a", seasonNumber: 1, episodeNumber: 1 },
+			{ id: "ep-b", seasonNumber: 1, episodeNumber: 2 },
+			{ id: "ep-c", seasonNumber: 1, episodeNumber: 3 },
+		];
+
+		expect(effectiveEpisodeOrder(numbered, { mode: "manual", episodeIds: ["ep-b", "ep-a", "ep-b"] })).toEqual(["ep-a", "ep-b", "ep-c"]);
+	});
+
+	test("orders by caller-provided season numbers when episodes carry none", () => {
+		const unnumbered = [
+			{ id: "ep-s2e1", episodeNumber: 1 },
+			{ id: "ep-s1e2", episodeNumber: 2 },
+			{ id: "ep-s1e1", episodeNumber: 1 },
+		];
+
+		expect(orderEpisodes(unnumbered, { mode: "airing", episodeIds: [] }, [2, 1, 1]).map((episode) => episode.id)).toEqual([
+			"ep-s1e1",
+			"ep-s1e2",
+			"ep-s2e1",
+		]);
+	});
+
+	test("orders a 300-episode series from reversed input in airing order", () => {
+		const inOrder: Array<{ id: string; seasonNumber: number; episodeNumber: number; absoluteNumber: number }> = [];
+		for (let index = 0; index < 300; index++) {
+			inOrder.push({
+				id: `ep-${index}`,
+				seasonNumber: 1 + Math.floor(index / 30),
+				episodeNumber: (index % 30) + 1,
+				absoluteNumber: index + 1,
+			});
+		}
+		const expectedIds: string[] = [];
+		for (const episode of inOrder) expectedIds.push(episode.id);
+
+		expect(orderEpisodes(inOrder.toReversed(), { mode: "airing", episodeIds: [] }).map((episode) => episode.id)).toEqual(expectedIds);
+	});
+
+	test("orders a 300-episode series by a reversed manual list", () => {
+		const inOrder: Array<{ id: string; seasonNumber: number; episodeNumber: number; absoluteNumber: number }> = [];
+		for (let index = 0; index < 300; index++) {
+			inOrder.push({
+				id: `ep-${index}`,
+				seasonNumber: 1 + Math.floor(index / 30),
+				episodeNumber: (index % 30) + 1,
+				absoluteNumber: index + 1,
+			});
+		}
+		const manualIds: string[] = [];
+		for (let index = inOrder.length - 1; index >= 0; index--) manualIds.push(inOrder[index]?.id ?? "");
+
+		expect(orderEpisodes(inOrder, { mode: "manual", episodeIds: manualIds }).map((episode) => episode.id)).toEqual(manualIds);
+	});
+
 	test("a stored order wins over the title's numbering mode", () => {
 		expect(resolveEpisodeOrdering({ "meta-1": { mode: "manual", episodeIds: ["ep-c"] } }, "meta-1", "absolute")).toEqual({
 			mode: "manual",

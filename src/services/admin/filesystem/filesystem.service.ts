@@ -9,6 +9,8 @@ import { isNonEmptyString } from "@/utils/types/type.utils";
 
 type DirectoryEntry = AdminFilesystemBrowse["directories"][number];
 
+const BASE_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
+
 function browseResult(currentPath: string, directories: DirectoryEntry[], exists: boolean): AdminFilesystemBrowse {
 	return {
 		currentPath,
@@ -42,7 +44,7 @@ async function listSubdirectories(dir: string): Promise<DirectoryEntry[]> {
 		}
 	});
 
-	return directories.toSorted((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+	return directories.toSorted((a, b) => BASE_COLLATOR.compare(a.name, b.name));
 }
 
 /** Lists the subdirectories of a server path for the admin folder picker. `/` when no path is given. */

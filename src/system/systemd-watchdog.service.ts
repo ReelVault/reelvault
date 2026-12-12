@@ -19,6 +19,41 @@ export function watchdogIntervalMs(watchdogUsec: number): number {
 	return Math.min(MAX_WATCHDOG_INTERVAL_MS, Math.max(MIN_WATCHDOG_INTERVAL_MS, Math.floor(watchdogUsec / 2_000)));
 }
 
+/** Consecutive failed heartbeats tolerated before the watchdog gives up on itself. */
+export const MAX_CONSECUTIVE_WATCHDOG_FAILURES = 3;
+
+export interface SystemdWatchdogDependencies {
+	socketPath?: string | undefined;
+	watchdogUsec?: number | undefined;
+	/** Overrides the interval derived from `watchdogUsec`; tests drive real ticks at millisecond scale. */
+	intervalMs?: number | undefined;
+	command?: string | undefined;
+	/** Runs `systemd-notify` once; resolving means systemd accepted the message. */
+	runNotify?: ((command: string, args: readonly string[]) => Promise<void>) | undefined;
+}
+
+/** Interval after `failures` consecutive failed heartbeats: doubling, capped at the maximum interval. */
+export function watchdogBackoffMs(baseIntervalMs: number, failures: number): number {
+	if (failures <= 0) return baseIntervalMs;
+
+	return Math.min(MAX_WATCHDOG_INTERVAL_MS, baseIntervalMs * 2 ** failures);
+}
+
+async function runSystemdNotify(command: string, args: readonly string[]): Promise<void> {
+	const process = Bun.spawn({ cmd: [command, ...args], stdout: "ignore", stderr: "ignore" });
+	try {
+		await withTimeout(process.exited, SEND_TIMEOUT_MS, `systemd-notify ${args.join(" ")}`);
+	} catch (error) {
+		try {
+			process.kill("SIGKILL");
+		} catch {
+			// Already exited.
+		}
+
+		throw error;
+	}
+}
+
 /**
  * Keeps a systemd `WatchdogSec=` window alive from the event loop.
  *
@@ -28,27 +63,48 @@ export function watchdogIntervalMs(watchdogUsec: number): number {
  * `systemd-notify` is used because Bun does not expose an `AF_UNIX` datagram
  * socket; the command is tiny and launched with both streams ignored.
  */
-class SystemdWatchdogService {
+export class SystemdWatchdogService {
 	readonly serviceName = "SystemdWatchdogService";
 	readonly logger = createLogger("SystemdWatchdogService");
 
 	private command: string | undefined;
-	private readonly heartbeat = new RecurringTimer(() => this.send(["--watchdog"]), watchdogIntervalMs(WATCHDOG_USEC));
-	private enabled = false;
+	private readonly heartbeat: RecurringTimer;
+	private armed = false;
 	private sending = false;
+	private consecutiveFailures = 0;
+	private readonly socketPath: string | undefined;
+	private readonly watchdogUsec: number;
+	private readonly baseIntervalMs: number;
+	private readonly commandOverride: string | undefined;
+	private readonly runNotify: (command: string, args: readonly string[]) => Promise<void>;
+
+	constructor(dependencies: SystemdWatchdogDependencies = {}) {
+		this.socketPath = dependencies.socketPath ?? NOTIFY_SOCKET;
+		this.watchdogUsec = dependencies.watchdogUsec ?? WATCHDOG_USEC;
+		this.baseIntervalMs = dependencies.intervalMs ?? watchdogIntervalMs(this.watchdogUsec);
+		this.commandOverride = dependencies.command;
+		this.runNotify = dependencies.runNotify ?? runSystemdNotify;
+		this.heartbeat = new RecurringTimer(
+			() => this.send(["--watchdog"]),
+			() => watchdogBackoffMs(this.baseIntervalMs, this.consecutiveFailures),
+		);
+	}
+
+	get isArmed(): boolean {
+		return this.armed;
+	}
 
 	start(): void {
-		if (this.enabled) return;
-		if (!NOTIFY_SOCKET) return;
+		if (this.armed) return;
+		if (!this.socketPath) return;
 
-		const intervalMs = watchdogIntervalMs(WATCHDOG_USEC);
-		if (intervalMs === 0) {
+		if (this.baseIntervalMs === 0) {
 			this.logger.info("systemd notify socket is present but WatchdogSec is not configured");
 
 			return;
 		}
 
-		const command = which("systemd-notify");
+		const command = this.commandOverride ?? which("systemd-notify");
 		if (!command) {
 			this.logger.warn("systemd watchdog requested but systemd-notify is not on PATH — watchdog stays off");
 
@@ -56,44 +112,65 @@ class SystemdWatchdogService {
 		}
 
 		this.command = command;
-		this.enabled = true;
+		this.armed = true;
+		this.consecutiveFailures = 0;
 		detachCatching(this.send(["--ready"]));
 		this.heartbeat.start();
-		this.logger.info("systemd watchdog armed", { intervalMs, watchdogUsec: WATCHDOG_USEC });
+		this.logger.info("systemd watchdog armed", { intervalMs: this.baseIntervalMs, watchdogUsec: this.watchdogUsec });
 	}
 
 	async stop(): Promise<void> {
-		if (!this.enabled) return;
+		if (!this.armed) return;
 
-		this.enabled = false;
+		this.armed = false;
 		this.clearTimer();
 
 		await this.send(["--stopping"], true);
 	}
 
 	private async send(args: readonly string[], force = false): Promise<void> {
-		if (!(force || this.enabled)) return;
+		if (!(force || this.armed)) return;
 		if (this.sending) return;
 		if (!this.command) return;
 
 		this.sending = true;
-		let process: ReturnType<typeof Bun.spawn> | undefined;
 		try {
-			process = Bun.spawn({ cmd: [this.command, ...args], stdout: "ignore", stderr: "ignore" });
-			await withTimeout(process.exited, SEND_TIMEOUT_MS, `systemd-notify ${args.join(" ")}`);
+			await this.runNotify(this.command, args);
+			this.consecutiveFailures = 0;
 		} catch (error) {
-			// A broken notifier would otherwise be spawned on every interval. One
-			// warning is more useful than a log flood; systemd will restart the unit
-			// if its watchdog window is real.
-			this.disable("systemd-notify failed", { args, error });
-			try {
-				process?.kill("SIGKILL");
-			} catch {
-				// Already exited.
-			}
+			this.recordFailure(args, error);
 		} finally {
 			this.sending = false;
 		}
+	}
+
+	/**
+	 * One failed heartbeat rarely means the notifier is broken — under load the
+	 * 2 s send timeout fires while the server is healthy, and disabling then
+	 * would make systemd restart it within the window. Only a streak of
+	 * consecutive failures disables the watchdog (and logs, once); any success
+	 * resets the streak, and the heartbeat interval backs off meanwhile.
+	 */
+	private recordFailure(args: readonly string[], error: unknown): void {
+		if (!this.armed) return;
+
+		this.consecutiveFailures += 1;
+		if (this.consecutiveFailures >= MAX_CONSECUTIVE_WATCHDOG_FAILURES) {
+			this.disable("systemd-notify failed repeatedly — watchdog disabled", {
+				args,
+				error,
+				consecutiveFailures: this.consecutiveFailures,
+			});
+
+			return;
+		}
+
+		this.logger.debug("systemd-notify failed; watchdog stays armed", {
+			args,
+			error,
+			consecutiveFailures: this.consecutiveFailures,
+			maxConsecutiveFailures: MAX_CONSECUTIVE_WATCHDOG_FAILURES,
+		});
 	}
 
 	private clearTimer(): void {
@@ -101,9 +178,9 @@ class SystemdWatchdogService {
 	}
 
 	private disable(reason: string, context: Record<string, unknown>): void {
-		if (!this.enabled) return;
+		if (!this.armed) return;
 
-		this.enabled = false;
+		this.armed = false;
 		this.clearTimer();
 		this.logger.warn(reason, context);
 	}

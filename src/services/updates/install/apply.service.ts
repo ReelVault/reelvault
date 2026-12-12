@@ -26,7 +26,7 @@ export async function applyWebUpdate(state: UpdateInstallState, archivePath: str
 	setJob(state, "extracting", 75, null);
 	// The web zip carries the dist contents at its root — the extraction
 	// directory itself becomes the new `web/`.
-	await extractWebRelease(archivePath, stagingRoot);
+	await extractWebRelease(archivePath, stagingRoot, state.cancelController?.signal);
 
 	assertNotCancelled(state);
 	setJob(state, "swapping", 90, null);
@@ -44,7 +44,7 @@ export async function applyWebUpdate(state: UpdateInstallState, archivePath: str
  */
 export async function stageWebRelease(state: UpdateInstallState, archivePath: string): Promise<string> {
 	const stagedDir = join(state.root, STAGING_DIR, "web");
-	await extractWebRelease(archivePath, stagedDir);
+	await extractWebRelease(archivePath, stagedDir, state.cancelController?.signal);
 
 	return stagedDir;
 }
@@ -89,7 +89,7 @@ export async function applyServerUpdate(state: UpdateInstallState, archivePath: 
 export async function stageServerRelease(state: UpdateInstallState, archivePath: string): Promise<string> {
 	const destination = process.platform === "win32" ? join(state.root, PENDING_DIR) : join(state.root, STAGING_DIR, "server");
 
-	return await extractServerRelease(archivePath, destination);
+	return await extractServerRelease(archivePath, destination, state.cancelController?.signal);
 }
 
 /**
@@ -137,8 +137,8 @@ export function installedServerVersion(state: UpdateInstallState): string {
 }
 
 /** Extracts a server release into `destination` and checks its layout. Returns the extracted application directory. */
-async function extractServerRelease(archivePath: string, destination: string): Promise<string> {
-	await extractArchive(archivePath, destination);
+async function extractServerRelease(archivePath: string, destination: string, signal?: AbortSignal): Promise<string> {
+	await extractArchive(archivePath, destination, signal);
 	const stagedApp = join(destination, "ReelVault");
 	assertServerStagedLayout(stagedApp);
 
@@ -146,16 +146,16 @@ async function extractServerRelease(archivePath: string, destination: string): P
 }
 
 /** Extracts a web release into `destination`, which must then hold the dist's `index.html`. */
-async function extractWebRelease(archivePath: string, destination: string): Promise<void> {
-	await extractArchive(archivePath, destination);
+async function extractWebRelease(archivePath: string, destination: string, signal?: AbortSignal): Promise<void> {
+	await extractArchive(archivePath, destination, signal);
 	if (!existsSync(join(destination, "index.html"))) {
 		throw new DomainError("validation", "The extracted web release has an unexpected layout", { code: "update.unexpected_layout" });
 	}
 }
 
 /** Extracts a release archive into an emptied directory, within the update's size and time limits. */
-async function extractArchive(archivePath: string, destination: string): Promise<void> {
+async function extractArchive(archivePath: string, destination: string, signal?: AbortSignal): Promise<void> {
 	await removeTree(destination);
 	mkdirSync(destination, { recursive: true });
-	await extractArchiveInWorker(archivePath, destination, MAX_UNCOMPRESSED_BYTES, UPDATE_EXTRACT_TIMEOUT_MS);
+	await extractArchiveInWorker(archivePath, destination, MAX_UNCOMPRESSED_BYTES, UPDATE_EXTRACT_TIMEOUT_MS, signal);
 }

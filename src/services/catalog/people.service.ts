@@ -25,8 +25,7 @@ class PeopleService extends DictionaryCrudService<
 			const person = await peopleRepository.findByIdRaw(personId);
 			assertFound(person, "Person", personId);
 
-			const providerLink = await peopleRepository.findFirstProviderLink(personId);
-			const externalId = providerLink?.externalId;
+			const externalId = person.providerExternalId;
 			if (externalId) {
 				// The biography follows the language of the library the person is mostly credited in, as titles do.
 				const language = await resolvePersonLanguage(personId);

@@ -1,5 +1,7 @@
-import { expect, test } from "bun:test";
-import { unzipSync } from "fflate";
+import { afterEach, expect, test } from "bun:test";
+import { unzipSync, zipSync } from "fflate";
+import { zipLogEntries } from "@/services/admin/admin-logs/log-bundle.runner";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { buildDiagnosticsBundle } from "./builder.service";
 import { DIAGNOSTICS_LOG_LINES } from "./diagnostics.constants";
 import type { DiagnosticsInput } from "./diagnostics.types";
@@ -10,6 +12,9 @@ const STORAGE_HEALTH = {
 	blockedFiles: [{ path: "/home/alice/bad-mount/a.mkv", failures: 2, reason: "read_timeout", remainingMs: 86_400_000 }],
 };
 const decoder = new TextDecoder();
+const realZipLogEntries = zipLogEntries;
+
+afterEach(() => restoreModuleMocks());
 
 function readEntry(entries: Record<string, Uint8Array>, name: string): string {
 	const bytes = entries[name];
@@ -39,6 +44,21 @@ function input(overrides: Partial<DiagnosticsInput> = {}): DiagnosticsInput {
 		errorEntries: [{ timestamp: GENERATED_AT, levelName: "error", module: "Test", msg: "cookie: session=abc123def456" }],
 		...overrides,
 	};
+}
+
+function largeInput(): DiagnosticsInput {
+	const blockedFiles = Array.from({ length: 6000 }, (_, i) => ({
+		path: `/home/alice/bad-mount/media-${i}.mkv`,
+		failures: (i % 7) + 1,
+		reason: "read_timeout",
+		remainingMs: 86_400_000 - i * 1000,
+	}));
+	const logLines = Array.from(
+		{ length: DIAGNOSTICS_LOG_LINES },
+		(_, i) => `{"level":30,"seq":${i},"msg":"${"stream worker scanner probe session cache ".repeat(42)}${i}"}`,
+	);
+
+	return input({ system: { storageHealth: { degradedRoots: [], blockedFiles } }, logLines });
 }
 
 test("bundle carries the manifest, README and every diagnostics section", async () => {
@@ -90,6 +110,38 @@ test("the storage-health section keeps failure counts but drops full home paths"
 	expect(system).not.toContain("/home/alice");
 });
 
+test("compresses through the log-bundle worker runner instead of zipping synchronously on the request thread", async () => {
+	const received: Array<Record<string, string>> = [];
+	mockModuleWithRealExports("@/services/admin/admin-logs/log-bundle.runner", {
+		zipLogEntries: (entries: Record<string, Uint8Array>) => {
+			received.push(Object.fromEntries(Object.entries(entries).map(([name, bytes]) => [name, decoder.decode(bytes)])));
+
+			return realZipLogEntries(entries);
+		},
+	});
+
+	const bundle = await buildDiagnosticsBundle(input());
+	const entries = unzipSync(bundle.data);
+	const handedToRunner = received[0];
+	if (!handedToRunner) throw new Error("the worker runner was not called");
+
+	const activityJson =
+		'{\n  "activeStreams": 2,\n  "workerJobs": {\n    "active": 1,\n    "waiting": 0,\n    "completed": 3,\n    "failed": 0\n  }\n}';
+	expect(received).toHaveLength(1);
+	expect(Object.keys(handedToRunner).toSorted()).toEqual([
+		"README.txt",
+		"activity.json",
+		"ffmpeg.json",
+		"logs/recent-errors.json",
+		"logs/server-tail.log",
+		"manifest.json",
+		"storage-health.json",
+		"system.json",
+	]);
+	expect(handedToRunner["activity.json"]).toBe(activityJson);
+	expect(readEntry(entries, "activity.json")).toBe(activityJson);
+});
+
 test("an oversized tail is capped and the archive stays under one megabyte", async () => {
 	const lines = Array.from({ length: DIAGNOSTICS_LOG_LINES + 500 }, () => "x".repeat(20_000));
 	const bundle = await buildDiagnosticsBundle(input({ logLines: lines }));
@@ -97,4 +149,51 @@ test("an oversized tail is capped and the archive stays under one megabyte", asy
 
 	expect(JSON.parse(readEntry(entries, "manifest.json")).counts.logLines).toBe(DIAGNOSTICS_LOG_LINES);
 	expect(bundle.data.byteLength).toBeLessThan(1024 * 1024);
+});
+
+test("a near-maximum bundle lets the event loop keep ticking while it compresses", async () => {
+	let maxGapMs = 0;
+	let ticks = 0;
+	let lastTickAt = performance.now();
+	const sampler = setInterval(() => {
+		const now = performance.now();
+		if (now - lastTickAt > maxGapMs) maxGapMs = now - lastTickAt;
+		lastTickAt = now;
+		ticks++;
+	}, 1);
+	const startedAt = performance.now();
+	const bundle = await buildDiagnosticsBundle(largeInput());
+	const wallMs = performance.now() - startedAt;
+	// Let an overdue sampler tick fire so a fully blocked loop records its real gap.
+	await new Promise((resolve) => {
+		setTimeout(resolve, 5);
+	});
+	clearInterval(sampler);
+
+	expect(bundle.manifest.counts.uncompressedBytes).toBeGreaterThan(1_800_000);
+	expect(ticks).toBeGreaterThanOrEqual(3);
+	expect(maxGapMs).toBeLessThan(wallMs / 2);
+});
+
+test("every entry the worker returns is byte-identical to the bytes handed to it, at the in-process zip length", async () => {
+	const handed: Array<Record<string, Uint8Array<ArrayBuffer>>> = [];
+	mockModuleWithRealExports("@/services/admin/admin-logs/log-bundle.runner", {
+		zipLogEntries: (entries: Record<string, Uint8Array>) => {
+			const copy: Record<string, Uint8Array<ArrayBuffer>> = {};
+			for (const [name, bytes] of Object.entries(entries)) copy[name] = new Uint8Array(bytes);
+			handed.push(copy);
+
+			return realZipLogEntries(entries);
+		},
+	});
+
+	const bundle = await buildDiagnosticsBundle(input());
+	const handedEntries = handed[0];
+	if (!handedEntries) throw new Error("the worker runner was not called");
+
+	const entries = unzipSync(bundle.data);
+	for (const [name, bytes] of Object.entries(handedEntries)) {
+		expect(entries[name]).toEqual(bytes);
+	}
+	expect(bundle.data.byteLength).toBe(zipSync(handedEntries, { level: 3 }).byteLength);
 });

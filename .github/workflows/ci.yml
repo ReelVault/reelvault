@@ -47,16 +47,21 @@ jobs:
         with:
           bun-version-file: package.json
 
-      # node_modules itself, keyed by the lockfile: a hit skips the install.
+      # node_modules itself, keyed by the lockfile and the dependency patches: a hit skips the install.
       - name: Cache node_modules
         uses: actions/cache@v6
         with:
           path: node_modules
-          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock', 'package.json', 'patches/*.patch') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-node_modules-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      # A patch key that no longer matches the locked version installs
+      # unpatched dependencies without an error; fail here instead.
+      - name: Verify the Elysia patch is applied
+        run: bun scripts/check-elysia-patch.ts
 
       - name: Lint, types, dead code, duplicates, migrations
         run: bun run lint --without=oxlint
@@ -89,7 +94,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: node_modules
-          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock', 'package.json', 'patches/*.patch') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-node_modules-
 
       - name: Install dependencies
@@ -132,7 +137,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: node_modules
-          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock', 'package.json', 'patches/*.patch') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-node_modules-
 
       - name: Install dependencies
@@ -359,7 +364,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: node_modules
-          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock', 'package.json', 'patches/*.patch') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-node_modules-
 
       - name: Install dependencies

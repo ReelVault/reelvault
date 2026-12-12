@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { spawn } from "bun";
 import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { FFmpegBuilder } from "@/integrations/ffmpeg/args/ffmpeg.builder";
@@ -33,6 +34,7 @@ const allowAccess = () => Promise.resolve();
 
 const db = useTestDatabase();
 const spies: Array<{ mockRestore(): void }> = [];
+const capturedOutputArgs: string[][] = [];
 
 beforeEach(async () => {
 	workerService.registry.register(downloadsProcessWorker);
@@ -207,24 +209,26 @@ function processedArtifactPath(fileName: string): string {
  * changes the row) while the process runs; the process then exits with `exitCode`.
  */
 function fakeFfmpeg(exitCode: number | null, onRun?: (outputPath: string) => Promise<void> | void): void {
-	let exitHandler: Parameters<FFmpegBuilder["onExit"]>[0] | undefined;
-
 	class FakeBuilder extends FFmpegBuilder {
+		private exitHandler: Parameters<FFmpegBuilder["onExit"]>[0] | undefined;
 		override input() {
 			return this;
 		}
-		override outputArgs() {
+		override outputArgs(args: string[]) {
+			capturedOutputArgs.push([...args]);
+
 			return this;
 		}
 		override onProgress() {
 			return this;
 		}
 		override onExit(handler: NonNullable<Parameters<FFmpegBuilder["onExit"]>[0]>) {
-			exitHandler = handler;
+			this.exitHandler = handler;
 
 			return this;
 		}
 		override run(outputPath: string) {
+			const exitHandler = this.exitHandler;
 			const proc = spawn({ cmd: ["true"], stdout: "ignore", stderr: "pipe" });
 			detach(
 				(async () => {
@@ -1431,6 +1435,46 @@ describe("DownloadsService abort during a run", () => {
 		await run;
 
 		expect(await downloadsRepository.findById("dl-abort")).toMatchObject({ status: "pending" });
+	});
+});
+
+describe("DownloadsService concurrent thread budget", () => {
+	test("two downloads running at once split the ffmpeg thread budget between them", async () => {
+		capturedOutputArgs.splice(0);
+		spies.push(spyOn(systemResourcesService, "getFfmpegThreads").mockReturnValue(8));
+		await insertDownload({ id: "dl-threads-a", status: "processing" });
+		await insertDownload({ id: "dl-threads-b", status: "processing", mediaFileId: "file-3" });
+		const first = await downloadsRepository.findById("dl-threads-a");
+		const second = await downloadsRepository.findById("dl-threads-b");
+		if (!(first && second)) throw new Error("Expected the download rows");
+
+		let releaseExit!: () => void;
+		const exitGate = new Promise<void>((resolve) => {
+			releaseExit = resolve;
+		});
+		let started = 0;
+		fakeFfmpeg(0, async (outputPath) => {
+			started++;
+			writeFileSync(outputPath, "video-bytes");
+			await exitGate;
+		});
+
+		const context: DownloadRunContext = { logger: downloadsService.logger, abortHandles: new Map() };
+		const firstRun = runClaimedDownload(
+			context,
+			{ row: first, filePath: "/media/movie.mkv", durationSeconds: 3_600, sourceFileName: "My.Movie.mkv", sourceSizeBytes: 1_000 },
+			{},
+		);
+		const secondRun = runClaimedDownload(
+			context,
+			{ row: second, filePath: "/media/third.mkv", durationSeconds: 3_600, sourceFileName: "Third.mkv", sourceSizeBytes: 1_000 },
+			{},
+		);
+		await waitFor(() => started === 2);
+		releaseExit();
+		await Promise.all([firstRun, secondRun]);
+
+		expect(capturedOutputArgs.map((args) => args[args.indexOf("-threads") + 1])).toEqual(["4", "4"]);
 	});
 });
 

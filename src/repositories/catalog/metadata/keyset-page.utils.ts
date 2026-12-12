@@ -73,8 +73,8 @@ function keysetWhereFor(mode: KeysetMode, cursor: KeysetCursor): SQL | undefined
 
 	const sortColumn = mode.sort === "createdAt" ? schema.metadata.title : keysetSortColumn(mode.sort);
 	if (mode.sort === "sortTitle" || mode.sort === "title") {
-		// The sortTitle index is on a COALESCE expression; SQLite needs the
-		// boundary term to seek it, the row value keeps the id tiebreaker exact.
+		// The ORDER BY reads the stored key columns; the row value seeks that
+		// column and keeps the id tiebreaker exact.
 		return keysetExpressionRowValueWhere(sortColumn, schema.metadata.id, cursor, mode.order);
 	}
 

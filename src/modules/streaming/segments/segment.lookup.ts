@@ -3,7 +3,7 @@ import { INIT_SEGMENT_FILE_NAME } from "@/modules/streaming/utils/segment-name.u
 import { initialSegmentTimeoutMs, seekSegmentTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
 import { waitForFile } from "@/utils/async/promise.utils";
 import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
-import { fileExists, getBunFile } from "@/utils/filesystem/file.utils";
+import { boundedFileExists, getBunFile } from "@/utils/filesystem/file.utils";
 
 const POLL_INTERVAL_MS = 200;
 
@@ -26,7 +26,7 @@ interface LookupDependencies {
 }
 
 const defaultDependencies: LookupDependencies = {
-	exists: (path) => fileExists(path),
+	exists: (path) => boundedFileExists(path),
 	waitForFile: (path, timeoutMs, pollMs, signal) => waitForFile(path, timeoutMs, pollMs, signal),
 	readFile: (path) => getBunFile(path),
 };

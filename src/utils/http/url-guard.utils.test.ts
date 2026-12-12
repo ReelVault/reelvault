@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { stubFetch } from "../../../tests/helpers/fetch-stub.helper";
-import { guardedFetch, isPublicAddress, pinUrlToAddress, unwrapIpv4Mapped } from "./url-guard.utils";
+import {
+	bulkDownloadFetchSession,
+	closeBulkDownloadFetchSession,
+	guardedFetch,
+	isPublicAddress,
+	pinUrlToAddress,
+	unwrapIpv4Mapped,
+} from "./url-guard.utils";
 
 const PUBLIC_IPV4 = ["1.1.1.1", "8.8.8.8", "104.20.23.154", "172.32.0.1", "192.169.0.1", "198.20.0.1"];
 const NON_PUBLIC_IPV4 = [
@@ -120,6 +127,7 @@ const originalFetch = globalThis.fetch;
 
 afterEach(() => {
 	globalThis.fetch = originalFetch;
+	closeBulkDownloadFetchSession();
 });
 
 describe("guardedFetch", () => {
@@ -237,6 +245,41 @@ describe("guardedFetch", () => {
 	});
 });
 
+describe("guardedFetch fetch sessions", () => {
+	test("keeps the caller's fetch session on the downgraded redirect hop", async () => {
+		const session = bulkDownloadFetchSession();
+		const calls = stubFetch((url) =>
+			url.startsWith("https://1.1.1.1/")
+				? new Response(null, { status: 302, headers: { location: "https://8.8.8.8/next" } })
+				: new Response("ok"),
+		);
+
+		await guardedFetch("https://1.1.1.1/start", { method: "POST", body: "payload", session });
+
+		expect(calls).toHaveLength(2);
+		expect(calls[0]?.session).toBe(session);
+		expect(calls[1]?.session).toBe(session);
+		expect(calls[1]?.method).toBe("GET");
+	});
+});
+
+/**
+ * A redirect response whose unread body records its own cancellation. The
+ * stream stays open: a closed stream no longer reports cancel.
+ */
+function redirectWithUnreadBody(cancelled: string[], label: string, location: string): Response {
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(new TextEncoder().encode(label));
+		},
+		cancel() {
+			cancelled.push(label);
+		},
+	});
+
+	return new Response(stream, { status: 302, headers: { location } });
+}
+
 describe("guardedFetch redirects", () => {
 	test("enforces the redirect limit", async () => {
 		const calls = stubFetch(() => new Response(null, { status: 302, headers: { location: "/again" } }));
@@ -325,5 +368,37 @@ describe("guardedFetch redirects", () => {
 
 		expect(response.status).toBe(status);
 		expect(calls).toHaveLength(1);
+	});
+});
+
+describe("guardedFetch redirect bodies", () => {
+	test("cancels every redirect hop body and leaves the final body readable", async () => {
+		const cancelled: string[] = [];
+		stubFetch((url) => {
+			switch (url) {
+				case "https://1.1.1.1/start":
+					return redirectWithUnreadBody(cancelled, "first-hop", "/second");
+				case "https://1.1.1.1/second":
+					return redirectWithUnreadBody(cancelled, "second-hop", "/final");
+				default:
+					return new Response("final-body");
+			}
+		});
+
+		const response = await guardedFetch("https://1.1.1.1/start");
+
+		expect(cancelled).toEqual(["first-hop", "second-hop"]);
+		await expect(response.text()).resolves.toBe("final-body");
+	});
+
+	test("cancels the redirect body abandoned at the redirect limit", async () => {
+		const cancelled: string[] = [];
+		stubFetch(() => redirectWithUnreadBody(cancelled, "last-hop", "/again"));
+
+		await expect(guardedFetch("https://1.1.1.1/start", { maxRedirects: 0 })).rejects.toMatchObject({
+			category: "validation",
+			code: "download.too_many_redirects",
+		});
+		expect(cancelled).toEqual(["last-hop"]);
 	});
 });

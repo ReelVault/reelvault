@@ -1,14 +1,20 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
-import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { adminService } from "@/services/admin/admin.service";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { metadataOrphanPurgeWorker } from "@/workers/definitions/metadata/metadata-orphan-purge.worker";
 import { workerService } from "@/workers/worker.service";
+import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
-import { insertAdminAuditLogs, insertMetadata, insertResourceMetrics, selectMetadata } from "../../../../../tests/helpers/rows.fixture";
+import {
+	insertAdminAuditLogs,
+	insertMetadata,
+	insertResourceMetrics,
+	insertUsers,
+	selectMetadata,
+} from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { adminSystemRoutes } from "./admin-system.routes";
 
@@ -22,24 +28,8 @@ const headers = { authorization: "Bearer admin" };
 beforeEach(async () => {
 	workerService.registry.register(metadataOrphanPurgeWorker);
 	setSystemTime(new Date(NOW));
-	await db.client().insert(schema.users).values({
-		id: "admin-1",
-		name: "admin-1",
-		email: "admin-1@example.com",
-		emailVerified: true,
-		role: "admin",
-	});
-	const user = {
-		id: "admin-1",
-		name: "admin-1",
-		email: "admin-1@example.com",
-		emailVerified: true,
-		createdAt: new Date(),
-		updatedAt: new Date(),
-		role: "admin",
-		banned: false,
-	};
-	stubs.push(stubMethod(auth.api, "getSession", async () => ({ user, session: { id: "session-1" } })));
+	await insertUsers(db.client(), { id: "admin-1", name: "admin-1", email: "admin-1@example.com", emailVerified: true, role: "admin" });
+	stubs.push(stubSignedInSession("admin-1", "admin"));
 });
 
 afterEach(() => {

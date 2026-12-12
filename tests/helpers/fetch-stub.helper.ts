@@ -4,6 +4,7 @@ export interface RecordedFetch {
 	method: string;
 	body: BodyInit | null | undefined;
 	tls: unknown;
+	session: unknown;
 }
 
 function requestUrl(input: RequestInfo | URL): string {
@@ -27,6 +28,7 @@ export function stubFetch(handler: (url: string) => Response = () => new Respons
 			method: init?.method ?? "GET",
 			body: init?.body,
 			tls: (init as { tls?: unknown } | undefined)?.tls,
+			session: (init as { session?: unknown } | undefined)?.session,
 		});
 
 		return Promise.resolve(handler(url));

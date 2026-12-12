@@ -28,7 +28,10 @@ function missingPresenceStamp(client: DatabaseTransaction) {
 }
 
 const writer = createDerivedColumnWriter({
+	table: schema.metadata,
 	column: schema.metadata.latestMediaCreatedAt,
+	primaryKeyColumn: schema.metadata.id,
+	set: { latestMediaCreatedAt: presenceStampExpression() },
 	expression: presenceStampExpression(),
 	driftExpression: missingPresenceStamp(databaseFactory.getClient()),
 	rawExpression: RECOMPUTE_PRESENCE_STAMP_SQL,

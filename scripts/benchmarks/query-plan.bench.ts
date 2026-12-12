@@ -21,16 +21,15 @@
  */
 
 import { printTable, suiteArgs, task } from "benchkit";
-import { titleSortKeyText } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { benchDb } from "./lib/db.fixture";
 
 import { deepestAcceptedOffset } from "./lib/pagination.fixture";
 import { seedCatalog } from "./lib/seed.utils";
 
-/** The ORDER BY terms the metadata repository emits: folded keys, not the raw columns. */
-const TITLE_KEY = titleSortKeyText("title");
-const SORT_TITLE_KEY = titleSortKeyText("COALESCE(sort_title, title)");
+/** The ORDER BY terms the metadata repository emits: the stored folded-key columns. */
+const TITLE_KEY = "title_key";
+const SORT_TITLE_KEY = "sort_title_key";
 
 export const meta = { description: "EXPLAIN QUERY PLAN audit (flags TEMP B-TREE sorts and full table scans)" };
 
@@ -47,6 +46,8 @@ interface QueryCase {
 	knownTradeoff?: boolean;
 	/** The plan must search this index, not just avoid a temp B-tree. */
 	requireIndex?: string;
+	/** The required index must be range-searched, not scanned to serve the ORDER BY. */
+	requireSearch?: boolean;
 	/**
 	 * The plan must not walk a broad index to satisfy a low-selectivity filter.
 	 * A partial index scan of the matching index is the intended shape; any
@@ -74,13 +75,15 @@ const MOVIES_DEFAULT_PAGE_CASE: QueryCase = {
 };
 
 /** A plan line is a full table scan when it says `SCAN <table>` with no index. */
-function planFlags(rows: readonly PlanRow[], requiredIndex?: string, rejectIndexWalk = false): string[] {
+function planFlags(rows: readonly PlanRow[], requiredIndex?: string, rejectIndexWalk = false, requireSearch = false): string[] {
 	const flags = new Set<string>();
 	let usesRequiredIndex = false;
+	let usesRequiredSearch = false;
 	for (const row of rows) {
 		const detail = row.detail.trim();
 		const usesRequired = requiredIndex !== undefined && detail.includes(`INDEX ${requiredIndex}`);
 		if (usesRequired) usesRequiredIndex = true;
+		if (usesRequired && detail.startsWith("SEARCH ")) usesRequiredSearch = true;
 		if (detail.includes("TEMP B-TREE")) flags.add("temp-b-tree");
 		// `SCAN (subquery-N)` is a co-routine/materialized subquery, not a base-table
 		// scan; only `SCAN <table>` with no index is a real full scan.
@@ -92,6 +95,7 @@ function planFlags(rows: readonly PlanRow[], requiredIndex?: string, rejectIndex
 		else if (rejectIndexWalk && detail.startsWith("SCAN ") && detail.includes("USING") && !usesRequired) flags.add("index-walk");
 	}
 	if (requiredIndex && !usesRequiredIndex) flags.add("missing-index");
+	if (requireSearch && !usesRequiredSearch) flags.add("missing-search");
 
 	return [...flags];
 }
@@ -286,6 +290,15 @@ function buildAggregateCases(rows: number, now: number, hasMedia: string): Query
 			sql: "SELECT count(*) FROM worker_jobs WHERE worker_id = 'media-file-analysis' AND status = 'running'",
 		},
 		{
+			// The poll's fast-path probe: one json_each-driven EXISTS per registered
+			// worker, each a claim-index seek instead of a scan of the due backlog.
+			name: "worker poll probe (json_each EXISTS, index-hardening)",
+			requireIndex: "worker_jobs_claim_idx",
+			requireSearch: true,
+			sql: "SELECT je.value FROM json_each('[\"media-file-analysis\",\"library-scan\"]') AS je WHERE EXISTS (SELECT 1 FROM worker_jobs INDEXED BY worker_jobs_claim_idx WHERE worker_jobs.worker_id = je.value AND worker_jobs.status = 'pending' AND worker_jobs.run_at <= ?)",
+			params: [now],
+		},
+		{
 			name: "worker dedupe lookup (active keys)",
 			sql: "SELECT id, operation_id FROM worker_jobs WHERE worker_id = 'media-file-analysis' AND dedupe_key IN ('d-1','d-2','d-3','d-4','d-5') AND status IN ('pending','running')",
 		},
@@ -297,6 +310,14 @@ function buildAggregateCases(rows: number, now: number, hasMedia: string): Query
 		{
 			name: "worker trim (completed, keep 100)",
 			sql: "DELETE FROM worker_jobs WHERE id IN (SELECT id FROM worker_jobs WHERE worker_id = 'media-file-analysis' AND status = 'completed' AND operation_id IS NULL ORDER BY completed_at DESC, created_at DESC LIMIT -1 OFFSET 100)",
+		},
+		{
+			// Trickplay coverage counts one EXISTS probe per file instead of joining
+			// every artifact row and counting distinct files twice.
+			name: "trickplay stats (exists conditional aggregate, index-hardening)",
+			requireIndex: "media_artifacts_media_file_kind_idx",
+			requireSearch: true,
+			sql: "SELECT count(*), coalesce(sum(case when exists (select 1 from media_artifacts where media_artifacts.media_file_id = media_files.id and media_artifacts.kind = 'trickplay' and media_artifacts.plugin_id = 'core') then 1 else 0 end), 0) FROM media_files WHERE duration IS NOT NULL AND duration > 0",
 		},
 	];
 }
@@ -475,6 +496,15 @@ function buildFilterCases(rows: number, now: number, metadataColumns: string): Q
 			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND has_poster = 1 ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 		{
+			// Letter browse seeks the stored folded-key range in sortTitle order;
+			// the old COLLATE NOCASE LIKE expression had no index to seek.
+			name: "metadata startsWith letter filter (index-hardening)",
+			requireIndex: "metadata_sort_title_nocase_id_idx",
+			requireSearch: true,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE sort_title_key >= ? AND sort_title_key < ? ORDER BY ${SORT_TITLE_KEY}, id LIMIT 24`,
+			params: ["l", "m"],
+		},
+		{
 			// status and originCountry are exposed equality filters. Their
 			// composite seeks the value and walks the default title order.
 			name: "1.4.0 metadata status filter (index-hardening)",
@@ -518,6 +548,14 @@ function buildFilterCases(rows: number, now: number, metadataColumns: string): Q
 			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND rating_value >= 7 ORDER BY rating_value DESC, id DESC LIMIT 24`,
 		},
 		{
+			// Discover cold-start fallback orders by the stored canonical rating
+			// instead of re-windowing every rating row; no index serves the
+			// three-term ORDER BY, so the bounded metadata scan + sort stays.
+			name: "discover fallback candidates (stored rating sort)",
+			knownStructural: true,
+			sql: `SELECT id, type, popularity, release_date, created_at, latest_media_created_at, rating_value FROM metadata WHERE latest_media_created_at IS NOT NULL AND id NOT IN (SELECT value FROM json_each('[]')) AND type = 'movie' ORDER BY rating_value DESC, popularity DESC, latest_media_created_at DESC LIMIT 100`,
+		},
+		{
 			name: "1.4.0 metadata min-duration EXISTS probe",
 			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id AND media_files.duration >= 3600) ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
@@ -532,6 +570,12 @@ function buildFilterCases(rows: number, now: number, metadataColumns: string): Q
 		{
 			name: "1.4.0 metadata liked-rating EXISTS probe",
 			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM user_ratings WHERE user_ratings.metadata_id = metadata.id AND user_ratings.profile_id = 'profile-1' AND user_ratings.rating > 0) ORDER BY ${TITLE_KEY}, id LIMIT 24`,
+		},
+		{
+			// genreMode=all: one primary-key EXISTS per requested genre, ANDed so
+			// SQLite stops at the first missing genre instead of grouping per title.
+			name: "metadata genreMode=all AND-of-EXISTS probes (index-hardening)",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM metadata_genres WHERE metadata_genres.metadata_id = metadata.id AND metadata_genres.genre_id = 'genre-1') AND EXISTS (SELECT 1 FROM metadata_genres WHERE metadata_genres.metadata_id = metadata.id AND metadata_genres.genre_id = 'genre-2') AND EXISTS (SELECT 1 FROM metadata_genres WHERE metadata_genres.metadata_id = metadata.id AND metadata_genres.genre_id = 'genre-3') AND EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id) ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 	];
 }
@@ -579,6 +623,13 @@ function buildMediaFileFilterCases(): QueryCase[] {
 		{
 			name: "1.4.0 media files by metadata and library",
 			sql: "SELECT id, file_name FROM media_files WHERE metadata_id = 'meta-0000001' AND library_id = 'lib-bench' ORDER BY id LIMIT 50",
+		},
+		{
+			// sortBy=resolution orders by the maintained height column + id;
+			// the old correlated-subquery shape scanned the table and temp-sorted.
+			name: "1.4.0 media files sort by resolution (index-hardening)",
+			requireIndex: "media_files_default_video_height_id_idx",
+			sql: "SELECT id FROM media_files ORDER BY default_video_height ASC, id ASC LIMIT 50",
 		},
 		{
 			name: "1.4.0 media files resolution EXISTS probe",
@@ -686,7 +737,7 @@ task("query-plan audit", async () => {
 		results.push({
 			name: queryCase.name,
 			detail: planRows.map((row) => row.detail.trim()).join(" | "),
-			flags: planFlags(planRows, queryCase.requireIndex, queryCase.rejectIndexWalk ?? false),
+			flags: planFlags(planRows, queryCase.requireIndex, queryCase.rejectIndexWalk ?? false, queryCase.requireSearch ?? false),
 			accepted: (queryCase.knownStructural ?? false) || (queryCase.knownTradeoff ?? false),
 		});
 	}

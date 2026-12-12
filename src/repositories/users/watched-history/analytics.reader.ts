@@ -1,54 +1,11 @@
-import { and, desc, eq, gte, lt, type SQL, type Subquery, sql } from "drizzle-orm";
-import { type SQLiteColumn, unionAll } from "drizzle-orm/sqlite-core";
+import { and, desc, eq, gte, inArray, lt, type SQL, type Subquery, sql } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { metadataImageOn, metadataOn, posterImagesOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { formatDateOnly } from "@/utils/time/time.utils";
 import type { TopWatchedRow } from "./top-media.mapper";
-
-/**
- * Plays the admin analytics count: finished titles from watched history plus interrupted sessions that reached the
- * minimum play time. Both arms share one column set; an interrupted session is never a full watch.
- */
-function analyticsPlays(since: Date, minInterruptedSeconds: number) {
-	const client = databaseFactory.getClient();
-	const finished = client
-		.select({
-			id: schema.watchedHistory.id,
-			profileId: schema.watchedHistory.profileId,
-			mediaFileId: schema.watchedHistory.mediaFileId,
-			durationWatched: schema.watchedHistory.durationWatched,
-			isFullWatch: schema.watchedHistory.isFullWatch,
-			watchedAt: schema.watchedHistory.watchedAt,
-		})
-		.from(schema.watchedHistory)
-		.where(gte(schema.watchedHistory.watchedAt, since));
-	const interrupted = client
-		.select({
-			id: schema.interruptedPlaybackSessions.id,
-			profileId: schema.interruptedPlaybackSessions.profileId,
-			mediaFileId: schema.interruptedPlaybackSessions.mediaFileId,
-			durationWatched: schema.interruptedPlaybackSessions.playedSeconds,
-			isFullWatch: sql<boolean>`0`.mapWith(Boolean).as("is_full_watch"),
-			watchedAt: schema.interruptedPlaybackSessions.endedAt,
-		})
-		.from(schema.interruptedPlaybackSessions)
-		.where(
-			and(
-				gte(schema.interruptedPlaybackSessions.endedAt, since),
-				gte(schema.interruptedPlaybackSessions.playedSeconds, minInterruptedSeconds),
-			),
-		);
-
-	return unionAll(finished, interrupted).as("plays");
-}
-
-type AnalyticsPlays = ReturnType<typeof analyticsPlays>;
-
-/** Whole minutes played across the given plays, rounded. */
-function playedMinutes(plays: AnalyticsPlays): SQL<number> {
-	return sql<number>`round(sum(coalesce(${plays.durationWatched}, 0)) / 60.0)`.mapWith(Number);
-}
 
 /** The per-title totals a most-watched list ranks, computed by {@link findTopWatchedMedia} or {@link findTopPlayedMedia}. */
 type TopTitleTotals = Subquery & {
@@ -102,13 +59,15 @@ function watchedPlays({ profileId, since, until }: { profileId?: string | undefi
 		.as("plays");
 }
 
+type WatchedPlays = ReturnType<typeof watchedPlays>;
+
 /**
  * Sums `plays` per title and keeps the `limit` titles with the most time played. Aggregating first and joining the
  * metadata/poster graphs afterwards ({@link selectTopMedia}) keeps the join work to the top rows. A media type filter
  * or a content-rating ceiling joins metadata before the limit so it shrinks the grouped set.
  */
 function aggregateTitleTotals(
-	plays: AnalyticsPlays,
+	plays: WatchedPlays,
 	limit: number,
 	mediaType?: "movie" | "tv_show",
 	contentRatingPolicy?: ContentRatingPolicyFilter,
@@ -152,6 +111,99 @@ export async function findTopWatchedMedia(options: {
 	return await selectTopMedia(totals);
 }
 
+/**
+ * One play of the admin-analytics union: finished titles from watched history plus interrupted sessions that reached
+ * the minimum play time. `metadataId` is null when the media file row is gone (the sections that inner-join
+ * media_files drop such plays; the totals and distribution still count them, as the SQL versions did).
+ */
+interface AnalyticsPlay {
+	id: string;
+	profileId: string;
+	metadataId: string | null;
+	durationWatched: number | null;
+	isFullWatch: boolean;
+	watchedAt: Date;
+}
+
+/** Loads the window's plays once; every admin figure derives from this one pass in memory. */
+async function loadAnalyticsPlays(since: Date, minInterruptedSeconds: number): Promise<AnalyticsPlay[]> {
+	const client = databaseFactory.getClient();
+	const finished = client
+		.select({
+			id: schema.watchedHistory.id,
+			profileId: schema.watchedHistory.profileId,
+			metadataId: schema.mediaFiles.metadataId,
+			durationWatched: schema.watchedHistory.durationWatched,
+			isFullWatch: schema.watchedHistory.isFullWatch,
+			watchedAt: schema.watchedHistory.watchedAt,
+		})
+		.from(schema.watchedHistory)
+		.leftJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
+		.where(gte(schema.watchedHistory.watchedAt, since));
+	const interrupted = client
+		.select({
+			id: schema.interruptedPlaybackSessions.id,
+			profileId: schema.interruptedPlaybackSessions.profileId,
+			metadataId: schema.mediaFiles.metadataId,
+			durationWatched: schema.interruptedPlaybackSessions.playedSeconds,
+			isFullWatch: sql<boolean>`0`.mapWith(Boolean).as("is_full_watch"),
+			watchedAt: schema.interruptedPlaybackSessions.endedAt,
+		})
+		.from(schema.interruptedPlaybackSessions)
+		.leftJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.interruptedPlaybackSessions.mediaFileId))
+		.where(
+			and(
+				gte(schema.interruptedPlaybackSessions.endedAt, since),
+				gte(schema.interruptedPlaybackSessions.playedSeconds, minInterruptedSeconds),
+			),
+		);
+	const [finishedRows, interruptedRows] = await Promise.all([finished, interrupted]);
+
+	return [...finishedRows, ...interruptedRows];
+}
+
+interface TitleTotal {
+	metadataId: string;
+	totalDurationWatched: number;
+	watchCount: number;
+	isCompleted: boolean;
+}
+
+/** Ranks per-title totals by time played and joins metadata/poster onto the kept rows only. */
+async function toTopTitleRows(totals: TitleTotal[], limit: number): Promise<TopWatchedRow[]> {
+	const ranked = totals.toSorted((left, right) => right.totalDurationWatched - left.totalDurationWatched).slice(0, limit);
+	if (ranked.length === 0) return [];
+
+	const rows = await databaseFactory
+		.getClient()
+		.select({
+			id: schema.metadata.id,
+			title: schema.metadata.title,
+			type: schema.metadata.type,
+			releaseDate: schema.metadata.releaseDate,
+			posterImageId: schema.metadataImages.imageId,
+			posterImageUpdatedAt: schema.images.updatedAt,
+		})
+		.from(schema.metadata)
+		.leftJoin(schema.metadataImages, posterImagesOn(schema.metadata.id))
+		.leftJoin(schema.images, metadataImageOn)
+		.where(
+			inArray(
+				schema.metadata.id,
+				ranked.map((row) => row.metadataId),
+			),
+		);
+	const byId = new Map(rows.map((row) => [row.id, row]));
+
+	return ranked.flatMap((total) => {
+		const row = byId.get(total.metadataId);
+
+		return row
+			? [{ ...row, totalDurationWatched: total.totalDurationWatched, watchCount: total.watchCount, isCompleted: total.isCompleted }]
+			: [];
+	});
+}
+
 /** Most-played titles by time played, over the same plays as {@link findGlobalAnalytics}. */
 export async function findTopPlayedMedia({
 	since,
@@ -162,127 +214,233 @@ export async function findTopPlayedMedia({
 	minInterruptedSeconds: number;
 	limit?: number;
 }): Promise<TopWatchedRow[]> {
-	const totals = aggregateTitleTotals(analyticsPlays(since, minInterruptedSeconds), limit);
+	const plays = await loadAnalyticsPlays(since, minInterruptedSeconds);
+	const totals = new Map<string, TitleTotal>();
+	for (const play of plays) {
+		if (play.metadataId === null) continue;
+		let total = totals.get(play.metadataId);
+		if (!total) {
+			total = { metadataId: play.metadataId, totalDurationWatched: 0, watchCount: 0, isCompleted: false };
+			totals.set(play.metadataId, total);
+		}
+		total.totalDurationWatched += play.durationWatched ?? 0;
+		total.watchCount += 1;
+		if (play.isFullWatch) total.isCompleted = true;
+	}
 
-	return await selectTopMedia(totals);
+	return await toTopTitleRows([...totals.values()], limit);
 }
 
-/** Admin dashboard figures over finished titles and interrupted sessions since `since`. */
-export async function findGlobalAnalytics({ since, minInterruptedSeconds }: { since: Date; minInterruptedSeconds: number }) {
-	const plays = analyticsPlays(since, minInterruptedSeconds);
+interface ProfileTotal {
+	seconds: number;
+	titles: Set<string>;
+	lastWatchedAt: Date;
+}
 
-	const [overall, leaderboard, recentPlays, { hourlyRows, dailyRows }] = await Promise.all([
-		fetchAnalyticsTotals(plays),
-		fetchAnalyticsLeaderboard(plays),
-		fetchAnalyticsRecentPlays(plays),
-		fetchAnalyticsDistribution(plays),
+interface DistributionGroup {
+	dayOfWeek: number;
+	hour: number;
+	day: string;
+	seconds: number;
+	playCount: number;
+}
+
+/** Admin dashboard figures over finished titles and interrupted sessions since `since`, computed in one pass. */
+export async function findGlobalAnalytics({
+	since,
+	minInterruptedSeconds,
+	topLimit = 10,
+}: {
+	since: Date;
+	minInterruptedSeconds: number;
+	topLimit?: number;
+}) {
+	const [plays, profileRows] = await Promise.all([loadAnalyticsPlays(since, minInterruptedSeconds), loadProfileInfos()]);
+	const profileById = new Map(profileRows.map((row) => [row.id, row]));
+
+	let totalSeconds = 0;
+	let totalPlays = 0;
+	let completedPlays = 0;
+	const activeProfiles = new Set<string>();
+	const profileTotals = new Map<string, ProfileTotal>();
+	const titleTotals = new Map<string, TitleTotal>();
+	const distribution = new Map<string, DistributionGroup>();
+	for (const play of plays) {
+		const seconds = play.durationWatched ?? 0;
+		totalSeconds += seconds;
+		totalPlays += 1;
+		if (play.isFullWatch) completedPlays += 1;
+		activeProfiles.add(play.profileId);
+
+		const day = formatDateOnly(play.watchedAt);
+		const groupKey = `${play.watchedAt.getDay()}|${play.watchedAt.getHours()}|${day}`;
+		let group = distribution.get(groupKey);
+		if (!group) {
+			group = { dayOfWeek: play.watchedAt.getDay(), hour: play.watchedAt.getHours(), day, seconds: 0, playCount: 0 };
+			distribution.set(groupKey, group);
+		}
+		group.seconds += seconds;
+		group.playCount += 1;
+
+		if (play.metadataId === null) continue;
+		let title = titleTotals.get(play.metadataId);
+		if (!title) {
+			title = { metadataId: play.metadataId, totalDurationWatched: 0, watchCount: 0, isCompleted: false };
+			titleTotals.set(play.metadataId, title);
+		}
+		title.totalDurationWatched += seconds;
+		title.watchCount += 1;
+		if (play.isFullWatch) title.isCompleted = true;
+
+		if (!profileById.has(play.profileId)) continue;
+		let profile = profileTotals.get(play.profileId);
+		if (!profile) {
+			profile = { seconds: 0, titles: new Set(), lastWatchedAt: play.watchedAt };
+			profileTotals.set(play.profileId, profile);
+		}
+		profile.seconds += seconds;
+		profile.titles.add(play.metadataId);
+		if (play.watchedAt > profile.lastWatchedAt) profile.lastWatchedAt = play.watchedAt;
+	}
+
+	const leaderboard = buildLeaderboard(profileTotals, profileById);
+	const [recentPlays, topPlayed] = await Promise.all([
+		buildRecentPlays(plays, profileById),
+		toTopTitleRows([...titleTotals.values()], topLimit),
 	]);
+	const { hourlyRows, dailyRows } = buildDistribution(distribution);
 
 	return {
-		totalMinutes: overall?.totalMinutes ?? 0,
-		totalPlays: overall?.totalPlays ?? 0,
-		completedPlays: overall?.completedPlays ?? 0,
-		activeUsers: overall?.activeUsers ?? 0,
+		totalMinutes: Math.round(totalSeconds / 60),
+		totalPlays,
+		completedPlays,
+		activeUsers: activeProfiles.size,
 		leaderboard,
 		recentPlays,
 		hourlyRows,
 		dailyRows,
+		topPlayed,
 	};
 }
 
-async function fetchAnalyticsTotals(plays: AnalyticsPlays) {
-	const [overall] = await databaseFactory
-		.getClient()
-		.select({
-			totalMinutes: playedMinutes(plays),
-			totalPlays: sql<number>`count(${plays.id})`.mapWith(Number),
-			completedPlays: sql<number>`coalesce(sum(${plays.isFullWatch}), 0)`.mapWith(Number),
-			activeUsers: sql<number>`count(distinct ${plays.profileId})`.mapWith(Number),
-		})
-		.from(plays);
+type ProfileInfo = Awaited<ReturnType<typeof loadProfileInfos>>[number];
 
-	return overall;
-}
-
-async function fetchAnalyticsLeaderboard(plays: AnalyticsPlays) {
+/** Every profile with its user, for the leaderboard and recent-plays joins (a few hundred rows at most). */
+async function loadProfileInfos() {
 	return await databaseFactory
 		.getClient()
 		.select({
-			profileId: schema.profiles.id,
+			id: schema.profiles.id,
 			profileName: schema.profiles.name,
 			profileAvatar: schema.profiles.avatarUrl,
 			userName: schema.users.name,
 			userEmail: schema.users.email,
-			totalMinutes: playedMinutes(plays),
-			titlesCount: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`.mapWith(Number),
-			// max() returns the raw timestamp column: epoch seconds as a bigint, not a decoded Date.
-			lastWatchedAt: sql<bigint | null>`max(${plays.watchedAt})`.mapWith((seconds) => (seconds ? new Date(Number(seconds) * 1000) : null)),
 		})
-		.from(plays)
-		.innerJoin(schema.profiles, eq(schema.profiles.id, plays.profileId))
-		.innerJoin(schema.users, eq(schema.users.id, schema.profiles.userId))
-		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, plays.mediaFileId))
-		.groupBy(schema.profiles.id)
-		.orderBy(desc(sql`sum(coalesce(${plays.durationWatched}, 0))`))
-		.limit(10);
+		.from(schema.profiles)
+		.innerJoin(schema.users, eq(schema.users.id, schema.profiles.userId));
 }
 
-async function fetchAnalyticsRecentPlays(plays: AnalyticsPlays) {
-	return await databaseFactory
-		.getClient()
-		.select({
-			id: plays.id,
-			profileName: schema.profiles.name,
-			userName: schema.users.name,
-			title: schema.metadata.title,
-			mediaType: schema.metadata.type,
-			posterImageId: schema.metadataImages.imageId,
-			durationWatched: plays.durationWatched,
-			isFullWatch: plays.isFullWatch,
-			watchedAt: plays.watchedAt,
-		})
-		.from(plays)
-		.innerJoin(schema.profiles, eq(schema.profiles.id, plays.profileId))
-		.innerJoin(schema.users, eq(schema.users.id, schema.profiles.userId))
-		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, plays.mediaFileId))
-		.innerJoin(schema.metadata, metadataOn(schema.mediaFiles.metadataId))
-		.leftJoin(schema.metadataImages, posterImagesOn(schema.metadata.id))
-		.orderBy(desc(plays.watchedAt))
-		.limit(15);
+/** Top-10 profiles by minutes played; plays of profiles with no user row never reach a total, as the inner joins did. */
+function buildLeaderboard(profileTotals: Map<string, ProfileTotal>, profileById: Map<string, ProfileInfo>) {
+	return [...profileTotals.entries()]
+		.map(([profileId, total]) => ({ profileId, ...total }))
+		.toSorted((left, right) => right.seconds - left.seconds)
+		.slice(0, 10)
+		.flatMap((total) => {
+			const profile = profileById.get(total.profileId);
+			if (!profile) return [];
+
+			return [
+				{
+					profileId: total.profileId,
+					profileName: profile.profileName,
+					profileAvatar: profile.profileAvatar,
+					userName: profile.userName,
+					userEmail: profile.userEmail,
+					totalMinutes: Math.round(total.seconds / 60),
+					titlesCount: total.titles.size,
+					lastWatchedAt: total.lastWatchedAt,
+				},
+			];
+		});
 }
 
-/** Minutes and plays grouped by weekday/hour and by local day, merged in memory from one grouped read. */
-async function fetchAnalyticsDistribution(plays: AnalyticsPlays) {
-	const groupedRows = await databaseFactory
-		.getClient()
-		.select({
-			dayOfWeek: sql<number>`cast(strftime('%w', ${plays.watchedAt}, 'unixepoch', 'localtime') as integer)`.mapWith(Number),
-			hour: sql<number>`cast(strftime('%H', ${plays.watchedAt}, 'unixepoch', 'localtime') as integer)`.mapWith(Number),
-			day: sql<string>`date(${plays.watchedAt}, 'unixepoch', 'localtime')`,
-			minutes: sql<number>`sum(coalesce(${plays.durationWatched}, 0)) / 60.0`.mapWith(Number),
-			playCount: sql<number>`count(*)`.mapWith(Number),
-		})
-		.from(plays)
-		.groupBy(
-			sql`strftime('%w', ${plays.watchedAt}, 'unixepoch', 'localtime')`,
-			sql`strftime('%H', ${plays.watchedAt}, 'unixepoch', 'localtime')`,
-			sql`date(${plays.watchedAt}, 'unixepoch', 'localtime')`,
-		);
+/** The 15 most recent plays that join to a profile and a title, newest first. */
+async function buildRecentPlays(plays: AnalyticsPlay[], profileById: Map<string, ProfileInfo>) {
+	const candidates = plays
+		.filter((play) => play.metadataId !== null && profileById.has(play.profileId))
+		.toSorted((left, right) => right.watchedAt.getTime() - left.watchedAt.getTime());
+	const recent: Array<{
+		id: string;
+		profileName: string;
+		userName: string;
+		title: string;
+		mediaType: "movie" | "tv_show";
+		posterImageId: string | null;
+		durationWatched: number | null;
+		isFullWatch: boolean;
+		watchedAt: Date;
+	}> = [];
+	let cursor = 0;
+	while (recent.length < 15 && cursor < candidates.length) {
+		const batch = candidates.slice(cursor, cursor + (15 - recent.length));
+		cursor += batch.length;
+		const metadataIds = [...new Set(batch.flatMap((play) => (play.metadataId === null ? [] : [play.metadataId])))];
+		const rows = await databaseFactory
+			.getClient()
+			.select({
+				id: schema.metadata.id,
+				title: schema.metadata.title,
+				type: schema.metadata.type,
+				posterImageId: schema.metadataImages.imageId,
+			})
+			.from(schema.metadata)
+			.leftJoin(schema.metadataImages, posterImagesOn(schema.metadata.id))
+			.where(inArray(schema.metadata.id, metadataIds));
+		const titleById = new Map(rows.map((row) => [row.id, row]));
+		for (const play of batch) {
+			const title = play.metadataId === null ? undefined : titleById.get(play.metadataId);
+			const profile = profileById.get(play.profileId);
+			if (!(title && profile) || recent.length >= 15) continue;
+			recent.push({
+				id: play.id,
+				profileName: profile.profileName,
+				userName: profile.userName,
+				title: title.title,
+				mediaType: title.type,
+				posterImageId: title.posterImageId,
+				durationWatched: play.durationWatched,
+				isFullWatch: play.isFullWatch,
+				watchedAt: play.watchedAt,
+			});
+		}
+	}
 
+	return recent;
+}
+
+/** Minutes and plays grouped by weekday/hour and by local day, merged from the per-(weekday, hour, day) groups. */
+function buildDistribution(groups: Map<string, DistributionGroup>) {
 	const hourlyBySlot = new Map<string, { dayOfWeek: number; hour: number; minutes: number }>();
 	const dailyByDay = new Map<string, { day: string; minutes: number; playCount: number }>();
-	for (const row of groupedRows) {
-		const slotKey = `${row.dayOfWeek}:${row.hour}`;
+	const ordered = [...groups.values()].toSorted((left, right) =>
+		`${left.dayOfWeek}:${String(left.hour).padStart(2, "0")}:${left.day}`.localeCompare(
+			`${right.dayOfWeek}:${String(right.hour).padStart(2, "0")}:${right.day}`,
+		),
+	);
+	for (const group of ordered) {
+		const minutes = group.seconds / 60;
+		const slotKey = `${group.dayOfWeek}:${group.hour}`;
 		const slot = hourlyBySlot.get(slotKey);
-		if (slot) slot.minutes += row.minutes;
-		else hourlyBySlot.set(slotKey, { dayOfWeek: row.dayOfWeek, hour: row.hour, minutes: row.minutes });
+		if (slot) slot.minutes += minutes;
+		else hourlyBySlot.set(slotKey, { dayOfWeek: group.dayOfWeek, hour: group.hour, minutes });
 
-		const dayRow = dailyByDay.get(row.day);
+		const dayRow = dailyByDay.get(group.day);
 		if (dayRow) {
-			dayRow.minutes += row.minutes;
-			dayRow.playCount += row.playCount;
+			dayRow.minutes += minutes;
+			dayRow.playCount += group.playCount;
 		} else {
-			dailyByDay.set(row.day, { day: row.day, minutes: row.minutes, playCount: row.playCount });
+			dailyByDay.set(group.day, { day: group.day, minutes, playCount: group.playCount });
 		}
 	}
 

@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
 import { ProcessManager } from "@/modules/streaming/ffmpeg/process.manager";
+import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
+import { PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { streamingManager } from "./streaming.manager";
@@ -130,6 +135,45 @@ describe("streaming session isolation", () => {
 		await streamingManager.discardSession(sessionId);
 
 		expect(streamingManager.getSessionAccess(sessionId)).toBeUndefined();
+	});
+});
+
+describe("streaming manager buffer reads", () => {
+	test("reuses the generation-keyed cache entry primed for the session when reading the buffer", async () => {
+		const sessionId = "session-buffer-generation";
+		sessionIds.push(sessionId);
+		streamingManager.registerSession(sessionId, {
+			mediaFileId: "media-buffer",
+			profileId: "profile-buffer",
+			decision,
+			inputPath: "/media/buffer.mkv",
+		});
+		const generation = streamingManager.getSessionState(sessionId)?.generation;
+		if (generation === undefined) throw new Error("test setup did not register a session");
+		const playlistPath = streamingManager.getFilePath(sessionId, PLAYLIST_FILE_NAME);
+		const playlistDir = dirname(playlistPath);
+		const segmentDuration = serverConfig.stream.hlsSegmentDurationSeconds;
+		await mkdir(playlistDir, { recursive: true });
+		await writeFile(playlistPath, "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n#EXTINF:4.0,\nseg_1.m4s\n");
+		playlistFileCache.invalidate(sessionId);
+
+		try {
+			// The playlist service primes the shared cache at the session generation
+			// before the buffer analysis reads it.
+			const primed = await playlistFileCache.read(sessionId, playlistPath, segmentDuration, generation);
+			if (!primed.ok) throw new Error("expected the priming playlist read to succeed");
+			const analysis = await streamingManager.getBuffer(sessionId);
+			const after = await playlistFileCache.read(sessionId, playlistPath, segmentDuration, generation);
+			if (!after.ok) throw new Error("expected the playlist read after the buffer read to succeed");
+
+			expect(analysis.segments).toHaveLength(2);
+			// A buffer read at the same generation is a cache hit, so the primed
+			// views survive it untouched instead of being re-read and re-parsed.
+			expect(after.playlist).toBe(primed.playlist);
+		} finally {
+			playlistFileCache.invalidate(sessionId);
+			await rm(playlistDir, { force: true, recursive: true });
+		}
 	});
 });
 

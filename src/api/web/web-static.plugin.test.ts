@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
@@ -8,7 +8,7 @@ import { env } from "@/config/env.config";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
-import { webStaticPlugin } from "./web-static.plugin";
+import { buildWebStaticRoutes, type WebStaticRouteHandler, webStaticPlugin } from "./web-static.plugin";
 
 let statCalls = 0;
 const realGetFileStats = getFileStats;
@@ -46,13 +46,15 @@ async function get(path: string, headers?: Record<string, string>): Promise<Resp
 }
 
 /** Seeds a fresh web root with one asset and the sidecars the build would write for it. */
-function seedAsset(name: string, identity: string, sidecars: { br?: boolean; gzip?: boolean }): void {
+function seedAsset(name: string, identity: string, sidecars: { br?: boolean; gzip?: boolean }): string {
 	const root = seedWebRoot();
 	env.APP_WEB_DIST = root;
 	const assetPath = join(root, "assets", name);
 	writeFileSync(assetPath, identity);
 	if (sidecars.br) writeFileSync(`${assetPath}.br`, brotliCompressSync(identity));
 	if (sidecars.gzip) writeFileSync(`${assetPath}.gz`, gzipSync(identity));
+
+	return root;
 }
 
 afterEach(() => {
@@ -62,6 +64,7 @@ afterEach(() => {
 	}
 
 	env.APP_WEB_DIST = undefined;
+	env.APP_SECURE = undefined;
 });
 
 afterAll(() => {
@@ -374,5 +377,240 @@ describe("webStaticPlugin after an in-place deploy", () => {
 		expect(first.status).toBe(404);
 		expect(second.status).toBe(404);
 		expect(statCalls).toBe(1);
+	});
+});
+
+/** Fixed mtime for enumerated-route ETags: whole seconds, so any filesystem stores it exactly. */
+const FIXED_MTIME = new Date(1_700_000_000_000);
+const FIXED_MTIME_MS = 1_700_000_000_000;
+
+function enumeratedHandler(routes: ReturnType<typeof buildWebStaticRoutes>, routePath: string): WebStaticRouteHandler {
+	const route = routes[routePath];
+	if (!route) throw new Error(`missing enumerated route ${routePath}`);
+
+	return route.GET;
+}
+
+describe("webStaticPlugin boot-enumerated routes", () => {
+	test("enumerates servable files only, leaving the SPA entry and sidecars to the wildcard", () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+
+		const routes = buildWebStaticRoutes(root);
+
+		expect(Object.keys(routes).toSorted()).toEqual(["/assets/app-Q1W2E3.css", "/assets/app-Q1W2E3.js", "/favicon.ico"]);
+	});
+
+	test("serves an enumerated asset with baked content type, cache policy and ETag", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css"));
+
+		expect(response?.status).toBe(200);
+		expect(response?.headers.get("Content-Type")).toBe("text/css; charset=utf-8");
+		expect(response?.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+		expect(response?.headers.get("ETag")).toBe(`W/"${FIXED_MTIME_MS}-${Buffer.byteLength(CSS)}"`);
+		expect(response?.headers.get("Content-Length")).toBe(String(Buffer.byteLength(CSS)));
+		expect(response?.headers.get("Vary")).toContain("Accept-Encoding");
+		expect(await response?.text()).toBe(CSS);
+	});
+
+	test("serves the brotli variant with its encoding-aware ETag", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css.br"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "br, gzip" } }));
+
+		expect(response?.status).toBe(200);
+		expect(response?.headers.get("Content-Encoding")).toBe("br");
+		expect(response?.headers.get("ETag")).toBe(`W/"${FIXED_MTIME_MS}-${statSync(join(root, "assets", "app-Q1W2E3.css.br")).size}-br"`);
+		const bytes = Buffer.from(await (response?.arrayBuffer() ?? new ArrayBuffer(0)));
+		expect(brotliDecompressSync(bytes).toString()).toBe(CSS);
+	});
+
+	test("answers 304 for a matching enumerated variant ETag", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+		const first = handler(new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "br" } }));
+		const etag = first?.headers.get("ETag");
+
+		const second = handler(
+			new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "br", "If-None-Match": etag ?? "" } }),
+		);
+
+		expect(second?.status).toBe(304);
+		expect(second?.headers.get("ETag")).toBe(etag);
+		expect(second?.headers.get("Content-Encoding")).toBe("br");
+		expect(second?.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+		expect(second?.headers.get("Vary")).toBe("Accept-Encoding");
+		expect(await second?.text()).toBe("");
+	});
+});
+
+describe("webStaticPlugin boot-enumerated routes: security headers", () => {
+	test("omits HSTS on a plain HTTP enumerated asset while keeping the locked-down headers", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css"));
+
+		expect(response?.status).toBe(200);
+		expect(response?.headers.get("Strict-Transport-Security")).toBeNull();
+		expect(response?.headers.get("X-Content-Type-Options")).toBe("nosniff");
+		expect(response?.headers.get("X-Frame-Options")).toBe("DENY");
+		expect(response?.headers.get("Referrer-Policy")).toBe("no-referrer");
+		expect(response?.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
+		expect(response?.headers.get("Content-Security-Policy")).toBe(
+			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.dicebear.com; media-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+		);
+		expect(await response?.text()).toBe(CSS);
+	});
+
+	test("adds HSTS to an enumerated asset served over HTTPS", () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("https://localhost/assets/app-Q1W2E3.css"));
+
+		expect(response?.status).toBe(200);
+		expect(response?.headers.get("Strict-Transport-Security")).toBe("max-age=31536000");
+		expect(response?.headers.get("X-Content-Type-Options")).toBe("nosniff");
+	});
+
+	test("repeats HSTS on a 304 for an HTTPS enumerated asset", () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+		const first = handler(new Request("https://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "br" } }));
+		const etag = first?.headers.get("ETag");
+
+		const second = handler(
+			new Request("https://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "br", "If-None-Match": etag ?? "" } }),
+		);
+
+		expect(second?.status).toBe(304);
+		expect(second?.headers.get("Strict-Transport-Security")).toBe("max-age=31536000");
+		expect(second?.headers.get("X-Content-Type-Options")).toBe("nosniff");
+	});
+});
+
+describe("webStaticPlugin boot-enumerated routes: encoding offers", () => {
+	test("serves identity bytes from an enumerated asset when the client only offers deflate", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "deflate" } }));
+
+		expect(response?.status).toBe(200);
+		expect(response?.headers.get("Content-Encoding")).toBeNull();
+		expect(await response?.text()).toBe(CSS);
+	});
+
+	test("serves the brotli sidecar for a wildcard-only client", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "*" } }));
+
+		expect(response?.status).toBe(200);
+		expect(response?.headers.get("Content-Encoding")).toBe("br");
+		const bytes = Buffer.from(await (response?.arrayBuffer() ?? new ArrayBuffer(0)));
+		expect(brotliDecompressSync(bytes).toString()).toBe(CSS);
+	});
+
+	test("serves identity bytes from an enumerated asset when the wildcard is refused", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "*;q=0" } }));
+
+		expect(response?.status).toBe(200);
+		expect(response?.headers.get("Content-Encoding")).toBeNull();
+		expect(await response?.text()).toBe(CSS);
+	});
+
+	test("serves brotli through the wildcard when gzip is explicitly refused", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "gzip;q=0, *" } }));
+
+		expect(response?.status).toBe(200);
+		expect(response?.headers.get("Content-Encoding")).toBe("br");
+		const bytes = Buffer.from(await (response?.arrayBuffer() ?? new ArrayBuffer(0)));
+		expect(brotliDecompressSync(bytes).toString()).toBe(CSS);
+	});
+});
+
+describe("webStaticPlugin boot-enumerated routes: ranges and fallback", () => {
+	test("serves identity range bytes from an enumerated asset even when brotli is accepted", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(
+			new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "br", Range: "bytes=0-15" } }),
+		);
+
+		expect(response?.status).toBe(206);
+		expect(response?.headers.get("Content-Encoding")).toBeNull();
+		expect(response?.headers.get("ETag")).toBe(`W/"${FIXED_MTIME_MS}-${Buffer.byteLength(CSS)}"`);
+		expect(response?.headers.get("Content-Range")).toBe(`bytes 0-15/${Buffer.byteLength(CSS)}`);
+		expect(await response?.text()).toBe(CSS.slice(0, 16));
+	});
+
+	test("yields to the wildcard when the web root changed since enumeration", () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+		const replacementRoot = seedWebRoot();
+		env.APP_WEB_DIST = replacementRoot;
+
+		try {
+			const result = handler(new Request("http://localhost/assets/app-Q1W2E3.css"));
+
+			expect(result).toBeUndefined();
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("serves enumerated assets over HTTP with range, revalidation and SPA fallback intact", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		const routes = buildWebStaticRoutes(root);
+		const fallbackApp = testApp();
+		const server = Bun.serve({
+			port: 0,
+			websocket: {},
+			routes,
+			fetch: (request) => fallbackApp.handle(request),
+		});
+
+		try {
+			const baseUrl = `http://127.0.0.1:${server.port}`;
+
+			const ranged = await fetch(`${baseUrl}/assets/app-Q1W2E3.css`, { headers: { Range: "bytes=0-15", "Accept-Encoding": "br" } });
+			expect(ranged.status).toBe(206);
+			expect(await ranged.text()).toBe(CSS.slice(0, 16));
+
+			const encoded = await fetch(`${baseUrl}/assets/app-Q1W2E3.css`, { headers: { "Accept-Encoding": "gzip" } });
+			expect(encoded.headers.get("ETag")).toContain('-gzip"');
+			// fetch transparently decompresses; the decoded body is the original CSS.
+			expect(await encoded.text()).toBe(CSS);
+
+			const revalidated = await fetch(`${baseUrl}/assets/app-Q1W2E3.css`, {
+				headers: { "Accept-Encoding": "gzip", "If-None-Match": encoded.headers.get("ETag") ?? "" },
+			});
+			expect(revalidated.status).toBe(304);
+
+			const spa = await fetch(`${baseUrl}/setup`);
+			expect(spa.status).toBe(200);
+			expect(await spa.text()).toContain("ReelVault SPA");
+
+			const posted = await fetch(`${baseUrl}/assets/app-Q1W2E3.css`, { method: "POST" });
+			expect(posted.status).toBe(404);
+		} finally {
+			await server.stop(true);
+		}
 	});
 });

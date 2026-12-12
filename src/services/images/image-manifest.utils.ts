@@ -1,8 +1,10 @@
 import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
 import type { PersistedImageInput } from "@/repositories/images/images.repository";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { createHash } from "@/utils/crypto/crypto.utils";
 import { createDirectory, listDirectoryEntries } from "@/utils/filesystem/directory.utils";
 import { getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
@@ -138,7 +140,9 @@ export async function writeImageManifest(root: string, manifest: ImageManifest):
 
 		// awaits: sequential — the directory must exist before the manifest is written
 		await createDirectory(dirname(manifestPath));
-		await writeFileIfChanged(manifestPath, serializeImageManifest({ ...manifest, entries: entries.slice(-MAX_IMAGE_MANIFEST_ENTRIES) }));
+		await writeFileIfChanged(manifestPath, serializeImageManifest({ ...manifest, entries: entries.slice(-MAX_IMAGE_MANIFEST_ENTRIES) }), {
+			durable: true,
+		});
 	});
 }
 
@@ -167,14 +171,10 @@ export async function listImageManifests(root: string): Promise<Array<{ path: st
 	const entries = await listDirectoryEntries(directory);
 	if (!entries) return [];
 
-	const found: Array<{ path: string; manifest: ImageManifest | undefined }> = [];
-	for (const entry of entries) {
-		if (!(entry.isFile && entry.name.endsWith(".json"))) continue;
-		const manifestPath = join(directory, entry.name);
-		found.push({ path: manifestPath, manifest: await readImageManifestAt(manifestPath) });
-	}
+	const manifestPaths = entries.filter((entry) => entry.isFile && entry.name.endsWith(".json")).map((entry) => join(directory, entry.name));
+	const manifests = await mapConcurrent(manifestPaths, systemResourcesService.getIoConcurrency(), (path) => readImageManifestAt(path));
 
-	return found;
+	return manifestPaths.map((path, index) => ({ path, manifest: manifests[index] }));
 }
 
 /** Every blob a parseable manifest names, before any hash verification. */

@@ -7,6 +7,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.mi
 import { clearRateLimitBuckets, rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
 import {
 	CATALOG_LIST_PATH_PREFIXES,
 	invalidateResponseBodies,
@@ -537,6 +538,8 @@ test("catalog invalidation flushes a cached facet body", async () => {
 	expect(cached.body.genre).toMatchObject({ "g-action": { count: 3 } });
 
 	invalidateResponseBodiesForPathPrefixes(CATALOG_LIST_PATH_PREFIXES);
+	// A catalog write clears the facet cache alongside the response bodies (invalidateReadCaches).
+	clearDefaultFacetCache();
 	const refreshed = await get(path, "profile-1");
 	expect(Object.keys(refreshed.body.genre ?? {})).toEqual([]);
 });

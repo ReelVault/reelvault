@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import { SERVER_VERSION } from "@/config/version.constants";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { buildReleaseFetcher, UpdateCheckService } from "./update-check.service";
 import type { PersistedUpdateCheckState, UpdateCheckStateStore } from "./update-check.store";
@@ -264,6 +265,48 @@ describe("UpdateCheckService cache and background refresh", () => {
 		// A forced read drains the shared background refresh and lands fresh state.
 		await service.checkLatest(true);
 		expect(service.getState().lastCheckedAt).not.toBeNull();
+	});
+
+	test("a background refresh failure is logged and clears the in-flight refresh", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00Z"));
+		try {
+			const failure = new Error("log writer unavailable");
+			let fetchCount = 0;
+			const service = new UpdateCheckService(() => {
+				fetchCount += 1;
+
+				return Promise.resolve(new Response(JSON.stringify(SERVER_PAYLOAD), { status: 200 }));
+			});
+			// The tracked refresh is fire-and-forget: the warning is its only observable outcome.
+			const warnings: unknown[][] = [];
+			stubs.push(
+				stubMethod(service.logger, "warn", (...args: unknown[]) => {
+					warnings.push(args);
+				}),
+			);
+			// The completion log is the last step of a refresh; throwing there stands in for any
+			// failure in the tail after both releases were fetched.
+			const infoStub = stubMethod(service.logger, "info", () => {
+				throw failure;
+			});
+			stubs.push(infoStub);
+
+			await service.checkLatest();
+			await waitFor(() => warnings.length === 1);
+
+			expect(warnings).toEqual([["Background update check failed — keeping previous state", { error: "log writer unavailable" }]]);
+			expect(service.getState().serverLatest?.version).toBe("99.0.0");
+
+			// A wedged in-flight promise would swallow the next stale read instead of refreshing.
+			infoStub.restore();
+			setSystemTime(new Date("2026-01-01T07:00:00Z"));
+			await service.checkLatest();
+			await waitFor(() => service.getState().lastCheckedAt === "2026-01-01T07:00:00.000Z");
+
+			expect(fetchCount).toBe(4);
+		} finally {
+			setSystemTime();
+		}
 	});
 });
 

@@ -86,7 +86,13 @@ describe("notificationsService new episode batch", () => {
 		// A watchlist entry makes the profile a recipient without needing a media file.
 		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "meta-episode" });
 		const key = responseCacheKey({ pathWithQuery: "/v1/notifications", cookie: "c", profileId: "profile-1", auth: "", apiKey: "" });
-		setCachedResponseBody(key, { etag: "e", body: "[]", expiresAt: Date.now() + 60_000, encoded: new Map() });
+		setCachedResponseBody(key, {
+			etag: "e",
+			body: new TextEncoder().encode("[]"),
+			bodyByteLength: 2,
+			expiresAt: Date.now() + 60_000,
+			encoded: new Map(),
+		});
 
 		await notificationsService.notifyNewEpisode({ metadataId: "meta-episode", showTitle: "Show", seasonNumber: 1, episodeNumber: 2 });
 
@@ -300,7 +306,13 @@ describe("notificationsService.createForUsers", () => {
 	test("drops the recipient's cached account notification body and reads the stored row", async () => {
 		const ids = await insertFiveAdmins();
 		const key = responseCacheKey({ pathWithQuery: "/v1/notifications", cookie: "admin-1-session", profileId: "", auth: "", apiKey: "" });
-		setCachedResponseBody(key, { etag: "stale", body: "[]", expiresAt: Date.now() + 60_000, encoded: new Map() });
+		setCachedResponseBody(key, {
+			etag: "stale",
+			body: new TextEncoder().encode("[]"),
+			bodyByteLength: 2,
+			expiresAt: Date.now() + 60_000,
+			encoded: new Map(),
+		});
 
 		await notificationsService.createForUsers(ids, { type: "update_available", title: "Notice", data: {} });
 

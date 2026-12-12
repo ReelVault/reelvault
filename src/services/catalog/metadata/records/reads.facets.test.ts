@@ -31,7 +31,7 @@ function countQueries(): { queries: () => number } {
 	return { queries: () => calls };
 }
 
-describe("getFacets default six", () => {
+describe("getFacets", () => {
 	test("answers repeat reads from one query per filter set and profile", async () => {
 		const { queries } = countQueries();
 
@@ -48,12 +48,17 @@ describe("getFacets default six", () => {
 		expect(queries()).toBe(3);
 	});
 
-	test("leaves a non-default facet selection uncached", async () => {
+	test("answers repeat reads of a non-default facet selection from one query per facet set", async () => {
 		const { queries } = countQueries();
 
 		await getFacets({ facets: "resolution" }, "profile-1");
 		await getFacets({ facets: "resolution" }, "profile-1");
+		expect(queries()).toBe(1);
 
+		await getFacets({ facets: "genre" }, "profile-1");
+		expect(queries()).toBe(2);
+
+		await getFacets({ facets: "genre" }, "profile-1");
 		expect(queries()).toBe(2);
 	});
 });

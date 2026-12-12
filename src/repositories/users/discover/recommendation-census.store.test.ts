@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOUR } from "@/config/server/server.constants";
 import { MIB } from "@/utils/bytes/bytes.utils";
+import { RecommendationDocumentFrequencyBuilder } from "@/utils/recommendation/recommendation-document-frequency.utils";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 import { RecommendationCensusStore } from "./recommendation-census.store";
 
@@ -13,12 +14,13 @@ const NOW = 1_767_225_600_000;
 let directory: string;
 
 function censusStats(): RecommendationFeatureStats {
+	const documentFrequency = new RecommendationDocumentFrequencyBuilder();
+	documentFrequency.add("genre", "drama", 4);
+	documentFrequency.add("keyword", "neo-noir", 2);
+
 	return {
 		totalTitles: 7,
-		documentFrequency: new Map([
-			["genre\u0000drama", 4],
-			["keyword\u0000neo-noir", 2],
-		]),
+		documentFrequency: documentFrequency.build(),
 		globalMeanRating: 6.75,
 		keywordConcentration: new Map([["keyword\u0000neo-noir", 0.5]]),
 		roleWeights: new Map([
@@ -55,6 +57,28 @@ describe("recommendation census disk store", () => {
 			["Director", 0.92],
 			["Writer", 0.31],
 		]);
+	});
+
+	test("loads a snapshot whose document-frequency pairs arrive out of order", () => {
+		const file = {
+			version: 1,
+			generatedAt: NOW,
+			totalTitles: 7,
+			globalMeanRating: 6.75,
+			documentFrequency: [
+				["keyword\u0000neo-noir", 2],
+				["genre\u0000drama", 4],
+			],
+			keywordConcentration: [["keyword\u0000neo-noir", 0.5]],
+			roleWeights: [["Director", 0.92]],
+		};
+		writeFileSync(join(directory, FILE_NAME), JSON.stringify(file));
+
+		const loaded = new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).load();
+
+		expect(loaded?.stats.documentFrequency.size).toBe(2);
+		expect(loaded?.stats.documentFrequency.get("genre\u0000drama")).toBe(4);
+		expect(loaded?.stats.documentFrequency.get("keyword\u0000neo-noir")).toBe(2);
 	});
 
 	test("treats a file written by another version as a miss", () => {

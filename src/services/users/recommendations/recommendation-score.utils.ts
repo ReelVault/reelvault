@@ -22,7 +22,7 @@ import {
 	RECOMMENDATION_TYPE_AFFINITY,
 } from "./recommendation.constants";
 import { closestSeed, type RecommendationTasteProfile, seedSimilarity, themesOnlyVector } from "./recommendation-taste.builder";
-import type { RecommendationItemVector } from "./recommendation-vector.builder";
+import type { RecommendationItemVector, WeightedRecommendationFeature } from "./recommendation-vector.builder";
 
 export interface RecommendationCandidate {
 	id: string;
@@ -140,6 +140,40 @@ interface FeatureMatch {
 }
 
 /**
+ * Dense ids of an evidence vector's features, cached by the (immutable)
+ * vector. Null when the evidence was not interned or carries a feature
+ * without an id, in which case matching stays on the string keys.
+ */
+const evidenceFeatureIdsCache = new WeakMap<RecommendationItemVector, ReadonlySet<number>>();
+
+/** Whether a candidate feature is in the evidence: by dense id when both sides were interned together, else by string key. */
+function isSharedEvidence(
+	feature: WeightedRecommendationFeature,
+	key: string,
+	evidenceVector: RecommendationItemVector,
+	evidenceIds: ReadonlySet<number> | null,
+): boolean {
+	if (evidenceIds !== null && feature.featureId !== undefined) return evidenceIds.has(feature.featureId);
+
+	return evidenceVector.features.has(key);
+}
+
+function evidenceFeatureIds(evidence: RecommendationItemVector): ReadonlySet<number> | null {
+	if (evidence.interner === undefined) return null;
+
+	const cached = evidenceFeatureIdsCache.get(evidence);
+	if (cached) return cached;
+
+	const ids = new Set<number>();
+	for (const feature of evidence.features.values()) {
+		if (feature.featureId === undefined) return null;
+		ids.add(feature.featureId);
+	}
+	evidenceFeatureIdsCache.set(evidence, ids);
+	return ids;
+}
+
+/**
  * A candidate qualifies only when it shares evidence specific enough to be
  * meaningful. A single medium theme is not enough; one strong theme is, and
  * weaker themes combine once their specificities reach the evidence floor. Genres alone never qualify unless the profile has
@@ -156,8 +190,12 @@ function matchFeatures(profile: RecommendationTasteProfile, candidate: Recommend
 	let bestThemeSpecificity = 0;
 	let castEvidence = 0;
 
+	const evidenceVector = profile.evidenceVector;
+	const evidenceIds =
+		candidate.interner !== undefined && candidate.interner === evidenceVector.interner ? evidenceFeatureIds(evidenceVector) : null;
+
 	for (const [key, feature] of candidate.features) {
-		if (!profile.evidenceVector.features.has(key)) continue;
+		if (!isSharedEvidence(feature, key, evidenceVector, evidenceIds)) continue;
 
 		if (feature.kind === "genre") {
 			genres.push({ id: feature.id, label: feature.label, weight: feature.weight });

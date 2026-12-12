@@ -97,23 +97,37 @@ export function isRelationItem<T extends object>(item: unknown, keys: readonly s
 	return keys.every((key) => key in item);
 }
 
-/** Parses a `json_group_array` payload into DTO items, dropping malformed entries. */
+/**
+ * Parses a `json_group_array` payload into DTO items, dropping entries until
+ * the first well-shaped one; later entries are trusted as records (below).
+ */
 export function parseJsonRelationArray<T extends object>(payload: string, keys: readonly string[], revive: RelationJsonKeys): T[] {
 	return parseJsonRelationArrayWith<T>(payload, keys, (item) => reviveJsonItem(item, revive));
 }
 
+const NO_REQUIRED_KEYS: readonly string[] = [];
+
 /**
  * Parses a `json_group_array` payload into DTO items, reviving each of them
  * with the caller's mapper — the shape the nested relation payloads need.
+ *
+ * The SQL builder emits the same `json_object` keys for every row of one
+ * payload, so the key check runs only until the first item carrying every
+ * key; later items pay the record check alone (an empty key list). A payload
+ * whose shape drifted fails every item and is dropped whole, as before, and
+ * items ahead of the first pass are dropped too. A truncated later item is
+ * kept instead of dropped, with its missing fields reading back `undefined`.
  */
 export function parseJsonRelationArrayWith<T extends object>(payload: string, keys: readonly string[], revive: (item: T) => void): T[] {
 	const parsed = safeParseJson(payload);
 	if (!Array.isArray(parsed)) return [];
 
 	const items: T[] = [];
+	let shapeValidated = false;
 	for (const item of parsed) {
-		if (!isRelationItem<T>(item, keys)) continue;
+		if (!isRelationItem<T>(item, shapeValidated ? NO_REQUIRED_KEYS : keys)) continue;
 
+		shapeValidated = true;
 		revive(item);
 		items.push(item);
 	}

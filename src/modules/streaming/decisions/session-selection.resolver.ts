@@ -146,6 +146,7 @@ function toMediaFileInfo(
 		// A resumed/saved audio track can differ from the smart-selected one.
 		audioCodec: audioStream?.codecName ?? null,
 		audioChannels: audioStream?.channels,
+		audioStartOffsetSeconds: audioStream?.startOffsetSeconds,
 		bitRate: file.bitRate,
 		videoProfile: videoStream?.profile,
 		videoPixelFormat: videoStream?.pixelFormat,

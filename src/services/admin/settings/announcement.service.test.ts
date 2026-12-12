@@ -166,7 +166,13 @@ describe("announcementService change effects", () => {
 	const bootstrapKey = responseCacheKey({ pathWithQuery: "/v1/bootstrap", cookie: "c", profileId: "", auth: "", apiKey: "" });
 
 	test("a saved banner flushes cached response bodies", async () => {
-		setCachedResponseBody(bootstrapKey, { etag: "e", body: "{}", expiresAt: Date.now() + 60_000, encoded: new Map() });
+		setCachedResponseBody(bootstrapKey, {
+			etag: "e",
+			body: new TextEncoder().encode("{}"),
+			bodyByteLength: 2,
+			expiresAt: Date.now() + 60_000,
+			encoded: new Map(),
+		});
 
 		await announcementService.save({ title: "News", message: "New release", level: "info", active: true });
 
@@ -175,7 +181,13 @@ describe("announcementService change effects", () => {
 
 	test("removing the banner flushes cached response bodies", async () => {
 		await announcementService.save({ title: "News", message: "New release", level: "info", active: true });
-		setCachedResponseBody(bootstrapKey, { etag: "e", body: "{}", expiresAt: Date.now() + 60_000, encoded: new Map() });
+		setCachedResponseBody(bootstrapKey, {
+			etag: "e",
+			body: new TextEncoder().encode("{}"),
+			bodyByteLength: 2,
+			expiresAt: Date.now() + 60_000,
+			encoded: new Map(),
+		});
 
 		await announcementService.remove();
 

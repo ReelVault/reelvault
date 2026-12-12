@@ -3,9 +3,9 @@ import { Elysia } from "elysia";
 import { unzipSync } from "fflate";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
-import { auth } from "@/integrations/better-auth/better-auth.config";
-import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
+import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
+import { insertUsers } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { adminStatusRoutes } from "./admin-status.routes";
 
@@ -23,21 +23,8 @@ afterEach(() => {
 
 async function signInAs(role: "admin" | "user"): Promise<void> {
 	const id = role === "admin" ? "diagnostics-admin" : "diagnostics-user";
-	await db
-		.client()
-		.insert(schema.users)
-		.values({ id, name: id, email: `${id}@example.com`, emailVerified: true, role });
-	const user = {
-		id,
-		name: id,
-		email: `${id}@example.com`,
-		emailVerified: true,
-		createdAt: new Date(),
-		updatedAt: new Date(),
-		role,
-		banned: false,
-	};
-	stubs.push(stubMethod(auth.api, "getSession", async () => ({ user, session: { id: "session-1" } })));
+	await insertUsers(db.client(), { id, name: id, email: `${id}@example.com`, emailVerified: true, role });
+	stubs.push(stubSignedInSession(id, role));
 }
 
 test("the diagnostics download refuses an anonymous caller", async () => {

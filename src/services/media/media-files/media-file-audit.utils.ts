@@ -4,6 +4,7 @@ import { recognitionService } from "@/modules/recognition/recognition.service";
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { type DerivedFindingInput, scanFindingsRepository } from "@/repositories/libraries/scan-findings.repository";
 import { type MediaFileAuditRow, mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { exceedsYearTolerance, extractYear } from "@/utils/media/media-match/normalize.utils";
 import { rankCandidates } from "@/utils/media/media-match/ranking.utils";
 import { isSequelMismatch, REVIEW_MATCH_SCORE } from "@/utils/media/media-match/score.matcher";
@@ -20,16 +21,20 @@ export interface MediaAuditRunResult {
 	suspectCount: number;
 }
 
+/** Work between hand-backs while auditing rows (the retention prune's slice). */
+const AUDIT_SLICE_MS = 2;
+
 /**
  * Checks audit rows in pages through one set-based projection and writes the
  * outcome to the curation queue: a suspect file becomes (or stays) an `audit`
  * finding, a checked file that looks right loses its finding. A full run then
- * drops the findings it did not reach again. Yields between pages so the event
- * loop is never starved.
+ * drops the findings it did not reach again. Hands the loop back in slices
+ * inside each page so the event loop is never starved.
  */
 export async function runMediaFileAudit(options: MediaAuditRunOptions = {}): Promise<MediaAuditRunResult> {
 	const runStartedAt = new Date();
 	const changedSinceSeconds = options.changedSinceSeconds ?? null;
+	const yieldLoop = createLoopYielder(AUDIT_SLICE_MS, { checkEvery: 100, primitive: "turn" });
 	let checked = 0;
 	let suspectCount = 0;
 	const totalFilesChecked = await mediaRepository.scanAuditRows(async (rows) => {
@@ -49,6 +54,9 @@ export async function runMediaFileAudit(options: MediaAuditRunOptions = {}): Pro
 			} else {
 				cleanIds.push(row.mediaFileId);
 			}
+
+			const handedBack = yieldLoop();
+			if (handedBack) await handedBack;
 		}
 
 		// awaits: sequential — the page's findings are written before its progress is published
@@ -58,7 +66,7 @@ export async function runMediaFileAudit(options: MediaAuditRunOptions = {}): Pro
 		checked += rows.length;
 		// awaits: sequential — progress is published before the loop yields to HTTP
 		await options.onPage?.(checked);
-		await Bun.sleep(0);
+		await yieldLoop();
 	}, changedSinceSeconds);
 
 	if (changedSinceSeconds === null) await scanFindingsRepository.removeUnseen("audit", runStartedAt);

@@ -24,10 +24,12 @@ import {
 } from "@/repositories/media/media-files.utils";
 import { findByPrimaryId } from "./queries.reader";
 
+const technicalRefreshFields = parseFields({ fields: "id,libraryId,filePath,size,sourceMtimeMs,audioStreams" });
+
 export async function findForTechnicalRefresh(mediaFileId: string) {
 	return await findByPrimaryId({
 		primaryId: mediaFileId,
-		fields: parseFields({ fields: "id,libraryId,filePath,size,sourceMtimeMs,audioStreams" }),
+		fields: technicalRefreshFields,
 	});
 }
 
@@ -150,13 +152,15 @@ export async function findPlaybackSessionData(
 	};
 }
 
+const streamingDurationFields = parseFields({ fields: "id,duration" });
+
 export async function findForStreamingDuration(mediaFileId: string) {
 	const cached = streamingDurationCache.get(mediaFileId);
 	if (cached) return cached;
 
 	const record = await findByPrimaryId({
 		primaryId: mediaFileId,
-		fields: parseFields({ fields: "id,duration" }),
+		fields: streamingDurationFields,
 	});
 	if (record) {
 		streamingDurationCache.set(mediaFileId, record);
@@ -165,17 +169,21 @@ export async function findForStreamingDuration(mediaFileId: string) {
 	return record;
 }
 
+const streamingDiagnosticsFields = parseFields({ fields: "id,fileName,formatName,duration,size,bitRate,videoStreams,audioStreams" });
+
 export async function findForStreamingDiagnostics(mediaFileId: string) {
 	return await findByPrimaryId({
 		primaryId: mediaFileId,
-		fields: parseFields({ fields: "id,fileName,formatName,duration,size,bitRate,videoStreams,audioStreams" }),
+		fields: streamingDiagnosticsFields,
 	});
 }
+
+const subtitleExtractionFields = parseFields({ fields: "id,filePath" });
 
 export async function findForSubtitleExtraction(mediaFileId: string) {
 	return await findByPrimaryId({
 		primaryId: mediaFileId,
-		fields: parseFields({ fields: "id,filePath" }),
+		fields: subtitleExtractionFields,
 	});
 }
 

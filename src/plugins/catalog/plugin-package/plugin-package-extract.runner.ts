@@ -1,3 +1,4 @@
+import { CancellationError, throwIfAborted } from "@/utils/async/cancellation.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import type { PluginPackageExtractRequest, PluginPackageExtractResponse } from "./plugin-package-extract.types";
 
@@ -8,14 +9,18 @@ const EXTRACT_WORKER_TIMEOUT_MS = 15 * 60_000;
  * Runs the synchronous archive writer on a worker thread and recreates the
  * original domain error in the parent, so callers keep the same codes.
  * Update archives are larger than plugin packages, so callers may pass a
- * longer deadline.
+ * longer deadline. A caller abort terminates the worker and rejects with
+ * `CancellationError`; the deadline timer is unref'd and cleared on settle.
  */
 export async function extractArchiveInWorker(
 	archivePath: string,
 	workRoot: string,
 	maxUncompressedBytes: number,
 	timeoutMs = EXTRACT_WORKER_TIMEOUT_MS,
+	signal?: AbortSignal,
 ): Promise<void> {
+	throwIfAborted(signal);
+
 	const worker = new Worker(new URL("./plugin-package-extract.worker.ts", import.meta.url).href, {
 		name: "plugin-package-extract",
 	});
@@ -28,10 +33,18 @@ export async function extractArchiveInWorker(
 				if (settled) return;
 
 				settled = true;
+				signal?.removeEventListener("abort", onAbort);
 				if (timeout.handle) clearTimeout(timeout.handle);
 				worker.terminate();
 				complete();
 			};
+			function onAbort(): void {
+				// Best-effort cooperative stop; `finish` terminates the worker, so the
+				// promise settles promptly even mid-write.
+				const post = worker.postMessage.bind(worker);
+				post({ abort: true });
+				finish(() => reject(signal?.reason instanceof CancellationError ? signal.reason : new CancellationError()));
+			}
 
 			timeout.handle = setTimeout(() => {
 				finish(() =>
@@ -42,6 +55,9 @@ export async function extractArchiveInWorker(
 					),
 				);
 			}, timeoutMs);
+			// The deadline must not hold the process open while an extraction is
+			// pending; it is cleared on settle above.
+			timeout.handle.unref();
 
 			worker.addEventListener("message", (event: MessageEvent<PluginPackageExtractResponse>) => {
 				const response = event.data;
@@ -70,6 +86,8 @@ export async function extractArchiveInWorker(
 					),
 				);
 			});
+
+			signal?.addEventListener("abort", onAbort, { once: true });
 
 			const request: PluginPackageExtractRequest = { archivePath, workRoot, maxUncompressedBytes };
 			const post = worker.postMessage.bind(worker);

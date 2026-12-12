@@ -3,10 +3,17 @@ import { createLeadingTrailingCoalescer } from "@/utils/async/coalesce.utils";
 import { KIB, MIB } from "@/utils/bytes/bytes.utils";
 import { MemoryCache } from "./memory.cache";
 
-/** Serialized JSON body plus per-encoding compressed variants, reused across requests. */
+/**
+ * Serialized JSON body plus per-encoding compressed variants, reused across requests.
+ * The body is stored as UTF-8 bytes, not a JS string: JSC keeps a string 8-bit only
+ * while every code unit is <= U+00FF, so one `ł`, em dash or CJK character would
+ * double the heap of the whole body (measured 8 MiB ASCII = 8 MiB, +1 CJK = 16 MiB).
+ */
 export interface CachedResponseBody {
 	etag: string;
-	body: string;
+	body: Uint8Array<ArrayBuffer>;
+	/** UTF-8 byte length of `body`, captured at creation so weighing never re-counts it. */
+	bodyByteLength: number;
 	expiresAt: number;
 	encoded: Map<string, Uint8Array<ArrayBuffer>>;
 }
@@ -25,8 +32,13 @@ export const ETAG_BODY_CACHE_TTL_MS = 10_000;
 const RESPONSE_BODY_CACHE_BYTES_PER_GB = 2 * MIB;
 const RESPONSE_BODY_CACHE_MIN_TOTAL_BYTES = 16 * MIB;
 const RESPONSE_BODY_CACHE_MAX_TOTAL_BYTES = 128 * MIB;
-/** The body and each compressed variant live on the heap as UTF-16/byte arrays. */
-const RESPONSE_BODY_HEAP_FACTOR = 2;
+/**
+ * Heap bytes charged per stored byte: the body and each compressed variant are byte
+ * arrays, so ~1 byte of heap per byte plus array overhead — 11/10, kept as a ratio
+ * so the charge is exact integer arithmetic instead of binary floating point.
+ */
+const RESPONSE_BODY_HEAP_FACTOR_NUMERATOR = 11;
+const RESPONSE_BODY_HEAP_FACTOR_DENOMINATOR = 10;
 /** Entry-count safety net for many small bodies; the byte budget is the real limit. */
 const RESPONSE_BODY_CACHE_MAX_ENTRIES = 8192;
 
@@ -72,7 +84,7 @@ export function weighResponseBody(entry: CachedResponseBody): number {
 	let encodedBytes = 0;
 	for (const variant of entry.encoded.values()) encodedBytes += variant.byteLength;
 
-	return (Buffer.byteLength(entry.body, "utf8") + encodedBytes) * RESPONSE_BODY_HEAP_FACTOR;
+	return Math.ceil(((entry.bodyByteLength + encodedBytes) * RESPONSE_BODY_HEAP_FACTOR_NUMERATOR) / RESPONSE_BODY_HEAP_FACTOR_DENOMINATOR);
 }
 
 export function responseBodyCacheBudget(resources: Pick<SystemResourcesService, "getRamScaled">): number {
@@ -129,7 +141,7 @@ export function responseCacheKey(parts: {
 	auth: string;
 	apiKey: string;
 }): string {
-	return [parts.pathWithQuery, parts.cookie, parts.profileId, parts.auth, parts.apiKey].join(KEY_SEGMENT_SEPARATOR);
+	return `${parts.pathWithQuery}${KEY_SEGMENT_SEPARATOR}${parts.cookie}${KEY_SEGMENT_SEPARATOR}${parts.profileId}${KEY_SEGMENT_SEPARATOR}${parts.auth}${KEY_SEGMENT_SEPARATOR}${parts.apiKey}`;
 }
 
 export function responseBodyCacheTtlMs(maxAgeSeconds: number): number {
@@ -154,11 +166,17 @@ export function setCachedResponseBody(key: string, entry: CachedResponseBody): v
 
 /** Caches an uncompressed aggregation body unless it exceeds RESPONSE_BODY_CACHE_MAX_BYTES. */
 export function setEtagResponseBody(key: string, body: string, etag: string): void {
+	// UTF-8 bytes are never fewer than the string's code units, so this pre-check
+	// skips the encode for bodies that cannot fit anyway.
 	if (body.length > RESPONSE_BODY_CACHE_MAX_BYTES) return;
+
+	const bytes = Buffer.from(body, "utf8");
+	if (bytes.byteLength > RESPONSE_BODY_CACHE_MAX_BYTES) return;
 
 	setCachedResponseBody(key, {
 		etag,
-		body,
+		body: bytes,
+		bodyByteLength: bytes.byteLength,
 		expiresAt: Date.now() + ETAG_BODY_CACHE_TTL_MS,
 		encoded: new Map(),
 	});

@@ -143,6 +143,39 @@ describe("ImageMaintenanceService purge", () => {
 		expect(result.orphanCandidates).toEqual([protectedPath]);
 		expect(await fileExists(protectedPath)).toBe(false);
 	});
+});
+
+describe("ImageMaintenanceService purge of cache files", () => {
+	test("keeps a cache file whose image is still registered", async () => {
+		const cachePath = join(testImagesDir, ".cache", "img-registered_384_0_60_v1.webp");
+		await writeFile(cachePath, new Uint8Array([1, 2, 3]));
+		await db
+			.client()
+			.insert(schema.images)
+			.values({
+				id: "img-registered",
+				stableKey: "stable-registered-cache",
+				localPath: normalizePath(join(testImagesDir, "posters", "registered.webp")),
+				contentType: "image/webp",
+			});
+
+		const result = await imageMaintenanceService.purgeOrphanedImages({ minAgeMs: 0 });
+
+		expect(result.deletedCount).toBe(0);
+		expect(result.orphanCandidates).toEqual([]);
+		expect(await fileExists(cachePath)).toBe(true);
+	});
+
+	test("keeps a source-derived cache file with no registered image id", async () => {
+		const cachePath = join(testImagesDir, ".cache", "src_deadbeefcafe_384_0_60_v1.webp");
+		await writeFile(cachePath, new Uint8Array([1, 2, 3]));
+
+		const result = await imageMaintenanceService.purgeOrphanedImages({ minAgeMs: 0 });
+
+		expect(result.deletedCount).toBe(0);
+		expect(result.orphanCandidates).toEqual([]);
+		expect(await fileExists(cachePath)).toBe(true);
+	});
 
 	test("purgeOrphanedImages drops the descriptor of an orphaned cache file", async () => {
 		const cachePath = join(testImagesDir, ".cache", "img-orphan_384_0_60_v1.webp");

@@ -24,6 +24,14 @@ export const mediaFiles = sqliteTable(
 		size: integer("file_size"),
 		sourceMtimeMs: integer("source_mtime_ms"),
 		bitRate: integer("bit_rate"),
+		/**
+		 * Height of the default video stream — or of the lowest-index stream when
+		 * none is flagged default, or 0 with no video stream — maintained by the
+		 * video-stream writers. The `resolution` sort reads this column (with the
+		 * id tiebreaker index below) instead of evaluating that derivation as a
+		 * correlated subquery per row.
+		 */
+		defaultVideoHeight: integer("default_video_height").notNull().default(0),
 
 		source: text("source"),
 		edition: text("edition"),
@@ -76,6 +84,9 @@ export const mediaFiles = sqliteTable(
 		// so the sort column alone leaves the last term to a temp B-tree.
 		index("media_files_created_at_id_idx").on(t.createdAt, t.id),
 		index("media_files_file_name_id_idx").on(t.fileName, t.id),
+		// sortBy=resolution + id tiebreaker over the maintained height column;
+		// without it the page sorts on a correlated subquery in a temp B-tree.
+		index("media_files_default_video_height_id_idx").on(t.defaultVideoHeight, t.id),
 		// isDefault=1 and isEnabled=0 are rare-value filters. The broad
 		// (created_at, id) index serves the common inverse filters, but these
 		// partial indexes keep a rare page from walking it end to end.
@@ -92,7 +103,8 @@ export const mediaFiles = sqliteTable(
 			sql`(${t.duration} IS NULL OR ${t.duration} >= 0)
 					AND (${t.size} IS NULL OR ${t.size} >= 0)
 					AND (${t.sourceMtimeMs} IS NULL OR ${t.sourceMtimeMs} >= 0)
-					AND (${t.bitRate} IS NULL OR ${t.bitRate} >= 0)`,
+					AND (${t.bitRate} IS NULL OR ${t.bitRate} >= 0)
+					AND ${t.defaultVideoHeight} >= 0`,
 		),
 	],
 );

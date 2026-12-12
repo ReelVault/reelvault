@@ -64,6 +64,23 @@ test("projects the fields of a page a before handler rewrote", async () => {
 	expect(page.data[0]?.title).toBe("Matrix Genre");
 });
 
+test("projects the fields a before handler changed them to", async () => {
+	await seedMatrixCatalog();
+	unsubscribes.push(
+		pluginOperationBus.register({
+			pluginId: "org.example.search-project-changed",
+			id: "search.query",
+			phase: "before",
+			handler: (input) => ({ ...input, fields: "id" }),
+		}),
+	);
+
+	const page = await searchUniversal({ q: "matrix", fields: "id,title" });
+
+	expect(Object.keys(page.data[0] ?? {})).toEqual(["id"]);
+	expect(page.data[0]?.id).toBe("genre-1");
+});
+
 test("returns the reordered page and extra hit an after handler supplied", async () => {
 	await seedMatrixCatalog();
 	unsubscribes.push(

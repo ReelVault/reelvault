@@ -311,9 +311,11 @@ export function findRecommendationFallbackCandidates({
 	const client = databaseFactory.getClient();
 	const excludeJson = JSON.stringify(excludeIds);
 	const typeFilter = type === undefined ? sql.raw("") : sql`AND m.type = ${type}`;
-	// The rating window is partitioned by metadata_id, so filtering its rows by
-	// the outer title set cannot change rank 1 for any surviving title. The old
-	// inner IN scan re-read every title with media on each call for nothing.
+	// Order by the stored canonical rating (`metadata.rating_value`, maintained
+	// by the rating writers) instead of re-windowing every rating row: NULLs
+	// sort last under DESC, as the old COALESCE(..., 0) put unrated titles last.
+	// The winning rating row's votes/max are fetched below for the returned
+	// titles only, so scoring still sees the same votes as the old window.
 	const rows = client.all<RawCandidateRow>(sql`
 		SELECT m.id AS id,
 			m.type AS type,
@@ -321,23 +323,44 @@ export function findRecommendationFallbackCandidates({
 			m.release_date AS releaseDate,
 			m.created_at AS createdAt,
 			m.latest_media_created_at AS latestMediaCreatedAt,
-			r.value AS ratingValue,
-			r.votes AS ratingVotes,
-			r.maxValue AS maxValue
+			m.rating_value AS ratingValue,
+			NULL AS ratingVotes,
+			NULL AS maxValue
 		FROM ${schema.metadata} m
-		LEFT JOIN (
-			SELECT metadata_id, value, votes, ${schema.metadataRatings.maxValue} AS maxValue,
-				ROW_NUMBER() OVER (PARTITION BY metadata_id ORDER BY votes DESC, value DESC) AS rating_rank
-			FROM ${schema.metadataRatings}
-		) r ON r.metadata_id = m.id AND r.rating_rank = 1
 		WHERE m.latest_media_created_at IS NOT NULL
 			AND m.id NOT IN (SELECT value FROM json_each(${excludeJson}))
 			${typeFilter}
-		ORDER BY COALESCE(r.value / NULLIF(r.maxValue, 0) * 10, 0) DESC, m.popularity DESC, m.latest_media_created_at DESC
+		ORDER BY m.rating_value DESC, m.popularity DESC, m.latest_media_created_at DESC
 		LIMIT ${limit}
 	`);
 
-	return rows.map((row) => toCandidateRow(row));
+	if (rows.length === 0) return [];
+
+	const idsJson = JSON.stringify(rows.map((row) => row.id));
+	const topRatings = new Map(
+		client
+			.all<{ metadataId: string; value: number; votes: number; maxValue: number; ratingRank: number }>(sql`
+				SELECT ${schema.metadataRatings.metadataId} AS metadataId,
+					${schema.metadataRatings.value} AS value,
+					${schema.metadataRatings.votes} AS votes,
+					${schema.metadataRatings.maxValue} AS maxValue,
+					ROW_NUMBER() OVER (PARTITION BY ${schema.metadataRatings.metadataId} ORDER BY ${schema.metadataRatings.votes} DESC, ${schema.metadataRatings.value} DESC) AS ratingRank
+				FROM ${schema.metadataRatings}
+				WHERE ${schema.metadataRatings.metadataId} IN (SELECT value FROM json_each(${idsJson}))
+			`)
+			.filter((row) => row.ratingRank === 1)
+			.map((row): [string, { value: number; votes: number; maxValue: number }] => [
+				row.metadataId,
+				{ value: row.value, votes: row.votes, maxValue: row.maxValue },
+			]),
+	);
+
+	return rows.map((row) => {
+		const top = topRatings.get(row.id);
+		if (top === undefined) return toCandidateRow(row);
+
+		return toCandidateRow({ ...row, ratingValue: top.value, ratingVotes: top.votes, maxValue: top.maxValue });
+	});
 }
 
 export function findRecommendationFeatureRows(metadataIds: readonly string[], creditRoles: readonly string[]): RecommendationFeatureRow[] {

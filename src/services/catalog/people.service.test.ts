@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { MetadataProvider, PluginManifest, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
-import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { peopleRepository } from "@/repositories/catalog/people.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	insertLibraries,
@@ -12,7 +10,6 @@ import {
 	insertMetadataCast,
 	insertMovies,
 	insertPeople,
-	insertProviders,
 	selectPeople,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -27,9 +24,15 @@ afterEach(() => {
 
 describe("peopleService.refresh", () => {
 	test("keeps the stored name when the provider returns an empty name, and takes the other fields", async () => {
-		await insertPeople(client(), { id: "p1", stableKey: "person:ann", name: "Ann", biography: "Old bio" });
+		await insertPeople(client(), {
+			id: "p1",
+			stableKey: "person:ann",
+			name: "Ann",
+			biography: "Old bio",
+			providerName: "Bio provider",
+			providerExternalId: "42",
+		});
 		stubs.push(
-			stubMethod(peopleRepository, "findFirstProviderLink", () => Promise.resolve({ externalId: "42", name: "Ann" })),
 			stubMethod(providerService, "fetchPerson", () =>
 				Promise.resolve([{ metadata: { name: "", biography: "New bio", birthday: null, gender: null, popularity: 3.5 } }]),
 			),
@@ -84,15 +87,13 @@ function registerBiographyProvider(): void {
 
 /** Links person `p1` to the provider's external id 42. */
 async function linkPersonToProvider(): Promise<void> {
-	await insertPeople(client(), { id: "p1", stableKey: "person:ann", name: "Ann" });
-	const [provider] = await insertProviders(client(), {
-		stableKey: "bio-provider-person-42",
-		name: "bio-provider",
-		entityType: "person",
-		externalId: "42",
+	await insertPeople(client(), {
+		id: "p1",
+		stableKey: "person:ann",
+		name: "Ann",
+		providerName: "bio-provider",
+		providerExternalId: "42",
 	});
-	if (!provider) throw new Error("Expected the provider insert to return a row");
-	await client().insert(schema.personProviders).values({ personId: "p1", providerId: provider.id });
 }
 
 /** Credits person `p1` on one title per entry, each file in the given library. */

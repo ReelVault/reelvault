@@ -1,6 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { trickplayService } from "@/modules/trickplay/trickplay.service";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
@@ -11,6 +12,15 @@ import { workerService } from "@/workers/worker.service";
 import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
 
 // ─── Worker Definition ────────────────────────────────────────────────────────
+
+/**
+ * Earliest time the next trickplay job may start. The handler sets it when a file
+ * finishes; pending jobs are postponed to it in the queue and jobs enqueued during
+ * the cooldown are delayed by what remains, so the pacing never has to sleep
+ * inside the (single) worker slot. In-memory on purpose: a restart loses only the
+ * enqueue-side delay, while already-postponed rows keep their scheduled time.
+ */
+let trickplayCooldownUntilMs = 0;
 
 export const trickplayGenerateWorker = createWorkerDefinition<{ mediaFileId: string }>(
 	"trickplay-generate",
@@ -34,7 +44,14 @@ export const trickplayGenerateWorker = createWorkerDefinition<{ mediaFileId: str
 				}
 				// Storage-budget skips are reported once per window by the generator.
 
-				await Bun.sleep(serverConfig.trickplay.jobCooldownMs);
+				// The cooldown is scheduled, not slept: the next pending jobs are postponed to
+				// the end of the cooldown and this handler returns at once, freeing the slot.
+				const cooldownMs = serverConfig.trickplay.jobCooldownMs;
+				if (cooldownMs > 0) {
+					const cooldownUntil = Date.now() + cooldownMs;
+					trickplayCooldownUntilMs = cooldownUntil;
+					await workerJobRepository.postponePending(trickplayGenerateWorker.id, new Date(cooldownUntil));
+				}
 
 				return result;
 			},
@@ -65,6 +82,9 @@ function trickplayQueueOptions(mediaFileId: string) {
 	return {
 		dedupeKey: mediaFileId,
 		reference: { type: "media-file", id: mediaFileId },
+		// Enqueued inside a running cooldown: wait out what remains of it in the
+		// schedule instead of starting the moment the slot frees.
+		delayMs: Math.max(0, trickplayCooldownUntilMs - Date.now()),
 	};
 }
 

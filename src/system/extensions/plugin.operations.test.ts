@@ -197,6 +197,143 @@ test("hands handlers frozen clones so a plugin cannot change the caller's object
 	expect(seenQueries).toEqual(["matrix"]);
 });
 
+function registerBeforeQueryObserver(bus: PluginOperationBus, pluginId: string, seenQueries: string[], mutate: boolean): void {
+	bus.register({
+		pluginId,
+		id: "search.query",
+		phase: "before",
+		handler: (value) => {
+			seenQueries.push(value.q);
+			if (mutate) Reflect.set(value, "q", "mutated");
+
+			return undefined;
+		},
+	});
+}
+
+function recordingCore(queries: string[]): (value: SearchOperationInput) => Promise<UniversalSearchResponse> {
+	return async (value: SearchOperationInput) => {
+		queries.push(value.q);
+
+		return await core(value);
+	};
+}
+
+test("a before replacement becomes the next handler's frozen input and cannot change the caller's input", async () => {
+	const bus = new PluginOperationBus();
+	const callerInput: SearchOperationInput = { q: "matrix", types: ["movie"] };
+	const replacement: SearchOperationInput = { q: "replaced", types: ["movie"] };
+	const seenQueries: string[] = [];
+	const coreQueries: string[] = [];
+	bus.register({
+		pluginId: "first",
+		id: "search.query",
+		phase: "before",
+		handler: () => replacement,
+	});
+	registerBeforeQueryObserver(bus, "second", seenQueries, true);
+
+	await bus.run("search.query", callerInput, recordingCore(coreQueries));
+
+	expect(seenQueries).toEqual(["replaced"]);
+	expect(coreQueries).toEqual(["replaced"]);
+	expect(callerInput.q).toBe("matrix");
+	expect(replacement.q).toBe("replaced");
+});
+
+test("a before handler returning its frozen input leaves the next handler reading the original query", async () => {
+	const bus = new PluginOperationBus();
+	const seenQueries: string[] = [];
+	const coreQueries: string[] = [];
+	bus.register({
+		pluginId: "echo",
+		id: "search.query",
+		phase: "before",
+		handler: (value) => value,
+	});
+	registerBeforeQueryObserver(bus, "reader", seenQueries, false);
+
+	await bus.run("search.query", input, recordingCore(coreQueries));
+
+	expect(seenQueries).toEqual(["matrix"]);
+	expect(coreQueries).toEqual(["matrix"]);
+	expect(input.q).toBe("matrix");
+});
+
+test("an after replacement becomes the next handler's frozen output and cannot change the core output", async () => {
+	const bus = new PluginOperationBus();
+	const coreOutput: UniversalSearchResponse = { ...output };
+	const replacement: UniversalSearchResponse = { ...output, total: 42 };
+	const seenTotals: number[] = [];
+	// After handlers run in reverse priority order, so the handler registered
+	// with the higher priority value produces the replacement the other reads.
+	bus.register({
+		pluginId: "producer",
+		id: "search.query",
+		phase: "after",
+		priority: 20,
+		handler: () => replacement,
+	});
+	bus.register({
+		pluginId: "reader",
+		id: "search.query",
+		phase: "after",
+		priority: 10,
+		handler: (_value, result) => {
+			seenTotals.push(result.total);
+			Reflect.set(result, "total", 99);
+
+			return undefined;
+		},
+	});
+
+	const result = await bus.run("search.query", input, async () => coreOutput);
+
+	expect(seenTotals).toEqual([42]);
+	expect(result.total).toBe(42);
+	expect(coreOutput.total).toBe(1);
+	expect(replacement.total).toBe(42);
+});
+
+test("an around handler cannot change the input core executes with", async () => {
+	const bus = new PluginOperationBus();
+	const callerInput: SearchOperationInput = { q: "matrix", types: ["movie"] };
+	const seenQueries: string[] = [];
+	const coreQueries: string[] = [];
+	bus.register({
+		pluginId: "mutator",
+		id: "search.query",
+		phase: "around",
+		handler: async (value, next) => {
+			seenQueries.push(value.q);
+			Reflect.set(value, "q", "mutated");
+
+			return await next();
+		},
+	});
+
+	await bus.run("search.query", callerInput, recordingCore(coreQueries));
+
+	expect(seenQueries).toEqual(["matrix"]);
+	expect(coreQueries).toEqual(["matrix"]);
+	expect(callerInput.q).toBe("matrix");
+});
+
+test("an operation with only after handlers passes the caller's input to core untouched", async () => {
+	const bus = new PluginOperationBus();
+	bus.register({ pluginId: "observer", id: "search.query", phase: "after", handler: () => undefined });
+
+	const receivedInputs: SearchOperationInput[] = [];
+	const result = await bus.run("search.query", input, (value) => {
+		receivedInputs.push(value);
+
+		return Promise.resolve(output);
+	});
+
+	expect(receivedInputs[0]).toBe(input);
+	expect(result).toBe(output);
+});
+
 test("maps an explicit rejection to a forbidden error carrying operation, phase and plugin", async () => {
 	const bus = new PluginOperationBus();
 	bus.register({

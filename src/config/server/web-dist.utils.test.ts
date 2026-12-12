@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@/config/env.config";
 import { removeTree } from "@/utils/filesystem/directory.utils";
-import { resolveWebApiContractVersion, resolveWebVersion } from "./web-dist.utils";
+import { resolveWebApiContractVersion, resolveWebDistRoot, resolveWebVersion } from "./web-dist.utils";
 
 const originalWebDist = env.APP_WEB_DIST;
 const temporaryDirectories: string[] = [];
@@ -61,6 +61,25 @@ test("ignores a declared contract that is not a plain semantic version", async (
 	await serveVersionFile({ version: "1.4.0", apiContractVersion: "contract-two" });
 
 	expect(resolveWebApiContractVersion()).toBe("1.4.0");
+});
+
+test("resolves each swapped APP_WEB_DIST value on its own", async () => {
+	const first = await mkdtemp(join(tmpdir(), "reelvault-web-dist-first-"));
+	const second = await mkdtemp(join(tmpdir(), "reelvault-web-dist-second-"));
+	temporaryDirectories.push(first, second);
+
+	env.APP_WEB_DIST = first;
+	expect(resolveWebDistRoot()).toBe(first);
+	expect(resolveWebDistRoot()).toBe(first);
+
+	env.APP_WEB_DIST = second;
+	expect(resolveWebDistRoot()).toBe(second);
+
+	env.APP_WEB_DIST = join(tmpdir(), `reelvault-missing-web-dist-${crypto.randomUUID()}`);
+	expect(resolveWebDistRoot()).toBeNull();
+
+	env.APP_WEB_DIST = first;
+	expect(resolveWebDistRoot()).toBe(first);
 });
 
 test("reports no contract when no web UI is served", () => {

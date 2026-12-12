@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { CancellationError } from "@/utils/async/cancellation.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -18,7 +19,15 @@ async function seedMediaFile(duration: number | null): Promise<string> {
 	return mediaFileId;
 }
 
-async function createService(options: { duration?: number | null; hasDecision?: boolean; decisionAfterCalls?: number } = {}) {
+async function createService(
+	options: {
+		duration?: number | null;
+		hasDecision?: boolean;
+		decisionAfterCalls?: number;
+		decisionWaitMs?: number;
+		onDecisionCall?: (decisionCall: number) => void;
+	} = {},
+) {
 	const mediaFileId = await seedMediaFile(options.duration === undefined ? 600 : options.duration);
 	const seekCalls: Array<{ sessionId: string; position: number }> = [];
 	let decisionCalls = 0;
@@ -28,6 +37,7 @@ async function createService(options: { duration?: number | null; hasDecision?: 
 			findForStreamingDuration: (fileId) => mediaRepository.findForStreamingDuration(fileId),
 			getSessionDecision: () => {
 				decisionCalls++;
+				options.onDecisionCall?.(decisionCalls);
 				if (options.hasDecision === false || decisionCalls <= (options.decisionAfterCalls ?? 0)) return undefined;
 
 				return createMockPlaybackDecision({ mode: "transcode" });
@@ -38,10 +48,10 @@ async function createService(options: { duration?: number | null; hasDecision?: 
 				return Promise.resolve({ startTime: position, reusedBuffer: false });
 			},
 		},
-		options.hasDecision === false ? 0 : undefined,
+		options.decisionWaitMs ?? (options.hasDecision === false ? 0 : undefined),
 	);
 
-	return { service, seekCalls };
+	return { service, seekCalls, getDecisionCalls: () => decisionCalls };
 }
 
 describe("seek service", () => {
@@ -99,5 +109,22 @@ describe("seek service", () => {
 		const { service } = await createService({ hasDecision: false });
 
 		await expect(service.seek("s1", 10)).rejects.toMatchObject({ code: "stream.not_ready" });
+	});
+
+	test("stops polling for a decision when the client disconnects", async () => {
+		const controller = new AbortController();
+		const { service, seekCalls, getDecisionCalls } = await createService({
+			hasDecision: false,
+			decisionWaitMs: 2_000,
+			onDecisionCall: (decisionCall) => {
+				if (decisionCall === 3) controller.abort();
+			},
+		});
+
+		await expect(service.seek("s1", 10, controller.signal)).rejects.toBeInstanceOf(CancellationError);
+
+		// The third read is the one that aborts; no further decision reads follow it.
+		expect(getDecisionCalls()).toBe(3);
+		expect(seekCalls).toEqual([]);
 	});
 });

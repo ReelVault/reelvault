@@ -3,7 +3,52 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { serverConfig } from "@/config/server/server.config";
 import { SLOW_CORE_FACTOR } from "@/config/system-resources/budgets.utils";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
-import { compressBuffer, FAST_GZIP_MAX_BYTES, negotiateEncoding, resolveBrotliParams, SYNC_ZSTD_MAX_BYTES } from "./compression.utils";
+import {
+	compressBuffer,
+	FAST_GZIP_MAX_BYTES,
+	negotiateEncoding,
+	negotiateEncodings,
+	normalizeAcceptEncoding,
+	resolveBrotliParams,
+	resolveSyncCompressionMaxBytes,
+	resolveSyncZstdMaxBytes,
+	SYNC_ZSTD_MAX_BYTES,
+} from "./compression.utils";
+
+describe("normalizeAcceptEncoding", () => {
+	test.each([
+		[null, ""],
+		["", ""],
+		["gzip", "gzip"],
+		["GZIP", "gzip"],
+		[" gzip , , br ", "gzip,br"],
+		["gzip, deflate, br, zstd", "gzip,deflate,br,zstd"],
+		["GZIP,  Defalte , Br;q=0, , ZSTD", "gzip,defalte,br;q=0,zstd"],
+		[" , ,", ""],
+	])("header %p normalizes to %p", (header, expected) => {
+		expect(normalizeAcceptEncoding(header)).toBe(expected);
+	});
+
+	test("the same header keeps its canonical value after other headers evict the memo", () => {
+		const browser = "GZIP,  Defalte , Br;q=0, , ZSTD";
+		expect(normalizeAcceptEncoding(browser)).toBe("gzip,defalte,br;q=0,zstd");
+
+		// Far more distinct headers than the memo holds, so `browser` is evicted and re-parsed.
+		for (let index = 0; index < 200; index++) {
+			expect(normalizeAcceptEncoding(`x-${index}, gzip`)).toBe(`x-${index},gzip`);
+		}
+
+		expect(normalizeAcceptEncoding(browser)).toBe("gzip,defalte,br;q=0,zstd");
+		expect(normalizeAcceptEncoding("gzip,defalte,br;q=0,zstd")).toBe("gzip,defalte,br;q=0,zstd");
+	});
+
+	test("headers longer than the memo key limit still normalize token by token", () => {
+		const oversized = `${"x-unknown, ".repeat(64)}deflate`;
+
+		expect(normalizeAcceptEncoding(oversized)).toBe(`${"x-unknown,".repeat(64)}deflate`);
+		expect(normalizeAcceptEncoding(oversized)).toBe(`${"x-unknown,".repeat(64)}deflate`);
+	});
+});
 
 describe("negotiateEncoding", () => {
 	test("prefers brotli regardless of header order", () => {
@@ -113,6 +158,38 @@ describe("size-aware negotiation", () => {
 	});
 });
 
+describe("negotiateEncodings", () => {
+	test("a browser header negotiates gzip for small bodies and zstd for large ones", () => {
+		const encodings = negotiateEncodings("gzip, deflate, br, zstd");
+		expect(encodings.fast).toBe("gzip");
+		expect(encodings.large).toBe("zstd");
+	});
+
+	test("a wildcard negotiates gzip for small bodies and zstd for large ones", () => {
+		const encodings = negotiateEncodings("*");
+		expect(encodings.fast).toBe("gzip");
+		expect(encodings.large).toBe("zstd");
+	});
+
+	test("an identity header negotiates nothing at either size", () => {
+		const encodings = negotiateEncodings("identity");
+		expect(encodings.fast).toBeNull();
+		expect(encodings.large).toBeNull();
+	});
+
+	test("a single encoding negotiates itself at both sizes", () => {
+		const encodings = negotiateEncodings("br");
+		expect(encodings.fast).toBe("br");
+		expect(encodings.large).toBe("br");
+	});
+
+	test("a q=0 gzip refusal negotiates zstd at both sizes", () => {
+		const encodings = negotiateEncodings("gzip;q=0, *");
+		expect(encodings.fast).toBe("zstd");
+		expect(encodings.large).toBe("zstd");
+	});
+});
+
 describe("resolveBrotliParams", () => {
 	test("uses faster brotli settings on slow cores", () => {
 		expect(resolveBrotliParams(SLOW_CORE_FACTOR - 0.1)).toEqual({ quality: 2, lgwin: 16 });
@@ -120,6 +197,35 @@ describe("resolveBrotliParams", () => {
 			quality: serverConfig.compression.brotliQuality,
 			lgwin: serverConfig.compression.brotliLgwin,
 		});
+	});
+});
+
+describe("resolveSyncCompressionMaxBytes", () => {
+	test("halves the sync ceiling at half the reference core speed", () => {
+		expect(resolveSyncCompressionMaxBytes(1)).toBe(131_072);
+		expect(resolveSyncCompressionMaxBytes(0.5)).toBe(65_536);
+	});
+
+	test("keeps the measured ceiling on cores faster than the reference", () => {
+		expect(resolveSyncCompressionMaxBytes(1.5)).toBe(131_072);
+	});
+
+	test("floors the sync ceiling at the slowest measured core speed", () => {
+		expect(resolveSyncCompressionMaxBytes(0.35)).toBe(45_875);
+		expect(resolveSyncCompressionMaxBytes(0.1)).toBe(45_875);
+	});
+});
+
+describe("resolveSyncZstdMaxBytes", () => {
+	test("halves the zstd sync ceiling at half the reference core speed", () => {
+		expect(resolveSyncZstdMaxBytes(1)).toBe(262_144);
+		expect(resolveSyncZstdMaxBytes(0.5)).toBe(131_072);
+	});
+
+	test("floors the zstd sync ceiling at the slowest measured core speed and caps it at the measured ceiling", () => {
+		expect(resolveSyncZstdMaxBytes(0.35)).toBe(91_750);
+		expect(resolveSyncZstdMaxBytes(0.1)).toBe(91_750);
+		expect(resolveSyncZstdMaxBytes(2)).toBe(262_144);
 	});
 });
 

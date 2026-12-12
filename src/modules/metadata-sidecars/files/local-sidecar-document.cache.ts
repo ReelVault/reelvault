@@ -1,5 +1,6 @@
 import type { CanonicalSidecarDocument } from "@/modules/metadata-sidecars/sidecar.types";
 import { MemoryCache } from "@/utils/cache/memory.cache";
+import { estimateJsonHeapBytes } from "@/utils/cache/memory-cache/heap-weight.utils";
 import { fileVersionSignature } from "@/utils/filesystem/file.utils";
 
 const DOCUMENT_CACHE_TTL_MS = 60_000;
@@ -22,7 +23,7 @@ const documentCache = new MemoryCache<CanonicalSidecarDocument | null>({
 	ttlMs: DOCUMENT_CACHE_TTL_MS,
 	maxSize: DOCUMENT_CACHE_MAX_SIZE,
 	maxWeight: DOCUMENT_CACHE_MAX_WEIGHT_BYTES,
-	weigh: (document) => (document === null ? 0 : JSON.stringify(document).length * 2),
+	weigh: (document) => (document === null ? 0 : estimateJsonHeapBytes(document)),
 	name: "local-sidecar-documents",
 });
 

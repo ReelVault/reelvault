@@ -225,6 +225,44 @@ describe("withEtagResponse body cache", () => {
 	});
 });
 
+test("a unicode body round-trips byte-identical from the cache with the same etag and variants, and still answers 304", async () => {
+	const text = "zażółć gęślą jaźń — ".repeat(100);
+	const expectedBody = `{"title":"Łódź — śląskie przygody 漢字 🎬","text":"${text}","run":1}`;
+	const options = { profileId: "profile-unicode" };
+	let run = 0;
+	const load = () => Promise.resolve({ title: "Łódź — śląskie przygody 漢字 🎬", text, run: ++run });
+
+	const miss = await withEtagResponse(makeRequest(), setHeaders(), load, options);
+	const etag = miss.headers.get("ETag");
+
+	expect(etag).toBe('"875b448464a1285f"');
+	expect(new Uint8Array(await miss.arrayBuffer())).toEqual(new TextEncoder().encode(expectedBody));
+
+	const decoders = {
+		gzip: (bytes: Uint8Array) => gunzipSync(bytes).toString("utf-8"),
+		br: (bytes: Uint8Array) => brotliDecompressSync(bytes).toString("utf-8"),
+		zstd: (bytes: Uint8Array) => Bun.zstdDecompressSync(bytes).toString("utf-8"),
+	} as const;
+	for (const encoding of ["gzip", "br", "zstd"] as const) {
+		const first = await withEtagResponse(makeRequest({ "accept-encoding": encoding }), setHeaders(), load, options);
+		const second = await withEtagResponse(makeRequest({ "accept-encoding": encoding }), setHeaders(), load, options);
+		const firstBytes = new Uint8Array(await first.arrayBuffer());
+		const secondBytes = new Uint8Array(await second.arrayBuffer());
+
+		expect(first.headers.get("Content-Encoding")).toBe(encoding);
+		expect(first.headers.get("ETag")).toBe(etag);
+		expect(decoders[encoding](firstBytes)).toBe(expectedBody);
+		expect(secondBytes).toEqual(firstBytes);
+	}
+
+	const revalidated = await withEtagResponse(makeRequest({ "if-none-match": etag as string }), setHeaders(), load, options);
+	expect(revalidated.status).toBe(304);
+	expect(revalidated.headers.get("ETag")).toBe(etag);
+	expect((await revalidated.arrayBuffer()).byteLength).toBe(0);
+	// Every response after the miss came from the cached bytes; the loader never ran again.
+	expect(run).toBe(1);
+});
+
 test("a cached aggregation body is never served to a request with another credential", async () => {
 	const CREDENTIALS = ["cookie", "authorization", "apiKey"] as const;
 

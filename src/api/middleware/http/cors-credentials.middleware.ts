@@ -1,7 +1,7 @@
 import { Elysia } from "elysia";
 import { isCastStreamPath } from "@/api/utils/route-classification.utils";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
-import { isOriginAllowed } from "@/utils/http/origin-trust.utils";
+import { isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
 
 /**
  * `Access-Control-Allow-Credentials` for trusted origins — except cast streams.
@@ -17,7 +17,7 @@ export const corsCredentialsMiddleware = new Elysia({ name: "CorsCredentials" })
 	.onRequest(({ request, set }) => {
 		if (isCastStreamPath(getNormalizedPathname(request))) return;
 
-		if (isOriginAllowed(request.headers.get("origin"), undefined, request.url)) {
+		if (isRequestOriginAllowed(request)) {
 			set.headers["access-control-allow-credentials"] = "true";
 		}
 	})

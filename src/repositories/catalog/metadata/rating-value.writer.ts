@@ -29,7 +29,10 @@ function driftExpression() {
 }
 
 const writer = createDerivedColumnWriter({
+	table: schema.metadata,
 	column: schema.metadata.ratingValue,
+	primaryKeyColumn: schema.metadata.id,
+	set: { ratingValue: ratingValueExpression() },
 	expression: ratingValueExpression(),
 	driftExpression: driftExpression(),
 });

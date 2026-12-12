@@ -10,6 +10,36 @@ const TEN_BIT_PIXEL_FORMAT_REGEX = /(?:10)(?:le|be)$|p010/i;
 const TWELVE_BIT_PIXEL_FORMAT_REGEX = /(?:12)(?:le|be)$|p016/i;
 const HIGH_TEN_H264_PROFILE_REGEX = /high\s*10/i;
 
+/**
+ * Audio codecs whose fMP4 sample entry (`dac3`/`dec3`) is written from the first
+ * packet the muxer sees. The HLS muxer writes the init segment at the first segment
+ * boundary, so these copy only when the track has started by then; a track starting
+ * later (or of unknown start) is re-encoded to AAC instead.
+ */
+/** The MP4 muxer has no tag for these, so no client claim can make them copyable into fMP4. */
+const FMP4_UNCARRYABLE_VIDEO_CODECS: ReadonlySet<string> = new Set(["vp8", "theora", "wmv", "mjpeg"]);
+
+const FMP4_FIRST_PACKET_AUDIO_CODECS: ReadonlySet<string> = new Set(["ac3", "eac3"]);
+
+/** Browsers' MSE rejects AAC 7.1 (channel configuration 12); up to 5.1 is accepted everywhere. */
+const MSE_MAX_AAC_COPY_CHANNELS = 6;
+
+/** TrueHD in MP4 is experimental in ffmpeg (needs `-strict -2`) and no client plays it from fMP4: always re-encoded. */
+const FMP4_UNCOPYABLE_AUDIO_CODECS: ReadonlySet<string> = new Set(["truehd"]);
+
+/** Whether the audio can be remuxed into fMP4 HLS as-is, given when its first packet arrives. */
+function canCopyAudioIntoFmp4(
+	audioCodec: string,
+	audioStartOffsetSeconds: number | null | undefined,
+	audioChannels: number | null | undefined,
+): boolean {
+	if (audioCodec === "aac" && !isNullish(audioChannels) && audioChannels > MSE_MAX_AAC_COPY_CHANNELS) return false;
+	if (FMP4_UNCOPYABLE_AUDIO_CODECS.has(audioCodec)) return false;
+	if (!FMP4_FIRST_PACKET_AUDIO_CODECS.has(audioCodec)) return true;
+
+	return !isNullish(audioStartOffsetSeconds) && audioStartOffsetSeconds < serverConfig.stream.hlsSegmentDurationSeconds;
+}
+
 export const HDR_STATUS_VALUES = ["toneMapped", "direct", "unsupportedDevice"] as const;
 export type HdrStatus = (typeof HDR_STATUS_VALUES)[number];
 
@@ -89,7 +119,11 @@ function judgeVideo(file: MediaFileInfo, videoCodec: string | null, capabilities
 	const passthroughTransfer = resolvePassthroughTransfer(file.doviProfile, hdrTransfer);
 	// A per-session force-SDR request overrides even a probed HDR render path.
 	const hdrPassthrough = isHdr && !forceSdr && passthroughTransfer !== null && clientHdrTransfers.has(passthroughTransfer);
-	const videoOk = (!videoCodec || videoCodecSet.has(videoCodec)) && !bitDepthUnsupported && !isHighTenH264 && (!isHdr || hdrPassthrough);
+	const videoOk =
+		(!videoCodec || (videoCodecSet.has(videoCodec) && !FMP4_UNCARRYABLE_VIDEO_CODECS.has(videoCodec))) &&
+		!bitDepthUnsupported &&
+		!isHighTenH264 &&
+		(!isHdr || hdrPassthrough);
 
 	return { videoOk, isHdr, hdrTransfer, hdrLabel, hdrPassthrough, isHighTenH264, isTwelveBit, bitDepthUnsupported };
 }
@@ -414,7 +448,10 @@ export function decidePlaybackMode(
 	const videoCodec = normalizeCodec(file.videoCodec, VIDEO_CODEC_MAP);
 	const audioCodec = normalizeCodec(file.audioCodec, AUDIO_CODEC_MAP);
 	const video = judgeVideo(file, videoCodec, capabilities, forceSdr);
-	const audioOk = !audioCodec || buildCodecSet(capabilities.audioCodecs).has(audioCodec);
+	const audioOk =
+		!audioCodec ||
+		(buildCodecSet(capabilities.audioCodecs).has(audioCodec) &&
+			canCopyAudioIntoFmp4(audioCodec, file.audioStartOffsetSeconds, file.audioChannels));
 	const audioTranscode = !audioOk;
 
 	// Traffic control & bandwidth limit logic

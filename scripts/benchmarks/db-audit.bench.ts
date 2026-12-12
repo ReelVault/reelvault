@@ -10,6 +10,8 @@ import { markLatestMediaCreatedAt } from "@/repositories/catalog/metadata/media-
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { refreshRuntimeSeconds } from "@/repositories/catalog/metadata/runtime-seconds.writer";
 import { searchUniversal } from "@/repositories/catalog/universal-search.reader";
+import { getCatalogFilterOptions } from "@/services/catalog/catalog-filter-options.service";
+import { getFacets } from "@/services/catalog/metadata/records/catalog-reads.reader";
 import { updateRefreshedMetadata } from "@/services/catalog/metadata/refresh/metadata-refresh.runtime";
 import {
 	CATALOG_LIST_PATH_PREFIXES,
@@ -56,29 +58,37 @@ bench("readCatalogFilterValues (all options)", async () => await readCatalogFilt
 	warmup: 2,
 	iterations: Math.min(iterations, 20),
 });
+bench("getCatalogFilterOptions (request path)", async () => await getCatalogFilterOptions(), {
+	warmup: 2,
+	iterations: Math.min(iterations, 20),
+});
+const allFacets = [
+	"decade",
+	"year",
+	"type",
+	"status",
+	"hasPoster",
+	"watched",
+	"rating",
+	"resolution",
+	"subtitleLanguage",
+	"audioLanguage",
+	"genre",
+	"library",
+] as const;
 bench(
 	"metadataRepository.findFacets (all metadata facets)",
-	async () =>
-		await metadataRepository.findFacets(
-			{},
-			[
-				"decade",
-				"year",
-				"type",
-				"status",
-				"hasPoster",
-				"watched",
-				"rating",
-				"resolution",
-				"subtitleLanguage",
-				"audioLanguage",
-				"genre",
-				"library",
-			],
-			PROFILE_ID,
-		),
-	{ warmup: 2, iterations: Math.min(iterations, 20) },
+	async () => await metadataRepository.findFacets({}, [...allFacets], PROFILE_ID),
+	{
+		warmup: 2,
+		iterations: Math.min(iterations, 20),
+	},
 );
+// getFacets accepts at most 10 facets (validation.too_many_facets); the full 12-facet list above stays repository-only.
+bench("getFacets (10 facets, request path)", async () => await getFacets({ facets: [...allFacets].slice(0, 10) }, PROFILE_ID), {
+	warmup: 2,
+	iterations: Math.min(iterations, 20),
+});
 
 // ─── Universal search: cost follows the number of hits ───────────────────────
 

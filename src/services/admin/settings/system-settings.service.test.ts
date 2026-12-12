@@ -156,7 +156,13 @@ describe("systemSettingsService profile defaults", () => {
 	const profileListKey = responseCacheKey({ pathWithQuery: "/v1/profiles?limit=20", cookie: "c", profileId: "p", auth: "", apiKey: "" });
 
 	function seedProfileList(): void {
-		setCachedResponseBody(profileListKey, { etag: "e", body: "{}", expiresAt: Date.now() + 60_000, encoded: new Map() });
+		setCachedResponseBody(profileListKey, {
+			etag: "e",
+			body: new TextEncoder().encode("{}"),
+			bodyByteLength: 2,
+			expiresAt: Date.now() + 60_000,
+			encoded: new Map(),
+		});
 	}
 
 	test("saving a profile default flushes cached API responses", async () => {

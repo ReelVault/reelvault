@@ -51,6 +51,11 @@ export function isFiniteNumber(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value);
 }
 
+/** True for `null` and a finite number — the shape a stored size or timestamp field may carry. */
+export function isNullableNumber(value: unknown): value is number | null {
+	return value === null || isFiniteNumber(value);
+}
+
 /**
  * The boolean a raw string carries, or undefined when the string is not a
  * boolean at all: "true"/"1" → true, "false"/"0" → false.

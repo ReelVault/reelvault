@@ -1,11 +1,14 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, stat } from "node:fs/promises";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
+import { bulkDownloadFetchSession, closeBulkDownloadFetchSession } from "@/utils/http/url-guard.utils";
 import { registerStorageHealthPort, type StorageHealthPort } from "@/utils/storage/storage-health.ports";
+import { stubFetch } from "../../../tests/helpers/fetch-stub.helper";
 import { removeTree } from "./directory.utils";
 import {
+	boundedFileExists,
 	checkFileExistence,
 	consumeStreamBounded,
 	deleteFile,
@@ -23,9 +26,35 @@ import {
 
 const temporaryDirectories: string[] = [];
 
+const originalFetch = globalThis.fetch;
+
+const activeSpies: Array<{ mockRestore(): void }> = [];
+
 afterEach(async () => {
+	for (const spy of activeSpies.splice(0)) spy.mockRestore();
+	globalThis.fetch = originalFetch;
+	closeBulkDownloadFetchSession();
 	await Promise.all(temporaryDirectories.splice(0).map(async (directory) => await removeTree(directory)));
 });
+
+/**
+ * Spies on the fsync primitive (`FileHandle.sync`) and on every `open` of
+ * `node:fs/promises`, so a test can count the syncs a write issues and see
+ * which paths they targeted. The probe handle only lends its prototype;
+ * FileHandle instances share it, exactly like BunFile's above.
+ */
+async function spyOnFileSyncs(probePath: string) {
+	const probe = await open(probePath, "w");
+	await probe.close();
+	await rm(probePath, { force: true });
+	const handlePrototype: Awaited<ReturnType<typeof open>> = Object.getPrototypeOf(probe);
+	const syncSpy = spyOn(handlePrototype, "sync");
+	const fsPromises = await import("node:fs/promises");
+	const openSpy = spyOn(fsPromises, "open");
+	activeSpies.push(syncSpy, openSpy);
+
+	return { syncSpy, openSpy };
+}
 
 /** A body made of fixed chunks, so each read boundary is deterministic. */
 function bodyOf(...chunks: Uint8Array[]): ReadableStream<Uint8Array> {
@@ -96,6 +125,60 @@ describe("consumeStreamBounded", () => {
 	});
 });
 
+describe("writeFileAtomic", () => {
+	test("fsyncs the temp file and the containing directory on a durable write", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "config.json");
+		const { syncSpy, openSpy } = await spyOnFileSyncs(join(directory, "sync-probe"));
+
+		await writeFileAtomic(target, "durable-content", { durable: true });
+		const syncCalls = syncSpy.mock.calls.length;
+		const openedPaths = openSpy.mock.calls.map(([path]) => String(path));
+
+		expect(await Bun.file(target).text()).toBe("durable-content");
+		// The invariant is the syncs themselves: the temp file before the
+		// rename, then its containing directory after it.
+		expect(syncCalls).toBe(2);
+		expect(openedPaths).toHaveLength(2);
+		expect(openedPaths[1]).toBe(directory);
+		expect(openedPaths[0]?.startsWith(`${target}.`)).toBe(true);
+		expect(openedPaths[0]?.endsWith(".tmp")).toBe(true);
+	});
+
+	test("issues no fsync when durable is not requested", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "cache.json");
+		const { syncSpy, openSpy } = await spyOnFileSyncs(join(directory, "sync-probe"));
+
+		await writeFileAtomic(target, "plain-content");
+		const syncCalls = syncSpy.mock.calls.length;
+		const openCalls = openSpy.mock.calls.length;
+
+		expect(await Bun.file(target).text()).toBe("plain-content");
+		expect(syncCalls).toBe(0);
+		expect(openCalls).toBe(0);
+	});
+
+	test("leaves no temp file when the rename over a directory fails", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "occupied");
+		await mkdir(target);
+
+		let failure: unknown;
+		try {
+			await writeFileAtomic(target, "never-lands");
+		} catch (error) {
+			failure = error;
+		}
+
+		expect(failure).toBeInstanceOf(Error);
+		expect(await readdir(directory)).toEqual(["occupied"]);
+	});
+});
+
 describe("writeFileIfChanged", () => {
 	test("writes a missing file and skips an identical rewrite", async () => {
 		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
@@ -115,6 +198,20 @@ describe("writeFileIfChanged", () => {
 
 		expect(await writeFileIfChanged(target, "after")).toBeTrue();
 		expect(await Bun.file(target).text()).toBe("after");
+	});
+
+	test("fsyncs the replacement when a durable rewrite changes the bytes", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "manifest.json");
+		await writeFileAtomic(target, "before");
+		const { syncSpy } = await spyOnFileSyncs(join(directory, "sync-probe"));
+
+		expect(await writeFileIfChanged(target, "after", { durable: true })).toBeTrue();
+		const syncCalls = syncSpy.mock.calls.length;
+
+		expect(await Bun.file(target).text()).toBe("after");
+		expect(syncCalls).toBe(2);
 	});
 });
 
@@ -168,6 +265,23 @@ describe("downloadFile", () => {
 		expect(errors).toHaveLength(1);
 		expect(errors[0]).toMatchObject({ category: "validation", code: "download.exceeds_size_limit" });
 		expect(await Bun.file(destination).exists()).toBeFalse();
+	});
+
+	test("writes the guarded response body fetched through the bounded bulk session", async () => {
+		const calls = stubFetch(() => new Response("okdata"));
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const destination = join(directory, "artifact.bin");
+
+		const result = await downloadFile("https://1.1.1.1/artifact", destination);
+
+		expect(result).toBe(true);
+		expect(await Bun.file(destination).text()).toBe("okdata");
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url).toBe("https://1.1.1.1/artifact");
+		expect(calls[0]?.tls).toEqual({ serverName: "1.1.1.1" });
+		expect(calls[0]?.session).toBe(bulkDownloadFetchSession());
+		expect(calls[0]?.session).toBeInstanceOf(Bun.FetchSession);
 	});
 
 	test("does not write a download whose signal is already aborted", async () => {
@@ -224,6 +338,58 @@ describe("checkFileExistence", () => {
 
 		// A name past the filesystem limit fails with ENAMETOOLONG, which says nothing about whether the file exists.
 		expect(await checkFileExistence(join(directory, "x".repeat(300)))).toBe("unavailable");
+	});
+});
+
+describe("boundedFileExists", () => {
+	test("answers true for a present file and false for an absent one", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const present = join(directory, "seg_0.m4s");
+		await write(present, "x");
+
+		expect(await boundedFileExists(present)).toBe(true);
+		expect(await boundedFileExists(join(directory, "seg_9.m4s"))).toBe(false);
+	});
+
+	test("answers false for a directory where the stat probe answers true", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+
+		expect(await boundedFileExists(directory)).toBe(false);
+		expect(await fileExists(directory)).toBe(true);
+	});
+
+	test("answers false for a path nested under a regular file", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const present = join(directory, "seg_0.m4s");
+		await write(present, "x");
+
+		expect(await boundedFileExists(join(present, "child.m4s"))).toBe(false);
+	});
+
+	test("answers false for an overlong path name", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+
+		expect(await boundedFileExists(join(directory, "x".repeat(300)))).toBe(false);
+	});
+
+	test("raises storage.unavailable from a degraded root instead of answering false", async () => {
+		const root = "/reelvault-no-such-mount";
+		registerStorageHealthPort({
+			getRootForPath: () => root,
+			isRootDegraded: () => true,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+
+		try {
+			await expect(boundedFileExists(join(root, "seg_0.m4s"))).rejects.toMatchObject({ category: "internal", code: "storage.unavailable" });
+		} finally {
+			registerStorageHealthPort(undefined);
+		}
 	});
 });
 

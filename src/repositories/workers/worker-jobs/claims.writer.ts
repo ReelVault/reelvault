@@ -409,6 +409,24 @@ export async function requeueRunning(id: string, runnerId: string, reason: strin
 	return await retry(id, runnerId, new Date(), reason, claimToken);
 }
 
+/**
+ * Pushes every still-pending job of one worker whose scheduled time is earlier
+ * than `earliestRunAt` out to that time. Pacing between jobs of a serial worker
+ * (trickplay's cooldown) lives here, in the schedule, so the finished job's
+ * worker slot frees immediately instead of sleeping through the cooldown.
+ * Jobs already scheduled later keep their time; running jobs are untouched.
+ */
+export async function postponePending(workerId: string, earliestRunAt: Date): Promise<number> {
+	const rows = await databaseFactory
+		.getClient()
+		.update(items)
+		.set({ runAt: earliestRunAt, updatedAt: new Date() })
+		.where(and(eq(items.workerId, workerId), eq(items.status, "pending"), lt(items.runAt, earliestRunAt)))
+		.returning({ id: items.id });
+
+	return rows.length;
+}
+
 export async function recoverOrphanedRunning(options?: {
 	excludeActiveIds?: string[];
 	currentRunnerId?: string;

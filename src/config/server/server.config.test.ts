@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 
 describe("serverConfig tool paths", () => {
 	afterEach(() => {
@@ -57,6 +59,22 @@ describe("serverConfig worker time limits", () => {
 
 		expect(serverConfig.workers.definitions.libraryScan.timeoutMs).toBe(5_400_000);
 		expect(serverConfig.workers.definitions.downloadsProcess.timeoutMs).toBe(3_600_000);
+	});
+});
+
+describe("serverConfig downloads worker concurrency", () => {
+	const activeStubs: Array<{ restore(): void }> = [];
+
+	afterEach(() => {
+		for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
+		systemSettingsStore.clearRuntimeValues();
+	});
+
+	test("the downloads worker concurrency follows the software-transcode budget, not the per-profile limit", () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getSoftwareTranscodeConcurrency", () => 3));
+		systemSettingsStore.setRuntimeValue("downloads.maxConcurrentPerProfile", 5);
+
+		expect(serverConfig.workers.definitions.downloadsProcess.concurrency).toBe(3);
 	});
 });
 

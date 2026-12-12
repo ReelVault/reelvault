@@ -61,6 +61,32 @@ function serializeView(view: DiscoverResponse): string {
 	return JSON.stringify(view, dateReplacer);
 }
 
+/**
+ * Encodes one candidate from a single serialization: the checksum and the
+ * heap weight reuse the string embedded in the envelope body. Concatenating
+ * the JSON-stringified envelope fields around it, in literal order, is
+ * byte-identical to `JSON.stringify(envelope, dateReplacer)`.
+ */
+function encodeSnapshotCandidate(
+	profileId: string,
+	candidate: DiscoverResponse,
+	dirty: boolean,
+	generatedAt: number,
+): { body: string; checksum: string; weight: number } {
+	const viewJson = serializeView(candidate);
+	const checksum = createHash("sha256").update(viewJson).digest("hex");
+	const body =
+		`{"version":${JSON.stringify(DISCOVER_SNAPSHOT_VERSION)},` +
+		`"profileId":${JSON.stringify(profileId)},` +
+		`"generatedAt":${JSON.stringify(new Date(generatedAt).toISOString())},` +
+		`"checksum":${JSON.stringify(checksum)},` +
+		`"dirty":${JSON.stringify(dirty)},` +
+		`"view":${viewJson}}`;
+	const weight = Buffer.byteLength(viewJson, "utf8") * MEMORY_HEAP_FACTOR;
+
+	return { body, checksum, weight };
+}
+
 function truncateView(view: DiscoverResponse, limit: number): DiscoverResponse {
 	const recommendations = view.recommendations.slice(0, limit);
 	const recommendedMovies = (view.recommendedMovies ?? []).slice(0, limit);
@@ -117,7 +143,7 @@ export interface DiscoverSnapshotStoreOptions {
 
 export class DiscoverSnapshotStore {
 	private readonly logger = createLogger("DiscoverSnapshotStore");
-	private readonly memory: MemoryCache<{ view: DiscoverResponse; generatedAt: number }>;
+	private readonly memory: MemoryCache<{ view: DiscoverResponse; generatedAt: number; weight: number }>;
 	private readonly staleProfiles = new Set<string>();
 	private allProfilesDirty = false;
 	private directoryProvider: () => string;
@@ -125,12 +151,12 @@ export class DiscoverSnapshotStore {
 	constructor(directoryProvider: () => string = () => serverConfig.paths.cache, options: DiscoverSnapshotStoreOptions = {}) {
 		this.directoryProvider = directoryProvider;
 		const budgets = snapshotCacheBudgets(options.resources ?? systemResourcesService);
-		this.memory = new MemoryCache<{ view: DiscoverResponse; generatedAt: number }>({
+		this.memory = new MemoryCache<{ view: DiscoverResponse; generatedAt: number; weight: number }>({
 			ttlMs: DISCOVER_SNAPSHOT_INACTIVE_TTL_MS,
 			sweepIntervalMs: HOUR,
 			maxSize: options.maxSize ?? budgets.maxSize,
 			maxWeight: options.maxWeight ?? budgets.maxWeight,
-			weigh: (value) => weighDiscoverSnapshot(value.view),
+			weigh: (value) => value.weight,
 			name: "discover.snapshots",
 		});
 	}
@@ -143,22 +169,23 @@ export class DiscoverSnapshotStore {
 	/** Memory → disk lookup. A missing or corrupt disk file is reported as a miss. */
 	async get(profileId: string): Promise<DiscoverSnapshot | null> {
 		const cached = this.memory.get(profileId);
-		if (cached) return { ...cached, stale: this.isStale(profileId, cached.generatedAt) };
+		if (cached) return { view: cached.view, generatedAt: cached.generatedAt, stale: this.isStale(profileId, cached.generatedAt) };
 
 		const file = parseSnapshotFile(await this.readDisk(profileId), profileId);
 		if (!file) return null;
 
 		const generatedAt = Date.parse(file.generatedAt);
-		if (createHash("sha256").update(serializeView(file.view)).digest("hex") !== file.checksum) {
+		const viewJson = serializeView(file.view);
+		if (createHash("sha256").update(viewJson).digest("hex") !== file.checksum) {
 			this.logger.warn("Discover snapshot checksum mismatch — rebuilding", { profileId });
 
 			return null;
 		}
 
-		const snapshot = { view: file.view, generatedAt };
-		this.memory.set(profileId, snapshot);
+		const weight = Buffer.byteLength(viewJson, "utf8") * MEMORY_HEAP_FACTOR;
+		this.memory.set(profileId, { view: file.view, generatedAt, weight });
 
-		return { ...snapshot, stale: file.dirty || this.isStale(profileId, generatedAt) };
+		return { view: file.view, generatedAt, stale: file.dirty || this.isStale(profileId, generatedAt) };
 	}
 
 	/** Writes via a temp file and atomic rename, then warms the in-memory LRU. */
@@ -169,7 +196,7 @@ export class DiscoverSnapshotStore {
 		await createDirectory(this.directoryProvider());
 		await writeFileAtomic(this.snapshotPath(profileId), envelope.body, { chmod: 0o600 });
 
-		this.memory.set(profileId, { view: envelope.view, generatedAt });
+		this.memory.set(profileId, { view: envelope.view, generatedAt, weight: envelope.weight });
 		if (dirty) this.staleProfiles.add(profileId);
 		else this.staleProfiles.delete(profileId);
 	}
@@ -249,31 +276,25 @@ export class DiscoverSnapshotStore {
 		view: DiscoverResponse,
 		dirty: boolean,
 		generatedAt: number,
-	): { view: DiscoverResponse; body: string } {
-		const encode = (candidate: DiscoverResponse, forcedDirty = false): DiscoverSnapshotFile => ({
-			version: DISCOVER_SNAPSHOT_VERSION,
-			profileId,
-			generatedAt: new Date(generatedAt).toISOString(),
-			checksum: createHash("sha256").update(serializeView(candidate)).digest("hex"),
-			dirty: dirty || forcedDirty,
-			view: candidate,
-		});
+	): { view: DiscoverResponse; body: string; weight: number } {
 		let chosen = view;
-		let body = JSON.stringify(encode(chosen), dateReplacer);
-		if (Buffer.byteLength(body, "utf8") <= DISCOVER_SNAPSHOT_MAX_BYTES) return { view: chosen, body };
+		let encoded = encodeSnapshotCandidate(profileId, chosen, dirty, generatedAt);
+		if (Buffer.byteLength(encoded.body, "utf8") <= DISCOVER_SNAPSHOT_MAX_BYTES)
+			return { view: chosen, body: encoded.body, weight: encoded.weight };
 
 		for (const limit of SHRINK_LIMITS) {
 			chosen = truncateView(view, limit);
-			body = JSON.stringify(encode(chosen), dateReplacer);
-			if (Buffer.byteLength(body, "utf8") <= DISCOVER_SNAPSHOT_MAX_BYTES) return { view: chosen, body };
+			encoded = encodeSnapshotCandidate(profileId, chosen, dirty, generatedAt);
+			if (Buffer.byteLength(encoded.body, "utf8") <= DISCOVER_SNAPSHOT_MAX_BYTES)
+				return { view: chosen, body: encoded.body, weight: encoded.weight };
 		}
 
 		// Even one full relation set can exceed the cap on an extreme catalog: keep a
 		// tiny dirty placeholder instead of an oversized file, and retry next refresh.
 		chosen = truncateView(view, 0);
-		body = JSON.stringify(encode(chosen, true), dateReplacer);
+		encoded = encodeSnapshotCandidate(profileId, chosen, true, generatedAt);
 
-		return { view: chosen, body };
+		return { view: chosen, body: encoded.body, weight: encoded.weight };
 	}
 
 	private async readDisk(profileId: string): Promise<string> {

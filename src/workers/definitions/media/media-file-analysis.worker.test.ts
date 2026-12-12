@@ -35,15 +35,18 @@ describe("media-file-analysis worker", () => {
 		const analyzed: PluginMediaFile[] = [];
 		const emitted: unknown[] = [];
 		let tagAtEmit: string | null | undefined;
+		let publishSettled: Promise<void> | undefined;
 		stubs.push(
 			stubMethod(pluginRegistry, "analyzeMedia", (media: PluginMediaFile) => {
 				analyzed.push(media);
 
 				return Promise.resolve({ qualityTag: "1080p" });
 			}),
-			stubMethod(pluginEventBus, "emit", async (event: string, input: unknown) => {
-				tagAtEmit = await qualityTagOf(mediaFileId);
+			stubMethod(pluginEventBus, "publish", (event: string, input: unknown) => {
 				emitted.push({ event, input });
+				publishSettled = (async () => {
+					tagAtEmit = await qualityTagOf(mediaFileId);
+				})();
 			}),
 		);
 
@@ -51,6 +54,7 @@ describe("media-file-analysis worker", () => {
 			mediaFileId,
 			analyzed: true,
 		});
+		await publishSettled;
 
 		expect(analyzed).toMatchObject([{ id: mediaFileId, metadataId: "metadata-1", fileName: "movie.mkv" }]);
 		// The listeners of media.file.ready already see the analysis the task stored.
@@ -68,10 +72,8 @@ describe("media-file-analysis worker", () => {
 		let emittedEvent = "";
 		stubs.push(
 			stubMethod(pluginRegistry, "analyzeMedia", () => Promise.resolve({})),
-			stubMethod(pluginEventBus, "emit", (event: string) => {
+			stubMethod(pluginEventBus, "publish", (event: string) => {
 				emittedEvent = event;
-
-				return Promise.resolve(undefined);
 			}),
 		);
 

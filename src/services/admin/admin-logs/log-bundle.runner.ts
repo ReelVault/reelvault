@@ -5,9 +5,21 @@ import type { LogBundleWorkerResponse } from "./log-bundle.types";
 /**
  * Compresses the collected log entries off the request thread. A client that
  * disconnects terminates the worker instead of waiting for the deflate pass.
+ * Entries are built solely for this call: their buffers transfer to the worker
+ * and detach in the caller, so they must not be reused afterwards.
  */
 export async function zipLogEntries(entries: Record<string, Uint8Array>, signal?: AbortSignal): Promise<Uint8Array> {
 	throwIfAborted(signal);
+
+	const transfer: ArrayBuffer[] = [];
+	const seen = new Set<ArrayBuffer>();
+	for (const bytes of Object.values(entries)) {
+		const buffer = bytes.buffer;
+		if (buffer instanceof ArrayBuffer && !seen.has(buffer)) {
+			seen.add(buffer);
+			transfer.push(buffer);
+		}
+	}
 
 	const worker = new Worker(new URL("./log-bundle.worker.ts", import.meta.url).href, { name: "log-bundle" });
 	try {
@@ -47,7 +59,7 @@ export async function zipLogEntries(entries: Record<string, Uint8Array>, signal?
 
 			signal?.addEventListener("abort", onAbort, { once: true });
 			const post = worker.postMessage.bind(worker);
-			post(entries);
+			post(entries, transfer);
 		});
 	} finally {
 		worker.terminate();

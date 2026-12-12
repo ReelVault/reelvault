@@ -1,11 +1,11 @@
 import { basename, resolve } from "node:path";
-import { sleep } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
 import { episodeRangeSpan, parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { toDomainError } from "@/utils/errors/domain.errors";
 import type { ScannedFileEntry } from "@/utils/filesystem/directory.utils";
@@ -15,7 +15,14 @@ import { fileScannerService } from "./disk/file.scanner";
 import { type RemovalGuard, removalGuard } from "./disk/removal.guard";
 import { type StaleArtifactCleaner, staleArtifactCleaner } from "./processing/stale-artifact.cleaner";
 import type { LibraryScanResult, LibraryType } from "./scanner.types";
-import { filterPathsWithinRoots, isPathWithinRoots, rootPathPrefixes, SCAN_YIELD_INTERVAL, statChangedPath } from "./utils/scanner.utils";
+import {
+	filterPathsWithinRoots,
+	isPathWithinRoots,
+	rootPathPrefixes,
+	SCAN_YIELD_CHECK_EVERY,
+	SCAN_YIELD_SLICE_MS,
+	statChangedPath,
+} from "./utils/scanner.utils";
 
 /** Rows read per keyset page while diffing a library against disk. */
 const SCAN_DB_PAGE_SIZE = 5000;
@@ -36,7 +43,7 @@ async function collectNewFiles(
 	pathCounts: ReadonlyMap<string, number>,
 ): Promise<string[]> {
 	const newFiles: string[] = [];
-	let processed = 0;
+	const yieldLoop = createLoopYielder(SCAN_YIELD_SLICE_MS, { checkEvery: SCAN_YIELD_CHECK_EVERY, primitive: "turn" });
 	for (const filePath of filesOnDisk) {
 		const rowCount = pathCounts.get(filePath);
 		if (rowCount === undefined) {
@@ -46,8 +53,8 @@ async function collectNewFiles(
 			if (span !== undefined && span > rowCount) newFiles.push(filePath);
 		}
 
-		processed++;
-		if (processed % SCAN_YIELD_INTERVAL === 0) await sleep(0);
+		const handedBack = yieldLoop();
+		if (handedBack) await handedBack;
 	}
 
 	return newFiles;
@@ -146,12 +153,13 @@ export class ScannerService {
 		// scanned roots, not the whole library: a path-scoped scan of one small
 		// path could otherwise purge it while staying under the library-wide half.
 		const accumulator = createDiffAccumulator(roots);
+		const yieldLoop = createLoopYielder(SCAN_YIELD_SLICE_MS);
 		await collectKeysetPages({
 			pageSize: SCAN_DB_PAGE_SIZE,
 			beforePage: () => throwIfAborted(signal),
 			fetchPage: (cursor) => this.dependencies.findStatsPage(libraryId, cursor, SCAN_DB_PAGE_SIZE),
 			onPage: (rows) => accumulateDiff(accumulator, rows, statsByPath),
-			betweenPages: () => sleep(0),
+			betweenPages: () => yieldLoop(),
 		});
 
 		return accumulator.diff;

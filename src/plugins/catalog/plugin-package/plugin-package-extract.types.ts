@@ -7,6 +7,9 @@ export interface PluginPackageExtractRequest {
 	maxUncompressedBytes: number;
 }
 
+/** Every message the parent can hand to the worker thread. */
+export type PluginPackageExtractMessage = PluginPackageExtractRequest | { abort: true };
+
 /** Success or a serialized domain error, so the parent can recreate the same code/category. */
 export type PluginPackageExtractResponse =
 	| { ok: true }

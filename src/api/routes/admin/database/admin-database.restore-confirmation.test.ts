@@ -7,14 +7,13 @@ import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.mi
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { auth } from "@/integrations/better-auth/better-auth.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { databaseRestoreService } from "@/services/admin/database/database-restore.service";
 import { clearConfirmations } from "@/services/admin/database/maintenance-confirmation.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
-import { selectAdminAuditLogs } from "../../../../../tests/helpers/rows.fixture";
+import { insertUsers, selectAdminAuditLogs } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../../tests/helpers/wait.helper";
 import { adminDatabaseRoutes } from "./admin-database.routes";
@@ -43,24 +42,8 @@ beforeEach(async () => {
 	systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
 	clearRateLimitBuckets();
 	clearConfirmations();
-	await db.client().insert(schema.users).values({
-		id: "admin-1",
-		name: "admin-1",
-		email: "admin-1@example.com",
-		emailVerified: true,
-		role: "admin",
-	});
-	const user = {
-		id: "admin-1",
-		name: "admin-1",
-		email: "admin-1@example.com",
-		emailVerified: true,
-		createdAt: new Date(),
-		updatedAt: new Date(),
-		role: "admin",
-		banned: false,
-	};
-	stubs.push(stubMethod(auth.api, "getSession", async () => ({ user, session: { id: "session-1" } })));
+	await insertUsers(db.client(), { id: "admin-1", name: "admin-1", email: "admin-1@example.com", emailVerified: true, role: "admin" });
+	stubs.push(stubSignedInSession("admin-1", "admin"));
 	stubs.push(stubMethod(databaseRestoreService, "restore", async () => restoreResult));
 });
 

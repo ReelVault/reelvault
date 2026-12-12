@@ -1,6 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { env } from "@/config/env.config";
+import { serverConfig } from "@/config/server/server.config";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
-import { adaptRequestCookies, adaptSetCookie, resolveSecureRequest, secureCookiesWarningNeeded } from "./cookie-scheme.utils";
+import {
+	adaptRequestCookies,
+	adaptSetCookie,
+	isSecureRequest,
+	resolveSecureRequest,
+	secureCookiesWarningNeeded,
+} from "./cookie-scheme.utils";
 
 const LAN_HTTP = "http://192.168.1.20:3030/v1/me";
 const PUBLIC_HTTPS = "https://rv.lan/v1/me";
@@ -53,6 +61,41 @@ describe("resolveSecureRequest", () => {
 			true,
 		],
 		["an empty URL is not Secure", { appSecure: undefined, url: "", forwardedProto: null, trustedProxyCount: 0 }, false],
+		[
+			"an uppercase HTTPS URL is Secure when APP_SECURE is unset",
+			{ appSecure: undefined, url: "HTTPS://rv.lan/v1/me", forwardedProto: null, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"a mixed-case HTTPS URL is Secure when APP_SECURE is unset",
+			{ appSecure: undefined, url: "HtTpS://rv.lan/v1/me", forwardedProto: null, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"an HTTPS URL stays Secure when the forwarded scheme is plain HTTP",
+			{ appSecure: undefined, url: PUBLIC_HTTPS, forwardedProto: "http", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"a garbage forwarded scheme behind a trusted proxy is not Secure",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "garbage", trustedProxyCount: 2 },
+			false,
+		],
+		[
+			"an uppercase forwarded HTTPS behind two trusted proxies is Secure",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "HTTPS", trustedProxyCount: 2 },
+			true,
+		],
+		[
+			"a garbage last forwarded hop is not Secure even when an earlier hop is HTTPS",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https, garbage", trustedProxyCount: 1 },
+			false,
+		],
+		[
+			"APP_SECURE=false overrides a trusted forwarded HTTPS scheme",
+			{ appSecure: "false" as const, url: LAN_HTTP, forwardedProto: "https", trustedProxyCount: 2 },
+			false,
+		],
 	])("%s", (_name, input, expected) => {
 		expect(resolveSecureRequest(input)).toBe(expected);
 	});
@@ -130,6 +173,130 @@ describe("adaptRequestCookies", () => {
 		const header = "__Secure-better-auth.session_token=tok-1; theme=dark";
 
 		expect(adaptRequestCookies(header, { internalSecure: true, requestSecure: true })).toBe(header);
+	});
+});
+
+const overHttp = { internalSecure: true, requestSecure: false };
+const overHttps = { internalSecure: false, requestSecure: true };
+
+describe("adaptRequestCookies auth cookie forms", () => {
+	test.each([
+		[
+			"uses the prefixed cookie over HTTP when no plain one was sent",
+			"__Secure-better-auth.session_token=tok-1; theme=dark",
+			overHttp,
+			"__Secure-better-auth.session_token=tok-1; theme=dark",
+		],
+		[
+			"renames the prefixed cookie to the plain name over HTTPS",
+			"__Secure-better-auth.session_token=tok-1; theme=dark",
+			overHttps,
+			"better-auth.session_token=tok-1; theme=dark",
+		],
+		[
+			"passes a __Host- cookie through untouched over HTTP",
+			"__Host-better-auth.session_token=tok-1; theme=dark",
+			overHttp,
+			"__Host-better-auth.session_token=tok-1; theme=dark",
+		],
+		[
+			"rewrites the plain cookie beside a __Host- cookie over HTTP",
+			"__Host-better-auth.session_token=hostval; better-auth.session_token=plainval",
+			overHttp,
+			"__Host-better-auth.session_token=hostval; __Secure-better-auth.session_token=plainval",
+		],
+		[
+			"keeps the quotes of a quoted value over HTTP",
+			'better-auth.session_token="tok 1"; theme=dark',
+			overHttp,
+			'__Secure-better-auth.session_token="tok 1"; theme=dark',
+		],
+		[
+			"splits a quoted value at its inner semicolon over HTTP",
+			'better-auth.session_token="a;b"; theme=dark',
+			overHttp,
+			'__Secure-better-auth.session_token="a; b"; theme=dark',
+		],
+		[
+			"keeps the spaces around the separator of an auth cookie over HTTP",
+			"better-auth.session_token = tok-1 ; theme = dark",
+			overHttp,
+			"__Secure-better-auth.session_token = tok-1; theme = dark",
+		],
+		[
+			"keeps a spaced prefixed name separate from the plain name over HTTP",
+			"__Secure-better-auth.session_token =old; better-auth.session_token=new",
+			overHttp,
+			"__Secure-better-auth.session_token =old; __Secure-better-auth.session_token=new",
+		],
+		[
+			"keeps an empty auth value over HTTP",
+			"better-auth.session_token=; theme=dark",
+			overHttp,
+			"__Secure-better-auth.session_token=; theme=dark",
+		],
+		[
+			"prefers an empty plain value over a prefixed one over HTTP",
+			"__Secure-better-auth.session_token=old; better-auth.session_token=",
+			overHttp,
+			"__Secure-better-auth.session_token=",
+		],
+	])("%s", (_name, header, scheme, expected) => {
+		expect(adaptRequestCookies(header, scheme)).toBe(expected);
+	});
+});
+
+describe("adaptRequestCookies segment handling", () => {
+	test.each([
+		[
+			"keeps the first of duplicate plain auth cookies over HTTP",
+			"better-auth.session_token=first; better-auth.session_token=second",
+			overHttp,
+			"__Secure-better-auth.session_token=first",
+		],
+		[
+			"keeps both duplicate unrelated cookies over HTTP",
+			"theme=dark; theme=light; better-auth.session_token=t",
+			overHttp,
+			"theme=dark; theme=light; __Secure-better-auth.session_token=t",
+		],
+		["returns an empty header for no cookies over HTTP", "", overHttp, ""],
+		["returns an empty header for a whitespace-only header", "   ", overHttp, ""],
+		["returns an empty header for separators only", " ; ; ", overHttp, ""],
+		["passes unrelated cookies over HTTPS in order", "theme=dark; lang=en", overHttps, "theme=dark; lang=en"],
+		[
+			"gives a valueless auth cookie an empty value over HTTP",
+			"better-auth.session_token; theme=dark",
+			overHttp,
+			"__Secure-better-auth.session_token=; theme=dark",
+		],
+		["drops a valueless plain auth cookie over HTTPS", "better-auth.session_token; theme=dark", overHttps, "theme=dark"],
+		[
+			"keeps further equals signs in auth and unrelated values over HTTP",
+			"better-auth.session_token=a=b=c; theme=x=y",
+			overHttp,
+			"__Secure-better-auth.session_token=a=b=c; theme=x=y",
+		],
+		[
+			"drops empty segments between separators over HTTP",
+			"theme=dark;; ;better-auth.session_token=t;;",
+			overHttp,
+			"theme=dark; __Secure-better-auth.session_token=t",
+		],
+		[
+			"leaves an auth name without the dot separator untouched over HTTP",
+			"better-auth=v; better-authx.y=z",
+			overHttp,
+			"better-auth=v; better-authx.y=z",
+		],
+		[
+			"leaves a doubly prefixed auth name untouched over HTTP",
+			"__Secure-__Secure-better-auth.session_token=v",
+			overHttp,
+			"__Secure-__Secure-better-auth.session_token=v",
+		],
+	])("%s", (_name, header, scheme, expected) => {
+		expect(adaptRequestCookies(header, scheme)).toBe(expected);
 	});
 });
 
@@ -229,5 +396,78 @@ describe("resolveSecureRequest properties", () => {
 				expect(resolveSecureRequest(input)).toBe(input.appSecure === "true");
 			},
 		);
+	});
+});
+
+describe("isSecureRequest header reads", () => {
+	const originalAppSecure = env.APP_SECURE;
+	const originalTrustedProxyCount = serverConfig.network.trustedProxyCount;
+
+	afterEach(() => {
+		env.APP_SECURE = originalAppSecure;
+		serverConfig.network.trustedProxyCount = originalTrustedProxyCount;
+	});
+
+	function requestWithForwardedProto(url: string, forwardedProto: string | null, headerReads: string[]): Request {
+		const request = new Request(url);
+		Object.defineProperty(request, "headers", {
+			value: {
+				get: (name: string) => {
+					headerReads.push(name);
+
+					return name.toLowerCase() === "x-forwarded-proto" ? forwardedProto : null;
+				},
+			},
+		});
+
+		return request;
+	}
+
+	test("ignores X-Forwarded-Proto and never reads it when no proxy is trusted", () => {
+		env.APP_SECURE = undefined;
+		serverConfig.network.trustedProxyCount = 0;
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(LAN_HTTP, "https", headerReads);
+
+		expect(isSecureRequest(request)).toBe(false);
+		expect(headerReads).toEqual([]);
+	});
+
+	test("marks an HTTPS request Secure without reading X-Forwarded-Proto", () => {
+		env.APP_SECURE = undefined;
+		serverConfig.network.trustedProxyCount = 1;
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(PUBLIC_HTTPS, "http", headerReads);
+
+		expect(isSecureRequest(request)).toBe(true);
+		expect(headerReads).toEqual([]);
+	});
+
+	test("marks a plain HTTP request Secure from APP_SECURE=true without reading X-Forwarded-Proto", () => {
+		env.APP_SECURE = "true";
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(LAN_HTTP, "http", headerReads);
+
+		expect(isSecureRequest(request)).toBe(true);
+		expect(headerReads).toEqual([]);
+	});
+
+	test("never marks a request Secure from APP_SECURE=false without reading X-Forwarded-Proto", () => {
+		env.APP_SECURE = "false";
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(PUBLIC_HTTPS, "https", headerReads);
+
+		expect(isSecureRequest(request)).toBe(false);
+		expect(headerReads).toEqual([]);
+	});
+
+	test("reads X-Forwarded-Proto once for a plain HTTP request behind a trusted proxy", () => {
+		env.APP_SECURE = undefined;
+		serverConfig.network.trustedProxyCount = 1;
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(LAN_HTTP, "https", headerReads);
+
+		expect(isSecureRequest(request)).toBe(true);
+		expect(headerReads).toEqual(["x-forwarded-proto"]);
 	});
 });

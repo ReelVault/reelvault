@@ -1,6 +1,8 @@
-import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+import { bench, fmtMs, group, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { sleep } from "bun";
 import { MAX_REALTIME_CONNECTIONS_PER_USER } from "@/modules/realtime/realtime.constants";
+import { RealtimeService } from "@/modules/realtime/realtime.service";
+import type { RealtimeSocket } from "@/modules/realtime/realtime.types";
 import { isRecord } from "@/utils/types/type.utils";
 import { createPlaybackSession, deletePlaybackSession } from "./lib/playback.utils";
 import { suiteServerFixture } from "./lib/server.fixture";
@@ -283,7 +285,100 @@ async function eventBurstPhase(server: ManagedServer, profileId: string, socketC
 	);
 }
 
-export const meta = { description: "Realtime WS (ping/pong RTT, playback fan-out, multi-profile fan-out, event burst)" };
+/**
+ * In-process legacy-envelope dispatch units. The WS phases above measure the
+ * network path; these isolate the service-side string work with discarding
+ * sockets that retain only their last frame, so a built frame always escapes.
+ * Per event, the shipped code built the legacy envelope once to weigh it for
+ * the replay budget and again in dispatch — even for compact-only fan-out.
+ */
+const LEGACY_ENVELOPE_PAYLOAD = "x".repeat(4096);
+
+function retainedSocket(): { socket: RealtimeSocket; lastMessage: () => string } {
+	let last = "";
+
+	return {
+		socket: {
+			send: (message) => {
+				last = message;
+
+				return 1;
+			},
+		},
+		lastMessage: () => last,
+	};
+}
+
+function dispatchBenchService(
+	label: string,
+	compactFlags: readonly boolean[],
+): { service: RealtimeService; lastMessages: Array<() => string> } {
+	const service = new RealtimeService();
+	const lastMessages: Array<() => string> = [];
+	for (let index = 0; index < compactFlags.length; index++) {
+		const retained = retainedSocket();
+		lastMessages.push(retained.lastMessage);
+		service.register({
+			connectionId: `bench-${label}-${index}`,
+			userId: `bench-${label}-${index}`,
+			compact: compactFlags[index],
+			socket: retained.socket,
+		});
+	}
+
+	return { service, lastMessages };
+}
+
+const compactOnlyBench = dispatchBenchService("compact", [true, true, true, true, true, true, true, true]);
+const mixedBench = dispatchBenchService("mixed", [true, true, true, true, false, false, false, false]);
+const legacyOnlyBench = dispatchBenchService("legacy", [false, false, false, false, false, false, false, false]);
+const noSocketBench = dispatchBenchService("none", []);
+
+group("realtime legacy envelope (per event)", () => {
+	bench(
+		"realtime legacy envelope: compact-only dispatch",
+		() => {
+			compactOnlyBench.service.broadcast("notification:created", { id: LEGACY_ENVELOPE_PAYLOAD });
+			const sink = compactOnlyBench.lastMessages[0];
+
+			return sink ? sink() : "";
+		},
+		{ warmup: 2000, iterations: 20000 },
+	);
+	bench(
+		"realtime legacy envelope: mixed dispatch",
+		() => {
+			mixedBench.service.broadcast("notification:created", { id: LEGACY_ENVELOPE_PAYLOAD });
+			const sink = mixedBench.lastMessages[4];
+
+			return sink ? sink() : "";
+		},
+		{ warmup: 2000, iterations: 20000 },
+	);
+	bench(
+		"realtime legacy envelope: legacy-only dispatch",
+		() => {
+			legacyOnlyBench.service.broadcast("notification:created", { id: LEGACY_ENVELOPE_PAYLOAD });
+			const sink = legacyOnlyBench.lastMessages[0];
+
+			return sink ? sink() : "";
+		},
+		{ warmup: 2000, iterations: 20000 },
+	);
+	bench(
+		"realtime legacy envelope: serialize only, no sockets",
+		() => {
+			noSocketBench.service.broadcast("notification:created", { id: LEGACY_ENVELOPE_PAYLOAD });
+
+			return "";
+		},
+		{ warmup: 2000, iterations: 20000 },
+	);
+});
+
+export const meta = {
+	description: "Realtime WS (ping/pong RTT, playback fan-out, multi-profile fan-out, event burst, legacy-envelope dispatch)",
+};
 
 const args = suiteArgs();
 

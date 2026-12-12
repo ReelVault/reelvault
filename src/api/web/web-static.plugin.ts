@@ -1,12 +1,16 @@
+import { type Dirent, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { file as bunFile } from "bun";
 import { Elysia } from "elysia";
 import { NotFoundError } from "elysia/error";
+import { resolveWebUiPolicy } from "@/api/middleware/security/security-headers.utils";
 import { isWebApiPath } from "@/api/utils/route-classification.utils";
+import { serverConfig } from "@/config/server/server.config";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { fileCacheKey, getFileStats } from "@/utils/filesystem/file.utils";
 import { getExtension } from "@/utils/filesystem/path.utils";
+import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
 import { getPathname, getRequestPathname, matchesIfNoneMatch } from "@/utils/http/http.utils";
 import { byteRangeResponse } from "@/utils/http/http-range.utils";
 import { contentTypeForPath, MIME_TYPES } from "@/utils/http/mime.utils";
@@ -215,10 +219,203 @@ async function selectRepresentation(entry: ServableEntry, request: Request): Pro
 }
 
 /** Compressed bytes are a different representation: they get their own validator. */
-function etagFor(served: ServedRepresentation, identity: FileStatView): string {
-	if (served.encoding) return `W/"${Math.floor(served.stat.mtimeMs)}-${served.stat.size}-${served.encoding}"`;
+function etagForStat(stat: FileStatView, encoding: StaticEncoding | null): string {
+	if (encoding) return `W/"${Math.floor(stat.mtimeMs)}-${stat.size}-${encoding}"`;
 
-	return `W/"${Math.floor(identity.mtimeMs)}-${identity.size}"`;
+	return `W/"${Math.floor(stat.mtimeMs)}-${stat.size}"`;
+}
+
+function etagFor(served: ServedRepresentation, identity: FileStatView): string {
+	if (served.encoding) return etagForStat(served.stat, served.encoding);
+
+	return etagForStat(identity, null);
+}
+
+/** One servable representation of a boot-enumerated asset, with its validator and size frozen at listen time. */
+interface StaticAssetVariant {
+	path: string;
+	encoding: StaticEncoding | null;
+	etag: string;
+	size: number;
+}
+
+/** A precompressed sidecar variant: the encoding is known, unlike the identity variant's null. */
+interface EncodedStaticAssetVariant extends StaticAssetVariant {
+	encoding: StaticEncoding;
+}
+
+/** A boot-enumerated file: identity bytes plus the sidecars the build wrote, in preference order. */
+interface StaticAsset {
+	identity: StaticAssetVariant;
+	encoded: readonly EncodedStaticAssetVariant[];
+	cacheControl: string;
+	contentType: string;
+}
+
+/**
+ * Serves one enumerated asset without touching the filesystem per request.
+ * Returns undefined only when the configured web root changed since
+ * enumeration, so the caller can fall back to the wildcard (which re-stats).
+ */
+export type WebStaticRouteHandler = (request: Request) => Response | undefined;
+
+/** Bun `routes` entry for one asset: GET/HEAD only, every other method falls through to the fetch handler. */
+export interface WebStaticRoute {
+	GET: WebStaticRouteHandler;
+	HEAD: WebStaticRouteHandler;
+}
+
+/** Writes the security headers the middleware stack would add, for responses that bypass it via Bun routes. */
+function writeSecurityHeaders(headers: Record<string, string>, request: Request): void {
+	headers["X-Content-Type-Options"] = serverConfig.security.contentTypeOptions;
+	headers["X-Frame-Options"] = serverConfig.security.frameOptions;
+	headers["Referrer-Policy"] = serverConfig.security.referrerPolicy;
+	headers["Permissions-Policy"] = serverConfig.security.permissionsPolicy;
+	headers["Content-Security-Policy"] = resolveWebUiPolicy();
+	if (isSecureRequest(request)) {
+		headers["Strict-Transport-Security"] = `max-age=${serverConfig.security.hstsMaxAgeSeconds}`;
+	}
+}
+
+/** The representation to serve: a range addresses identity bytes, so sidecars are only negotiated without one. */
+function selectEnumeratedVariant(asset: StaticAsset, request: Request): StaticAssetVariant {
+	if (request.headers.get("range")) return asset.identity;
+
+	const acceptEncoding = request.headers.get("accept-encoding");
+	for (const candidate of asset.encoded) {
+		if (acceptsStaticEncoding(acceptEncoding, candidate.encoding)) return candidate;
+	}
+
+	return asset.identity;
+}
+
+/** A 304 must repeat the validating headers of the representation it was issued for. */
+function notModifiedResponse(asset: StaticAsset, variant: StaticAssetVariant, request: Request): Response {
+	const headers: Record<string, string> = {
+		"Cache-Control": asset.cacheControl,
+		ETag: variant.etag,
+		Vary: "Accept-Encoding",
+	};
+	writeSecurityHeaders(headers, request);
+	if (variant.encoding) headers["Content-Encoding"] = variant.encoding;
+
+	return new Response(null, { status: 304, headers });
+}
+
+function createStaticAssetHandler(root: string, asset: StaticAsset): WebStaticRouteHandler {
+	return (request) => {
+		if (resolveWebDistRoot() !== root) return;
+
+		const rangeHeader = request.headers.get("range");
+		const variant = selectEnumeratedVariant(asset, request);
+
+		if (matchesIfNoneMatch(request.headers.get("if-none-match"), variant.etag)) {
+			return notModifiedResponse(asset, variant, request);
+		}
+
+		const headers: Record<string, string> = {
+			"Content-Type": asset.contentType,
+			"Cache-Control": asset.cacheControl,
+			ETag: variant.etag,
+			"Accept-Ranges": "bytes",
+			Vary: "Origin, Accept-Encoding",
+		};
+		writeSecurityHeaders(headers, request);
+
+		if (rangeHeader) {
+			const ranged = byteRangeResponse(bunFile(asset.identity.path), rangeHeader, headers);
+			if (ranged) return ranged;
+		}
+
+		if (variant.encoding) headers["Content-Encoding"] = variant.encoding;
+		headers["Content-Length"] = String(variant.size);
+
+		return new Response(bunFile(variant.path), { status: 200, headers });
+	};
+}
+
+/** Stats a regular file synchronously at boot; null when it is missing or not a file. */
+function statFileAtBoot(path: string): FileStatView | null {
+	try {
+		// blocks: ok — boot-time web dist enumeration in the listen path only
+		const stat = statSync(path);
+		if (!stat.isFile()) return null;
+
+		return { mtimeMs: stat.mtimeMs, size: stat.size, isFile: true };
+	} catch {
+		return null;
+	}
+}
+
+/** Every regular file under the web root, relative with `/` separators. */
+function collectWebDistFiles(root: string): string[] {
+	const files: string[] = [];
+	const pending: string[] = [""];
+	while (pending.length > 0) {
+		const relativeDir = pending.pop() ?? "";
+		let entries: Dirent[];
+		try {
+			// blocks: ok — boot-time web dist enumeration in the listen path only
+			entries = readdirSync(join(root, relativeDir), { withFileTypes: true });
+		} catch {
+			continue;
+		}
+
+		for (const entry of entries) {
+			const relativePath = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+			if (entry.isDirectory()) pending.push(relativePath);
+			else if (entry.isFile()) files.push(relativePath);
+		}
+	}
+
+	return files;
+}
+
+/**
+ * Enumerates the web dist into Bun static routes at boot: per file, the ETag,
+ * size, content type and cache policy are frozen so requests skip both the
+ * Elysia middleware stack and the wildcard's per-request stats. The SPA entry
+ * (`index.html`), sidecar files themselves and API-owned paths stay with the
+ * wildcard. Enumeration is boot-frozen by design: an in-place dist swap is
+ * served by the new routes only after a restart (the updater restarts), and
+ * the wildcard remains the safety net for everything not enumerated.
+ */
+export function buildWebStaticRoutes(root: string): Record<string, WebStaticRoute> {
+	const routes: Record<string, WebStaticRoute> = {};
+	for (const relativePath of collectWebDistFiles(root)) {
+		if (relativePath === HTML_ENTRY) continue;
+		if (relativePath.endsWith(".br") || relativePath.endsWith(".gz")) continue;
+		if (isWebApiPath(`/${relativePath}`)) continue;
+
+		const filePath = join(root, relativePath);
+		const identityStat = statFileAtBoot(filePath);
+		if (!identityStat) continue;
+
+		const encoded: EncodedStaticAssetVariant[] = [];
+		for (const encoding of STATIC_ENCODING_PREFERENCE) {
+			// Vite names the gzip sidecar `.gz`, not `.gzip`.
+			const sidecarPath = `${filePath}.${encoding === "br" ? "br" : "gz"}`;
+			const sidecarStat = statFileAtBoot(sidecarPath);
+			if (!sidecarStat) continue;
+
+			encoded.push({ path: sidecarPath, encoding, etag: etagForStat(sidecarStat, encoding), size: sidecarStat.size });
+		}
+
+		const asset: StaticAsset = {
+			identity: { path: filePath, encoding: null, etag: etagForStat(identityStat, null), size: identityStat.size },
+			encoded,
+			cacheControl: cacheControlFor(false, relativePath),
+			contentType: contentTypeForPath(filePath),
+		};
+		const handler = createStaticAssetHandler(root, asset);
+		const routePath = `/${relativePath
+			.split("/")
+			.map((segment) => encodeURIComponent(segment))
+			.join("/")}`;
+		routes[routePath] = { GET: handler, HEAD: handler };
+	}
+
+	return routes;
 }
 
 /**

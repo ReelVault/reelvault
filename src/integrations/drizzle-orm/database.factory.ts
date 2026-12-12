@@ -17,6 +17,7 @@ import { isRecord } from "@/utils/types/type.utils";
 import { MIGRATIONS_DIR } from "./constants/migrations.constants";
 import type { DatabaseTransaction, DatabaseType } from "./database.types";
 import { FTS_OPTIMIZE_INDEXES, needsFtsOptimize } from "./fts-optimize.utils";
+import { ensureFtsObjects } from "./query/fts.initializer";
 import { createQueuedWriteClient } from "./query/write-queue.utils";
 import { DatabaseQueryLogger, instrumentSqliteClient } from "./query-logger.logger";
 import { relations } from "./relations.schema";
@@ -42,11 +43,14 @@ export interface DatabaseFactoryOptions {
 const LOW_MEMORY_KIB = 2 * MIB;
 
 /**
- * Bun's SQLite is built with `MAX_WORKER_THREADS=8`; the census queries gain
- * from four but a second thread per connection is enough on small hosts.
+ * SQLite helper threads (`PRAGMA threads`, per connection) only accelerate
+ * the sorter paths — large sorts, GROUP BY sorts and CREATE INDEX — and
+ * Bun's SQLite is built with `MAX_WORKER_THREADS=8`, so two connections at
+ * 4 already saturate that cap. Measured on the real catalog (489k crew
+ * rows), census, boot ANALYZE and CREATE INDEX were flat from 0 to 4
+ * threads, with 2 never slower than 4, so both connections cap at 2.
  */
-const HIGH_MEMORY_WORKER_THREADS = 4;
-const LOW_MEMORY_WORKER_THREADS = 2;
+const WORKER_THREADS = 2;
 
 /** A 64 MiB mmap floor, a 2 GiB ceiling, and 10% headroom over the database file. */
 const MIN_MMAP_BYTES = 64 * MIB;
@@ -61,6 +65,19 @@ const MMAP_DB_SIZE_FACTOR = 1.1;
  * full analyze elsewhere is unaffected.
  */
 const ANALYZE_SAMPLE_ROWS = 1_000;
+
+/**
+ * The one table `analyzeChunked` analyzes in full (no sample limit). The
+ * library-leading media_files indexes are sorted by library_id, so the
+ * 1,000-entry sample sits inside the first library and extrapolates badly:
+ * on the real catalog (19,052 files in 4 libraries) sqlite_stat1 read 1,001
+ * rows per library against the true 4,763 average, understating library
+ * selectivity ~4.7x when the planner weighs the library indexes against the
+ * created_at ones. Measured on that catalog: the full walk is ~17 ms vs
+ * ~5 ms sampled, yields on both sides via `analyzeChunked`, and every
+ * library-page plan is unchanged.
+ */
+const FULL_ANALYZE_TABLE = "media_files";
 
 /** Hard deadline for the out-of-process SQLite consistency check. */
 const DATABASE_CHECK_TIMEOUT_MS = 60_000;
@@ -85,18 +102,26 @@ function quoteIdentifier(identifier: string): string {
  * texts runs well past 20, and every execution of an evicted text re-compiles
  * its SQL. Sized to hold the working set with headroom; the `database` bench
  * ("compiled-statement working set") measures the difference. Small hosts keep
- * a smaller cache: 128 entries at 1 GiB, 512 at 8 GiB and above.
+ * a smaller cache: 128 entries at 1 GiB, 512 at 8 GiB and above; unknown RAM
+ * takes the 128 minimum, like every other RAM-scaled budget.
  */
 const QUERY_CACHE_ENTRIES_PER_GIB = 64;
 const QUERY_CACHE_MIN_ENTRIES = 128;
 const QUERY_CACHE_MAX_ENTRIES = 512;
 
 export function queryCacheEntriesForMemoryKiB(totalKiB: number | undefined): number {
-	if (!totalKiB) return QUERY_CACHE_MAX_ENTRIES;
+	if (!totalKiB) return QUERY_CACHE_MIN_ENTRIES;
 
 	const gib = totalKiB / MIB;
 
 	return clamp(Math.floor(gib * QUERY_CACHE_ENTRIES_PER_GIB), QUERY_CACHE_MIN_ENTRIES, QUERY_CACHE_MAX_ENTRIES);
+}
+
+/** SQLite page cache per connection: 1.25% of RAM, clamped to 16-128 MiB. Unknown RAM takes the 16 MiB minimum. */
+export function pageCacheKiBForMemoryKiB(totalKiB: number | undefined): number {
+	if (!totalKiB) return 16 * KIB;
+
+	return clamp(Math.floor(totalKiB * 0.0125), 16 * KIB, 128 * KIB);
 }
 
 Database.MAX_QUERY_CACHE_SIZE = queryCacheEntriesForMemoryKiB(getTotalMemoryKiB());
@@ -220,6 +245,8 @@ export class DatabaseFactory {
 		try {
 			this.removeRowsBlockingPendingUniqueIndexes();
 			runMigrations(this.db, { migrationsFolder });
+			// A migration that rebuilds a source table drops its FTS triggers with it; restore them here.
+			ensureFtsObjects(this.sqlite);
 		} finally {
 			this.sqlite.run("PRAGMA foreign_keys = ON");
 		}
@@ -257,7 +284,9 @@ export class DatabaseFactory {
 	 * persist (observed as worker-claim cost growing with backlog).
 	 *
 	 * The sample limit bounds each index walk; callers that can yield use
-	 * `analyzeChunked()` instead of holding the loop for every table at once.
+	 * `analyzeChunked()` instead of holding the loop for every table at once
+	 * (`media_files` is the one table analyzed in full there — see
+	 * `FULL_ANALYZE_TABLE`).
 	 */
 	analyze(): void {
 		this.analyzeConnection(this.sqlite);
@@ -269,14 +298,16 @@ export class DatabaseFactory {
 	 * table under the write lock, with a yield between tables. A large catalog
 	 * therefore blocks the loop for the longest single table, not for the whole
 	 * schema. Statistics still land on both connections so prepared statements
-	 * re-plan.
+	 * re-plan. Every table keeps the bounded sample except `media_files`,
+	 * which is walked in full (see `FULL_ANALYZE_TABLE`).
 	 */
 	async analyzeChunked(): Promise<void> {
 		for (const table of this.listAnalyzableTables()) {
 			// awaits: sequential — yields to the event loop between database writes so requests are not starved
 			await this.runWrite(() => {
 				const analyze = (connection: Database): void => {
-					this.analyzeConnection(connection, quoteIdentifier(table));
+					const analysisLimit = table === FULL_ANALYZE_TABLE ? 0 : ANALYZE_SAMPLE_ROWS;
+					this.analyzeConnection(connection, quoteIdentifier(table), analysisLimit);
 				};
 				analyze(this.sqlite);
 				if (this.txSqlite) analyze(this.txSqlite);
@@ -288,8 +319,8 @@ export class DatabaseFactory {
 		}
 	}
 
-	private analyzeConnection(connection: Database, table?: string): void {
-		connection.run(`PRAGMA analysis_limit = ${ANALYZE_SAMPLE_ROWS}`);
+	private analyzeConnection(connection: Database, table?: string, analysisLimit: number = ANALYZE_SAMPLE_ROWS): void {
+		connection.run(`PRAGMA analysis_limit = ${analysisLimit}`);
 		try {
 			connection.run(table ? `ANALYZE ${table}` : "ANALYZE");
 		} finally {
@@ -364,8 +395,9 @@ export class DatabaseFactory {
 		const stats = this.sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'").get();
 		if (stats) return;
 
-		// Same bounded sample as every other analyze path: a full ANALYZE of an
+		// Same bounded sample as the other analyze paths: a full ANALYZE of an
 		// existing large catalog blocked boot for hundreds of milliseconds.
+		// (The daily chunked pass later refreshes media_files in full.)
 		this.analyzeConnection(this.sqlite);
 	}
 
@@ -752,7 +784,7 @@ export class DatabaseFactory {
 		connection.run("PRAGMA journal_mode = WAL");
 		connection.run("PRAGMA synchronous = NORMAL");
 		connection.run("PRAGMA busy_timeout = 5000");
-		connection.run(`PRAGMA threads = ${this.resolveWorkerThreads()}`);
+		connection.run(`PRAGMA threads = ${WORKER_THREADS}`);
 		// Page cache scales with the machine: ~1.25% of RAM, 16-128 MiB per
 		// connection (2 MiB read of /proc/meminfo is not needed — MemTotal only).
 		connection.run(`PRAGMA cache_size = -${this.resolvePageCacheKiB()}`);
@@ -771,12 +803,7 @@ export class DatabaseFactory {
 
 	/** 1.25% of total RAM in KiB, clamped to 16-128 MiB (per connection). */
 	private resolvePageCacheKiB(): number {
-		const minKiB = 16 * KIB;
-		const maxKiB = 128 * KIB;
-		const totalKiB = this.totalMemoryKiB();
-		if (!totalKiB) return maxKiB;
-
-		return clamp(Math.floor(totalKiB * 0.0125), minKiB, maxKiB);
+		return pageCacheKiBForMemoryKiB(this.totalMemoryKiB());
 	}
 
 	/** Temp B-trees spill to disk on low-RAM hosts so a big sort cannot OOM them. */
@@ -784,13 +811,6 @@ export class DatabaseFactory {
 		const totalKiB = this.totalMemoryKiB();
 
 		return totalKiB !== undefined && totalKiB > LOW_MEMORY_KIB ? "MEMORY" : "FILE";
-	}
-
-	/** Worker threads for SQLite's parallel query paths; the pragma is per connection. */
-	private resolveWorkerThreads(): number {
-		const totalKiB = this.totalMemoryKiB();
-
-		return totalKiB !== undefined && totalKiB > LOW_MEMORY_KIB ? HIGH_MEMORY_WORKER_THREADS : LOW_MEMORY_WORKER_THREADS;
 	}
 
 	/** Main database file size in bytes, with the test override applied. */

@@ -6,7 +6,7 @@ import {
 	CHANNEL_RATE_LIMITED_CODE,
 	notificationChannelLimiter,
 } from "@/services/notifications/delivery/notification-channel.limiter";
-import { withTimeout } from "@/utils/async/promise.utils";
+import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -71,24 +71,26 @@ function reportChannelFailure(key: string, entry: { pluginId: string; channel: P
 export async function dispatchNotificationToChannels(notification: OutgoingNotification): Promise<void> {
 	if (channels.size === 0) return;
 
-	const limitPerHour = systemSettingsStore.get("notifications.channelLimitPerHour");
 	const now = new Date();
 
 	// Channels deliver in parallel, each under its own time limit: a slow endpoint neither
-	// holds up the channels after it nor keeps the dispatch open.
+	// holds up the channels after it nor keeps the dispatch open. The setting read and the
+	// limiter decision are inside the per-channel try, so a failure there is contained and
+	// reported per channel like a delivery failure.
 	await Promise.all(
 		[...channels].map(async ([key, entry]) => {
-			const budget = notificationChannelLimiter.decide(key, notification.title, limitPerHour, now);
-			if (!budget.allowed) {
-				logger.info("Notification channel delivery dropped by its hourly limit", {
-					channelKey: key,
-					code: CHANNEL_RATE_LIMITED_CODE,
-				});
-
-				return;
-			}
-
 			try {
+				const limitPerHour = systemSettingsStore.get("notifications.channelLimitPerHour");
+				const budget = notificationChannelLimiter.decide(key, notification.title, limitPerHour, now);
+				if (!budget.allowed) {
+					logger.info("Notification channel delivery dropped by its hourly limit", {
+						channelKey: key,
+						code: CHANNEL_RATE_LIMITED_CODE,
+					});
+
+					return;
+				}
+
 				if (budget.digest) {
 					const digest: OutgoingNotification = {
 						...notification,
@@ -97,13 +99,13 @@ export async function dispatchNotificationToChannels(notification: OutgoingNotif
 						title: "notification.digest",
 						data: { code: CHANNEL_DIGEST_CODE, count: budget.digest.count, sample: budget.digest.sample },
 					};
-					await withTimeout(
+					await withTimeoutIfThenable(
 						entry.channel.deliver(structuredClone(digest)),
 						serverConfig.plugins.notifications.channelDeliveryTimeoutMs,
 						`Notification channel ${key}`,
 					);
 				}
-				await withTimeout(
+				await withTimeoutIfThenable(
 					entry.channel.deliver(structuredClone(notification)),
 					serverConfig.plugins.notifications.channelDeliveryTimeoutMs,
 					`Notification channel ${key}`,

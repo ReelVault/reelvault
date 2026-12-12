@@ -54,6 +54,20 @@ function exportFilename(profileId: string, format: "csv" | "json", now: Date): s
 	return `reelvault-history-${profile}-${now.toISOString().slice(0, 10)}.${format}`;
 }
 
+function exportRowText(row: HistoryExportRow, format: "csv" | "json", firstRow: boolean): string {
+	return format === "csv" ? `${csvLine(row)}\n` : `${firstRow ? "\n" : ",\n"}${JSON.stringify(row)}`;
+}
+
+async function nextExportRow(iterator: AsyncIterator<HistoryExportRow>, signal?: AbortSignal): Promise<IteratorResult<HistoryExportRow>> {
+	try {
+		return await iterator.next();
+	} catch (error) {
+		if (signal?.aborted) throwIfAborted(signal);
+
+		throw new DomainError("internal", "Could not read watch history", { code: "history.export.failed", cause: error });
+	}
+}
+
 function csvLine(row: HistoryExportRow): string {
 	return toCsvLine([
 		row.title,
@@ -69,9 +83,13 @@ function csvLine(row: HistoryExportRow): string {
 	]);
 }
 
+/** Rows batched into one stream chunk encode, so a pull is not one tiny HTTP chunk per row. */
+const EXPORT_BATCH_ROWS = 50;
+
 /**
- * Writes one row per stream chunk. The header (CSV) or the opening bracket
- * (JSON) is written on the first pull, so an empty export still has a valid body.
+ * Writes up to EXPORT_BATCH_ROWS rows per stream chunk. The header (CSV) or the
+ * opening bracket (JSON) is written on the first pull, so an empty export still
+ * has a valid body.
  */
 export function createExportStream(
 	rows: AsyncIterable<HistoryExportRow>,
@@ -81,38 +99,43 @@ export function createExportStream(
 	const iterator = rows[Symbol.asyncIterator]();
 	const encoder = new TextEncoder();
 	let first = true;
+	let headerWritten = false;
 
 	return new ReadableStream<Uint8Array>({
 		async pull(controller) {
 			throwIfAborted(signal);
-			if (first) {
+			if (!headerWritten) {
+				headerWritten = true;
 				if (format === "csv") controller.enqueue(encoder.encode(`${HISTORY_EXPORT_CSV_HEADER}\n`));
 				if (format === "json") controller.enqueue(encoder.encode("["));
 			}
-			await nextRow(controller);
+			await nextBatch(controller);
 		},
 		async cancel() {
 			await iterator.return?.();
 		},
 	});
 
-	async function nextRow(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
-		let result: IteratorResult<HistoryExportRow>;
-		try {
-			result = await iterator.next();
-		} catch (error) {
-			throw new DomainError("internal", "Could not read watch history", { code: "history.export.failed", cause: error });
+	async function nextBatch(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
+		const texts: string[] = [];
+		let done = false;
+
+		for (let count = 0; count < EXPORT_BATCH_ROWS; count++) {
+			throwIfAborted(signal);
+			const result = await nextExportRow(iterator, signal);
+
+			if (result.done) {
+				done = true;
+				break;
+			}
+
+			texts.push(exportRowText(result.value, format, first));
+			first = false;
 		}
 
-		if (result.done) {
-			if (format === "json") controller.enqueue(encoder.encode(first ? "]" : "\n]"));
-			controller.close();
-			return;
-		}
-
-		const text = format === "csv" ? `${csvLine(result.value)}\n` : `${first ? "\n" : ",\n"}${JSON.stringify(result.value)}`;
-		controller.enqueue(encoder.encode(text));
-		first = false;
+		if (done && format === "json") texts.push(first ? "]" : "\n]");
+		if (texts.length > 0) controller.enqueue(encoder.encode(texts.join("")));
+		if (done) controller.close();
 	}
 }
 

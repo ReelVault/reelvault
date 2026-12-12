@@ -126,7 +126,11 @@ export async function searchUniversal(query: UniversalSearchQuery, profileId?: s
 
 		const hits = await pluginOperationBus.run("search.query", input, async (operationInput) => {
 			const validated = validateSearchInput(operationInput);
-			projection = parseFields({ fields: validated.fields });
+			// A rewrite that kept the requested fields reuses the parse above; only
+			// a changed fields string is parsed (and thereby re-validated) here.
+			if (validated.fields !== input.fields) {
+				projection = parseFields({ fields: validated.fields });
+			}
 
 			// The ceiling pages and counts the title branches in SQL; the reader
 			// returns the requested page instead of materializing every match.

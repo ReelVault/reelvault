@@ -33,12 +33,15 @@ interface Dimensions {
 	height: number;
 }
 
-export async function getImageMetadata(filePath: string) {
+export async function getImageMetadata(filePath: string, priority = false) {
 	const sharp = await loadSharp();
+	const operation = () => sharp(filePath, { limitInputPixels: serverConfig.sharp.maxInputPixels, failOn: "error" }).metadata();
 
-	return await sharpSemaphore.run(() =>
-		sharp(filePath, { limitInputPixels: serverConfig.sharp.maxInputPixels, failOn: "error" }).metadata(),
-	);
+	// Request-path callers (uploads, single replacements) take the priority
+	// lane; bulk pipeline work keeps FIFO order behind them.
+	if (priority) return await sharpSemaphore.runPriority(operation);
+
+	return await sharpSemaphore.run(operation);
 }
 
 async function getCoverDimensions(input: Sharp, targetWidth: number, targetHeight: number): Promise<Dimensions> {
@@ -69,15 +72,20 @@ async function getCoverDimensions(input: Sharp, targetWidth: number, targetHeigh
  * Loads sharp, takes the shared semaphore and creates the input pipeline with
  * the project's decode options. The caller supplies only the encoder chain.
  */
-async function withSharp<T>(input: Buffer | string, signal: AbortSignal | undefined, run: (image: Sharp) => Promise<T>): Promise<T> {
+async function withSharp<T>(
+	input: Buffer | string,
+	signal: AbortSignal | undefined,
+	run: (image: Sharp) => Promise<T>,
+	priority = false,
+): Promise<T> {
 	throwIfAborted(signal);
 
 	const sharp = await loadSharp();
+	const operation = () => run(sharp(input, { limitInputPixels: serverConfig.sharp.maxInputPixels, failOn: "error" }));
 
-	return await sharpSemaphore.run(
-		() => run(sharp(input, { limitInputPixels: serverConfig.sharp.maxInputPixels, failOn: "error" })),
-		signal,
-	);
+	if (priority) return await sharpSemaphore.runPriority(operation, signal);
+
+	return await sharpSemaphore.run(operation, signal);
 }
 
 export interface OptimizedImageResult {
@@ -94,45 +102,56 @@ export async function optimizeImageWithInfo(
 	input: Buffer | string,
 	options: SharpImageOptions,
 	signal?: AbortSignal,
+	priority = false,
 ): Promise<OptimizedImageResult> {
-	return await withSharp(input, signal, async (sharpInput) => {
-		const { fit = "inside", withoutEnlargement = true } = options;
+	return await withSharp(
+		input,
+		signal,
+		async (sharpInput) => {
+			const { fit = "inside", withoutEnlargement = true } = options;
 
-		let dimensions: Dimensions | null = null;
-		if (fit === "cover" && options.height !== null && withoutEnlargement) {
-			dimensions = await getCoverDimensions(sharpInput, options.width, options.height);
-		}
+			let dimensions: Dimensions | null = null;
+			if (fit === "cover" && options.height !== null && withoutEnlargement) {
+				dimensions = await getCoverDimensions(sharpInput, options.width, options.height);
+			}
 
-		let pipeline = sharpInput.rotate();
-		pipeline = pipeline.resize({
-			width: dimensions?.width ?? options.width,
-			height: dimensions?.height ?? options.height ?? undefined,
-			fit,
-			position: options.position,
-			withoutEnlargement,
-		});
+			let pipeline = sharpInput.rotate();
+			pipeline = pipeline.resize({
+				width: dimensions?.width ?? options.width,
+				height: dimensions?.height ?? options.height ?? undefined,
+				fit,
+				position: options.position,
+				withoutEnlargement,
+			});
 
-		throwIfAborted(signal);
-		const { data, info } = await pipeline
-			// Effort resolves from measured CPU capacity — slow cores trade a
-			// slightly larger file for far less encode time on this inline path.
-			.webp({ quality: options.quality, effort: options.effort ?? systemResourcesService.getImageEffort() })
-			.toBuffer({ resolveWithObject: true });
+			throwIfAborted(signal);
+			const { data, info } = await pipeline
+				// Effort resolves from measured CPU capacity — slow cores trade a
+				// slightly larger file for far less encode time on this inline path.
+				.webp({ quality: options.quality, effort: options.effort ?? systemResourcesService.getImageEffort() })
+				.toBuffer({ resolveWithObject: true });
 
-		return {
-			data,
-			info: {
-				format: info.format,
-				width: info.width,
-				height: info.height,
-				size: info.size,
-			},
-		};
-	});
+			return {
+				data,
+				info: {
+					format: info.format,
+					width: info.width,
+					height: info.height,
+					size: info.size,
+				},
+			};
+		},
+		priority,
+	);
 }
 
-export async function optimizeImage(input: Buffer | string, options: SharpImageOptions, signal?: AbortSignal): Promise<Buffer> {
-	const result = await optimizeImageWithInfo(input, options, signal);
+export async function optimizeImage(
+	input: Buffer | string,
+	options: SharpImageOptions,
+	signal?: AbortSignal,
+	priority = false,
+): Promise<Buffer> {
+	const result = await optimizeImageWithInfo(input, options, signal, priority);
 
 	return result.data;
 }

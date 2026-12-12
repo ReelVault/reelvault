@@ -11,7 +11,7 @@ import {
 	insertWatchedHistory,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { findMetadataDetailsData } from "./smart-play.reader";
+import { findMetadataDetailsData, preparedDetailsData } from "./smart-play.reader";
 
 const db = useTestDatabase();
 
@@ -219,6 +219,15 @@ test("keeps another profile's progress and watched state out of the viewer's bun
 	expect(data.progressRows.map((row) => [row.mediaFileId, row.position])).toEqual([["mf-1", 99]]);
 	expect(data.isWatched).toBe(false);
 	expect(data.seasons.map((season) => season.seasonNumber)).toEqual([0, 1, 2]);
+});
+
+test("reads the watched flag as a number, not a bigint", async () => {
+	const [watched] = await preparedDetailsData(db.client()).execute({ metadataId: "meta-series", profileId: "profile-1" });
+	const [unwatched] = await preparedDetailsData(db.client()).execute({ metadataId: "meta-series", profileId: "profile-2" });
+
+	expect(typeof watched?.isWatched).toBe("number");
+	expect(watched?.isWatched).toBe(1);
+	expect(unwatched?.isWatched).toBe(0);
 });
 
 test("returns the catalog rows with no viewer state when no profile is given", async () => {

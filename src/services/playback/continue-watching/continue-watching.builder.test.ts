@@ -1019,3 +1019,63 @@ describe("continue watching builder: dismissed titles", () => {
 		expect(items[0]).not.toHaveProperty("dismissedAt");
 	});
 });
+
+describe("continue watching builder: wide series", () => {
+	test("offers the episode after a finished episode in a 300-episode series", () => {
+		const seasons = Array.from({ length: 10 }, (_season, index) => ({
+			id: `season-${index + 1}`,
+			metadataId: "meta-series",
+			seasonNumber: index + 1,
+		}));
+		const episodes = Array.from({ length: 300 }, (_episode, index) => ({
+			id: `ep-${index}`,
+			seasonId: `season-${1 + Math.floor(index / 30)}`,
+			episodeNumber: (index % 30) + 1,
+			absoluteNumber: index + 1,
+			title: `Episode ${index}`,
+			episodeType: "episode",
+		}));
+		const mediaFiles = Array.from({ length: 300 }, (_file, index) => ({
+			id: `file-${index}`,
+			metadataId: "meta-series",
+			movieId: null,
+			episodeId: `ep-${index}`,
+			duration: 1200,
+			isDefault: true,
+			updatedAt: new Date("2026-01-01T00:00:00Z"),
+		}));
+		const data = createData({
+			progressRows: [
+				{
+					mediaFileId: "file-150",
+					metadataId: "meta-series",
+					movieId: null,
+					episodeId: "ep-150",
+					position: 1200,
+					duration: 1200,
+					completed: true,
+					audioStreamIndex: null,
+					subtitleId: null,
+					updatedAt: new Date("2026-01-02T00:00:00Z"),
+				},
+			],
+			metadataList: [
+				{ id: "meta-series", title: "Series", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") },
+			],
+			mediaFiles,
+			seasons,
+			episodes: episodes.toReversed(),
+		});
+
+		const items = buildContinueWatching(data, 12);
+
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({
+			mediaFileId: "file-151",
+			episode: { title: "Episode 151", episodeNumber: 2, seasonNumber: 6, absoluteNumber: 152 },
+			position: 0,
+		});
+		expect(items[0]).not.toHaveProperty("updatedAt");
+		expect(items[0]).not.toHaveProperty("addedAt");
+	});
+});

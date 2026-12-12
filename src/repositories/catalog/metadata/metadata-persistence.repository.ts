@@ -7,6 +7,7 @@ import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/tab
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { toMetadataValues } from "@/integrations/drizzle-orm/utils/metadata-values.mapper";
 import { createLocalStableKey, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
+import { titleSortKey } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
 import { companiesRepository } from "@/repositories/catalog/companies.repository";
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
@@ -23,9 +24,7 @@ import { metadataExternalIdsRepository } from "./metadata-external-ids.repositor
 import { metadataMergeRepository } from "./metadata-merge.repository";
 import { applyMetadataStatsChange, readMetadataStatsRow } from "./metadata-stats.repository";
 import { refreshRatingValue } from "./rating-value.writer";
-
-/** Relation surfaces a field lock can protect; each entry deletes that relation's rows for one title. */
-type LockedRelation = "cast" | "crew" | "genres" | "keywords" | "companies" | "collections" | "ratings";
+import { findUnchangedRelations, isRelationLocked, type LockedRelation } from "./unchanged-relations.reader";
 
 /** Person images the credit import attaches to a title. */
 type MetadataPersonImages = Awaited<ReturnType<typeof peopleRepository.processMetadataCredits>>;
@@ -45,12 +44,6 @@ const RELATION_DELETES: Record<LockedRelation, (metadataId: string, tx: Database
 };
 
 const ALL_METADATA_RELATIONS: readonly LockedRelation[] = ["cast", "crew", "genres", "keywords", "companies", "collections", "ratings"];
-const CREDIT_RELATIONS: readonly LockedRelation[] = ["cast", "crew"];
-
-/** A lock on `companies` protects the studio alias too. */
-function isRelationLocked(locked: ReadonlySet<string>, relation: LockedRelation): boolean {
-	return relation === "companies" ? locked.has("companies") || locked.has("studios") : locked.has(relation);
-}
 
 class MetadataPersistenceRepository {
 	async createProviderMetadata({
@@ -135,12 +128,21 @@ class MetadataPersistenceRepository {
 				}
 
 				const before = await readMetadataStatsRow(metadataId, tx);
+				const unlockedValues = toUnlockedMetadataValues(toMetadataValues(metadata, providerName, matchScore ?? 1.0), locked);
+				// The sort keys ride this same UPDATE as plain JS values: a locked
+				// title keeps the stored one, and the stored sort-title override
+				// (never provider-written) decides the sort key, falling back to
+				// the title. The derived-column backfill repairs any drift.
+				const nextTitle = unlockedValues.title ?? before?.title ?? metadata.title;
+				const nextSortTitle = before?.sortTitle ?? null;
 				const [after] = await databaseFactory
 					.getClient({ tx })
 					.update(schema.metadata)
 					.set({
 						stableKey,
-						...toUnlockedMetadataValues(toMetadataValues(metadata, providerName, matchScore ?? 1.0), locked),
+						...unlockedValues,
+						titleKey: titleSortKey(nextTitle),
+						sortTitleKey: titleSortKey(nextSortTitle ?? nextTitle),
 						popularity: metadata.popularity ?? 0,
 						updatedAt: new Date(),
 					})
@@ -183,13 +185,13 @@ class MetadataPersistenceRepository {
 		}
 
 		return await databaseFactory.transaction(async (tx) => {
-			await this.deleteUnlockedRelations(metadataId, lockedSet, tx, CREDIT_RELATIONS);
-
 			const personImages = await peopleRepository.processMetadataCredits({
 				metadataId,
 				providerName,
-				cast: isCastLocked ? undefined : metadata.cast,
-				crew: isCrewLocked ? undefined : metadata.crew,
+				cast: metadata.cast,
+				crew: metadata.crew,
+				castLocked: isCastLocked,
+				crewLocked: isCrewLocked,
 				tx,
 			});
 			await refreshCastOrder([metadataId], tx);
@@ -207,8 +209,16 @@ class MetadataPersistenceRepository {
 		const lockedSet = new Set(lockedFields ?? []);
 
 		await databaseFactory.transaction(async (tx) => {
-			await this.deleteUnlockedRelations(metadataId, lockedSet, tx, ["genres", "keywords", "companies", "collections", "ratings"]);
-			await this.processMetadataRelations(metadataId, providerName, metadata, tx, lockedSet);
+			// Relations whose stored rows already match the incoming payload are
+			// kept as-is: deleting and reinserting them would rewrite the same
+			// rows on every unchanged refresh.
+			const unchanged = await findUnchangedRelations(metadataId, metadata, toRatingRows(metadataId, providerName, metadata), lockedSet, tx);
+			const effectiveLocked = new Set([...lockedSet, ...unchanged]);
+			await this.deleteUnlockedRelations(metadataId, effectiveLocked, tx, ["genres", "keywords", "companies", "collections", "ratings"]);
+			await this.processMetadataRelations(metadataId, providerName, metadata, tx, effectiveLocked);
+			if (!isRelationLocked(lockedSet, "ratings") && unchanged.has("ratings")) {
+				await refreshRatingValue([metadataId], tx);
+			}
 		});
 	}
 
@@ -387,8 +397,10 @@ class MetadataPersistenceRepository {
 			return peopleRepository.processMetadataCredits({
 				metadataId,
 				providerName,
-				cast: locked.has("cast") ? undefined : metadata.cast,
-				crew: locked.has("crew") ? undefined : metadata.crew,
+				cast: metadata.cast,
+				crew: metadata.crew,
+				castLocked: locked.has("cast"),
+				crewLocked: locked.has("crew"),
 				tx,
 			});
 		};

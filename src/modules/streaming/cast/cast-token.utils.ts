@@ -38,8 +38,19 @@ export type CastLinkVerdict =
 	| { readonly status: "expired" }
 	| { readonly status: "invalid" };
 
+let cachedSecret: string | undefined;
+let cachedSigningKey: string | undefined;
+
+/** HKDF is a pure function of the secret — memoise the derived key, recomputing when the secret changes. */
 function signingKey(): string {
-	return Buffer.from(hkdfSync("sha256", env.BETTER_AUTH_SECRET, HKDF_SALT, HKDF_INFO, SIGNING_KEY_BYTES)).toString("base64url");
+	const secret = env.BETTER_AUTH_SECRET;
+	if (cachedSecret === secret && cachedSigningKey) return cachedSigningKey;
+
+	const key = Buffer.from(hkdfSync("sha256", secret, HKDF_SALT, HKDF_INFO, SIGNING_KEY_BYTES)).toString("base64url");
+	cachedSecret = secret;
+	cachedSigningKey = key;
+
+	return key;
 }
 
 function sign(payload: string): string {

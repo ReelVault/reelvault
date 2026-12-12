@@ -71,7 +71,7 @@ class ImageOptimizationService {
 	): Promise<OptimizedImage> {
 		// Abandoned requests (client disconnect) must not consume sharp capacity.
 		throwIfAborted(signal);
-		const optimized = await optimizeImage(sourcePath, options, signal);
+		const optimized = await optimizeImage(sourcePath, options, signal, true);
 		try {
 			// awaits: sequential — the cache directory exists before the optimized image is written
 			await createDirectory(cacheDir);

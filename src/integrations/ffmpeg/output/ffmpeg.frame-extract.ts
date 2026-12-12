@@ -2,6 +2,9 @@ import type { FrameExtractionRequest, FrameImageFormat } from "@reelvault/sdk/pl
 import { FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { buildFitPadFilter } from "@/integrations/ffmpeg/args/ffmpeg.filters";
 
+/** Seeks per ffmpeg spawn for batched frame extraction. A 5/10/25 sweep kept 5: 10 measured under 5% faster at the default concurrency on 16 cores and 4% on 2 cores, at ~1.5x the per-spawn RSS. */
+export const FRAME_BATCH_SIZE = 5;
+
 interface SingleFrameCommandInput {
 	inputPath: string;
 	timeMs: number;

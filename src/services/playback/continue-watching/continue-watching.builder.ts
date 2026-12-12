@@ -10,7 +10,7 @@ import { computeProgressPercent } from "@/modules/streaming/utils/playback-posit
 import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
 import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
 import { findMostRecentProgress, selectPreferredMediaFile } from "@/services/playback/smart-play/smart-play.resolver";
-import { nextUpEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
+import { isSpecialEpisode, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { clamp } from "@/utils/math/math.utils";
 
@@ -167,6 +167,41 @@ function nextEpisodeCandidate(
 	};
 }
 
+/** Playable episodes in season order with their season numbers aligned by index, for ordering without row copies. */
+function collectPlayableCandidates(
+	metaSeasons: readonly SeasonRow[],
+	episodesBySeasonId: ReadonlyMap<string, EpisodeRow[]>,
+	episodeIdsWithFiles: ReadonlySet<string>,
+	policy: SpecialsPolicy,
+): { candidates: EpisodeRow[]; seasonNumbers: number[] } {
+	const candidates: EpisodeRow[] = [];
+	const seasonNumbers: number[] = [];
+	for (const season of metaSeasons) {
+		for (const episode of episodesBySeasonId.get(season.id) ?? []) {
+			if (policy !== "seasonZero" && isSpecialEpisode(episode)) continue;
+			if (!episodeIdsWithFiles.has(episode.id)) continue;
+			candidates.push(episode);
+			seasonNumbers.push(season.seasonNumber);
+		}
+	}
+
+	return { candidates, seasonNumbers };
+}
+
+/** The first episode after `activeIndex` that is not finished, if any. */
+function firstUnfinishedAfter(
+	episodes: readonly EpisodeRow[],
+	activeIndex: number,
+	episodeProgressMap: ReadonlyMap<string, ProgressRow>,
+): EpisodeRow | undefined {
+	for (let index = activeIndex + 1; index < episodes.length; index++) {
+		const candidate = episodes[index];
+		if (candidate && !isEpisodeFinished(episodeProgressMap, candidate.id)) return candidate;
+	}
+
+	return undefined;
+}
+
 /** An episode without progress is unfinished; otherwise its latest progress row decides. */
 function isEpisodeFinished(episodeProgressMap: ReadonlyMap<string, ProgressRow>, episodeId: string): boolean {
 	const progress = episodeProgressMap.get(episodeId);
@@ -202,17 +237,23 @@ function buildTvCandidate(
 	} = indexes;
 	const metaFiles = mediaFilesByMetadataId.get(metadataId) ?? [];
 	const metaSeasons = seasonsByMetadataId.get(metadataId) ?? [];
-	const metaEpisodes = nextUpEpisodes(
-		metaSeasons.flatMap((s) => episodesBySeasonId.get(s.id) ?? []),
-		resolveSpecialsPolicy(specialsPolicies, metadataId),
+	const policy = resolveSpecialsPolicy(specialsPolicies, metadataId);
+	const episodeIdsWithFiles = new Set<string>();
+	for (const file of metaFiles) {
+		if (file.episodeId !== null) episodeIdsWithFiles.add(file.episodeId);
+	}
+
+	const { candidates: playableCandidates, seasonNumbers } = collectPlayableCandidates(
+		metaSeasons,
+		episodesBySeasonId,
+		episodeIdsWithFiles,
+		policy,
 	);
-	const filesByEpisodeId = groupBy(metaFiles, (file) => file.episodeId);
 
 	const playableEpisodes = orderEpisodes(
-		metaEpisodes
-			.filter((ep) => filesByEpisodeId.has(ep.id))
-			.map((ep) => ({ ...ep, seasonNumber: seasonById.get(ep.seasonId)?.seasonNumber ?? 0 })),
+		playableCandidates,
 		resolveEpisodeOrdering(episodeOrders, metadataId, meta.numberingMode),
+		seasonNumbers,
 	);
 
 	if (playableEpisodes.length === 0) return null;
@@ -232,11 +273,11 @@ function buildTvCandidate(
 	if (isProgressCompleted(activeProgress)) {
 		// Finished episodes are never offered: a series watched out of order, or entirely, yields no candidate.
 		const activeIndex = playableEpisodes.indexOf(activeEpisode);
-		const nextEp = playableEpisodes.slice(activeIndex + 1).find((episode) => !isEpisodeFinished(episodeProgressMap, episode.id));
+		const nextEp = firstUnfinishedAfter(playableEpisodes, activeIndex, episodeProgressMap);
 		if (!nextEp) return null;
 
 		const nextSeason = seasonById.get(nextEp.seasonId);
-		const nextEpFiles = filesByEpisodeId.get(nextEp.id) ?? [];
+		const nextEpFiles = metaFiles.filter((file) => file.episodeId === nextEp.id);
 		const nextPreferredFile = selectPreferredMediaFile(nextEpFiles);
 
 		if (nextPreferredFile) {
@@ -290,7 +331,7 @@ function selectCandidates(
 	includeDismissed: boolean,
 ): ContinueCandidate[] {
 	let selected: ContinueCandidate[];
-	if (includeDismissed) selected = [...candidates];
+	if (includeDismissed) selected = candidates;
 	else selected = candidates.filter((candidate) => dismissalStamp(candidate, dismissedAtByMetadataId) === undefined);
 
 	for (const candidate of selected) {

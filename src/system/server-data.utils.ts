@@ -122,15 +122,40 @@ export async function cleanupStartupDirectories({
 	logger.info("Temporary directories cleaned up successfully", { tempDirectoriesPreserved: !includeTempDirectories });
 }
 
+/** Paths buffered between stat batches; bounds the walk's transient memory. */
+const MEASURE_DIRECTORY_BATCH_SIZE = 1024;
+
 /**
  * Total size and file count of a directory tree (symlinks excluded).
  *
- * ponytail: sequential stat walk, O(files); callers cache the result (60s TTL)
- * so this never sits on a request hot path — parallelize the stat loop if that changes.
+ * Files are statted in batches as the walk reaches them, so a tree with
+ * hundreds of thousands of files never materializes every path (and then
+ * every size) at once. Callers cache the result (60s TTL) so this never
+ * sits on a request hot path.
  */
 export async function measureDirectory(dir: string): Promise<{ bytes: number; files: number }> {
 	const stack = [dir];
-	const filePaths: string[] = [];
+	let batch: string[] = [];
+	let bytes = 0;
+	let files = 0;
+
+	const flushBatch = async (): Promise<void> => {
+		if (batch.length === 0) return;
+
+		const sizes = await mapConcurrent(batch, systemResourcesService.getIoConcurrency(), async (filePath) => {
+			try {
+				return (await bunFile(filePath).stat()).size;
+			} catch {
+				// file vanished mid-measure — count it with zero bytes
+				return 0;
+			}
+		});
+		for (const size of sizes) {
+			bytes += size;
+			files += 1;
+		}
+		batch = [];
+	};
 
 	while (stack.length > 0) {
 		const current = stack.pop() ?? "";
@@ -146,19 +171,13 @@ export async function measureDirectory(dir: string): Promise<{ bytes: number; fi
 			if (entry.isDirectory()) {
 				stack.push(entryPath);
 			} else if (entry.isFile()) {
-				filePaths.push(entryPath);
+				batch.push(entryPath);
+				if (batch.length >= MEASURE_DIRECTORY_BATCH_SIZE) await flushBatch();
 			}
 		}
 	}
 
-	const sizes = await mapConcurrent(filePaths, systemResourcesService.getIoConcurrency(), async (filePath) => {
-		try {
-			return (await bunFile(filePath).stat()).size;
-		} catch {
-			// file vanished mid-measure — count it with zero bytes
-			return 0;
-		}
-	});
+	await flushBatch();
 
-	return { bytes: sizes.reduce((total, size) => total + size, 0), files: sizes.length };
+	return { bytes, files };
 }

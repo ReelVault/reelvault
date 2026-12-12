@@ -44,15 +44,15 @@ interface RateLimitContext {
 }
 
 function setRateLimitHeaders(headers: unknown, limit: number, remaining: number, resetMs: number): void {
-	const entries: Record<string, string> = {
-		"X-RateLimit-Limit": String(limit),
-		"X-RateLimit-Remaining": String(remaining),
-		"X-RateLimit-Reset": String(Math.ceil(resetMs / 1000)),
-	};
+	const reset = String(Math.ceil(resetMs / 1000));
 	if (headers instanceof Headers) {
-		for (const [k, v] of Object.entries(entries)) headers.set(k, v);
-	} else if (typeof headers === "object" && headers !== null) {
-		Object.assign(headers, entries);
+		headers.set("X-RateLimit-Limit", String(limit));
+		headers.set("X-RateLimit-Remaining", String(remaining));
+		headers.set("X-RateLimit-Reset", reset);
+	} else if (isRecord(headers)) {
+		headers["X-RateLimit-Limit"] = String(limit);
+		headers["X-RateLimit-Remaining"] = String(remaining);
+		headers["X-RateLimit-Reset"] = reset;
 	}
 }
 

@@ -31,7 +31,7 @@ function storedBodyCount(): number | undefined {
 
 // `expiresAt` comes from the clock, so a test keeps the entry it stores and compares against that same object.
 function entry(): CachedResponseBody {
-	return { etag: "e", body: "{}", expiresAt: Date.now() + 60_000, encoded: new Map() };
+	return { etag: "e", body: new TextEncoder().encode("{}"), bodyByteLength: 2, expiresAt: Date.now() + 60_000, encoded: new Map() };
 }
 
 function cacheKey(pathWithQuery: string): string {
@@ -41,6 +41,63 @@ function cacheKey(pathWithQuery: string): string {
 afterEach(() => {
 	invalidateResponseBodies();
 	setSystemTime();
+});
+
+// Golden keys captured from the array-join implementation before the
+// template-literal change: segment order is path, cookie, profile, auth, api key.
+describe("responseCacheKey literal keys", () => {
+	const cases: ReadonlyArray<{
+		name: string;
+		parts: { pathWithQuery: string; cookie: string; profileId: string; auth: string; apiKey: string };
+		expected: string;
+	}> = [
+		{
+			name: "every segment empty",
+			parts: { pathWithQuery: "", cookie: "", profileId: "", auth: "", apiKey: "" },
+			expected: "\u0000\u0000\u0000\u0000",
+		},
+		{
+			name: "distinct single-letter segments",
+			parts: { pathWithQuery: "p", cookie: "c", profileId: "pr", auth: "a", apiKey: "k" },
+			expected: "p\u0000c\u0000pr\u0000a\u0000k",
+		},
+		{
+			name: "every segment present",
+			parts: {
+				pathWithQuery: "/v1/items?page=2",
+				cookie: "session=abc",
+				profileId: "profile-1",
+				auth: "Bearer token",
+				apiKey: "machine-key",
+			},
+			expected: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		},
+		{
+			name: "an empty path with no auth or api key",
+			parts: { pathWithQuery: "/", cookie: "c", profileId: "p", auth: "", apiKey: "" },
+			expected: "/\u0000c\u0000p\u0000\u0000",
+		},
+		{
+			name: "percent-encoded and repeated query parameters",
+			parts: { pathWithQuery: "/v1/items/%20x?q=%C3%A9&tag=a&tag=b", cookie: "", profileId: "", auth: "Bearer t", apiKey: "" },
+			expected: "/v1/items/%20x?q=%C3%A9&tag=a&tag=b\u0000\u0000\u0000Bearer t\u0000",
+		},
+		{
+			name: "profile cookies in the cookie segment and a resolved profile",
+			parts: {
+				pathWithQuery: "/v1/me/playback-progress",
+				cookie: "session=abc; current_profile_id=profile-1",
+				profileId: "profile-9",
+				auth: "",
+				apiKey: "k",
+			},
+			expected: "/v1/me/playback-progress\u0000session=abc; current_profile_id=profile-1\u0000profile-9\u0000\u0000k",
+		},
+	];
+
+	test.each(cases)("builds the literal key for $name", ({ parts, expected }) => {
+		expect(responseCacheKey(parts)).toBe(expected);
+	});
 });
 
 describe("cache entries", () => {
@@ -103,7 +160,9 @@ describe("cache entries", () => {
 		expect(getCachedResponseBody(key)).toBeUndefined();
 
 		setEtagResponseBody(key, atCap, "at-cap");
-		expect(getCachedResponseBody(key)).toMatchObject({ etag: "at-cap", body: atCap });
+		const stored = getCachedResponseBody(key);
+		expect(stored?.etag).toBe("at-cap");
+		expect(stored?.body).toEqual(new TextEncoder().encode(atCap));
 	});
 
 	test("evicts the oldest entry once the count cap is reached", () => {
@@ -162,24 +221,26 @@ describe("catalog list flushes", () => {
 
 describe("response body byte budget", () => {
 	test("charges compressed variants alongside the uncompressed body", () => {
-		const body = "x".repeat(100);
 		const withVariants: CachedResponseBody = {
 			etag: "e",
-			body,
+			body: new TextEncoder().encode("x".repeat(100)),
+			bodyByteLength: 100,
 			expiresAt: Date.now() + 60_000,
 			encoded: new Map([["gzip", new Uint8Array(200)]]),
 		};
 
-		expect(weighResponseBody(withVariants)).toBe(600);
-		expect(weighResponseBody({ ...withVariants, encoded: new Map() })).toBe(200);
+		// (100 body bytes + 200 variant bytes) at the 11/10 heap factor.
+		expect(weighResponseBody(withVariants)).toBe(330);
+		expect(weighResponseBody({ ...withVariants, encoded: new Map() })).toBe(110);
 	});
 
 	test("evicts the oldest body once compressed variants spend the byte budget", () => {
-		const cache = createResponseBodyCache({ maxWeight: 1000, name: "api.responseBody.eviction-test" });
-		const body = "x".repeat(100);
+		// Each entry weighs (100 + 200) * 11/10 = 330, so a 500 budget holds only one.
+		const cache = createResponseBodyCache({ maxWeight: 500, name: "api.responseBody.eviction-test" });
+		const body = new TextEncoder().encode("x".repeat(100));
 		const variants = (name: string) => new Map([[name, new Uint8Array(200)]]);
-		cache.set("first", { etag: "first", body, expiresAt: Date.now() + 60_000, encoded: variants("gzip") });
-		const second = { etag: "second", body, expiresAt: Date.now() + 60_000, encoded: variants("br") };
+		cache.set("first", { etag: "first", body, bodyByteLength: 100, expiresAt: Date.now() + 60_000, encoded: variants("gzip") });
+		const second = { etag: "second", body, bodyByteLength: 100, expiresAt: Date.now() + 60_000, encoded: variants("br") };
 		cache.set("second", second);
 
 		expect(cache.get("first")).toBeNull();
@@ -187,9 +248,10 @@ describe("response body byte budget", () => {
 		cache.destroy();
 	});
 
-	test("clamps the per-GiB policy to 16 and 128 MiB", () => {
+	test("clamps the per-GiB policy to 16 and 128 MiB and halves the floor below 2 GiB", () => {
 		const budget = (gib: number) => responseBodyCacheBudget(new SystemResourcesService({ totalMemoryKiB: () => gib * MIB }));
 
+		expect(budget(1)).toBe(8_388_608);
 		expect(budget(2)).toBe(16_777_216);
 		expect(budget(8)).toBe(16_777_216);
 		expect(budget(32)).toBe(67_108_864);

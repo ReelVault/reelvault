@@ -2,6 +2,7 @@ import type { PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
+import { needsAudioStartOffset, probeAudioStartOffsets } from "@/modules/streaming/decisions/audio-start-offset.resolver";
 import type { HdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
 import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
 import { resolveSegmentModes, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
@@ -16,6 +17,7 @@ import type {
 	SessionReleaseOutcome,
 	TerminatedSessionEntry,
 } from "@/modules/streaming/streaming.types";
+import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
@@ -543,11 +545,13 @@ export class SessionLifecycleService {
 		const hasActiveTitleProgress = hasActiveProgress || sessionData.titleHasActiveProgress;
 		const perTitlePreferences = hasActiveTitleProgress ? sessionData.perTitlePreferences : null;
 
+		const audioStreams = await withAudioStartOffsets(file, file.audioStreams);
+
 		return {
 			file,
 			segmentModes,
 			...resolveSessionSelection({
-				file,
+				file: { ...file, audioStreams },
 				preferences,
 				perTitlePreferences,
 				capabilitiesQuery,
@@ -561,6 +565,28 @@ export class SessionLifecycleService {
 			}),
 		};
 	}
+}
+
+/** Adds each AC3-family track's start offset, which decides whether it can be remuxed; other files are not probed. */
+async function withAudioStartOffsets<T extends { index: number; codecName: string }>(
+	file: { filePath: string; videoStreams: ReadonlyArray<{ index: number; isDefault: boolean }> },
+	audioStreams: readonly T[],
+): Promise<Array<T & { startOffsetSeconds?: number }>> {
+	const needy = audioStreams.filter((stream) => needsAudioStartOffset([stream.codecName]));
+	const video = selectDefaultOrFirstStream(file.videoStreams);
+	if (needy.length === 0 || !video) return [...audioStreams];
+
+	const offsets = await probeAudioStartOffsets(
+		file.filePath,
+		video.index,
+		needy.map((stream) => stream.index),
+	);
+
+	return audioStreams.map((stream) => {
+		const offset = offsets.get(stream.index);
+
+		return offset === undefined ? stream : { ...stream, startOffsetSeconds: offset };
+	});
 }
 
 /** The subtitle fields of a created session. */

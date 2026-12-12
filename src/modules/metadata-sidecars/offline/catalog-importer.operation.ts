@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { titleSortKey } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
 import type { CatalogImportResult, OfflineRebuildIssue } from "@/modules/metadata-sidecars/offline-rebuild.types";
 import type { CanonicalSidecarDocument, SidecarDocumentReader } from "@/modules/metadata-sidecars/sidecar.types";
@@ -93,12 +94,16 @@ export function insertMetadataRow(
 	database: Database,
 	{ id, type, document, now }: { id: string; type: "movie" | "tv_show"; document: CanonicalSidecarDocument; now: number },
 ): void {
+	const titleKey = titleSortKey(document.title ?? "");
 	database.run(
-		"INSERT INTO metadata (id, stable_key, title, original_title, overview, tagline, type, status, release_date, popularity, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+		"INSERT INTO metadata (id, stable_key, title, sort_title_key, title_key, original_title, overview, tagline, type, status, release_date, popularity, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
 		[
 			id,
 			id,
 			document.title ?? null,
+			// Sidecar documents carry no sort-title override, so both stored keys fold the title.
+			titleKey,
+			titleKey,
 			document.originalTitle ?? null,
 			document.overview ?? null,
 			document.tagline ?? null,

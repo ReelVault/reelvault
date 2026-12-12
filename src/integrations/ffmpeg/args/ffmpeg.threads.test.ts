@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { resolveStreamingThreads } from "./ffmpeg.threads";
+import { resolveDownloadThreads, resolveStreamingThreads } from "./ffmpeg.threads";
 
 const spies: Array<{ mockRestore(): void }> = [];
 
@@ -42,5 +42,22 @@ describe("resolveStreamingThreads", () => {
 		expect(resolveStreamingThreads(0, 1)).toBe(8);
 		expect(resolveStreamingThreads(0, 4)).toBe(8);
 		expect(resolveStreamingThreads(0, 16)).toBe(4);
+	});
+});
+
+describe("resolveDownloadThreads", () => {
+	test("a single download keeps the full ffmpeg thread budget", () => {
+		budget(8);
+
+		expect(resolveDownloadThreads(1)).toBe(8);
+		expect(resolveDownloadThreads(0)).toBe(8);
+	});
+
+	test("concurrent downloads split the budget by the download count", () => {
+		budget(8);
+
+		expect(resolveDownloadThreads(2)).toBe(4);
+		expect(resolveDownloadThreads(4)).toBe(2);
+		expect(resolveDownloadThreads(100)).toBe(1);
 	});
 });

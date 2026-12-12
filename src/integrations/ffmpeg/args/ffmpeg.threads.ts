@@ -25,3 +25,18 @@ export function resolveStreamingThreads(configured: number, activeTranscodes: nu
 
 	return clamp(Math.floor(budget / activeTranscodes), 1, MAX_ADAPTIVE_THREADS);
 }
+
+/**
+ * `-threads` budget for one offline-download ffmpeg process.
+ *
+ * Same split as streaming's adaptive mode: a lone download (or an unknown
+ * count) keeps the full machine budget, concurrent downloads divide it so
+ * N parallel encodes cannot each claim every core. `activeDownloads`
+ * includes the process being started.
+ */
+export function resolveDownloadThreads(activeDownloads: number): number {
+	const budget = systemResourcesService.getFfmpegThreads();
+	if (activeDownloads <= 1) return budget;
+
+	return clamp(Math.floor(budget / activeDownloads), 1, MAX_ADAPTIVE_THREADS);
+}

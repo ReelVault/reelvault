@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import cors from "@elysiajs/cors";
+import Elysia from "elysia";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { createHttpApp } from "./http-app.factory";
 
@@ -32,6 +34,22 @@ describe("cross-origin preflight", () => {
 		expect(response.status).toBe(204);
 		expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
 		expect(response.headers.get("access-control-allow-credentials")).toBe("true");
+	});
+
+	test("emits the same allow-methods header for the array and joined cors methods forms", async () => {
+		const fromFactory = await preflight("content-type");
+		const fromArray = await new Elysia()
+			.use(cors({ origin: true, methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"] }))
+			.get("/v1/auth/register", () => "ok")
+			.handle(
+				new Request("http://localhost:3030/v1/auth/register", {
+					method: "OPTIONS",
+					headers: { origin: "http://localhost:5173", "access-control-request-method": "POST" },
+				}),
+			);
+
+		expect(fromFactory.headers.get("access-control-allow-methods")).toBe("GET, POST, PUT, DELETE, PATCH, OPTIONS");
+		expect(fromArray.headers.get("access-control-allow-methods")).toBe("GET, POST, PUT, DELETE, PATCH, OPTIONS");
 	});
 
 	test("allows credentials on a response from a trusted origin", async () => {

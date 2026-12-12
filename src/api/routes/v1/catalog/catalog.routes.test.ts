@@ -193,7 +193,7 @@ test("caps filter-options reads at the per-route budget", async () => {
 	expect(await exceeded.json()).toMatchObject({ code: "rate_limit.exceeded" });
 });
 
-test("a second caller never receives options cached by the first caller", async () => {
+test("a second caller receives the global filter options cached by the first caller", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await seedCatalog();
 
@@ -205,8 +205,13 @@ test("a second caller never receives options cached by the first caller", async 
 
 	await client().delete(schema.metadataGenres);
 
+	// The values are global and depend only on catalog content, so the second caller is served
+	// the values the first caller computed; a direct row delete bypasses the invalidation a write would do.
 	const second = await app.handle(optionsRequest("Bearer second"));
-	expect(((await second.json()) as CatalogFilterOptions).genres).toEqual([]);
+	expect(((await second.json()) as CatalogFilterOptions).genres).toEqual([
+		{ value: "g-action", label: "Action", count: 2 },
+		{ value: "g-drama", label: "Drama", count: 2 },
+	]);
 });
 
 test("every reported resolution option filters to the files in that bucket", async () => {
@@ -258,7 +263,14 @@ test("a library rename invalidates the cached filter options", async () => {
 	);
 	expect(updated.status).toBe(200);
 
-	const after = (await (await app.handle(optionsRequest("Bearer admin"))).json()) as CatalogFilterOptions;
+	// The rename marks the global values stale: a reader may still serve the stale values while one
+	// background refresh runs, so poll with fresh callers until the refreshed values are served.
+	let after = (await (await app.handle(optionsRequest("Bearer admin"))).json()) as CatalogFilterOptions;
+	for (let attempt = 0; attempt < 20; attempt++) {
+		if (after.libraries.some((library) => library.name === "Renamed Films")) break;
+		await Bun.sleep(5);
+		after = (await (await app.handle(optionsRequest(`Bearer admin-poll-${attempt}`))).json()) as CatalogFilterOptions;
+	}
 	expect(after.libraries).toEqual([
 		{ id: "lib-2", name: "Archives", count: 2 },
 		{ id: "lib-1", name: "Renamed Films", count: 1 },

@@ -2,7 +2,12 @@
  * Universal search against an EXTERNAL real catalog copy, with pinned results.
  *
  *   RV_SEARCH_DB=/path/to/reelvault.sqlite bun run benchmark universal-search
+ *   RV_SEARCH_DB=/path/to/reelvault.sqlite RV_SEARCH_GOLDEN=/tmp/opencode/universal-golden.json bun run benchmark universal-search
  *
+ * With RV_SEARCH_GOLDEN set, the hardcoded pins below are skipped and each
+ * case's ordered ids + total are compared against that JSON file instead;
+ * when the file does not exist yet it is written from the current code.
+ * Without it, the pinned behavior is unchanged.
  * The database is opened read-only, so the benchmark never writes to the copy.
  * Each case pins the complete ordered id list and the total from the catalog
  * snapshot; a ranking or result-set change fails the task even if it is faster.
@@ -17,6 +22,7 @@ import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { relations } from "@/integrations/drizzle-orm/relations.schema";
 import type { UniversalSearchInput } from "@/repositories/catalog/universal-search.reader";
+import { isRecord } from "@/utils/types/type.utils";
 
 export const meta = { description: "Universal search p50 on a real catalog copy, with pinned ranking" };
 
@@ -26,6 +32,13 @@ interface PinnedCase {
 	total: number;
 	ids: readonly string[];
 }
+
+interface GoldenCase {
+	total: number;
+	ids: readonly string[];
+}
+
+type GoldenFile = Record<string, GoldenCase>;
 
 const STAR_IDS: readonly string[] = [
 	"movie:01a01186-af6b-7594-963a-c2389911eee1",
@@ -133,8 +146,48 @@ function assertPinned(benchCase: PinnedCase, page: UniversalSearchResponse): voi
 	}
 }
 
+function parseGolden(text: string): GoldenFile {
+	const parsed: unknown = JSON.parse(text);
+	if (!isRecord(parsed)) throw new Error("RV_SEARCH_GOLDEN: expected a JSON object keyed by case name");
+	const golden: GoldenFile = {};
+	for (const [name, value] of Object.entries(parsed)) {
+		if (!isRecord(value) || typeof value.total !== "number" || !Array.isArray(value.ids)) {
+			throw new Error(`RV_SEARCH_GOLDEN: case "${name}" must hold a numeric total and an ids array`);
+		}
+		const ids = value.ids.filter((id): id is string => typeof id === "string");
+		if (ids.length !== value.ids.length) throw new Error(`RV_SEARCH_GOLDEN: case "${name}" ids must all be strings`);
+		golden[name] = { total: value.total, ids };
+	}
+
+	return golden;
+}
+
+function assertGolden(benchCase: PinnedCase, page: UniversalSearchResponse, golden: GoldenFile, capturing: boolean): void {
+	const ids = resultIds(page);
+	const expected = golden[benchCase.name];
+	if (!expected) {
+		if (!capturing) throw new Error(`${benchCase.name}: no golden entry; delete the golden file to recapture it`);
+		golden[benchCase.name] = { total: page.total, ids };
+		return;
+	}
+	if (page.total !== expected.total || ids.join(",") !== expected.ids.join(",")) {
+		throw new Error(
+			`${benchCase.name}: expected golden total ${expected.total} and ${expected.ids.length} ids, got total ${page.total} and ${ids.length}`,
+		);
+	}
+}
+
+function checkCase(benchCase: PinnedCase, page: UniversalSearchResponse, golden: GoldenFile | undefined, capturing: boolean): void {
+	if (!golden) {
+		assertPinned(benchCase, page);
+		return;
+	}
+	assertGolden(benchCase, page, golden, capturing);
+}
+
 const args = suiteArgs();
 const dbPath = process.env.RV_SEARCH_DB;
+const goldenPath = process.env.RV_SEARCH_GOLDEN;
 
 if (dbPath) {
 	task("universal search: real catalog, pinned ranking", async () => {
@@ -146,30 +199,40 @@ if (dbPath) {
 		await mock.module("@/integrations/drizzle-orm/database.factory", () => ({ databaseFactory: { getClient: () => client } }));
 		const { searchUniversal } = await import("@/repositories/catalog/universal-search.reader");
 
+		let golden: GoldenFile | undefined;
+		let capturing = false;
+		if (goldenPath) {
+			const file = Bun.file(goldenPath);
+			if (await file.exists()) {
+				golden = parseGolden(await file.text());
+			} else {
+				golden = {};
+				capturing = true;
+			}
+		}
+
 		try {
 			const rows: Array<[string, string, string, string, string, string]> = [];
 			for (const benchCase of CASES) {
 				const coldStart = performance.now();
 				const cold = await searchUniversal(benchCase.input);
 				const coldMs = performance.now() - coldStart;
-				assertPinned(benchCase, cold);
+				checkCase(benchCase, cold, golden, capturing);
 
 				const latencies: number[] = [];
 				for (let index = 0; index < args.iterations; index++) {
 					const startedAt = performance.now();
 					const page = await searchUniversal(benchCase.input);
 					latencies.push(performance.now() - startedAt);
-					if (index === args.iterations - 1) assertPinned(benchCase, page);
+					if (index === args.iterations - 1) checkCase(benchCase, page, golden, capturing);
 				}
 				const warm = summarizeLatencies(latencies);
-				rows.push([
-					benchCase.name,
-					fmtMs(coldMs),
-					fmtMs(warm.p50Ms),
-					fmtMs(warm.p95Ms),
-					String(benchCase.total),
-					String(benchCase.ids.length),
-				]);
+				rows.push([benchCase.name, fmtMs(coldMs), fmtMs(warm.p50Ms), fmtMs(warm.p95Ms), String(cold.total), String(cold.data.length)]);
+			}
+
+			if (goldenPath && capturing && golden) {
+				await Bun.write(goldenPath, `${JSON.stringify(golden, null, "\t")}\n`);
+				console.log(`[universal-search] wrote golden file ${goldenPath}`);
 			}
 
 			printTable(

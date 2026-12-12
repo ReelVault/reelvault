@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
-import { hasCachedSubtitleVtt, scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
+import { hasCachedSubtitleVtt, hasSidecarCachedSubtitleVtt, scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
 import { subtitleVttPathFor } from "./subtitle-storage.utils";
 
 let workDir = "";
@@ -52,5 +52,21 @@ describe("extracted subtitle artifact scan", () => {
 		expect(await hasCachedSubtitleVtt(subtitlesRoot, "global", mediaFilePath)).toBeTrue();
 		expect(await hasCachedSubtitleVtt(subtitlesRoot, "sidecar", mediaFilePath)).toBeTrue();
 		expect(await hasCachedSubtitleVtt(subtitlesRoot, "missing", mediaFilePath)).toBeFalse();
+	});
+
+	test("the sidecar probe finds a nested sidecar the scan roots cannot cover", async () => {
+		const nestedMediaPath = join(libraryRoot, "movies", "movie.mkv");
+		const sidecar = subtitleVttPathFor("sidecar", nestedMediaPath, "sidecar");
+		const pathKeyed = subtitleVttPathFor("global", nestedMediaPath, "global", subtitlesRoot);
+		await writeArtifact(sidecar);
+		await writeArtifact(pathKeyed);
+
+		// The scan sees only the central copy; the nested sidecar is invisible to it.
+		const files = await scanSubtitleVttArtifacts(subtitlesRoot, [libraryRoot]);
+		expect(files.map((file) => file.filePath)).toEqual([pathKeyed]);
+
+		expect(await hasSidecarCachedSubtitleVtt(subtitlesRoot, "sidecar", nestedMediaPath)).toBeTrue();
+		expect(await hasSidecarCachedSubtitleVtt(subtitlesRoot, "global", nestedMediaPath)).toBeFalse();
+		expect(await hasSidecarCachedSubtitleVtt(subtitlesRoot, "missing", nestedMediaPath)).toBeFalse();
 	});
 });

@@ -6,6 +6,19 @@ import { isRecord } from "@/utils/types/type.utils";
 
 const FORBIDDEN_FIELD_SEGMENTS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
+/**
+ * Bounded memo of parsed configs by their raw fields string: clients send the
+ * same projection on every request, so a repeat is a map lookup instead of a
+ * re-parse. The bound clears the whole map rather than growing with caller
+ * strings; only successful parses are stored, so a refused string stays
+ * refused (and re-throws) on every call. A hit returns a fresh wrapper over
+ * the shared fields/relations/mask — configs are only read downstream, so
+ * sharing the parsed internals is safe; the wrapper keeps a caller's
+ * top-level assignment from reaching the cached entry.
+ */
+const PARSED_FIELDS_CACHE_LIMIT = 128;
+const parsedFieldsCache = new Map<string, ParsedFieldsConfig>();
+
 interface FieldNode {
 	[key: string]: FieldNode | true;
 }
@@ -31,6 +44,11 @@ export function parseFields<F extends string>({ fields: fieldsString }: { fields
 		});
 	}
 
+	// The length check runs before the lookup, so an over-long string never
+	// pays a hash of its full body; cached entries are all within the limit.
+	const cached = parsedFieldsCache.get(fieldsString);
+	if (cached) return { ...cached, __original: fieldsString };
+
 	const fields = unique(trimAndFilter(fieldsString.split(",")));
 
 	if (fields.length > serverConstants.database.fields.maxFields) {
@@ -40,7 +58,11 @@ export function parseFields<F extends string>({ fields: fieldsString }: { fields
 		});
 	}
 
-	if (fields.some((field) => field.split(".").length > serverConstants.database.fields.maxDepth)) {
+	// Split once per field: the parts drive the depth check, the reserved-name
+	// check, the relations below and the selection mask.
+	const partsList = fields.map((field) => field.split("."));
+
+	if (partsList.some((parts) => parts.length > serverConstants.database.fields.maxDepth)) {
 		throw new DomainError("validation", `Fields query must not be nested deeper than ${serverConstants.database.fields.maxDepth} levels`, {
 			code: "validation.fields_too_deep",
 			params: { max: serverConstants.database.fields.maxDepth },
@@ -49,25 +71,30 @@ export function parseFields<F extends string>({ fields: fieldsString }: { fields
 
 	// A path segment that names an Object.prototype slot would write into the shared prototype
 	// while the mask is built, so such a field is refused before anything is built.
-	if (fields.some((field) => field.split(".").some((part) => FORBIDDEN_FIELD_SEGMENTS.has(part)))) {
+	// The depth check above runs to completion first, so a list holding both a
+	// too-deep field and a reserved segment always answers too-deep.
+	if (partsList.some((parts) => parts.some((part) => FORBIDDEN_FIELD_SEGMENTS.has(part)))) {
 		throw new DomainError("validation", "Fields query contains a reserved name", { code: "validation.fields_invalid" });
 	}
 
 	const relations: Record<string, string[]> = {};
 	const fieldSet = buildFieldSet(fields);
-	for (const field of fields) {
-		const dotIndex = field.indexOf(".");
-		if (dotIndex !== -1) {
-			const parent = field.slice(0, dotIndex);
-			const child = field.slice(dotIndex + 1);
-			relations[parent] ??= [];
-			relations[parent].push(child);
-		}
+	for (const parts of partsList) {
+		if (parts.length === 1) continue;
+
+		const parent = parts[0] ?? "";
+		const child = parts.slice(1).join(".");
+		relations[parent] ??= [];
+		relations[parent].push(child);
 	}
 
-	const mask = buildFieldMask(fields);
+	const mask = buildFieldMask(partsList);
+	const parsed: ParsedFieldsConfig<F> = { fields, relations, __original: fieldsString, _mask: mask, _fieldSet: fieldSet };
 
-	return { fields, relations, __original: fieldsString, _mask: mask, _fieldSet: fieldSet };
+	if (parsedFieldsCache.size >= PARSED_FIELDS_CACHE_LIMIT) parsedFieldsCache.clear();
+	parsedFieldsCache.set(fieldsString, parsed);
+
+	return parsed;
 }
 
 /** Selected fields plus a `parent.*` marker for every nested field (used by `includesField`). */
@@ -93,7 +120,7 @@ export function applyFields(data: object, config?: ParsedFieldsConfig): unknown 
 	// No fields defined — return the original (SDK default behaviour)
 	if (!config?.fields || config.fields.length === 0) return data;
 
-	const mask = config._mask ?? buildFieldMask(config.fields);
+	const mask = config._mask ?? buildFieldMask(config.fields.map((field) => field.split(".")));
 
 	return pickData(data, mask);
 }
@@ -107,12 +134,11 @@ export function includesField<F extends string>(config: ParsedFieldsConfig<F> | 
 }
 
 /** Nested mask of the requested paths: a requested leaf maps to `true`, a parent path to its children. */
-function buildFieldMask(fields: string[]): FieldNode {
+function buildFieldMask(partsList: ReadonlyArray<readonly string[]>): FieldNode {
 	const root: FieldNode = {};
 
-	for (const field of fields) {
+	for (const parts of partsList) {
 		let current = root;
-		const parts = field.split(".");
 
 		for (let i = 0; i < parts.length; i++) {
 			const part = parts[i];

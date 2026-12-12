@@ -63,4 +63,80 @@ describe("host allow-list", () => {
 		expect((await probe("reelvault.example.org")).status).toBe(200);
 		expect((await probe("other.example.org")).status).toBe(421);
 	});
+
+	test("answers the host of APP_PUBLIC_URL with a port and in upper case", async () => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["nas.lan"]);
+		env.APP_PUBLIC_URL = "https://reelvault.example.org:8443";
+
+		expect((await probe("REELVAULT.EXAMPLE.ORG:8443")).status).toBe(200);
+		expect((await probe("reelvault.example.org.")).status).toBe(421);
+	});
+});
+
+describe("host allow-list decision matrix", () => {
+	// Decision matrix, golden-captured from the previous URL-based check: every row keeps its
+	// allow/refuse outcome, except `a@nas.lan` and `nas.lan/evil`, which the URL parser used to
+	// read a listed name out of userinfo/path and the scan now refuses, and scheme entries,
+	// which read as their URL host, matching the normalized set shared with origin trust.
+	test.each<[string, number]>([
+		["nas.lan", 200],
+		["nas.lan:3030", 200],
+		["NAS.LAN", 200],
+		["NAS.LAN:3030", 200],
+		["nas.lan:", 200],
+		["nas.lan:65535", 200],
+		["nas.lan.", 421],
+		["LOCALHOST", 200],
+		["127.0.0.1:3030", 200],
+		["192.168.1.20:3030", 200],
+		["8.8.8.8", 200],
+		["[::1]:3000", 200],
+		["[::1]", 200],
+		["sub.nas.lan", 421],
+		["evil.example.org", 421],
+		["", 421],
+		["a b", 421],
+		["a/b", 421],
+		["a@b", 421],
+		["a@nas.lan", 421],
+		["nas.lan/evil", 421],
+		["nas.lan:abc", 421],
+		["nas.lan:99999", 421],
+		["::1", 421],
+		["[::1", 421],
+	])("answers host %s with the captured decision %s when nas.lan is listed", async (host, status) => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["nas.lan"]);
+
+		expect((await probe(host)).status).toBe(status);
+	});
+
+	test("refuses every name when the configured names normalize to nothing", async () => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["a b"]);
+
+		expect((await probe("evil.example.org")).status).toBe(421);
+		expect((await probe("nas.lan")).status).toBe(421);
+	});
+
+	test.each<[string, string, number]>([
+		["nas.lan:3030", "nas.lan", 200],
+		["NAS.LAN", "nas.lan", 200],
+		["nas.lan/", "nas.lan", 200],
+		["https://nas.lan", "nas.lan", 200],
+		["https://nas.lan:8443/", "nas.lan", 200],
+		["http://nas.lan/path", "nas.lan", 200],
+		["nas.lan.", "nas.lan.", 200],
+		["*.lan", "*.lan", 200],
+		["*.lan", "nas.lan", 421],
+		["*.nas.lan", "x.nas.lan", 421],
+	])("answers host for configured entry %s with the captured decision", async (entry, host, status) => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", [entry]);
+
+		expect((await probe(host)).status).toBe(status);
+	});
+
+	test("answers garbage hosts when no host names are configured", async () => {
+		expect((await probe("a b")).status).toBe(200);
+		expect((await probe("a@b")).status).toBe(200);
+		expect((await probe("")).status).toBe(200);
+	});
 });

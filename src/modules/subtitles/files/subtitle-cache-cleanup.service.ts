@@ -1,16 +1,25 @@
 import { serverConfig } from "@/config/server/server.config";
-import { MINUTE, serverConstants } from "@/config/server/server.constants";
+import { MINUTE } from "@/config/server/server.constants";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { chunk } from "@/utils/array/array.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
-import { BACKGROUND_SLICE_MS, createLoopYielder } from "@/utils/async/event-loop.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { deleteFile } from "@/utils/filesystem/file.utils";
 import { getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
 import { scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
 
 /** An extraction that is still running while the sweep walks the directory is younger than this. */
 export const SUBTITLE_ORPHAN_MIN_AGE_MS = 10 * MINUTE;
+
+/**
+ * Ids per existence lookup. Measured against a 400,000-row subtitles table: one 2,000-id query
+ * blocks ~5.7 ms; 250-id queries block ~0.5-1.4 ms (the first batch is the dearest).
+ */
+const SUBTITLE_LOOKUP_BATCH_SIZE = 250;
+
+/** Work between hand-backs across lookup batches (the retention prune's slice): a dear batch yields after itself, cheap batches accumulate to the slice. */
+const SUBTITLE_SLICE_MS = 2;
 
 export interface SubtitleCacheCleanupOptions {
 	readonly dryRun?: boolean | undefined;
@@ -29,8 +38,10 @@ export interface SubtitleCacheCleanupResult {
 /** Which of `subtitleIds` still have a row, looked up in id batches with the loop handed back between them. */
 async function findReferencedSubtitleIds(subtitleIds: readonly string[], signal: AbortSignal | undefined): Promise<Set<string>> {
 	const referenced = new Set<string>();
-	const yieldLoop = createLoopYielder(BACKGROUND_SLICE_MS);
-	for (const batch of chunk([...subtitleIds], serverConstants.database.queryChunkSize)) {
+	// Hand the loop back once a slice of batches has run: a per-batch 1 ms wait would
+	// dominate a small sweep, while the slice bounds the stall to about one batch past 2 ms.
+	const yieldLoop = createLoopYielder(SUBTITLE_SLICE_MS);
+	for (const batch of chunk([...subtitleIds], SUBTITLE_LOOKUP_BATCH_SIZE)) {
 		throwIfAborted(signal);
 		for (const id of await subtitlesRepository.findExistingIds(batch)) referenced.add(id);
 		await yieldLoop();

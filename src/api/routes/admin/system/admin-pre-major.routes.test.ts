@@ -3,10 +3,10 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { adminStatusRoutes } from "@/api/routes/admin/system/admin-status.routes";
-import { auth } from "@/integrations/better-auth/better-auth.config";
-import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { preMajorChecklistService } from "@/services/admin/release/pre-major-checklist.service";
+import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
+import { insertUsers } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
 const db = useTestDatabase();
@@ -21,21 +21,8 @@ afterEach(() => {
 
 async function signInAs(role: "admin" | "user"): Promise<"pre-major-admin" | "pre-major-user"> {
 	const id = role === "admin" ? "pre-major-admin" : "pre-major-user";
-	await db
-		.client()
-		.insert(schema.users)
-		.values({ id, name: id, email: `${id}@example.com`, emailVerified: true, role });
-	const user = {
-		id,
-		name: id,
-		email: `${id}@example.com`,
-		emailVerified: true,
-		createdAt: new Date(),
-		updatedAt: new Date(),
-		role,
-		banned: false,
-	};
-	stubs.push(stubMethod(auth.api, "getSession", async () => ({ user, session: { id: "session-1" } })));
+	await insertUsers(db.client(), { id, name: id, email: `${id}@example.com`, emailVerified: true, role });
+	stubs.push(stubSignedInSession(id, role));
 
 	return id;
 }

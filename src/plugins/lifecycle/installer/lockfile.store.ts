@@ -79,7 +79,7 @@ export class PluginLockfileStore {
 	}
 
 	async write(lockfile: PluginLockfile): Promise<void> {
-		await writeFileAtomic(this.lockfilePath(), `${JSON.stringify(lockfile, null, 2)}\n`);
+		await writeFileAtomic(this.lockfilePath(), `${JSON.stringify(lockfile, null, 2)}\n`, { durable: true });
 		// The file changed — the next read takes it from disk again.
 		this.cached = undefined;
 	}

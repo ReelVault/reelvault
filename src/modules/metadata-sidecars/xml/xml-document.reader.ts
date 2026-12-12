@@ -1,54 +1,50 @@
 import { lstat } from "node:fs/promises";
-import type { XMLParser } from "fast-xml-parser";
-import type { SyntaxValidator } from "fast-xml-validator";
-import { KIB } from "@/utils/bytes/bytes.utils";
-import { DomainError } from "@/utils/errors/domain.errors";
+import { delay, throwIfAborted, timeoutSignal } from "@/utils/async/cancellation.utils";
+import { KIB, MIB } from "@/utils/bytes/bytes.utils";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { getFileStats } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
+import { hasForbiddenXmlDeclaration, parseXmlDocumentInline, workerReplyDocument, type XmlDocument } from "./xml-document.parser";
+import { parseXmlInPool, XML_PARSE_WORKER_TIMEOUT_MS } from "./xml-parse.pool";
 
-export interface XmlDocument {
-	readonly values: Readonly<Record<string, unknown>>;
-}
+export type { XmlDocument } from "./xml-document.parser";
 
-interface XmlReaderTools {
-	readonly parser: XMLParser;
-	readonly validator: typeof SyntaxValidator;
-}
+const logger = createLogger("XmlDocumentReader");
 
-// Loaded on the first sidecar read and shared after that, so boot does not pay for the XML packages.
-let xmlReaderTools: Promise<XmlReaderTools> | undefined;
-
-function loadXmlReaderTools(): Promise<XmlReaderTools> {
-	xmlReaderTools ??= createXmlReaderTools();
-
-	return xmlReaderTools;
-}
-
-async function createXmlReaderTools(): Promise<XmlReaderTools> {
-	const [parserModule, validatorModule] = await Promise.all([import("fast-xml-parser"), import("fast-xml-validator")]);
-
-	return {
-		parser: new parserModule.XMLParser({
-			ignoreAttributes: false,
-			parseAttributeValue: false,
-			parseTagValue: false,
-			processEntities: true,
-			trimValues: true,
-		}),
-		validator: validatorModule.SyntaxValidator,
-	};
-}
-
-const BYTES_PER_MB = 1024 * KIB;
+const BYTES_PER_MB = MIB;
 
 export const MAX_XML_DOCUMENT_BYTES = 2 * BYTES_PER_MB;
 
 /**
- * DTD/entity declarations enable entity-expansion DoS (billion laughs) and XXE.
- * Sidecar `.nfo` files never legitimately need them, so documents declaring any
- * are rejected before parsing.
+ * Inline parsing stalls the event loop linearly (~76 ms per MiB measured), so
+ * 512 KiB is roughly 38 ms inline: below that the pooled-worker round-trip and
+ * message clone cost more than the stall they remove; above it, parsing moves
+ * to a worker thread to keep the loop responsive.
  */
-const DTD_OR_ENTITY_REGEX = /<!DOCTYPE|<!ENTITY/i;
+const XML_PARSE_WORKER_THRESHOLD_BYTES = 512 * KIB;
+
+/** How often a queue-full parse retries pool admission while it waits for capacity. */
+const XML_PARSE_QUEUE_RETRY_MS = 25;
+
+export interface ReadXmlDocumentOptions {
+	/** Already-aborted or caller-owned cancellation; a caller abort is never papered over with a fallback parse. */
+	readonly signal?: AbortSignal | undefined;
+	readonly thresholdBytes?: number | undefined;
+	/**
+	 * Per-dispatch worker deadline, starting at dispatch. Also bounds how long
+	 * an above-threshold parse waits for pool admission when the queue is
+	 * full: waiting ends at this budget (or on caller abort) and the
+	 * queue-full error is then rethrown — never an inline fallback parse.
+	 */
+	readonly workerTimeoutMs?: number | undefined;
+	/**
+	 * Transport seam for tests: replaces the pooled worker. Receives an
+	 * already deadline-bound signal it must respect, and returns the
+	 * untrusted worker payload, which is validated before use.
+	 */
+	readonly parseInWorker?: ((input: string, signal: AbortSignal) => Promise<unknown>) | undefined;
+}
 
 export function assertXmlDocumentSize(documentPath: string, sizeBytes: number | undefined): void {
 	if (sizeBytes === undefined || sizeBytes <= MAX_XML_DOCUMENT_BYTES) return;
@@ -94,7 +90,91 @@ export async function loadXmlDocumentFile(documentPath: string, content?: string
 	return await readXmlDocument(input);
 }
 
-export async function readXmlDocument(input: string): Promise<XmlDocument | null> {
+/** Internal worker-failure signal: caught in `readXmlDocument`, logged, and fallen back to inline parsing. */
+function xmlWorkerFailure(message: string): DomainError {
+	return new DomainError("internal", message, { code: "sidecar.xml_parse_worker_failed" });
+}
+
+/**
+ * Parses one document in the pooled worker and resolves with its untrusted
+ * reply payload, validated by the caller. Only the caller signal is passed:
+ * the pool's deadline starts at dispatch, so queue wait is never charged
+ * against `timeoutMs` (the pool enforces it from dispatch).
+ */
+function parseXmlInWorker(input: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<unknown> {
+	throwIfAborted(signal);
+
+	return parseXmlInPool(input, signal, timeoutMs);
+}
+
+function isQueueFullFailure(error: unknown): boolean {
+	return error instanceof DomainError && error.code === "sidecar.xml_parse_worker_queue_full";
+}
+
+function isWorkerTimeoutFailure(error: unknown): boolean {
+	return error instanceof DomainError && error.code === "sidecar.xml_parse_worker_timeout";
+}
+
+function workerTimeoutFailure(cause: unknown): DomainError {
+	return new DomainError("timeout", "XML parse worker timed out", { code: "sidecar.xml_parse_worker_timeout", cause });
+}
+
+/**
+ * Parses above-threshold input in the pooled worker, waiting for pool
+ * admission when the queue is full instead of parsing inline on the main
+ * loop under exactly the overload the pool exists to absorb. Failure
+ * semantics: queue-full waits (bounded by `workerTimeoutMs`, or the caller
+ * signal) and then rethrows queue-full; a worker deadline rethrows as
+ * timeout; a caller abort stays a cancellation. Other failures propagate
+ * to `readXmlDocument`, which alone decides on the inline fallback.
+ */
+async function parseAboveThresholdInWorker(input: string, options: ReadXmlDocumentOptions, workerTimeoutMs: number): Promise<unknown> {
+	const queueDeadlineMs = performance.now() + workerTimeoutMs;
+
+	for (;;) {
+		let attemptDeadlineSignal: AbortSignal | undefined;
+		try {
+			if (options.parseInWorker) {
+				attemptDeadlineSignal = timeoutSignal(workerTimeoutMs, options.signal);
+				return await options.parseInWorker(input, attemptDeadlineSignal);
+			}
+
+			return await parseXmlInWorker(input, options.signal, workerTimeoutMs);
+		} catch (error) {
+			if (options.signal?.aborted) throwIfAborted(options.signal);
+			if (attemptDeadlineSignal?.aborted) throw workerTimeoutFailure(error);
+			if (!isQueueFullFailure(error)) throw error;
+
+			const remainingMs = queueDeadlineMs - performance.now();
+			if (remainingMs <= 0) throw error;
+
+			await delay(Math.min(XML_PARSE_QUEUE_RETRY_MS, remainingMs), options.signal);
+		}
+	}
+}
+
+/** Validates a worker reply payload; anything unexpected throws so the caller falls back to the inline parse. */
+function toXmlDocumentFromWorkerResponse(payload: unknown): XmlDocument | null {
+	if (!isRecord(payload)) throw xmlWorkerFailure("XML parse worker returned a malformed response");
+	if (payload.ok === false) {
+		const errorText = typeof payload.error === "string" && payload.error ? payload.error : "XML parse worker failed";
+		throw xmlWorkerFailure(errorText);
+	}
+	if (payload.ok !== true) throw xmlWorkerFailure("XML parse worker returned a malformed response");
+
+	// The pooled worker replies with a JSON string; an object document is
+	// still accepted from test seams. Both are validated below.
+	const document: unknown = workerReplyDocument(payload);
+	if (document === null) return null;
+	if (!isRecord(document)) throw xmlWorkerFailure("XML parse worker returned a malformed response");
+
+	const values: unknown = document.values;
+	if (!isRecord(values)) throw xmlWorkerFailure("XML parse worker returned a malformed response");
+
+	return { values };
+}
+
+export async function readXmlDocument(input: string, options: ReadXmlDocumentOptions = {}): Promise<XmlDocument | null> {
 	if (input.length > MAX_XML_DOCUMENT_BYTES) {
 		throw new DomainError("validation", `XML document exceeds the maximum supported size of ${MAX_XML_DOCUMENT_BYTES / BYTES_PER_MB} MB`, {
 			code: "sidecar.document_too_large",
@@ -102,18 +182,25 @@ export async function readXmlDocument(input: string): Promise<XmlDocument | null
 		});
 	}
 
-	if (DTD_OR_ENTITY_REGEX.test(input)) return null;
+	const thresholdBytes = options.thresholdBytes ?? XML_PARSE_WORKER_THRESHOLD_BYTES;
+	if (input.length <= thresholdBytes || hasForbiddenXmlDeclaration(input)) {
+		return await parseXmlDocumentInline(input);
+	}
 
-	const { parser, validator } = await loadXmlReaderTools();
+	const workerTimeoutMs = options.workerTimeoutMs ?? XML_PARSE_WORKER_TIMEOUT_MS;
 	try {
-		// Throws on malformed input (caught below); a valid document falls through.
-		validator.validate(input);
+		const payload = await parseAboveThresholdInWorker(input, options, workerTimeoutMs);
 
-		const values: unknown = parser.parse(input);
-		if (!isRecord(values)) return null;
+		return toXmlDocumentFromWorkerResponse(payload);
+	} catch (error) {
+		// A caller abort stays a cancellation. Overload failures — a worker
+		// deadline, or queue-full after the bounded wait above — are not a cue
+		// to parse inline: above-threshold documents never stall the loop.
+		if (options.signal?.aborted) throwIfAborted(options.signal);
+		if (isQueueFullFailure(error) || isWorkerTimeoutFailure(error)) throw error;
 
-		return { values };
-	} catch {
-		return null;
+		logger.warn("XML parse worker failed — falling back to inline parsing", { bytes: input.length, error: errorMessage(error) });
+
+		return await parseXmlDocumentInline(input);
 	}
 }

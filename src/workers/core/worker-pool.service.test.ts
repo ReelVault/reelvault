@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { type WorkerItem, workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -557,6 +558,52 @@ describe("worker execution pool: drain", () => {
 		release();
 		await pool.drain();
 		expect(await jobRow()).toMatchObject({ status: "completed" });
+	});
+});
+
+describe("worker execution pool: progress reporting", () => {
+	// The broadcast frame is the client-visible effect of a progress write, so
+	// counting frames per write is the invariant itself here, not a mock-call proxy.
+	test("skips the write and the admin frame while the percent is unchanged, and still lands 100 inside the throttle window", async () => {
+		const BASE = new Date("2026-01-01T00:00:00.000Z").getTime();
+		setSystemTime(new Date(BASE));
+		await insertPendingJob(3);
+		const item = await claimJob();
+		let progressFrames = 0;
+		activeStubs.push(
+			stubMethod(realtimeService, "broadcastToAdmins", (event: string) => {
+				if (event === "worker:progress") progressFrames++;
+			}),
+		);
+		let percentAtHundred = -1;
+		const handler: WorkerDefinition["handler"] = async ({ updateProgress }) => {
+			setSystemTime(new Date(BASE));
+			await updateProgress?.(42);
+			setSystemTime(new Date(BASE + 100));
+			await updateProgress?.(42);
+			// A full throttle window later the percent is still 42: no second write.
+			setSystemTime(new Date(BASE + 2_000));
+			await updateProgress?.(42);
+			setSystemTime(new Date(BASE + 3_100));
+			await updateProgress?.(43);
+			// 100 bypasses the throttle window.
+			setSystemTime(new Date(BASE + 3_200));
+			await updateProgress?.(100);
+			percentAtHundred = (await jobRow())?.progressPercent ?? -1;
+
+			return { ok: true };
+		};
+
+		// Three progress writes (42, 43, 100) plus the one terminal transaction.
+		const { count } = await withTopLevelTransactionCount(async () => {
+			pool.start(makeDefinition(handler, 60_000), item);
+			await pool.drain();
+		});
+
+		expect(count).toBe(4);
+		expect(progressFrames).toBe(3);
+		expect(percentAtHundred).toBe(100);
+		expect(await jobRow()).toMatchObject({ status: "completed", progressPercent: 100 });
 	});
 });
 

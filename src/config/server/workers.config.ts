@@ -172,8 +172,13 @@ export const workerConfig = {
 					return systemSettingsStore.get("workers.definitions.trickplayGenerate.removeOnFail");
 				},
 			},
+			// Each run spawns an ffmpeg encode, so concurrency derives from the
+			// same capacity budget as software transcodes — the per-profile
+			// limit still gates how many of them one profile may hold at once.
 			downloadsProcess: {
-				concurrency: 1,
+				get concurrency() {
+					return systemResourcesService.getSoftwareTranscodeConcurrency();
+				},
 				get timeoutMs() {
 					return systemSettingsStore.get("workers.definitions.downloadsProcess.timeoutMs");
 				},

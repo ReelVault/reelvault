@@ -19,15 +19,10 @@ const KEY_SEPARATOR = "\u0000";
  * same URL and identity. A follower must never join a leader that negotiated
  * another encoding or carried a validator/range the follower did not send.
  */
-function representationKey(request: Request): string {
+export function representationKey(request: Request): string {
 	const { headers } = request;
 
-	return [
-		normalizeAcceptEncoding(headers.get("accept-encoding")),
-		headers.get("if-none-match") ?? "",
-		headers.get("range") ?? "",
-		headers.get("if-range") ?? "",
-	].join(KEY_SEPARATOR);
+	return `${normalizeAcceptEncoding(headers.get("accept-encoding"))}${KEY_SEPARATOR}${headers.get("if-none-match") ?? ""}${KEY_SEPARATOR}${headers.get("range") ?? ""}${KEY_SEPARATOR}${headers.get("if-range") ?? ""}`;
 }
 
 interface DedupWaiter {

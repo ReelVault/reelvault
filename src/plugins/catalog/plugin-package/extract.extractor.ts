@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { sleep } from "bun";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
@@ -30,7 +31,10 @@ export async function extractArchive(
 	archivePath: string,
 	workRoot: string,
 	maxUncompressedBytes = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+	signal?: AbortSignal,
 ): Promise<void> {
+	throwIfAborted(signal);
+
 	const reader = Bun.file(archivePath).stream().getReader();
 	try {
 		const first = await reader.read();
@@ -44,6 +48,8 @@ export async function extractArchive(
 			const { done, value } = await reader.read();
 			if (done) break;
 
+			// Checked before each write batch, between entries.
+			throwIfAborted(signal);
 			sink.dispatch(value, false);
 			// Decompression and the extractor's file writes are synchronous. Yield
 			// periodically so a large package does not freeze HTTP/WebSocket work.
@@ -51,6 +57,7 @@ export async function extractArchive(
 			if (chunks % 32 === 0) await sleep(0);
 		}
 
+		throwIfAborted(signal);
 		sink.dispatch(new Uint8Array(0), true);
 		sink.finish();
 	} finally {
@@ -65,11 +72,12 @@ export async function extractArchive(
 export async function extractPluginPackage(
 	archivePath: string,
 	maxUncompressedBytes = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+	signal?: AbortSignal,
 ): Promise<ExtractedPackage> {
 	const workRoot = await pluginPackageTempDirectory("reelvault-plugin-extract-");
 	try {
 		// awaits: sequential — the archive is extracted before its plugin directory is located
-		await extractArchiveInWorker(archivePath, workRoot, maxUncompressedBytes);
+		await extractArchiveInWorker(archivePath, workRoot, maxUncompressedBytes, undefined, signal);
 		const pluginRoot = await locatePluginDirectory(workRoot);
 
 		return { pluginRoot, cleanup: () => removeTree(workRoot) };

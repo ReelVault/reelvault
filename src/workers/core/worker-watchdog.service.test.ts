@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
 import { setWorkerRuntime } from "./worker.runtime";
 import { WorkerWatchdogService } from "./worker-watchdog.service";
@@ -243,6 +245,41 @@ describe("WorkerWatchdogService.recoverOrphaned", () => {
 			expect(await workerJobRepository.findItem(id)).toMatchObject({ status: "running" });
 		}
 		expect(watchdog.getState()).toMatchObject({ recoveredJobs: 0 });
+	});
+});
+
+describe("WorkerWatchdogService health check failures", () => {
+	test("a throwing health check is logged once", async () => {
+		runningJobs = 1;
+		systemSettingsStore.setRuntimeValue("workers.scheduling.watchdogIntervalMs", 1_000);
+		const failure = new Error("poll clock unavailable");
+		let reads = 0;
+		const watchdog = new WorkerWatchdogService();
+		watchdog.registerPolling({
+			getLastPollAt: () => {
+				reads++;
+				if (reads === 1) throw failure;
+
+				return Date.now();
+			},
+			onStallDetected: () => undefined,
+		});
+		const errors: unknown[][] = [];
+		const errorStub = stubMethod(watchdog.logger, "error", (...args: unknown[]) => {
+			errors.push(args);
+		});
+
+		try {
+			watchdog.start();
+			await waitFor(() => errors.length === 1, 4_000);
+			await Bun.sleep(30);
+
+			expect(errors).toEqual([["Worker watchdog health check failed", failure]]);
+			expect(watchdog.getState().running).toBe(true);
+		} finally {
+			watchdog.stop();
+			errorStub.restore();
+		}
 	});
 });
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +58,14 @@ function snapshotPath(profileId: string): string {
 	return join(directory, file);
 }
 
+// Test-local copy of the on-disk date tagging, so the expected envelope bytes
+// below are built from the persisted format rather than the store's serializer.
+function snapshotEnvelopeDateReplacer(this: Record<string, unknown>, key: string, value: unknown): unknown {
+	const original = this[key];
+
+	return original instanceof Date ? { __rvDiscoverDate: original.toISOString() } : value;
+}
+
 describe("DiscoverSnapshotStore", () => {
 	test("round-trips a full view and keeps Date values as Dates", async () => {
 		const view = await buildDiscoverFullView("profile-1");
@@ -72,6 +81,44 @@ describe("DiscoverSnapshotStore", () => {
 		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt).toBeInstanceOf(Date);
 		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt?.toISOString()).toBe("2026-01-02T03:04:05.000Z");
 		expect(reloaded?.stale).toBe(false);
+	});
+
+	test("writes envelope bytes identical to the stringified envelope and reads them back with Dates intact", async () => {
+		const view = await buildDiscoverFullView("profile-1");
+		const createdAt = new Date("2026-01-02T03:04:05.000Z");
+		const withDates = {
+			...view,
+			recentlyAddedMovies: view.recentlyAddedMovies.map((item) => ({ ...item, createdAt })),
+		};
+		const generatedAt = new Date("2026-02-03T04:05:06.000Z").getTime();
+		setSystemTime(new Date(generatedAt));
+		await store.put("profile-1", withDates, false, generatedAt);
+
+		const raw = await Bun.file(snapshotPath("profile-1")).text();
+		const checksum = createHash("sha256").update(JSON.stringify(withDates, snapshotEnvelopeDateReplacer)).digest("hex");
+		const expectedBody = JSON.stringify(
+			{
+				version: 4,
+				profileId: "profile-1",
+				generatedAt: "2026-02-03T04:05:06.000Z",
+				checksum,
+				dirty: false,
+				view: withDates,
+			},
+			snapshotEnvelopeDateReplacer,
+		);
+		expect(raw).toBe(expectedBody);
+
+		const coldStore = new DiscoverSnapshotStore(() => directory);
+		const reloaded = await coldStore.get("profile-1");
+		expect(reloaded?.view.recentlyAddedMovies.map((item) => item.id)).toEqual(["meta-a"]);
+		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt).toBeInstanceOf(Date);
+		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt?.toISOString()).toBe("2026-01-02T03:04:05.000Z");
+		expect(reloaded?.generatedAt).toBe(generatedAt);
+		expect(reloaded?.stale).toBe(false);
+
+		const warm = await coldStore.get("profile-1");
+		expect(warm && Object.keys(warm).toSorted()).toEqual(["generatedAt", "stale", "view"]);
 	});
 
 	test("writes one atomic file with no leftover temp file", async () => {

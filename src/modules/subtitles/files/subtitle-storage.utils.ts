@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import type { SubtitleStorageMode } from "@/config/definitions/streaming.definitions";
 import { serverConfig } from "@/config/server/server.config";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isNullableNumber, isRecord } from "@/utils/types/type.utils";
 import { subtitleVttPath } from "./subtitle-path.utils";
 
 export const SUBTITLE_SIDECAR_DIR = ".reelvault-subtitles";
@@ -93,14 +95,6 @@ export function serializeSubtitleManifest(manifest: SubtitleManifest): string {
 	return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNullableNumber(value: unknown): value is number | null {
-	return value === null || (typeof value === "number" && Number.isFinite(value));
-}
-
 /** A rendition is stored directly in its cache directory, never at a path a manifest chooses. */
 function isFlatFileName(value: unknown): value is string {
 	return (
@@ -118,12 +112,7 @@ function isFlatFileName(value: unknown): value is string {
 
 /** Reads an untrusted on-disk manifest; anything malformed is treated as absent. */
 export function parseSubtitleManifest(raw: string): SubtitleManifest | undefined {
-	let decoded: unknown;
-	try {
-		decoded = JSON.parse(raw);
-	} catch {
-		return undefined;
-	}
+	const decoded = safeParseJson(raw);
 	if (!isRecord(decoded) || decoded.version !== MANIFEST_VERSION) return undefined;
 	if (typeof decoded.pathKey !== "string" || typeof decoded.filePath !== "string") return undefined;
 	if (!(isNullableNumber(decoded.size) && isNullableNumber(decoded.mtimeMs))) return undefined;

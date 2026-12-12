@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { invalidateLocalNfoDirectoryCache, locateLocalNfoChain } from "./local-nfo.locator";
+import { buildDirectoryNames, invalidateLocalNfoDirectoryCache, locateLocalNfoChain, weighDirectoryNames } from "./local-nfo.locator";
 
 // The locator resolves path policies from the database; give it a migrated DB.
 useTestDatabase();
@@ -162,6 +162,18 @@ describe("locateLocalNfoChain name matching and caching", () => {
 		expect(strict.seriesDocument).toBeUndefined();
 	});
 
+	test("resolves a mixed-case NFO after exact-only lookups on the same directory", async () => {
+		const dir = join(root, "Lazy Fold Film (2026)");
+		mkdirSync(dir, { recursive: true });
+		const video = join(dir, "lazy.fold.mkv");
+		writeFileSync(video, "x");
+		writeFileSync(join(dir, "LAZY.FOLD.NFO"), "x");
+
+		expect((await locateLocalNfoChain(video, "movie", { caseInsensitive: false })).movieDocument).toBeUndefined();
+		expect((await locateLocalNfoChain(video, "movie", { caseInsensitive: true })).movieDocument).toBe(join(dir, "LAZY.FOLD.NFO"));
+		expect((await locateLocalNfoChain(video, "movie", { caseInsensitive: false })).movieDocument).toBeUndefined();
+	});
+
 	test("retries a directory whose listing failed instead of caching it as empty", async () => {
 		const dir = join(root, "Late Directory (2026)");
 		const video = join(dir, "late.mkv");
@@ -187,5 +199,21 @@ describe("locateLocalNfoChain name matching and caching", () => {
 		expect((await locateLocalNfoChain(join(dir, "cached.mkv"), "movie")).movieDocument).toBe(nfo);
 		invalidateLocalNfoDirectoryCache(dir);
 		expect((await locateLocalNfoChain(join(dir, "cached.mkv"), "movie")).movieDocument).toBeUndefined();
+	});
+});
+
+describe("directory listing weight and folded map", () => {
+	test("weighs an exact-only listing without a folded map", () => {
+		const listing = buildDirectoryNames(["Movie.NFO", "episode.mkv"]);
+
+		expect(listing.folded).toBeUndefined();
+		expect(weighDirectoryNames(listing)).toBe(168);
+	});
+
+	test("weighs a folded listing by its folded keys", () => {
+		const listing = buildDirectoryNames(["Movie.NFO"]);
+		listing.folded = new Map([["movie.nfo", "Movie.NFO"]]);
+
+		expect(weighDirectoryNames(listing)).toBe(164);
 	});
 });

@@ -19,12 +19,12 @@ export const castStreamRoutes = new Elysia({ prefix: "/playback-sessions", tags:
 	.use(rateLimitMiddleware)
 	.get(
 		"/:sessionId/cast/:link/playlist",
-		async ({ params, request, set }) => {
+		async ({ params, request, server, set }) => {
 			const { claims, session } = resolveCastStream(params.sessionId, params.link);
 			// Profile blocks and plugin policy still apply to a cast, so a revoked profile stops at its next playlist fetch.
 			await assertActiveStreamAccess({ userId: claims.userId, profileId: session.profileId, mediaFileId: session.mediaFileId });
 
-			return await serveSessionPlaylist(params.sessionId, request, set);
+			return await serveSessionPlaylist(params.sessionId, request, set, server);
 		},
 		{
 			params: CastStreamParams,
