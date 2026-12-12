@@ -1,8 +1,22 @@
-import type { FieldsConfig, FieldsQuery, PaginatedResponse, PaginationQuery, SelectFields, SortQuery } from "@reelvault/sdk/common";
-import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
-import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import type {
+	CursorQuery as CursorPaginationQuery,
+	FieldsConfig,
+	FieldsQuery,
+	PaginatedResponse,
+	PaginationQuery,
+	SelectFields,
+	SortQuery,
+} from "@reelvault/sdk/common";
+import { and, eq, inArray, is, type SQL, sql } from "drizzle-orm";
+import { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import {
+	decodeListCursor,
+	encodeListCursor,
+	listKeysetCondition,
+	missingCursorRow,
+} from "@/integrations/drizzle-orm/query/keyset/list-keyset.utils";
 import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import {
 	buildOrderBy,
@@ -15,7 +29,8 @@ import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/p
 import { selectByIdWithFields } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { isNotNullish } from "@/utils/types/type.utils";
+import { assertPaginationMode } from "@/utils/http/pagination.utils";
+import { isNotNullish, isRecord } from "@/utils/types/type.utils";
 import { mapChunked } from "./chunking.utils";
 import { selectManyWithFields } from "./field-projection.utils";
 import { cachedCount, filterSignature } from "./row-count.cache";
@@ -55,11 +70,27 @@ export async function findPageWithQueryMap<
 }: {
 	access: TableAccess<TTable>;
 	queryMap: QueryMap<TFilters, TSorting>;
-	query?: (PaginationQuery & FieldsQuery<F> & TFilters & TSorting) | undefined;
+	query?: (PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & TFilters & TSorting) | undefined;
 	findMany: FindManyPageFn<F, TRow>;
 }): Promise<PaginatedResponse<TRow>> {
 	const { pagination, fields, sorting, filters } = parseWithFilters<F, TFilters, TSorting>(query);
 	const where = buildWhereConditions(filters, queryMap.filters);
+	const cursor = query?.cursor;
+	if (cursor !== undefined) {
+		assertPaginationMode({ cursor, page: query?.page });
+
+		return await findKeysetPage<TTable, TFilters, TSorting, F, TRow>({
+			access,
+			queryMap,
+			findMany,
+			cursor,
+			limit: pagination.limit,
+			fields,
+			sorting,
+			where,
+			countKey: filterSignature(filters, queryMap.filters),
+		});
+	}
 	const { data, total } = await findOffsetPage<TRow>({
 		access,
 		where,
@@ -71,8 +102,137 @@ export async function findPageWithQueryMap<
 		count: () => access.count({ where }),
 		findMany: (page) => findMany({ ...page, fields }),
 	});
+	const response = createPageResponse({ total, pagination, data });
+	if (!response.hasMore) return response;
 
-	return createPageResponse({ total, pagination, data });
+	const nextCursor = await offsetPageCursor({ access, queryMap, sorting, where, data, offset: pagination.offset, limit: pagination.limit });
+
+	return nextCursor === undefined ? response : { ...response, nextCursor };
+}
+
+/**
+ * The cursor that continues an offset page, so a client can switch to cursor paging at any page and
+ * read past the offset ceiling. The last row's id comes from the page itself or, when the projection
+ * left it out, from one extra key lookup at the page boundary.
+ */
+async function offsetPageCursor<TTable extends DatabaseTables, TFilters extends object, TSorting extends SortQuery>({
+	access,
+	queryMap,
+	sorting,
+	where,
+	data,
+	offset,
+	limit,
+}: {
+	access: TableAccess<TTable>;
+	queryMap: QueryMap<TFilters, TSorting>;
+	sorting: TSorting | undefined;
+	where: SQL | undefined;
+	data: unknown[];
+	offset: number;
+	limit: number;
+}): Promise<string | undefined> {
+	const keysetSort = resolveKeysetSort(access, queryMap, sorting);
+	if (!keysetSort) return undefined;
+
+	const last = data.at(-1);
+	if (isRecord(last) && typeof last.id === "string") return encodeListCursor(last.id);
+
+	const orderBy = withTiebreaker(applySorting(keysetSort.column, keysetSort.order), access.primaryKeyColumn, keysetSort.order);
+	const [boundary] = await databaseFactory
+		.getClient()
+		.select({ id: access.primaryKeyColumn })
+		.from(access.table)
+		.where(where)
+		.orderBy(orderBy)
+		.limit(1)
+		.offset(offset + limit - 1);
+
+	return typeof boundary?.id === "string" ? encodeListCursor(boundary.id) : undefined;
+}
+
+/** The plain column and direction a cursor can follow for this request, or none when the sort is a computed expression. */
+function resolveKeysetSort<TTable extends DatabaseTables, TFilters extends object, TSorting extends SortQuery>(
+	access: TableAccess<TTable>,
+	queryMap: QueryMap<TFilters, TSorting>,
+	sorting: TSorting | undefined,
+): { column: SQLiteColumn; order: "asc" | "desc" } | undefined {
+	const orderMap: Record<string, SQLiteColumn | SQL> = queryMap.orderBy;
+	const requested = sorting?.sortBy;
+	const sortBy = requested !== undefined && Object.hasOwn(orderMap, requested) ? requested : queryMap.defaults?.sortBy;
+	const column = sortBy === undefined ? access.primaryKeyColumn : orderMap[sortBy];
+	if (!is(column, SQLiteColumn)) return undefined;
+
+	return { column, order: resolveSortOrder(sorting, queryMap.defaults) };
+}
+
+/** Rows are keyed by `id` in cursor mode, so a projection that left it out gets it back. */
+function withCursorKey<F extends string>(fields: FieldsConfig<F>): FieldsConfig<F> {
+	if (fields.fields.length === 0 || fields.fields.includes("id")) return fields;
+
+	return { ...fields, fields: [...fields.fields, "id"] };
+}
+
+/**
+ * One keyset page of a catalog list: the rows after the cursor's row in the requested sort, plus the
+ * cursor of the page after it. The sort value of the cursor row is read back by id, so the cursor
+ * stays valid for any projection. Only a plain column can anchor a cursor.
+ */
+async function findKeysetPage<TTable extends DatabaseTables, TFilters extends object, TSorting extends SortQuery, F extends string, TRow>({
+	access,
+	queryMap,
+	findMany,
+	cursor,
+	limit,
+	fields,
+	sorting,
+	where,
+	countKey,
+}: {
+	access: TableAccess<TTable>;
+	queryMap: QueryMap<TFilters, TSorting>;
+	findMany: FindManyPageFn<F, TRow>;
+	cursor: string;
+	limit: number;
+	fields: FieldsConfig<F>;
+	sorting: TSorting | undefined;
+	where: SQL | undefined;
+	countKey: unknown;
+}): Promise<PaginatedResponse<TRow>> {
+	const keysetSort = resolveKeysetSort(access, queryMap, sorting);
+	if (!keysetSort) {
+		throw new DomainError("validation", "Cursor pagination is not available for this sort", { code: "validation.cursor_unsupported_sort" });
+	}
+	const { column: sortExpression, order } = keysetSort;
+	const anchorId = decodeListCursor(cursor);
+	const [anchor] = await databaseFactory
+		.getClient()
+		.select({ value: sortExpression })
+		.from(access.table)
+		.where(eq(access.primaryKeyColumn, anchorId))
+		.limit(1);
+	if (!anchor) throw missingCursorRow();
+
+	const after = listKeysetCondition({ column: sortExpression, key: access.primaryKeyColumn, order, anchorId, anchorValue: anchor.value });
+	const orderBy = withTiebreaker(applySorting(sortExpression, order), access.primaryKeyColumn, order);
+	const [total, rows] = await Promise.all([
+		cachedCount(access.tableName, countKey, () => access.count({ where })),
+		findMany({ where: where ? and(where, after) : after, orderBy, limit: limit + 1, offset: 0, fields: withCursorKey(fields) }),
+	]);
+	const data = rows.slice(0, limit);
+	const last = data.at(-1);
+	const lastId = isRecord(last) && typeof last.id === "string" ? last.id : undefined;
+	const nextCursor = rows.length > limit && lastId !== undefined ? encodeListCursor(lastId) : undefined;
+
+	return {
+		page: 1,
+		limit,
+		total,
+		totalPages: total > 0 ? Math.ceil(total / limit) : 0,
+		data,
+		hasMore: nextCursor !== undefined,
+		...(nextCursor === undefined ? {} : { nextCursor }),
+	};
 }
 
 /**

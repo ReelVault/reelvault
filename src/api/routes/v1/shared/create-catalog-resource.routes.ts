@@ -10,7 +10,13 @@ import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, type FieldsSchema, listQuerySchema, type PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import {
+	commonModel,
+	cursorListQuerySchema,
+	type FieldsSchema,
+	type PaginationSchema,
+	ROUTE_ERRORS,
+} from "@/api/schemas/common/common.schema";
 import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { assertPresent } from "@/utils/errors/domain.errors";
@@ -81,7 +87,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 		})
 		.guard({ auth: true })
 		.get("/", async ({ query }) => await options.service.getAll(query), {
-			query: listQuerySchema({ filters: options.filters, sorting: options.sorting }),
+			query: cursorListQuerySchema({ filters: options.filters, sorting: options.sorting }),
 			response: { ...ROUTE_ERRORS.AUTH, 200: paginatedModel },
 			...cached({ maxAge: options.cacheMaxAge.list, private: true }),
 			detail: { description: options.descriptions.list },
