@@ -18,7 +18,7 @@ import {
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
-import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
+import { createConfinedRealPathResolver, isSubpath, normalizePath } from "@/utils/filesystem/path.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -55,6 +55,7 @@ function manifestMatches(manifest: TrickplayManifest, params: TrickplayAdoptionP
  */
 async function resolveConfinedArtifactPaths(manifest: TrickplayManifest, directory: string): Promise<string[] | undefined> {
 	const paths: string[] = [];
+	const resolveConfined = createConfinedRealPathResolver([directory]);
 	for (const artifact of manifest.artifacts) {
 		let artifactPath: string;
 		try {
@@ -64,7 +65,7 @@ async function resolveConfinedArtifactPaths(manifest: TrickplayManifest, directo
 			throw error;
 		}
 		if (!isSubpath(artifactPath, directory)) return undefined;
-		const real = await resolveConfinedRealPath(artifactPath, [directory]);
+		const real = await resolveConfined(artifactPath);
 		if (real.status !== "confined") return undefined;
 		paths.push(real.path);
 	}

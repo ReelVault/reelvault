@@ -115,6 +115,7 @@
 
 ### Performance
 
+- **Trickplay adoption resolves its root once per batch** — one confined-path resolver is reused for the serial artifact loop instead of a fresh one per artifact: **25.9 → 13.4 µs per artifact** (−48%), with every confinement decision identical.
 - **Plugin-UI assets reuse their resolved paths** — a bounded cache keyed by plugin dir + entry serves the resolved root/entry and a segment scan replaces the split-based `node_modules` test. Derivation: **785 → 410 ns** (−48%), SPA fallback walk **−27%**; 28 golden rows identical.
 - **The scanner stops rebuilding strings it can slice** — an allocation-free segment scan replaces split-based ignore checks, root prefixes are stripped once and sliced per file, and canonical paths skip `resolve()`. Ignore check **−35%**, fixed-name check **−52%**, relative+normalize pipeline **−57%** (~0.3 µs per admitted file); the filesystem-walk benchmark is **−3.5%** p50, with a ~470-case corpus and the fixture tree byte-identical.
 - **`isSubpath` compares canonical paths without resolving them** — a boundary compare replaces two `resolve()` calls on the canonical fast path: child **314 → 65 ns** (−79%), root parent **228 → 32.5 ns** (−86%), fallback unchanged; 442,225 path pairs identical.

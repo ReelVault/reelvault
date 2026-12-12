@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
@@ -92,6 +92,45 @@ describe("trickplay manifest adoption", () => {
 		await mkdir(dirname(outsidePath), { recursive: true });
 		await writeFile(outsidePath, "outside-bytes");
 		await writeManifest([{ id: "sprite-1", contentType: "image/webp", storageKey: relative(serverConfig.paths.artifacts, outsidePath) }]);
+
+		expect(await adoptPreviews()).toBeUndefined();
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("does not adopt a manifest whose artifact is a symlink to a file outside its directory", async () => {
+		const outsideDirectory = join(root, "outside");
+		await mkdir(outsideDirectory, { recursive: true });
+		const outsideFile = join(outsideDirectory, "secret.webp");
+		await writeFile(outsideFile, "outside-bytes");
+		const storageKey = createTrickplayStorageKey("sidecar", mediaFilePath, pathKey, "sprite-1");
+		await symlink(outsideFile, resolveArtifactPath(storageKey));
+		await writeManifest([{ id: "sprite-1", contentType: "image/webp", storageKey }]);
+
+		expect(await adoptPreviews()).toBeUndefined();
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("does not adopt a manifest whose artifact file is missing", async () => {
+		const storageKey = createTrickplayStorageKey("sidecar", mediaFilePath, pathKey, "sprite-1");
+		await writeManifest([{ id: "sprite-1", contentType: "image/webp", storageKey }]);
+
+		expect(await adoptPreviews()).toBeUndefined();
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("does not adopt any artifact when one escapes beside a valid one", async () => {
+		const validKey = createTrickplayStorageKey("sidecar", mediaFilePath, pathKey, "sprite-1");
+		await writeFile(resolveArtifactPath(validKey), "sprite-bytes");
+		const outsideDirectory = join(root, "outside");
+		await mkdir(outsideDirectory, { recursive: true });
+		const outsideFile = join(outsideDirectory, "secret.webp");
+		await writeFile(outsideFile, "outside-bytes");
+		const escapedKey = createTrickplayStorageKey("sidecar", mediaFilePath, pathKey, "sprite-2");
+		await symlink(outsideFile, resolveArtifactPath(escapedKey));
+		await writeManifest([
+			{ id: "sprite-1", contentType: "image/webp", storageKey: validKey },
+			{ id: "sprite-2", contentType: "image/webp", storageKey: escapedKey },
+		]);
 
 		expect(await adoptPreviews()).toBeUndefined();
 		expect(await storedArtifacts()).toEqual([]);
