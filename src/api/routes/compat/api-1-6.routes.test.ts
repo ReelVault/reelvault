@@ -338,3 +338,19 @@ test("deleting a log file by query keeps the 1.6 { success } answer and reports 
 
 	expect(response.status).toBe(404);
 });
+
+test("a plugin route called on the 1.6 path reaches the plugin mount of 1.7 and is answered by it", async () => {
+	const current = await legacy("GET", "/ext/no-such-plugin/status?x=1");
+	const old = await legacy("GET", "/plugins/no-such-plugin/status?x=1");
+
+	expect(old.status).toBe(current.status);
+	expect(await old.json()).toEqual(await current.json());
+	expect(old.headers.get("deprecation")).toBe("true");
+});
+
+test("the 1.6 list of the caller's playback sessions answers from the 1.7 resource", async () => {
+	const response = await legacy("GET", "/playback-sessions/mine");
+
+	expect(response.status).toBe(200);
+	expect(Array.isArray((await response.json()).data)).toBe(true);
+});

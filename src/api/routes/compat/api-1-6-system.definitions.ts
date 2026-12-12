@@ -1,5 +1,5 @@
 import { isRecord } from "@/utils/types/type.utils";
-import { type Composed, type Dispatch, jsonOf, jsonResponse, moved, type Rewrite, targetRequest, withBody } from "./api-1-6.utils";
+import { type Composed, type Dispatch, enc, jsonOf, jsonResponse, moved, type Rewrite, targetRequest, withBody } from "./api-1-6.utils";
 
 const DRY_RUN = withBody({ dryRun: true });
 
@@ -36,6 +36,15 @@ const dashboard: Composed = {
 /** The 1.6 admin routes of workers, sidecars, logs, restores and plugin installs that 1.7 renamed or merged. */
 export const SYSTEM_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	dashboard,
+	moved("GET", "/admin/diagnostics", "/admin/system/diagnostics"),
+	moved("GET", "/admin/resources/export", "/admin/system/resources/export"),
+	moved("GET", "/admin/logs/bundle", "/admin/log-files/bundle"),
+	{
+		method: "GET",
+		from: "/admin/logs/download",
+		to: (p) => ({ method: "GET", path: `/admin/log-files/${enc(p.query.get("fileId") ?? p.query.get("name") ?? "")}` }),
+	},
+	moved("GET", "/admin/database/backups/:fileName/download", "/admin/database/backups/:fileName"),
 	moved("GET", "/admin/pre-major-checklist", "/admin/system/upgrade-readiness"),
 	moved("GET", "/admin/downloads/auto-delete/preview", "/admin/downloads/auto-delete"),
 	moved("POST", "/admin/database/restore/preview", "/admin/database/restore", { body: DRY_RUN }),

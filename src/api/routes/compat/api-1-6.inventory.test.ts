@@ -3,6 +3,7 @@ import { apiRouter } from "@/api/routes/api.routes";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
 import { ADMIN_REWRITES } from "./api-1-6-admin.definitions";
 import { CONTENT_REWRITES } from "./api-1-6-content.definitions";
+import { EXT_REWRITES } from "./api-1-6-ext.definitions";
 import { ME_REWRITES } from "./api-1-6-me.definitions";
 import { API_1_6_ROUTES } from "./api-1-6-routes.definitions";
 import { SYSTEM_REWRITES } from "./api-1-6-system.definitions";
@@ -36,6 +37,7 @@ for (const rewrite of [
 	...ADMIN_REWRITES,
 	...ME_REWRITES,
 	...SYSTEM_REWRITES,
+	...EXT_REWRITES,
 ]) {
 	served.add(`${rewrite.method} ${shapeOf(rewrite.from)}`);
 }

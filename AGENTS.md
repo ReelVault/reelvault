@@ -211,6 +211,7 @@ Contract: `docs/api-design.md` (ADR 0012); 1.7.0 route migration: `docs/migratio
 - Placement: `/me` caller-owned, `/admin` admin-only, `/auth` credential exchange, `/ext/:pluginId/*` plugin routes, `/lookup/*` external lookups; everything else top-level.
 - Collections return `Page<T>`; mutations return the resource (not `{ success }`); bulk is `POST /resources/bulk-<verb>`; risky routes take `dryRun` (no `/preview` routes); slow work answers `202` with a pollable resource; missing = `404`.
 - Every schema named (`$id`) in `sdk/common`, exported under its type name, described in OpenAPI (route, params, fields, enums, every error status). SDK client follows `operationId`; never `ReturnType<typeof client.x>`.
+- Backward compatibility is the server's job and is never optional: removing or renaming a route adds its old path to `src/api/routes/compat/` in the same change, and `api-1-6.inventory.test.ts` fails otherwise. Rule and removal procedure: `docs/migration-1.7.md` ("The rule for every release").
 - A route change updates `docs/migration-1.7.md` (while unreleased), the OpenAPI description, and `CHANGELOG.md` — in the same change.
 
 ## Layout and naming

@@ -4,6 +4,7 @@ import type { RequestParts } from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
 import { ADMIN_REWRITES } from "./api-1-6-admin.definitions";
 import { CONTENT_REWRITES } from "./api-1-6-content.definitions";
+import { EXT_REWRITES } from "./api-1-6-ext.definitions";
 import { ME_REWRITES } from "./api-1-6-me.definitions";
 import { SYSTEM_REWRITES } from "./api-1-6-system.definitions";
 import { TITLE_REWRITES } from "./api-1-6-title.definitions";
@@ -28,16 +29,17 @@ function segments(path: string): string[] {
 	return path.split("/").filter(Boolean);
 }
 
-/** The same route shape, a parameter on either side matching any segment. */
-function sameShape(left: string, right: string): boolean {
-	const leftSegments = segments(left);
-	const rightSegments = segments(right);
-	if (leftSegments.length !== rightSegments.length) return false;
+/** The same route shape, a parameter on either side matching any segment and a trailing `*` any remainder. */
+function sameShape(routePath: string, targetPath: string): boolean {
+	const routeSegments = segments(routePath);
+	const targetSegments = segments(targetPath);
+	const wildcard = routeSegments.at(-1) === "*";
+	if (wildcard ? targetSegments.length < routeSegments.length : targetSegments.length !== routeSegments.length) return false;
 
-	return leftSegments.every((segment, index) => {
-		const other = rightSegments[index] ?? "";
+	return routeSegments.every((segment, index) => {
+		const other = targetSegments[index] ?? "";
 
-		return segment === other || segment.startsWith(":") || other.startsWith(":");
+		return segment === "*" || segment === other || segment.startsWith(":") || other.startsWith(":");
 	});
 }
 
@@ -50,7 +52,16 @@ function partsOf(cookie: string): RequestParts {
 	return { params: new Proxy({}, { get: () => "x" }), query: new URLSearchParams({ fileId: "x" }), body: { metadataId: "x" }, cookie };
 }
 
-const rewrites = [...ACCOUNT_REWRITES, ...CONTENT_REWRITES, ...TITLE_REWRITES, ...ADMIN_REWRITES, ...ME_REWRITES, ...SYSTEM_REWRITES];
+const rewrites = [
+	...ACCOUNT_REWRITES,
+	...CONTENT_REWRITES,
+	...TITLE_REWRITES,
+	...ADMIN_REWRITES,
+	...ME_REWRITES,
+	...SYSTEM_REWRITES,
+	...EXT_REWRITES,
+	...EXT_REWRITES,
+];
 
 test("every 1.6 route that is rewritten lands on a route the 1.7 router has", () => {
 	const missing: string[] = [];
