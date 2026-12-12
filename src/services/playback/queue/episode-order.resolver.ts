@@ -8,14 +8,13 @@ export interface OrderableEpisode {
 	absoluteNumber?: number | null | undefined;
 }
 
-interface OrderKey {
-	seasonNumber: number;
-	episodeNumber: number;
-	absoluteNumber?: number | null | undefined;
-}
-
-/** Season/episode order, or absolute order with season/episode as the fallback for unnumbered episodes. */
-export function compareEpisodes(left: OrderKey, right: OrderKey, useAbsolute: boolean): number {
+function compareWithSeasonNumbers(
+	left: OrderableEpisode,
+	right: OrderableEpisode,
+	leftSeasonNumber: number,
+	rightSeasonNumber: number,
+	useAbsolute: boolean,
+): number {
 	if (useAbsolute) {
 		// Absolute (anime) ordering; episodes without a number sort last.
 		const leftAbsolute = left.absoluteNumber ?? Number.MAX_SAFE_INTEGER;
@@ -23,13 +22,57 @@ export function compareEpisodes(left: OrderKey, right: OrderKey, useAbsolute: bo
 		if (leftAbsolute !== rightAbsolute) return leftAbsolute - rightAbsolute;
 	}
 
-	return left.seasonNumber - right.seasonNumber || left.episodeNumber - right.episodeNumber;
+	return leftSeasonNumber - rightSeasonNumber || (left.episodeNumber ?? 0) - (right.episodeNumber ?? 0);
 }
 
-/** Episodes in the chosen order. A manual list puts its ids first, with the rest following in airing order. */
-export function orderEpisodes<E extends OrderableEpisode>(episodes: readonly E[], ordering: EpisodeOrdering): E[] {
-	const manualRank = ordering.mode === "manual" ? new Map(ordering.episodeIds.map((id, index) => [id, index])) : undefined;
+/** Season/episode order, or absolute order with season/episode as the fallback for unnumbered episodes. */
+export function compareEpisodes(left: OrderableEpisode, right: OrderableEpisode, useAbsolute: boolean): number {
+	return compareWithSeasonNumbers(left, right, left.seasonNumber ?? 0, right.seasonNumber ?? 0, useAbsolute);
+}
+
+/**
+ * Episodes in the chosen order. A manual list puts its ids first, with the rest following in airing order.
+ * `seasonNumbers`, when aligned by index with `episodes`, supplies the season for rows that carry none.
+ */
+export function orderEpisodes<E extends OrderableEpisode>(
+	episodes: readonly E[],
+	ordering: EpisodeOrdering,
+	seasonNumbers?: readonly number[],
+): E[] {
+	let manualRank: Map<string, number> | undefined;
+	if (ordering.mode === "manual") {
+		manualRank = new Map();
+		for (let index = 0; index < ordering.episodeIds.length; index++) {
+			const episodeId = ordering.episodeIds[index];
+			if (episodeId !== undefined) manualRank.set(episodeId, index);
+		}
+	}
 	const useAbsolute = ordering.mode === "absolute";
+
+	if (seasonNumbers && seasonNumbers.length === episodes.length) {
+		const indexes = episodes.map((_episode, index) => index);
+
+		indexes.sort((leftIndex, rightIndex) => {
+			const left = episodes[leftIndex];
+			const right = episodes[rightIndex];
+			if (!(left && right)) return 0;
+			if (manualRank) {
+				const leftRank = manualRank.get(left.id) ?? Number.MAX_SAFE_INTEGER;
+				const rightRank = manualRank.get(right.id) ?? Number.MAX_SAFE_INTEGER;
+				if (leftRank !== rightRank) return leftRank - rightRank;
+			}
+
+			return compareWithSeasonNumbers(left, right, seasonNumbers[leftIndex] ?? 0, seasonNumbers[rightIndex] ?? 0, useAbsolute);
+		});
+
+		const ordered: E[] = [];
+		for (const index of indexes) {
+			const episode = episodes[index];
+			if (episode) ordered.push(episode);
+		}
+
+		return ordered;
+	}
 
 	return episodes.toSorted((left, right) => {
 		if (manualRank) {
@@ -38,19 +81,7 @@ export function orderEpisodes<E extends OrderableEpisode>(episodes: readonly E[]
 			if (leftRank !== rightRank) return leftRank - rightRank;
 		}
 
-		return compareEpisodes(
-			{
-				seasonNumber: left.seasonNumber ?? 0,
-				episodeNumber: left.episodeNumber ?? 0,
-				absoluteNumber: left.absoluteNumber ?? null,
-			},
-			{
-				seasonNumber: right.seasonNumber ?? 0,
-				episodeNumber: right.episodeNumber ?? 0,
-				absoluteNumber: right.absoluteNumber ?? null,
-			},
-			useAbsolute,
-		);
+		return compareEpisodes(left, right, useAbsolute);
 	});
 }
 
