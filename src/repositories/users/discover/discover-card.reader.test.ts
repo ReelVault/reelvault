@@ -206,11 +206,104 @@ describe("random pick filters", () => {
 		}
 		await seedMovie(client, "rand-scan-pick", "2021-02-03");
 		await seedFile(client, "rand-scan-file", { metadataId: "rand-scan-pick", movieId: "movie-rand-scan-pick" });
-		const random = spyOn(Math, "random").mockReturnValue(0);
+		let probes = 0;
+		const random = spyOn(Math, "random").mockImplementation(() => {
+			probes++;
+			return 0;
+		});
 		try {
 			const card = findRandomPick({ ...pick, type: "movie" });
 
 			expect(card?.id).toBe("rand-scan-pick");
+			expect(probes).toBe(256);
+		} finally {
+			random.mockRestore();
+		}
+	});
+});
+
+describe("random pick probe budget", () => {
+	test("a dense genre-filtered pick returns the tagged row the second probe lands on", async () => {
+		const client = db.client();
+		await seedLibrary(client);
+		await seedMovie(client, "budget-plain-a", "2020-01-01");
+		await seedMovie(client, "budget-tagged", "2021-02-03");
+		await seedMovie(client, "budget-plain-b", "2022-03-04");
+		await seedFile(client, "budget-plain-a-file", { metadataId: "budget-plain-a", movieId: "movie-budget-plain-a" });
+		await seedFile(client, "budget-tagged-file", { metadataId: "budget-tagged", movieId: "movie-budget-tagged" });
+		await seedFile(client, "budget-plain-b-file", { metadataId: "budget-plain-b", movieId: "movie-budget-plain-b" });
+		await client.insert(schema.genres).values({ id: "budget-genre", stableKey: "budget-genre", name: "Tagged" });
+		await client.insert(schema.metadataGenres).values({ metadataId: "budget-tagged", genreId: "budget-genre" });
+		const values = [0, 0.5];
+		let probes = 0;
+		const random = spyOn(Math, "random").mockImplementation(() => {
+			const value = values[probes] ?? 0;
+			probes++;
+			return value;
+		});
+		try {
+			const card = findRandomPick({ ...pick, type: "movie", libraryId: "discover-lib", genreId: "budget-genre" });
+
+			expect(card).toEqual({
+				id: "budget-tagged",
+				type: "movie",
+				title: "budget-tagged title",
+				subtitle: null,
+				imagePath: null,
+				year: 2021,
+				airDate: "2021-02-03",
+				seasonNumber: null,
+				episodeNumber: null,
+				absoluteNumber: null,
+				available: true,
+			});
+			expect(probes).toBe(2);
+		} finally {
+			random.mockRestore();
+		}
+	});
+
+	test("a sparse pick keeps probing past 24 misses and returns the candidate the 30th probe lands on", async () => {
+		const client = db.client();
+		await seedLibrary(client);
+		for (let index = 0; index < 40; index++) {
+			await seedMovie(client, `budget-decoy-${index}`, "2020-01-01");
+		}
+		await seedMovie(client, "budget-only-pick", "2021-02-03");
+		await seedFile(client, "budget-only-file", { metadataId: "budget-only-pick", movieId: "movie-budget-only-pick" });
+		const values = [...Array.from({ length: 29 }, () => 0), 0.98];
+		let probes = 0;
+		const random = spyOn(Math, "random").mockImplementation(() => {
+			const value = values[probes] ?? 0;
+			probes++;
+			return value;
+		});
+		try {
+			const card = findRandomPick({ ...pick, type: "movie" });
+
+			expect(card?.id).toBe("budget-only-pick");
+			expect(probes).toBe(30);
+		} finally {
+			random.mockRestore();
+		}
+	});
+
+	test("an empty candidate set returns no card after the probe budget and the full scan", async () => {
+		const client = db.client();
+		await seedLibrary(client);
+		for (let index = 0; index < 5; index++) {
+			await seedMovie(client, `budget-empty-${index}`, "2020-01-01");
+		}
+		let probes = 0;
+		const random = spyOn(Math, "random").mockImplementation(() => {
+			probes++;
+			return 0;
+		});
+		try {
+			const card = findRandomPick({ ...pick, type: "movie" });
+
+			expect(card).toBeNull();
+			expect(probes).toBe(256);
 		} finally {
 			random.mockRestore();
 		}

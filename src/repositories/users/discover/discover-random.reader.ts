@@ -23,8 +23,25 @@ export interface RandomPickQuery {
 	rating?: ContentRatingPolicyFilter | undefined;
 }
 
-/** A probe that misses every filter falls back to the full candidate scan. */
-const MAX_RANDOM_PROBES = 24;
+/**
+ * Rejection-probe budget before the full candidate scan.
+ *
+ * Basis: one probe is a rowid seek plus its filter checks (~0.03 ms warm on a
+ * temp 4k-row DB), while the `ORDER BY random()` fallback scans the filtered
+ * set (9.14 ms at 4k rows on the real catalog, audit round 15). 256 probes
+ * therefore cost roughly one fallback (256 × 0.03 ms ≈ 7.7 ms), and at 1%
+ * candidate density the fallback rate drops from 0.99^24 ≈ 79% to
+ * 0.99^256 ≈ 8%. An empty filtered set pays the probe budget plus one
+ * fallback, so the worst case stays within about two fallbacks.
+ *
+ * Uniformity: a probe picks a uniform rowid from a source chosen in
+ * proportion to its rowid span, so every filtered row is equally likely per
+ * probe and a hit is uniform over the filtered set. Both paths run the same
+ * branch filters (the probe only adds the rowid anchor), and the fallback is
+ * uniform over the same set, so any mixture of probe hits and fallbacks is
+ * uniform over the filtered set.
+ */
+const MAX_RANDOM_PROBES = 256;
 
 interface RowidRange {
 	min: number;
