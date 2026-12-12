@@ -6,13 +6,15 @@ import type {
 } from "@reelvault/sdk/common";
 import { seriesPreferencesService } from "@/services/playback/preferences/series-preferences.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
+import { nextUpRulesService } from "@/services/playback/queue/next-up-rules.service";
 
 /** One profile's saved settings for a series, assembled from the specials, order and subtitle-delay stores. */
 export async function getSeriesPreferences(metadataId: string, profileId: string): Promise<SeriesPreferences> {
-	const [specials, order, delay] = await Promise.all([
+	const [specials, order, delay, rules] = await Promise.all([
 		seriesPreferencesService.getSpecialsSettings(metadataId, profileId),
 		seriesPreferencesService.getOrderSettings(metadataId, profileId),
 		subtitleDelayService.getSeries(metadataId, profileId),
+		nextUpRulesService.getRules(profileId),
 	]);
 
 	return {
@@ -21,6 +23,7 @@ export async function getSeriesPreferences(metadataId: string, profileId: string
 		specialsCount: specials.specialsCount,
 		order,
 		subtitleDelayMs: delay.subtitleDelayMs,
+		nextUp: { rejected: rules.rejectedSeriesIds.includes(metadataId), rewatch: rules.rewatchSeriesIds.includes(metadataId) },
 	};
 }
 
@@ -44,6 +47,16 @@ export async function updateSeriesPreferences(
 		await subtitleDelayService.resetSeries(metadataId, profileId);
 	} else if (body.subtitleDelayMs !== undefined) {
 		await subtitleDelayService.setSeries(metadataId, body.subtitleDelayMs, profileId);
+	}
+	if (body.nextUp?.rejected !== undefined) {
+		await (body.nextUp.rejected
+			? nextUpRulesService.rejectSeries(metadataId, profileId)
+			: nextUpRulesService.restoreSeries(metadataId, profileId));
+	}
+	if (body.nextUp?.rewatch !== undefined) {
+		await (body.nextUp.rewatch
+			? nextUpRulesService.markRewatch(metadataId, profileId)
+			: nextUpRulesService.clearRewatch(metadataId, profileId));
 	}
 
 	return await getSeriesPreferences(metadataId, profileId);

@@ -93,12 +93,12 @@ describe("route table", () => {
 			.filter((endpoint) => !routes.some((route) => route.method === endpoint.method && sameShape(route.path, endpoint.path)))
 			.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
-		// @reelvault/sdk calls 418 endpoints: 406 before the cast URL call, the playlist and
+		// @reelvault/sdk calls 414 endpoints: 406 before the cast URL call, the playlist and
 		// push device calls, the library reorder call, and in 1.6.0 the quick connect request and the
 		// library icon upload and removal, and in 1.7.0 the server, announcement, permissions and navigation reads replaced bootstrap and capabilities, were added in later SDK refreshes
 		// (earlier counts are in the git history). The number guards against a vacuous scan: if the SDK source
 		// ever stops being parsed, this assertion fails.
-		expect(endpoints.length).toBe(418);
+		expect(endpoints.length).toBe(414);
 		expect(missing).toEqual([]);
 	});
 });

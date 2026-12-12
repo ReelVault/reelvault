@@ -97,3 +97,20 @@ test("media-file preferences refuse a shift beyond the supported bounds", async 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
 });
+
+test("series preferences PATCH rejects a series from Next Up and marks it for rewatch, each independently", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const path = "/me/series/meta-next-up/preferences";
+
+	const rejected = await patch(path, { nextUp: { rejected: true } });
+	expect((await rejected.json()).nextUp).toEqual({ rejected: true, rewatch: false });
+
+	const rewatch = await patch(path, { nextUp: { rewatch: true } });
+	expect((await rewatch.json()).nextUp).toEqual({ rejected: true, rewatch: true });
+
+	const restored = await patch(path, { nextUp: { rejected: false } });
+	expect((await restored.json()).nextUp).toEqual({ rejected: false, rewatch: true });
+
+	const other = await app.handle(new Request(`http://localhost${path}`, { headers: { ...headers, "x-profile-id": "profile-2" } }));
+	expect((await other.json()).nextUp).toEqual({ rejected: false, rewatch: false });
+});

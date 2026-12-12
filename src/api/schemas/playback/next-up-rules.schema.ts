@@ -12,5 +12,3 @@ export const NextUpRulesSchema = t.Object({
 
 export const NextUpMaxAgeBodySchema = t.Object({ maxAgeDays: t.Nullable(MaxAgeDaysSchema) });
 export const NextUpMaxAgeResultSchema = t.Object({ maxAgeDays: t.Nullable(MaxAgeDaysSchema) });
-export const NextUpRejectionResultSchema = t.Object({ metadataId: t.String(), rejected: t.Boolean() });
-export const NextUpRewatchResultSchema = t.Object({ metadataId: t.String(), rewatch: t.Boolean() });
