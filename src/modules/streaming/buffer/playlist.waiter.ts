@@ -6,8 +6,8 @@ import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
 import { PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
-import { delay, linkSignals } from "@/utils/async/cancellation.utils";
-import { waitForFile } from "@/utils/async/promise.utils";
+import { CancellationError, delay, linkSignals } from "@/utils/async/cancellation.utils";
+import { raceWithAbort, waitForFile } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { fileExists } from "@/utils/filesystem/file.utils";
 import { isNullish } from "@/utils/types/type.utils";
@@ -143,15 +143,13 @@ export class PlaylistWaiter {
 	): Promise<never> {
 		let watched: Subprocess | null | undefined = spawned;
 		for (;;) {
-			while (!watched) {
-				if (signal.aborted) return await neverSettles();
-
-				await delay(PROCESS_LOOKUP_MS);
-				watched = this.store.get(sessionId)?.process;
-			}
-			const exitCode = await watched.exited;
+			watched = await this.waitForSpawnedProcess(sessionId, watched, signal);
+			const exitCode = await raceWithAbort(watched.exited, signal);
 			// A short clip is remuxed and ffmpeg exits cleanly before the file watcher noticed the playlist.
-			if (signal.aborted || (await fileExists(playlistPath))) return await neverSettles();
+			// Park until the wait aborts, so this losing branch settles then instead
+			// of lingering on a promise that never settles.
+			if (await fileExists(playlistPath)) return await raceWithAbort(neverSettles(), signal);
+			if (signal.aborted) throw signal.reason ?? new CancellationError("Operation aborted");
 
 			const session = this.store.get(sessionId);
 			if (!(session && (await retryWithSoftwareEncoder(sessionId, session)))) throw processExitedError(watched, exitCode);
@@ -162,6 +160,24 @@ export class PlaylistWaiter {
 
 			watched = restarted;
 		}
+	}
+
+	/** Polls the store until the ffmpeg process being spawned registers, or the wait aborts. */
+	private async waitForSpawnedProcess(sessionId: string, spawned: Subprocess | null | undefined, signal: AbortSignal): Promise<Subprocess> {
+		let watched = spawned;
+		while (!watched) {
+			try {
+				await delay(PROCESS_LOOKUP_MS, signal);
+			} catch (error) {
+				if (!signal.aborted) throw error;
+				// Keep the abort's reason (a session-ended 404 or a client
+				// disconnect) instead of delay's cancellation error.
+				throw signal.reason ?? new CancellationError("Operation aborted");
+			}
+			watched = this.store.get(sessionId)?.process;
+		}
+
+		return watched;
 	}
 
 	private async waitForInitialPlaylistCushion(sessionId: string, playlistPath: string, signal?: AbortSignal): Promise<void> {

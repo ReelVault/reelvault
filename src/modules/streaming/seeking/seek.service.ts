@@ -4,6 +4,7 @@ import { streamingManager as streamingRuntimeService } from "@/modules/streaming
 import type { RequireSession } from "@/modules/streaming/streaming.types";
 import { clampSeekOffsetToDuration } from "@/modules/streaming/utils/playback-budgets.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { delay } from "@/utils/async/cancellation.utils";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isFiniteNumber } from "@/utils/types/type.utils";
@@ -39,7 +40,7 @@ export class SeekService {
 		this.decisionWaitMs = decisionWaitMs;
 	}
 
-	async seek(sessionId: string, requestedPosition: number | null | undefined): Promise<StreamSeekResponse> {
+	async seek(sessionId: string, requestedPosition: number | null | undefined, signal?: AbortSignal): Promise<StreamSeekResponse> {
 		const { requireSession, findForStreamingDuration, getSessionDecision, seekTo } = this.dependencies;
 		const access = requireSession(sessionId);
 		const file = await findForStreamingDuration(access.mediaFileId);
@@ -55,7 +56,7 @@ export class SeekService {
 		// stored; wait briefly instead of bouncing the client with a retryable error.
 		let decision = getSessionDecision(sessionId);
 		for (let waited = 0; !decision && waited < this.decisionWaitMs; waited += DECISION_POLL_MS) {
-			await Bun.sleep(DECISION_POLL_MS);
+			await delay(DECISION_POLL_MS, signal);
 			// A session released while we wait must answer as gone, not as "not ready yet".
 			requireSession(sessionId);
 			decision = getSessionDecision(sessionId);

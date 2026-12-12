@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { StreamingSession } from "@reelvault/sdk/common";
 import { $, sleep, spawn } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
@@ -60,6 +61,26 @@ async function cleanUp(): Promise<void> {
 	}
 
 	await $`rm -rf ${root}`.quiet();
+}
+
+/**
+ * `exitOrFallback` is private, and whether its race branch settles has no public
+ * observable — the waiter outcome is already decided by the winning branch — so
+ * the loser tests drive that branch directly.
+ */
+function runExitOrFallback(
+	waiter: PlaylistWaiter,
+	invocation: {
+		sessionId: string;
+		playlistPath: string;
+		spawned: Bun.Subprocess | undefined;
+		retryWithSoftwareEncoder: (sessionId: string, session: StreamingSession) => Promise<boolean>;
+		signal: AbortSignal;
+	},
+): Promise<unknown> {
+	const args = [invocation.sessionId, invocation.playlistPath, invocation.spawned, invocation.retryWithSoftwareEncoder, invocation.signal];
+
+	return Reflect.apply(Reflect.get(waiter, "exitOrFallback"), waiter, args);
 }
 
 /** The state a playlist request meets right after session creation: reserved, ffmpeg still being spawned. */
@@ -256,5 +277,44 @@ describe("playlist waiter when ffmpeg dies while it spawns", () => {
 			failure: { category: "internal", code: "streaming_process_exited" },
 			quick: true,
 		});
+	});
+});
+
+describe("playlist waiter race loser", () => {
+	afterAll(cleanUp);
+
+	test("settles on abort while ffmpeg runs and the playlist is still missing", async () => {
+		const { waiter, dir, process } = createWaiter("loser-running-process", { session: { exitCode: null } });
+		if (!process) throw new Error("test setup did not create a process");
+		const controller = new AbortController();
+		const reason = new DOMException("The client disconnected", "AbortError");
+		const losing = runExitOrFallback(waiter, {
+			sessionId: "s1",
+			playlistPath: join(dir, "playlist.m3u8"),
+			spawned: process,
+			retryWithSoftwareEncoder: async () => false,
+			signal: controller.signal,
+		});
+
+		controller.abort(reason);
+
+		await expect(losing).rejects.toBe(reason);
+	});
+
+	test("settles on abort while still waiting for ffmpeg to spawn", async () => {
+		const { waiter, dir } = createWaiter("loser-awaiting-spawn", { pending: true });
+		const controller = new AbortController();
+		const reason = new DOMException("The client disconnected", "AbortError");
+		const losing = runExitOrFallback(waiter, {
+			sessionId: "s1",
+			playlistPath: join(dir, "playlist.m3u8"),
+			spawned: undefined,
+			retryWithSoftwareEncoder: async () => false,
+			signal: controller.signal,
+		});
+
+		controller.abort(reason);
+
+		await expect(losing).rejects.toBe(reason);
 	});
 });
