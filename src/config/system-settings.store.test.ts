@@ -18,6 +18,32 @@ describe("SystemSettingsStore", () => {
 		expect(systemSettingsStore.getWithMeta("system.resources.diskThresholdPercent").isCustom).toBe(false);
 	});
 
+	test("get and getWithMeta agree on the default and on a runtime override", () => {
+		expect(systemSettingsStore.get("system.resources.cpuProfile")).toBe("balanced");
+		expect(systemSettingsStore.getWithMeta("system.resources.cpuProfile").value).toBe("balanced");
+
+		systemSettingsStore.setRuntimeValue("system.resources.cpuProfile", "performance");
+		expect(systemSettingsStore.get("system.resources.cpuProfile")).toBe("performance");
+		expect(systemSettingsStore.getWithMeta("system.resources.cpuProfile").value).toBe("performance");
+	});
+
+	test("a runtime override array is what get returns, as a copy", () => {
+		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["https://example.com"]);
+
+		const origins = systemSettingsStore.get("network.allowedOrigins");
+		expect(origins).toEqual(["https://example.com"]);
+
+		origins.push("mutated-entry");
+		expect(systemSettingsStore.get("network.allowedOrigins")).toEqual(["https://example.com"]);
+		expect(systemSettingsStore.getWithMeta("network.allowedOrigins").value).toEqual(["https://example.com"]);
+	});
+
+	test("reading a prototype key throws instead of returning an inherited value", () => {
+		expect(() => systemSettingsStore.get("__proto__")).toThrow(
+			expect.objectContaining({ category: "internal", code: "settings.unknown_key" }),
+		);
+	});
+
 	test("array settings come back as copies, never the shared default", () => {
 		// Mutating a returned array must not leak into the next read.
 		const origins = systemSettingsStore.get("network.allowedOrigins");
