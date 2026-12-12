@@ -1,6 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { env } from "@/config/env.config";
+import { serverConfig } from "@/config/server/server.config";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
-import { adaptRequestCookies, adaptSetCookie, resolveSecureRequest, secureCookiesWarningNeeded } from "./cookie-scheme.utils";
+import {
+	adaptRequestCookies,
+	adaptSetCookie,
+	isSecureRequest,
+	resolveSecureRequest,
+	secureCookiesWarningNeeded,
+} from "./cookie-scheme.utils";
 
 const LAN_HTTP = "http://192.168.1.20:3030/v1/me";
 const PUBLIC_HTTPS = "https://rv.lan/v1/me";
@@ -53,6 +61,41 @@ describe("resolveSecureRequest", () => {
 			true,
 		],
 		["an empty URL is not Secure", { appSecure: undefined, url: "", forwardedProto: null, trustedProxyCount: 0 }, false],
+		[
+			"an uppercase HTTPS URL is Secure when APP_SECURE is unset",
+			{ appSecure: undefined, url: "HTTPS://rv.lan/v1/me", forwardedProto: null, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"a mixed-case HTTPS URL is Secure when APP_SECURE is unset",
+			{ appSecure: undefined, url: "HtTpS://rv.lan/v1/me", forwardedProto: null, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"an HTTPS URL stays Secure when the forwarded scheme is plain HTTP",
+			{ appSecure: undefined, url: PUBLIC_HTTPS, forwardedProto: "http", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"a garbage forwarded scheme behind a trusted proxy is not Secure",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "garbage", trustedProxyCount: 2 },
+			false,
+		],
+		[
+			"an uppercase forwarded HTTPS behind two trusted proxies is Secure",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "HTTPS", trustedProxyCount: 2 },
+			true,
+		],
+		[
+			"a garbage last forwarded hop is not Secure even when an earlier hop is HTTPS",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https, garbage", trustedProxyCount: 1 },
+			false,
+		],
+		[
+			"APP_SECURE=false overrides a trusted forwarded HTTPS scheme",
+			{ appSecure: "false" as const, url: LAN_HTTP, forwardedProto: "https", trustedProxyCount: 2 },
+			false,
+		],
 	])("%s", (_name, input, expected) => {
 		expect(resolveSecureRequest(input)).toBe(expected);
 	});
@@ -229,5 +272,78 @@ describe("resolveSecureRequest properties", () => {
 				expect(resolveSecureRequest(input)).toBe(input.appSecure === "true");
 			},
 		);
+	});
+});
+
+describe("isSecureRequest header reads", () => {
+	const originalAppSecure = env.APP_SECURE;
+	const originalTrustedProxyCount = serverConfig.network.trustedProxyCount;
+
+	afterEach(() => {
+		env.APP_SECURE = originalAppSecure;
+		serverConfig.network.trustedProxyCount = originalTrustedProxyCount;
+	});
+
+	function requestWithForwardedProto(url: string, forwardedProto: string | null, headerReads: string[]): Request {
+		const request = new Request(url);
+		Object.defineProperty(request, "headers", {
+			value: {
+				get: (name: string) => {
+					headerReads.push(name);
+
+					return name.toLowerCase() === "x-forwarded-proto" ? forwardedProto : null;
+				},
+			},
+		});
+
+		return request;
+	}
+
+	test("ignores X-Forwarded-Proto and never reads it when no proxy is trusted", () => {
+		env.APP_SECURE = undefined;
+		serverConfig.network.trustedProxyCount = 0;
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(LAN_HTTP, "https", headerReads);
+
+		expect(isSecureRequest(request)).toBe(false);
+		expect(headerReads).toEqual([]);
+	});
+
+	test("marks an HTTPS request Secure without reading X-Forwarded-Proto", () => {
+		env.APP_SECURE = undefined;
+		serverConfig.network.trustedProxyCount = 1;
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(PUBLIC_HTTPS, "http", headerReads);
+
+		expect(isSecureRequest(request)).toBe(true);
+		expect(headerReads).toEqual([]);
+	});
+
+	test("marks a plain HTTP request Secure from APP_SECURE=true without reading X-Forwarded-Proto", () => {
+		env.APP_SECURE = "true";
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(LAN_HTTP, "http", headerReads);
+
+		expect(isSecureRequest(request)).toBe(true);
+		expect(headerReads).toEqual([]);
+	});
+
+	test("never marks a request Secure from APP_SECURE=false without reading X-Forwarded-Proto", () => {
+		env.APP_SECURE = "false";
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(PUBLIC_HTTPS, "https", headerReads);
+
+		expect(isSecureRequest(request)).toBe(false);
+		expect(headerReads).toEqual([]);
+	});
+
+	test("reads X-Forwarded-Proto once for a plain HTTP request behind a trusted proxy", () => {
+		env.APP_SECURE = undefined;
+		serverConfig.network.trustedProxyCount = 1;
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(LAN_HTTP, "https", headerReads);
+
+		expect(isSecureRequest(request)).toBe(true);
+		expect(headerReads).toEqual(["x-forwarded-proto"]);
 	});
 });

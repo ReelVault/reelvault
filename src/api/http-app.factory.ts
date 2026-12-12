@@ -14,11 +14,12 @@ import { requestDedupMiddleware } from "@/api/middleware/http/request-dedup.midd
 import { requestLoggerMiddleware } from "@/api/middleware/http/request-logger.middleware";
 import { securityHeadersMiddleware } from "@/api/middleware/security/security.middleware";
 import { isCastStreamPath } from "@/api/utils/route-classification.utils";
+import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
-import { isOriginAllowed } from "@/utils/http/origin-trust.utils";
+import { isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
 import { apiRouter } from "./routes/api.routes";
 import { metricsRoutes } from "./routes/metrics.routes";
-import { webStaticPlugin } from "./web/web-static.plugin";
+import { buildWebStaticRoutes, type WebStaticRouteHandler, webStaticPlugin } from "./web/web-static.plugin";
 
 interface HttpListenOptions {
 	port: number;
@@ -27,6 +28,9 @@ interface HttpListenOptions {
 	/** Seconds a socket may stay idle mid-request. */
 	idleTimeout: number;
 }
+
+/** A Bun route handler that may defer to the Elysia fetch handler (a maybe-promise). */
+type FallbackRouteHandler = (request: Request) => Response | Promise<Response> | undefined;
 
 /** What the composition root does with the server: start it and stop it, and tests send it requests. */
 export interface HttpApp {
@@ -62,9 +66,8 @@ export function createHttpApp(): HttpApp {
 		.use(corsCredentialsMiddleware)
 		.use(
 			cors({
-				origin: (request) =>
-					isCastStreamPath(getNormalizedPathname(request)) || isOriginAllowed(request.headers.get("origin"), undefined, request.url),
-				methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+				origin: (request) => isCastStreamPath(getNormalizedPathname(request)) || isRequestOriginAllowed(request),
+				methods: "GET, POST, PUT, DELETE, PATCH, OPTIONS",
 				allowedHeaders: [
 					"Content-Type",
 					"Authorization",
@@ -108,6 +111,25 @@ export function createHttpApp(): HttpApp {
 
 	return {
 		listen: (options, callback) => {
+			// Boot-enumerated Bun static routes for the web dist: Elysia merges
+			// `serve.routes` into its Bun.serve call ahead of the fetch handler, so
+			// enumerated assets skip the middleware stack and the wildcard's
+			// per-request stats. A handler that yields (web root changed since
+			// enumeration) is wrapped back to app.fetch, which re-stats.
+			const webDistRoot = resolveWebDistRoot();
+			if (webDistRoot) {
+				const enumerated = buildWebStaticRoutes(webDistRoot);
+				const wrapped: Record<string, { GET: FallbackRouteHandler; HEAD: FallbackRouteHandler }> = {};
+				for (const [routePath, route] of Object.entries(enumerated)) {
+					const withFallback =
+						(handler: WebStaticRouteHandler): FallbackRouteHandler =>
+						(request) =>
+							handler(request) ?? app.fetch(request);
+					wrapped[routePath] = { GET: withFallback(route.GET), HEAD: withFallback(route.HEAD) };
+				}
+				if (Object.keys(wrapped).length > 0) app.config.serve = { routes: wrapped };
+			}
+
 			app.listen(options, callback);
 		},
 		stop: async (force = false) => {

@@ -11,7 +11,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
 import { normalizeHttpUrl, parseAllowedOrigins } from "@/utils/http/http.utils";
-import { getTrustedOriginPatterns, isOriginAllowed } from "@/utils/http/origin-trust.utils";
+import { getTrustedOriginPatterns, isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
 const publicUrl = env.APP_PUBLIC_URL ? normalizeHttpUrl(env.APP_PUBLIC_URL).toString() : undefined;
@@ -76,7 +76,7 @@ export function trustedOriginsFor(request: Request | undefined): string[] {
 	if (!request) return patterns;
 
 	const origin = request.headers.get("origin");
-	if (origin && isOriginAllowed(origin, undefined, request.url)) {
+	if (origin && isRequestOriginAllowed(request)) {
 		return [origin, ...patterns];
 	}
 

@@ -24,6 +24,30 @@ export interface RequestSchemeInput {
 }
 
 /**
+ * Whether a URL string starts with the `https:` scheme, case-insensitively, by char code.
+ * Request URLs are absolute (an origin-form URL has no scheme prefix and falls through),
+ * so this replaces a full URL parse on the per-request path.
+ */
+function hasHttpsScheme(url: string): boolean {
+	if (url.length < 6) return false;
+
+	const h = url.charCodeAt(0);
+	const firstT = url.charCodeAt(1);
+	const secondT = url.charCodeAt(2);
+	const p = url.charCodeAt(3);
+	const s = url.charCodeAt(4);
+
+	return (
+		(h === 104 || h === 72) &&
+		(firstT === 116 || firstT === 84) &&
+		(secondT === 116 || secondT === 84) &&
+		(p === 112 || p === 80) &&
+		(s === 115 || s === 83) &&
+		url.charCodeAt(5) === 58 /* : */
+	);
+}
+
+/**
  * Whether one request is served over HTTPS. `APP_SECURE` decides when it is set. Otherwise the
  * request URL decides, and `X-Forwarded-Proto` counts only behind a trusted proxy: the hop nearest
  * the server is the last entry. An unparseable URL — a host-less HTTP/1.0 request arrives in
@@ -31,7 +55,7 @@ export interface RequestSchemeInput {
  */
 export function resolveSecureRequest(input: RequestSchemeInput): boolean {
 	if (input.appSecure !== undefined) return input.appSecure === "true";
-	if (parseOriginUrl(input.url)?.protocol === "https:") return true;
+	if (hasHttpsScheme(input.url)) return true;
 	if (input.trustedProxyCount <= 0 || !input.forwardedProto) return false;
 
 	const hops = input.forwardedProto.split(",");
@@ -63,11 +87,19 @@ export function secureCookiesWarningNeeded(input: SecureCookiesWarningInput): bo
 }
 
 export function isSecureRequest(request: Request): boolean {
+	const appSecure = env.APP_SECURE;
+	if (appSecure !== undefined) return appSecure === "true";
+	if (hasHttpsScheme(request.url)) return true;
+
+	const trustedProxyCount = serverConfig.network.trustedProxyCount;
+	if (trustedProxyCount <= 0) return false;
+
+	// Only a trusted proxy can make a plain-HTTP request Secure, so the header is read last.
 	return resolveSecureRequest({
-		appSecure: env.APP_SECURE,
+		appSecure,
 		url: request.url,
 		forwardedProto: request.headers.get("x-forwarded-proto"),
-		trustedProxyCount: serverConfig.network.trustedProxyCount,
+		trustedProxyCount,
 	});
 }
 

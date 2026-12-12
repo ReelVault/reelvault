@@ -1,15 +1,31 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
+import { parseOriginUrl } from "./http.utils";
 import {
 	getTrustedOriginPatterns,
 	isLocalNetworkHost,
 	isOriginAllowed,
+	isRequestOriginAllowed,
 	isUsableOriginEntry,
 	isWebSocketOriginAllowed,
 	resolvePublicOrigin,
 	wildcardPatternToRegex,
 } from "./origin-trust.utils";
+
+// Every origin evaluation parses the Origin and the request URL, so counting parses counts evaluations.
+let parseOriginUrlCalls = 0;
+const realParseOriginUrl = parseOriginUrl;
+mockModuleWithRealExports("@/utils/http/http.utils", {
+	parseOriginUrl: (origin: string) => {
+		parseOriginUrlCalls += 1;
+
+		return realParseOriginUrl(origin);
+	},
+});
+
+afterAll(() => restoreModuleMocks());
 
 // The settings store is process-global — never leak overrides into other tests.
 afterEach(() => systemSettingsStore.clearRuntimeValues());
@@ -196,6 +212,34 @@ describe("isOriginAllowed", () => {
 		expect(isOriginAllowed("http://other.example.com:3030", undefined, "http://other.example.com:3030/v1/auth/logout")).toBe(false);
 	});
 
+	it("trusts exactly the hostnames in a mixed allowed-hosts list, in every entry form", () => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", [
+			"https://first.example.com:8443",
+			"second.example.com",
+			"http://THIRD.example.com",
+			"not a url at all",
+			"https://*.wild.example.com",
+			"http://exa mple.com",
+			"https://media.example.com",
+		]);
+
+		expect(isOriginAllowed("http://media.example.com:3030", undefined, "http://media.example.com:3030/v1/auth/logout")).toBe(true);
+		expect(isOriginAllowed("http://first.example.com:3030", undefined, "http://first.example.com:3030/v1/auth/logout")).toBe(true);
+		expect(isOriginAllowed("http://second.example.com:3030", undefined, "http://second.example.com:3030/v1/auth/logout")).toBe(true);
+		expect(isOriginAllowed("http://third.example.com:3030", undefined, "http://third.example.com:3030/v1/auth/logout")).toBe(true);
+		expect(isOriginAllowed("http://absent.example.com:3030", undefined, "http://absent.example.com:3030/v1/auth/logout")).toBe(false);
+		expect(isOriginAllowed("http://wild.example.com:3030", undefined, "http://wild.example.com:3030/v1/auth/logout")).toBe(false);
+	});
+
+	it("stops trusting a hostname removed from allowed-hosts without a restart", () => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["media.example.com"]);
+		expect(isOriginAllowed("http://media.example.com:3030", undefined, "http://media.example.com:3030/v1/auth/logout")).toBe(true);
+
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["other.example.com"]);
+		expect(isOriginAllowed("http://media.example.com:3030", undefined, "http://media.example.com:3030/v1/auth/logout")).toBe(false);
+		expect(isOriginAllowed("http://other.example.com:3030", undefined, "http://other.example.com:3030/v1/auth/logout")).toBe(true);
+	});
+
 	it("accepts a public self-origin listed in the allowed origins", () => {
 		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["https://configured.example.com"]);
 
@@ -230,6 +274,47 @@ describe("isOriginAllowed", () => {
 		expect(isOriginAllowed("http://untrusted-public-ip.com:3000")).toBe(false);
 		expect(isOriginAllowed(null)).toBe(false);
 		expect(isOriginAllowed("")).toBe(false);
+	});
+});
+
+describe("isRequestOriginAllowed per-request memo", () => {
+	it("evaluates the origin once per request across the three call sites", () => {
+		const request = new Request("http://192.168.1.20:3000/v1/auth/session", {
+			headers: { origin: "http://192.168.1.20:3000" },
+		});
+		parseOriginUrlCalls = 0;
+
+		expect(isRequestOriginAllowed(request)).toBe(true);
+		expect(parseOriginUrlCalls).toBe(2);
+
+		parseOriginUrlCalls = 0;
+		expect(isRequestOriginAllowed(request)).toBe(true);
+		expect(isRequestOriginAllowed(request)).toBe(true);
+		expect(parseOriginUrlCalls).toBe(0);
+	});
+
+	it("recomputes the decision when the Origin header changes on the same request", () => {
+		let origin: string | null = "https://evil.example";
+		const request = new Request("http://192.168.1.20:3000/v1/auth/session");
+		Object.defineProperty(request, "headers", {
+			value: {
+				get: (name: string) => (name.toLowerCase() === "origin" ? origin : null),
+			},
+		});
+
+		expect(isRequestOriginAllowed(request)).toBe(false);
+
+		origin = "http://192.168.1.20:3000";
+		expect(isRequestOriginAllowed(request)).toBe(true);
+
+		origin = null;
+		expect(isRequestOriginAllowed(request)).toBe(false);
+	});
+
+	it("refuses a request without an Origin header", () => {
+		const request = new Request("http://192.168.1.20:3000/v1/auth/session");
+
+		expect(isRequestOriginAllowed(request)).toBe(false);
 	});
 });
 
