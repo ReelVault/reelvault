@@ -12,6 +12,7 @@ import {
 	buildPlaceholderFrameCommand,
 	buildSingleFrameExtractionCommand,
 	buildSpriteTileCommand,
+	FRAME_BATCH_SIZE,
 } from "@/integrations/ffmpeg/output/ffmpeg.frame-extract";
 import { isStorageBudgetError, resolveCoreArtifactsBudgetBytes } from "@/modules/artifacts/artifacts-budget.utils";
 import { isCoreTrickplayArtifact, TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
@@ -49,8 +50,6 @@ const SOURCE_FIELDS = parseFields({ fields: "id,filePath,duration,size,sourceMti
 const CONTENT_TYPE_VTT = "text/vtt";
 
 const TRICKPLAY_FRAME_ATTEMPTS = 2;
-/** Five seeks per process: a fifth of the old spawns, still far from a 25-decoder grid. */
-const TRICKPLAY_FRAME_BATCH_SIZE = 5;
 /** A black tile keeps the sprite usable when one frame cannot be read. */
 const TRICKPLAY_PLACEHOLDER_TIMEOUT_MS = 30_000;
 const TRICKPLAY_MEMORY_POLL_MS = 10_000;
@@ -468,7 +467,7 @@ export class TrickplayService {
 				timeMs,
 				framePath: join(framesDir, `frame_${String(frameIndex).padStart(4, "0")}.webp`),
 			}));
-			const batches = chunk(frames, TRICKPLAY_FRAME_BATCH_SIZE);
+			const batches = chunk(frames, FRAME_BATCH_SIZE);
 			let successfulFrames = 0;
 			await mapConcurrent(
 				batches,

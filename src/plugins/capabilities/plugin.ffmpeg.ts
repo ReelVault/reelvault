@@ -15,11 +15,13 @@ import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.c
 import { hardwareDecodeArgs } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import {
+	buildBatchedFrameExtractionCommand,
 	buildFrameExtractionCommand,
-	buildSingleFrameExtractionCommand,
 	buildSpriteTileCommand,
+	FRAME_BATCH_SIZE,
 } from "@/integrations/ffmpeg/output/ffmpeg.frame-extract";
 import { pluginMediaData } from "@/services/plugins/plugin-data.service";
+import { chunk } from "@/utils/array/array.utils";
 import { createSemaphore, mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory, deleteTemporaryDirectory } from "@/utils/filesystem/directory.utils";
@@ -36,9 +38,13 @@ class PluginFfmpegService {
 	/**
 	 * Plugin-triggered ffmpeg analyses share the machine with playback transcoding —
 	 * a batch plugin must not be able to spawn an unbounded number of ffmpeg
-	 * processes, so concurrent runAnalyse calls wait on this semaphore.
+	 * processes, so concurrent runAnalyse calls wait on this semaphore. Its width
+	 * is the heavy-subprocess budget (the same one sizing stream-init, subtitle
+	 * extraction and sprite batches), not a private multiplier beside every other
+	 * pool: at full budgets a 4-wide private cap beside 4 software transcodes and
+	 * trickplay measured ~50% per-op slowdown at 1+1+trickplay and ~270% at max.
 	 */
-	private readonly analyseSemaphore = createSemaphore(() => clamp(Math.ceil(systemResourcesService.getMetrics().capacity / 2), 1, 4));
+	private readonly analyseSemaphore = createSemaphore(() => systemResourcesService.getHeavySubprocessConcurrency());
 
 	/**
 	 * Generic ffmpeg run for analysis-type jobs (loudnorm passes, scene detection…).
@@ -155,40 +161,67 @@ class PluginFfmpegService {
 		ext: string,
 		hwDecodeArgs: string[],
 	): Promise<void> {
-		await mapConcurrent(request.timeMs, systemResourcesService.getHeavySubprocessConcurrency(), async (timeMs, index) => {
-			const paddedIndex = String(index).padStart(4, "0");
-			const framePath = join(framesDir, `frame_${paddedIndex}.${ext}`);
-			const frameInput = {
+		const frames = request.timeMs.map((timeMs, index) => ({
+			timeMs,
+			framePath: join(framesDir, `frame_${String(index).padStart(4, "0")}.${ext}`),
+		}));
+		await mapConcurrent(chunk(frames, FRAME_BATCH_SIZE), systemResourcesService.getHeavySubprocessConcurrency(), async (batch) => {
+			await this.extractSpriteFrameBatch(filePath, request, batch, hwDecodeArgs);
+		});
+	}
+
+	/** Extracts one batch of seeks in a single spawn; a failed hardware-decode batch is retried once in software, as a single frame was before batching. */
+	private async extractSpriteFrameBatch(
+		filePath: string,
+		request: SpriteExtractionRequest,
+		batch: ReadonlyArray<{ timeMs: number; framePath: string }>,
+		hwDecodeArgs: string[],
+	): Promise<void> {
+		const outputs = batch.map(({ timeMs, framePath }) => ({ timeMs, outputPath: framePath }));
+		const format = request.format ?? "webp";
+		// One spawn does several frames of work, so its deadline scales with the batch like the core trickplay path.
+		const timeoutMs = FFMPEG_TIMEOUT_MS * batch.length;
+		const runBatch = async (args: string[]) =>
+			await ffMpegService.runToCompletion(args, { timeoutMs, maxOutputBytes: serverConfig.plugins.ffmpeg.maxOutputBytes });
+		const buildBatch = (decodeArgs: string[]) =>
+			buildBatchedFrameExtractionCommand({
 				inputPath: filePath,
-				timeMs,
+				frames: outputs,
 				width: request.width,
 				height: request.height,
-				format: request.format ?? "webp",
-				outputPath: framePath,
-			};
-			const frameCmd = buildSingleFrameExtractionCommand({ ...frameInput, hwDecodeArgs });
-			const softwareFrameCmd = hwDecodeArgs.length > 0 ? buildSingleFrameExtractionCommand(frameInput) : undefined;
-			const result = await this.runWithHwFallback(frameCmd, softwareFrameCmd, (exitCode) =>
-				this.logger.warn("HW decode failed for sprite frame — retrying with software decode", {
-					mediaFileId: request.mediaFileId,
-					timeMs,
-					exitCode,
-				}),
-			);
+				format,
+				...(decodeArgs.length > 0 ? { hwDecodeArgs: decodeArgs } : {}),
+			});
 
-			if (result.exitCode !== 0) {
-				throw this.spriteProcessFailure(
-					"FFmpeg frame extraction failed during sprite build",
-					result.stderr,
-					result.exitCode,
-					"FFmpeg process",
-					{
-						mediaFileId: request.mediaFileId,
-						timeMs,
-					},
-				);
-			}
-		});
+		let result = await runBatch(buildBatch(hwDecodeArgs));
+		if (this.spriteBatchFailed(result.exitCode, batch) && hwDecodeArgs.length > 0) {
+			this.logger.warn("HW decode failed for sprite frames — retrying with software decode", {
+				mediaFileId: request.mediaFileId,
+				frames: batch.length,
+				exitCode: result.exitCode,
+			});
+			result = await runBatch(buildBatch([]));
+		}
+
+		if (this.spriteBatchFailed(result.exitCode, batch)) {
+			throw this.spriteProcessFailure(
+				"FFmpeg frame extraction failed during sprite build",
+				result.stderr,
+				result.exitCode,
+				"FFmpeg process",
+				{
+					mediaFileId: request.mediaFileId,
+					timeMs: batch[0]?.timeMs,
+				},
+			);
+		}
+	}
+
+	/** A batch failed when ffmpeg exited non-zero or any seek produced no frame for the tile. */
+	private spriteBatchFailed(exitCode: number | null, batch: ReadonlyArray<{ framePath: string }>): boolean {
+		if (exitCode !== 0) return true;
+
+		return batch.some((frame) => file(frame.framePath).size === 0);
 	}
 
 	private async assembleSpriteTile(
