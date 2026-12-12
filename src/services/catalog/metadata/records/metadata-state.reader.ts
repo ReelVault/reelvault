@@ -6,12 +6,12 @@ import { DomainError } from "@/utils/errors/domain.errors";
 const INCLUDE_NAMES: ReadonlySet<string> = new Set(["state"]);
 
 /** The list's `include` names, validated; an unknown name is refused rather than silently ignored. */
-export function parseMetadataIncludes(include: IncludeQuery["include"]): ReadonlySet<string> {
+export function parseMetadataIncludes(include: IncludeQuery["include"], allowed: ReadonlySet<string> = INCLUDE_NAMES): ReadonlySet<string> {
 	const names = (Array.isArray(include) ? include : (include ?? "").split(","))
 		.map((name) => name.trim())
 		.filter((name) => name.length > 0);
 	for (const name of names) {
-		if (!INCLUDE_NAMES.has(name)) {
+		if (!allowed.has(name)) {
 			throw new DomainError("validation", "Unknown include", { code: "validation.invalid_include", params: { include: name } });
 		}
 	}

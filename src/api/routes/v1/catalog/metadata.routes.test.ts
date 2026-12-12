@@ -159,6 +159,46 @@ test("a single title leaves state out unless it is asked for", async () => {
 	expect(body).not.toHaveProperty("state");
 });
 
+test("a single title carries the actions the caller may run when actions is requested", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(titleRequest("fields=id&include=actions"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { id: string; actions?: { play: { allowed: boolean } } };
+	expect(body.id).toBe("show-1");
+	expect(body.actions?.play).toEqual({ allowed: true });
+});
+
+test("a single title leaves actions out unless it is asked for", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(titleRequest("fields=id"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as Record<string, unknown>;
+	expect(body.id).toBe("show-1");
+	expect(body).not.toHaveProperty("actions");
+});
+
+test("a single title carries watch state and actions when both are requested", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(titleRequest("fields=id&include=state,actions"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as {
+		id: string;
+		state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
+		actions?: { play: { allowed: boolean } };
+	};
+	expect(body.id).toBe("show-1");
+	expect(body.state?.inWatchlist).toBe(false);
+	expect(body.state?.status).toBe("unwatched");
+	expect(body.state?.progressPercent).toBeNull();
+	expect(body.actions?.play).toEqual({ allowed: true });
+});
+
 test("a single title refuses an unknown include name", async () => {
 	stubSignedInSession("user-1");
 
