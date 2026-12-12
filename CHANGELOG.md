@@ -116,6 +116,7 @@
 
 ### Performance
 
+- **Profile-less requests stop reading the database once the account is known open** — the "fully open" verdict is cached for 10 s on the existing profile cache (gated verdicts and errors are never cached, profile writes invalidate immediately): **1 statement → 0**, **15–23 → 0.2–0.4 µs** per request.
 - **Creating a download runs half the statements** — one combined active check, one source read threaded through, and the result view built from the inserted values. `prepare`: **15 → 7** statements (−53%), fresh download **19 → 11** (−42%), a 10-episode season **175 → 95** (−46%); all combination-order outcomes pinned before and after.
 - **The `..`-name glob runs alongside the main walk instead of after it** — both globs stream concurrently with the same patterns and admission order, so detection of two-dot names and hidden-directory pruning are unchanged: glob wall **−40%** on multicore (neutral pinned to one core), end-to-end scan **−7…−11%**; exact order parity on 4,545 files.
 - **The downloads list counts without joins it does not need** — the COUNT joins only what its filters reference, so an unfiltered count reads the covering profile/created index: **10.2 → 0.32 ms** at 20k rows (−97%), **0.74 → 0.03 ms** at 2k; filtered counts are identical across 14 pinned cases and a 12-case scale parity run.

@@ -1,20 +1,26 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { clearPolicyState } from "../../../../tests/helpers/kids-policy.fixture";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { checkProperty, checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
 import { insertMetadata, insertProfilePolicies, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import {
 	assertTitleAllowedForProfile,
 	assertTitlesAllowedForProfile,
+	assertViewerProfileKnown,
 	isRatingAllowed,
 	ratingFilterForProfile,
 } from "./content-rating.service";
 
 const { client } = useTestDatabase();
 
-afterEach(clearPolicyState);
+afterEach(() => {
+	clearPolicyState();
+	setSystemTime();
+});
 
 describe("rating allow-list", () => {
 	const upToPg = { allowedRatings: new Set(["G", "PG", "TV-Y", "TV-G"]), includeUnrated: false };
@@ -277,6 +283,143 @@ describe("write ceiling", () => {
 		await seedCeiling();
 
 		await expect(assertTitleAllowedForProfile("profile-adult", "title-r")).resolves.toBeUndefined();
+	});
+});
+
+const profileRequired = { category: "unauthorized", code: "auth.profile_required" };
+
+async function seedGuardAccount(id: string): Promise<void> {
+	await insertUsers(client(), { id, name: "Viewer", email: `${id}@example.com`, emailVerified: true });
+}
+
+describe("profile-less request guard", () => {
+	test("a profile-less request on an account with no profiles", async () => {
+		await seedGuardAccount("guard-none");
+
+		await expect(assertViewerProfileKnown("guard-none", undefined)).resolves.toBeUndefined();
+	});
+
+	test("a profile-less request on an account whose only profile is open", async () => {
+		await seedGuardAccount("guard-open");
+		await insertProfiles(client(), { id: "guard-open-profile", userId: "guard-open", name: "Open" });
+
+		await expect(assertViewerProfileKnown("guard-open", undefined)).resolves.toBeUndefined();
+	});
+
+	test("a profile-less request refuses an account with a PIN-locked profile", async () => {
+		await seedGuardAccount("guard-pin");
+		await insertProfiles(client(), { id: "guard-pin-profile", userId: "guard-pin", name: "Locked", pin: "hash" });
+
+		await expect(assertViewerProfileKnown("guard-pin", undefined)).rejects.toMatchObject(profileRequired);
+	});
+
+	test("a profile-less request refuses an account with a policy-bound profile", async () => {
+		await seedGuardAccount("guard-policy");
+		await insertProfilePolicies(client(), {
+			id: "guard-policy-row",
+			name: "Kids",
+			rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+		});
+		await insertProfiles(client(), { id: "guard-policy-profile", userId: "guard-policy", name: "Kids", policyId: "guard-policy-row" });
+
+		await expect(assertViewerProfileKnown("guard-policy", undefined)).rejects.toMatchObject(profileRequired);
+	});
+
+	test("a named profile on a gated account reads the catalog", async () => {
+		await seedGuardAccount("guard-named");
+		await insertProfiles(client(), { id: "guard-named-profile", userId: "guard-named", name: "Locked", pin: "hash" });
+
+		await expect(assertViewerProfileKnown("guard-named", "guard-named-profile")).resolves.toBeUndefined();
+	});
+
+	test("a gated account is rechecked on the next request after its PIN is removed", async () => {
+		await seedGuardAccount("guard-removed-pin");
+		await insertProfiles(client(), { id: "guard-removed-pin-profile", userId: "guard-removed-pin", name: "Locked", pin: "hash" });
+		await expect(assertViewerProfileKnown("guard-removed-pin", undefined)).rejects.toMatchObject(profileRequired);
+
+		await client().update(schema.profiles).set({ pin: null });
+		await expect(assertViewerProfileKnown("guard-removed-pin", undefined)).resolves.toBeUndefined();
+	});
+});
+
+describe("profile-less request guard cache", () => {
+	test("a directly inserted gated profile stays invisible while the open verdict is cached", async () => {
+		await seedGuardAccount("guard-stale");
+		await insertProfiles(client(), { id: "guard-stale-open", userId: "guard-stale", name: "Open" });
+		await expect(assertViewerProfileKnown("guard-stale", undefined)).resolves.toBeUndefined();
+
+		await insertProfiles(client(), { id: "guard-stale-locked", userId: "guard-stale", name: "Locked", pin: "hash" });
+		await expect(assertViewerProfileKnown("guard-stale", undefined)).resolves.toBeUndefined();
+	});
+
+	test("the cached open verdict stops serving after ten seconds", async () => {
+		await seedGuardAccount("guard-expiry");
+		await insertProfiles(client(), { id: "guard-expiry-open", userId: "guard-expiry", name: "Open" });
+		await expect(assertViewerProfileKnown("guard-expiry", undefined)).resolves.toBeUndefined();
+		await insertProfiles(client(), { id: "guard-expiry-locked", userId: "guard-expiry", name: "Locked", pin: "hash" });
+
+		setSystemTime(new Date(Date.now() + 10_001));
+
+		await expect(assertViewerProfileKnown("guard-expiry", undefined)).rejects.toMatchObject(profileRequired);
+	});
+
+	test("a gated profile created through the profiles repository refuses the next profile-less request", async () => {
+		await seedGuardAccount("guard-created");
+		await insertProfiles(client(), { id: "guard-created-open", userId: "guard-created", name: "Open" });
+		await expect(assertViewerProfileKnown("guard-created", undefined)).resolves.toBeUndefined();
+
+		await profilesRepository.createAndRead("guard-created", { name: "Locked", pin: "hash" });
+
+		await expect(assertViewerProfileKnown("guard-created", undefined)).rejects.toMatchObject(profileRequired);
+	});
+
+	test("a PIN set through the profiles repository refuses the next profile-less request", async () => {
+		await seedGuardAccount("guard-updated");
+		await insertProfiles(client(), { id: "guard-updated-profile", userId: "guard-updated", name: "Open" });
+		await expect(assertViewerProfileKnown("guard-updated", undefined)).resolves.toBeUndefined();
+
+		await profilesRepository.updateAndRead("guard-updated-profile", { pin: "hash" });
+
+		await expect(assertViewerProfileKnown("guard-updated", undefined)).rejects.toMatchObject(profileRequired);
+	});
+
+	test("a failing profile lookup raises its own error and the next request rechecks", async () => {
+		await seedGuardAccount("guard-db-error");
+		const failure = new Error("lookup failed");
+		const stub = stubMethod(profilesRepository, "findByUserId", () => {
+			throw failure;
+		});
+
+		try {
+			await expect(assertViewerProfileKnown("guard-db-error", undefined)).rejects.toBe(failure);
+		} finally {
+			stub.restore();
+		}
+
+		await expect(assertViewerProfileKnown("guard-db-error", undefined)).resolves.toBeUndefined();
+	});
+
+	test("twenty concurrent profile-less requests on a gated account are all refused", async () => {
+		await seedGuardAccount("guard-concurrent");
+		await insertProfiles(client(), { id: "guard-concurrent-profile", userId: "guard-concurrent", name: "Locked", pin: "hash" });
+
+		const settled = await Promise.allSettled(Array.from({ length: 20 }, () => assertViewerProfileKnown("guard-concurrent", undefined)));
+
+		expect(settled.map((result) => result.status)).toEqual(Array.from({ length: 20 }, () => "rejected"));
+		for (const result of settled) {
+			if (result.status === "rejected") expect(result.reason).toMatchObject(profileRequired);
+		}
+	});
+
+	test("twenty concurrent profile-less requests on an open account all pass", async () => {
+		await seedGuardAccount("guard-concurrent-open");
+		await insertProfiles(client(), { id: "guard-concurrent-open-profile", userId: "guard-concurrent-open", name: "Open" });
+
+		const settled = await Promise.allSettled(
+			Array.from({ length: 20 }, () => assertViewerProfileKnown("guard-concurrent-open", undefined)),
+		);
+
+		expect(settled.map((result) => result.status)).toEqual(Array.from({ length: 20 }, () => "fulfilled"));
 	});
 });
 

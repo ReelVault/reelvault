@@ -33,6 +33,22 @@ const profileCache = new MemoryCache<ProfileRow | null>({
 	name: "profile",
 });
 
+/**
+ * The `profileUnlessOpenAccount` guard verdict, on the same tier. Only the
+ * fully-open verdict is ever stored: the loader throws `gatedAccount` instead
+ * of returning false, and `MemoryCache.getOrSet` stores nothing for a rejected
+ * loader, so a gated account (or a failed lookup) is rechecked against the DB
+ * on the next request. Autocommit repository mutations drop the verdict after
+ * the write (see `create`, `updateAndRead`, `deleteOwned`); any other write
+ * stays invisible for at most `profileCacheTtlMs`.
+ */
+const gatedAccount = new Error("account has a gated profile");
+const openAccountCache = new MemoryCache<true>({
+	ttlMs: serverConstants.auth.profileCacheTtlMs,
+	maxSize: serverConstants.auth.profileCacheMaxEntries,
+	name: "profile-open-account",
+});
+
 function readProfileCached(profileId: string): Promise<ProfileRow | undefined> {
 	return profileCache
 		.getOrSet(profileId, async () => {
@@ -69,14 +85,42 @@ const overrides = {
 		return await readProfileCached(profileId);
 	},
 
+	/**
+	 * Whether no profile of the account carries a policy or a PIN, so a
+	 * profile-less request may read without a ceiling. Only the open verdict
+	 * is cached (see `openAccountCache`); gated accounts and lookup failures
+	 * are decided fresh on every call.
+	 */
+	async isOpenAccountCached(userId: string): Promise<boolean> {
+		try {
+			await openAccountCache.getOrSet(userId, async () => {
+				const ownedProfiles = await getProfilesRepository().findByUserId(userId);
+				if (ownedProfiles.some((profile) => profile.policyId !== null || profile.pin !== null)) throw gatedAccount;
+
+				return true;
+			});
+
+			return true;
+		} catch (error) {
+			if (error === gatedAccount) return false;
+
+			throw error;
+		}
+	},
+
 	/** Drops every cached profile: a restore or a fresh test database replaces the rows underneath. */
 	invalidateAllCached(): void {
 		profileCache.clear();
+		openAccountCache.clear();
 	},
 
-	/** Drops any cached auth-context copy of the profile (call after direct mutations). */
+	/**
+	 * Drops any cached auth-context copy of the profile (call after direct mutations),
+	 * plus every open-account verdict: the profile's owner is not named here.
+	 */
 	invalidateCached(profileId: string): void {
 		profileCache.delete(profileId);
+		openAccountCache.clear();
 	},
 
 	async findByPrimaryId<F extends string>(params: PrimaryIdReadParams<F>): Promise<SelectFields<ProfileRow, F> | undefined> {
@@ -107,6 +151,10 @@ const overrides = {
 			.returning();
 
 		if (!data) return undefined;
+
+		// A newly added gated profile must refuse profile-less reads at once; inside a
+		// caller transaction the verdict drops only at the TTL (invalidate after commit).
+		if (tx === undefined) openAccountCache.delete(userId);
 
 		return applyFields(data, fields);
 	},
@@ -161,6 +209,8 @@ const overrides = {
 		const { fields } = parseStandardQuery(query);
 		const updated = await profiles.updateAndReturn({ primaryId: profileId, values, fields });
 		profileCache.delete(profileId);
+		// The projection may not name the owner, so every open verdict drops.
+		openAccountCache.clear();
 
 		return updated;
 	},
@@ -170,6 +220,7 @@ const overrides = {
 			where: and(eq(profiles.table.userId, userId), eq(profiles.table.id, profileId)),
 		});
 		profileCache.delete(profileId);
+		openAccountCache.delete(userId);
 	},
 };
 

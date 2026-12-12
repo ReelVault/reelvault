@@ -119,12 +119,12 @@ export async function assertMediaFileVisibleToProfile(profileId: string | undefi
 /**
  * A request that names no profile reads the catalog without any ceiling. That is fine for an account whose profiles are
  * all open, but on an account with a restricted or PIN-locked profile it would let a child skip the restriction by
- * leaving the profile out. Such an account must say which profile is reading.
+ * leaving the profile out. Such an account must say which profile is reading. The fully-open verdict is
+ * cached briefly (see `isOpenAccountCached`); a gated account is rechecked on every request.
  */
 export async function assertViewerProfileKnown(userId: string, profileId: string | undefined): Promise<void> {
 	if (profileId !== undefined) return;
 
-	const profiles = await profilesRepository.findByUserId(userId);
-	if (profiles.some((profile) => profile.policyId !== null || profile.pin !== null))
+	if (!(await profilesRepository.isOpenAccountCached(userId)))
 		throw new DomainError("unauthorized", "Active profile required", { code: "auth.profile_required" });
 }
