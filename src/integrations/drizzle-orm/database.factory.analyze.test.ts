@@ -19,6 +19,15 @@ function statRowCount(factory: DatabaseFactory): number {
 	return Number(row?.count);
 }
 
+function statForIndex(factory: DatabaseFactory, index: string): string {
+	const row = factory.sqlite.query("SELECT stat FROM sqlite_stat1 WHERE tbl = 'media_files' AND idx = ?").get(index) as Record<
+		string,
+		unknown
+	> | null;
+
+	return String(row?.stat);
+}
+
 test("first boot analyzes with a 1000-row sample and leaves the limit reset", () => {
 	const root = mkdtempSync(join(tmpdir(), "rv-first-boot-analyze-"));
 	const factory = new DatabaseFactory(join(root, "test.sqlite"));
@@ -38,6 +47,68 @@ test("first boot analyzes with a 1000-row sample and leaves the limit reset", ()
 		expect(sql.filter((statement) => statement === "PRAGMA analysis_limit = 0")).toEqual(["PRAGMA analysis_limit = 0"]);
 		expect(pragmaValue(factory, "analysis_limit")).toBe(0);
 		expect(statRowCount(factory)).toBe(22);
+	} finally {
+		factory.shutdown();
+		removeTreeSync(root);
+	}
+});
+
+test("analyzes media_files in full while other tables keep the 1000-row sample", async () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-chunked-analyze-"));
+	const factory = new DatabaseFactory(join(root, "test.sqlite"));
+	try {
+		factory.migrate();
+		const sqlite = factory.sqlite;
+		const insertedAt = 1_700_000_000;
+		sqlite.run("BEGIN");
+		try {
+			sqlite
+				.query(
+					"INSERT INTO libraries (id, name, type, created_at, updated_at) VALUES ('lib-a', 'A', 'movies', ?, ?), ('lib-b', 'B', 'movies', ?, ?)",
+				)
+				.run(insertedAt, insertedAt, insertedAt, insertedAt);
+			sqlite
+				.query(
+					"INSERT INTO metadata (id, stable_key, title, type, release_date, created_at, updated_at) VALUES ('meta-1', 'meta-1', 'Title', 'movie', '2020-01-01', ?, ?)",
+				)
+				.run(insertedAt, insertedAt);
+			sqlite
+				.query("INSERT INTO movies (id, stable_key, metadata_id, created_at, updated_at) VALUES ('movie-1', 'movie-1', 'meta-1', ?, ?)")
+				.run(insertedAt, insertedAt);
+			const insertFile = sqlite.query(
+				"INSERT INTO media_files (id, library_id, metadata_id, movie_id, file_path, file_name, file_size, is_default, created_at, updated_at) VALUES (?, ?, 'meta-1', 'movie-1', ?, ?, ?, 0, ?, ?)",
+			);
+			// 1,400 files in lib-a then 100 in lib-b (1,500 total): a 1,000-entry
+			// sample of a library-leading index stops inside lib-a's entries.
+			for (let i = 0; i < 1500; i++) {
+				insertFile.run(`mf-${i}`, i < 1400 ? "lib-a" : "lib-b", `/media/${i}.mkv`, `${i}.mkv`, 1000 + i, insertedAt + i, insertedAt + i);
+			}
+			sqlite.run("COMMIT");
+		} catch (error) {
+			sqlite.run("ROLLBACK");
+			throw error;
+		}
+		sqlite.run("DELETE FROM sqlite_stat1");
+
+		const originalRun = sqlite.run.bind(sqlite);
+		const runs = stubMethod(sqlite, "run", (sql: string) => originalRun(sql));
+		try {
+			await factory.analyzeChunked();
+		} finally {
+			runs.restore();
+		}
+
+		const sql = runs.calls.map(([statement]) => String(statement));
+		const mediaFilesAt = sql.indexOf('ANALYZE "media_files"');
+		expect(sql[mediaFilesAt - 1]).toBe("PRAGMA analysis_limit = 0");
+		expect(sql[mediaFilesAt + 1]).toBe("PRAGMA analysis_limit = 0");
+		const librariesAt = sql.indexOf('ANALYZE "libraries"');
+		expect(sql[librariesAt - 1]).toBe("PRAGMA analysis_limit = 1000");
+		// 1,500 rows over 2 libraries: the full walk reports the true average.
+		expect(statForIndex(factory, "media_files_library_id_idx")).toBe("1500 750 1");
+		expect(statForIndex(factory, "media_files_library_size_idx")).toBe("1500 750 1");
+		expect(statForIndex(factory, "media_files_library_created_idx")).toBe("1500 750 1");
+		expect(pragmaValue(factory, "analysis_limit")).toBe(0);
 	} finally {
 		factory.shutdown();
 		removeTreeSync(root);
