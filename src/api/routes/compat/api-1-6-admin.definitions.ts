@@ -1,9 +1,11 @@
-import { moved, type Rewrite, successReply, withBody } from "./api-1-6.utils";
+import { isRecord } from "@/utils/types/type.utils";
+import { type Composed, enc, moved, type Rewrite, successReply, withBody } from "./api-1-6.utils";
+import { composeDashboardView } from "./api-1-6-dashboard.utils";
 
 const DRY_RUN = withBody({ dryRun: true });
 
 /** The 1.6 admin routes of accounts, jobs, system diagnostics, settings, updates and storage. */
-export const ADMIN_REWRITES: readonly Rewrite[] = [
+export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	// Accounts and access.
 	moved("GET", "/admin/users/:userId/sessions", "/admin/sessions", {
 		query: (p) => ({ ...Object.fromEntries(p.query), userId: p.params.userId ?? "" }),
@@ -62,6 +64,18 @@ export const ADMIN_REWRITES: readonly Rewrite[] = [
 	moved("POST", "/admin/curation/findings/match", "/admin/curation/findings/bulk-match"),
 	moved("POST", "/admin/metadata/:id/merge/preview", "/admin/metadata/:id/merge", { body: DRY_RUN }),
 	moved("POST", "/admin/metadata/:id/split/preview", "/admin/metadata/:id/split", { body: DRY_RUN }),
+	{ method: "GET", from: "/admin/dashboard-view", run: (request, _parts, dispatch) => composeDashboardView(request, dispatch) },
+	moved("POST", "/admin/workers/purge-history", "/admin/jobs/bulk-delete"),
+	{
+		method: "DELETE",
+		from: "/admin/logs",
+		to: (p) => ({ method: "DELETE", path: `/admin/log-files/${enc(p.query.get("fileId") ?? "")}` }),
+		reply: successReply,
+	},
+	moved("PUT", "/admin/plugins/:pluginId/csp", "/admin/plugins/:pluginId", {
+		as: "PATCH",
+		body: (p) => ({ cspEnabled: isRecord(p.body) ? p.body.enabled : undefined }),
+	}),
 	// Updates: one install route with a target and a dry run.
 	moved("GET", "/admin/update/status", "/admin/update"),
 	moved("POST", "/admin/update/install/preview", "/admin/update/install", { body: DRY_RUN }),

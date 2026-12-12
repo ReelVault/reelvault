@@ -311,3 +311,30 @@ test("a legacy admin route answers an administrator from the 1.7 route it moved 
 
 	expect([stats.status, facets.status]).toEqual([200, 200]);
 });
+
+test("the 1.6 dashboard view composes the 1.7 resources into its six sections", async () => {
+	await insertUsers(client(), { id: "admin-2", name: "Admin Two", email: "admin2@example.com", emailVerified: true, role: "admin" });
+	await insertProfiles(client(), { id: "profile-admin-2", userId: "admin-2", name: "Admin Two" });
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession("admin-2", "admin"));
+	const cookie = "better-auth.session_token=admin-dash; current_profile_id=profile-admin-2";
+
+	const response = await legacy("GET", "/admin/dashboard-view", undefined, cookie);
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted()).toEqual(["audit", "libraries", "logs", "operations", "stats", "update"]);
+	expect(Array.isArray(body.libraries)).toBe(true);
+});
+
+test("deleting a log file by query keeps the 1.6 { success } answer and reports a missing file as 1.7 does", async () => {
+	await insertUsers(client(), { id: "admin-3", name: "Admin Three", email: "admin3@example.com", emailVerified: true, role: "admin" });
+	await insertProfiles(client(), { id: "profile-admin-3", userId: "admin-3", name: "Admin Three" });
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession("admin-3", "admin"));
+	const cookie = "better-auth.session_token=admin-logs; current_profile_id=profile-admin-3";
+
+	const response = await legacy("DELETE", "/admin/logs?fileId=missing.log", undefined, cookie);
+
+	expect(response.status).toBe(404);
+});
