@@ -3,6 +3,92 @@ import { clamp } from "@/utils/math/math.utils";
 import { isFiniteNumber } from "@/utils/types/type.utils";
 
 export function parseHlsBuffer(playlist: string, segmentDuration: number): HlsBufferAnalysis {
+	return scanHlsBuffer(playlist, segmentDuration, null);
+}
+
+/**
+ * Parses the playlist and builds the rewritten playlist in the same scan, so a
+ * cache miss pays one pass over the text instead of a rewrite pass per regex
+ * plus the parse. The rewrite matches the legacy two regex passes byte for
+ * byte on the shapes the fused scan reproduces; `rewritten` is `null` for the
+ * shapes it does not (unicode line separators, or a quoted `URI="..."` value
+ * spanning lines), where the caller applies the legacy rewrite to the raw
+ * text instead. The analysis is always populated from the raw text.
+ */
+export function parseHlsBufferWithRewrite(
+	playlist: string,
+	segmentDuration: number,
+	generation?: number,
+): { analysis: HlsBufferAnalysis; rewritten: string | null } {
+	const rewrite = createRewriteState(playlist, generation);
+	const analysis = scanHlsBuffer(playlist, segmentDuration, rewrite);
+
+	return { analysis, rewritten: finishRewrite(playlist, rewrite) };
+}
+
+interface HlsRewriteState {
+	generation: number | undefined;
+	uriAttributePositions: number[];
+	uriAttributeIndex: number;
+	carriageReturnPositions: number[];
+	carriageReturnIndex: number;
+	questionMarkPositions: number[];
+	questionMarkIndex: number;
+	parts: string[];
+	pendingStart: number;
+	questionSuffix: string;
+	ampersandSuffix: string;
+	fallback: boolean;
+}
+
+function createRewriteState(playlist: string, generation: number | undefined): HlsRewriteState {
+	let questionSuffix = "";
+	let ampersandSuffix = "";
+	if (generation !== undefined) {
+		questionSuffix = `?g=${generation}`;
+		ampersandSuffix = `&g=${generation}`;
+	}
+
+	const generationDefined = generation !== undefined;
+
+	return {
+		generation,
+		uriAttributePositions: collectPositions(playlist, 'URI="'),
+		uriAttributeIndex: 0,
+		carriageReturnPositions: generationDefined ? collectPositions(playlist, "\r") : [],
+		carriageReturnIndex: 0,
+		questionMarkPositions: generationDefined ? collectPositions(playlist, "?") : [],
+		questionMarkIndex: 0,
+		parts: [],
+		pendingStart: 0,
+		questionSuffix,
+		ampersandSuffix,
+		// The legacy second pass anchors after unicode line separators too, so a
+		// text containing one is left to the legacy rewrite.
+		fallback: generationDefined && (playlist.includes("\u2028") || playlist.includes("\u2029")),
+	};
+}
+
+function collectPositions(playlist: string, needle: string): number[] {
+	const positions: number[] = [];
+	let from = 0;
+	for (;;) {
+		const index = playlist.indexOf(needle, from);
+		if (index === -1) return positions;
+		positions.push(index);
+		from = index + 1;
+	}
+}
+
+function finishRewrite(playlist: string, rewrite: HlsRewriteState): string | null {
+	if (rewrite.fallback) return null;
+	if (rewrite.parts.length === 0) return playlist;
+	rewrite.parts.push(playlist.slice(rewrite.pendingStart));
+
+	return rewrite.parts.join("");
+}
+
+function scanHlsBuffer(playlist: string, segmentDuration: number, rewrite: HlsRewriteState | null): HlsBufferAnalysis {
 	const segments: HlsBufferedSegment[] = [];
 	let pendingDuration: number | null = null;
 	let complete = false;
@@ -14,7 +100,10 @@ export function parseHlsBuffer(playlist: string, segmentDuration: number): HlsBu
 		const rawLineEnd = newlineIndex === -1 ? playlist.length : newlineIndex;
 		const lineStart = trimmedLineStart(playlist, position, rawLineEnd);
 		const lineEnd = trimmedLineEnd(playlist, lineStart, rawLineEnd);
+		const sliceStart = position;
 		position = Math.min(rawLineEnd + 1, playlist.length);
+
+		emitRewrittenLine(playlist, rewrite, sliceStart, rawLineEnd);
 
 		if (lineStart >= lineEnd) continue;
 
@@ -46,6 +135,146 @@ export function parseHlsBuffer(playlist: string, segmentDuration: number): HlsBu
 		bufferedSeconds,
 		bufferedUntil,
 	};
+}
+
+// Emits one raw line (its `\n` terminator stays in the pending span) into the
+// rewritten parts, applying the legacy passes in order: quoted `URI="..."`
+// values first, then the generation suffix on each rewritten line that does
+// not start with `#` or whitespace. Unchanged spans accumulate in
+// `pendingStart` so a typical segment line costs one slice plus the suffix.
+function emitRewrittenLine(playlist: string, rewrite: HlsRewriteState | null, lineStart: number, lineEnd: number): void {
+	if (rewrite === null || rewrite.fallback) return;
+
+	while (rewrite.uriAttributeIndex < rewrite.uriAttributePositions.length) {
+		const uriPosition = rewrite.uriAttributePositions[rewrite.uriAttributeIndex];
+		if (uriPosition === undefined || uriPosition >= lineStart) break;
+		rewrite.uriAttributeIndex++;
+	}
+
+	const uriPosition = rewrite.uriAttributePositions[rewrite.uriAttributeIndex];
+	if (uriPosition !== undefined && uriPosition < lineEnd) {
+		emitUriAttributeLine(playlist, rewrite, lineStart, lineEnd);
+		return;
+	}
+
+	if (rewrite.generation === undefined) return;
+	emitGenerationSuffixes(playlist, rewrite, lineStart, lineEnd);
+}
+
+function emitUriAttributeLine(playlist: string, rewrite: HlsRewriteState, lineStart: number, lineEnd: number): void {
+	const rewrittenLine = rewriteUriAttributesInLine(playlist.slice(lineStart, lineEnd), rewrite);
+	if (rewrittenLine === null) {
+		rewrite.fallback = true;
+		return;
+	}
+
+	const line = rewrite.generation === undefined ? rewrittenLine : applyGenerationSuffixes(rewrittenLine, rewrite);
+	if (lineStart > rewrite.pendingStart) rewrite.parts.push(playlist.slice(rewrite.pendingStart, lineStart));
+	rewrite.parts.push(line);
+	rewrite.pendingStart = lineEnd;
+}
+
+// The legacy first pass on one line. `null` means a `URI="` value has no
+// closing quote on this line, so its match (if any) spans lines and the
+// caller falls back to the legacy rewrite over the whole text.
+function rewriteUriAttributesInLine(text: string, rewrite: HlsRewriteState): string | null {
+	const parts: string[] = [];
+	let searchFrom = 0;
+	let lastEmit = 0;
+	for (;;) {
+		const open = text.indexOf('URI="', searchFrom);
+		if (open === -1) break;
+		const contentStart = open + 5;
+		const closing = text.indexOf('"', contentStart);
+		if (closing === -1) return null;
+		if (closing === contentStart) {
+			searchFrom = open + 1;
+			continue;
+		}
+
+		const uri = text.slice(contentStart, closing);
+		const segmentUri = uri === "init.mp4" ? "segments/init.mp4" : uri;
+		const replacedUri = withGenerationSuffix(segmentUri, rewrite);
+		if (replacedUri !== uri) {
+			parts.push(text.slice(lastEmit, open), `URI="${replacedUri}"`);
+			lastEmit = closing + 1;
+		}
+		searchFrom = closing + 1;
+	}
+
+	if (parts.length === 0) return text;
+	parts.push(text.slice(lastEmit));
+
+	return parts.join("");
+}
+
+function withGenerationSuffix(uri: string, rewrite: HlsRewriteState): string {
+	if (rewrite.generation === undefined) return uri;
+
+	return `${uri}${uri.includes("?") ? rewrite.ampersandSuffix : rewrite.questionSuffix}`;
+}
+
+// The legacy second pass on one already-rewritten line: a `\r` inside the line
+// starts a new candidate line, exactly as the multiline `^` anchor did.
+function applyGenerationSuffixes(text: string, rewrite: HlsRewriteState): string {
+	const parts: string[] = [];
+	let candidate = 0;
+	let lastEmit = 0;
+	while (candidate < text.length) {
+		const carriageReturn = text.indexOf("\r", candidate);
+		const extentEnd = carriageReturn === -1 ? text.length : carriageReturn;
+		if (isGenerationTarget(text, candidate, extentEnd)) {
+			const subLine = text.slice(candidate, extentEnd);
+			parts.push(text.slice(lastEmit, extentEnd), subLine.includes("?") ? rewrite.ampersandSuffix : rewrite.questionSuffix);
+			lastEmit = extentEnd;
+		}
+		candidate = extentEnd === text.length ? text.length : extentEnd + 1;
+	}
+
+	if (parts.length === 0) return text;
+	parts.push(text.slice(lastEmit));
+
+	return parts.join("");
+}
+
+// The legacy second pass over a raw line that contains no `URI="`, tracked in
+// raw coordinates so the pending span stays one slice up to each insertion.
+function emitGenerationSuffixes(playlist: string, rewrite: HlsRewriteState, lineStart: number, lineEnd: number): void {
+	let candidate = lineStart;
+	while (candidate < lineEnd) {
+		while (rewrite.carriageReturnIndex < rewrite.carriageReturnPositions.length) {
+			const carriageReturn = rewrite.carriageReturnPositions[rewrite.carriageReturnIndex];
+			if (carriageReturn === undefined || carriageReturn >= candidate) break;
+			rewrite.carriageReturnIndex++;
+		}
+
+		const carriageReturn = rewrite.carriageReturnPositions[rewrite.carriageReturnIndex];
+		const extentEnd = carriageReturn !== undefined && carriageReturn < lineEnd ? carriageReturn : lineEnd;
+		if (isGenerationTarget(playlist, candidate, extentEnd)) {
+			rewrite.parts.push(playlist.slice(rewrite.pendingStart, extentEnd), generationSuffixFor(rewrite, candidate, extentEnd));
+			rewrite.pendingStart = extentEnd;
+		}
+		candidate = extentEnd === lineEnd ? lineEnd : extentEnd + 1;
+	}
+}
+
+function generationSuffixFor(rewrite: HlsRewriteState, start: number, end: number): string {
+	while (rewrite.questionMarkIndex < rewrite.questionMarkPositions.length) {
+		const questionMark = rewrite.questionMarkPositions[rewrite.questionMarkIndex];
+		if (questionMark === undefined || questionMark >= start) break;
+		rewrite.questionMarkIndex++;
+	}
+
+	const questionMark = rewrite.questionMarkPositions[rewrite.questionMarkIndex];
+
+	return questionMark !== undefined && questionMark < end ? rewrite.ampersandSuffix : rewrite.questionSuffix;
+}
+
+function isGenerationTarget(text: string, start: number, end: number): boolean {
+	if (start >= end) return false;
+	const code = text.charCodeAt(start);
+
+	return code !== 35 && !isTrimSpace(code);
 }
 
 export function isPositionBuffered(analysis: HlsBufferAnalysis, position: number): boolean {

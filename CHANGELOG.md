@@ -58,6 +58,7 @@
 
 ### Performance
 
+- **A playlist cache miss rewrites and parses in one scan** — segment URIs are emitted while the playlist is parsed, with the old rewrite kept as a fallback for exotic input. Miss at 1,800 segments: **379 → 277 µs** (−28%) for a tagged generation, **334 → 209 µs** (−38%) without one; 60 golden rows and 4,000 fuzzed playlists byte-identical.
 - **Blob responses skip the compression negotiation they never used** — segments and playlists returned as Blob hit an early return instead of being unwrapped and stringified only to be discarded. Playlist Blob: **2,107 → 1,823 ns** (−13%), segment Blob: **2,032 → 1,741 ns** (−14%); 12 golden response rows byte-identical, string/JSON controls unchanged.
 - **Segment serving skips two small allocations per request** — the access guard reads the cache before falling back to `getOrSet`, and response headers are assigned directly instead of iterating an entries list. Guard hit at cache level: **~52 → ~25 ns**; header build: **~178 → ~88 ns**; decisions and headers identical, one loader call per miss preserved.
 - **Segment and playlist existence checks stop building full stats** — a bounded `exists()` behind the same storage-health gate replaces the stat probe. Existing file: **~10 → ~1.65 µs**, missing: **~12.5 → ~2.2 µs**, about **7.6 µs less per segment request**; outcomes identical, including degraded storage.

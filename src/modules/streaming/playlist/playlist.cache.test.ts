@@ -136,6 +136,123 @@ describe("playlist file cache", () => {
 	});
 });
 
+describe("playlist file cache rewrite corpus", () => {
+	// Expected playlists are literal outputs of the legacy two-pass rewrite,
+	// captured before the fused parse-and-rewrite scan replaced it: the fused
+	// scan must reproduce them byte for byte, generation suffixes included.
+	const corpus: Array<{
+		name: string;
+		body: string;
+		generation: number | undefined;
+		expectedPlaylist: string;
+		expectedSegmentIndexes: number[];
+	}> = [
+		{
+			name: "a basic playlist at generation 3",
+			body: playlistBody,
+			generation: 3,
+			expectedPlaylist:
+				"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.0,\nsegments/seg_0.m4s?g=3\n#EXTINF:4.0,\nsegments/seg_1.m4s?g=3\n",
+			expectedSegmentIndexes: [0, 1],
+		},
+		{
+			name: "a basic playlist without a generation",
+			body: playlistBody,
+			generation: undefined,
+			expectedPlaylist:
+				"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.0,\nsegments/seg_0.m4s\n#EXTINF:4.0,\nsegments/seg_1.m4s\n",
+			expectedSegmentIndexes: [0, 1],
+		},
+		{
+			name: "a CRLF playlist at generation 3",
+			body: '#EXTM3U\r\n#EXT-X-TARGETDURATION:4\r\n#EXT-X-MAP:URI="init.mp4"\r\n#EXTINF:4.0,\r\nsegments/seg_0.m4s?token=abc\r\n\r\n#EXTINF:4.0,\r\nsegments/seg_1.m4s\r\n#EXT-X-ENDLIST\r\n',
+			generation: 3,
+			expectedPlaylist:
+				'#EXTM3U\r\n#EXT-X-TARGETDURATION:4\r\n#EXT-X-MAP:URI="segments/init.mp4?g=3"\r\n#EXTINF:4.0,\r\nsegments/seg_0.m4s?token=abc&g=3\r\n\r\n#EXTINF:4.0,\r\nsegments/seg_1.m4s?g=3\r\n#EXT-X-ENDLIST\r\n',
+			expectedSegmentIndexes: [0, 1],
+		},
+		{
+			name: "a CRLF playlist without a generation still remaps the init URI",
+			body: '#EXTM3U\r\n#EXT-X-TARGETDURATION:4\r\n#EXT-X-MAP:URI="init.mp4"\r\n#EXTINF:4.0,\r\nsegments/seg_0.m4s?token=abc\r\n\r\n#EXTINF:4.0,\r\nsegments/seg_1.m4s\r\n#EXT-X-ENDLIST\r\n',
+			generation: undefined,
+			expectedPlaylist:
+				'#EXTM3U\r\n#EXT-X-TARGETDURATION:4\r\n#EXT-X-MAP:URI="segments/init.mp4"\r\n#EXTINF:4.0,\r\nsegments/seg_0.m4s?token=abc\r\n\r\n#EXTINF:4.0,\r\nsegments/seg_1.m4s\r\n#EXT-X-ENDLIST\r\n',
+			expectedSegmentIndexes: [0, 1],
+		},
+		{
+			name: "mixed tags and duplicate URIs at generation 3",
+			body: '#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXT-X-MAP:URI="init.mp4"\n#EXT-X-KEY:METHOD=AES-128,URI="https://keys.example/key.bin?k=1"\n#EXT-X-MEDIA:TYPE=AUDIO,URI="audio.m3u8",GROUP-ID="aud"\n#EXT-X-SESSION-DATA:DATA-ID="x",URI="init.mp4",URI="other.m3u8?x=1"\n#EXTINF:4.000,\nseg_0.m4s\n#EXTINF:4.000,\nseg_0.m4s\n#EXTINF:4.000,\ninit.mp4\n#EXT-X-MAP:URI="init.mp4?x=1"\n#EXT-X-MAP:URI=""\n#EXT-X-DISCONTINUITY\n#EXTINF:4.000,\nseg_1.m4s\n#EXT-X-ENDLIST\n',
+			generation: 3,
+			expectedPlaylist:
+				'#EXTM3U\n#EXT-X-MAP:URI="segments/init.mp4?g=3"\n#EXT-X-MAP:URI="segments/init.mp4?g=3"\n#EXT-X-KEY:METHOD=AES-128,URI="https://keys.example/key.bin?k=1&g=3"\n#EXT-X-MEDIA:TYPE=AUDIO,URI="audio.m3u8?g=3",GROUP-ID="aud"\n#EXT-X-SESSION-DATA:DATA-ID="x",URI="segments/init.mp4?g=3",URI="other.m3u8?x=1&g=3"\n#EXTINF:4.000,\nseg_0.m4s?g=3\n#EXTINF:4.000,\nseg_0.m4s?g=3\n#EXTINF:4.000,\ninit.mp4?g=3\n#EXT-X-MAP:URI="init.mp4?x=1&g=3"\n#EXT-X-MAP:URI=""\n#EXT-X-DISCONTINUITY\n#EXTINF:4.000,\nseg_1.m4s?g=3\n#EXT-X-ENDLIST\n',
+			expectedSegmentIndexes: [0, 1],
+		},
+		{
+			name: "URI-less and garbage lines at generation 3",
+			body: '#EXTM3U\n\n   \n\t\n#EXTINF:4.0,\n  seg_9.m4s\n#EXTINF:4.0,\nseg_8.m4s  \ngarbage line here\n#EXTINF:4.0,\nseg_7.m4s\n  URI="init.mp4"\nURI="init.mp4"\n# a comment URI="init.mp4" tail\n',
+			generation: 3,
+			expectedPlaylist:
+				'#EXTM3U\n\n   \n\t\n#EXTINF:4.0,\n  seg_9.m4s\n#EXTINF:4.0,\nseg_8.m4s  ?g=3\ngarbage line here?g=3\n#EXTINF:4.0,\nseg_7.m4s?g=3\n  URI="segments/init.mp4?g=3"\nURI="segments/init.mp4?g=3"&g=3\n# a comment URI="segments/init.mp4?g=3" tail\n',
+			expectedSegmentIndexes: [7, 8, 9],
+		},
+		{
+			name: "a header-only playlist with no segments at generation 3",
+			body: "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-ENDLIST\n",
+			generation: 3,
+			expectedPlaylist: "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-ENDLIST\n",
+			expectedSegmentIndexes: [],
+		},
+		{
+			name: "trailing garbage with an unterminated URI at generation 3",
+			body: '#EXTM3U\n#EXTINF:4,\nseg_0.m4s\n#EXT-X-ENDLIST\nGARBAGE!!!\ntruncated URI="init.mp4',
+			generation: 3,
+			expectedPlaylist: '#EXTM3U\n#EXTINF:4,\nseg_0.m4s?g=3\n#EXT-X-ENDLIST\nGARBAGE!!!?g=3\ntruncated URI="init.mp4?g=3',
+			expectedSegmentIndexes: [0],
+		},
+		{
+			name: "a quoted URI spanning lines at generation 3",
+			body: '#EXTM3U\n#EXT-X-MAP:URI="init\n.mp4"\n#EXTINF:4,\nseg_0.m4s\n',
+			generation: 3,
+			expectedPlaylist: '#EXTM3U\n#EXT-X-MAP:URI="init\n.mp4?g=3"&g=3\n#EXTINF:4,\nseg_0.m4s?g=3\n',
+			expectedSegmentIndexes: [0],
+		},
+		{
+			name: "segment queries at generation 3",
+			body: '#EXTINF:4,\nsegments/seg_0.m4s?token=abc&x=1\n#EXTINF:4,\nseg_1.m4s?\n#EXTINF:4,\nseg_2.m4s?x=URI="init.mp4"\n',
+			generation: 3,
+			expectedPlaylist:
+				'#EXTINF:4,\nsegments/seg_0.m4s?token=abc&x=1&g=3\n#EXTINF:4,\nseg_1.m4s?&g=3\n#EXTINF:4,\nseg_2.m4s?x=URI="segments/init.mp4?g=3"&g=3\n',
+			expectedSegmentIndexes: [0, 1, 2],
+		},
+		{
+			name: "carriage returns inside a line at generation 3",
+			body: "#EXTINF:4,\nseg_1.m4s?x\rfoo\n#EXTINF:4,\nseg_3.m4s\rseg_4.m4s\n#EXTINF:4,\rseg_5.m4s\r",
+			generation: 3,
+			expectedPlaylist: "#EXTINF:4,\nseg_1.m4s?x&g=3\rfoo?g=3\n#EXTINF:4,\nseg_3.m4s?g=3\rseg_4.m4s?g=3\n#EXTINF:4,\rseg_5.m4s?g=3\r",
+			expectedSegmentIndexes: [],
+		},
+		{
+			name: "an empty playlist at generation 3",
+			body: "",
+			generation: 3,
+			expectedPlaylist: "",
+			expectedSegmentIndexes: [],
+		},
+	];
+
+	for (const row of corpus) {
+		test(`returns the corpus playlist, raw text and analysis for ${row.name}`, async () => {
+			const { cache } = countingCache(row.body);
+
+			const result = expectOk(await cache.read("s1", playlistPath, 4, row.generation));
+
+			expect(result.raw).toBe(row.body);
+			expect(await result.playlist.text()).toBe(row.expectedPlaylist);
+			expect(result.analysis.segments.map((segment) => segment.index)).toEqual(row.expectedSegmentIndexes);
+		});
+	}
+});
+
 describe("playlist file cache read counts, eviction and invalidation", () => {
 	test("reads the playlist file once for five reads at one generation", async () => {
 		const { cache, reads } = countingCache(playlistBody);

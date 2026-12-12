@@ -5,6 +5,7 @@ import {
 	getBufferedSeekStart,
 	isPositionBuffered,
 	parseHlsBuffer,
+	parseHlsBufferWithRewrite,
 } from "@/modules/streaming/buffer/hls-buffer.utils";
 import type { HlsBufferAnalysis, HlsBufferedSegment, HlsBufferRange } from "@/modules/streaming/streaming.types";
 
@@ -258,5 +259,19 @@ describe("HLS buffering", () => {
 
 	it.each(equalityCases)("reproduces the split-based analysis for $name", ({ playlist, segmentDuration }) => {
 		expect(parseHlsBuffer(playlist, segmentDuration)).toEqual(referenceHlsBufferAnalysis(playlist, segmentDuration));
+	});
+
+	it("rewrites segment URIs while parsing the playlist in one scan", () => {
+		const { analysis, rewritten } = parseHlsBufferWithRewrite("#EXTINF:4,\nseg_0.m4s\n", 4, 3);
+
+		expect(rewritten).toBe("#EXTINF:4,\nseg_0.m4s?g=3\n");
+		expect(analysis.segments.map((segment) => segment.index)).toEqual([0]);
+	});
+
+	it("leaves a playlist with a unicode line separator to the legacy rewrite", () => {
+		const { analysis, rewritten } = parseHlsBufferWithRewrite("#EXTINF:4,\nseg_0.m4s\u2028seg_1.m4s\n", 4, 3);
+
+		expect(rewritten).toBeNull();
+		expect(analysis.segments).toEqual([]);
 	});
 });

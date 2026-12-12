@@ -1,5 +1,5 @@
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
-import { parseHlsBuffer } from "@/modules/streaming/buffer/hls-buffer.utils";
+import { parseHlsBuffer, parseHlsBufferWithRewrite } from "@/modules/streaming/buffer/hls-buffer.utils";
 import type { HlsBufferAnalysis } from "@/modules/streaming/streaming.types";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
@@ -52,6 +52,10 @@ function withGeneration(uri: string, generation?: number): string {
  * bytes, so every URI (the init `URI=` attribute and each segment line) is
  * cache-busted by the session generation: a browser holding an old segment
  * URL can never serve those bytes for the new one.
+ *
+ * This two-pass rewrite is the fallback for the playlist shapes the fused
+ * parse-and-rewrite scan (`parseHlsBufferWithRewrite`) does not reproduce;
+ * the cache miss normally uses that single scan.
  */
 function rewriteSegmentUris(playlist: string, generation?: number): string {
 	return playlist
@@ -107,10 +111,11 @@ export class PlaylistFileCache {
 			return { ok: false, error, analysis: parseHlsBuffer("", segmentDuration) };
 		}
 
+		const { analysis, rewritten } = parseHlsBufferWithRewrite(raw, segmentDuration, generation);
 		const views: PlaylistViews = {
 			raw,
-			playlist: new Blob([rewriteSegmentUris(raw, generation)], { type: "application/x-mpegURL" }),
-			analysis: parseHlsBuffer(raw, segmentDuration),
+			playlist: new Blob([rewritten ?? rewriteSegmentUris(raw, generation)], { type: "application/x-mpegURL" }),
+			analysis,
 		};
 		if (stats) this.entries.set(sessionId, { stats, segmentDuration, generation, views });
 
