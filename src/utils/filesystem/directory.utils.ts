@@ -9,7 +9,7 @@ import { isMissingFile } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { withStorageHealth } from "@/utils/storage/storage-health.ports";
 import { statWithTimeout } from "./file.utils";
-import { isVideoFile, resolveConfinedRealPath } from "./path.utils";
+import { type ConfinedRealPath, type ConfinedRealPathResolver, createConfinedRealPathResolver, isVideoFile } from "./path.utils";
 
 const logger = createLogger("DirUtils");
 
@@ -81,16 +81,30 @@ export async function listDirectoryEntries(directory: string): Promise<Directory
 const DIRECTORY_LISTING_TTL_MS = 60_000;
 const DIRECTORY_LISTING_MAX_SIZE = 2_048;
 const DIRECTORY_LISTING_MAX_WEIGHT_BYTES = 8 * 1024 * 1024;
+/**
+ * Heap allowance per entry beyond its name characters: the entry object, its
+ * array slot and the string header. Names are weighed at 2 bytes per code
+ * unit — the UTF-16 width a non-ASCII name takes — so one allowance covers
+ * both widths. Measured against real readdir listings of 50k entries, the
+ * old name-length-only weight under-weighed the heap by 2.6–14.4×; this
+ * weight tracks it within roughly ±25% across short, typical, long and
+ * non-ASCII names.
+ */
+const DIRECTORY_ENTRY_BYTES = 96;
+
+/** Heap weight of one cached directory listing (see {@link DIRECTORY_ENTRY_BYTES}). */
+export function weighDirectoryEntries(entries: readonly DirectoryEntry[]): number {
+	let bytes = 0;
+	for (const entry of entries) bytes += entry.name.length * 2 + DIRECTORY_ENTRY_BYTES;
+
+	return bytes;
+}
+
 const directoryListingCache = new MemoryCache<DirectoryEntry[]>({
 	ttlMs: DIRECTORY_LISTING_TTL_MS,
 	maxSize: DIRECTORY_LISTING_MAX_SIZE,
 	maxWeight: DIRECTORY_LISTING_MAX_WEIGHT_BYTES,
-	weigh: (entries) => {
-		let bytes = 0;
-		for (const entry of entries) bytes += entry.name.length;
-
-		return bytes;
-	},
+	weigh: weighDirectoryEntries,
 	name: "directory-listings",
 });
 
@@ -319,18 +333,37 @@ function collectGlobPaths(
 const ESCAPED_LINK_WARNING_LIMIT = 20;
 
 /**
- * Admits one globbed path: its real path must stay inside `basePath` and not
- * have been admitted before (the same file reached through a link). Broken
- * or vanished entries and duplicates are skipped silently; an escaping real
- * path is skipped with a bounded warning.
+ * Paths held while confinement checks run for a glob batch. The checks are
+ * bounded by IO concurrency; the batch only bounds how many globbed paths
+ * wait before their admitted subset is yielded.
  */
-async function admitConfinedPath(
+const CONFINEMENT_BATCH_SIZE = 512;
+
+/** Per-scan admission state: one root resolution and dedupe/warning counters shared by every glob of the scan. */
+interface GlobAdmissionState {
+	basePath: string;
+	resolveConfined: ConfinedRealPathResolver;
+	seenRealPaths: Set<string>;
+	warnings: { escaped: number };
+	ioConcurrency: number;
+	signal?: AbortSignal | undefined;
+}
+
+/**
+ * Decides one candidate whose confinement is already resolved: its real path
+ * must stay inside `basePath` and not have been admitted before (the same
+ * file reached through a link). Broken or vanished entries and duplicates
+ * are skipped silently; an escaping real path is skipped with a bounded
+ * warning. Decisions run in batch order in {@link admitBatch}, so the
+ * dedupe winner and the warning order match a serial scan.
+ */
+function admitConfinedPath(
 	fullPath: string,
 	basePath: string,
+	confined: ConfinedRealPath,
 	seenRealPaths: Set<string>,
 	warnings: { escaped: number },
-): Promise<boolean> {
-	const confined = await resolveConfinedRealPath(fullPath, [basePath]);
+): boolean {
 	if (confined.status === "missing") return false;
 
 	if (confined.status === "escaped") {
@@ -351,6 +384,26 @@ async function admitConfinedPath(
 	seenRealPaths.add(confined.path);
 
 	return true;
+}
+
+/**
+ * Admits one batch of globbed paths. The per-file confinement checks run
+ * concurrently, bounded by IO concurrency; the decisions are then applied
+ * in batch order, so admitted paths keep glob order regardless of which
+ * check finished first.
+ */
+async function admitBatch(paths: readonly string[], state: GlobAdmissionState): Promise<string[]> {
+	const confinedResults = await mapConcurrent(paths, state.ioConcurrency, (fullPath) => state.resolveConfined(fullPath), state.signal);
+	const admitted: string[] = [];
+	for (let index = 0; index < paths.length; index++) {
+		const fullPath = paths[index];
+		const confined = confinedResults[index];
+		if (!(fullPath && confined)) continue;
+
+		if (admitConfinedPath(fullPath, state.basePath, confined, state.seenRealPaths, state.warnings)) admitted.push(fullPath);
+	}
+
+	return admitted;
 }
 
 /** Depth of a globbed relative path, from its separator count. */
@@ -384,16 +437,32 @@ async function* iterateGlob(
 	// (e.g. the images dir with its .tmp/.cache) opt back in via options.dot.
 	const dot = options?.dot ?? false;
 	const globs = getGlobsForExtensions(extensions, !dot);
-	const seenRealPaths = new Set<string>();
-	const warnings = { escaped: 0 };
+	// One resolver for the whole scan: the root realpath is paid once here
+	// instead of once per file (see createConfinedRealPathResolver).
+	const admission: GlobAdmissionState = {
+		basePath,
+		resolveConfined: createConfinedRealPathResolver([basePath]),
+		seenRealPaths: new Set<string>(),
+		warnings: { escaped: 0 },
+		ioConcurrency: systemResourcesService.getIoConcurrency(),
+		signal,
+	};
 	for (const glob of globs) {
+		let batch: string[] = [];
 		for await (const file of glob.scan({ cwd: basePath, onlyFiles: true, dot, followSymlinks: true })) {
 			if (signal?.aborted) throw signal.reason ?? new Error("Operation aborted");
 
 			if (globRelativeDepth(file) > maxDepth) continue;
 
-			const fullPath = join(basePath, file);
-			if (await admitConfinedPath(fullPath, basePath, seenRealPaths, warnings)) yield fullPath;
+			batch.push(join(basePath, file));
+			if (batch.length >= CONFINEMENT_BATCH_SIZE) {
+				const admitted = await admitBatch(batch, admission);
+				batch = [];
+				yield* admitted;
+			}
+		}
+		if (batch.length > 0) {
+			yield* await admitBatch(batch, admission);
 		}
 	}
 }

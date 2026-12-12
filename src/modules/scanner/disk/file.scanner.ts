@@ -1,10 +1,15 @@
 import { basename, relative, resolve } from "node:path";
-import { sleep } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { boundScanMaxDepth, SCAN_DEFAULT_RULES_OPT_OUT, SCAN_YIELD_INTERVAL } from "@/modules/scanner/utils/scanner.utils";
+import {
+	boundScanMaxDepth,
+	SCAN_DEFAULT_RULES_OPT_OUT,
+	SCAN_YIELD_CHECK_EVERY,
+	SCAN_YIELD_SLICE_MS,
+} from "@/modules/scanner/utils/scanner.utils";
 import { resolveScanIgnorePatterns, resolveScanMaxDepth } from "@/services/policies/library-policy.service";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent, PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { type ScannedFileEntry, scanFiles, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
@@ -92,13 +97,13 @@ export class FileScannerService {
 	): Promise<Map<string, T>> {
 		const scanned = await this.scanRoots(options, scanRoot, pathOf);
 		const unique = new Map<string, T>();
-		let processed = 0;
+		const yieldLoop = createLoopYielder(SCAN_YIELD_SLICE_MS, { checkEvery: SCAN_YIELD_CHECK_EVERY, primitive: "turn" });
 		for (const entries of scanned) {
 			for (const entry of entries) {
 				const resolvedPath = resolve(pathOf(entry));
 				if (!unique.has(resolvedPath)) unique.set(resolvedPath, withResolvedPath(entry, resolvedPath));
-				processed++;
-				if (processed % SCAN_YIELD_INTERVAL === 0) await sleep(0);
+				const handedBack = yieldLoop();
+				if (handedBack) await handedBack;
 			}
 		}
 

@@ -3,8 +3,11 @@ import { resolve } from "node:path";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 
-/** Items a scan loop handles between `sleep(0)` yields, so a large library walk cannot hold the event loop. */
-export const SCAN_YIELD_INTERVAL = 5_000;
+/** Work between event-loop hand-backs during a scan, so a large library walk cannot hold the loop (the retention prune's slice). */
+export const SCAN_YIELD_SLICE_MS = 2;
+
+/** Files a scan loop handles between clock checks while time-slicing. */
+export const SCAN_YIELD_CHECK_EVERY = 500;
 
 /**
  * A configured pattern list containing this sentinel opts out of the fixed

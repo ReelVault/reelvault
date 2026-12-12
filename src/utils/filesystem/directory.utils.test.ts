@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Glob } from "bun";
 import { registerStorageHealthPort, type StorageHealthPort } from "@/utils/storage/storage-health.ports";
 import {
 	createDirectory,
@@ -14,8 +15,11 @@ import {
 	removeTree,
 	scanFiles,
 	scanFilesWithStats,
+	weighDirectoryEntries,
 } from "./directory.utils";
 import { readFile } from "./file.utils";
+
+const MOVIE_FILE_INDEX_PATTERN = /movie-(\d+)\.mp4$/;
 
 describe("directory entries", () => {
 	test("reports each entry's name and type, and an unreadable directory as undefined", async () => {
@@ -53,6 +57,24 @@ describe("listDirectoryEntriesCached", () => {
 			readdirSpy.mockRestore();
 			await removeTree(root);
 		}
+	});
+});
+
+describe("weighDirectoryEntries", () => {
+	test("weighs a listing by each name at twice its length plus 96 bytes per entry", () => {
+		const entries = [
+			{ name: "ab", isFile: true, isDirectory: false },
+			{ name: "abcd", isFile: false, isDirectory: true },
+		];
+
+		expect(weighDirectoryEntries(entries)).toBe(204);
+	});
+
+	test("weighs four entries at four times one entry with the same name", () => {
+		const entry = { name: "movie.mkv", isFile: true, isDirectory: false };
+
+		expect(weighDirectoryEntries([entry])).toBe(114);
+		expect(weighDirectoryEntries([entry, entry, entry, entry])).toBe(456);
 	});
 });
 
@@ -298,6 +320,66 @@ describe("scanFiles through links", () => {
 			// instead of ending: a hang then fails this test instead of the suite.
 			const files = await scanFiles(root, ["mp4"], 10, AbortSignal.timeout(2_000));
 			expect(files).toEqual([join(root, "movie.mp4")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+});
+
+describe("scanFiles confinement admission", () => {
+	test("resolves the scan root once for a whole scan", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-root-count-"));
+		const nested = join(root, "sub");
+		await createDirectory(nested);
+		await Promise.all([
+			writeFile(join(root, "a.mp4"), "a"),
+			writeFile(join(root, "b.mp4"), "b"),
+			writeFile(join(nested, "c.mp4"), "c"),
+			writeFile(join(nested, "d.mp4"), "d"),
+		]);
+
+		const fsPromises = await import("node:fs/promises");
+		const realpathSpy = spyOn(fsPromises, "realpath");
+		try {
+			const files = await scanFiles(root, ["mp4"]);
+
+			expect(files.toSorted()).toEqual([join(root, "a.mp4"), join(root, "b.mp4"), join(nested, "c.mp4"), join(nested, "d.mp4")]);
+			expect(realpathSpy.mock.calls.filter(([path]) => path === root)).toHaveLength(1);
+		} finally {
+			realpathSpy.mockRestore();
+			await removeTree(root);
+		}
+	});
+
+	test("keeps glob order when later files finish confinement first", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-order-"));
+		const fileCount = 24;
+		try {
+			await Promise.all(
+				Array.from({ length: fileCount }, (_, index) => writeFile(join(root, `movie-${String(index).padStart(2, "0")}.mp4`), "video")),
+			);
+			const globbed = await Array.fromAsync(new Glob("**/*.mp4").scan({ cwd: root, onlyFiles: true, dot: false, followSymlinks: true }));
+			const expected = globbed.map((file) => join(root, file));
+
+			const fsPromises = await import("node:fs/promises");
+			// A single-signature view of the overloaded realpath so the spy can
+			// delay it: mockImplementation must accept the full overload set of
+			// the fs/promises binding, whose buffer-returning overload this
+			// delaying wrapper does not implement. The scan only ever calls
+			// realpath with a string path and reads a string back.
+			const fsWithStringRealpath: { realpath: (path: string) => Promise<string> } = fsPromises;
+			const originalRealpath = fsWithStringRealpath.realpath;
+			const realpathSpy = spyOn(fsWithStringRealpath, "realpath").mockImplementation(async (path) => {
+				const match = MOVIE_FILE_INDEX_PATTERN.exec(path);
+				if (match?.[1]) await Bun.sleep((fileCount - Number(match[1])) * 2);
+
+				return await originalRealpath(path);
+			});
+			try {
+				expect(await scanFiles(root, ["mp4"])).toEqual(expected);
+			} finally {
+				realpathSpy.mockRestore();
+			}
 		} finally {
 			await removeTree(root);
 		}

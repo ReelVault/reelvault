@@ -1,10 +1,18 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { seededRandom } from "../../../tests/helpers/random.helper";
-import { getFileNameWithoutExt, isSubpath, isVideoFile, normalizePath, resolveConfinedRealPath, resolveWithin } from "./path.utils";
+import {
+	createConfinedRealPathResolver,
+	getFileNameWithoutExt,
+	isSubpath,
+	isVideoFile,
+	normalizePath,
+	resolveConfinedRealPath,
+	resolveWithin,
+} from "./path.utils";
 
 // The settings store is process-global — never leak overrides into other tests.
 afterEach(() => systemSettingsStore.clearRuntimeValues());
@@ -178,6 +186,85 @@ describe("path confinement", () => {
 			symlinkSync(join(root, "gone.mkv"), join(root, "dangling"));
 
 			expect(await resolveConfinedRealPath(join(root, "dangling"), [root])).toEqual({ status: "missing" });
+		});
+	});
+});
+
+describe("createConfinedRealPathResolver", () => {
+	let tempDir = "";
+	afterEach(() => {
+		if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+		tempDir = "";
+	});
+
+	test("resolves the roots once across a batch of confinement checks", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-batch-"));
+		const root = join(tempDir, "root");
+		mkdirSync(root);
+		writeFileSync(join(root, "first.mkv"), "first");
+		writeFileSync(join(root, "second.mkv"), "second");
+		symlinkSync(join(root, "first.mkv"), join(root, "link.mkv"));
+
+		const fsPromises = await import("node:fs/promises");
+		const realpathSpy = spyOn(fsPromises, "realpath");
+		try {
+			const resolveConfined = createConfinedRealPathResolver([root]);
+			const results = await Promise.all([
+				resolveConfined(join(root, "first.mkv")),
+				resolveConfined(join(root, "link.mkv")),
+				resolveConfined(join(root, "second.mkv")),
+				resolveConfined(join(root, "ghost.mkv")),
+			]);
+
+			expect(results).toEqual([
+				{ status: "confined", path: realpathSync(join(root, "first.mkv")) },
+				{ status: "confined", path: realpathSync(join(root, "first.mkv")) },
+				{ status: "confined", path: realpathSync(join(root, "second.mkv")) },
+				{ status: "missing" },
+			]);
+			expect(realpathSpy.mock.calls.filter(([path]) => path === root)).toHaveLength(1);
+		} finally {
+			realpathSpy.mockRestore();
+		}
+	});
+
+	test("refuses paths outside the root however they are spelled", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-spelling-"));
+		const root = join(tempDir, "root");
+		const outside = join(tempDir, "outside");
+		mkdirSync(root);
+		mkdirSync(outside);
+		writeFileSync(join(outside, "secret.txt"), "outside");
+		symlinkSync(join(outside, "secret.txt"), join(root, "link"));
+
+		const resolveConfined = createConfinedRealPathResolver([root]);
+		const candidates = [join(root, "..", "outside", "secret.txt"), join(outside, "secret.txt"), join(root, "link")];
+		for (const candidate of candidates) {
+			expect(await resolveConfined(candidate)).toEqual({ status: "escaped", path: realpathSync(join(outside, "secret.txt")) });
+		}
+	});
+
+	test("judges a file replaced by an escaping link after the first check", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-swapped-"));
+		const root = join(tempDir, "root");
+		const outside = join(tempDir, "outside");
+		mkdirSync(root);
+		mkdirSync(outside);
+		writeFileSync(join(root, "movie.mkv"), "video");
+		writeFileSync(join(outside, "secret.txt"), "outside");
+
+		const resolveConfined = createConfinedRealPathResolver([root]);
+		expect(await resolveConfined(join(root, "movie.mkv"))).toEqual({
+			status: "confined",
+			path: realpathSync(join(root, "movie.mkv")),
+		});
+
+		unlinkSync(join(root, "movie.mkv"));
+		symlinkSync(join(outside, "secret.txt"), join(root, "movie.mkv"));
+
+		expect(await resolveConfined(join(root, "movie.mkv"))).toEqual({
+			status: "escaped",
+			path: realpathSync(join(outside, "secret.txt")),
 		});
 	});
 });
