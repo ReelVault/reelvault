@@ -113,17 +113,43 @@ describe("streaming quality decision: 8-bit HEVC remux", () => {
 		});
 	});
 
-	// The fMP4 muxer cannot describe these codecs before their first packet is
-	// seen, and the HLS segmenter writes the init segment at the first boundary:
-	// a client claiming them must still get AAC, or the stream is unplayable.
-	test.each(["ac3", "eac3", "truehd"] as const)("re-encodes %s audio even for a client that claims it", (audioCodec) => {
+	// The fMP4 muxer writes these codecs' sample entry from the track's first packet,
+	// and the HLS segmenter writes the init segment at the first segment boundary.
+	// A track already running by then is copied; a later or unknown start gets AAC.
+	const ac3Client = (audioCodec: "ac3" | "eac3" | "truehd") => ({ videoCodecs: ["h265"], audioCodecs: [audioCodec, "aac"] });
+
+	test.each(["ac3", "eac3"] as const)("copies %s audio that starts within the first segment", (audioCodec) => {
 		const decision = decidePlaybackMode(
-			{ videoCodec: "hevc", audioCodec, audioChannels: 6 },
-			{ videoCodecs: ["h265"], audioCodecs: [audioCodec, "aac"] },
+			{ videoCodec: "hevc", audioCodec, audioChannels: 6, audioStartOffsetSeconds: 0 },
+			ac3Client(audioCodec),
+		);
+
+		expect(decision).toMatchObject({ mode: "direct-stream", audioTranscode: false });
+	});
+
+	test.each(["ac3", "eac3"] as const)("re-encodes %s audio that starts after the first segment", (audioCodec) => {
+		const decision = decidePlaybackMode(
+			{ videoCodec: "hevc", audioCodec, audioChannels: 6, audioStartOffsetSeconds: 18 },
+			ac3Client(audioCodec),
 		);
 
 		expect(decision).toMatchObject({ mode: "transcode", videoTranscode: false, audioTranscode: true });
 		expect(decision.reason).toContain(`audio:${audioCodec} → AAC`);
+	});
+
+	test("re-encodes TrueHD audio even when it starts with the video", () => {
+		const decision = decidePlaybackMode(
+			{ videoCodec: "hevc", audioCodec: "truehd", audioChannels: 8, audioStartOffsetSeconds: 0 },
+			ac3Client("truehd"),
+		);
+
+		expect(decision).toMatchObject({ mode: "transcode", videoTranscode: false, audioTranscode: true });
+	});
+
+	test("re-encodes AC3 audio whose start could not be probed", () => {
+		const decision = decidePlaybackMode({ videoCodec: "hevc", audioCodec: "ac3", audioChannels: 6 }, ac3Client("ac3"));
+
+		expect(decision).toMatchObject({ mode: "transcode", videoTranscode: false, audioTranscode: true });
 	});
 
 	test("transcodes MP2 audio for a client that claims only mp3", () => {

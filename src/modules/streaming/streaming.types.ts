@@ -30,6 +30,8 @@ export interface MediaFileInfo {
 	videoCodec: string | null;
 	audioCodec: string | null;
 	audioChannels?: number | undefined;
+	/** Seconds the audio's first packet trails the video's; unknown (`null`/absent) when it could not be probed. */
+	audioStartOffsetSeconds?: number | null | undefined;
 	bitRate?: number | null | undefined;
 	formatName?: string | null | undefined;
 	durationSeconds?: number | null | undefined;
@@ -50,6 +52,8 @@ export interface AudioStream {
 	isCommentary?: boolean | undefined;
 	isVisualImpaired?: boolean | undefined;
 	codecName: string;
+	/** Seconds this track's first packet trails the video's; absent when not probed. */
+	startOffsetSeconds?: number | undefined;
 }
 
 export interface Subtitle {
