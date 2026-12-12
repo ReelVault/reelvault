@@ -23,6 +23,8 @@ const definition: WorkerDefinition = {
 	timeoutMs: 60_000,
 };
 const secondDefinition: WorkerDefinition = { ...definition, id: "w-poll-2" };
+const thirdDefinition: WorkerDefinition = { ...definition, id: "w-poll-3" };
+const protectedDefinition: WorkerDefinition = { ...definition, id: "stream-init" };
 
 const started: string[] = [];
 const runningCounts = new Map<string, number>();
@@ -38,9 +40,14 @@ beforeEach(() => {
 				get: (id: string) => {
 					if (id === definition.id) return definition;
 					if (id === secondDefinition.id) return secondDefinition;
+					if (id === thirdDefinition.id) return thirdDefinition;
+					if (id === protectedDefinition.id) return protectedDefinition;
 
 					return undefined;
 				},
+				// The flooding workers come before the protected one on purpose:
+				// claim order alone must never let them take every slot.
+				getAll: () => [definition, secondDefinition, thirdDefinition, protectedDefinition],
 			},
 			pool: {
 				get totalRunningCount() {
@@ -90,6 +97,20 @@ async function pollOnce(polling: WorkerPollingService): Promise<void> {
 	} finally {
 		await polling.stop();
 	}
+}
+
+/**
+ * Starts polling and drains its initial debounced poll (and the first
+ * discovery sweep), so the explicit polls that follow are the only claim
+ * passes — the next scheduled poll is a second away.
+ */
+async function startSettledPolling(): Promise<WorkerPollingService> {
+	const polling = new WorkerPollingService();
+	polling.start();
+	await polling.poll();
+	await Bun.sleep(20);
+
+	return polling;
 }
 
 /** Waits until `condition` holds, polling a bounded number of times so a poll that never runs fails loudly. */
@@ -258,7 +279,8 @@ describe("WorkerPollingService unregistered workers", () => {
 			await polling.poll();
 			expect((await jobRow("job-grace"))?.status).toBe("pending");
 
-			setSystemTime(new Date("2026-01-01T00:00:11.000Z"));
+			// Past both the 10 s grace window and the 60 s discovery sweep cadence.
+			setSystemTime(new Date("2026-01-01T00:01:01.000Z"));
 			await polling.poll();
 			expect((await jobRow("job-grace"))?.status).toBe("failed");
 		} finally {
@@ -287,7 +309,8 @@ describe("WorkerPollingService unregistered workers", () => {
 		polling.start();
 		try {
 			await polling.poll();
-			setSystemTime(new Date("2026-01-01T00:00:31.000Z"));
+			// Past both the 30 s grace window and the 60 s discovery sweep cadence.
+			setSystemTime(new Date("2026-01-01T00:01:01.000Z"));
 			await polling.poll();
 
 			expect((await jobRow("job-op"))?.status).toBe("failed");
@@ -312,12 +335,13 @@ describe("WorkerPollingService unregistered workers", () => {
 				runningItems: 0,
 				completedItems: 0,
 				progressPercent: 100,
-				completedAt: new Date("2026-01-01T00:00:31.000Z"),
+				completedAt: new Date("2026-01-01T00:01:01.000Z"),
 			});
 			expect(warnings).toBe(1);
 
 			await insertJob("job-late", "w-unknown");
-			setSystemTime(new Date("2026-01-01T00:01:02.000Z"));
+			// The next discovery sweep still sees the worker, but it is handled only once per process.
+			setSystemTime(new Date("2026-01-01T00:02:02.000Z"));
 			await polling.poll();
 
 			expect((await jobRow("job-late"))?.status).toBe("pending");
@@ -359,5 +383,88 @@ describe("WorkerPollingService wake-up drain", () => {
 		await until(() => started.length === 2, 40);
 		expect(started).toEqual(["job-1", "job-2"]);
 		await polling.stop();
+	});
+});
+
+describe("WorkerPollingService cross-worker fairness", () => {
+	test("starts the second worker's job in the first poll instead of draining the first worker's queue", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getWorkerPoolMaxConcurrent", () => 2));
+		const polling = await startSettledPolling();
+		try {
+			await insertJob("job-a1", "w-poll", { runAt: new Date(Date.now() - 3000) });
+			await insertJob("job-a2", "w-poll", { runAt: new Date(Date.now() - 2000) });
+			await insertJob("job-a3", "w-poll", { runAt: new Date(Date.now() - 1000) });
+			await insertJob("job-b1", "w-poll-2");
+
+			await polling.poll();
+
+			expect(started).toEqual(["job-a1", "job-b1"]);
+			expect((await jobRow("job-a2"))?.status).toBe("pending");
+			expect((await jobRow("job-a3"))?.status).toBe("pending");
+		} finally {
+			await polling.stop();
+		}
+	});
+
+	test("rotates the only pool slot to the second worker on the next poll", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getWorkerPoolMaxConcurrent", () => 1));
+		const polling = await startSettledPolling();
+		try {
+			await insertJob("job-a1", "w-poll", { runAt: new Date(Date.now() - 2000) });
+			await insertJob("job-a2", "w-poll", { runAt: new Date(Date.now() - 1000) });
+			await insertJob("job-b1", "w-poll-2");
+
+			await polling.poll();
+			expect(started).toEqual(["job-a1"]);
+
+			// The mock pool never finishes a job on its own; freeing its only
+			// slot stands in for job-a1 completing.
+			totalRunning = 0;
+			await polling.poll();
+
+			expect(started).toEqual(["job-a1", "job-b1"]);
+			expect((await jobRow("job-a2"))?.status).toBe("pending");
+		} finally {
+			await polling.stop();
+		}
+	});
+
+	test("gives the only pool slot to the protected stream worker ahead of a flooding worker", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getWorkerPoolMaxConcurrent", () => 1));
+		const polling = await startSettledPolling();
+		try {
+			await insertJob("job-a1", "w-poll", { runAt: new Date(Date.now() - 2000) });
+			await insertJob("job-a2", "w-poll", { runAt: new Date(Date.now() - 1000) });
+			await insertJob("job-p1", "stream-init");
+
+			await polling.poll();
+
+			expect(started).toEqual(["job-p1"]);
+			expect((await jobRow("job-a1"))?.status).toBe("pending");
+			expect((await jobRow("job-a2"))?.status).toBe("pending");
+		} finally {
+			await polling.stop();
+		}
+	});
+
+	test("starts later workers in the same poll when the first worker's jobs are all parent-blocked", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getWorkerPoolMaxConcurrent", () => 2));
+		const polling = await startSettledPolling();
+		try {
+			await insertJob("job-parent", "w-poll", { runAt: new Date(Date.now() + 60_000) });
+			await insertJob("job-blocked-1", "w-poll", { dependsOnJobId: "job-parent", runAt: new Date(Date.now() - 2000) });
+			await insertJob("job-blocked-2", "w-poll", { dependsOnJobId: "job-parent", runAt: new Date(Date.now() - 1000) });
+			await insertJob("job-m1", "w-poll-2");
+			await insertJob("job-v1", "w-poll-3");
+
+			await polling.poll();
+
+			expect(started).toEqual(["job-m1", "job-v1"]);
+			expect((await jobRow("job-blocked-1"))?.status).toBe("pending");
+			expect((await jobRow("job-blocked-2"))?.status).toBe("pending");
+			expect((await jobRow("job-parent"))?.status).toBe("pending");
+		} finally {
+			await polling.stop();
+		}
 	});
 });

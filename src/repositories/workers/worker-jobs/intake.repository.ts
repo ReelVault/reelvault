@@ -1,5 +1,5 @@
 import type { AdminWorkerJobsQuery } from "@reelvault/sdk/common";
-import { and, eq, gte, inArray, lte, or } from "drizzle-orm";
+import { and, eq, exists, gte, inArray, lte, or, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { anyOf, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
@@ -170,6 +170,11 @@ export async function listItems(
 	return { items: rows, total };
 }
 
+/**
+ * Full discovery of every worker id with due pending work. This walks the whole
+ * due backlog to deduplicate ids, so the poll loop only runs it on a slow sweep
+ * cadence to find unregistered/orphaned workers.
+ */
 export async function findPendingWorkerIds(now: Date = new Date()): Promise<string[]> {
 	const rows = await databaseFactory
 		.getClient()
@@ -178,6 +183,37 @@ export async function findPendingWorkerIds(now: Date = new Date()): Promise<stri
 		.where(and(eq(items.status, "pending"), lte(items.runAt, now)));
 
 	return rows.map((r) => r.workerId);
+}
+
+/**
+ * Fast-path probe for a known worker set: one statement whose `json_each` scan
+ * probes each registered worker with an `EXISTS` seek on the claim index
+ * (`worker_id, status, priority, run_at, created_at`), instead of one query per
+ * worker or a walk of the due backlog. The `INDEXED BY` hint pins that seek:
+ * without it the planner can walk the pending-poll index once per probe on some
+ * statistics (measured 10.8 ms vs 0.003 ms for the poll). The `json_each`
+ * source and the hint are raw fragments the builder cannot express; table and
+ * column identifiers come from the schema, and the index name is the one
+ * declared in `worker.schema.ts`, so a rename fails loudly here.
+ */
+export async function findPendingWorkerIdsAmong(workerIds: readonly string[], now: Date = new Date()): Promise<string[]> {
+	const ids = unique(workerIds);
+	if (ids.length === 0) return [];
+
+	const client = databaseFactory.getClient();
+	const rows = await client
+		.select({ workerId: sql<string>`probe.value` })
+		.from(sql`json_each(${JSON.stringify(ids)}) AS probe`)
+		.where(
+			exists(
+				client
+					.select({ one: sql`1` })
+					.from(sql`${items} INDEXED BY ${sql.identifier("worker_jobs_claim_idx")}`)
+					.where(and(eq(items.workerId, sql`probe.value`), eq(items.status, "pending"), lte(items.runAt, now))),
+			),
+		);
+
+	return rows.map((row) => row.workerId);
 }
 
 /** Batched lookup of dependency-parent statuses for the candidate set. */

@@ -17,6 +17,7 @@ import {
 	claimNextBatchMany,
 	complete,
 	fail,
+	postponePending,
 	recoverOrphanedRunning,
 	releaseClaimed,
 	requeueRunning,
@@ -30,6 +31,7 @@ import {
 	findActiveByWorkerAndDedupeKeys,
 	findItem,
 	findPendingWorkerIds,
+	findPendingWorkerIdsAmong,
 	listItems,
 } from "./intake.repository";
 import { countTerminalJobs, getOldestPendingCreatedAt, getStats, purgeTerminalJobs, trim, trimMany } from "./maintenance.writer";
@@ -64,12 +66,14 @@ class WorkerJobRepository {
 	readonly findActiveByWorkerAndDedupeKeys = findActiveByWorkerAndDedupeKeys;
 	readonly listItems = listItems;
 	readonly findPendingWorkerIds = findPendingWorkerIds;
+	readonly findPendingWorkerIdsAmong = findPendingWorkerIdsAmong;
 	readonly claimNextBatch = claimNextBatch;
 	readonly claimNextBatchMany = claimNextBatchMany;
 	readonly updateProgress = updateProgress;
 	readonly complete = complete;
 	readonly retry = retry;
 	readonly fail = fail;
+	readonly postponePending = postponePending;
 	readonly cancelPending = cancelPending;
 	readonly cancelRunning = cancelRunning;
 	readonly requeueRunning = requeueRunning;

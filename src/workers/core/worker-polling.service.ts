@@ -1,11 +1,123 @@
+import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { PROTECTED_WORKER_IDS } from "@/config/worker-ids.utils";
 import { terminalizePendingForUnregisteredWorker } from "@/repositories/workers/worker-jobs/maintenance.writer";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import type { ClaimNextInput } from "@/repositories/workers/worker-jobs.types";
+import type { ClaimNextInput, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { detach } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { getWorkerRuntime } from "./worker.runtime";
+
+/**
+ * Cadence of the full pending-worker discovery sweep. Between sweeps the poll
+ * only probes the registered workers, so a large due backlog for one worker is
+ * not re-scanned on every tick; unregistered workers are still discovered (and
+ * grace-checked) within one sweep interval.
+ */
+const DISCOVERY_SWEEP_INTERVAL_MS = 60_000;
+
+/** One registered worker with a free per-worker slot, awaiting its share of the global pool. */
+interface ClaimCandidate {
+	workerId: string;
+	definition: WorkerDefinition;
+	freeSlots: number;
+	isProtected: boolean;
+	input: ClaimNextInput;
+}
+
+/**
+ * Splits `budget` interleaved across workers in claim order — one slot per
+ * worker per round, so the first worker cannot take the whole pool while a
+ * later worker waits. `nonProtectedBudget` caps the non-protected share and
+ * holds back the protected reserve during the first pass.
+ */
+function allocateInterleaved(
+	ordered: readonly ClaimCandidate[],
+	demandByWorker: ReadonlyMap<string, number>,
+	budget: number,
+	nonProtectedBudget: number,
+): Map<string, number> {
+	const allocations = new Map<string, number>();
+	let allocatedTotal = 0;
+	let allocatedNonProtected = 0;
+	let progressed = true;
+	while (progressed && allocatedTotal < budget) {
+		progressed = false;
+		for (const candidate of ordered) {
+			if (allocatedTotal >= budget) break;
+			const allocated = allocations.get(candidate.workerId) ?? 0;
+			if (allocated >= (demandByWorker.get(candidate.workerId) ?? 0)) continue;
+			if (!candidate.isProtected && allocatedNonProtected >= nonProtectedBudget) continue;
+			allocations.set(candidate.workerId, allocated + 1);
+			allocatedTotal++;
+			if (!candidate.isProtected) allocatedNonProtected++;
+			progressed = true;
+		}
+	}
+
+	return allocations;
+}
+
+/** Claim entries for the workers an allocation round gave at least one slot. */
+function claimEntriesFor(
+	ordered: readonly ClaimCandidate[],
+	allocations: ReadonlyMap<string, number>,
+): Array<{ candidate: ClaimCandidate; max: number }> {
+	const entries: Array<{ candidate: ClaimCandidate; max: number }> = [];
+	for (const candidate of ordered) {
+		const max = allocations.get(candidate.workerId) ?? 0;
+		if (max > 0) entries.push({ candidate, max });
+	}
+
+	return entries;
+}
+
+/** Folds one claim pass's batches into the per-worker tally; returns how many rows it claimed. */
+function collectClaimed(
+	claimedByWorker: Map<string, WorkerItem[]>,
+	entries: ReadonlyArray<{ candidate: ClaimCandidate; max: number }>,
+	batches: readonly WorkerItem[][],
+): number {
+	let claimedTotal = 0;
+	for (const [index, entry] of entries.entries()) {
+		const claimed = batches[index] ?? [];
+		const existing = claimedByWorker.get(entry.candidate.workerId) ?? [];
+		claimedByWorker.set(entry.candidate.workerId, [...existing, ...claimed]);
+		claimedTotal += claimed.length;
+	}
+
+	return claimedTotal;
+}
+
+/**
+ * Second-pass entries for the slots the first pass could not claim. Workers
+ * the first pass never entered go first; workers it fully served may top up;
+ * workers that claimed less than allocated are blocked or exhausted and are
+ * skipped, so their share is redistributed instead of burned again.
+ */
+function secondPassEntries(
+	ordered: readonly ClaimCandidate[],
+	firstAllocations: ReadonlyMap<string, number>,
+	claimedByWorker: ReadonlyMap<string, WorkerItem[]>,
+	leftoverSlots: number,
+): Array<{ candidate: ClaimCandidate; max: number }> {
+	const unentered: ClaimCandidate[] = [];
+	const enteredEligible: ClaimCandidate[] = [];
+	const remainingDemand = new Map<string, number>();
+	for (const candidate of ordered) {
+		const claimedCount = claimedByWorker.get(candidate.workerId)?.length ?? 0;
+		const demandLeft = candidate.freeSlots - claimedCount;
+		if (demandLeft <= 0) continue;
+		remainingDemand.set(candidate.workerId, demandLeft);
+		const allocated = firstAllocations.get(candidate.workerId) ?? 0;
+		if (allocated === 0) unentered.push(candidate);
+		else if (claimedCount >= allocated) enteredEligible.push(candidate);
+	}
+	const secondOrder = [...unentered, ...enteredEligible];
+
+	return claimEntriesFor(secondOrder, allocateInterleaved(secondOrder, remainingDemand, leftoverSlots, leftoverSlots));
+}
 
 export class WorkerPollingService {
 	readonly serviceName = "WorkerPollingService";
@@ -17,6 +129,8 @@ export class WorkerPollingService {
 	private isPolling = false;
 	private isRunning = false;
 	private lastPollAt = Date.now();
+	/** Last full discovery sweep; zero forces a sweep on the first poll after (re)start. */
+	private lastDiscoverySweepAt = 0;
 	/** Bumped when a wedged poll is superseded, so its late `finally` cannot reset the new poll's state. */
 	private pollGeneration = 0;
 	/** The poll currently in flight, so shutdown can wait for it instead of draining a moving target. */
@@ -29,6 +143,8 @@ export class WorkerPollingService {
 	private readonly unregisteredSeenAt = new Map<string, number>();
 	/** Unknown worker ids already terminalized in this process — never write or warn twice. */
 	private readonly terminalizedUnregistered = new Set<string>();
+	/** Rotating claim start, so pending order alone never decides who gets the slots. */
+	private claimRotation = 0;
 
 	setRunnerId(runnerId: string): void {
 		this.runnerId = runnerId;
@@ -47,6 +163,7 @@ export class WorkerPollingService {
 		if (this.isRunning) return;
 
 		this.isRunning = true;
+		this.lastDiscoverySweepAt = 0;
 		this.scheduleNextPoll();
 		this.triggerPoll();
 		this.logger.info("Worker polling loop started");
@@ -209,19 +326,14 @@ export class WorkerPollingService {
 		}
 	}
 
-	/** Claims every eligible worker in one write transaction, then starts the claimed jobs. */
-	private async claimAll(input: {
-		workerIds: string[];
-		runtime: ReturnType<typeof getWorkerRuntime>;
-		maxGlobalPool: number;
-		activeJobIds: string[];
-		now: Date;
-		generation: number;
-	}): Promise<void> {
-		const { workerIds, runtime, maxGlobalPool, activeJobIds, now, generation } = input;
-		const entries: Array<{ input: ClaimNextInput; definition: NonNullable<ReturnType<typeof runtime.registry.get>>; max: number }> = [];
-		let remainingSlots = maxGlobalPool - runtime.pool.totalRunningCount;
-
+	/** Registered workers with a free per-worker slot, in pending order. */
+	private async buildClaimCandidates(
+		workerIds: string[],
+		runtime: ReturnType<typeof getWorkerRuntime>,
+		activeJobIds: string[],
+		now: Date,
+	): Promise<ClaimCandidate[]> {
+		const candidates: ClaimCandidate[] = [];
 		for (const workerId of workerIds) {
 			const definition = runtime.registry.get(workerId);
 			if (!definition) {
@@ -233,13 +345,14 @@ export class WorkerPollingService {
 			this.unregisteredSeenAt.delete(workerId);
 
 			const effectiveConcurrency = definition.concurrency ?? serverConfig.workers.scheduling.defaultConcurrency;
-			const freeSlots = Math.min(effectiveConcurrency - runtime.pool.runningCountFor(workerId), remainingSlots);
+			const freeSlots = effectiveConcurrency - runtime.pool.runningCountFor(workerId);
 			if (freeSlots <= 0) continue;
 
-			remainingSlots -= freeSlots;
-			entries.push({
+			candidates.push({
+				workerId,
 				definition,
-				max: freeSlots,
+				freeSlots,
+				isProtected: PROTECTED_WORKER_IDS.has(workerId),
 				input: {
 					workerId,
 					runnerId: this.runnerId,
@@ -252,33 +365,116 @@ export class WorkerPollingService {
 				},
 			});
 		}
-		if (entries.length === 0) return;
 
-		const batches = await workerJobRepository.claimNextBatchMany(entries.map((entry) => ({ input: entry.input, max: entry.max })));
+		return candidates;
+	}
 
-		// The claim is one transaction; a stop during it leaves rows running for
-		// the watchdog to recover rather than starting a handler after drain.
-		if (!this.isRunningNow()) return;
+	/** Rotates the pending order by one worker per claim and puts protected workers first. */
+	private rotateCandidates(candidates: ClaimCandidate[]): ClaimCandidate[] {
+		const startIndex = this.claimRotation % candidates.length;
+		this.claimRotation++;
+		const rotated = [...candidates.slice(startIndex), ...candidates.slice(0, startIndex)];
 
-		// The watchdog superseded this pass while it was claiming. Starting these
-		// rows alongside the replacement pass would exceed the global pool cap, so
-		// hand them back to the queue instead.
+		return [...rotated.filter((candidate) => candidate.isProtected), ...rotated.filter((candidate) => !candidate.isProtected)];
+	}
+
+	/**
+	 * Runs one claim pass, or returns null when the pass must not start its
+	 * rows: a stop during the claim leaves them running for the watchdog to
+	 * recover, while a superseded pass hands its rows (plus any earlier pass's)
+	 * back to the queue so the replacement pass cannot overshoot the pool cap.
+	 */
+	private async claimPass(
+		entries: ReadonlyArray<{ candidate: ClaimCandidate; max: number }>,
+		generation: number,
+		alreadyClaimed: readonly WorkerItem[],
+	): Promise<WorkerItem[][] | null> {
+		const batches = await workerJobRepository.claimNextBatchMany(
+			entries.map((entry) => ({ input: entry.candidate.input, max: entry.max })),
+		);
+		if (!this.isRunningNow()) return null;
 		if (generation !== this.pollGeneration) {
-			await this.releaseSupersededClaims(batches.flat());
+			await this.releaseSupersededClaims([...alreadyClaimed, ...batches.flat()]);
 
-			return;
+			return null;
 		}
 
-		for (const [index, claimedItems] of batches.entries()) {
-			const definition = entries[index]?.definition;
-			if (!definition) continue;
+		return batches;
+	}
 
-			for (const item of claimedItems) {
-				if (!this.isRunningNow()) return;
+	/**
+	 * Claims every eligible worker, then starts the claimed jobs. Slots are
+	 * allocated interleaved in a rotated, protected-first order; a second pass
+	 * redistributes whatever the first pass could not actually claim (blocked
+	 * candidates, an unneeded reserve), so the global budget is debited only by
+	 * rows really claimed and no worker can take every slot ahead of the rest.
+	 */
+	private async claimAll(input: {
+		workerIds: string[];
+		runtime: ReturnType<typeof getWorkerRuntime>;
+		maxGlobalPool: number;
+		activeJobIds: string[];
+		now: Date;
+		generation: number;
+	}): Promise<void> {
+		const { workerIds, runtime, maxGlobalPool, activeJobIds, now, generation } = input;
+		const candidates = await this.buildClaimCandidates(workerIds, runtime, activeJobIds, now);
+		if (candidates.length === 0) return;
 
-				runtime.pool.start(definition, item);
+		const remainingSlots = maxGlobalPool - runtime.pool.totalRunningCount;
+		if (remainingSlots <= 0) return;
+
+		const ordered = this.rotateCandidates(candidates);
+
+		const demand = new Map(candidates.map((candidate) => [candidate.workerId, candidate.freeSlots]));
+		const reservedSlots = candidates.some((candidate) => candidate.isProtected) ? Math.min(1, remainingSlots) : 0;
+		const firstAllocations = allocateInterleaved(ordered, demand, remainingSlots, remainingSlots - reservedSlots);
+		const firstEntries = claimEntriesFor(ordered, firstAllocations);
+		if (firstEntries.length === 0) return;
+
+		const firstBatches = await this.claimPass(firstEntries, generation, []);
+		if (!firstBatches) return;
+
+		const claimedByWorker = new Map<string, WorkerItem[]>();
+		const claimedTotal = collectClaimed(claimedByWorker, firstEntries, firstBatches);
+
+		const leftoverSlots = remainingSlots - claimedTotal;
+		if (leftoverSlots > 0) {
+			const secondEntries = secondPassEntries(ordered, firstAllocations, claimedByWorker, leftoverSlots);
+			if (secondEntries.length > 0) {
+				const secondBatches = await this.claimPass(secondEntries, generation, firstBatches.flat());
+				if (!secondBatches) return;
+				collectClaimed(claimedByWorker, secondEntries, secondBatches);
 			}
 		}
+
+		for (const candidate of ordered) {
+			for (const item of claimedByWorker.get(candidate.workerId) ?? []) {
+				if (!this.isRunningNow()) return;
+
+				runtime.pool.start(candidate.definition, item);
+			}
+		}
+	}
+
+	/**
+	 * Due worker ids for this tick: registered workers probed directly on the
+	 * fast cadence, with the full discovery sweep at most once per
+	 * `DISCOVERY_SWEEP_INTERVAL_MS` so unknown ids still reach
+	 * `handleUnregisteredWorker`.
+	 */
+	private async findDueWorkerIds(now: Date, runtime: ReturnType<typeof getWorkerRuntime>): Promise<string[]> {
+		if (now.getTime() - this.lastDiscoverySweepAt >= DISCOVERY_SWEEP_INTERVAL_MS) {
+			const discovered = await workerJobRepository.findPendingWorkerIds(now);
+			this.lastDiscoverySweepAt = now.getTime();
+
+			return discovered;
+		}
+
+		return await workerJobRepository.findPendingWorkerIdsAmong(
+			runtime.registry.getAll().map((definition) => definition.id),
+			now,
+		);
 	}
 
 	async poll(): Promise<void> {
@@ -300,7 +496,7 @@ export class WorkerPollingService {
 				return;
 			}
 
-			const pendingWorkerIds = await workerJobRepository.findPendingWorkerIds(now);
+			const pendingWorkerIds = await this.findDueWorkerIds(now, runtime);
 			// `stop()` may have run while the query was in flight; starting a job
 			// now would land after the drain snapshot.
 			if (!this.isRunningNow()) return;
