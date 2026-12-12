@@ -2,6 +2,7 @@
 
 ### Features
 
+- **External searches live under `/lookup`** — `GET /lookup/metadata?type=&q=&year=&providerId=&externalId=` replaces `POST /providers/search`, and `GET /lookup/subtitles?mediaFileId=&language=` replaces `POST /subtitles/search` (`language` is one code or a comma-separated list).
 - **Series progress and episode neighbors moved** — `GET /me/series/:metadataId/progress` replaces `GET /metadata/:id/progress`, and `GET /episodes/:episodeId/neighbors` replaces `GET /metadata/:id/episodes/:episodeId/neighbors`; the responses are unchanged.
 - **Up-next is a series view of the caller** — `GET /me/series/:metadataId/up-next` replaces `GET /metadata/:id/up-next`; the response and the 3–5 `limit` window are unchanged.
 - **Next Up choices are series preferences** — `PATCH /me/series/:metadataId/preferences` takes `nextUp.rejected` and `nextUp.rewatch`, and the response carries both flags. `PUT`/`DELETE /me/next-up/rejections/:id` and `/rewatch/:id` are gone; `GET`/`PUT /me/next-up/rules` stay.

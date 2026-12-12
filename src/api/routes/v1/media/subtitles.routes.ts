@@ -6,8 +6,6 @@ import {
 	SubtitleFiltersSchema,
 	SubtitleProviderDownloadRequestSchema,
 	SubtitleProviderInfoSchema,
-	SubtitleProviderSearchRequestSchema,
-	SubtitleProviderSearchResponseSchema,
 	SubtitleSortingSchema,
 	UpdateSubtitleRequestSchema,
 } from "@reelvault/sdk/common";
@@ -38,14 +36,6 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		"subtitle.update.body": UpdateSubtitleRequestSchema,
 	})
 	.guard({ auth: true, profileUnlessOpenAccount: true })
-	.post("/search", async ({ body }) => await subtitlesService.searchProviders(body), {
-		rateLimit: routeLimit("subtitle-search", 30),
-		body: SubtitleProviderSearchRequestSchema,
-		response: { ...ROUTE_ERRORS.VALIDATED, 200: t.Array(SubtitleProviderSearchResponseSchema) },
-		detail: {
-			description: "Search installed subtitle providers for a media file.",
-		},
-	})
 	.post(
 		"/providers/:providerId/download",
 		async ({ params, body }) => await subtitlesService.downloadFromProvider(params.providerId, body),

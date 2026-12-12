@@ -9,6 +9,7 @@ import { episodeNeighborsRoutes } from "@/api/routes/v1/catalog/episode-neighbor
 import { episodesRoutes } from "@/api/routes/v1/catalog/episodes.routes";
 import { genreRoutes } from "@/api/routes/v1/catalog/genres.routes";
 import { keywordsRoutes } from "@/api/routes/v1/catalog/keywords.routes";
+import { lookupRoutes } from "@/api/routes/v1/catalog/lookup.routes";
 import { metadataRoutes } from "@/api/routes/v1/catalog/metadata.routes";
 import { peopleRoutes } from "@/api/routes/v1/catalog/people.routes";
 import { providersRoutes } from "@/api/routes/v1/catalog/providers.routes";
@@ -82,6 +83,7 @@ export const v1Routes = new Elysia()
 	.use(imagesRoutes)
 	.use(seasonsRoutes)
 	.use(episodeNeighborsRoutes)
+	.use(lookupRoutes)
 	.use(episodesRoutes)
 
 	// System
