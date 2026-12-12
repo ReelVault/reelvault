@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { parse, resolve, sep } from "node:path";
 import { MINUTE } from "@/config/server/server.constants";
+import { isCanonicalAbsolutePath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { registerStorageHealthPort, type StorageFailureReason } from "@/utils/storage/storage-health.ports";
 
@@ -146,19 +147,47 @@ function defaultMounts(): string[] {
 	return points;
 }
 
+interface PreparedMount {
+	mount: string;
+	prefix: string;
+}
+
+/**
+ * Mounts sorted by descending length (stable, so equal lengths keep their
+ * listed order) with their separator prefix computed once. Keyed by the mount
+ * list's identity, the same versioning `getRootForPath` already uses: a re-read
+ * mount table is a new array, and `WeakMap` drops the entry with the old one.
+ */
+const preparedMountsByList = new WeakMap<readonly string[], PreparedMount[]>();
+
+function prepareMounts(mounts: readonly string[]): PreparedMount[] {
+	const cached = preparedMountsByList.get(mounts);
+	if (cached !== undefined) return cached;
+
+	const prepared = mounts
+		.map((mount) => ({ mount, prefix: mount.endsWith(sep) ? mount : `${mount}${sep}` }))
+		.toSorted((left, right) => right.mount.length - left.mount.length);
+	preparedMountsByList.set(mounts, prepared);
+
+	return prepared;
+}
+
 /** The longest configured mount point that contains `path`, or the filesystem root. */
 export function resolveStorageRoot(path: string, mounts: readonly string[]): string {
-	const resolved = resolve(path);
-	let best = parse(resolved).root;
+	// The canonical check is POSIX form; on Windows `resolve` anchors a leading
+	// `/` to the current drive, so only skip it where `sep` is `/` — and there
+	// the filesystem root of a canonical path is `/` itself.
+	const canonical = sep === "/" && isCanonicalAbsolutePath(path);
+	const resolved = canonical ? path : resolve(path);
+	const fallback = canonical ? "/" : parse(resolved).root;
 
-	for (const mount of mounts) {
-		if (mount.length <= best.length) continue;
-
-		const prefix = mount.endsWith(sep) ? mount : `${mount}${sep}`;
-		if (resolved === mount || resolved.startsWith(prefix)) best = mount;
+	for (const prepared of prepareMounts(mounts)) {
+		// Sorted longest-first: once a mount cannot beat the fallback root, none can.
+		if (prepared.mount.length <= fallback.length) break;
+		if (resolved === prepared.mount || resolved.startsWith(prepared.prefix)) return prepared.mount;
 	}
 
-	return best;
+	return fallback;
 }
 
 /**
@@ -202,8 +231,8 @@ export class StorageHealthService {
 		if (cached !== undefined) return cached;
 
 		const root = resolveStorageRoot(path, mounts);
-		if (this.rootByPath.size >= MAX_CACHED_ROOTS) this.rootByPath.clear();
 		this.rootByPath.set(path, root);
+		evictOldest(this.rootByPath, MAX_CACHED_ROOTS);
 
 		return root;
 	}
@@ -220,9 +249,14 @@ export class StorageHealthService {
 	}
 
 	isRootDegraded(path: string): boolean {
-		const root = this.roots.get(this.getRootForPath(path));
+		return this.isRootDegradedForRoot(this.getRootForPath(path));
+	}
 
-		return root !== undefined && root.degradedUntil > this.now();
+	/** Degradation check for an already-resolved root, so callers need not resolve the path twice. */
+	isRootDegradedForRoot(root: string): boolean {
+		const health = this.roots.get(root);
+
+		return health !== undefined && health.degradedUntil > this.now();
 	}
 
 	recordFailure(path: string, reason: StorageFailureReason): void {
@@ -358,6 +392,7 @@ export const storageHealthService = new StorageHealthService();
 registerStorageHealthPort({
 	getRootForPath: (path) => storageHealthService.getRootForPath(path),
 	isRootDegraded: (path) => storageHealthService.isRootDegraded(path),
+	isRootDegradedForRoot: (root) => storageHealthService.isRootDegradedForRoot(root),
 	recordFailure: (path, reason) => storageHealthService.recordFailure(path, reason),
 	recordSuccess: (path) => storageHealthService.recordSuccess(path),
 });

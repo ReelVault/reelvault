@@ -21,6 +21,8 @@ export type StorageFailureReason =
 export interface StorageHealthPort {
 	getRootForPath(path: string): string;
 	isRootDegraded(path: string): boolean;
+	/** Degradation check for a root `getRootForPath` already returned; ports without it resolve the path again. */
+	isRootDegradedForRoot?(root: string): boolean;
 	recordFailure(path: string, reason: StorageFailureReason): void;
 	recordSuccess(path: string): void;
 	/** Test seam for the recovery probe interval. */
@@ -101,7 +103,10 @@ export async function withStorageHealth<T>(
 	if (!health) return await withTimeout(run(path), timeoutMs, label);
 
 	const root = health.getRootForPath(path);
-	if (health.isRootDegraded(path)) {
+	let degraded: boolean;
+	if (health.isRootDegradedForRoot) degraded = health.isRootDegradedForRoot(root);
+	else degraded = health.isRootDegraded(path);
+	if (degraded) {
 		await probeRecovery(path, root, run, health, timeoutMs);
 	} else {
 		nextProbeAt.delete(root);

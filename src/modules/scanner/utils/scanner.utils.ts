@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { getFileLinkStats, getFileStats } from "@/utils/filesystem/file.utils";
-import { normalizePath } from "@/utils/filesystem/path.utils";
+import { isCanonicalAbsolutePath, normalizePath } from "@/utils/filesystem/path.utils";
 
 /** Work between event-loop hand-backs during a scan, so a large library walk cannot hold the loop (the retention prune's slice). */
 export const SCAN_YIELD_SLICE_MS = 2;
@@ -35,33 +35,6 @@ export function rootPathPrefixes(roots: readonly string[]): string[] {
 
 		return resolved.endsWith("/") ? resolved : `${resolved}/`;
 	});
-}
-
-/**
- * True when `path` is already the canonical absolute POSIX form `resolve` would
- * return: absolute, no backslashes, no repeated or trailing separator and no
- * `.`/`..` segment. Anything else (relative, Windows, dotted) falls back to
- * `resolve`, so the fast path never changes the answer.
- */
-function isCanonicalAbsolutePath(path: string): boolean {
-	if (!path.startsWith("/") || path.endsWith("/") || path.includes("\\") || path.includes("//")) return false;
-	if (path === "/") return true;
-	// A dot segment is the only remaining thing `resolve` rewrites, and most
-	// paths have none: the native search avoids walking every path in JS.
-	if (!path.includes("/.")) return true;
-
-	let start = 1;
-	for (let index = 1; index <= path.length; index++) {
-		if (index < path.length && path.charCodeAt(index) !== 47) continue;
-
-		const length = index - start;
-		const isDot = length === 1 && path.charCodeAt(start) === 46;
-		const isDotDot = length === 2 && path.charCodeAt(start) === 46 && path.charCodeAt(start + 1) === 46;
-		if (length === 0 || isDot || isDotDot) return false;
-		start = index + 1;
-	}
-
-	return true;
 }
 
 export function isPathWithinRoots(filePath: string, rootPrefixes: readonly string[]): boolean {

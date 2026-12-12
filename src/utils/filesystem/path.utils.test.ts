@@ -7,6 +7,7 @@ import { seededRandom } from "../../../tests/helpers/random.helper";
 import {
 	createConfinedRealPathResolver,
 	getFileNameWithoutExt,
+	isCanonicalAbsolutePath,
 	isSubpath,
 	isVideoFile,
 	normalizePath,
@@ -35,6 +36,28 @@ describe("isVideoFile", () => {
 		systemSettingsStore.clearRuntimeValues();
 		expect(isVideoFile("/media/movie.mkv")).toBe(true);
 		expect(isVideoFile("/media/clip.custom")).toBe(false);
+	});
+});
+
+describe("isCanonicalAbsolutePath", () => {
+	test("accepts only the absolute form resolve would return unchanged", () => {
+		const canonical = ["/library/bad/movie.mkv", "/library/.hidden/movie.mkv", "/library/file.", "/a"];
+		const notCanonical = [
+			"/",
+			"/library/",
+			"/library//bad/movie.mkv",
+			"/library/./bad/movie.mkv",
+			"/library/bad/../movie.mkv",
+			"/library/bad/.",
+			"/library/bad/..",
+			"relative/movie.mkv",
+			String.raw`C:\media\file.mkv`,
+			String.raw`/library\bad\movie.mkv`,
+			"",
+		];
+
+		for (const path of canonical) expect(isCanonicalAbsolutePath(path)).toBe(true);
+		for (const path of notCanonical) expect(isCanonicalAbsolutePath(path)).toBe(false);
 	});
 });
 

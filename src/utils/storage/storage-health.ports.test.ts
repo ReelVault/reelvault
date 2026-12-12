@@ -138,3 +138,38 @@ describe("bounded filesystem operations with a degraded root", () => {
 		expect(health.failures).toEqual([]);
 	});
 });
+
+describe("bounded filesystem operations with a root-based degradation check", () => {
+	test("probes the already-resolved root when the port checks degradation by root", async () => {
+		const failures: Array<{ path: string; reason: StorageFailureReason }> = [];
+		const targets: string[] = [];
+		let successes = 0;
+		const port: StorageHealthPort = {
+			getRootForPath: () => ROOT,
+			// The path-based check disagrees with the root-based one; the root
+			// resolved above is the one the guarded operation must probe.
+			isRootDegraded: () => false,
+			isRootDegradedForRoot: (root) => root === ROOT,
+			recordFailure: (path, reason) => {
+				failures.push({ path, reason });
+			},
+			recordSuccess: () => {
+				successes++;
+			},
+			now: () => 1_000_000,
+		};
+		registerStorageHealthPort(port);
+
+		await expect(
+			withStorageHealth(FILE, (target) => {
+				targets.push(target);
+				if (target === ROOT) return Promise.reject(new Error("mount is dead"));
+
+				return Promise.resolve("read");
+			}),
+		).rejects.toMatchObject({ category: "internal", code: "storage.unavailable", params: { root: "bad" } });
+		expect(targets).toEqual([ROOT]);
+		expect(failures).toEqual([{ path: ROOT, reason: "io_error" }]);
+		expect(successes).toBe(0);
+	});
+});
