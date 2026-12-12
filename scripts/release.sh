@@ -88,9 +88,10 @@ for required in bun.lock bunfig.toml tsconfig.json package.json src scripts/admi
 done
 
 # The install resolves package.json's patchedDependencies from patches/.
-if grep -q '"patchedDependencies"' "$ROOT/package.json" && [ ! -d "$ROOT/patches" ]; then
-	die "package.json declares patchedDependencies but patches/ is missing"
-fi
+# Bun keys a patch by exact name@version, so a key that no longer matches the
+# locked version (or a missing patch file) would silently install unpatched
+# dependencies into every archive. Verify the source side before downloading.
+bun "$ROOT/scripts/check-elysia-patch.ts" --root "$ROOT" --source-only || die "patchedDependencies do not match the locked versions or a patch file is missing"
 
 # $1 = absolute zip path, $2 = directory that becomes the zip's top-level entry.
 if command -v zip >/dev/null; then
