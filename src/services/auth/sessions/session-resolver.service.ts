@@ -13,7 +13,6 @@ import { isSessionWithinPolicy } from "./session-policy.service";
 
 const logger = createLogger("SessionResolver");
 const AUTH_CREDENTIALS_REGEX = /(?:^|;\s*)(?:__Secure-|__Host-)?(?:better-auth\.|session_token=)/;
-const SESSION_TOKEN_REGEX = /(?:^|;\s*)(?:__Secure-|__Host-)?better-auth\.session_token=([^;]+)/;
 
 /** The principal behind a request: the account, its session and the selected profile. */
 export interface ResolvedSession {
@@ -27,21 +26,6 @@ export interface ResolvedSession {
 /** A ban without an expiry holds until it is lifted; a timed ban ends once its expiry has passed. */
 function isBlockedAccount(user: { banned: boolean; banExpires?: Date | null | undefined }, now: Date): boolean {
 	return user.banned && (!user.banExpires || user.banExpires.getTime() > now.getTime());
-}
-
-function extractSessionToken(headers: Headers): string | undefined {
-	const cookie = headers.get("cookie");
-	if (!cookie) return undefined;
-
-	const match = SESSION_TOKEN_REGEX.exec(cookie);
-	if (!match?.[1]) return undefined;
-
-	// A malformed percent escape must read as "no session", not throw out of the derive.
-	try {
-		return decodeURIComponent(match[1]);
-	} catch {
-		return undefined;
-	}
 }
 
 /**
@@ -177,13 +161,19 @@ export const sessionResolver = {
 	},
 
 	/** The principal behind a better-auth session cookie. */
-	async fromSessionCookie(request: Request, selectedProfileId: unknown, unlockValue: unknown): Promise<ResolvedSession> {
+	async fromSessionCookie(
+		request: Request,
+		selectedProfileId: unknown,
+		unlockValue: unknown,
+		sessionToken: string | undefined,
+	): Promise<ResolvedSession> {
 		// `disableCookieCache` forces a DB read: the signed session cookie cache
 		// would otherwise mask revocation, bans, role changes and password resets
 		// for up to 5 minutes (a demoted admin kept `role:"admin"`). The 5 s
 		// in-memory cache below keeps that guarantee while avoiding a DB read per
 		// HLS segment.
-		const sessionToken = extractSessionToken(request.headers);
+		// `sessionToken` arrives pre-extracted by the auth derive; better-auth still
+		// reads the header itself, so the token only keys the 5 s memo below.
 		const readSession = () => betterAuthApi.getSession({ headers: request.headers, query: { disableCookieCache: true } });
 		let session: Awaited<ReturnType<typeof readSession>>;
 		if (sessionToken) {

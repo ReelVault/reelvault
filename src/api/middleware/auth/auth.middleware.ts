@@ -15,6 +15,7 @@ import { assertViewerProfileKnown } from "@/services/users/ratings/content-ratin
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { getNormalizedPathname, getSearchParams } from "@/utils/http/http.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { extractAuthCookies } from "./auth-cookies.utils";
 import { assertAuthRequestOrigin, assertPresentOriginAllowed } from "./auth-origin.guard";
 
 const logger = createLogger("AuthMiddleware");
@@ -58,7 +59,7 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 		// The context is spelled as a mapped type: Elysia's `derive` needs an index
 		// signature, which an interface does not carry, and the middleware must not
 		// repeat the shape the session resolver owns.
-		async ({ request, cookie: { current_profile_id, profile_unlock } }): Promise<{ [K in keyof ResolvedSession]: ResolvedSession[K] }> => {
+		async ({ request }): Promise<{ [K in keyof ResolvedSession]: ResolvedSession[K] }> => {
 			if (isPublicGet(request)) {
 				return sessionResolver.anonymous();
 			}
@@ -69,7 +70,8 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 			if (apiKeyHeader?.startsWith("rv_")) {
 				assertPresentOriginAllowed(request);
 
-				return await sessionResolver.fromApiKey(request, apiKeyHeader, current_profile_id?.value, profile_unlock?.value);
+				const cookies = extractAuthCookies(request.headers.get("cookie"));
+				return await sessionResolver.fromApiKey(request, apiKeyHeader, cookies.currentProfileId, cookies.profileUnlock);
 			}
 
 			if (!sessionResolver.hasCredentials(request.headers)) {
@@ -81,7 +83,8 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 			// here, not only on the auth routes.
 			if (request.headers.has("cookie")) assertAuthRequestOrigin(request);
 
-			return await sessionResolver.fromSessionCookie(request, current_profile_id?.value, profile_unlock?.value);
+			const cookies = extractAuthCookies(request.headers.get("cookie"));
+			return await sessionResolver.fromSessionCookie(request, cookies.currentProfileId, cookies.profileUnlock, cookies.sessionToken);
 		},
 	)
 

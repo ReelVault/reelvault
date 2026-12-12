@@ -5,14 +5,15 @@ import { join } from "node:path";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { serverConfig } from "@/config/server/server.config";
-import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
-import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
+import { insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { adminRoutes } from "./admin.routes";
 
@@ -29,21 +30,8 @@ afterEach(() => {
 
 async function signInAs(role: "admin" | "user"): Promise<void> {
 	const id = role === "admin" ? "admin-1" : "user-1";
-	await db
-		.client()
-		.insert(schema.users)
-		.values({ id, name: id, email: `${id}@example.com`, emailVerified: true, role });
-	const user = {
-		id,
-		name: id,
-		email: `${id}@example.com`,
-		emailVerified: true,
-		createdAt: new Date(),
-		updatedAt: new Date(),
-		role,
-		banned: false,
-	};
-	stubs.push(stubMethod(auth.api, "getSession", async () => ({ user, session: { id: "session-1" } })));
+	await insertUsers(db.client(), { id, name: id, email: `${id}@example.com`, emailVerified: true, role });
+	stubs.push(stubSignedInSession(id, role));
 }
 
 function enqueueJob(id: string, workerId: string, operationId?: string) {

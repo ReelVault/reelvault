@@ -6,13 +6,11 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { auth } from "@/integrations/better-auth/better-auth.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { BACKUP_TARGETS_SETTING_KEY } from "@/services/admin/database/backup-targets/backup-targets.validator";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
-import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
-import { selectAdminAuditLogs } from "../../../../../tests/helpers/rows.fixture";
+import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import { insertUsers, selectAdminAuditLogs } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../../tests/helpers/wait.helper";
 import { adminDatabaseRoutes } from "./admin-database.routes";
@@ -28,24 +26,8 @@ beforeAll(() => databaseFactory.migrate());
 beforeEach(async () => {
 	clearRateLimitBuckets();
 	targetDir = mkdtempSync(join(tmpdir(), "rv-targets-routes-"));
-	await db.client().insert(schema.users).values({
-		id: "admin-1",
-		name: "admin-1",
-		email: "admin-1@example.com",
-		emailVerified: true,
-		role: "admin",
-	});
-	const user = {
-		id: "admin-1",
-		name: "admin-1",
-		email: "admin-1@example.com",
-		emailVerified: true,
-		createdAt: new Date(),
-		updatedAt: new Date(),
-		role: "admin",
-		banned: false,
-	};
-	stubs.push(stubMethod(auth.api, "getSession", async () => ({ user, session: { id: "session-1" } })));
+	await insertUsers(db.client(), { id: "admin-1", name: "admin-1", email: "admin-1@example.com", emailVerified: true, role: "admin" });
+	stubs.push(stubSignedInSession("admin-1", "admin"));
 });
 
 afterEach(() => {

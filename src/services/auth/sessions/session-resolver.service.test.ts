@@ -69,7 +69,7 @@ describe("session cookie account status", () => {
 	test("a permanently banned account's still-valid cookie yields no principal", async () => {
 		stubSession("banned-token", true, null);
 
-		const resolved = await sessionResolver.fromSessionCookie(cookieRequest("banned-token"), undefined, undefined);
+		const resolved = await sessionResolver.fromSessionCookie(cookieRequest("banned-token"), undefined, undefined, "banned-token");
 
 		expect(resolved).toEqual({ user: null, session: null, profile: null });
 	});
@@ -77,7 +77,7 @@ describe("session cookie account status", () => {
 	test("a cookie of an account banned until a future date yields no principal", async () => {
 		stubSession("timed-ban-token", true, FAR_FUTURE);
 
-		const resolved = await sessionResolver.fromSessionCookie(cookieRequest("timed-ban-token"), undefined, undefined);
+		const resolved = await sessionResolver.fromSessionCookie(cookieRequest("timed-ban-token"), undefined, undefined, "timed-ban-token");
 
 		expect(resolved).toEqual({ user: null, session: null, profile: null });
 	});
@@ -85,7 +85,7 @@ describe("session cookie account status", () => {
 	test("an expired timed ban no longer blocks the cookie", async () => {
 		stubSession("expired-ban-token", true, PAST);
 
-		const resolved = await sessionResolver.fromSessionCookie(cookieRequest("expired-ban-token"), undefined, undefined);
+		const resolved = await sessionResolver.fromSessionCookie(cookieRequest("expired-ban-token"), undefined, undefined, "expired-ban-token");
 
 		expect(resolved.user).toMatchObject({ id: "user-1", banned: true });
 		expect(resolved.session).toMatchObject({ id: "session-1", userId: "user-1" });
@@ -107,8 +107,8 @@ test("an idle session stops resolving even while the 5s session cache holds it",
 		sessionLifetimeSeconds: 86_400,
 	});
 
-	const first = await sessionResolver.fromSessionCookie(cookieRequest("idle-token"), undefined, undefined);
-	const second = await sessionResolver.fromSessionCookie(cookieRequest("idle-token"), undefined, undefined);
+	const first = await sessionResolver.fromSessionCookie(cookieRequest("idle-token"), undefined, undefined, "idle-token");
+	const second = await sessionResolver.fromSessionCookie(cookieRequest("idle-token"), undefined, undefined, "idle-token");
 
 	expect(first).toEqual({ user: null, session: null, profile: null });
 	expect(second).toEqual({ user: null, session: null, profile: null });
@@ -117,7 +117,7 @@ test("an idle session stops resolving even while the 5s session cache holds it",
 test("a session beyond its per-user lifetime stops resolving", async () => {
 	stubPolicySession("old-token", new Date("2026-05-31T11:59:00.000Z"), SIGNED_IN_AT, { sessionLifetimeSeconds: 600 });
 
-	expect(await sessionResolver.fromSessionCookie(cookieRequest("old-token"), undefined, undefined)).toEqual({
+	expect(await sessionResolver.fromSessionCookie(cookieRequest("old-token"), undefined, undefined, "old-token")).toEqual({
 		user: null,
 		session: null,
 		profile: null,
@@ -203,7 +203,7 @@ test("an active session within its policy still resolves", async () => {
 		sessionLifetimeSeconds: 3_600,
 	});
 
-	const resolved = await sessionResolver.fromSessionCookie(cookieRequest("active-token"), undefined, undefined);
+	const resolved = await sessionResolver.fromSessionCookie(cookieRequest("active-token"), undefined, undefined, "active-token");
 
 	expect(resolved.session).toMatchObject({ id: "session-1", userId: "user-1" });
 });

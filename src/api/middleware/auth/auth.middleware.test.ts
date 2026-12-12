@@ -256,6 +256,66 @@ test("profile is only exposed when it belongs to the authenticated user", async 
 	expect((await own.json()).profileId).toBe("profile-1");
 });
 
+/** A request whose `cookie` header reads are counted, proving the public path never touches the header. */
+class CookieCountingRequest extends Request {
+	cookieReads = 0;
+
+	constructor(input: string, init?: RequestInit) {
+		super(input, init);
+		const proxy = new Proxy(super.headers, {
+			get: (target, property) => {
+				if (property === "get") {
+					return (name: string) => {
+						if (name.toLowerCase() === "cookie") this.cookieReads++;
+						return target.get(name);
+					};
+				}
+				const value: unknown = Reflect.get(target, property, target);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		Object.defineProperty(this, "headers", { value: proxy });
+	}
+}
+
+test("a public GET image request never reads the cookie header", async () => {
+	const request = new CookieCountingRequest("http://localhost/v1/images/cache/poster.webp", {
+		headers: { cookie: "session_token=abc; current_profile_id=profile-1" },
+	});
+
+	const response = await probeApp().handle(request);
+
+	expect(response.status).toBe(200);
+	expect(request.cookieReads).toBe(0);
+
+	// The counter itself is live: a direct read registers.
+	request.headers.get("cookie");
+	expect(request.cookieReads).toBe(1);
+});
+
+test("the first current_profile_id cookie wins over a later duplicate", async () => {
+	mockSession();
+	const profiles: Record<string, Profile> = {
+		"profile-1": createMockProfile({ id: "profile-1", userId: "user-1" }),
+		"profile-2": createMockProfile({ id: "profile-2", userId: "user-2" }),
+	};
+	stubs.push(stubMethod(profilesRepository, "findByPrimaryIdCached", async (id: string) => profiles[id]));
+
+	const foreignFirst = await probeApp().handle(
+		new Request("http://localhost/probe", {
+			headers: { cookie: "session_token=abc; current_profile_id=profile-2; current_profile_id=profile-1" },
+		}),
+	);
+	expect((await foreignFirst.json()).profileId).toBe(null);
+
+	const ownFirst = await probeApp().handle(
+		new Request("http://localhost/probe", {
+			headers: { cookie: "session_token=abc; current_profile_id=profile-1; current_profile_id=profile-2" },
+		}),
+	);
+	expect((await ownFirst.json()).profileId).toBe("profile-1");
+});
+
 test("profile from the current_profile_id cookie is trusted the same way", async () => {
 	mockSession();
 	stubs.push(spyOnFindCached(createMockProfile({ id: "profile-1", userId: "user-1" })));
