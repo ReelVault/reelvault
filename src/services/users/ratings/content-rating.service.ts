@@ -7,7 +7,11 @@ import { unique } from "@/utils/array/array.utils";
 import { assertExists, assertFound, DomainError } from "@/utils/errors/domain.errors";
 
 export type RatingPredicate<T> = (item: T) => boolean;
-export type RatingFilter<T> = (items: readonly T[]) => T[];
+/**
+ * For an unrestricted profile the filter is the identity: it returns the input
+ * array itself, so callers must not mutate the result (they slice or embed it).
+ */
+export type RatingFilter<T> = (items: T[]) => T[];
 
 /**
  * Pure decision, mirrored by the SQL predicate: a title passes when its trimmed
@@ -55,9 +59,10 @@ export async function ratingFilterForProfile<T>(
 	profileId: string | undefined,
 	ratingOf: (item: T) => string | null | undefined,
 ): Promise<RatingFilter<T>> {
-	const allowed = await ratingPredicateForProfile(profileId, ratingOf);
+	const policy = await resolveProfilePolicy(profileId);
+	if (allowsAllContent(policy)) return (items) => items;
 
-	return (items) => items.filter((item) => allowed(item));
+	return (items) => items.filter((item) => isRatingAllowed(ratingOf(item), policy));
 }
 
 /**
@@ -124,10 +129,14 @@ export async function assertViewerProfileKnown(userId: string, profileId: string
 		throw new DomainError("unauthorized", "Active profile required", { code: "auth.profile_required" });
 }
 
-/** Drops the titles the profile's ceiling hides from a result a search already ranked. */
-export async function filterTitlesForProfile<T extends { id: string }>(profileId: string | undefined, titles: readonly T[]): Promise<T[]> {
+/**
+ * Drops the titles the profile's ceiling hides from a result a search already ranked.
+ * For an unrestricted profile (or an empty result) the input array itself is returned,
+ * so callers must not mutate it.
+ */
+export async function filterTitlesForProfile<T extends { id: string }>(profileId: string | undefined, titles: T[]): Promise<T[]> {
 	const policy = await resolveProfilePolicy(profileId);
-	if (allowsAllContent(policy) || titles.length === 0) return [...titles];
+	if (allowsAllContent(policy) || titles.length === 0) return titles;
 
 	const ratings = await findCardContentRatings(titles.map((title): RatedCardKey => ({ id: title.id, type: "movie" })));
 
