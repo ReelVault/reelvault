@@ -42,6 +42,7 @@ for (const rewrite of [
 	served.add(`${rewrite.method} ${shapeOf(rewrite.from)}`);
 }
 served.add("GET /bootstrap");
+served.add("GET /metadata/:p/details-view");
 
 test("the 1.7 server still answers every route the 1.6.1 server answered", () => {
 	const unanswered = API_1_6_ROUTES.filter((route) => {

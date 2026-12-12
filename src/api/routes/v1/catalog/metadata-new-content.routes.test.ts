@@ -48,12 +48,6 @@ function detailsRequest(metadataId: string): Request {
 	});
 }
 
-function detailsViewRequest(metadataId: string): Request {
-	return new Request(`http://localhost/v1/metadata/${metadataId}/details-view`, {
-		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-	});
-}
-
 beforeEach(async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	clearRateLimitBuckets();
@@ -198,14 +192,6 @@ test("the details DTO carries the badge and a title without media carries neithe
 		latestMediaCreatedAt: new Date(now - 30_000).toISOString(),
 	});
 	expect(await withoutMedia.json()).toMatchObject({ id: "movie-no-media", newContent: null, latestMediaCreatedAt: null });
-});
-
-test("the aggregated details view carries the badge on its metadata", async () => {
-	const response = await app.handle(detailsViewRequest("series-update"));
-
-	expect(response.status).toBe(200);
-	const body = (await response.json()) as { metadata: BadgeDto };
-	expect(body.metadata.newContent).toBe("episodes");
 });
 
 test("the similar list badges a series episode when the request does not project createdAt", async () => {

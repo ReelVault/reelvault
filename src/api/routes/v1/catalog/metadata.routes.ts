@@ -29,9 +29,7 @@ import { CatalogImageOptionSchema, CatalogImageTypeSchema, SelectCatalogImageSch
 import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/catalog/metadata-write-fields.schema";
 import { commonModel, cursorListQuerySchema, FieldsSchema, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
-import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/playback/series-preferences.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
-import { withEtagResponse } from "@/api/utils/etag.utils";
 import { MAX_REQUEST_BODY_BYTES, serverConstants } from "@/config/server/server.constants";
 import { metadataActions, toResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
@@ -40,20 +38,6 @@ import { mediaService as mediaFilesService } from "@/services/media/media-files/
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 
 const TITLE_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "actions"]);
-
-/** Opt-in sections of the details view; the six named here are the whole contract. */
-const DetailsViewIncludeSchema = t.Union([
-	t.Literal("similar"),
-	t.Literal("collection"),
-	t.Literal("mediaFiles"),
-	t.Literal("seasons"),
-	t.Literal("smartPlay"),
-	t.Literal("userState"),
-]);
-const DetailsViewQuerySchema = t.Composite([
-	FieldsSchema,
-	t.Object({ include: t.Optional(t.Array(DetailsViewIncludeSchema, { minItems: 1, maxItems: 6 })) }),
-]);
 
 /**
  * List filters plus the bounded facet list. The names themselves are checked by the
@@ -114,7 +98,6 @@ export const metadataRoutes = new Elysia({
 		),
 		"metadata.paginated.schema": MetadataListSchema,
 		"metadata.list.schema": MetadataListWithStateSchema,
-		"metadata.details-view": ProjectedResponseSchema(DetailsViewWithSpecialsResponseSchema),
 		"metadata.create.body": CreateMetadataSchema,
 		"metadata.update.body": UpdateMetadataSchema,
 	})
@@ -193,37 +176,6 @@ export const metadataRoutes = new Elysia({
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: { description: "Upload, optimize and activate a custom poster, backdrop or logo." },
-		},
-	)
-	.get(
-		"/:metadataId/details-view",
-		async ({ params, query, profile, request, set, user }) =>
-			withEtagResponse(
-				request,
-				set,
-				() =>
-					metadataService.getDetailsView(
-						params.metadataId,
-						profile?.id,
-						toResourceActionContext(user, profile, serverCapabilitiesService.get()),
-						query,
-					),
-				{
-					// The details view runs ~17 queries; options enable the shared body
-					// cache, so a repeat/304 request skips the whole aggregation (cleared
-					// on metadata writes and per-profile progress writes).
-					profileId: profile?.id,
-				},
-			),
-		{
-			params: MetadataIdParams,
-			query: DetailsViewQuerySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.details-view" },
-			deduplicate: {},
-			detail: {
-				description:
-					"Get full aggregated view of title metadata, seasons/episodes, media files, and active profile user state in one request. `fields` projects metadata and similar rows; `include` selects the sections to compute and return (all when omitted).",
-			},
 		},
 	)
 	.get(

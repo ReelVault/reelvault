@@ -1,8 +1,14 @@
-import Elysia from "elysia";
+import type { MetadataDetailsViewQuery } from "@reelvault/sdk/common";
+import Elysia, { t } from "elysia";
 import { markCompatSessionReuse } from "@/api/middleware/auth/auth.middleware";
 import { markCompatRateLimitReuse } from "@/api/middleware/http/rate-limit.middleware";
+import { FieldsSchema } from "@/api/schemas/common/common.schema";
+import { withEtagResponse } from "@/api/utils/etag.utils";
+import { metadataService } from "@/services/catalog/metadata/metadata.service";
+import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { getSearchParams } from "@/utils/http/http.utils";
-import { type Dispatch, lazyRequestParts, reportUse, targetRequest, withDeprecation } from "./api-1-6.utils";
+import { isRecord } from "@/utils/types/type.utils";
+import { type Dispatch, enc, jsonOf, lazyRequestParts, NO_BYTES, reportUse, targetRequest, withDeprecation } from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
 import { ADMIN_REWRITES } from "./api-1-6-admin.definitions";
 import { composeBootstrap } from "./api-1-6-bootstrap.utils";
@@ -11,6 +17,22 @@ import { EXT_REWRITES } from "./api-1-6-ext.definitions";
 import { ME_REWRITES } from "./api-1-6-me.definitions";
 import { SYSTEM_REWRITES } from "./api-1-6-system.definitions";
 import { TITLE_REWRITES } from "./api-1-6-title.definitions";
+
+const DETAILS_VIEW_SECTIONS = ["similar", "collection", "mediaFiles", "seasons", "smartPlay", "userState"] as const;
+// `include` stays a plain string (or strings) here: the section names are checked in the handler
+// with `parseMetadataIncludes`, so an unknown name answers `validation.invalid_include` like the
+// title routes, not a schema `validation.invalid_request`.
+const LegacyDetailsViewQuerySchema = t.Composite([
+	FieldsSchema,
+	t.Object({
+		include: t.Optional(
+			t.Union([
+				t.String({ minLength: 1, maxLength: 64 }),
+				t.Array(t.String({ minLength: 1, maxLength: 64 }), { minItems: 1, maxItems: 6 }),
+			]),
+		),
+	}),
+]);
 
 /**
  * The legacy routes, hidden from the contract. `dispatch` is the 1.7 API router; it is passed in so the legacy
@@ -38,6 +60,43 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 			return withDeprecation(await composeBootstrap(request, innerDispatchFor(request)));
 		},
 		hidden,
+	);
+	app.get(
+		"/metadata/:metadataId/details-view",
+		async ({ params, query, request, set }) => {
+			reportUse(`GET /v1/metadata/${params.metadataId}/details-view`);
+			const included = parseMetadataIncludes(query.include, new Set(DETAILS_VIEW_SECTIONS));
+			const detailsQuery: MetadataDetailsViewQuery = {
+				fields: query.fields,
+				include: query.include === undefined ? undefined : DETAILS_VIEW_SECTIONS.filter((section) => included.has(section)),
+			};
+			const dispatchInner = innerDispatchFor(request);
+			const [me, actionsAnswer] = await Promise.all([
+				dispatchInner(targetRequest(request, { method: "GET", path: "/me" }, NO_BYTES, { parseAnswer: true })),
+				dispatchInner(
+					targetRequest(request, { method: "GET", path: `/metadata/${enc(params.metadataId)}`, query: { include: "actions" } }, NO_BYTES, {
+						parseAnswer: true,
+					}),
+				),
+			]);
+			if (!me.ok) return withDeprecation(me);
+			if (!actionsAnswer.ok) return withDeprecation(actionsAnswer);
+			const [meBody, actionsBody] = await Promise.all([jsonOf(me), jsonOf(actionsAnswer)]);
+			const profile = isRecord(meBody.profile) ? meBody.profile : undefined;
+			const profileId = profile !== undefined && typeof profile.id === "string" ? profile.id : undefined;
+			const actions = actionsBody.actions;
+			const answer = await withEtagResponse(
+				request,
+				set,
+				async () => {
+					const view = await metadataService.getDetailsView(params.metadataId, profileId, undefined, detailsQuery);
+					return isRecord(actions) ? { ...view, actions } : view;
+				},
+				{ profileId },
+			);
+			return withDeprecation(answer);
+		},
+		{ query: LegacyDetailsViewQuerySchema, parse: "none", detail: { hide: true } },
 	);
 	for (const rewrite of [
 		...ACCOUNT_REWRITES,

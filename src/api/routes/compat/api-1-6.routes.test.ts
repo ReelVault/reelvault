@@ -292,6 +292,30 @@ test("the 1.6 global search groups the 1.7 hits by kind", async () => {
 	expect(body).toEqual({ titles: [{ id: MOVIE_ID, title: "Movie", type: "movie" }], people: [], collections: [], genres: [] });
 });
 
+test("the 1.6 details view answers the title aggregate with its actions and a deprecation flag", async () => {
+	await seedMovie();
+
+	const response = await legacy("GET", `/metadata/${MOVIE_ID}/details-view`);
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(body.metadata.id).toBe(MOVIE_ID);
+	expect(body.seasons).toEqual([]);
+	expect(body.userState.inWatchlist).toBe(false);
+	expect(body.userState.isWatched).toBe(false);
+	expect(body.actions.play).toEqual({ allowed: true });
+});
+
+test("the 1.6 details view refuses an unknown include name", async () => {
+	await seedMovie();
+
+	const response = await legacy("GET", `/metadata/${MOVIE_ID}/details-view?include=secrets`);
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
+});
+
 test("a legacy admin route refuses a caller without the admin role, as its 1.7 route does", async () => {
 	const response = await legacy("GET", "/admin/stats");
 
