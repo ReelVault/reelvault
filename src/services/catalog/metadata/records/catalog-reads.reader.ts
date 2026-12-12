@@ -101,10 +101,6 @@ async function toRepositoryFilters<F extends string>(
 	};
 }
 
-export async function getStatuses(): Promise<{ statuses: string[] }> {
-	return { statuses: await metadataRepository.findDistinctStatuses() };
-}
-
 export async function searchGlobal(query: string, limit = 6, viewerProfileId?: string) {
 	return await runSafely(metadataLog, "searchGlobal", async () => {
 		const term = query.trim();

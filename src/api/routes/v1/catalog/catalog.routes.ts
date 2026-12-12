@@ -6,7 +6,7 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limi
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { getCatalogFilterOptions } from "@/services/catalog/catalog-filter-options.service";
 
-export const catalogRoutes = new Elysia({ prefix: "/catalog", tags: ["Catalog"] })
+export const catalogRoutes = new Elysia({ prefix: "/metadata", tags: ["Metadata"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
@@ -16,6 +16,8 @@ export const catalogRoutes = new Elysia({ prefix: "/catalog", tags: ["Catalog"] 
 		response: { ...ROUTE_ERRORS.AUTH, 200: CatalogFilterOptionsSchema },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
+			operationId: "getMetadataFilterOptions",
+			summary: "Get metadata filter options",
 			description: "Values and global title counts for every catalog filter, built from the library itself.",
 		},
 	});

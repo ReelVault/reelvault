@@ -10,7 +10,6 @@ import {
 	MetadataFiltersSchema,
 	MetadataGroupingSchema,
 	MetadataSortingSchema,
-	MetadataStatusesResponseSchema,
 	PageResponseSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
@@ -102,7 +101,6 @@ export const metadataRoutes = new Elysia({
 		"metadata.details-view": ProjectedResponseSchema(DetailsViewWithSpecialsResponseSchema),
 		"metadata.create.body": CreateMetadataSchema,
 		"metadata.update.body": UpdateMetadataSchema,
-		"metadata.statuses": MetadataStatusesResponseSchema,
 		"metadata.history.response": titleHistoryResponseSchema,
 		"metadata.history.create.body": manualViewingBodySchema,
 	})
@@ -124,13 +122,6 @@ export const metadataRoutes = new Elysia({
 		detail: {
 			description:
 				"Count titles per facet value for the supplied filters. Each facet ignores its own filter; watched and rating counts use the active profile.",
-		},
-	})
-	.get("/statuses", async () => await metadataService.getStatuses(), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: "metadata.statuses" },
-		...cached({ maxAge: 300, private: true }),
-		detail: {
-			description: "Distinct status values of the catalog (for example Ended or Returning Series), for the status filter.",
 		},
 	})
 	.get("/search/global", async ({ query, profile }) => await metadataService.searchGlobal(query.q, query.limit, profile?.id), {

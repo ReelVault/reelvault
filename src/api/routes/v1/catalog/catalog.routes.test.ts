@@ -116,7 +116,7 @@ async function seedResolutionBoundaries(): Promise<void> {
 }
 
 function optionsRequest(authorization = "Bearer first"): Request {
-	return new Request("http://localhost/v1/catalog/filter-options", { headers: { authorization } });
+	return new Request("http://localhost/v1/metadata/filter-options", { headers: { authorization } });
 }
 
 test("filter options validate against the SDK contract and reflect the seeded catalog", async () => {
@@ -174,7 +174,7 @@ test("filter options validate against the SDK contract and reflect the seeded ca
 });
 
 test("filter options refuse an anonymous caller", async () => {
-	const response = await app.handle(new Request("http://localhost/v1/catalog/filter-options"));
+	const response = await app.handle(new Request("http://localhost/v1/metadata/filter-options"));
 
 	expect(response.status).toBe(401);
 	expect(await response.json()).toMatchObject({ code: "auth.session_invalid" });

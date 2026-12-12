@@ -257,7 +257,7 @@ describe("invalidation properties", () => {
 		"/v1/metadata",
 		"/v1/metadatax",
 		"/v1/libraries/2",
-		"/v1/catalog/movies",
+		"/v1/metadata/filter-options",
 		"/v1/collections",
 		"/v1/me/continue-watching",
 		"/v1/me/playback-progress",
