@@ -58,6 +58,7 @@
 
 ### Performance
 
+- **Publishing an event with no subscribers allocates nothing** — a synchronous handler-table check returns before any promise work. No-subscriber publish: **~80–100 → ~2–4 ns**; with a subscriber the cost is unchanged, and 9 golden cases (silence, logs, delivery) are identical.
 - **Synchronous plugin handlers skip the timeout race** — bus dispatch checks for a real thenable before racing against a timer, so a sync handler returns directly. Dispatch expression: **274–342 → 74–93 ns** (−68…−78%), whole-bus sync dispatch **−11…−48%** per shape; async is unchanged, 48 golden cases byte-identical with per-site timeout messages.
 - **The hook bus streams its handler table** — handlers are iterated without materializing an entries array, the timeout label is hoisted and clones happen lazily: **~28 ns (~3.5%)** less per noop hook, 16 golden cases identical.
 - **Realtime byte lengths are computed in one scan** — the legacy envelope length is derived arithmetically from the compact frame instead of slicing and re-scanning it, and replay trimming reuses the serialize timestamp. Small event: **105.5 → 18.2 ns** (−83%), 4 KB: **208 → 125.5 ns** (−40%); 11 golden frames byte-identical.

@@ -54,6 +54,10 @@ export class PluginEventBus {
 
 	/** Fire-and-forget publish; failures are logged rather than surfaced to the caller. */
 	publish<TEvent extends PluginEventName>(event: TEvent, payload: PluginEventInput<TEvent>): void {
+		// No subscriber (the common case) — skip the promise allocation entirely.
+		const table = this.handlersByEvent.get(event);
+		if (!table || table.size === 0) return;
+
 		detach(this.emitLogged(event, payload));
 	}
 
