@@ -43,6 +43,63 @@ afterEach(() => {
 	setSystemTime();
 });
 
+// Golden keys captured from the array-join implementation before the
+// template-literal change: segment order is path, cookie, profile, auth, api key.
+describe("responseCacheKey literal keys", () => {
+	const cases: ReadonlyArray<{
+		name: string;
+		parts: { pathWithQuery: string; cookie: string; profileId: string; auth: string; apiKey: string };
+		expected: string;
+	}> = [
+		{
+			name: "every segment empty",
+			parts: { pathWithQuery: "", cookie: "", profileId: "", auth: "", apiKey: "" },
+			expected: "\u0000\u0000\u0000\u0000",
+		},
+		{
+			name: "distinct single-letter segments",
+			parts: { pathWithQuery: "p", cookie: "c", profileId: "pr", auth: "a", apiKey: "k" },
+			expected: "p\u0000c\u0000pr\u0000a\u0000k",
+		},
+		{
+			name: "every segment present",
+			parts: {
+				pathWithQuery: "/v1/items?page=2",
+				cookie: "session=abc",
+				profileId: "profile-1",
+				auth: "Bearer token",
+				apiKey: "machine-key",
+			},
+			expected: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		},
+		{
+			name: "an empty path with no auth or api key",
+			parts: { pathWithQuery: "/", cookie: "c", profileId: "p", auth: "", apiKey: "" },
+			expected: "/\u0000c\u0000p\u0000\u0000",
+		},
+		{
+			name: "percent-encoded and repeated query parameters",
+			parts: { pathWithQuery: "/v1/items/%20x?q=%C3%A9&tag=a&tag=b", cookie: "", profileId: "", auth: "Bearer t", apiKey: "" },
+			expected: "/v1/items/%20x?q=%C3%A9&tag=a&tag=b\u0000\u0000\u0000Bearer t\u0000",
+		},
+		{
+			name: "profile cookies in the cookie segment and a resolved profile",
+			parts: {
+				pathWithQuery: "/v1/me/playback-progress",
+				cookie: "session=abc; current_profile_id=profile-1",
+				profileId: "profile-9",
+				auth: "",
+				apiKey: "k",
+			},
+			expected: "/v1/me/playback-progress\u0000session=abc; current_profile_id=profile-1\u0000profile-9\u0000\u0000k",
+		},
+	];
+
+	test.each(cases)("builds the literal key for $name", ({ parts, expected }) => {
+		expect(responseCacheKey(parts)).toBe(expected);
+	});
+});
+
 describe("cache entries", () => {
 	test("clamps the route TTL to five minutes", () => {
 		expect(responseBodyCacheTtlMs(60)).toBe(60_000);

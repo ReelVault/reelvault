@@ -7,7 +7,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { requestDedupMiddleware } from "./request-dedup.middleware";
+import { representationKey, requestDedupMiddleware } from "./request-dedup.middleware";
 
 // Concurrency is driven by gates instead of sleeps: a handler parks on `release`
 // until the test has issued the competing request and let pending microtasks run.
@@ -37,6 +37,36 @@ afterEach(() => {
 function createApp(handler?: () => string | Promise<string>) {
 	return new Elysia().use(requestDedupMiddleware).get("/test", handler ?? (() => "ok"), { deduplicate: {} });
 }
+
+// Golden keys captured from the array-join implementation before the
+// template-literal change: normalized accept-encoding, if-none-match, range
+// and if-range segments, in that order.
+const representationCases: ReadonlyArray<{ name: string; headers: Record<string, string>; expected: string }> = [
+	{ name: "no representation headers", headers: {}, expected: "\u0000\u0000\u0000" },
+	{
+		name: "a gzip, deflate and br offer",
+		headers: { "accept-encoding": "gzip, deflate, br" },
+		expected: "gzip,deflate,br\u0000\u0000\u0000",
+	},
+	{
+		name: "an upper-case spaced gzip and br offer",
+		headers: { "accept-encoding": " GZIP , , BR " },
+		expected: "gzip,br\u0000\u0000\u0000",
+	},
+	{ name: "an identity offer", headers: { "accept-encoding": "identity" }, expected: "identity\u0000\u0000\u0000" },
+	{
+		name: "a validator, range and if-range",
+		headers: { "accept-encoding": "gzip", "if-none-match": '"abc"', range: "bytes=0-99", "if-range": '"xyz"' },
+		expected: 'gzip\u0000"abc"\u0000bytes=0-99\u0000"xyz"',
+	},
+	{ name: "an Accept header only", headers: { accept: "application/json" }, expected: "\u0000\u0000\u0000" },
+	{ name: "a Vary header only", headers: { vary: "Origin" }, expected: "\u0000\u0000\u0000" },
+	{ name: "a range only", headers: { range: "bytes=10-" }, expected: "\u0000\u0000bytes=10-\u0000" },
+];
+
+test.each(representationCases)("builds the literal representation key for $name", ({ headers, expected }) => {
+	expect(representationKey(new Request("http://localhost/test", { headers }))).toBe(expected);
+});
 
 test("concurrent GETs with the same URL and credentials share one execution and one body", async () => {
 	const release = gate();

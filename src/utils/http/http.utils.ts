@@ -256,14 +256,25 @@ export function requestIdentityKey(
 	const existing = cached[slot];
 	if (existing !== undefined) return existing;
 
-	const key = responseCacheKey({
+	// Whichever slot runs first builds and stores the plain key, so the other
+	// slot derives from it instead of running the key builder again. A changed
+	// profile id replaced the whole entry above, so both slots stay in step.
+	if (slot === "withMethod" && cached.plain !== undefined) {
+		const result = `${request.method}:${cached.plain}`;
+		cached.withMethod = result;
+
+		return result;
+	}
+
+	const plain = responseCacheKey({
 		pathWithQuery: pathWithQuery(request.url),
 		cookie: credentials.cookie,
 		profileId,
 		auth: credentials.authorization,
 		apiKey: credentials.apiKey,
 	});
-	const result = options.includeMethod ? `${request.method}:${key}` : key;
+	cached.plain = plain;
+	const result = options.includeMethod ? `${request.method}:${plain}` : plain;
 	cached[slot] = result;
 
 	return result;

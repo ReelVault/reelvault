@@ -141,7 +141,7 @@ export function responseCacheKey(parts: {
 	auth: string;
 	apiKey: string;
 }): string {
-	return [parts.pathWithQuery, parts.cookie, parts.profileId, parts.auth, parts.apiKey].join(KEY_SEGMENT_SEPARATOR);
+	return `${parts.pathWithQuery}${KEY_SEGMENT_SEPARATOR}${parts.cookie}${KEY_SEGMENT_SEPARATOR}${parts.profileId}${KEY_SEGMENT_SEPARATOR}${parts.auth}${KEY_SEGMENT_SEPARATOR}${parts.apiKey}`;
 }
 
 export function responseBodyCacheTtlMs(maxAgeSeconds: number): number {

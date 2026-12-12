@@ -10,6 +10,197 @@ import {
 	requestIdentityKey,
 } from "./http.utils";
 
+const identityCaseBaseHeaders = {
+	authorization: "Bearer token",
+	cookie: "session=abc",
+	"x-profile-id": "profile-1",
+	"x-api-key": "machine-key",
+};
+
+// Golden matrix captured from the array-join implementation before the
+// template-literal / cross-slot derivation change: every key must stay
+// byte-identical in both slot orders (plain-first and method-first).
+const identityCases: ReadonlyArray<{
+	name: string;
+	url: string;
+	method: string;
+	headers: Record<string, string>;
+	profileId?: string | undefined;
+	plain: string;
+	withMethod: string;
+}> = [
+	{
+		name: "a GET with every credential",
+		url: "http://localhost/v1/items?page=2&limit=20",
+		method: "GET",
+		headers: identityCaseBaseHeaders,
+		plain: "/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "a POST with every credential",
+		url: "http://localhost/v1/items?page=2&limit=20",
+		method: "POST",
+		headers: identityCaseBaseHeaders,
+		plain: "/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "POST:/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "a HEAD with every credential",
+		url: "http://localhost/v1/items?page=2&limit=20",
+		method: "HEAD",
+		headers: identityCaseBaseHeaders,
+		plain: "/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "HEAD:/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "an OPTIONS with every credential",
+		url: "http://localhost/v1/items?page=2&limit=20",
+		method: "OPTIONS",
+		headers: identityCaseBaseHeaders,
+		plain: "/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "OPTIONS:/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "query parameters in a-then-b order",
+		url: "http://localhost/v1/items?a=1&b=2",
+		method: "GET",
+		headers: identityCaseBaseHeaders,
+		plain: "/v1/items?a=1&b=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?a=1&b=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "query parameters in b-then-a order",
+		url: "http://localhost/v1/items?b=2&a=1",
+		method: "GET",
+		headers: identityCaseBaseHeaders,
+		plain: "/v1/items?b=2&a=1\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?b=2&a=1\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "repeated query parameters",
+		url: "http://localhost/v1/items?tag=a&tag=b&tag=a",
+		method: "GET",
+		headers: identityCaseBaseHeaders,
+		plain: "/v1/items?tag=a&tag=b&tag=a\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?tag=a&tag=b&tag=a\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "an empty path",
+		url: "http://localhost",
+		method: "GET",
+		headers: identityCaseBaseHeaders,
+		plain: "/\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "an empty path with a query",
+		url: "http://localhost?x=1",
+		method: "GET",
+		headers: identityCaseBaseHeaders,
+		plain: "/?x=1\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/?x=1\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "percent-encoded path and query values",
+		url: "http://localhost/v1/items/%20spaced%2Fslash?q=%C3%A9+%2B&empty=",
+		method: "GET",
+		headers: identityCaseBaseHeaders,
+		plain: "/v1/items/%20spaced%2Fslash?q=%C3%A9+%2B&empty=\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items/%20spaced%2Fslash?q=%C3%A9+%2B&empty=\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "a resolved profile overriding the header profile",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: identityCaseBaseHeaders,
+		profileId: "profile-resolved",
+		plain: "/v1/items?page=2\u0000session=abc\u0000profile-resolved\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-resolved\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "an empty resolved profile overriding the header profile",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: identityCaseBaseHeaders,
+		profileId: "",
+		plain: "/v1/items?page=2\u0000session=abc\u0000\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "profile cookies in the cookie header",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: { cookie: "session=abc; current_profile_id=profile-1; profile_unlock=token-1", authorization: "Bearer token" },
+		plain: "/v1/items?page=2\u0000session=abc; current_profile_id=profile-1; profile_unlock=token-1\u0000\u0000Bearer token\u0000",
+		withMethod: "GET:/v1/items?page=2\u0000session=abc; current_profile_id=profile-1; profile_unlock=token-1\u0000\u0000Bearer token\u0000",
+	},
+	{
+		name: "no cookie header",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: { authorization: "Bearer token" },
+		plain: "/v1/items?page=2\u0000\u0000\u0000Bearer token\u0000",
+		withMethod: "GET:/v1/items?page=2\u0000\u0000\u0000Bearer token\u0000",
+	},
+	{
+		name: "no credentials at all",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: {},
+		plain: "/v1/items?page=2\u0000\u0000\u0000\u0000",
+		withMethod: "GET:/v1/items?page=2\u0000\u0000\u0000\u0000",
+	},
+	{
+		name: "a gzip Accept-Encoding offer",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: { ...identityCaseBaseHeaders, "accept-encoding": "gzip" },
+		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "a br Accept-Encoding offer",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: { ...identityCaseBaseHeaders, "accept-encoding": "br" },
+		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "an application/json Accept offer",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: { ...identityCaseBaseHeaders, accept: "application/json" },
+		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "a text/html Accept offer",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: { ...identityCaseBaseHeaders, accept: "text/html" },
+		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "a Vary request header",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: { ...identityCaseBaseHeaders, vary: "Accept-Encoding" },
+		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+	{
+		name: "range and validator request headers",
+		url: "http://localhost/v1/items?page=2",
+		method: "GET",
+		headers: { ...identityCaseBaseHeaders, "if-none-match": '"abc"', range: "bytes=0-99", "if-range": '"xyz"' },
+		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+	},
+];
+
 describe("requestIdentityKey", () => {
 	const url = "http://localhost/v1/items?page=2";
 	const headers = {
@@ -50,6 +241,19 @@ describe("requestIdentityKey", () => {
 			"/v1/items?page=2\u0000session=abc\u0000profile-2\u0000Bearer token\u0000machine-key",
 		);
 	});
+
+	it.each(identityCases)(
+		"builds the literal key for $name in either slot order",
+		({ url, method, headers: caseHeaders, profileId, plain, withMethod }) => {
+			const plainFirst = new Request(url, { method, headers: caseHeaders });
+			expect(requestIdentityKey(plainFirst, { profileId })).toBe(plain);
+			expect(requestIdentityKey(plainFirst, { profileId, includeMethod: true })).toBe(withMethod);
+
+			const methodFirst = new Request(url, { method, headers: caseHeaders });
+			expect(requestIdentityKey(methodFirst, { profileId, includeMethod: true })).toBe(withMethod);
+			expect(requestIdentityKey(methodFirst, { profileId })).toBe(plain);
+		},
+	);
 });
 
 describe("http.utils", () => {
