@@ -96,18 +96,19 @@ test("emits a valid empty body when the export has no rows", async () => {
 	expect(JSON.parse(json)).toEqual([]);
 });
 
-test("writes one row per chunk instead of buffering the whole export", async () => {
+test("writes a batch of rows per chunk instead of buffering the whole export", async () => {
+	const movieLine = '"Heat, ""The Movie""",movie,1995,,,2026-01-02T03:04:05.000Z,120,6000,true,history\n';
 	let pulled = 0;
 	let release = (): void => undefined;
 	const gate = new Promise<void>((resolve) => {
 		release = resolve;
 	});
 	const rows = (async function* () {
-		pulled += 1;
-		yield MOVIE;
-		await gate;
-		pulled += 1;
-		yield EPISODE;
+		for (let index = 0; index < 51; index++) {
+			if (pulled === 50) await gate;
+			pulled += 1;
+			yield MOVIE;
+		}
 	})();
 	const reader = createExportStream(rows, "csv").getReader();
 	const decoder = new TextDecoder();
@@ -115,14 +116,14 @@ test("writes one row per chunk instead of buffering the whole export", async () 
 	const header = await reader.read();
 	expect(decoder.decode(header.value)).toBe(`${HEADER}\n`);
 
-	const firstRow = await reader.read();
-	expect(decoder.decode(firstRow.value)).toBe('"Heat, ""The Movie""",movie,1995,,,2026-01-02T03:04:05.000Z,120,6000,true,history\n');
-	expect(pulled).toBe(1);
+	const firstBatch = await reader.read();
+	expect(decoder.decode(firstBatch.value)).toBe(movieLine.repeat(50));
+	expect(pulled).toBe(50);
 
 	release();
-	const secondRow = await reader.read();
-	expect(decoder.decode(secondRow.value)).toBe("Show,tv_show,2020,1,7,2026-01-03T00:00:00.000Z,300,1200,false,event\n");
-	expect(pulled).toBe(2);
+	const secondBatch = await reader.read();
+	expect(decoder.decode(secondBatch.value)).toBe(movieLine);
+	expect(pulled).toBe(51);
 	await reader.cancel();
 });
 
