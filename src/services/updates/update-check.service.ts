@@ -214,6 +214,8 @@ export class UpdateCheckService {
 	private async trackRefresh(): Promise<void> {
 		try {
 			await this.fetchLatest();
+		} catch (error) {
+			this.logger.warn("Background update check failed — keeping previous state", { error: errorMessage(error) });
 		} finally {
 			this.inFlight = null;
 		}
