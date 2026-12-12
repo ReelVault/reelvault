@@ -17,6 +17,7 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import { finalizeEntityDelete } from "@/services/artifacts/delete-with-artifacts.operation";
 import { runMediaCleanupChunked } from "@/services/artifacts/media-cleanup.cleaner";
 import { libraryActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
+import { markCatalogFilterValuesStale } from "@/services/catalog/catalog-filter-options.cache";
 import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
 import { invalidateIngestLibrary } from "@/services/libraries/ingest-library.cache";
 import { librariesLog } from "@/services/libraries/libraries.logger";
@@ -37,6 +38,8 @@ import { isUploadedIcon } from "./library-icon.utils";
 function invalidateLibraryCaches(): void {
 	invalidateResponseBodiesForPathPrefixes(LIBRARY_WRITE_PATH_PREFIXES);
 	clearDefaultFacetCache();
+	// The libraries list is part of the global filter values.
+	markCatalogFilterValuesStale();
 }
 
 /**

@@ -1,5 +1,7 @@
 import { clearSimilarIdsCache } from "@/repositories/catalog/metadata/metadata-recommendations.reader";
+import { clearUniversalSearchNamedCache } from "@/repositories/catalog/universal-search.reader";
 import { markRecommendationFeatureCensusDirty } from "@/repositories/users/discover/recommendation-census.reader";
+import { markCatalogFilterValuesStale } from "@/services/catalog/catalog-filter-options.cache";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { notifyCatalogWrite } from "@/system/extensions/catalog-write.events";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
@@ -9,7 +11,9 @@ import { clearDefaultFacetCache } from "./facets.cache";
 export function invalidateReadCaches(): void {
 	invalidateResponseBodies();
 	clearSimilarIdsCache();
+	clearUniversalSearchNamedCache();
 	clearDefaultFacetCache();
+	markCatalogFilterValuesStale();
 	markRecommendationFeatureCensusDirty();
 	discoverService.markAllStale();
 	// Admin stats are computed from catalog tables; the composition root wires

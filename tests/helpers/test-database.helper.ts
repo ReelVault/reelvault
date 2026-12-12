@@ -3,11 +3,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { clearUniversalSearchNamedCache } from "@/repositories/catalog/universal-search.reader";
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profileSessionLocksRepository } from "@/repositories/users/profiles/profile-session-locks.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { clearCatalogFilterOptionsCache } from "@/services/catalog/catalog-filter-options.cache";
 import { clearPluginStorageByteTotals } from "@/services/plugins/plugin-storage-quota.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
@@ -46,6 +48,10 @@ export function useTestDatabase(): {
 		workerJobRepository.clearStatsCache();
 		// Plugin storage byte totals are process-wide per plugin id; a fresh DB starts at zero bytes.
 		clearPluginStorageByteTotals();
+		// The global catalog filter values are process-wide; a fresh DB must recompute them.
+		clearCatalogFilterOptionsCache();
+		// Universal-search named matches are process-wide per needle; a fresh DB must rescan them.
+		clearUniversalSearchNamedCache();
 		spies = [
 			spyOn(databaseFactory, "getClient").mockImplementation((options) => current().getClient(options)),
 			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => current().transaction(callback, options)),
