@@ -2,6 +2,7 @@
 
 ### Fixes
 
+- **Manifests and plugin settings survive a power loss** — `writeFileAtomic` gained an opt-in durable mode that fsyncs the file before the rename and the directory after (0 → 2 syncs, deterministic), used for plugin config/lockfile, library icons, adoption/download/backup manifests and the restore marker; ordinary cache writes keep the non-durable path unchanged.
 - **Cancelling a plugin or update install now interrupts archive extraction** — the extract worker takes the install's abort signal, checks it between entries and is terminated on abort, while its deadline timer no longer keeps the process alive. Abort to settle: **~310 ms → 0.4 ms**, partial files removed; a completed extraction is byte-identical.
 - **AC3 and EAC3 audio no longer break playback** — they are still copied untouched when the track starts at the beginning of the video, and re-encoded to AAC only when it starts later, which fMP4 cannot describe. TrueHD is always re-encoded to AAC. Video is always copied.
 - **Playback decisions understand the codec names clients actually send** — aliases like `hev1`, `ec-3`, `ac-3` and `mp4a.40.2` now normalize to the same names as file codecs, so copy/transcode compares like with like. Copies into fMP4 are refused for video codecs the muxer cannot tag (VP8, Theora, WMV, MJPEG) and for AAC above 5.1 channels (browsers reject 7.1), the AAC encoder is clamped to 5.1, and copied ADTS AAC gets the `aac_adtstoasc` bitstream filter so the MP4 muxer accepts it.

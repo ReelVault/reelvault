@@ -9,6 +9,7 @@ import { detachedSpawn } from "@/services/updates/install/restart.scheduler";
 import { requestApplicationRestart } from "@/system/shutdown.service";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
@@ -271,7 +272,7 @@ export class DatabaseRestoreService {
 					path: dbPath,
 				};
 				const markerPath = restoreMarkerPath(rootDir);
-				await Bun.write(markerPath, `${JSON.stringify(marker)}\n`);
+				await writeFileAtomic(markerPath, `${JSON.stringify(marker)}\n`, { durable: true });
 				const completedMarker = JSON.stringify({ ...marker, outcome: "completed" });
 				const failedMarker = JSON.stringify({ ...marker, outcome: "failed" });
 

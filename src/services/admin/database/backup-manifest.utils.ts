@@ -1,10 +1,9 @@
-import { rename } from "node:fs/promises";
 import type { AdminDatabaseBackup } from "@reelvault/sdk/common";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
-import { fileExists, statWithTimeout, withTempPath } from "@/utils/filesystem/file.utils";
+import { fileExists, statWithTimeout, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import { hashBackupFile } from "./backup-file-hash.utils";
 
@@ -108,11 +107,7 @@ export async function writeBackupManifest(
 	};
 
 	const manifestPath = backupManifestPath(backupPath);
-	await withTempPath(manifestPath, ".tmp", async (tempPath) => {
-		// awaits: sequential — the temp file is promoted only after its full contents are on disk
-		await Bun.write(tempPath, `${JSON.stringify(manifest, null, "\t")}\n`);
-		await rename(tempPath, manifestPath);
-	});
+	await writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`, { durable: true });
 
 	return manifest;
 }

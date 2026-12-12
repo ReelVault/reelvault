@@ -1,5 +1,6 @@
 import { chmodSync, type Stats } from "node:fs";
-import { chmod, copyFile, rename } from "node:fs/promises";
+import { chmod, copyFile, open, rename } from "node:fs/promises";
+import { dirname } from "node:path";
 import { file as bunFile, write as bunWrite } from "bun";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
@@ -241,19 +242,73 @@ export async function writeFile(path: string, content: string | object | Buffer 
 	}
 }
 
+/** Filesystem/platform errors meaning a directory cannot be fsynced here (Windows, some network mounts). */
+const DIRECTORY_FSYNC_UNSUPPORTED = new Set(["EISDIR", "EINVAL", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EPERM"]);
+
+async function applyChmod(path: string, mode: number): Promise<void> {
+	await chmod(path, mode).catch(() => {
+		// Non-POSIX filesystems may not support chmod — the write still succeeded.
+	});
+}
+
+/** fsyncs one file so its bytes (and mode, when set before this call) survive a power loss. */
+async function syncFile(path: string): Promise<void> {
+	const handle = await open(path, "r+");
+	try {
+		await handle.sync();
+	} finally {
+		await handle.close();
+	}
+}
+
+/**
+ * fsyncs the directory holding `path` so a completed rename itself survives a
+ * power loss. Platforms/filesystems that cannot fsync a directory are logged
+ * and skipped — the rename still happened — while real failures (e.g. `EIO`)
+ * propagate, because silently dropping them would fake the durability asked for.
+ */
+async function syncContainingDirectory(path: string): Promise<void> {
+	try {
+		const handle = await open(dirname(path), "r");
+		try {
+			await handle.sync();
+		} finally {
+			await handle.close();
+		}
+	} catch (error) {
+		const code = fsErrorCode(error);
+		if (code === undefined || !DIRECTORY_FSYNC_UNSUPPORTED.has(code)) throw error;
+
+		logger.warn("Directory fsync is not supported here; the rename is not power-loss durable", { filePath: path, code });
+	}
+}
+
 export async function writeFileAtomic(
 	path: string,
 	content: string | Buffer | ArrayBuffer | Uint8Array,
-	options?: { chmod?: number | undefined },
+	options?: {
+		chmod?: number | undefined;
+		/**
+		 * Fsync the temp file before renaming it over `path` and fsync the
+		 * containing directory afterwards, so the new bytes survive a power
+		 * loss. For manifests/configs/state files — never for caches, where
+		 * the extra syncs would dominate the write. @default false
+		 */
+		durable?: boolean | undefined;
+	},
 ): Promise<void> {
 	await withTempPath(path, ".tmp", async (temporaryPath) => {
-		// awaits: sequential — the temporary file is written before it is renamed over the target
 		await bunWrite(temporaryPath, content);
-		await rename(temporaryPath, path);
-		if (options?.chmod !== undefined) {
-			await chmod(path, options.chmod).catch(() => {
-				// Non-POSIX filesystems may not support chmod — the write still succeeded.
-			});
+		if (options?.durable === true) {
+			if (options.chmod !== undefined) await applyChmod(temporaryPath, options.chmod);
+			// awaits: sequential — the temp file's bytes must be on disk before the rename exposes them,
+			// and the rename must land before the containing directory is synced
+			await syncFile(temporaryPath);
+			await rename(temporaryPath, path);
+			await syncContainingDirectory(path);
+		} else {
+			await rename(temporaryPath, path);
+			if (options?.chmod !== undefined) await applyChmod(path, options.chmod);
 		}
 	});
 }
@@ -263,6 +318,8 @@ const MAX_COMPARE_BYTES = 10 * MIB;
 
 export interface WriteFileIfChangedOptions {
 	readonly chmod?: number | undefined;
+	/** Fsync the replacement (and its `.bak`, when kept) like `writeFileAtomic`'s durable mode. @default false */
+	readonly durable?: boolean | undefined;
 	/** Refuse to replace an existing target; the caller decides how to report the skip. */
 	readonly noOverwrite?: boolean | undefined;
 	/** Keep one backup of the previous bytes at `<path>.bak` when they are replaced. */
@@ -291,7 +348,7 @@ export async function writeFileIfChanged(
 		}
 
 		if (options?.backupExisting === true) {
-			if (previous) await writeFileAtomic(`${path}.bak`, previous);
+			if (previous) await writeFileAtomic(`${path}.bak`, previous, { durable: options.durable });
 			else await copyFile(path, `${path}.bak`);
 		}
 	}

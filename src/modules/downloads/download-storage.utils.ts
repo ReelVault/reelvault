@@ -141,7 +141,7 @@ export async function writeDownloadManifest(params: DownloadManifestWriteParams)
 		fileName: params.fileName,
 		...(params.profileId ? { profileId: params.profileId } : {}),
 	};
-	await writeFileIfChanged(downloadManifestPath(params.directory), serializeDownloadManifest(manifest));
+	await writeFileIfChanged(downloadManifestPath(params.directory), serializeDownloadManifest(manifest), { durable: true });
 }
 
 async function listMatchingDirectories(parent: string, pattern: RegExp): Promise<string[]> {

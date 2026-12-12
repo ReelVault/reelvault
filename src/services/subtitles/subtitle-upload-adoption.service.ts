@@ -72,7 +72,7 @@ export function uploadManifestName(subtitleId: string): string {
 /** One manifest per upload: two tracks with the same identity never overwrite each other's record. */
 export async function writeSubtitleUploadManifest(directory: string, manifest: SubtitleUploadManifest): Promise<void> {
 	const manifestPath = join(directory, uploadManifestName(manifest.subtitleId));
-	await writeFileIfChanged(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+	await writeFileIfChanged(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { durable: true });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

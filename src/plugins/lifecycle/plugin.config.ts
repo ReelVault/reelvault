@@ -86,7 +86,7 @@ export class PluginConfig {
 
 			// Atomic write: a crash mid-write must not corrupt the existing config.
 			const configPath = join(pluginDir, CONFIG_FILENAME);
-			await writeFileAtomic(configPath, serialized, { chmod: CONFIG_FILE_MODE });
+			await writeFileAtomic(configPath, serialized, { chmod: CONFIG_FILE_MODE, durable: true });
 
 			return persistedConfig;
 		});

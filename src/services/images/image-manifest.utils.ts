@@ -140,7 +140,9 @@ export async function writeImageManifest(root: string, manifest: ImageManifest):
 
 		// awaits: sequential — the directory must exist before the manifest is written
 		await createDirectory(dirname(manifestPath));
-		await writeFileIfChanged(manifestPath, serializeImageManifest({ ...manifest, entries: entries.slice(-MAX_IMAGE_MANIFEST_ENTRIES) }));
+		await writeFileIfChanged(manifestPath, serializeImageManifest({ ...manifest, entries: entries.slice(-MAX_IMAGE_MANIFEST_ENTRIES) }), {
+			durable: true,
+		});
 	});
 }
 

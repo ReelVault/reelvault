@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, stat } from "node:fs/promises";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
@@ -27,11 +27,33 @@ const temporaryDirectories: string[] = [];
 
 const originalFetch = globalThis.fetch;
 
+const activeSpies: Array<{ mockRestore(): void }> = [];
+
 afterEach(async () => {
+	for (const spy of activeSpies.splice(0)) spy.mockRestore();
 	globalThis.fetch = originalFetch;
 	closeBulkDownloadFetchSession();
 	await Promise.all(temporaryDirectories.splice(0).map(async (directory) => await removeTree(directory)));
 });
+
+/**
+ * Spies on the fsync primitive (`FileHandle.sync`) and on every `open` of
+ * `node:fs/promises`, so a test can count the syncs a write issues and see
+ * which paths they targeted. The probe handle only lends its prototype;
+ * FileHandle instances share it, exactly like BunFile's above.
+ */
+async function spyOnFileSyncs(probePath: string) {
+	const probe = await open(probePath, "w");
+	await probe.close();
+	await rm(probePath, { force: true });
+	const handlePrototype: Awaited<ReturnType<typeof open>> = Object.getPrototypeOf(probe);
+	const syncSpy = spyOn(handlePrototype, "sync");
+	const fsPromises = await import("node:fs/promises");
+	const openSpy = spyOn(fsPromises, "open");
+	activeSpies.push(syncSpy, openSpy);
+
+	return { syncSpy, openSpy };
+}
 
 /** A body made of fixed chunks, so each read boundary is deterministic. */
 function bodyOf(...chunks: Uint8Array[]): ReadableStream<Uint8Array> {
@@ -102,6 +124,60 @@ describe("consumeStreamBounded", () => {
 	});
 });
 
+describe("writeFileAtomic", () => {
+	test("fsyncs the temp file and the containing directory on a durable write", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "config.json");
+		const { syncSpy, openSpy } = await spyOnFileSyncs(join(directory, "sync-probe"));
+
+		await writeFileAtomic(target, "durable-content", { durable: true });
+		const syncCalls = syncSpy.mock.calls.length;
+		const openedPaths = openSpy.mock.calls.map(([path]) => String(path));
+
+		expect(await Bun.file(target).text()).toBe("durable-content");
+		// The invariant is the syncs themselves: the temp file before the
+		// rename, then its containing directory after it.
+		expect(syncCalls).toBe(2);
+		expect(openedPaths).toHaveLength(2);
+		expect(openedPaths[1]).toBe(directory);
+		expect(openedPaths[0]?.startsWith(`${target}.`)).toBe(true);
+		expect(openedPaths[0]?.endsWith(".tmp")).toBe(true);
+	});
+
+	test("issues no fsync when durable is not requested", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "cache.json");
+		const { syncSpy, openSpy } = await spyOnFileSyncs(join(directory, "sync-probe"));
+
+		await writeFileAtomic(target, "plain-content");
+		const syncCalls = syncSpy.mock.calls.length;
+		const openCalls = openSpy.mock.calls.length;
+
+		expect(await Bun.file(target).text()).toBe("plain-content");
+		expect(syncCalls).toBe(0);
+		expect(openCalls).toBe(0);
+	});
+
+	test("leaves no temp file when the rename over a directory fails", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "occupied");
+		await mkdir(target);
+
+		let failure: unknown;
+		try {
+			await writeFileAtomic(target, "never-lands");
+		} catch (error) {
+			failure = error;
+		}
+
+		expect(failure).toBeInstanceOf(Error);
+		expect(await readdir(directory)).toEqual(["occupied"]);
+	});
+});
+
 describe("writeFileIfChanged", () => {
 	test("writes a missing file and skips an identical rewrite", async () => {
 		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
@@ -121,6 +197,20 @@ describe("writeFileIfChanged", () => {
 
 		expect(await writeFileIfChanged(target, "after")).toBeTrue();
 		expect(await Bun.file(target).text()).toBe("after");
+	});
+
+	test("fsyncs the replacement when a durable rewrite changes the bytes", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "manifest.json");
+		await writeFileAtomic(target, "before");
+		const { syncSpy } = await spyOnFileSyncs(join(directory, "sync-probe"));
+
+		expect(await writeFileIfChanged(target, "after", { durable: true })).toBeTrue();
+		const syncCalls = syncSpy.mock.calls.length;
+
+		expect(await Bun.file(target).text()).toBe("after");
+		expect(syncCalls).toBe(2);
 	});
 });
 
