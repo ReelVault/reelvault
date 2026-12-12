@@ -90,29 +90,38 @@ class ImageMaintenanceService {
 				const minAgeMs = options.minAgeMs ?? 10 * MINUTE;
 				const now = Date.now();
 
-				const { localPaths, imageIds } = await imageRepository.findAllImageStorageIdentifiers();
 				const imagesDir = serverConfig.paths.images;
 
 				if (!(await directoryExists(imagesDir))) {
 					return { scannedCount: 0, deletedCount: 0, freedBytes: 0, manifestCandidates: [], orphanCandidates: [] };
 				}
 
-				// The manifest listing and the directory walk are independent reads.
+				// The storage sweep, the manifest listing and the directory walk are
+				// independent reads; the sweep yields between pages, so the walk
+				// progresses while it runs.
 				// dot: true — the images root owns dot-dirs (.tmp/.cache) whose stale
 				// files this sweep is responsible for.
-				const [manifestPaths, scannedFiles] = await Promise.all([
+				const [localPaths, manifestPaths, scannedFiles] = await Promise.all([
+					imageRepository.findAllImageLocalPaths(),
 					listManifestProtectedPaths(imagesDir),
 					scanFilesWithStats(imagesDir, ["webp", "jpeg", "jpg", "png", "tmp"], 10, signal, { dot: true }),
 				]);
+
+				// A `.cache/` entry is purgeable only when its filename prefix has
+				// no image row. Probe just the prefixes on disk instead of loading
+				// every image id.
+				const cacheImageIdPrefixes = this.collectCacheImageIdPrefixes(scannedFiles, now, minAgeMs, signal);
+				const existingImageIds = await imageRepository.findExistingImageIds([...cacheImageIdPrefixes]);
 
 				let deletedCount = 0;
 				let freedBytes = 0;
 				const manifestCandidates: string[] = [];
 				const orphanCandidates: string[] = [];
+				const purgeable: Array<{ filePath: string; size: number }> = [];
 
 				for (const entry of scannedFiles) {
 					throwIfAborted(signal);
-					if (!this.shouldPurgeFile(entry.filePath, entry.mtimeMs, { now, minAgeMs, localPaths, imageIds })) continue;
+					if (!this.shouldPurgeFile(entry.filePath, entry.mtimeMs, { now, minAgeMs, localPaths, existingImageIds })) continue;
 
 					// Manifests are written before the database row: keep their blobs
 					// long enough for adoption to recreate it after a reset.
@@ -122,11 +131,13 @@ class ImageMaintenanceService {
 					}
 
 					orphanCandidates.push(entry.filePath);
-					if (!options.dryRun && (await deleteFile(entry.filePath))) {
-						forgetImageVariant(basename(entry.filePath));
-						deletedCount++;
-						freedBytes += entry.size;
-					}
+					purgeable.push({ filePath: entry.filePath, size: entry.size });
+				}
+
+				if (!options.dryRun && purgeable.length > 0) {
+					const deleted = await this.deletePurgeableFiles(purgeable, signal);
+					deletedCount = deleted.deletedCount;
+					freedBytes = deleted.freedBytes;
 				}
 
 				return {
@@ -141,12 +152,57 @@ class ImageMaintenanceService {
 		);
 	}
 
+	/** Prefixes of age-eligible `.cache/` files — exactly the ids the classification below consults. */
+	private collectCacheImageIdPrefixes(
+		scannedFiles: Array<{ filePath: string; mtimeMs: number }>,
+		now: number,
+		minAgeMs: number,
+		signal?: AbortSignal,
+	): Set<string> {
+		const prefixes = new Set<string>();
+		for (const entry of scannedFiles) {
+			throwIfAborted(signal);
+			if (now - entry.mtimeMs < minAgeMs || !normalizePath(entry.filePath).includes("/.cache/")) continue;
+
+			const imageIdPrefix = getRegisteredImageIdFromCacheKey(basename(entry.filePath));
+			if (imageIdPrefix) prefixes.add(imageIdPrefix);
+		}
+
+		return prefixes;
+	}
+
+	private async deletePurgeableFiles(
+		purgeable: Array<{ filePath: string; size: number }>,
+		signal?: AbortSignal,
+	): Promise<{ deletedCount: number; freedBytes: number }> {
+		const removedSizes = await mapConcurrent(
+			purgeable,
+			systemResourcesService.getIoConcurrency(),
+			async (entry) => {
+				if (!(await deleteFile(entry.filePath))) return null;
+				forgetImageVariant(basename(entry.filePath));
+				return entry.size;
+			},
+			signal,
+		);
+
+		let deletedCount = 0;
+		let freedBytes = 0;
+		for (const size of removedSizes) {
+			if (size === null) continue;
+			deletedCount++;
+			freedBytes += size;
+		}
+
+		return { deletedCount, freedBytes };
+	}
+
 	private shouldPurgeFile(
 		filePath: string,
 		mtimeMs: number,
-		scope: { now: number; minAgeMs: number; localPaths: Set<string>; imageIds: Set<string> },
+		scope: { now: number; minAgeMs: number; localPaths: Set<string>; existingImageIds: Set<string> },
 	): boolean {
-		const { now, minAgeMs, localPaths, imageIds } = scope;
+		const { now, minAgeMs, localPaths, existingImageIds } = scope;
 		const normalizedPath = normalizePath(filePath);
 		const ageMs = now - mtimeMs;
 
@@ -159,7 +215,7 @@ class ImageMaintenanceService {
 
 			// Fresh cache entries may belong to an image registered a moment later —
 			// age-gate them like everything else instead of trusting the DB snapshot.
-			return Boolean(imageIdPrefix && !imageIds.has(imageIdPrefix)) && ageMs >= minAgeMs;
+			return Boolean(imageIdPrefix && !existingImageIds.has(imageIdPrefix)) && ageMs >= minAgeMs;
 		}
 
 		return !localPaths.has(normalizedPath) && ageMs >= minAgeMs;

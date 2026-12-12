@@ -1,4 +1,3 @@
-import { sleep } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
@@ -10,12 +9,16 @@ import { runBulkItems } from "@/services/catalog/catalog.utils";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { assertNoActiveStreamsForMediaFileIds } from "@/services/playback/sessions/active-streams.guard";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { invalidateReadCaches } from "./read-caches.utils";
 
 /** Ids kept in the `metadata_orphans` audit payload (the full set is unbounded). */
 const MAX_ORPHAN_AUDIT_IDS = 50;
+
+/** Work between hand-backs across purge pages (the retention prune's slice); a page's deletes dwarf the 1 ms timer wait. */
+const ORPHAN_PURGE_SLICE_MS = 2;
 
 /**
  * Removes the listed titles one after another; each id reports its own outcome. A title whose files a stream is playing is
@@ -86,6 +89,7 @@ export async function deleteOrphans(context?: AdminAuditContext, options: Delete
 		// Keep only a bounded sample in the audit payload (the full id list bloated
 		// the audit row forever).
 		const sample: string[] = [];
+		const yieldLoop = createLoopYielder(ORPHAN_PURGE_SLICE_MS);
 		let deleted = 0;
 		let processed = 0;
 		const seen = await collectKeysetPages({
@@ -104,7 +108,7 @@ export async function deleteOrphans(context?: AdminAuditContext, options: Delete
 				}
 				if (options.onProgress) await options.onProgress(processed, total);
 			},
-			betweenPages: () => sleep(0),
+			betweenPages: () => yieldLoop(),
 		});
 
 		if (deleted > 0) invalidateReadCaches();
