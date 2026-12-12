@@ -3,9 +3,8 @@ import type { PluginCapabilityName, PluginManifest } from "@reelvault/sdk/plugin
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
-import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { guardedFetch, isPublicAddress } from "@/utils/http/url-guard.utils";
+import { guardedFetch, isPublicAddress, sharedDnsCache } from "@/utils/http/url-guard.utils";
 import { normalizeLower } from "@/utils/types/type.utils";
 
 const MAX_REDIRECTS = 5;
@@ -18,8 +17,6 @@ const LOCAL_HOST_SUFFIXES = [".local", ".localhost", ".internal", ".home.arpa"];
 /** The port a scheme uses when the URL names none, so an explicit `:443` and an omitted port compare equal. */
 const DEFAULT_PROTOCOL_PORTS: Readonly<Record<string, string>> = { "http:": "80", "https:": "443" };
 const EXPLICIT_PORT = /:\d+$/;
-/** Resolved-address cache bounds DNS lookups while still defeating rebinding within the TTL. */
-const dnsCache = new MemoryCache<string[]>({ ttlMs: 60_000, maxSize: 200, name: "plugin-http-dns" });
 /** The manifest's `httpRequestsPerMinute` is a fixed one-minute window per plugin. */
 const PLUGIN_HTTP_QUOTA_WINDOW_MS = 60_000;
 const pluginHttpLimiter = new InMemoryRateLimiter();
@@ -213,7 +210,7 @@ export function guardedPluginFetch(input: RequestInfo | URL, init?: RequestInit,
 		allowedProtocols: PLUGIN_HTTP_PROTOCOLS,
 		maxRedirects: MAX_REDIRECTS,
 		assertHostAllowed: (hostname, url) => assertPluginHostAllowed(hostname, url, declaredHosts),
-		dnsCache,
+		dnsCache: sharedDnsCache(),
 	});
 }
 

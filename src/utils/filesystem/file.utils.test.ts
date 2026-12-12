@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
-import { bulkDownloadFetchSession, closeBulkDownloadFetchSession } from "@/utils/http/url-guard.utils";
+import { bulkDownloadFetchSession, closeBulkDownloadFetchSession, sharedDnsCache } from "@/utils/http/url-guard.utils";
 import { registerStorageHealthPort, type StorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { stubFetch } from "../../../tests/helpers/fetch-stub.helper";
 import { removeTree } from "./directory.utils";
@@ -35,6 +35,7 @@ const activeSpies: Array<{ mockRestore(): void }> = [];
 afterEach(async () => {
 	for (const spy of activeSpies.splice(0)) spy.mockRestore();
 	globalThis.fetch = originalFetch;
+	sharedDnsCache().delete("8.8.4.4");
 	closeBulkDownloadFetchSession();
 	await Promise.all(temporaryDirectories.splice(0).map(async (directory) => await removeTree(directory)));
 });
@@ -284,6 +285,41 @@ describe("downloadFile", () => {
 		expect(calls[0]?.tls).toEqual({ serverName: "1.1.1.1" });
 		expect(calls[0]?.session).toBe(bulkDownloadFetchSession());
 		expect(calls[0]?.session).toBeInstanceOf(Bun.FetchSession);
+	});
+
+	test("pins a bulk download to the address held in the shared DNS cache for its host", async () => {
+		sharedDnsCache().set("8.8.4.4", ["8.8.8.8"]);
+		const calls = stubFetch(() => new Response("okdata"));
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const destination = join(directory, "artifact.bin");
+
+		const result = await downloadFile("https://8.8.4.4/artifact", destination);
+
+		expect(result).toBe(true);
+		expect(await Bun.file(destination).text()).toBe("okdata");
+		expect(calls.map((call) => call.url)).toEqual(["https://8.8.8.8/artifact"]);
+	});
+
+	test("does not write a bulk download whose shared DNS cache entry holds a private address", async () => {
+		sharedDnsCache().set("8.8.4.4", ["127.0.0.1"]);
+		const calls = stubFetch(() => new Response("okdata"));
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const destination = join(directory, "artifact.bin");
+		const errors: unknown[] = [];
+
+		const result = await downloadFile("https://8.8.4.4/artifact", destination, {
+			onError: (error) => {
+				errors.push(error);
+			},
+		});
+
+		expect(result).toBe(false);
+		expect(errors).toHaveLength(1);
+		expect(errors[0]).toMatchObject({ category: "validation", code: "download.host_blocked" });
+		expect(calls).toEqual([]);
+		expect(await Bun.file(destination).exists()).toBeFalse();
 	});
 
 	test("does not write a download whose signal is already aborted", async () => {

@@ -116,6 +116,7 @@
 
 ### Performance
 
+- **Image downloads resolve each host once per burst** — bulk image fetches share the bounded 60 s DNS cache the plugins already use: lookups for 10 fetches to one host **10 → 1**, warm-resolver time **1,080 → 115 µs**; every cached address is still re-vetted before use.
 - **The retention sweep resolves a page's source paths once** — one chunked prefetch feeds every row's file removal and other-completed check (still evaluated per row under the write lock). A 500-row page: **2,502 → 1,003** statements (−60%), wall **~−20%**; 12 golden scenarios byte-identical.
 - **Bulk download actions overlap their filesystem work** — cancel/delete/retry run through the bounded IO concurrency with per-item error isolation. 50 jobs: cancel **10.1 → 5.9 ms** (−41%), delete **9.0 → 5.9 ms** (−34%); per-item results byte-identical.
 - **The orphan sweep reads the download tree in parallel** — directory listings and manifest probes run concurrently within the IO budget while keeping traversal order; removals stay sequential. Listings **3.2–3.7×**, manifest reads **2.5–2.8×**, the whole sweep **~1.7×** faster, with byte-identical output.

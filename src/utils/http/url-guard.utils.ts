@@ -2,7 +2,7 @@ import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { withTimeout } from "@/utils/async/promise.utils";
-import type { MemoryCache } from "@/utils/cache/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 const IPV4_MAPPED_IPV6_REGEX = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/;
@@ -324,6 +324,25 @@ export function bulkDownloadFetchSession(): Bun.FetchSession {
 export function closeBulkDownloadFetchSession(): void {
 	bulkDownloadSession?.close();
 	bulkDownloadSession = undefined;
+}
+
+/** Resolved-address cache bounds DNS lookups while still defeating rebinding within the TTL. */
+const SHARED_DNS_CACHE_TTL_MS = 60_000;
+const SHARED_DNS_CACHE_MAX_ENTRIES = 200;
+
+let sharedDns: MemoryCache<string[]> | undefined;
+
+/**
+ * The one bounded DNS cache shared by plugin fetches and bulk image
+ * downloads, created on first use. Entries hold raw resolved addresses;
+ * `resolvePublicTarget` re-vets every address on each fetch, cached or
+ * not, so a cached private address stays blocked. The 60 s TTL bounds
+ * the rebinding window.
+ */
+export function sharedDnsCache(): MemoryCache<string[]> {
+	sharedDns ??= new MemoryCache<string[]>({ ttlMs: SHARED_DNS_CACHE_TTL_MS, maxSize: SHARED_DNS_CACHE_MAX_ENTRIES, name: "shared-dns" });
+
+	return sharedDns;
 }
 
 /** Headers that must never be replayed to a different origin on redirect. */
