@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { boundScanMaxDepth, filterPathsWithinRoots, isMassRemoval, statChangedPath } from "./scanner.utils";
 
@@ -55,7 +56,33 @@ describe("statChangedPath", () => {
 		await symlink(outside, link);
 
 		expect(await statChangedPath(regular)).toMatchObject({ size: 5, isFile: true });
-		expect(await statChangedPath(link)).toMatchObject({ isFile: false });
+		expect(await statChangedPath(link)).toMatchObject({ size: 7, isFile: false });
 		expect(await statChangedPath(join(tempDir(), "missing.mp4"))).toBeNull();
+	});
+
+	it("reports a dangling link as gone and a directory as a non-file", async () => {
+		const dangling = join(tempDir(), "dangling.mp4");
+		await symlink(join(tempDir(), "no-such-target.mp4"), dangling);
+
+		expect(await statChangedPath(dangling)).toBeNull();
+		expect(await statChangedPath(tempDir())).toMatchObject({ isFile: false });
+	});
+
+	it("raises storage.unavailable on a degraded root instead of reporting the path gone", async () => {
+		const root = "/reelvault-no-such-mount";
+		registerStorageHealthPort({
+			getRootForPath: () => root,
+			isRootDegraded: () => true,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+		try {
+			await expect(statChangedPath(join(root, "movie.mp4"))).rejects.toMatchObject({
+				category: "internal",
+				code: "storage.unavailable",
+			});
+		} finally {
+			registerStorageHealthPort(undefined);
+		}
 	});
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, open, readdir, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
@@ -15,6 +15,7 @@ import {
 	downloadFile,
 	fileCacheKey,
 	fileExists,
+	getFileLinkStats,
 	getFileStats,
 	isRegularFile,
 	restrictToOwnerSync,
@@ -427,6 +428,29 @@ describe("bounded stats on a degraded root", () => {
 			category: "internal",
 			code: "storage.unavailable",
 		});
+		await expect(getFileLinkStats(join(root, "movie.mkv"))).rejects.toMatchObject({
+			category: "internal",
+			code: "storage.unavailable",
+		});
+	});
+
+	test("returns a link's own stats without following it, and null for a missing path", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-link-stats-"));
+		temporaryDirectories.push(directory);
+		const filePath = join(directory, "movie.mkv");
+		const linkPath = join(directory, "linked.mkv");
+		await write(filePath, "movie");
+		await symlink(filePath, linkPath);
+
+		const fileStats = await getFileLinkStats(filePath);
+		expect(fileStats?.isFile()).toBeTrue();
+		expect(fileStats?.size).toBe(5);
+
+		const linkStats = await getFileLinkStats(linkPath);
+		expect(linkStats?.isSymbolicLink()).toBeTrue();
+		expect(linkStats?.isFile()).toBeFalse();
+
+		expect(await getFileLinkStats(join(directory, "missing.mkv"))).toBeNull();
 	});
 });
 

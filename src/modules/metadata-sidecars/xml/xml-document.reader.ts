@@ -1,8 +1,7 @@
-import { lstat } from "node:fs/promises";
 import { delay, throwIfAborted, timeoutSignal } from "@/utils/async/cancellation.utils";
 import { KIB, MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
-import { getFileStats } from "@/utils/filesystem/file.utils";
+import { getFileLinkStats, getFileStats } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { hasForbiddenXmlDeclaration, parseXmlDocumentInline, workerReplyDocument, type XmlDocument } from "./xml-document.parser";
@@ -62,10 +61,22 @@ export function assertXmlDocumentSize(documentPath: string, sizeBytes: number | 
  * document. The read stops at the size cap whatever the reported size says. Null for anything else.
  */
 export async function readSidecarText(documentPath: string): Promise<string | null> {
-	const stats = await getFileStats(documentPath);
-	if (!stats?.isFile() || stats.size > MAX_XML_DOCUMENT_BYTES) return null;
-	// A link names a file the library does not hold: any XML the server can read would surface as a title.
-	if ((await lstat(documentPath).catch(() => null))?.isSymbolicLink() !== false) return null;
+	const linkStats = await getFileLinkStats(documentPath);
+
+	return await readSidecarTextFromLinkStats(documentPath, linkStats);
+}
+
+/**
+ * Reads the body named by already-taken link stats. The lstat alone decides:
+ * a link's own stats are never a regular file, so a link to a file, a device
+ * or a FIFO is rejected without following it, and a regular file's own size
+ * is the size the cap is checked against.
+ */
+async function readSidecarTextFromLinkStats(
+	documentPath: string,
+	linkStats: Awaited<ReturnType<typeof getFileLinkStats>>,
+): Promise<string | null> {
+	if (!linkStats?.isFile() || linkStats.size > MAX_XML_DOCUMENT_BYTES) return null;
 
 	return await Bun.file(documentPath)
 		.slice(0, MAX_XML_DOCUMENT_BYTES + 1)
@@ -79,15 +90,28 @@ export async function readSidecarText(documentPath: string): Promise<string | nu
  * cap is still checked.
  */
 export async function loadXmlDocumentFile(documentPath: string, content?: string): Promise<XmlDocument | null> {
-	if (content === undefined) {
-		const stats = await getFileStats(documentPath);
-		assertXmlDocumentSize(documentPath, stats?.size);
-	}
-
-	const input = content ?? (await readSidecarText(documentPath));
+	const input = content ?? (await loadSidecarText(documentPath));
 	if (input === null) return null;
 
 	return await readXmlDocument(input);
+}
+
+/**
+ * Reads a sidecar from disk behind the size-cap throw, on the one bounded
+ * lstat the read itself uses. A link still asserts the cap on its target —
+ * the followed size was checked before the link was rejected — so only a
+ * link pays for the extra followed stat.
+ */
+async function loadSidecarText(documentPath: string): Promise<string | null> {
+	const linkStats = await getFileLinkStats(documentPath);
+	if (linkStats?.isSymbolicLink()) {
+		const targetStats = await getFileStats(documentPath);
+		assertXmlDocumentSize(documentPath, targetStats?.size);
+	} else {
+		assertXmlDocumentSize(documentPath, linkStats?.size);
+	}
+
+	return await readSidecarTextFromLinkStats(documentPath, linkStats);
 }
 
 /** Internal worker-failure signal: caught in `readXmlDocument`, logged, and fallen back to inline parsing. */

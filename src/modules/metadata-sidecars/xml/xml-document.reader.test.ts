@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { checkProperty, checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
 import { parseXmlDocumentInline } from "./xml-document.parser";
 import {
@@ -55,6 +56,66 @@ describe("loadXmlDocumentFile", () => {
 		const document = await loadXmlDocumentFile("/does/not/exist.nfo", "<movie><title>Supplied</title></movie>");
 
 		expect(document?.values).toEqual({ movie: { title: "Supplied" } });
+	});
+
+	test("reports no document for a directory, a dangling link or a link to a file", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-xml-reader-"));
+		try {
+			const dangling = join(directory, "dangling.nfo");
+			await symlink(join(directory, "no-such-target.nfo"), dangling);
+			const target = join(directory, "target.nfo");
+			await writeFile(target, "<movie><title>Linked</title></movie>");
+			const fileLink = join(directory, "file-link.nfo");
+			await symlink(target, fileLink);
+
+			expect(await readSidecarText(directory)).toBeNull();
+			expect(await loadXmlDocumentFile(directory)).toBeNull();
+			expect(await readSidecarText(dangling)).toBeNull();
+			expect(await loadXmlDocumentFile(dangling)).toBeNull();
+			expect(await readSidecarText(fileLink)).toBeNull();
+		} finally {
+			await removeTree(directory);
+		}
+	});
+
+	test("refuses an oversized document from disk, directly or through a link, with document_too_large", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-xml-reader-"));
+		try {
+			const oversized = join(directory, "oversized.nfo");
+			await writeFile(oversized, "x".repeat(MAX_XML_DOCUMENT_BYTES + 1));
+			const oversizedLink = join(directory, "oversized-link.nfo");
+			await symlink(oversized, oversizedLink);
+
+			await expect(loadXmlDocumentFile(oversized)).rejects.toMatchObject({
+				category: "validation",
+				code: "sidecar.document_too_large",
+				params: { maxMb: 2 },
+			});
+			await expect(loadXmlDocumentFile(oversizedLink)).rejects.toMatchObject({
+				category: "validation",
+				code: "sidecar.document_too_large",
+				params: { maxMb: 2 },
+			});
+		} finally {
+			await removeTree(directory);
+		}
+	});
+
+	test("raises storage.unavailable on a degraded root instead of reporting no document", async () => {
+		const root = "/reelvault-no-such-mount";
+		registerStorageHealthPort({
+			getRootForPath: () => root,
+			isRootDegraded: () => true,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+		const documentPath = join(root, "movie.nfo");
+		try {
+			await expect(readSidecarText(documentPath)).rejects.toMatchObject({ category: "internal", code: "storage.unavailable" });
+			await expect(loadXmlDocumentFile(documentPath)).rejects.toMatchObject({ category: "internal", code: "storage.unavailable" });
+		} finally {
+			registerStorageHealthPort(undefined);
+		}
 	});
 });
 

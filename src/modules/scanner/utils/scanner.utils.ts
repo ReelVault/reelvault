@@ -1,6 +1,5 @@
-import { lstat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { getFileStats } from "@/utils/filesystem/file.utils";
+import { getFileLinkStats, getFileStats } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 
 /** Work between event-loop hand-backs during a scan, so a large library walk cannot hold the loop (the retention prune's slice). */
@@ -99,10 +98,14 @@ export function isMassRemoval(existingRecords: number, removalCandidates: number
  * either. A link to a file outside the library would otherwise be probed and its tags stored.
  */
 export async function statChangedPath(filePath: string): Promise<{ size: number; mtimeMs: number; isFile: boolean } | null> {
-	const fileStat = await getFileStats(filePath);
-	if (fileStat === null) return null;
+	const linkStats = await getFileLinkStats(filePath);
+	if (linkStats === null) return null;
+	if (!linkStats.isSymbolicLink()) return { size: linkStats.size, mtimeMs: linkStats.mtimeMs, isFile: linkStats.isFile() };
 
-	const isLink = (await lstat(filePath).catch(() => null))?.isSymbolicLink() === true;
+	// A link is reported from its target: a dangling link is gone (`null`), and
+	// a link to anything else keeps the target's size/mtime as a non-file.
+	const targetStats = await getFileStats(filePath);
+	if (targetStats === null) return null;
 
-	return { size: fileStat.size, mtimeMs: fileStat.mtimeMs, isFile: fileStat.isFile() && !isLink };
+	return { size: targetStats.size, mtimeMs: targetStats.mtimeMs, isFile: false };
 }

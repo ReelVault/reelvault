@@ -1,5 +1,5 @@
 import { chmodSync, type Stats } from "node:fs";
-import { chmod, copyFile, open, rename } from "node:fs/promises";
+import { chmod, copyFile, lstat, open, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { file as bunFile, write as bunWrite } from "bun";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
@@ -166,6 +166,23 @@ export async function getFileStats(path: string) {
 	} catch (error) {
 		// A degraded mount is not a missing file: callers that use `null` to
 		// drop a record must see the typed error instead.
+		if (error instanceof DomainError && error.code === "storage.unavailable") throw error;
+
+		return null;
+	}
+}
+
+/**
+ * Bounded lstat: the stats of the path itself, without following a link,
+ * within the same deadline and degraded-root semantics as {@link getFileStats}
+ * — `null` when the path cannot be lstat'ed, `storage.unavailable` when
+ * storage is degraded. The raw unbounded `lstat` is never exposed: a hung
+ * lstat (dead NFS/CIFS) must wedge the caller no more than a hung stat.
+ */
+export async function getFileLinkStats(path: string) {
+	try {
+		return await withStorageHealth(path, (target) => lstat(target), { label: `lstat ${path}` });
+	} catch (error) {
 		if (error instanceof DomainError && error.code === "storage.unavailable") throw error;
 
 		return null;
