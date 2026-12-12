@@ -1,4 +1,4 @@
-import { rm, rmdir } from "node:fs/promises";
+import { rm, rmdir, unlink } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
@@ -6,8 +6,9 @@ import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downl
 import { type DownloadRow, type DownloadSourcePath, downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
-import { isMissingFile } from "@/utils/errors/domain.errors";
-import { getFileStats, isRegularFile } from "@/utils/filesystem/file.utils";
+import { PromiseTimeoutError } from "@/utils/async/promise.utils";
+import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
+import { getFileStats, isRegularFile, statWithTimeout } from "@/utils/filesystem/file.utils";
 import {
 	DOWNLOAD_BY_PATH_DIRECTORY,
 	type DownloadManifest,
@@ -220,6 +221,19 @@ export async function deleteDownloadOutputIfUnreferenced(params: {
 	quality: DownloadQuality;
 	outputPath: string;
 }): Promise<void> {
+	// The presence probe reads before the write lock is taken, so the common fresh run
+	// (nothing at the final path) returns on one bounded stat instead of paying the lock plus the reference
+	// reads to delete nothing. Only ENOENT is absent: a directory, or a stat that fails any other way, takes
+	// the locked path below exactly as before, so its outcome is unchanged. No caller expects a side effect
+	// when the file is absent — the reference check is a pure read and the removal is the only write.
+	try {
+		await statWithTimeout(params.outputPath);
+	} catch (error) {
+		if (isMissingFile(error)) return;
+		if (error instanceof PromiseTimeoutError) throw error;
+		if (error instanceof DomainError && error.code === "storage.unavailable") throw error;
+	}
+
 	// The reference check and the removal share the write lock with a racing share's insert.
 	await unitOfWorkRepository.runWrite(async () => {
 		if (await downloadsRepository.hasOtherCompletedByMediaAndQuality(params.mediaFileId, params.quality, params.downloadId)) return;
@@ -256,11 +270,23 @@ export async function pruneEmptyDownloadAncestors(path: string): Promise<void> {
  * Deletes a download output under `serverConfig.paths.downloads`. `deleteFile`
  * refuses every video extension (library protection), which would orphan every
  * .mp4 here — downloads own this directory, so the removal bypasses that guard on purpose.
- * A file that really was there leaves its empty parent directories pruned behind it.
+ * The unlink itself proves a file was there, so only a successful unlink prunes the
+ * empty parent directories behind it; an absent path (fresh run, or a racing deleter
+ * that won) is ENOENT and prunes nothing, exactly as the old existence check did.
  */
 export async function deleteDownloadOutput(path: string): Promise<void> {
-	// awaits: sequential — existence is read before the removal, so only a real deletion prunes
-	const existed = await file(path).exists();
-	await rm(path, { force: true });
-	if (existed) await pruneEmptyDownloadAncestors(path);
+	try {
+		await unlink(path);
+	} catch (error) {
+		if (isMissingFile(error)) return;
+
+		// Not a file (a directory at the output path) or another unlink refusal: keep the
+		// previous rm outcome — rm without recursive throws ERR_FS_EISDIR for a directory
+		// and leaves it and its contents untouched, with no prune.
+		await rm(path, { force: true });
+
+		return;
+	}
+
+	await pruneEmptyDownloadAncestors(path);
 }

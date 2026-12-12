@@ -340,12 +340,12 @@ async function prepareOutput(
 	const outputPath = join(directory, fileName);
 	const partialPath = join(directory, downloadPartialFileName(fileName, downloadId));
 
-	// awaits: sequential — the directory exists before leftovers are cleared, and leftovers are cleared before the
-	// file name is recorded and ffmpeg starts. The partial is this run's own, so it always goes. A file at the final
-	// path is a pre-fix crash leftover (runs now write the partial), so it goes only when no completed row serves
-	// it — either way ffmpeg never meets an existing output and refuses with "already exists". Deleting a leftover
-	// prunes the directory when it empties, so it is created again before ffmpeg writes into it.
-	await createDirectory(directory);
+	// awaits: sequential — leftovers are cleared before the file name is recorded and ffmpeg starts, and the
+	// directory is created once, after the clearing. The partial is this run's own, so it always goes. A file
+	// at the final path is a pre-fix crash leftover (runs now write the partial), so it goes only when no
+	// completed row serves it — either way ffmpeg never meets an existing output and refuses with "already
+	// exists". Both deletions tolerate an absent directory, and deleting a leftover prunes the directory when
+	// it empties, so creating it once after the clearing covers the fresh and the leftover cases alike.
 	await deleteDownloadOutput(partialPath);
 	await deleteDownloadOutputIfUnreferenced({ downloadId, mediaFileId, quality, outputPath });
 	await createDirectory(directory);
