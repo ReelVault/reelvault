@@ -225,6 +225,41 @@ test("mget and getOrSetMany treat a cached null as a hit", async () => {
 	expect(loaded.get("missing")).toBe("loaded");
 });
 
+test("a cached undefined is a hit for mget, getOrSet and get, with each read counted once", async () => {
+	const cache = new MemoryCache<number | undefined>({ ttlMs: -1, maxSize: -1 });
+	cache.set("undef", undefined);
+	cache.set("num", 7);
+
+	const batch = cache.mget(["undef", "num", "missing"]);
+	expect(batch.has("undef")).toBe(true);
+	expect(batch.get("undef")).toBeUndefined();
+	expect(batch.get("num")).toBe(7);
+	expect(batch.has("missing")).toBe(false);
+
+	// The loader would return 99; a hit on the cached undefined returns undefined instead.
+	expect(await cache.getOrSet("undef", () => Promise.resolve(99))).toBeUndefined();
+	expect(cache.get("undef")).toBeUndefined();
+
+	const stats = cache.stats();
+	expect(stats.hits).toBe(4);
+	expect(stats.misses).toBe(1);
+});
+
+test("a getOrSet hit makes the entry most recently used, so a later write evicts the other entry", async () => {
+	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: 2 });
+	cache.set("a", 1);
+	cache.set("b", 2);
+
+	expect(await cache.getOrSet("a", () => Promise.resolve(99))).toBe(1);
+	expect(cache.keys()).toEqual(["b", "a"]);
+
+	cache.set("c", 3);
+	expect(cache.has("b")).toBe(false);
+	expect(cache.get("a")).toBe(1);
+	expect(cache.get("c")).toBe(3);
+	expect(cache.stats().evictions).toBe(1);
+});
+
 test("maxWeight evicts least-recently-used entries until the total fits", () => {
 	const cache = new MemoryCache<string>({ ttlMs: -1, maxSize: -1, maxWeight: 10, weigh: (value) => value.length });
 
