@@ -3,7 +3,7 @@ import { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { type ImageFileRead, imageRepository } from "@/repositories/images/images.repository";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
-import { deleteFile, fileExists } from "@/utils/filesystem/file.utils";
+import { boundedFileExists, deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
 import { resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -22,7 +22,7 @@ interface ServiceDependencies {
 const defaultDependencies: ServiceDependencies = {
 	findForFileRead: (imageId) => imageRepository.findForFileRead(imageId),
 	deleteAndReturn: (imageId) => imageRepository.deleteAndReturn(imageId),
-	fileExists: (path) => fileExists(path),
+	fileExists: confinedPathPresent,
 	deleteFile: (path) => deleteFile(path),
 	getOptimizedImage: (sourcePath, request, imageId, signal) =>
 		imageOptimizationService.getOptimizedImage(sourcePath, request, imageId, signal),
@@ -34,6 +34,19 @@ const IMAGE_MISSING_CODES = ["entity.not_found", "images.not_found"] as const;
 /** Stored image paths are only ever served or removed from inside the image and cache roots. */
 function imageStorageRoots(): string[] {
 	return [serverConfig.paths.images, serverConfig.paths.cache];
+}
+
+/**
+ * Presence probe for the confined path realpath just resolved. The bounded
+ * exists() answers for regular files; a false answer falls back to one
+ * bounded stat so a directory-valued row (exists: false, stat: present)
+ * keeps resolving and a file deleted since realpath (both false) still
+ * answers images.not_found. A degraded root raises storage.unavailable.
+ */
+async function confinedPathPresent(path: string): Promise<boolean> {
+	if (await boundedFileExists(path)) return true;
+
+	return (await getFileStats(path)) !== null;
 }
 
 export class ImagesService {

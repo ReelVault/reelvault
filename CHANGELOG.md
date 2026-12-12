@@ -114,6 +114,7 @@
 
 ### Performance
 
+- **Image requests stop paying a full stat to re-confirm what realpath proved** — a bounded exists with a stat fallback keeps every outcome (directory rows, races, degraded storage) at **38.0 → 29.7 µs** of filesystem work per request (−21–22%); 10 golden cases identical.
 - **NFO reads and watcher checks make one metadata call instead of two or three** — a bounded lstat replaces the stat+lstat pairs, closing an unbounded-lstat hang on dead mounts. Per NFO document: **3 → 1** metadata calls, wall **−41%** (load) / **−30%** (read); watcher-changed file: **−50%**; 13 golden cases identical.
 - **Hook-change validation walks keys in order instead of building a Set** — two loops over the original and changed keys keep the same first-error field. A 2-key candidate: **80 → 22 ns** (−72%), 8-key: **290 → 95 ns** (−67%); 29 golden cases byte-identical.
 - **Publishing an event with no subscribers allocates nothing** — a synchronous handler-table check returns before any promise work. No-subscriber publish: **~80–100 → ~2–4 ns**; with a subscriber the cost is unchanged, and 9 golden cases (silence, logs, delivery) are identical.
