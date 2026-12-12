@@ -29,6 +29,8 @@ interface ActiveExecution {
 	abortReason?: ExecutionAbortReason | undefined;
 	/** Last time updateProgress actually hit the database (throttle window anchor). */
 	lastProgressWriteAt?: number | undefined;
+	/** Floored percent of the last progress write; an unchanged percent skips the write entirely. */
+	lastProgressPercent?: number | undefined;
 }
 
 type ExecutionAbortReason = "cancel" | "rescue" | "shutdown" | "timeout";
@@ -198,10 +200,17 @@ export class WorkerExecutionPoolService {
 			signal: controller.signal,
 			logger: this.logger,
 			updateProgress: async (percent: number) => {
+				// Handlers that report floor(done*100/total) repeat the same integer
+				// percent for long stretches; rewriting it every throttle window only
+				// churns the WAL and the admin sockets. 100 always lands.
+				const flooredPercent = Math.floor(percent);
+				if (percent !== 100 && flooredPercent === exec.lastProgressPercent) return;
+
 				const now = Date.now();
 				if (percent < 100 && now - (exec.lastProgressWriteAt ?? 0) < PROGRESS_WRITE_MIN_INTERVAL_MS) return;
 
 				exec.lastProgressWriteAt = now;
+				exec.lastProgressPercent = flooredPercent;
 				// The job row and the operation row move together: two independent
 				// writes let a crash between them leave the operation's progress
 				// behind the job's.
@@ -333,7 +342,16 @@ export class WorkerExecutionPoolService {
 
 			// No other live execution of this operation can add to its batch.
 			const operationId = exec.item.operationId;
-			if (operationId && ![...this.running.values()].some((other) => other.item.operationId === operationId)) {
+			let hasOtherLiveExecution = false;
+			if (operationId) {
+				for (const other of this.running.values()) {
+					if (other.item.operationId === operationId) {
+						hasOtherLiveExecution = true;
+						break;
+					}
+				}
+			}
+			if (operationId && !hasOtherLiveExecution) {
 				detach(this.terminalBatcher.flush(operationId));
 			}
 		}
