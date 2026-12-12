@@ -13,6 +13,21 @@ export interface PlayableFile {
 	isEnabled?: boolean | undefined;
 }
 
+/** The two file facts play/download decisions need, so a caller need not load the files to count them. */
+export interface MediaFileActionCounts {
+	readonly fileCount: number;
+	readonly enabledCount: number;
+}
+
+function countsFromFiles(files: readonly PlayableFile[]): MediaFileActionCounts {
+	let enabledCount = 0;
+	for (const file of files) {
+		if (file.isEnabled !== false) enabledCount++;
+	}
+
+	return { fileCount: files.length, enabledCount };
+}
+
 /** Derives the pure decision inputs from a resolved session and the live server capabilities. */
 export function toResourceActionContext(
 	user: Pick<User, "role"> | null | undefined,
@@ -39,28 +54,28 @@ function permissionDecision(context: ResourceActionContext, permission: Permissi
 	return context.permissions.includes(permission) ? ALLOWED : denied("permission.denied");
 }
 
-function playDecision(context: ResourceActionContext, files: readonly PlayableFile[]): ActionDecision {
+function playDecision(context: ResourceActionContext, counts: MediaFileActionCounts): ActionDecision {
 	if (!context.hasProfile) return denied("play.profile_required");
-	if (files.length === 0) return denied("play.no_files");
-	if (files.every((file) => file.isEnabled === false)) return denied("play.unavailable");
+	if (counts.fileCount === 0) return denied("play.no_files");
+	if (counts.enabledCount === 0) return denied("play.unavailable");
 
 	return ALLOWED;
 }
 
-function downloadDecision(context: ResourceActionContext, files: readonly PlayableFile[]): ActionDecision {
+function downloadDecision(context: ResourceActionContext, counts: MediaFileActionCounts): ActionDecision {
 	if (!context.hasProfile) return denied("download.profile_required");
 	if (!context.capabilities.downloads) return denied("download.disabled");
-	if (files.length === 0) return denied("download.no_files");
-	if (files.every((file) => file.isEnabled === false)) return denied("download.unavailable");
+	if (counts.fileCount === 0) return denied("download.no_files");
+	if (counts.enabledCount === 0) return denied("download.unavailable");
 
 	return ALLOWED;
 }
 
-/** Server-owned policy for a title: playback follows its files, management follows the catalog permissions. */
-export function metadataActions(input: ResourceActionContext & { mediaFiles: readonly PlayableFile[] }): ResourceActions {
+/** Server-owned policy for a title from its file counts: playback follows its files, management follows the catalog permissions. */
+export function metadataActionsFromCounts(input: ResourceActionContext & { mediaFileCounts: MediaFileActionCounts }): ResourceActions {
 	return {
-		play: playDecision(input, input.mediaFiles),
-		download: downloadDecision(input, input.mediaFiles),
+		play: playDecision(input, input.mediaFileCounts),
+		download: downloadDecision(input, input.mediaFileCounts),
 		edit: permissionDecision(input, "metadata.edit"),
 		delete: permissionDecision(input, "metadata.delete"),
 		refresh: permissionDecision(input, "metadata.refresh"),
@@ -69,13 +84,18 @@ export function metadataActions(input: ResourceActionContext & { mediaFiles: rea
 	};
 }
 
+/** Server-owned policy for a title whose files are already loaded, as in the details bundle. */
+export function metadataActions(input: ResourceActionContext & { mediaFiles: readonly PlayableFile[] }): ResourceActions {
+	return metadataActionsFromCounts({ ...input, mediaFileCounts: countsFromFiles(input.mediaFiles) });
+}
+
 /** Server-owned policy for one media file: the file itself decides play and download availability. */
 export function mediaFileActions(input: ResourceActionContext & { mediaFile: PlayableFile }): ResourceActions {
-	const files = [input.mediaFile];
+	const counts = countsFromFiles([input.mediaFile]);
 
 	return {
-		play: playDecision(input, files),
-		download: downloadDecision(input, files),
+		play: playDecision(input, counts),
+		download: downloadDecision(input, counts),
 		edit: permissionDecision(input, "media.manage"),
 		delete: permissionDecision(input, "media.manage"),
 		refresh: permissionDecision(input, "media.manage"),

@@ -6,6 +6,7 @@ import {
 	mediaFiles,
 	mediaFileVideoStreams,
 } from "@/repositories/media/media-files.utils";
+import { findMediaFileActionCounts } from "./action-counts.reader";
 import { findIngestProgress, markIngestDiscoveredEmitted, markIngestSidecarWritten } from "./ingest.writer";
 import {
 	findForPlaybackSession,
@@ -113,6 +114,7 @@ const overrides = {
 	setDefault,
 	findMany,
 	findRootsByMetadataId,
+	findMediaFileActionCounts,
 	scanAllIdentities,
 	scanAllStoragePaths,
 	findIdentity,

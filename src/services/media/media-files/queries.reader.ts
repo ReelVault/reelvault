@@ -55,6 +55,15 @@ export async function getAll<F extends string>(
 	});
 }
 
+/** The file counts a title's actions need, without loading the files themselves. */
+export async function getMediaFileActionCounts(metadataId: string) {
+	return await runSafely(
+		mediaFilesLog,
+		"getMediaFileActionCounts",
+		async () => await mediaRepository.findMediaFileActionCounts(metadataId),
+	);
+}
+
 export async function getById<F extends string>(
 	mediaFileId: string,
 	query?: FieldsQuery<F>,

@@ -5,6 +5,7 @@ import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.par
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import type { TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { findMediaFileActionCounts } from "./action-counts.reader";
 import { findDownloadSourceById, findIdByFilePath, findIdentityWithLibrary, findMany } from "./queries.reader";
 
 const db = useTestDatabase();
@@ -230,6 +231,57 @@ describe("findDownloadSourceById", () => {
 
 	test("returns undefined for a media file id that does not exist", async () => {
 		expect(await findDownloadSourceById("mf-missing")).toBeUndefined();
+	});
+});
+
+describe("findMediaFileActionCounts", () => {
+	test("counts all of a title's files and only its enabled ones in one aggregate statement", async () => {
+		const client = db.client();
+		await insertMovieMediaFile(client, "/media/counts-0.mkv", "counts-meta");
+		const [base] = await client.select().from(schema.mediaFiles).where(eq(schema.mediaFiles.metadataId, "counts-meta"));
+		if (!base) throw new Error("The fixture did not insert a media file");
+		await client.insert(schema.mediaFiles).values([
+			{
+				libraryId: base.libraryId,
+				metadataId: "counts-meta",
+				movieId: base.movieId,
+				filePath: "/media/counts-1.mkv",
+				fileName: "counts-1.mkv",
+				isEnabled: false,
+			},
+			{
+				libraryId: base.libraryId,
+				metadataId: "counts-meta",
+				movieId: base.movieId,
+				filePath: "/media/counts-2.mkv",
+				fileName: "counts-2.mkv",
+				isEnabled: false,
+			},
+			{
+				libraryId: base.libraryId,
+				metadataId: "counts-meta",
+				movieId: base.movieId,
+				filePath: "/media/counts-3.mkv",
+				fileName: "counts-3.mkv",
+				isEnabled: true,
+			},
+		]);
+		statements = [];
+
+		const counts = await findMediaFileActionCounts("counts-meta");
+
+		expect(counts).toEqual({ fileCount: 4, enabledCount: 2 });
+		expect(statements).toHaveLength(1);
+		expect(statements[0]).toContain("count(*)");
+		expect(statements[0]).not.toContain("libraries");
+	});
+
+	test("counts zero for a title whose files are gone", async () => {
+		const client = db.client();
+		const id = await insertMovieMediaFile(client, "/media/counts-gone.mkv", "counts-gone-meta");
+		await client.delete(schema.mediaFiles).where(eq(schema.mediaFiles.id, id));
+
+		expect(await findMediaFileActionCounts("counts-gone-meta")).toEqual({ fileCount: 0, enabledCount: 0 });
 	});
 });
 

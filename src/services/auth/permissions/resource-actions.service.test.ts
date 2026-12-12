@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import type { Permission } from "@reelvault/sdk/common";
-import { collectionActions, libraryActions, mediaFileActions, metadataActions, toResourceActionContext } from "./resource-actions.service";
+import {
+	collectionActions,
+	libraryActions,
+	mediaFileActions,
+	metadataActions,
+	metadataActionsFromCounts,
+	toResourceActionContext,
+} from "./resource-actions.service";
 
 const ADMIN_PERMISSIONS: Permission[] = [
 	"admin.access",
@@ -150,6 +157,82 @@ test("keeps playback but refuses download when the server disables downloads", (
 		refresh: { allowed: false, reason: "permission.denied" },
 		identify: { allowed: false, reason: "permission.denied" },
 		manage: { allowed: false, reason: "permission.denied" },
+	});
+});
+
+test("refuses playback and download from zero file counts even for an admin with a profile", () => {
+	expect(
+		metadataActionsFromCounts({
+			permissions: ADMIN_PERMISSIONS,
+			capabilities: CAPABILITIES,
+			hasProfile: true,
+			mediaFileCounts: { fileCount: 0, enabledCount: 0 },
+		}),
+	).toEqual({
+		play: { allowed: false, reason: "play.no_files" },
+		download: { allowed: false, reason: "download.no_files" },
+		edit: { allowed: true },
+		delete: { allowed: true },
+		refresh: { allowed: true },
+		identify: { allowed: true },
+		manage: { allowed: true },
+	});
+});
+
+test("allows playback and download from many counts when one file is enabled", () => {
+	expect(
+		metadataActionsFromCounts({
+			permissions: USER_PERMISSIONS,
+			capabilities: CAPABILITIES,
+			hasProfile: true,
+			mediaFileCounts: { fileCount: 300, enabledCount: 1 },
+		}),
+	).toEqual({
+		play: { allowed: true },
+		download: { allowed: true },
+		edit: { allowed: false, reason: "permission.denied" },
+		delete: { allowed: false, reason: "permission.denied" },
+		refresh: { allowed: false, reason: "permission.denied" },
+		identify: { allowed: false, reason: "permission.denied" },
+		manage: { allowed: false, reason: "permission.denied" },
+	});
+});
+
+test("refuses playback and download from many counts when no file is enabled", () => {
+	expect(
+		metadataActionsFromCounts({
+			permissions: USER_PERMISSIONS,
+			capabilities: CAPABILITIES,
+			hasProfile: true,
+			mediaFileCounts: { fileCount: 300, enabledCount: 0 },
+		}),
+	).toEqual({
+		play: { allowed: false, reason: "play.unavailable" },
+		download: { allowed: false, reason: "download.unavailable" },
+		edit: { allowed: false, reason: "permission.denied" },
+		delete: { allowed: false, reason: "permission.denied" },
+		refresh: { allowed: false, reason: "permission.denied" },
+		identify: { allowed: false, reason: "permission.denied" },
+		manage: { allowed: false, reason: "permission.denied" },
+	});
+});
+
+test("refuses playback and download from counts until a profile is selected", () => {
+	expect(
+		metadataActionsFromCounts({
+			permissions: ADMIN_PERMISSIONS,
+			capabilities: CAPABILITIES,
+			hasProfile: false,
+			mediaFileCounts: { fileCount: 1, enabledCount: 1 },
+		}),
+	).toEqual({
+		play: { allowed: false, reason: "play.profile_required" },
+		download: { allowed: false, reason: "download.profile_required" },
+		edit: { allowed: true },
+		delete: { allowed: true },
+		refresh: { allowed: true },
+		identify: { allowed: true },
+		manage: { allowed: true },
 	});
 });
 

@@ -7,6 +7,7 @@ import {
 	getAll,
 	getArtifact,
 	getById,
+	getMediaFileActionCounts,
 	getPlaybackContext,
 	listAllMarkers,
 	listArtifacts,
@@ -22,6 +23,7 @@ import { scan } from "./scan.service";
 export const mediaService = {
 	getAll,
 	getById,
+	getMediaFileActionCounts,
 	getPlaybackContext,
 	listArtifacts,
 	getArtifact,
