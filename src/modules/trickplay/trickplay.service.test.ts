@@ -35,6 +35,8 @@ let ffmpegCommands: string[][] = [];
 
 /** Every WebP target in a command — a batch command writes one per input seek. */
 const FIRST_FRAMES_PATTERN = /frame_000[01]\.webp$/;
+/** The first five tiles of a sprite: the outputs of its first extraction batch. */
+const FIRST_BATCH_PATTERN = /frame_000[0-4]\.webp$/;
 
 function webpOutputs(args: readonly string[]): string[] {
 	return args.filter((arg) => arg.endsWith(".webp") && !arg.startsWith("-") && !arg.includes("%"));
@@ -557,6 +559,7 @@ interface FakeFfmpeg {
 	spawns: string[][];
 	frameBytes: Map<string, Uint8Array>;
 	placeholderSpawns: number;
+	attempts: Map<string, number>;
 }
 
 async function fakePlaceholderCommand(fake: FakeFfmpeg, args: readonly string[]): Promise<void> {
@@ -585,9 +588,21 @@ async function fakeTileCommand(fake: FakeFfmpeg, args: readonly string[]): Promi
 	await Bun.write(spritePath, new Uint8Array(SPRITE_BYTES));
 }
 
-async function fakeFrameCommand(fake: FakeFfmpeg, args: readonly string[], unreadable: readonly string[]) {
+async function fakeFrameCommand(
+	fake: FakeFfmpeg,
+	args: readonly string[],
+	unreadable: readonly string[],
+	failOnce: readonly string[],
+	stderr: string,
+) {
 	const outputs = webpOutputs(args);
-	const missing = outputs.filter((path) => unreadable.some((suffix) => path.endsWith(suffix)));
+	// Attempts are counted synchronously, before any await, so concurrent spawns cannot share a count.
+	for (const path of outputs) fake.attempts.set(path, (fake.attempts.get(path) ?? 0) + 1);
+	const missing = outputs.filter(
+		(path) =>
+			unreadable.some((suffix) => path.endsWith(suffix)) ||
+			(failOnce.some((suffix) => path.endsWith(suffix)) && fake.attempts.get(path) === 1),
+	);
 	for (const path of outputs) {
 		if (missing.includes(path)) continue;
 
@@ -595,12 +610,12 @@ async function fakeFrameCommand(fake: FakeFfmpeg, args: readonly string[], unrea
 		fake.frameBytes.set(path, new Uint8Array(SPRITE_BYTES));
 	}
 
-	return { exitCode: missing.length === 0 ? 0 : 1, stderr: missing.length === 0 ? "" : "unreadable frame" };
+	return { exitCode: missing.length === 0 ? 0 : 1, stderr: missing.length === 0 ? "" : stderr };
 }
 
 /** Writes every output a command names, recording placeholder and tile reads. */
-function installFakeFfmpeg(unreadable: readonly string[]): FakeFfmpeg {
-	const fake: FakeFfmpeg = { spawns: [], frameBytes: new Map(), placeholderSpawns: 0 };
+function installFakeFfmpeg(unreadable: readonly string[], failOnce: readonly string[] = [], stderr = "unreadable frame"): FakeFfmpeg {
+	const fake: FakeFfmpeg = { spawns: [], frameBytes: new Map(), placeholderSpawns: 0, attempts: new Map() };
 	activeStubs.push(
 		stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
 			fake.spawns.push(args);
@@ -616,7 +631,7 @@ function installFakeFfmpeg(unreadable: readonly string[]): FakeFfmpeg {
 				return { exitCode: 0, stderr: "" };
 			}
 
-			return await fakeFrameCommand(fake, args, unreadable);
+			return await fakeFrameCommand(fake, args, unreadable, failOnce, stderr);
 		}),
 	);
 
@@ -660,6 +675,155 @@ describe("trickplayService.generateForMediaFile: batched extraction", () => {
 		for (const name of ["frame_0001", "frame_0002", "frame_0003", "frame_0004"]) {
 			expect(bytesAt(fake, `frames_0/${name}.webp`)).toEqual(new Uint8Array(SPRITE_BYTES));
 		}
+	});
+});
+
+describe("trickplayService.generateForMediaFile: batched retry of failed frames", () => {
+	test("retries one failed frame with one batched spawn and stores its real frame", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		const fake = installFakeFfmpeg([], [join("frames_0", "frame_0000.webp")]);
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+		// 15 initial batches, one batched retry for the single failed frame, three tiles.
+		expect(fake.spawns).toHaveLength(19);
+		expect(fake.spawns.filter((args) => args.includes("-map"))).toHaveLength(16);
+		expect(bytesAt(fake, "frames_0/frame_0000.webp")).toEqual(new Uint8Array(SPRITE_BYTES));
+		expect(fake.placeholderSpawns).toBe(0);
+	});
+
+	test("retries five failed frames with one batched spawn instead of five single-frame spawns", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		const fake = installFakeFfmpeg(
+			[],
+			[
+				join("frames_0", "frame_0000.webp"),
+				join("frames_0", "frame_0001.webp"),
+				join("frames_0", "frame_0002.webp"),
+				join("frames_0", "frame_0003.webp"),
+				join("frames_0", "frame_0004.webp"),
+			],
+		);
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+		// 15 initial batches, one batched retry carrying all five failed outputs, three tiles.
+		expect(fake.spawns).toHaveLength(19);
+		const retries = fake.spawns.filter((args) => args.includes("-map"));
+		expect(retries).toHaveLength(16);
+		// The failed batch's five outputs are carried by exactly two batch spawns: its first read and its one retry.
+		const batchCarryingFailedFrame = fake.spawns.filter((args) => {
+			const outputs = webpOutputs(args);
+			return outputs.length === 5 && outputs.every((path) => path.includes("frames_0") && FIRST_BATCH_PATTERN.test(path));
+		});
+		expect(batchCarryingFailedFrame).toHaveLength(2);
+		for (const name of ["frame_0000", "frame_0001", "frame_0002", "frame_0003", "frame_0004"]) {
+			expect(bytesAt(fake, `frames_0/${name}.webp`)).toEqual(new Uint8Array(SPRITE_BYTES));
+		}
+		expect(fake.placeholderSpawns).toBe(0);
+	});
+
+	test("stores the retried frame and a placeholder in one retry spawn when a batch mixes both outcomes", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		const fake = installFakeFfmpeg([join("frames_0", "frame_0000.webp")], [join("frames_0", "frame_0001.webp")]);
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+		// 15 initial batches, one batched retry for the two failed outputs, three tiles, one placeholder render.
+		expect(fake.spawns).toHaveLength(20);
+		expect(bytesAt(fake, "frames_0/frame_0000.webp")).toEqual(PLACEHOLDER_BYTES);
+		for (const name of ["frame_0001", "frame_0002", "frame_0003", "frame_0004"]) {
+			expect(bytesAt(fake, `frames_0/${name}.webp`)).toEqual(new Uint8Array(SPRITE_BYTES));
+		}
+		expect(fake.placeholderSpawns).toBe(1);
+	});
+
+	test("records no storage failure for a systematically undecodable frame", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		const failures: string[] = [];
+		activeStubs.push(
+			stubMethod(storageHealthService, "recordFailure", (_path: string, reason: string) => {
+				failures.push(reason);
+			}),
+		);
+		const fake = installFakeFfmpeg([join("frames_0", "frame_0002.webp")]);
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+		expect(bytesAt(fake, "frames_0/frame_0002.webp")).toEqual(PLACEHOLDER_BYTES);
+		expect(bytesAt(fake, "frames_0/frame_0001.webp")).toEqual(new Uint8Array(SPRITE_BYTES));
+		expect(failures).toEqual([]);
+	});
+});
+
+describe("trickplayService.generateForMediaFile: batched retry outcomes", () => {
+	test("records one io_error per frame that a storage read error still fails after the batched retry", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		const failures: string[] = [];
+		activeStubs.push(
+			stubMethod(storageHealthService, "recordFailure", (_path: string, reason: string) => {
+				failures.push(reason);
+			}),
+		);
+		const fake = installFakeFfmpeg(
+			[join("frames_0", "frame_0000.webp"), join("frames_0", "frame_0001.webp")],
+			[],
+			"pipe:0: Input/output error",
+		);
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+		expect([bytesAt(fake, "frames_0/frame_0000.webp"), bytesAt(fake, "frames_0/frame_0001.webp")]).toEqual([
+			PLACEHOLDER_BYTES,
+			PLACEHOLDER_BYTES,
+		]);
+		expect(failures.toSorted()).toEqual(["io_error", "io_error"]);
+	});
+
+	test("retries every staged frame that failed once with one batched spawn per batch", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		// Every frame output ends in .webp: all 75 staged frames fail their first attempt.
+		const fake = installFakeFfmpeg([], [".webp"], "unreadable frame");
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+		// 15 initial batches, 15 batched retries (one per batch of five), three tiles.
+		expect(fake.spawns).toHaveLength(33);
+		expect(fake.spawns.filter((args) => args.includes("-map"))).toHaveLength(30);
+		expect(fake.placeholderSpawns).toBe(0);
+		for (const name of ["frames_0/frame_0000.webp", "frames_0/frame_0024.webp", "frames_2/frame_0024.webp"]) {
+			expect(bytesAt(fake, name)).toEqual(new Uint8Array(SPRITE_BYTES));
+		}
+	});
+
+	test("fails with no usable frames when every frame of the first sprite is unreadable after its batched retry", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		// One grid and one batch at a time, so the abort after the first sprite settles the spawn count.
+		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayConcurrency", () => 1));
+		activeStubs.push(stubMethod(systemResourcesService, "getTrickplayFrameConcurrency", () => 1));
+		const failures: string[] = [];
+		activeStubs.push(
+			stubMethod(storageHealthService, "recordFailure", (_path: string, reason: string) => {
+				failures.push(reason);
+			}),
+		);
+		// Every frame output ends in .webp: no frame is ever written.
+		const fake = installFakeFfmpeg([".webp"]);
+
+		await expect(trickplayService.generateForMediaFile(mediaFileId)).rejects.toMatchObject({ code: "trickplay_no_frames" });
+
+		expect(await storedArtifacts(mediaFileId)).toEqual([]);
+		// First sprite only: five batches, each one initial spawn and one batched retry, plus one shared placeholder render.
+		expect(fake.spawns).toHaveLength(11);
+		expect(fake.spawns.filter((args) => args.includes("-map"))).toHaveLength(10);
+		expect(fake.placeholderSpawns).toBe(1);
+		expect(failures).toEqual(["frame_error"]);
 	});
 });
 

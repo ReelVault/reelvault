@@ -10,7 +10,6 @@ import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import {
 	buildBatchedFrameExtractionCommand,
 	buildPlaceholderFrameCommand,
-	buildSingleFrameExtractionCommand,
 	buildSpriteTileCommand,
 	FRAME_BATCH_SIZE,
 } from "@/integrations/ffmpeg/output/ffmpeg.frame-extract";
@@ -63,6 +62,12 @@ interface TrickplaySprite {
 interface TrickplayFrame {
 	timeMs: number;
 	framePath: string;
+}
+
+/** A frame still awaiting a successful read: where its result lands, and why its last attempt failed. */
+interface RetryFrame extends TrickplayFrame {
+	index: number;
+	reason: StorageFailureReason;
 }
 
 /** One generation run: the source file, the scratch dir its sprites are staged in, and the frame timing. */
@@ -529,23 +534,24 @@ export class TrickplayService {
 		}
 	}
 
+	/** The batched command for one set of frame seeks: one process, one output per seek. */
+	private buildFrameBatchCommand(job: TrickplayJob, batch: readonly TrickplayFrame[]): string[] {
+		return buildBatchedFrameExtractionCommand({
+			inputPath: job.filePath,
+			frames: batch.map(({ timeMs, framePath }) => ({ timeMs, outputPath: framePath })),
+			width: job.layout.tileWidth,
+			height: job.layout.tileHeight,
+			format: "webp",
+		});
+	}
+
 	/** Reads a batch of consecutive timestamps in one process, retrying only the failed outputs. */
 	private async extractFrameBatch(job: TrickplayJob, batch: readonly TrickplayFrame[], signal: AbortSignal): Promise<boolean[]> {
 		const extracted: boolean[] = batch.map(() => false);
 		try {
-			const command = buildBatchedFrameExtractionCommand({
-				inputPath: job.filePath,
-				frames: batch.map(({ timeMs, framePath }) => ({ timeMs, outputPath: framePath })),
-				width: job.layout.tileWidth,
-				height: job.layout.tileHeight,
-				format: "webp",
-			});
-			await this.runFfmpeg(
-				job,
-				command,
-				systemResourcesService.scaledTimeoutMs(serverConfig.trickplay.frameTimeoutMs * batch.length),
-				signal,
-			);
+			const command = this.buildFrameBatchCommand(job, batch);
+			const timeoutMs = systemResourcesService.scaledTimeoutMs(serverConfig.trickplay.frameTimeoutMs * batch.length);
+			await this.runFfmpeg(job, command, timeoutMs, signal);
 			// One failing output makes ffmpeg exit non-zero while its siblings are
 			// still written, so each output is judged by the frame it produced.
 			for (const [index, frame] of batch.entries()) extracted[index] = file(frame.framePath).size > 0;
@@ -555,48 +561,61 @@ export class TrickplayService {
 			this.logger.warn("Trickplay batch extraction threw", { mediaFileId: job.mediaFileId, error: errorMessage(error) });
 		}
 
-		for (const [index, frame] of batch.entries()) {
-			if (extracted[index] === true) continue;
-
-			extracted[index] = await this.retryFrame(job, frame, signal);
-		}
+		await this.retryFailedFrames(job, batch, extracted, signal);
 
 		return extracted;
 	}
 
-	private async retryFrame(job: TrickplayJob, frame: TrickplayFrame, signal: AbortSignal): Promise<boolean> {
-		let lastReason: StorageFailureReason = "frame_error";
-		for (let attempt = 2; attempt <= TRICKPLAY_FRAME_ATTEMPTS; attempt++) {
-			throwIfAborted(signal);
-			try {
-				const result = await this.runFfmpeg(
-					job,
-					buildSingleFrameExtractionCommand({
-						inputPath: job.filePath,
-						timeMs: frame.timeMs,
-						width: job.layout.tileWidth,
-						height: job.layout.tileHeight,
-						format: "webp",
-						outputPath: frame.framePath,
-					}),
-					systemResourcesService.scaledTimeoutMs(serverConfig.trickplay.frameTimeoutMs),
-					signal,
-				);
-				if (result.exitCode === 0 && file(frame.framePath).size > 0) return true;
-				// ffmpeg reports a read error and a decode error alike as a non-zero exit; stderr tells them apart.
-				lastReason = STORAGE_IO_ERROR_PATTERN.test(result.stderr) ? "io_error" : "frame_error";
-			} catch (error) {
-				if (signal.aborted) throw error;
+	/**
+	 * Retries the batch's failed frames with the same batched command they were
+	 * first read with, so a damaged batch pays one extra process start instead
+	 * of one per frame. Per-frame outputs, the attempt bound and the failure
+	 * classification are the ones the single-frame retries applied: each
+	 * still-failed frame keeps its last attempt's reason, and its partial
+	 * output is deleted before the caller writes the placeholder.
+	 */
+	private async retryFailedFrames(job: TrickplayJob, batch: readonly TrickplayFrame[], extracted: boolean[], signal: AbortSignal) {
+		let pending = batch.flatMap<RetryFrame>((frame, index) =>
+			extracted[index] === true ? [] : [{ ...frame, index, reason: "frame_error" }],
+		);
 
-				lastReason = error instanceof DomainError && error.code === "ffmpeg.timeout" ? "frame_timeout" : "frame_error";
-			}
-			await deleteFile(frame.framePath);
+		for (let attempt = 2; attempt <= TRICKPLAY_FRAME_ATTEMPTS && pending.length > 0; attempt++) {
+			for (const retryChunk of chunk(pending, FRAME_BATCH_SIZE)) await this.retryFrameChunk(job, retryChunk, extracted, signal);
+			pending = pending.filter(({ index }) => extracted[index] !== true);
 		}
+
 		// A frame that fails to decode is a damaged-stream symptom, not a sick mount, and one
 		// bad file would otherwise reach the two-failure block after just two frames. Only
 		// timeouts and read errors point at storage here; a job with no usable frame is recorded by the caller.
-		if (lastReason !== "frame_error") storageHealthService.recordFailure(job.filePath, lastReason);
-		return false;
+		for (const frame of pending) {
+			if (frame.reason !== "frame_error") storageHealthService.recordFailure(job.filePath, frame.reason);
+		}
+	}
+
+	/** One batched retry spawn over a chunk of still-failed frames; successes land in `extracted`, failures keep their reason. */
+	private async retryFrameChunk(job: TrickplayJob, retryChunk: readonly RetryFrame[], extracted: boolean[], signal: AbortSignal) {
+		throwIfAborted(signal);
+		try {
+			const timeoutMs = systemResourcesService.scaledTimeoutMs(serverConfig.trickplay.frameTimeoutMs * retryChunk.length);
+			const result = await this.runFfmpeg(job, this.buildFrameBatchCommand(job, retryChunk), timeoutMs, signal);
+			for (const frame of retryChunk) {
+				// One failing output makes the whole process exit non-zero while its siblings
+				// are still written, so multi-frame chunks judge each output by its file. A
+				// lone retried frame keeps the single-frame rule: the exit code must be clean.
+				const ok = file(frame.framePath).size > 0 && (retryChunk.length > 1 || result.exitCode === 0);
+				if (ok) extracted[frame.index] = true;
+				// ffmpeg reports a read error and a decode error alike as a non-zero exit; stderr tells them apart.
+				else frame.reason = STORAGE_IO_ERROR_PATTERN.test(result.stderr) ? "io_error" : "frame_error";
+			}
+		} catch (error) {
+			if (signal.aborted) throw error;
+
+			const reason = error instanceof DomainError && error.code === "ffmpeg.timeout" ? "frame_timeout" : "frame_error";
+			for (const frame of retryChunk) frame.reason = reason;
+		}
+		for (const frame of retryChunk) {
+			if (extracted[frame.index] !== true) await deleteFile(frame.framePath);
+		}
 	}
 
 	/** A black tile keeps the rest of the sprite usable when one frame is unreadable. */

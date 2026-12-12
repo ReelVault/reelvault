@@ -119,6 +119,7 @@
 
 ### Performance
 
+- **Trickplay retries a failed batch with one ffmpeg spawn** — the failed frames of a batch are retried together (chunked at the batch limit) instead of one spawn per frame: with 5 failed frames **198 → 45 ms** (−77%), a sprite-wide 25-failure case **43 → 23** spawns; frame bytes and outcome sets are identical.
 - **Season artwork policy is resolved once per sync, not per episode** — a 180-episode show drops from **360 → 2** statements and **37.8 → 0.6 ms**; outcomes are identical, with a mid-batch policy change now documented as a batch snapshot.
 - **The sidecar-artwork stamp cache grows with the library instead of thrashing** — sized from available RAM (10k entries/GiB, min 2,048, max 20,000; unknown RAM keeps the old size). A repeat pass over 10,000 titles re-encodes **20,000 → 0** JPEGs, for at most ~8 MiB of cache (~0.4% of a 2 GiB host).
 - **Plugin frame and sprite extraction share the heavy-subprocess budget** — their ffmpeg batches now take the same semaphore as analyses: two concurrent sprite builds peak at the budget (4 → 2 processes) instead of oversubscribing, a single caller is unchanged, and frames/sprites are byte-identical.
