@@ -13,7 +13,8 @@ import { useTestDatabase } from "../../../../../tests/helpers/test-database.help
 
 const { mediaFilesRoutes } = await import("./media-files.routes");
 const { metadataRoutes } = await import("@/api/routes/v1/catalog/metadata.routes");
-const app = new Elysia().use(domainErrorsMiddleware).use(mediaFilesRoutes).use(metadataRoutes);
+const { searchRoutes } = await import("@/api/routes/v1/catalog/search.routes");
+const app = new Elysia().use(domainErrorsMiddleware).use(mediaFilesRoutes).use(metadataRoutes).use(searchRoutes);
 const { client } = useTestDatabase();
 const profileIds = ["profile-kids", "profile-adult"];
 const stubs: Array<{ restore(): void }> = [];
@@ -64,12 +65,12 @@ test("a restricted profile cannot read a media file of a hidden title by its id"
 	expect((await get(`/media-files/${fileR}`, "profile-adult")).status).toBe(200);
 });
 
-test("the global title search leaves out titles above the ceiling of a restricted profile", async () => {
-	const kids = (await (await get("/metadata/search/global?q=Rated", "profile-kids")).json()) as { titles: Array<{ id: string }> };
-	const adult = (await (await get("/metadata/search/global?q=Rated", "profile-adult")).json()) as { titles: Array<{ id: string }> };
+test("the title search leaves out titles above the ceiling of a restricted profile", async () => {
+	const ids = async (profile: string) =>
+		((await (await get("/search?q=Rated&types=movie", profile)).json()) as { data: Array<{ id: string }> }).data.map((hit) => hit.id);
 
-	expect(kids.titles.map((title) => title.id)).toEqual(["movie-g"]);
-	expect(adult.titles.map((title) => title.id).toSorted()).toEqual(["movie-g", "movie-r"]);
+	expect(await ids("profile-kids")).toEqual(["movie-g"]);
+	expect((await ids("profile-adult")).toSorted()).toEqual(["movie-g", "movie-r"]);
 });
 
 test("a request that names no profile is refused on an account that has a restricted profile", async () => {

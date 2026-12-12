@@ -73,7 +73,7 @@ A coverage test compares the left column with the old route table and the right 
 | `GET/DELETE /me/watchlist/:metadataId`                                                   | =                                                                                                                                                                                         |
 | `DELETE /me/watchlist`                                                                   | = (clears the list; requires `confirm`)                                                                                                                                                   |
 | `POST /me/watchlist/bulk`                                                                | `POST /me/watchlist/bulk-create`, `bulk-delete`                                                                                                                                           |
-| `GET /me/watchlist/statuses`, `GET /me/watch-statuses`                                   | `GET /metadata?metadataIds=…&include=state`                                                                                                                                                 |
+| `GET /me/watchlist/statuses`, `GET /me/watch-statuses`                                   | `GET /metadata?metadataIds=…&include=state`                                                                                                                                               |
 | `GET /me/watched-history`, `POST /me/watched-history`                                    | = (filters `metadataId`, `mediaFileId`, `from`, `to`)                                                                                                                                     |
 | `GET /metadata/:id/history`, `POST /metadata/:id/history`                                | ✗ (use the routes above with `metadataId`)                                                                                                                                                |
 | `DELETE /metadata/:id/history/:historyId`                                                | `DELETE /me/watched-history/:historyId`                                                                                                                                                   |
@@ -124,7 +124,7 @@ A coverage test compares the left column with the old route table and the right 
 | `GET /discover/upcoming`                       | `GET /calendar?from=&to=`                                                                                  |
 | `GET /discover/random`                         | =                                                                                                          |
 | `GET /search`                                  | = (local search)                                                                                           |
-| `GET /metadata/search/global`                  | ✗                                                                                                          |
+| `GET /metadata/search/global`                  | `GET /search?types=movie,tv_show`                                                                          |
 | `POST /providers/search`                       | `GET /lookup/metadata?q=&type=&providerId=`                                                                |
 | `POST /subtitles/search`                       | `GET /lookup/subtitles?mediaFileId=&language=`                                                             |
 

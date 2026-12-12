@@ -44,6 +44,7 @@
 - **Playback progress and watch state follow the resource rules** — `PUT`/`DELETE /me/playback-progress/:mediaFileId` replace the `/me/media-files/:id/playback-progress` routes, `GET /me/playback-progress?metadataId=` reads a title, and `POST /me/watched-history/bulk-create` and `/bulk-delete` replace `/me/watch-state/bulk`.
 - **Every operation in the OpenAPI document has an `operationId`** — routes that are not named explicitly get the lower-case method followed by the path (`postV1MeDownloadsByJobIdCancel`), and a test fails when an operation has no unique id, description, tag or success response.
 - **Watch state on the title list** — `GET /metadata` accepts `include=state` and adds `state` (`inWatchlist`, `status`, `progressPercent`) to each row, and an explicit `metadataIds` list is no longer limited to titles with files. `GET /me/watchlist/statuses` and `GET /me/watch-statuses` are removed.
+- **One search route** — `GET /metadata/search/global` is removed; `GET /search` with `types=movie,tv_show` returns the same titles, still hiding titles above a restricted profile's rating ceiling.
 
 # v1.6.1
 

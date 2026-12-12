@@ -118,16 +118,3 @@ test("GET /v1/search pages the ranked union in SQL", async () => {
 	expect(body).toMatchObject({ page: 2, limit: 1, total: 3, totalPages: 3, hasMore: true });
 	expect(body.data.map((hit) => hit.title)).toEqual(["Matrix Two"]);
 });
-
-test("the deprecated global search endpoint still answers", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	await insertMetadata(client(), [{ stableKey: "movie:domino", title: "Domino", type: "movie", releaseDate: "2001-01-01" }]);
-
-	const response = await app.handle(
-		new Request("http://localhost/v1/metadata/search/global?q=dom", { headers: { authorization: "Bearer test" } }),
-	);
-	const body = (await response.json()) as { titles: Array<{ title: string }> };
-
-	expect(response.status).toBe(200);
-	expect(body.titles.map((title) => title.title)).toContain("Domino");
-});

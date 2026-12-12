@@ -123,13 +123,3 @@ export async function assertViewerProfileKnown(userId: string, profileId: string
 	if (profiles.some((profile) => profile.policyId !== null || profile.pin !== null))
 		throw new DomainError("unauthorized", "Active profile required", { code: "auth.profile_required" });
 }
-
-/** Drops the titles the profile's ceiling hides from a result a search already ranked. */
-export async function filterTitlesForProfile<T extends { id: string }>(profileId: string | undefined, titles: readonly T[]): Promise<T[]> {
-	const policy = await resolveProfilePolicy(profileId);
-	if (allowsAllContent(policy) || titles.length === 0) return [...titles];
-
-	const ratings = await findCardContentRatings(titles.map((title): RatedCardKey => ({ id: title.id, type: "movie" })));
-
-	return titles.filter((title) => isRatingAllowed(ratings.get(title.id), policy));
-}

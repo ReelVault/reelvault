@@ -5,7 +5,6 @@ import {
 	BulkRefreshResultSchema,
 	CreateMetadataSchema,
 	FacetResultsSchema,
-	GlobalSearchResponseSchema,
 	type IncludeQuery,
 	IncludeQuerySchema,
 	LinkMetadataProviderSchema,
@@ -25,14 +24,7 @@ import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { CatalogImageOptionSchema, CatalogImageTypeSchema, SelectCatalogImageSchema } from "@/api/schemas/catalog/metadata-image.schema";
 import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/catalog/metadata-write-fields.schema";
-import {
-	ClampedNumeric,
-	commonModel,
-	cursorListQuerySchema,
-	FieldsSchema,
-	PaginationSchema,
-	ROUTE_ERRORS,
-} from "@/api/schemas/common/common.schema";
+import { commonModel, cursorListQuerySchema, FieldsSchema, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/playback/series-preferences.schema";
 import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/users/title-history.schema";
@@ -45,11 +37,6 @@ import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { titleHistoryService } from "@/services/users/history/title-history.service";
-
-const GlobalSearchQuerySchema = t.Object({
-	q: t.String({ minLength: 2, maxLength: 200 }),
-	limit: t.Optional(ClampedNumeric(1, 20)),
-});
 
 /** Opt-in sections of the details view; the six named here are the whole contract. */
 const DetailsViewIncludeSchema = t.Union([
@@ -143,16 +130,6 @@ export const metadataRoutes = new Elysia({
 		detail: {
 			description:
 				"Count titles per facet value for the supplied filters. Each facet ignores its own filter; watched and rating counts use the active profile.",
-		},
-	})
-	.get("/search/global", async ({ query, profile }) => await metadataService.searchGlobal(query.q, query.limit, profile?.id), {
-		rateLimit: routeLimit("metadata-global-search", 60),
-		...cached({ maxAge: 30, private: true }),
-		query: GlobalSearchQuerySchema,
-		response: { ...ROUTE_ERRORS.AUTH, 200: GlobalSearchResponseSchema },
-		detail: {
-			deprecated: true,
-			description: "Deprecated: use GET /v1/search. Searches titles, people, collections and genres in one request.",
 		},
 	})
 	.post(

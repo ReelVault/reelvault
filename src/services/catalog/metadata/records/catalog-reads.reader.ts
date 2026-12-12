@@ -14,7 +14,6 @@ import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/cat
 import type { MetadataGroupBy } from "@/repositories/catalog/metadata/grouping.reader";
 import type { MetadataPage } from "@/repositories/catalog/metadata/keyset-page.utils";
 import { type MetadataRootRow, metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import { searchGlobal as searchGlobalIndex } from "@/repositories/catalog/metadata/metadata-search.reader";
 import type {
 	MetadataRepositoryFilters,
 	ProfileScopedBooleanFilter,
@@ -22,11 +21,10 @@ import type {
 	ProfileScopedStatusFilter,
 } from "@/repositories/catalog/metadata-filters.utils";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
-import { contentRatingPolicyForProfile, filterTitlesForProfile } from "@/services/users/ratings/content-rating.service";
+import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { assertPaginationMode } from "@/utils/http/pagination.utils";
-import { clamp } from "@/utils/math/math.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { coerceBoolean } from "@/utils/types/type.utils";
 import { defaultFacetCache, defaultFacetCacheKey } from "./facets.cache";
@@ -100,19 +98,6 @@ async function toRepositoryFilters<F extends string>(
 		...(lastWatchedFrom ? { lastWatchedFrom } : {}),
 		...(lastWatchedTo ? { lastWatchedTo } : {}),
 	};
-}
-
-export async function searchGlobal(query: string, limit = 6, viewerProfileId?: string) {
-	return await runSafely(metadataLog, "searchGlobal", async () => {
-		const term = query.trim();
-		const safeLimit = clamp(limit, 1, 20);
-		if (term.length < 2) return { titles: [], people: [], collections: [], genres: [] };
-
-		const results = await searchGlobalIndex({ term, limit: safeLimit });
-
-		// The ceiling that hides a title from the lists hides it from search as well.
-		return { ...results, titles: await filterTitlesForProfile(viewerProfileId, results.titles) };
-	});
 }
 
 type CatalogListQuery<F extends string> = CursorPaginationQuery &

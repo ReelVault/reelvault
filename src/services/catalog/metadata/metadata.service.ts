@@ -1,5 +1,5 @@
 import { linkProvider, rematch } from "./providers/provider-link.service";
-import { getAll, getById, getFacets, getRootsById, getSimilar, searchGlobal } from "./records/catalog-reads.reader";
+import { getAll, getById, getFacets, getRootsById, getSimilar } from "./records/catalog-reads.reader";
 import { getDetailsView } from "./records/details.reader";
 import { getImageOptions, refreshImages, refreshImagesMany, selectImage, uploadImage } from "./records/images.service";
 import { queueMetadataOrphanPurge } from "./records/orphan-purge.queue.service";
@@ -17,7 +17,6 @@ export const metadataService = {
 	getImageOptions,
 	selectImage,
 	uploadImage,
-	searchGlobal,
 	getAll,
 	getFacets,
 	getById,
