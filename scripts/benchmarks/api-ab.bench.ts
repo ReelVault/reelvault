@@ -36,6 +36,8 @@ interface Side {
 
 interface RequestSpec {
 	path: string;
+	/** A non-2xx status that is the route's normal answer on this screen, such as `404` while no announcement is published. */
+	allow?: number;
 }
 
 /** Requests of one phase run in parallel; phases run one after another. */
@@ -44,6 +46,7 @@ type Phases = RequestSpec[][];
 interface Fetched {
 	path: string;
 	status: number;
+	accepted: boolean;
 	bytes: number;
 	body: unknown;
 }
@@ -88,7 +91,9 @@ async function fetchOne(side: Side, spec: RequestSpec): Promise<Fetched> {
 		body = null;
 	}
 
-	return { path: spec.path, status: response.status, bytes: buffer.byteLength, body };
+	const accepted = (response.status >= 200 && response.status < 300) || response.status === spec.allow;
+
+	return { path: spec.path, status: response.status, accepted, bytes: buffer.byteLength, body };
 }
 
 async function runScreen(side: Side, phases: Phases): Promise<RunResult> {
@@ -104,7 +109,7 @@ async function runScreen(side: Side, phases: Phases): Promise<RunResult> {
 		ms,
 		requests: responses.length,
 		bytes: responses.reduce((sum, item) => sum + item.bytes, 0),
-		failures: responses.filter((item) => item.status < 200 || item.status >= 300).length,
+		failures: responses.filter((item) => !item.accepted).length,
 		responses,
 	};
 }
@@ -196,7 +201,7 @@ const SCREENS: Screen[] = [
 			side === "A"
 				? [[{ path: "/v1/bootstrap" }]]
 				: [
-						[{ path: "/v1/server?include=capabilities" }, { path: "/v1/setup" }, { path: "/v1/announcement" }],
+						[{ path: "/v1/server?include=capabilities" }, { path: "/v1/setup" }, { path: "/v1/announcement", allow: 404 }],
 						[{ path: "/v1/me" }, { path: "/v1/me/permissions" }, { path: "/v1/me/navigation" }],
 					],
 		data: (side, responses) => {

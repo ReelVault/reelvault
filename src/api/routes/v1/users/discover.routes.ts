@@ -90,7 +90,7 @@ export const discoverRoutes = new Elysia({
 		"/recommendations",
 		({ query, profile, set }) => listSection(recommendationSection(query.type), query, profile?.id, set, query.include === "reasons"),
 		{
-			rateLimit: routeLimit("discover-recommendations", 30),
+			rateLimit: routeLimit("discover-recommendations", 90),
 			query: t.Composite([DiscoverListQuerySchema, FieldsSchema]),
 			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 			...cached({ maxAge: 60, private: true }),
@@ -114,7 +114,7 @@ export const discoverRoutes = new Elysia({
 		},
 	})
 	.get("/recently-added", ({ query, profile, set }) => listSection(recentSection(query.type), query, profile?.id, set, false), {
-		rateLimit: routeLimit("discover-recently-added", 30),
+		rateLimit: routeLimit("discover-recently-added", 60),
 		query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema]),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 		...cached({ maxAge: 60, private: true }),
