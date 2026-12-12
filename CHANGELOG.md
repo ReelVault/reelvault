@@ -59,6 +59,7 @@
 
 ### Fixes
 
+- **Image variants and artifact files no longer hang on a dead mount** — both serving probes are bounded by the storage-health deadline: a never-settling filesystem now answers absent at the deadline, while a degraded root reports `storage.unavailable`. Healthy-path cost is +0.6 µs per probe against encodes measured in tens of milliseconds.
 - **Batch watch state answers up to 500 titles** — `GET /me/playback-suggestions` and the watch-status batch refuse a longer list with `validation.id_batch_too_large` instead of silently answering only the first 50.
 - **Compat requests no longer count against the global rate limit twice** — the inner dispatch reuses the outer resolved session and skips the duplicate global consume, so legacy clients get the same budget and `X-RateLimit-*` headers as direct requests (composed routes 8 → 1 per request; the per-route limit still counts once). Compat credentialed requests also drop the redundant derive: **14.5 → 12.8–13.7 µs**.
 - **Legacy clients no longer get a 500 from compat routes when answers are compressed** — inner dispatches whose answer is parsed no longer forward `Accept-Encoding`, so cached compressed responses are not fed to `response.json()`. Every affected reply and composed route returned `SyntaxError` 500 before and now returns the same 200 bytes as without the header; pass-through routes still negotiate compression.

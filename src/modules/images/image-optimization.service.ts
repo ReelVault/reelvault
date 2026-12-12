@@ -1,6 +1,6 @@
 import { basename, join } from "node:path";
 import type { ImageQuery } from "@reelvault/sdk/common";
-import { file as bunFile } from "bun";
+import type { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { optimizeImage } from "@/integrations/sharp/sharp.actions";
 import type { SharpImageOptions } from "@/integrations/sharp/sharp.types";
@@ -9,7 +9,7 @@ import { detachCatching } from "@/utils/async/promise.utils";
 import { createInFlightCache } from "@/utils/cache/memory.cache";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
-import { writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { boundedFileExists, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { imageCacheEviction } from "./cache/image-cache.eviction";
 import { parseImageRequest } from "./cache/image-request.parser";
@@ -52,7 +52,7 @@ class ImageOptimizationService {
 			if (cached)
 				return { file: cached.file, contentType: CONTENT_TYPE, options, etag: cached.etag, lastModifiedMs: cached.lastModifiedMs };
 
-			if (!(await bunFile(cachePath).exists())) {
+			if (!(await boundedFileExists(cachePath))) {
 				return await this.optimizeAndCache(cacheDir, cachePath, sourcePath, options, signal);
 			}
 

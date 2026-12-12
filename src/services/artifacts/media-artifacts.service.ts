@@ -17,7 +17,7 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { assertExists, DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
-import { deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
+import { boundedFileExists, deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
 import { resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -345,10 +345,10 @@ class MediaArtifactsService {
 		const artifact = await mediaArtifactsRepository.findById(artifactId);
 		if (!artifact || artifact.mediaFileId !== mediaFileId) return null;
 
-		const artifactFile = file(this.storagePath(artifact.storageKey));
-		if (!(await artifactFile.exists())) return null;
+		const artifactPath = this.storagePath(artifact.storageKey);
+		if (!(await boundedFileExists(artifactPath))) return null;
 
-		return { artifact: this.toPublicArtifact(artifact), file: artifactFile };
+		return { artifact: this.toPublicArtifact(artifact), file: file(artifactPath) };
 	}
 
 	/** Removes every artifact row and file an owner ever produced — used on plugin uninstall so no orphans remain. */

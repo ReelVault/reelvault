@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,8 @@ import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { PromiseTimeoutError } from "@/utils/async/promise.utils";
+import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -344,5 +346,85 @@ describe("mediaArtifactsService bulk cleanup", () => {
 		const remaining = await storedArtifacts();
 		expect(remaining.map((row) => row.pluginId)).toEqual(["org.reelvault.test"]);
 		for (const row of coreRows) expect(await file(storedPath(row.storageKey)).exists()).toBe(false);
+	});
+});
+
+describe("mediaArtifactsService.findFile bounded probe", () => {
+	test("returns the stored file for a present artifact", async () => {
+		const mediaFileId = await seedMediaFile();
+		const written = await mediaArtifactsService.write("core", {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("WEBVTT\n"),
+		});
+
+		const found = await mediaArtifactsService.findFile(mediaFileId, written.id);
+		if (!found) throw new Error("Expected the stored artifact file");
+
+		expect(found.artifact.id).toBe(written.id);
+		expect(found.artifact.url).toBe(`/v1/media-files/${mediaFileId}/artifacts/${written.id}`);
+		expect(await found.file.text()).toBe("WEBVTT\n");
+	});
+
+	test("answers null when the artifact file is absent from storage", async () => {
+		const mediaFileId = await seedMediaFile();
+		const written = await mediaArtifactsService.write("core", {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("WEBVTT\n"),
+		});
+		const row = await onlyArtifact();
+		await rm(storedPath(row.storageKey), { force: true });
+
+		expect(await mediaArtifactsService.findFile(mediaFileId, written.id)).toBeNull();
+		expect(await mediaArtifactsService.findFile(mediaFileId, "artifact-missing")).toBeNull();
+	});
+
+	test("raises storage.unavailable for a present artifact under a degraded root", async () => {
+		const mediaFileId = await seedMediaFile();
+		const written = await mediaArtifactsService.write("core", {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("WEBVTT\n"),
+		});
+		const previousPort = getStorageHealthPort();
+		registerStorageHealthPort({
+			getRootForPath: () => serverConfig.paths.artifacts,
+			isRootDegraded: () => true,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+
+		try {
+			await expect(mediaArtifactsService.findFile(mediaFileId, written.id)).rejects.toMatchObject({
+				category: "internal",
+				code: "storage.unavailable",
+			});
+		} finally {
+			registerStorageHealthPort(previousPort);
+		}
+	});
+
+	test("answers null when the existence probe times out", async () => {
+		const mediaFileId = await seedMediaFile();
+		const written = await mediaArtifactsService.write("core", {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("WEBVTT\n"),
+		});
+		const row = await onlyArtifact();
+		const filePrototype: ReturnType<typeof Bun.file> = Object.getPrototypeOf(Bun.file(storedPath(row.storageKey)));
+		const existsSpy = spyOn(filePrototype, "exists");
+		existsSpy.mockImplementation(() => Promise.reject(new PromiseTimeoutError("exists timed out")));
+
+		try {
+			expect(await mediaArtifactsService.findFile(mediaFileId, written.id)).toBeNull();
+		} finally {
+			existsSpy.mockRestore();
+		}
 	});
 });
