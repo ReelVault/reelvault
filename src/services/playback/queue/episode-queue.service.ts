@@ -1,4 +1,5 @@
 import type { EpisodeOrdering, NextUpRules, SpecialsPolicy } from "@/config/playback-rules.config";
+import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { playbackRepository as defaultPlaybackRepository } from "@/repositories/playback/playback.repository";
 import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
@@ -246,6 +247,16 @@ class EpisodeQueueService {
 				previous: previous ? toEpisodeSummary(previous) : null,
 				next: next ? toEpisodeSummary(next) : null,
 			};
+		});
+	}
+
+	/** Neighbors of an episode whose series is not known to the caller. */
+	async getNeighborsOfEpisode(episodeId: string, profileId: string | undefined): Promise<EpisodeNeighbors> {
+		return await runSafely(this, "getNeighborsOfEpisode", async () => {
+			const metadataId = await episodesRepository.findMetadataIdOfEpisode(episodeId);
+			assertFound(metadataId, "Episode", episodeId);
+
+			return await this.getNeighbors(metadataId, episodeId, profileId);
 		});
 	}
 

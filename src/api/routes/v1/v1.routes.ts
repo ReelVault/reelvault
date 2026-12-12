@@ -5,6 +5,7 @@ import { twoFactorRoutes } from "@/api/routes/v1/auth/two-factor.routes";
 import { catalogRoutes } from "@/api/routes/v1/catalog/catalog.routes";
 import { collectionRoutes } from "@/api/routes/v1/catalog/collections.routes";
 import { companiesRoutes } from "@/api/routes/v1/catalog/companies.routes";
+import { episodeNeighborsRoutes } from "@/api/routes/v1/catalog/episode-neighbors.routes";
 import { episodesRoutes } from "@/api/routes/v1/catalog/episodes.routes";
 import { genreRoutes } from "@/api/routes/v1/catalog/genres.routes";
 import { keywordsRoutes } from "@/api/routes/v1/catalog/keywords.routes";
@@ -80,6 +81,7 @@ export const v1Routes = new Elysia()
 	.use(peopleRoutes)
 	.use(imagesRoutes)
 	.use(seasonsRoutes)
+	.use(episodeNeighborsRoutes)
 	.use(episodesRoutes)
 
 	// System

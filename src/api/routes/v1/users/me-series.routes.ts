@@ -1,4 +1,4 @@
-import { UpNextQuerySchema, UpNextResponseSchema } from "@reelvault/sdk/common";
+import { SeriesProgressResponseSchema, UpNextQuerySchema, UpNextResponseSchema } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -28,6 +28,21 @@ export const meSeriesRoutes = new Elysia({ prefix: "/me/series", tags: ["My Prof
 				summary: "Get a series' up-next episodes",
 				description:
 					"Next 3–5 episodes of a series in the profile's effective order, starting at the resumed or first unwatched episode; specials and Next Up rules apply.",
+			},
+		},
+	)
+	.get(
+		"/:metadataId/progress",
+		async ({ params, profile }) => await episodeQueueService.getProgress(params.metadataId, requireProfileId(profile)),
+		{
+			rateLimit: routeLimit("series-progress", 30),
+			params: MetadataIdParams,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SeriesProgressResponseSchema },
+			detail: {
+				operationId: "getSeriesProgress",
+				summary: "Get a series' watch progress",
+				description:
+					"Watched and total episode counts, percent and the next/last watched episode of a series for the active profile, in the effective order and excluding specials per policy.",
 			},
 		},
 	);

@@ -2,6 +2,7 @@ import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
+import { episodeNeighborsRoutes } from "@/api/routes/v1/catalog/episode-neighbors.routes";
 import { meSeriesRoutes } from "@/api/routes/v1/users/me-series.routes";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
@@ -19,7 +20,7 @@ import {
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { metadataRoutes } from "./metadata.routes";
 
-const app = new Elysia().use(domainErrorsMiddleware).use(metadataRoutes).use(meSeriesRoutes);
+const app = new Elysia().use(domainErrorsMiddleware).use(metadataRoutes).use(meSeriesRoutes).use(episodeNeighborsRoutes);
 const { client, sqlite } = useTestDatabase();
 
 afterAll(() => clearRateLimitBuckets());
@@ -140,7 +141,7 @@ test("up-next is limited to 30 requests per minute", async () => {
 });
 
 function neighborsRequest(episodeId: string): Request {
-	return new Request(`http://localhost/metadata/show-1/episodes/${episodeId}/neighbors`, {
+	return new Request(`http://localhost/episodes/${episodeId}/neighbors`, {
 		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
 	});
 }
@@ -159,7 +160,7 @@ test("neighbors answers with the previous and next episode of the requested one"
 	});
 });
 
-test("neighbors refuses an episode outside the series", async () => {
+test("neighbors refuses an unknown episode", async () => {
 	stubSignedInSession("user-1");
 
 	const response = await app.handle(neighborsRequest("e-foreign"));
@@ -179,7 +180,7 @@ test("neighbors is limited to 30 requests per minute", async () => {
 });
 
 function progressRequest(metadataId: string): Request {
-	return new Request(`http://localhost/metadata/${metadataId}/progress`, {
+	return new Request(`http://localhost/me/series/${metadataId}/progress`, {
 		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
 	});
 }

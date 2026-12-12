@@ -4,7 +4,6 @@ import {
 	BulkRefreshBodySchema,
 	BulkRefreshResultSchema,
 	CreateMetadataSchema,
-	EpisodeNeighborsResponseSchema,
 	FacetResultsSchema,
 	GlobalSearchResponseSchema,
 	LinkMetadataProviderSchema,
@@ -15,7 +14,6 @@ import {
 	PageResponseSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
-	SeriesProgressResponseSchema,
 	SuccessResponseSchema,
 	UpdateMetadataSchema,
 } from "@reelvault/sdk/common";
@@ -33,7 +31,7 @@ import {
 	PaginationSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common/common.schema";
-import { EpisodeIdParams, MetadataIdParams } from "@/api/schemas/common/route-params.schema";
+import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/playback/series-preferences.schema";
 import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/users/title-history.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
@@ -42,7 +40,6 @@ import { withEtagResponse } from "@/api/utils/etag.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
-import { episodeQueueService } from "@/services/playback/queue/episode-queue.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { titleHistoryService } from "@/services/users/history/title-history.service";
 
@@ -199,32 +196,6 @@ export const metadataRoutes = new Elysia({
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: { description: "Upload, optimize and activate a custom poster, backdrop or logo." },
-		},
-	)
-	.get(
-		"/:metadataId/episodes/:episodeId/neighbors",
-		async ({ params, profile }) => await episodeQueueService.getNeighbors(params.metadataId, params.episodeId, requireProfileId(profile)),
-		{
-			rateLimit: routeLimit("metadata-episode-neighbors", 30),
-			params: t.Composite([MetadataIdParams, EpisodeIdParams]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: EpisodeNeighborsResponseSchema },
-			detail: {
-				description:
-					"Previous and next episode in the profile's effective order, across season boundaries and excluding specials per policy, with saved resume positions.",
-			},
-		},
-	)
-	.get(
-		"/:metadataId/progress",
-		async ({ params, profile }) => await episodeQueueService.getProgress(params.metadataId, requireProfileId(profile)),
-		{
-			rateLimit: routeLimit("metadata-series-progress", 30),
-			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SeriesProgressResponseSchema },
-			detail: {
-				description:
-					"Watched and total episode counts, percent and the next/last watched episode of a series for the active profile, in the effective order and excluding specials per policy.",
-			},
 		},
 	)
 	.get(

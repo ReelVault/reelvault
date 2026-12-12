@@ -173,6 +173,19 @@ const overrides = {
 		return row;
 	},
 
+	/** The show an episode belongs to, through its season. */
+	async findMetadataIdOfEpisode(episodeId: string): Promise<string | undefined> {
+		const [row] = await databaseFactory
+			.getClient()
+			.select({ metadataId: schema.seasons.metadataId })
+			.from(episodes.table)
+			.innerJoin(schema.seasons, eq(schema.seasons.id, episodes.table.seasonId))
+			.where(eq(episodes.table.id, episodeId))
+			.limit(1);
+
+		return row?.metadataId;
+	},
+
 	/** Episodes of all seasons of a show projected for the metadata details view. */
 	async findByMetadataIdProjected(metadataId: string) {
 		return await preparedEpisodesProjectedByMetadata(databaseFactory.getClient()).execute({ metadataId });

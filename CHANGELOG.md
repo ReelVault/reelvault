@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Series progress and episode neighbors moved** — `GET /me/series/:metadataId/progress` replaces `GET /metadata/:id/progress`, and `GET /episodes/:episodeId/neighbors` replaces `GET /metadata/:id/episodes/:episodeId/neighbors`; the responses are unchanged.
 - **Up-next is a series view of the caller** — `GET /me/series/:metadataId/up-next` replaces `GET /metadata/:id/up-next`; the response and the 3–5 `limit` window are unchanged.
 - **Next Up choices are series preferences** — `PATCH /me/series/:metadataId/preferences` takes `nextUp.rejected` and `nextUp.rewatch`, and the response carries both flags. `PUT`/`DELETE /me/next-up/rejections/:id` and `/rewatch/:id` are gone; `GET`/`PUT /me/next-up/rules` stay.
 - **A viewing is removed by its own id** — `DELETE /me/watched-history/:historyId` replaces `DELETE /metadata/:id/history/:historyId`, and `GET /me/watched-history/:metadataId/watched` is gone. Use `GET /me/watched-history?metadataId=` to check a title.
