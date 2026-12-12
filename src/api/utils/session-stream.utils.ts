@@ -52,7 +52,9 @@ export async function serveSessionSegment(
 	const ranged = byteRangeResponse(blob, request.headers.get("range"), baseHeaders);
 	if (ranged) return ranged;
 
-	for (const [key, value] of Object.entries(baseHeaders)) set.headers[key] = value;
+	set.headers["Content-Type"] = contentType;
+	set.headers["Cache-Control"] = "private, max-age=3600, immutable";
+	set.headers["Accept-Ranges"] = "bytes";
 
 	return blob;
 }

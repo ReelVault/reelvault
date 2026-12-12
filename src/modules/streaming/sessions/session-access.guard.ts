@@ -41,7 +41,10 @@ const segmentAccessChecks = new MemoryCache<true>({
  * A refusal is never remembered, so the next segment is refused too.
  */
 export async function assertSegmentAccess(session: SessionAccessInfo, sessionId: string, userId: string | undefined): Promise<void> {
-	await segmentAccessChecks.getOrSet(`${sessionId}|${session.profileId}`, async () => {
+	const cacheKey = `${sessionId}|${session.profileId}`;
+	// The cache holds only `true` (a refusal throws and is never stored), so any hit is an allow.
+	if (segmentAccessChecks.get(cacheKey) !== null) return;
+	await segmentAccessChecks.getOrSet(cacheKey, async () => {
 		await assertActiveStreamAccess({ userId, profileId: session.profileId, mediaFileId: session.mediaFileId });
 
 		return true;

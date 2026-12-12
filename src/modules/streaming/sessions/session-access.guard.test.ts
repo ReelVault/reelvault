@@ -24,7 +24,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-	for (const id of ["profile-blocked", "profile-free"]) profilesRepository.invalidateCached(id);
+	for (const id of ["profile-blocked", "profile-free", "profile-cache-hit"]) profilesRepository.invalidateCached(id);
 });
 
 describe("assertSegmentAccess", () => {
@@ -34,6 +34,23 @@ describe("assertSegmentAccess", () => {
 		await expect(assertSegmentAccess(blocked, "session-blocked", "user-1")).rejects.toMatchObject({ code: "profile.playback_blocked" });
 		await expect(assertSegmentAccess(blocked, "session-blocked", "user-1")).rejects.toMatchObject({ code: "profile.playback_blocked" });
 		await expect(assertSegmentAccess({ mediaFileId, profileId: "profile-free" }, "session-free", "user-1")).resolves.toBeUndefined();
+	});
+
+	test("a cached segment allow does not re-run the access check within five seconds, and does again after it expires", async () => {
+		await insertProfiles(client(), [{ id: "profile-cache-hit", userId: "user-1", name: "Cache Hit" }]);
+		const session = { mediaFileId, profileId: "profile-cache-hit" };
+
+		await expect(assertSegmentAccess(session, "session-cache-hit", "user-1")).resolves.toBeUndefined();
+
+		await client().update(schema.profiles).set({ policyId: "policy-block" }).where(eq(schema.profiles.id, "profile-cache-hit"));
+		profilesRepository.invalidateCached("profile-cache-hit");
+
+		// The loader would now refuse, so an allow here proves the cached check was reused.
+		await expect(assertSegmentAccess(session, "session-cache-hit", "user-1")).resolves.toBeUndefined();
+
+		setSystemTime(new Date(Date.now() + 5_001));
+		await expect(assertSegmentAccess(session, "session-cache-hit", "user-1")).rejects.toMatchObject({ code: "profile.playback_blocked" });
+		setSystemTime();
 	});
 });
 
