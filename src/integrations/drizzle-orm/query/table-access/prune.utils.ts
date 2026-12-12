@@ -1,10 +1,20 @@
 import { inArray, lt } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { BACKGROUND_SLICE_MS, createLoopYielder } from "@/utils/async/event-loop.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 
-/** Rows removed per DELETE during a retention sweep — bounded so one write never grows without limit. */
-export const PRUNE_BATCH_SIZE = 500;
+/**
+ * Rows removed per DELETE during a retention sweep — bounded so one write never grows without limit.
+ * Measured on 50,000 expired sessions: a 500-row DELETE blocks ~3.5 ms (the first batch), 250 rows ~2.6 ms.
+ */
+export const PRUNE_BATCH_SIZE = 250;
+
+/**
+ * Work between real event-loop hand-backs during a sweep. The shared 8 ms background slice set the
+ * stall floor at ~9 ms however small a batch was; 2 ms measured a ~2.8 ms stall for a ~40% longer
+ * total sweep time, which a background retention pass can afford.
+ */
+const PRUNE_SLICE_MS = 2;
 
 /**
  * Deletes rows whose `column` is before `cutoff` in bounded batches, one statement
@@ -28,7 +38,7 @@ export async function pruneBefore({
 	cutoff: Date;
 	batchSize?: number | undefined;
 }): Promise<number> {
-	const yieldLoop = createLoopYielder(BACKGROUND_SLICE_MS);
+	const yieldLoop = createLoopYielder(PRUNE_SLICE_MS);
 	let deleted = 0;
 	for (;;) {
 		const client = databaseFactory.getClient();
