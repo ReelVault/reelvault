@@ -34,6 +34,7 @@ const defaultDependencies: ServiceDependencies = {
 };
 
 const SUBTITLE_SNIFF_BYTES = 8 * 1024;
+const SUBTITLE_SNIFF_DECODER = new TextDecoder();
 
 /** Reads the stored file of an external subtitle, or null when it is missing or resolves outside the servable folders. */
 export async function readExternalSubtitle(info: SubtitleContentInfo, subtitlesRoot: string): Promise<SubtitleContent | null> {
@@ -60,7 +61,7 @@ export async function readExternalSubtitle(info: SubtitleContentInfo, subtitlesR
 async function sniffedContentType(file: Blob): Promise<string | null> {
 	try {
 		const head = await withTimeout(file.slice(0, SUBTITLE_SNIFF_BYTES).bytes(), FS_STAT_TIMEOUT_MS, "sniff subtitle content");
-		const format = detectSubtitleText(new TextDecoder().decode(head));
+		const format = detectSubtitleText(SUBTITLE_SNIFF_DECODER.decode(head));
 		if (!format) return null;
 
 		return format === "vtt" ? "text/vtt" : "text/plain; charset=utf-8";
