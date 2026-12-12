@@ -129,6 +129,93 @@ export type ConfinedRealPath = { status: "confined"; path: string } | { status: 
 /** Checks one path against roots resolved once for a whole batch of checks. */
 export type ConfinedRealPathResolver = (filePath: string) => Promise<ConfinedRealPath>;
 
+// Single-shot callers (image/subtitle serving, backups) re-resolved the roots
+// on every request, doubling their realpath calls. The roots now come from a
+// bounded TTL cache keyed by the exact roots tuple, so a settings change — a
+// different tuple — applies at once while an unchanged tuple reuses the last
+// resolution for up to the TTL. Only roots are cached: every candidate still
+// gets a fresh realpath, so a link swapped in inside the window is judged by
+// its current target. A root that fails to resolve is never reused: the
+// lexical fallback decides that call, and the next call with those roots
+// discards the failed resolution and resolves fresh.
+const CONFINED_ROOT_CACHE_TTL_MS = 60_000;
+const CONFINED_ROOT_CACHE_MAX_ENTRIES = 32;
+
+interface ResolvedRootPaths {
+	allResolved: boolean;
+	realRoots: readonly string[];
+}
+
+interface ConfinedRootCacheEntry {
+	expiresAt: number;
+	resolution: Promise<ResolvedRootPaths>;
+}
+
+const confinedRootCache = new Map<string, ConfinedRootCacheEntry>();
+
+/** Resolves each root once, falling back to its lexical path when it cannot be resolved. */
+async function resolveRootPathsChecked(roots: readonly string[]): Promise<ResolvedRootPaths> {
+	let allResolved = true;
+	const realRoots = await Promise.all(
+		roots.map(async (root) => {
+			const realRoot = await realpath(root).catch(() => null);
+			if (realRoot === null) {
+				allResolved = false;
+				return root;
+			}
+
+			return realRoot;
+		}),
+	);
+
+	return { allResolved, realRoots };
+}
+
+async function resolveRootPaths(roots: readonly string[]): Promise<readonly string[]> {
+	const { realRoots } = await resolveRootPathsChecked(roots);
+
+	return realRoots;
+}
+
+function evictExpiredConfinedRoots(now: number): void {
+	for (const [key, entry] of confinedRootCache) {
+		if (entry.expiresAt <= now) confinedRootCache.delete(key);
+	}
+}
+
+async function resolveConfinedRootsCached(roots: readonly string[]): Promise<readonly string[]> {
+	const key = JSON.stringify(roots);
+	const now = Date.now();
+	const cached = confinedRootCache.get(key);
+	if (cached && cached.expiresAt > now) {
+		// Reinsert so eviction drops the least recently used roots first.
+		confinedRootCache.delete(key);
+		confinedRootCache.set(key, cached);
+
+		const resolution = await cached.resolution;
+		if (resolution.allResolved) return resolution.realRoots;
+
+		// A failed resolution is never reused: drop it and resolve fresh below.
+		if (confinedRootCache.get(key) === cached) confinedRootCache.delete(key);
+	} else if (cached) {
+		confinedRootCache.delete(key);
+	}
+
+	evictExpiredConfinedRoots(now);
+	while (confinedRootCache.size >= CONFINED_ROOT_CACHE_MAX_ENTRIES) {
+		const oldest = confinedRootCache.keys().next();
+		if (oldest.done) break;
+		confinedRootCache.delete(oldest.value);
+	}
+
+	const entry: ConfinedRootCacheEntry = { expiresAt: now + CONFINED_ROOT_CACHE_TTL_MS, resolution: resolveRootPathsChecked(roots) };
+	confinedRootCache.set(key, entry);
+
+	const resolution = await entry.resolution;
+
+	return resolution.realRoots;
+}
+
 /**
  * Creates a confinement checker that resolves `roots` once — lazily, on the
  * first candidate that exists — and reuses that resolution for every check:
@@ -136,16 +223,17 @@ export type ConfinedRealPathResolver = (filePath: string) => Promise<ConfinedRea
  * re-resolving the root per file doubled its realpath calls. Each candidate
  * still gets a fresh realpath, so a link swapped in mid-scan is judged by its
  * current target; only the roots come from the resolution taken when the
- * checker first runs. Create one checker per scan (the single-shot
- * {@link resolveConfinedRealPath} creates one per call) so the roots are
- * never older than the scan that uses them. A root that cannot be resolved
- * falls back to its lexical path, as before.
+ * checker first runs. Create one checker per scan so the roots are never
+ * older than the scan that uses them (the single-shot
+ * {@link resolveConfinedRealPath} instead reuses roots from a short-lived TTL
+ * cache). A root that cannot be resolved falls back to its lexical path, as
+ * before.
  */
 export function createConfinedRealPathResolver(roots: readonly string[]): ConfinedRealPathResolver {
 	const rootSnapshot = [...roots];
 	let realRoots: Promise<readonly string[]> | undefined;
 	const resolveRoots = (): Promise<readonly string[]> => {
-		realRoots ??= Promise.all(rootSnapshot.map(async (root) => await realpath(root).catch(() => root)));
+		realRoots ??= resolveRootPaths(rootSnapshot);
 
 		return realRoots;
 	};
@@ -166,9 +254,34 @@ export function createConfinedRealPathResolver(roots: readonly string[]): Confin
 /**
  * Follows symlinks before the final confinement check: a link planted inside an
  * allowed root must not name a file outside it. `missing` covers a vanished or
- * dangling path so callers can keep their existing not-found behavior. The
- * roots are resolved fresh on every call.
+ * dangling path so callers can keep their existing not-found behavior.
+ *
+ * Roots come from the bounded TTL cache above, keyed by the exact roots
+ * tuple: within the window a repointed root keeps deciding by its previous
+ * target, so a file under the new target reads as `escaped` rather than
+ * confined and only targets the roots previously resolved to can still read
+ * as confined — staleness never admits a path outside every target the roots
+ * resolved to in the window. Pass `{ freshRoots: true }` to resolve the roots
+ * on this call and neither read nor write the cache (write/delete callers
+ * that must judge against the roots as they are now).
  */
-export async function resolveConfinedRealPath(filePath: string, roots: readonly string[]): Promise<ConfinedRealPath> {
-	return await createConfinedRealPathResolver(roots)(filePath);
+export async function resolveConfinedRealPath(
+	filePath: string,
+	roots: readonly string[],
+	options?: { freshRoots?: boolean },
+): Promise<ConfinedRealPath> {
+	const realFilePath = await realpath(filePath).catch(() => null);
+	if (!realFilePath) return { status: "missing" };
+
+	let resolvedRoots: readonly string[];
+	if (options?.freshRoots) {
+		resolvedRoots = await resolveRootPaths(roots);
+	} else {
+		resolvedRoots = await resolveConfinedRootsCached(roots);
+	}
+	for (const realRoot of resolvedRoots) {
+		if (isSubpath(realFilePath, realRoot)) return { status: "confined", path: realFilePath };
+	}
+
+	return { status: "escaped", path: realFilePath };
 }

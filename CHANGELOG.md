@@ -116,6 +116,7 @@
 
 ### Performance
 
+- **Confined path checks resolve their roots once per minute instead of per call** — a bounded 60 s / 32-entry cache keyed by the root tuple (shared in-flight resolution, failures never cached) serves the per-request resolvers: 1 root **24.6 → 12.9 µs** (−48%), 3 roots **−56%**, concurrent wall **−55%**. Staleness stays fail-closed: a repointed root can only deny the new target, a deleted root never yields an escape, and a settings change applies immediately; `relocate` opts out.
 - **Trickplay adoption resolves its root once per batch** — one confined-path resolver is reused for the serial artifact loop instead of a fresh one per artifact: **25.9 → 13.4 µs per artifact** (−48%), with every confinement decision identical.
 - **Plugin-UI assets reuse their resolved paths** — a bounded cache keyed by plugin dir + entry serves the resolved root/entry and a segment scan replaces the split-based `node_modules` test. Derivation: **785 → 410 ns** (−48%), SPA fallback walk **−27%**; 28 golden rows identical.
 - **The scanner stops rebuilding strings it can slice** — an allocation-free segment scan replaces split-based ignore checks, root prefixes are stripped once and sliced per file, and canonical paths skip `resolve()`. Ignore check **−35%**, fixed-name check **−52%**, relative+normalize pipeline **−57%** (~0.3 µs per admitted file); the filesystem-walk benchmark is **−3.5%** p50, with a ~470-case corpus and the fixture tree byte-identical.

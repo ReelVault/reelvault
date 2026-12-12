@@ -460,3 +460,247 @@ describe("createConfinedRealPathResolver", () => {
 		});
 	});
 });
+
+describe("resolveConfinedRealPath root cache staleness", () => {
+	let tempDir = "";
+	afterEach(() => {
+		if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+		tempDir = "";
+	});
+
+	test("keeps judging by the cached root after the root link is repointed within the TTL", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-repoint-"));
+		const dirA = join(tempDir, "a");
+		const dirB = join(tempDir, "b");
+		const link = join(tempDir, "root-link");
+		mkdirSync(dirA);
+		mkdirSync(dirB);
+		writeFileSync(join(dirA, "movie.mkv"), "a");
+		writeFileSync(join(dirB, "movie.mkv"), "b");
+		symlinkSync(dirA, link, "dir");
+
+		expect(await resolveConfinedRealPath(join(dirA, "movie.mkv"), [link])).toEqual({
+			status: "confined",
+			path: realpathSync(join(dirA, "movie.mkv")),
+		});
+
+		unlinkSync(link);
+		symlinkSync(dirB, link, "dir");
+
+		// The new target is outside the cached root, so it reads as escaped
+		// until the TTL lapses; the old target keeps deciding meanwhile.
+		expect(await resolveConfinedRealPath(join(dirB, "movie.mkv"), [link])).toEqual({
+			status: "escaped",
+			path: realpathSync(join(dirB, "movie.mkv")),
+		});
+		expect(await resolveConfinedRealPath(join(dirA, "movie.mkv"), [link])).toEqual({
+			status: "confined",
+			path: realpathSync(join(dirA, "movie.mkv")),
+		});
+	});
+
+	test("re-resolves the roots once the TTL lapses", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-ttl-"));
+		const dirA = join(tempDir, "a");
+		const dirB = join(tempDir, "b");
+		const link = join(tempDir, "root-link");
+		mkdirSync(dirA);
+		mkdirSync(dirB);
+		writeFileSync(join(dirA, "movie.mkv"), "a");
+		writeFileSync(join(dirB, "movie.mkv"), "b");
+		symlinkSync(dirA, link, "dir");
+
+		let now = 1_700_000_000_000;
+		const nowSpy = spyOn(Date, "now").mockImplementation(() => now);
+		try {
+			expect(await resolveConfinedRealPath(join(dirA, "movie.mkv"), [link])).toEqual({
+				status: "confined",
+				path: realpathSync(join(dirA, "movie.mkv")),
+			});
+
+			unlinkSync(link);
+			symlinkSync(dirB, link, "dir");
+
+			now += 60_001;
+			expect(await resolveConfinedRealPath(join(dirB, "movie.mkv"), [link])).toEqual({
+				status: "confined",
+				path: realpathSync(join(dirB, "movie.mkv")),
+			});
+		} finally {
+			nowSpy.mockRestore();
+		}
+	});
+
+	test("applies a changed roots tuple at once without waiting for the TTL", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-roots-change-"));
+		const dirA = join(tempDir, "a");
+		const dirB = join(tempDir, "b");
+		mkdirSync(dirA);
+		mkdirSync(dirB);
+		writeFileSync(join(dirB, "movie.mkv"), "b");
+
+		expect(await resolveConfinedRealPath(join(dirB, "movie.mkv"), [dirA])).toEqual({
+			status: "escaped",
+			path: realpathSync(join(dirB, "movie.mkv")),
+		});
+		expect(await resolveConfinedRealPath(join(dirB, "movie.mkv"), [dirB])).toEqual({
+			status: "confined",
+			path: realpathSync(join(dirB, "movie.mkv")),
+		});
+	});
+});
+
+describe("resolveConfinedRealPath root cache failures and swaps", () => {
+	let tempDir = "";
+	afterEach(() => {
+		if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+		tempDir = "";
+	});
+
+	test("re-resolves a root that failed to resolve instead of caching the fallback", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-root-fails-"));
+		const realDir = join(tempDir, "real");
+		const link = join(tempDir, "root-link");
+		mkdirSync(realDir);
+		writeFileSync(join(realDir, "movie.mkv"), "video");
+
+		expect(await resolveConfinedRealPath(join(realDir, "movie.mkv"), [link])).toEqual({
+			status: "escaped",
+			path: realpathSync(join(realDir, "movie.mkv")),
+		});
+
+		symlinkSync(realDir, link, "dir");
+		expect(await resolveConfinedRealPath(join(realDir, "movie.mkv"), [link])).toEqual({
+			status: "confined",
+			path: realpathSync(join(realDir, "movie.mkv")),
+		});
+	});
+
+	test("refuses a link swapped in after the root was cached", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-swapped-hit-"));
+		const root = join(tempDir, "root");
+		const outside = join(tempDir, "outside");
+		mkdirSync(root);
+		mkdirSync(outside);
+		writeFileSync(join(root, "movie.mkv"), "video");
+		writeFileSync(join(outside, "secret.txt"), "outside");
+
+		expect(await resolveConfinedRealPath(join(root, "movie.mkv"), [root])).toEqual({
+			status: "confined",
+			path: realpathSync(join(root, "movie.mkv")),
+		});
+
+		symlinkSync(join(outside, "secret.txt"), join(root, "evil.mkv"));
+		expect(await resolveConfinedRealPath(join(root, "evil.mkv"), [root])).toEqual({
+			status: "escaped",
+			path: realpathSync(join(outside, "secret.txt")),
+		});
+	});
+
+	test("answers confined or missing, never escaped, when the root vanishes within the TTL", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-root-vanishes-"));
+		const dirA = join(tempDir, "a");
+		const link = join(tempDir, "root-link");
+		mkdirSync(dirA);
+		writeFileSync(join(dirA, "movie.mkv"), "a");
+		symlinkSync(dirA, link, "dir");
+
+		expect(await resolveConfinedRealPath(join(dirA, "movie.mkv"), [link])).toEqual({
+			status: "confined",
+			path: realpathSync(join(dirA, "movie.mkv")),
+		});
+
+		unlinkSync(link);
+		expect(await resolveConfinedRealPath(join(dirA, "movie.mkv"), [link])).toEqual({
+			status: "confined",
+			path: realpathSync(join(dirA, "movie.mkv")),
+		});
+		expect(await resolveConfinedRealPath(join(link, "movie.mkv"), [link])).toEqual({ status: "missing" });
+	});
+});
+
+describe("resolveConfinedRealPath root cache sharing and bounds", () => {
+	let tempDir = "";
+	afterEach(() => {
+		if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+		tempDir = "";
+	});
+
+	test("resolves the roots once across concurrent single-shot calls", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-concurrent-"));
+		const root = join(tempDir, "root");
+		mkdirSync(root);
+		writeFileSync(join(root, "movie.mkv"), "video");
+
+		const fsPromises = await import("node:fs/promises");
+		const realpathSpy = spyOn(fsPromises, "realpath");
+		try {
+			const results = await Promise.all(
+				Array.from({ length: 8 }, async () => await resolveConfinedRealPath(join(root, "movie.mkv"), [root])),
+			);
+
+			expect(results).toEqual(Array.from({ length: 8 }, () => ({ status: "confined", path: realpathSync(join(root, "movie.mkv")) })));
+			expect(realpathSpy.mock.calls.filter(([path]) => path === root)).toHaveLength(1);
+		} finally {
+			realpathSpy.mockRestore();
+		}
+	});
+
+	test("resolves the roots fresh when fresh roots are requested", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-fresh-"));
+		const dirA = join(tempDir, "a");
+		const dirB = join(tempDir, "b");
+		const link = join(tempDir, "root-link");
+		mkdirSync(dirA);
+		mkdirSync(dirB);
+		writeFileSync(join(dirA, "movie.mkv"), "a");
+		writeFileSync(join(dirB, "movie.mkv"), "b");
+		symlinkSync(dirA, link, "dir");
+
+		expect(await resolveConfinedRealPath(join(dirA, "movie.mkv"), [link])).toEqual({
+			status: "confined",
+			path: realpathSync(join(dirA, "movie.mkv")),
+		});
+
+		unlinkSync(link);
+		symlinkSync(dirB, link, "dir");
+		expect(await resolveConfinedRealPath(join(dirB, "movie.mkv"), [link], { freshRoots: true })).toEqual({
+			status: "confined",
+			path: realpathSync(join(dirB, "movie.mkv")),
+		});
+	});
+
+	test("evicts the oldest cached roots when the cache fills", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-evict-"));
+		const dirA = join(tempDir, "a");
+		const dirB = join(tempDir, "b");
+		const link = join(tempDir, "root-link");
+		mkdirSync(dirA);
+		mkdirSync(dirB);
+		writeFileSync(join(dirA, "movie.mkv"), "a");
+		writeFileSync(join(dirB, "movie.mkv"), "b");
+		symlinkSync(dirA, link, "dir");
+
+		expect(await resolveConfinedRealPath(join(dirA, "movie.mkv"), [link])).toEqual({
+			status: "confined",
+			path: realpathSync(join(dirA, "movie.mkv")),
+		});
+
+		for (let index = 0; index < 48; index++) {
+			const otherRoot = join(tempDir, `other-${index}`);
+			mkdirSync(otherRoot);
+			writeFileSync(join(otherRoot, "movie.mkv"), "other");
+			expect(await resolveConfinedRealPath(join(otherRoot, "movie.mkv"), [otherRoot])).toEqual({
+				status: "confined",
+				path: realpathSync(join(otherRoot, "movie.mkv")),
+			});
+		}
+
+		unlinkSync(link);
+		symlinkSync(dirB, link, "dir");
+		expect(await resolveConfinedRealPath(join(dirB, "movie.mkv"), [link])).toEqual({
+			status: "confined",
+			path: realpathSync(join(dirB, "movie.mkv")),
+		});
+	});
+});

@@ -43,8 +43,10 @@ function rejectTraversal(value: string, code: string): void {
 	if (value.split(PATH_SEGMENTS).includes("..")) throw invalidLocation(code);
 }
 
+// Relocation renames/deletes files, so it judges confinement against roots
+// resolved on this call rather than the single-shot TTL cache.
 async function confine(path: string, roots: readonly string[], code: string): Promise<string> {
-	const result = await resolveConfinedRealPath(path, roots);
+	const result = await resolveConfinedRealPath(path, roots, { freshRoots: true });
 	if (result.status !== "confined") throw invalidLocation(code);
 
 	return result.path;
@@ -75,7 +77,7 @@ async function resolveTargetDirectory(targetDirectory: string, mediaFileLibraryI
 }
 
 async function assertNoCollision(targetPath: string, roots: readonly string[]): Promise<void> {
-	const real = await resolveConfinedRealPath(targetPath, roots);
+	const real = await resolveConfinedRealPath(targetPath, roots, { freshRoots: true });
 	if (real.status === "confined" || real.status === "escaped") throw collisionError();
 	if ((await mediaRepository.findIdByFilePath(targetPath)) !== undefined) throw collisionError();
 }
