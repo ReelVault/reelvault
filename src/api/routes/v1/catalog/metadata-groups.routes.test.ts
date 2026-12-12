@@ -155,6 +155,67 @@ test("foldersFirst orders by library path before the requested title sort", asyn
 	expect(folders.body.groups).toBeUndefined();
 });
 
+test("foldersFirst orders by library path, trailing-slash folder after its parent, pathless titles last", async () => {
+	await insertLibraries(client(), [
+		{ id: "lib-slash", name: "Slash", type: "movies" },
+		{ id: "lib-nopath", name: "NoPath", type: "movies" },
+		{ id: "lib-empty", name: "Empty", type: "movies" },
+	]);
+	await insertLibraryPaths(client(), [
+		{ id: "lp-slash", libraryId: "lib-slash", stableKey: "lp-slash", path: "/alpha/" },
+		{ id: "lp-empty", libraryId: "lib-empty", stableKey: "lp-empty", path: "/0-empty" },
+	]);
+	await insertMetadata(client(), [
+		{
+			id: "m-slash",
+			stableKey: "m-slash",
+			title: "Aardvark",
+			type: "movie" as const,
+			releaseDate: "2021-05-01",
+			latestMediaCreatedAt: new Date("2024-01-01T00:00:00.000Z"),
+		},
+		{
+			id: "m-nopath",
+			stableKey: "m-nopath",
+			title: "Aaaa",
+			type: "movie" as const,
+			releaseDate: "2021-05-01",
+			latestMediaCreatedAt: new Date("2024-01-01T00:00:00.000Z"),
+		},
+	]);
+	await client()
+		.insert(schema.movies)
+		.values([
+			{ id: "movie-m-slash", stableKey: "movie-m-slash", metadataId: "m-slash" },
+			{ id: "movie-m-nopath", stableKey: "movie-m-nopath", metadataId: "m-nopath" },
+		]);
+	await insertMediaFiles(client(), [
+		{
+			id: "f-m-slash",
+			libraryId: "lib-slash",
+			metadataId: "m-slash",
+			movieId: "movie-m-slash",
+			filePath: "/alpha/aardvark.mkv",
+			fileName: "aardvark.mkv",
+		},
+		{
+			id: "f-m-nopath",
+			libraryId: "lib-nopath",
+			metadataId: "m-nopath",
+			movieId: "movie-m-nopath",
+			filePath: "/nowhere/aaaa.mkv",
+			fileName: "aaaa.mkv",
+		},
+	]);
+
+	const { status, body } = await get("?limit=20&sortBy=title&sortOrder=asc&foldersFirst=true");
+
+	expect(status).toBe(200);
+	// The empty library (path, no files) contributes no titles.
+	expect(body.total).toBe(7);
+	expect(body.data.map((row) => row.id)).toEqual(["m-00", "m-90", "m-slash", "m-99", "m-08", "m-20", "m-nopath"]);
+});
+
 test("q matches a title prefix through the catalog's existing FTS search", async () => {
 	const prefix = await get("?q=Zet&limit=10");
 	const other = await get("?q=Omeg&limit=10");

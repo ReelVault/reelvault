@@ -26,6 +26,11 @@ const folderPath = sql<string>`(select min(${schema.libraryPaths.path}) from ${s
 	inner join ${schema.libraryPaths} on ${schema.libraryPaths.libraryId} = ${schema.mediaFiles.libraryId}
 	where ${schema.mediaFiles.metadataId} = ${schema.metadata.id})`;
 
+// One probe per row: SQLite orders storage classes NULL < numeric < TEXT < BLOB,
+// so a blob sentinel sorts after every text path — titles without a library path
+// stay last, exactly as the former (is-null, path) term pair ordered them.
+const folderOrder = sql`coalesce(${folderPath}, zeroblob(1))`;
+
 function lastGroupIsNull(key: SQL): SQL {
 	return sql`case when ${key} is null then 1 else 0 end`;
 }
@@ -35,7 +40,7 @@ export function groupOrderBy(groupBy: MetadataGroupBy, foldersFirst: boolean): S
 	const terms: SQL[] = [];
 	if (groupBy === "decade") terms.push(lastGroupIsNull(metadataDecadeOfRelease), decadeKey);
 	if (groupBy === "genre") terms.push(lastGroupIsNull(primaryGenre), primaryGenre);
-	if (foldersFirst) terms.push(lastGroupIsNull(folderPath), folderPath);
+	if (foldersFirst) terms.push(folderOrder);
 
 	return terms.length > 0 ? sql.join(terms, sql`, `) : undefined;
 }
