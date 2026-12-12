@@ -289,6 +289,12 @@ describe("plugin hook bus frozen inputs", () => {
 	});
 });
 
+function acceptedHookChanges(original: object, changed: object, mutableFields: readonly string[]): string {
+	assertHookChangesAllowed("beforeSeek", original, changed, mutableFields);
+
+	return "accepted";
+}
+
 describe("assertHookChangesAllowed", () => {
 	test("an identity hook result skips the key-set scan", () => {
 		// The skipped scan is the invariant under test, so counting the proxy's
@@ -321,6 +327,142 @@ describe("assertHookChangesAllowed", () => {
 				category: "validation",
 				code: "plugin.hook_candidate_invalid",
 				params: { hook: "beforeSeek", field: "sessionId" },
+			}),
+		);
+	});
+
+	test("a hook result that changes only a mutable field is allowed", () => {
+		expect(acceptedHookChanges({ sessionId: "session-1", position: 42 }, { sessionId: "session-1", position: 99 }, ["position"])).toBe(
+			"accepted",
+		);
+	});
+
+	test("a hook result that only reorders fields is allowed", () => {
+		expect(acceptedHookChanges({ sessionId: "session-1", position: 42 }, { position: 42, sessionId: "session-1" }, ["position"])).toBe(
+			"accepted",
+		);
+	});
+
+	test("reports the first original field when two forbidden fields change in a reordered hook result", () => {
+		expect(() =>
+			assertHookChangesAllowed(
+				"beforeSeek",
+				{ sessionId: "session-1", position: 42, userId: "user-1" },
+				{ userId: "user-2", position: 42, sessionId: "session-2" },
+				["position"],
+			),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.hook_candidate_invalid",
+				params: { hook: "beforeSeek", field: "sessionId" },
+			}),
+		);
+	});
+});
+
+describe("assertHookChangesAllowed added fields", () => {
+	test("a hook result that adds a forbidden field is refused", () => {
+		expect(() =>
+			assertHookChangesAllowed(
+				"beforeSeek",
+				{ sessionId: "session-1", position: 42 },
+				{ sessionId: "session-1", position: 99, deviceId: "device-1" },
+				["position"],
+			),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.hook_candidate_invalid",
+				params: { hook: "beforeSeek", field: "deviceId" },
+			}),
+		);
+	});
+
+	test("a hook result that adds a mutable field is allowed", () => {
+		expect(
+			acceptedHookChanges({ sessionId: "session-1", position: 42 }, { sessionId: "session-1", position: 42, deviceId: "device-1" }, [
+				"position",
+				"deviceId",
+			]),
+		).toBe("accepted");
+	});
+
+	test("a hook result that adds a forbidden field set to undefined is allowed", () => {
+		expect(
+			acceptedHookChanges({ sessionId: "session-1", position: 42 }, { sessionId: "session-1", position: 42, deviceId: undefined }, [
+				"position",
+			]),
+		).toBe("accepted");
+	});
+
+	test("reports the first added field when a hook result adds two forbidden fields", () => {
+		expect(() =>
+			assertHookChangesAllowed(
+				"beforeSeek",
+				{ sessionId: "session-1", position: 42 },
+				{ sessionId: "session-1", position: 42, deviceId: "device-1", userId: "user-1" },
+				["position"],
+			),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.hook_candidate_invalid",
+				params: { hook: "beforeSeek", field: "deviceId" },
+			}),
+		);
+	});
+
+	test("reports a changed original field before an added forbidden field", () => {
+		expect(() =>
+			assertHookChangesAllowed(
+				"beforeSeek",
+				{ sessionId: "session-1", position: 42 },
+				{ sessionId: "session-2", position: 42, deviceId: "device-1" },
+				["position"],
+			),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.hook_candidate_invalid",
+				params: { hook: "beforeSeek", field: "sessionId" },
+			}),
+		);
+	});
+});
+
+describe("assertHookChangesAllowed removed and nested fields", () => {
+	test("a hook result that removes a forbidden field is refused", () => {
+		expect(() => assertHookChangesAllowed("beforeSeek", { sessionId: "session-1", position: 42 }, { position: 99 }, ["position"])).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.hook_candidate_invalid",
+				params: { hook: "beforeSeek", field: "sessionId" },
+			}),
+		);
+	});
+
+	test("a hook result that removes a forbidden field holding undefined is allowed", () => {
+		expect(
+			acceptedHookChanges({ sessionId: "session-1", position: 42, deviceId: undefined }, { sessionId: "session-1", position: 99 }, [
+				"position",
+			]),
+		).toBe("accepted");
+	});
+
+	test("reports the top-level field when a nested forbidden value changes", () => {
+		expect(() =>
+			assertHookChangesAllowed(
+				"beforeSeek",
+				{ identity: { provider: "tmdb", externalId: "123" }, position: 42 },
+				{ identity: { provider: "tmdb", externalId: "999" }, position: 42 },
+				["position"],
+			),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.hook_candidate_invalid",
+				params: { hook: "beforeSeek", field: "identity" },
 			}),
 		);
 	});

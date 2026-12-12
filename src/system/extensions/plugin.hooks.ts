@@ -84,10 +84,17 @@ export function hookCandidateInvalid(hook: PluginHookName, field: string): Domai
 export function assertHookChangesAllowed(hook: PluginHookName, original: object, changed: object, mutableFields: readonly string[]): void {
 	if (changed === original) return;
 
-	const fields = new Set([...Object.keys(original), ...Object.keys(changed)]);
-	for (const field of fields) {
+	for (const field of Object.keys(original)) {
 		if (mutableFields.includes(field)) continue;
 		if (Bun.deepEquals(Reflect.get(original, field), Reflect.get(changed, field))) continue;
+
+		throw hookCandidateInvalid(hook, field);
+	}
+
+	for (const field of Object.keys(changed)) {
+		if (Object.hasOwn(original, field)) continue;
+		if (mutableFields.includes(field)) continue;
+		if (Bun.deepEquals(undefined, Reflect.get(changed, field))) continue;
 
 		throw hookCandidateInvalid(hook, field);
 	}
