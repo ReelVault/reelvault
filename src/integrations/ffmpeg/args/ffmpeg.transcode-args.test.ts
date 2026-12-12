@@ -285,6 +285,12 @@ describe("transcoded audio arguments", () => {
 		expect(args.slice(args.indexOf("-ac"))).toEqual(["-ac", "6"]);
 	});
 
+	test("encodes 7.1 sources as 5.1, the most channels every browser accepts in AAC", () => {
+		const args = buildTranscodeAudioArgs({ ...audioDecision, audioChannels: 8 });
+
+		expect(args.slice(args.indexOf("-ac"))).toEqual(["-ac", "6"]);
+	});
+
 	test("downmixes to stereo when the setting is on", () => {
 		systemSettingsStore.setRuntimeValue("ffmpeg.downmixToStereo", true);
 

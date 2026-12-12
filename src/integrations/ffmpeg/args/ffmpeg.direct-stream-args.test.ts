@@ -41,6 +41,20 @@ describe("buildDirectStreamOutputArgs", () => {
 		expect(args).toEqual(expect.arrayContaining(["-map", "0:v:0", "-map", "0:2?", "-map", "-0:s"]));
 	});
 
+	test("converts copied AAC to stream-level config so MPEG-TS audio can enter MP4", () => {
+		const aac: PlaybackDecision = {
+			...decision,
+			reasons: { video: { code: "video.copy" }, audio: { code: "audio.copy", params: { codec: "aac" } } },
+		};
+		const mp3: PlaybackDecision = {
+			...decision,
+			reasons: { video: { code: "video.copy" }, audio: { code: "audio.copy", params: { codec: "mp3" } } },
+		};
+
+		expect(valueAfter(buildDirectStreamOutputArgs(aac, config, 0, "/tmp/seg_%d.m4s"), "-bsf:a:0")).toBe("aac_adtstoasc");
+		expect(buildDirectStreamOutputArgs(mp3, config, 0, "/tmp/seg_%d.m4s")).not.toContain("-bsf:a:0");
+	});
+
 	test("tags an HEVC stream as hvc1 and leaves an H.264 stream untagged", () => {
 		const hevc = buildDirectStreamOutputArgs({ ...decision, videoCodec: "hevc" }, config, 0, "/tmp/seg_%d.m4s");
 		const avc = buildDirectStreamOutputArgs({ ...decision, videoCodec: "h264" }, config, 0, "/tmp/seg_%d.m4s");

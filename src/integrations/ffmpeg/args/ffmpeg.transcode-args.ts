@@ -4,7 +4,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { type DetectedHwaccel, hardwareDecodeArgs } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import type { ToneMapConfig } from "@/integrations/ffmpeg/capabilities/tone-mapping.resolver";
-import { hevcTagArgs } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
+import { aacCopyBitstreamArgs, hevcTagArgs } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 import { clamp } from "@/utils/math/math.utils";
 
 export const AUDIO_FILTER_REASON_VALUES = ["none", "center_weighted_downmix", "loudnorm", "center_weighted_downmix+loudnorm"] as const;
@@ -21,6 +21,9 @@ export interface AudioFilterPlan {
 	/** Whether the encoder must emit stereo rather than the source channel count. */
 	toStereo: boolean;
 }
+
+/** Most channels an AAC track can carry and still be appended by every browser. */
+const MAX_BROWSER_AAC_CHANNELS = 6;
 
 type AudioDecision = Pick<PlaybackDecision, "audioTranscode" | "audioChannels">;
 
@@ -66,7 +69,7 @@ export function resolveAudioFilterPlan(decision: AudioDecision): AudioFilterPlan
 }
 
 export function buildTranscodeAudioArgs(decision: PlaybackDecision): string[] {
-	if (!decision.audioTranscode) return ["-c:a", "copy"];
+	if (!decision.audioTranscode) return ["-c:a", "copy", ...aacCopyBitstreamArgs(decision)];
 
 	const plan = resolveAudioFilterPlan(decision);
 
@@ -84,7 +87,10 @@ export function buildTranscodeAudioArgs(decision: PlaybackDecision): string[] {
 function audioChannelArgs(decision: PlaybackDecision, toStereo: boolean): string[] {
 	if (toStereo) return ["-ac", "2"];
 
-	return decision.audioChannels ? ["-ac", `${decision.audioChannels}`] : [];
+	if (!decision.audioChannels) return [];
+
+	// The AAC encoder writes 7.1 with a channel configuration browsers refuse to append, so 5.1 is the ceiling.
+	return ["-ac", `${Math.min(decision.audioChannels, MAX_BROWSER_AAC_CHANNELS)}`];
 }
 
 /**

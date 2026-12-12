@@ -1,8 +1,40 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { parseCapabilities } from "@/modules/streaming/sessions/session-request.mapper";
 import { decidePlaybackMode } from "./playback-decision.resolver";
 
 afterEach(() => systemSettingsStore.clearRuntimeValues());
+
+describe("direct play for clients that name codecs differently", () => {
+	test("remuxes HEVC for a client that reports hevc, hvc1 or an RFC 6381 string", () => {
+		for (const videoCodecs of ["hevc", "hvc1", "hvc1.1.6.L93.B0"]) {
+			const decision = decidePlaybackMode(
+				{ videoCodec: "hevc", audioCodec: "aac", videoPixelFormat: "yuv420p" },
+				parseCapabilities({ videoCodecs, audioCodecs: "mp4a.40.2" }),
+			);
+
+			expect(decision).toMatchObject({ mode: "direct-stream", videoTranscode: false, audioTranscode: false });
+		}
+	});
+
+	test("remuxes 10-bit HEVC for a client that reports hevc-10bit", () => {
+		const decision = decidePlaybackMode(
+			{ videoCodec: "hevc", audioCodec: "aac", videoPixelFormat: "yuv420p10le" },
+			parseCapabilities({ videoCodecs: "hevc-10bit,hevc", audioCodecs: "aac" }),
+		);
+
+		expect(decision).toMatchObject({ mode: "direct-stream", videoTranscode: false });
+	});
+
+	test("copies EAC3 audio for a client that reports ec-3", () => {
+		const decision = decidePlaybackMode(
+			{ videoCodec: "h264", audioCodec: "eac3", audioStartOffsetSeconds: 0 },
+			parseCapabilities({ videoCodecs: "avc1.640028", audioCodecs: "ec-3" }),
+		);
+
+		expect(decision).toMatchObject({ mode: "direct-stream", audioTranscode: false });
+	});
+});
 
 describe("streaming quality decision", () => {
 	test("keeps the selected audio stream index in the playback decision", () => {
@@ -298,6 +330,23 @@ test("a bitrate cap defeats HDR passthrough and keeps the tonemap", () => {
 		{ videoCodecs: ["h265", "h265-10bit"], audioCodecs: ["aac"], hdrTransfers: ["smpte2084"], maxBitrate: 2500 },
 	);
 	expect(decision).toMatchObject({ mode: "transcode", videoTranscode: true, tonemap: true });
+});
+
+describe("video codecs fMP4 cannot carry", () => {
+	test("transcodes VP8 even when the client says it decodes VP8", () => {
+		const decision = decidePlaybackMode({ videoCodec: "vp8", audioCodec: "opus" }, { videoCodecs: ["h264", "vp8"], audioCodecs: ["opus"] });
+
+		expect(decision).toMatchObject({ mode: "transcode", videoTranscode: true, audioTranscode: false });
+	});
+});
+
+describe("AAC channel layouts in fMP4", () => {
+	test("copies 5.1 AAC but re-encodes 7.1 AAC, which browsers refuse to append", () => {
+		const client = { videoCodecs: ["h264"], audioCodecs: ["aac"] };
+
+		expect(decidePlaybackMode({ videoCodec: "h264", audioCodec: "aac", audioChannels: 6 }, client).audioTranscode).toBe(false);
+		expect(decidePlaybackMode({ videoCodec: "h264", audioCodec: "aac", audioChannels: 8 }, client).audioTranscode).toBe(true);
+	});
 });
 
 describe("per-device HDR delivery", () => {

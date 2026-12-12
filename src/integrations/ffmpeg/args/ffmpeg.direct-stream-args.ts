@@ -1,5 +1,6 @@
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
 import {
+	aacCopyBitstreamArgs,
 	buildDecisionStreamMapArgs,
 	buildHlsMuxerArgs,
 	buildMetadataStripArgs,
@@ -20,6 +21,7 @@ export function buildDirectStreamOutputArgs(
 		...hevcTagArgs(decision.videoCodec),
 		"-codec:a:0",
 		"copy",
+		...aacCopyBitstreamArgs(decision),
 		...buildDecisionStreamMapArgs(decision),
 		...buildHlsMuxerArgs(config, startNumber, segmentPattern),
 	];
