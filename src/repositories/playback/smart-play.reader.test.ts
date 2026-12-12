@@ -4,6 +4,7 @@ import {
 	insertLibraries,
 	insertMediaFiles,
 	insertMetadata,
+	insertMovies,
 	insertPlaybackProgress,
 	insertProfiles,
 	insertSeasons,
@@ -11,7 +12,7 @@ import {
 	insertWatchedHistory,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { findMetadataDetailsData, preparedDetailsData } from "./smart-play.reader";
+import { findMetadataDetailsData, findWatchStatusBatchData, preparedDetailsData } from "./smart-play.reader";
 
 const db = useTestDatabase();
 
@@ -236,4 +237,328 @@ test("returns the catalog rows with no viewer state when no profile is given", a
 	expect(data.progressRows).toEqual([]);
 	expect(data.isWatched).toBe(false);
 	expect(data.episodes.map((episode) => episode.id)).toEqual(["ep-s0", "ep-s1e1", "ep-s1e2"]);
+});
+
+test("reports the seeded series counts for the viewer and nothing for another profile's progress", async () => {
+	expect(await findWatchStatusBatchData(["meta-series"], "profile-1")).toEqual([
+		{
+			metadataId: "meta-series",
+			type: "tv_show",
+			totalPlayable: 2,
+			completedEpisodes: 1,
+			progressEpisodes: 2,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		},
+	]);
+	expect(await findWatchStatusBatchData(["meta-series"], "profile-2")).toEqual([
+		{
+			metadataId: "meta-series",
+			type: "tv_show",
+			totalPlayable: 2,
+			completedEpisodes: 0,
+			progressEpisodes: 1,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		},
+	]);
+});
+
+test("reports a missing title as a null-type zero row and keeps request order", async () => {
+	expect(await findWatchStatusBatchData(["missing-id", "meta-series"], "profile-1")).toEqual([
+		{
+			metadataId: "missing-id",
+			type: null,
+			totalPlayable: 0,
+			completedEpisodes: 0,
+			progressEpisodes: 0,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		},
+		{
+			metadataId: "meta-series",
+			type: "tv_show",
+			totalPlayable: 2,
+			completedEpisodes: 1,
+			progressEpisodes: 2,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		},
+	]);
+});
+
+test("counts an episode past the completion threshold as completed and reads multi-file episodes from their newest row", async () => {
+	const client = db.client();
+	await insertMetadata(client, {
+		id: "meta-threshold",
+		stableKey: "series:threshold",
+		title: "Threshold",
+		type: "tv_show",
+		releaseDate: "2026-01-01",
+	});
+	await insertSeasons(client, { id: "season-threshold", stableKey: "season:threshold", metadataId: "meta-threshold", seasonNumber: 1 });
+	await insertEpisodes(client, [
+		{ id: "ep-threshold-1", stableKey: "episode:threshold-1", seasonId: "season-threshold", episodeNumber: 1, episodeType: "regular" },
+		{ id: "ep-threshold-2", stableKey: "episode:threshold-2", seasonId: "season-threshold", episodeNumber: 2, episodeType: "regular" },
+		{
+			id: "ep-threshold-special",
+			stableKey: "episode:threshold-special",
+			seasonId: "season-threshold",
+			episodeNumber: 99,
+			episodeType: "special",
+		},
+	]);
+	await insertMediaFiles(client, [
+		{
+			id: "mf-threshold-1",
+			libraryId: "lib-tv",
+			metadataId: "meta-threshold",
+			episodeId: "ep-threshold-1",
+			filePath: "/tv/threshold/e1.mkv",
+			fileName: "e1.mkv",
+			duration: 1000,
+		},
+		{
+			id: "mf-threshold-2-old",
+			libraryId: "lib-tv",
+			metadataId: "meta-threshold",
+			episodeId: "ep-threshold-2",
+			filePath: "/tv/threshold/e2-old.mkv",
+			fileName: "e2-old.mkv",
+			duration: 1000,
+		},
+		{
+			id: "mf-threshold-2-new",
+			libraryId: "lib-tv",
+			metadataId: "meta-threshold",
+			episodeId: "ep-threshold-2",
+			filePath: "/tv/threshold/e2-new.mkv",
+			fileName: "e2-new.mkv",
+			duration: 1000,
+		},
+		{
+			id: "mf-threshold-special",
+			libraryId: "lib-tv",
+			metadataId: "meta-threshold",
+			episodeId: "ep-threshold-special",
+			filePath: "/tv/threshold/special.mkv",
+			fileName: "special.mkv",
+			duration: 1000,
+		},
+	]);
+	await insertPlaybackProgress(client, [
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-threshold-1",
+			position: 950,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-03-01T00:00:00.000Z"),
+		},
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-threshold-2-old",
+			position: 1000,
+			duration: 1000,
+			completed: true,
+			updatedAt: new Date("2026-03-01T00:00:00.000Z"),
+		},
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-threshold-2-new",
+			position: 100,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-03-03T00:00:00.000Z"),
+		},
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-threshold-special",
+			position: 500,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-03-02T00:00:00.000Z"),
+		},
+	]);
+
+	expect(await findWatchStatusBatchData(["meta-threshold"], "profile-1")).toEqual([
+		{
+			metadataId: "meta-threshold",
+			type: "tv_show",
+			totalPlayable: 2,
+			completedEpisodes: 1,
+			progressEpisodes: 2,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		},
+	]);
+});
+
+test("reports movie rows from the newest progress row and nulls for an untouched movie", async () => {
+	const client = db.client();
+	await insertMetadata(client, [
+		{ id: "meta-movie-restarted", stableKey: "movie:restarted", title: "Restarted", type: "movie", releaseDate: "2026-01-01" },
+		{ id: "meta-movie-threshold", stableKey: "movie:threshold", title: "Threshold Movie", type: "movie", releaseDate: "2026-01-01" },
+		{ id: "meta-movie-none", stableKey: "movie:none", title: "Untouched", type: "movie", releaseDate: "2026-01-01" },
+	]);
+	await insertMovies(client, [
+		{ id: "movie-restarted", stableKey: "movie:restarted", metadataId: "meta-movie-restarted" },
+		{ id: "movie-threshold", stableKey: "movie:threshold", metadataId: "meta-movie-threshold" },
+		{ id: "movie-none", stableKey: "movie:none", metadataId: "meta-movie-none" },
+	]);
+	await insertMediaFiles(client, [
+		{
+			id: "mf-movie-old",
+			libraryId: "lib-tv",
+			metadataId: "meta-movie-restarted",
+			movieId: "movie-restarted",
+			filePath: "/movies/restarted-old.mkv",
+			fileName: "restarted-old.mkv",
+			duration: 1000,
+		},
+		{
+			id: "mf-movie-new",
+			libraryId: "lib-tv",
+			metadataId: "meta-movie-restarted",
+			movieId: "movie-restarted",
+			filePath: "/movies/restarted-new.mkv",
+			fileName: "restarted-new.mkv",
+			duration: 1000,
+		},
+		{
+			id: "mf-movie-threshold",
+			libraryId: "lib-tv",
+			metadataId: "meta-movie-threshold",
+			movieId: "movie-threshold",
+			filePath: "/movies/threshold.mkv",
+			fileName: "threshold.mkv",
+			duration: 1000,
+		},
+		{
+			id: "mf-movie-none",
+			libraryId: "lib-tv",
+			metadataId: "meta-movie-none",
+			movieId: "movie-none",
+			filePath: "/movies/none.mkv",
+			fileName: "none.mkv",
+			duration: 1000,
+		},
+	]);
+	await insertPlaybackProgress(client, [
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-movie-old",
+			position: 1000,
+			duration: 1000,
+			completed: true,
+			updatedAt: new Date("2026-03-01T00:00:00.000Z"),
+		},
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-movie-new",
+			position: 500,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-03-03T00:00:00.000Z"),
+		},
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-movie-threshold",
+			position: 950,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-03-01T00:00:00.000Z"),
+		},
+	]);
+
+	expect(
+		await findWatchStatusBatchData(["meta-movie-restarted", "meta-movie-threshold", "meta-movie-none", "meta-series"], "profile-1"),
+	).toEqual([
+		{
+			metadataId: "meta-movie-restarted",
+			type: "movie",
+			totalPlayable: 0,
+			completedEpisodes: 0,
+			progressEpisodes: 0,
+			moviePosition: 500,
+			movieDuration: 1000,
+			movieCompleted: 0,
+		},
+		{
+			metadataId: "meta-movie-threshold",
+			type: "movie",
+			totalPlayable: 0,
+			completedEpisodes: 0,
+			progressEpisodes: 0,
+			moviePosition: 950,
+			movieDuration: 1000,
+			movieCompleted: 0,
+		},
+		{
+			metadataId: "meta-movie-none",
+			type: "movie",
+			totalPlayable: 0,
+			completedEpisodes: 0,
+			progressEpisodes: 0,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		},
+		{
+			metadataId: "meta-series",
+			type: "tv_show",
+			totalPlayable: 2,
+			completedEpisodes: 1,
+			progressEpisodes: 2,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		},
+	]);
+});
+
+test("answers 24, 100 and 500 ids with one literal row each in request order", async () => {
+	for (const count of [24, 100, 500]) {
+		const ids = Array.from({ length: count }, (_, index) => `missing-${index}`);
+		ids[0] = "meta-series";
+
+		const rows = await findWatchStatusBatchData(ids, "profile-1");
+
+		expect(rows).toHaveLength(count);
+		expect(rows[0]).toEqual({
+			metadataId: "meta-series",
+			type: "tv_show",
+			totalPlayable: 2,
+			completedEpisodes: 1,
+			progressEpisodes: 2,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		});
+		expect(rows[1]).toEqual({
+			metadataId: "missing-1",
+			type: null,
+			totalPlayable: 0,
+			completedEpisodes: 0,
+			progressEpisodes: 0,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		});
+		expect(rows[count - 1]).toEqual({
+			metadataId: `missing-${count - 1}`,
+			type: null,
+			totalPlayable: 0,
+			completedEpisodes: 0,
+			progressEpisodes: 0,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		});
+	}
 });

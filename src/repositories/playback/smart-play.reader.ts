@@ -165,6 +165,11 @@ const preparedSmartPlayBatchData = smartPlayDataQuery(true);
  * the file's creation order, matching the media-file scan order the JS
  * latest-wins pick sees. Raw SQL because the query builder cannot express
  * the ranked latest-per-episode CTEs; schema tables/columns interpolated.
+ * `ids` and `playable` are materialized (each is read by several CTEs and
+ * was otherwise re-evaluated per reference), the episode ranking is driven
+ * from `playable` so it seeks per requested episode instead of scanning
+ * the profile's whole progress table, and the three counts are grouped
+ * aggregates joined by id instead of correlated subqueries.
  */
 export interface WatchStatusBatchRow {
 	metadataId: string;
@@ -194,7 +199,7 @@ const preparedWatchStatusBatchData = createPreparedQuery((client: PlaybackRelati
 			rows: relationJsonArray(sql`
 				SELECT json_group_array(json_object('metadataId', aggregate."metadataId", 'type', aggregate."type", 'totalPlayable', aggregate."totalPlayable", 'completedEpisodes', aggregate."completedEpisodes", 'progressEpisodes', aggregate."progressEpisodes", 'moviePosition', aggregate."moviePosition", 'movieDuration', aggregate."movieDuration", 'movieCompleted', aggregate."movieCompleted"))
 				FROM (
-					WITH ids AS (
+					WITH ids AS MATERIALIZED (
 						SELECT value AS metadata_id, key AS ord FROM json_each(${sql.placeholder("ids")})
 					),
 					meta AS (
@@ -202,7 +207,7 @@ const preparedWatchStatusBatchData = createPreparedQuery((client: PlaybackRelati
 						FROM ids
 						LEFT JOIN ${schema.metadata} ON ${schema.metadata.id} = ids.metadata_id
 					),
-					playable AS (
+					playable AS MATERIALIZED (
 						SELECT ${schema.seasons.metadataId} AS metadata_id, ${schema.episodes.id} AS episode_id
 						FROM ${schema.episodes}
 						JOIN ${schema.seasons} ON ${schema.seasons.id} = ${schema.episodes.seasonId}
@@ -213,9 +218,9 @@ const preparedWatchStatusBatchData = createPreparedQuery((client: PlaybackRelati
 					ranked_episode AS (
 						SELECT ${schema.mediaFiles.metadataId} AS metadata_id, ${schema.mediaFiles.episodeId} AS episode_id, ${schema.playbackProgress.position} AS position, ${schema.playbackProgress.duration} AS duration, ${schema.playbackProgress.completed} AS completed,
 							ROW_NUMBER() OVER (PARTITION BY ${schema.mediaFiles.episodeId} ORDER BY ${schema.playbackProgress.updatedAt} DESC, ${schema.mediaFiles.createdAt} ASC, ${schema.mediaFiles}.rowid ASC) AS rn
-						FROM ${schema.playbackProgress}
-						JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.playbackProgress.mediaFileId}
-						JOIN playable ON playable.episode_id = ${schema.mediaFiles.episodeId} AND playable.metadata_id = ${schema.mediaFiles.metadataId}
+						FROM playable
+						CROSS JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.episodeId} = playable.episode_id AND ${schema.mediaFiles.metadataId} = playable.metadata_id
+						CROSS JOIN ${schema.playbackProgress} ON ${schema.playbackProgress.mediaFileId} = ${schema.mediaFiles.id}
 						WHERE ${schema.playbackProgress.profileId} = ${sql.placeholder("profileId")}
 					),
 					episode_latest AS (
@@ -232,15 +237,26 @@ const preparedWatchStatusBatchData = createPreparedQuery((client: PlaybackRelati
 					),
 					movie_latest AS (
 						SELECT metadata_id, position, duration, completed FROM ranked_movie WHERE rn = 1
+					),
+					playable_counts AS MATERIALIZED (
+						SELECT metadata_id, COUNT(*) AS total_playable FROM playable GROUP BY metadata_id
+					),
+					episode_counts AS MATERIALIZED (
+						SELECT metadata_id,
+							SUM(CASE WHEN completed != 0 OR (duration > 0 AND CAST(position AS REAL) / duration >= ${sql.placeholder("threshold")}) THEN 1 ELSE 0 END) AS completed_episodes,
+							SUM(CASE WHEN completed != 0 OR position > 0 OR (duration > 0 AND CAST(position AS REAL) / duration >= ${sql.placeholder("threshold")}) THEN 1 ELSE 0 END) AS progress_episodes
+						FROM episode_latest GROUP BY metadata_id
 					)
 					SELECT ids.metadata_id AS "metadataId", meta.type AS "type",
-						(SELECT COUNT(*) FROM playable WHERE playable.metadata_id = ids.metadata_id) AS "totalPlayable",
-						(SELECT COUNT(*) FROM episode_latest WHERE episode_latest.metadata_id = ids.metadata_id AND (episode_latest.completed != 0 OR (episode_latest.duration > 0 AND CAST(episode_latest.position AS REAL) / episode_latest.duration >= ${sql.placeholder("threshold")}))) AS "completedEpisodes",
-						(SELECT COUNT(*) FROM episode_latest WHERE episode_latest.metadata_id = ids.metadata_id AND (episode_latest.completed != 0 OR episode_latest.position > 0 OR (episode_latest.duration > 0 AND CAST(episode_latest.position AS REAL) / episode_latest.duration >= ${sql.placeholder("threshold")}))) AS "progressEpisodes",
+						COALESCE(playable_counts.total_playable, 0) AS "totalPlayable",
+						COALESCE(episode_counts.completed_episodes, 0) AS "completedEpisodes",
+						COALESCE(episode_counts.progress_episodes, 0) AS "progressEpisodes",
 						movie_latest.position AS "moviePosition", movie_latest.duration AS "movieDuration", movie_latest.completed AS "movieCompleted"
 					FROM ids
 					LEFT JOIN meta ON meta.metadata_id = ids.metadata_id
 					LEFT JOIN movie_latest ON movie_latest.metadata_id = ids.metadata_id
+					LEFT JOIN playable_counts ON playable_counts.metadata_id = ids.metadata_id
+					LEFT JOIN episode_counts ON episode_counts.metadata_id = ids.metadata_id
 					ORDER BY ids.ord ASC
 				) aggregate
 			`),
