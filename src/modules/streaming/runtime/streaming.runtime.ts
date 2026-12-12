@@ -95,6 +95,7 @@ export async function listMinePlaybackSessions(profileId: string | undefined) {
 				posterImageId: media?.posterImageId ?? null,
 				posterImageUpdatedAt: media?.posterImageUpdatedAt ?? null,
 				positionSeconds: session.lastPositionSeconds ?? null,
+				durationSeconds: media?.duration ?? null,
 				paused: session.lastPaused ?? null,
 			};
 		}),

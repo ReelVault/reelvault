@@ -132,7 +132,6 @@
 
 ### Performance
 
-- **Genre-grouped browsing probes each title's genre once instead of twice** — the order term is a single coalesce expression with the blob sentinel after every genre id. A 24-row genre page on the real catalog: **2.33 → 1.33 ms** (−43%), full 3,987-id order identical.
 - **Random discovery probes long enough to usually avoid the full scan** — the rejection-sampling budget is 256 probes (measured probe cost × the ledger's fallback cost) instead of a fixed 24: at 40k rows and 1% candidate density the pick averages **9.59 → 4.20 ms** (−56%, median 12.0 → 2.59 ms, −78%) and the fallback rate drops **79% → 7.5%**; the distribution stays uniform and dense picks are unchanged.
 - **Title actions come from one count probe** — `include=actions` reads the media-file and enabled counts in one aggregate instead of hydrating up to 500 files. Route median at 300 files: **414 → 154 µs** (−61%), the actions sub-path **3 → 1** statement; 12 golden scenarios byte-identical.
 - **Genre facets stop counting distinct titles** — the junction primary key makes each title unique per genre, so the facet aggregates with `count(*)` while the library facet keeps its distinct count. Shipped genre facet: **4.18 → 3.18 ms** (−24%), raw SQL −31%, no temp B-tree.

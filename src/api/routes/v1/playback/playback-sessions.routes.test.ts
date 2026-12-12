@@ -4,6 +4,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.mi
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { verifyCastLink } from "@/modules/streaming/cast/cast-token.utils";
 import { playlistService } from "@/modules/streaming/playlist/playlist.service";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
@@ -12,12 +13,12 @@ import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
-import { insertMediaMarkers } from "../../../../../tests/helpers/rows.fixture";
+import { insertMediaMarkers, updateMediaFileDuration } from "../../../../../tests/helpers/rows.fixture";
 import { useStreamRouteFixtures } from "../../../../../tests/helpers/stream-route.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
 const { mePlaybackSessionsRoutes, playbackSessionsRoutes } = await import("./playback-sessions.routes");
-const app = new Elysia().use(domainErrorsMiddleware).use(playbackSessionsRoutes);
+const app = new Elysia().use(domainErrorsMiddleware).use(playbackSessionsRoutes).use(mePlaybackSessionsRoutes);
 const CAST_LINK_IN_PLAYLIST_URL = /\/cast\/([^/]+)\/playlist$/;
 const { client } = useTestDatabase();
 const { stubs, unregisterPolicies } = useStreamRouteFixtures(client);
@@ -152,6 +153,59 @@ test("keeps the global idle timeout on the playback sessions list", async () => 
 		expect(await response.json()).toEqual({ data: [] });
 		expect(timeouts.calls).toHaveLength(0);
 	});
+});
+
+/** One live session of `profile-1` on `mediaFileId`, as the streaming manager reports it. */
+function stubProfileSession(mediaFileId: string): void {
+	stubs.push(
+		stubMethod(streamingManager, "listSessionsForProfile", () => [
+			{
+				sessionId: "session-duration",
+				mediaFileId,
+				mode: "direct-stream",
+				state: "active",
+				startedAt: 1_700_000_000_000,
+				lastActivity: 1_700_000_060_000,
+				lastPositionSeconds: 120,
+				lastPaused: false,
+			},
+		]),
+	);
+}
+
+async function requestMyPlaybackSessions(): Promise<Response> {
+	return await app.handle(
+		new Request("http://localhost/me/playback-sessions", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+}
+
+test("a session on a file with a known duration reports that duration", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-duration.mkv");
+	await updateMediaFileDuration(client(), mediaFileId, 5421);
+	stubProfileSession(mediaFileId);
+
+	const response = await requestMyPlaybackSessions();
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ durationSeconds: number | null }> };
+	expect(body.data).toHaveLength(1);
+	expect(body.data[0]?.durationSeconds).toBe(5421);
+});
+
+test("a session on a file with an unknown duration reports a null duration", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-unknown-duration.mkv");
+	stubProfileSession(mediaFileId);
+
+	const response = await requestMyPlaybackSessions();
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ durationSeconds: number | null }> };
+	expect(body.data).toHaveLength(1);
+	expect(body.data[0]?.durationSeconds).toBeNull();
 });
 
 test("serves an owned media segment with immutable headers and its bytes", async () => {
