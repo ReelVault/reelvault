@@ -1,5 +1,5 @@
 import type { MeNavigation, MePermissions, ServerCapabilities, ServerInfo, SetupNext, SetupState, User } from "@reelvault/sdk/common";
-import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants";
+import { API_CONTRACT_VERSION, OLDEST_SERVED_API_CONTRACT, SERVER_VERSION } from "@/config/version.constants";
 import type { ProfileRow } from "@/repositories/users/profiles/profiles.repository";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { getNavigation, getProfilePermissions } from "@/services/auth/permissions/permission.service";
@@ -21,7 +21,8 @@ async function getServerInfo(include: ReadonlySet<string>): Promise<ServerInfo> 
 	const core: ServerInfo = {
 		version: SERVER_VERSION,
 		apiContractVersion: API_CONTRACT_VERSION,
-		minWebVersion: API_CONTRACT_VERSION,
+		// Compat still serves 1.6 pages, so only a page older than that is refused.
+		minWebVersion: OLDEST_SERVED_API_CONTRACT,
 		status: health.status,
 	};
 

@@ -37,6 +37,8 @@ test("the server core is frozen and capabilities join it only on include", async
 
 		expect(Object.keys(core).toSorted()).toEqual(["apiContractVersion", "minWebVersion", "status", "version"]);
 		expect(core.apiContractVersion).toBe(API_CONTRACT_VERSION);
+		// Compat serves 1.6 pages, so the server demands nothing newer than the 1.6 contract.
+		expect(core.minWebVersion).toBe("1.6.0");
 		expect(included.capabilities).toEqual({ trickplay: true, downloads: true, cast: false, discovery: false });
 	} finally {
 		stub.restore();
