@@ -78,6 +78,93 @@ describe("plugin event bus", () => {
 		stopFirst();
 		expect(bus.listEventNames("subscriber")).toEqual(["media.file.ready", "plugin.disabled"]);
 	});
+});
+
+describe("plugin event bus sole subscriber", () => {
+	it("delivers the frozen payload to the sole subscriber", async () => {
+		const bus = new PluginEventBus();
+		const received: Array<{ mediaFileId: string; payloadVersion: number; correlationId: string }> = [];
+
+		bus.on("sole", "media.file.ready", (payload) => {
+			received.push(payload);
+		});
+
+		await expect(
+			bus.emit("media.file.ready", {
+				libraryId: "library",
+				mediaFileId: "file",
+				metadataId: "metadata",
+				correlationId: "scan-1",
+			}),
+		).resolves.toBeUndefined();
+		expect(received[0]?.mediaFileId).toBe("file");
+		expect(received[0]?.payloadVersion).toBe(1);
+		expect(received[0]?.correlationId).toBe("scan-1");
+		expect(Object.isFrozen(received[0])).toBeTrue();
+	});
+
+	it("resolves the emission when the sole subscriber throws", async () => {
+		const bus = new PluginEventBus();
+		bus.on("sole", "media.file.ready", () => {
+			throw new Error("handler failure");
+		});
+
+		await expect(
+			bus.emit("media.file.ready", { libraryId: "library", mediaFileId: "file", metadataId: "metadata" }),
+		).resolves.toBeUndefined();
+	});
+
+	it("resolves the emission when the sole subscriber rejects", async () => {
+		const bus = new PluginEventBus();
+		bus.on("sole", "media.file.ready", () => Promise.reject(new Error("async handler failure")));
+
+		await expect(
+			bus.emit("media.file.ready", { libraryId: "library", mediaFileId: "file", metadataId: "metadata" }),
+		).resolves.toBeUndefined();
+	});
+
+	it("resolves the emission when the sole subscriber never returns", async () => {
+		const bus = new PluginEventBus(5);
+		const started: string[] = [];
+		bus.on("sole", "media.file.ready", () => {
+			started.push("started");
+			return new Promise<never>(() => {
+				// Never settles — the handler is expected to time out.
+			});
+		});
+
+		await expect(
+			bus.emit("media.file.ready", { libraryId: "library", mediaFileId: "file", metadataId: "metadata" }),
+		).resolves.toBeUndefined();
+		expect(started).toEqual(["started"]);
+	});
+
+	it("starts both subscribers before either finishes when the first subscriber waits", async () => {
+		const bus = new PluginEventBus();
+		const started: string[] = [];
+		const finished: string[] = [];
+		let releaseFirst: () => void = () => undefined;
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = () => resolve();
+		});
+		bus.on("first", "media.file.ready", async () => {
+			started.push("first");
+			await firstGate;
+			finished.push("first");
+		});
+		bus.on("second", "media.file.ready", () => {
+			started.push("second");
+			finished.push("second");
+		});
+
+		const emitting = bus.emit("media.file.ready", { libraryId: "library", mediaFileId: "file", metadataId: "metadata" });
+
+		expect(started).toEqual(["first", "second"]);
+		expect(finished).toEqual(["second"]);
+		releaseFirst();
+		await expect(emitting).resolves.toBeUndefined();
+		expect(finished).toEqual(["second", "first"]);
+	});
 
 	it("keeps other plugins' handlers after one plugin unsubscribes", async () => {
 		const bus = new PluginEventBus();

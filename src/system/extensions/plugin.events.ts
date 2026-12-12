@@ -72,6 +72,17 @@ export class PluginEventBus {
 
 		const payload = createPluginEventPayload(input);
 		const handlers = table.all();
+		const [soleHandler] = handlers;
+		if (handlers.length === 1 && soleHandler !== undefined) {
+			try {
+				// Same erased dispatch and time-box as the pool path below.
+				const run: unknown = Reflect.apply(soleHandler, undefined, [payload]);
+				await withTimeout(Promise.resolve(run), this.timeoutMs, `Plugin event ${event}`);
+			} catch (error) {
+				this.logger.error(`Plugin event handler failed: ${event}`, error);
+			}
+			return;
+		}
 		// Time-box each handler: a hung plugin must not stall core event emission.
 		const results = await mapConcurrent(handlers, systemResourcesService.getIoConcurrency(), async (handler) => {
 			try {
