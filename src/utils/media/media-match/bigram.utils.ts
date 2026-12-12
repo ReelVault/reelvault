@@ -20,7 +20,7 @@ export function writeBigramCodes(value: string, out: number[]): void {
 		const code = value.charCodeAt(index);
 		if (code === 32) continue;
 
-		if (previous >= 0) out.push(previous * 65536 + code);
+		if (previous >= 0) out.push((previous << 16) | code);
 
 		previous = code;
 	}
@@ -32,18 +32,19 @@ export function writeBigramCodes(value: string, out: number[]): void {
 
 /** Sørensen–Dice coefficient over two bigram code lists, returns 0..1. */
 export function bigramDice(codesA: readonly number[], codesB: readonly number[]): number {
-	if (codesA.length === 0 || codesB.length === 0) return 0;
+	const lengthA = codesA.length;
+	const lengthB = codesB.length;
+	if (lengthA === 0 || lengthB === 0) return 0;
 
-	ensureHashCapacity(codesA.length + codesB.length);
+	const total = lengthA + lengthB;
+	ensureHashCapacity(total);
 	const mask = hashCapacity - 1;
 	nextHashEpoch();
 
-	for (const code of codesB) bigramHashInsert(code, mask);
+	fillBigramHash(codesB, mask);
+	const matches = consumeBigramHash(codesA, mask);
 
-	let matches = 0;
-	for (const code of codesA) if (bigramHashConsume(code, mask)) matches += 1;
-
-	return (2 * matches) / (codesA.length + codesB.length);
+	return (2 * matches) / total;
 }
 
 function ensureHashCapacity(needed: number): void {
@@ -71,46 +72,70 @@ function nextHashEpoch(): void {
 	hashEpoch += 1;
 }
 
-function hashCode(code: number, mask: number): number {
-	return (Math.imul(code, 2654435761) >>> 0) & mask;
-}
+/**
+ * Inserts every code of one list into the hash table.
+ *
+ * The traversals are indexed loops (not `for…of`, which pays the iterator
+ * protocol per comparison) and the module-level table is snapshotted into
+ * locals once per comparison (not re-loaded from module scope per code), so
+ * the probe stays monomorphic on the typed arrays. The snapshot cannot go
+ * stale: this runs synchronously and never re-enters `bigramDice`.
+ */
+function fillBigramHash(codes: readonly number[], mask: number): void {
+	const keys = hashKeys;
+	const counts = hashCounts;
+	const epochs = hashEpochs;
+	const epoch = hashEpoch;
+	const length = codes.length;
 
-function bigramHashInsert(code: number, mask: number): void {
-	let index = hashCode(code, mask);
-	for (;;) {
-		if (hashEpochs[index] !== hashEpoch) {
-			hashEpochs[index] = hashEpoch;
-			hashKeys[index] = code;
-			hashCounts[index] = 1;
+	for (let index = 0; index < length; index++) {
+		const code = codes[index] ?? 0;
+		let slot = (Math.imul(code, 2654435761) >>> 0) & mask;
+		for (;;) {
+			if (epochs[slot] !== epoch) {
+				epochs[slot] = epoch;
+				keys[slot] = code;
+				counts[slot] = 1;
+				break;
+			}
 
-			return;
+			if (keys[slot] === code) {
+				counts[slot] = (counts[slot] ?? 0) + 1;
+				break;
+			}
+
+			slot = (slot + 1) & mask;
 		}
-
-		if (hashKeys[index] === code) {
-			hashCounts[index] = (hashCounts[index] ?? 0) + 1;
-
-			return;
-		}
-
-		index = (index + 1) & mask;
 	}
 }
 
-/** Decrements the stored count when `code` is present with a positive count. */
-function bigramHashConsume(code: number, mask: number): boolean {
-	let index = hashCode(code, mask);
-	for (;;) {
-		if (hashEpochs[index] !== hashEpoch) return false;
+/** Counts how many codes of one list are present in the hash table, consuming one occurrence each. */
+function consumeBigramHash(codes: readonly number[], mask: number) {
+	const keys = hashKeys;
+	const counts = hashCounts;
+	const epochs = hashEpochs;
+	const epoch = hashEpoch;
+	const length = codes.length;
 
-		if (hashKeys[index] === code) {
-			const count = hashCounts[index] ?? 0;
-			if (count <= 0) return false;
+	let matches = 0;
+	for (let index = 0; index < length; index++) {
+		const code = codes[index] ?? 0;
+		let slot = (Math.imul(code, 2654435761) >>> 0) & mask;
+		for (;;) {
+			if (epochs[slot] !== epoch) break;
 
-			hashCounts[index] = count - 1;
+			if (keys[slot] === code) {
+				const count = counts[slot] ?? 0;
+				if (count > 0) {
+					counts[slot] = count - 1;
+					matches += 1;
+				}
+				break;
+			}
 
-			return true;
+			slot = (slot + 1) & mask;
 		}
-
-		index = (index + 1) & mask;
 	}
+
+	return matches;
 }
