@@ -15,7 +15,11 @@ export interface FfmpegRunOptions {
 	stdout?: "pipe" | "ignore" | undefined;
 	/** Hard wall-clock limit. On expiry the process is killed gracefully (SIGTERM → SIGKILL) and the call throws. */
 	timeoutMs?: number | undefined;
-	/** Maximum number of stdout bytes to accept. The process is killed once the limit is exceeded. */
+	/**
+	 * Maximum number of stdout bytes to accept; defaults to
+	 * `DEFAULT_MAX_OUTPUT_BYTES`. Exceeding it kills the process and throws
+	 * `ffmpeg.output_limit_exceeded` — output is never silently truncated.
+	 */
 	maxOutputBytes?: number | undefined;
 	/**
 	 * Maximum number of stderr bytes retained. ffmpeg writes progress and stats
@@ -30,6 +34,14 @@ export interface FfmpegRunOptions {
 
 /** Default retention for stderr (4 MiB tail). */
 const DEFAULT_MAX_STDERR_BYTES = 4 * MIB;
+
+/**
+ * Default ceiling for piped stdout when a caller passes no `maxOutputBytes`:
+ * the same 10 MiB cap the plugin ffmpeg captures already use
+ * (`serverConfig.plugins.ffmpeg.maxOutputBytes`), so an uncapped call cannot
+ * buffer a child's whole output without bound.
+ */
+const DEFAULT_MAX_OUTPUT_BYTES = serverConfig.plugins.ffmpeg.maxOutputBytes;
 
 interface FfmpegExecutionResult {
 	exitCode: number | null;
@@ -74,7 +86,8 @@ export const ffMpegService = {
 		const options: FfmpegRunOptions = optionsOrSignal instanceof AbortSignal ? { signal: optionsOrSignal } : (optionsOrSignal ?? {});
 		const signal = options.signal;
 		const stdoutMode = options.stdout ?? "pipe";
-		const { timeoutMs, maxOutputBytes } = options;
+		const { timeoutMs } = options;
+		const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
 		const maxStderrBytes = options.maxStderrBytes ?? DEFAULT_MAX_STDERR_BYTES;
 
 		throwIfAborted(signal);
@@ -198,15 +211,12 @@ async function collectStderrTail(stream: ReadableStream<Uint8Array>, maxBytes: n
 /**
  * Reads stdout chunk by chunk so the output size is capped even when FFmpeg
  * misbehaves. Bytes are only buffered while the total stays within the limit;
- * past it the process is killed and the whole call fails.
+ * past it the process is killed and the whole call fails with
+ * `ffmpeg.output_limit_exceeded`. Callers always pass a cap (explicit or the
+ * default above), so retained bytes never grow past the limit plus the chunk
+ * that crossed it.
  */
-async function collectStdout(
-	stream: ReadableStream<Uint8Array>,
-	maxOutputBytes: number | undefined,
-	kill: () => void,
-): Promise<Uint8Array> {
-	if (maxOutputBytes === undefined) return new Uint8Array(await new Response(stream).arrayBuffer());
-
+async function collectStdout(stream: ReadableStream<Uint8Array>, maxOutputBytes: number, kill: () => void): Promise<Uint8Array> {
 	const chunks: Uint8Array[] = [];
 	let totalBytes = 0;
 	await readChunks(stream, (value) => {

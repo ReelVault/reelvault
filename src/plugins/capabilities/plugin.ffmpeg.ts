@@ -182,7 +182,11 @@ class PluginFfmpegService {
 		// One spawn does several frames of work, so its deadline scales with the batch like the core trickplay path.
 		const timeoutMs = FFMPEG_TIMEOUT_MS * batch.length;
 		const runBatch = async (args: string[]) =>
-			await ffMpegService.runToCompletion(args, { timeoutMs, maxOutputBytes: serverConfig.plugins.ffmpeg.maxOutputBytes });
+			await ffMpegService.runToCompletion(args, {
+				timeoutMs,
+				stdout: "ignore",
+				maxOutputBytes: serverConfig.plugins.ffmpeg.maxOutputBytes,
+			});
 		const buildBatch = (decodeArgs: string[]) =>
 			buildBatchedFrameExtractionCommand({
 				inputPath: filePath,
@@ -238,6 +242,7 @@ class PluginFfmpegService {
 
 		const { exitCode: tileExitCode, stderr: tileStderr } = await ffMpegService.runToCompletion(tileCmd, {
 			timeoutMs: FFMPEG_TIMEOUT_MS,
+			stdout: "ignore",
 			maxOutputBytes: serverConfig.plugins.ffmpeg.maxOutputBytes,
 		});
 		if (tileExitCode !== 0) {
@@ -304,6 +309,7 @@ class PluginFfmpegService {
 	): Promise<{ exitCode: number | null; stderr: string }> {
 		const result = await ffMpegService.runToCompletion(primaryArgs, {
 			timeoutMs: FFMPEG_TIMEOUT_MS,
+			stdout: "ignore",
 			maxOutputBytes: serverConfig.plugins.ffmpeg.maxOutputBytes,
 		});
 		if (result.exitCode === 0 || !fallbackArgs) return result;
@@ -312,6 +318,7 @@ class PluginFfmpegService {
 
 		return await ffMpegService.runToCompletion(fallbackArgs, {
 			timeoutMs: FFMPEG_TIMEOUT_MS,
+			stdout: "ignore",
 			maxOutputBytes: serverConfig.plugins.ffmpeg.maxOutputBytes,
 		});
 	}

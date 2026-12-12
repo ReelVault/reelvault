@@ -40,8 +40,10 @@ interface ServiceDependencies {
 
 const defaultDependencies: ServiceDependencies = {
 	// A stalled decode on a dead mount must not hold the extraction permit forever.
+	// Extraction writes WebVTT files; nothing reads the child's stdout, so it is
+	// discarded instead of piped and buffered for the whole run.
 	runFfmpeg: (args, signal) =>
-		ffMpegService.runToCompletion(args, { timeoutMs: systemResourcesService.scaledTimeoutMs(FFMPEG_TIMEOUT_MS), signal }),
+		ffMpegService.runToCompletion(args, { timeoutMs: systemResourcesService.scaledTimeoutMs(FFMPEG_TIMEOUT_MS), signal, stdout: "ignore" }),
 	mediaFileExists: (path) => fileExists(path),
 	subtitlesPath: () => serverConfig.paths.subtitles,
 	getConcurrency: () => systemResourcesService.getHeavySubprocessConcurrency(),

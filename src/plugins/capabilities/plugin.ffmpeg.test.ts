@@ -98,6 +98,22 @@ describe("pluginFfmpegService.runAnalyse", () => {
 		expect(stub.calls[0]?.[1]).toMatchObject({ timeoutMs: 1_000 });
 	});
 
+	test("never pipes ffmpeg stdout when extracting a frame, because the result is read from the output file", async () => {
+		const stub = stubMethod(ffMpegService, "runToCompletion", (args: string[]) => {
+			for (const arg of args) {
+				if (OUTPUT_FILE_RE.test(arg)) writeFileSync(arg, Buffer.from(FAKE_FRAME_BYTES));
+			}
+
+			return Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: "" });
+		});
+		activeStubs.push(stub);
+
+		const frame = await pluginFfmpegService.extractFrame({ mediaFileId, timeMs: 1_000, width: 320 });
+
+		expect(frame.contentType).toBe("image/webp");
+		expect(stub.calls.map((call) => call[1])).toEqual([expect.objectContaining({ stdout: "ignore" })]);
+	});
+
 	test("runs only one analysis at a time when the heavy-subprocess budget is one", async () => {
 		activeStubs.push(stubMethod(systemResourcesService, "getHeavySubprocessConcurrency", () => 1));
 		let entered = 0;

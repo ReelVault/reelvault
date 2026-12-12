@@ -29,6 +29,32 @@ describe("spawnAndCollect", () => {
 		expect(result).toMatchObject({ exitCode: 0, stdout: "probe-ok", timedOut: false });
 	});
 
+	test("bounds collected stdout at the default buffer cap when a child floods it", async () => {
+		const result = await spawnAndCollect({
+			cmd: [process.execPath, "-e", 'process.stdout.write("x".repeat(20_000_000))'],
+			purpose: "probe",
+			timeoutMs: 10_000,
+		});
+
+		// Bun kills the child past the 8 MiB default cap (plus at most one
+		// in-flight read chunk), so the run ends non-zero with bounded text
+		// instead of the child's full 20 MB.
+		expect(result.timedOut).toBeFalse();
+		expect(result.exitCode).not.toBe(0);
+		expect(result.stdout.length).toBeLessThanOrEqual(8 * 1024 * 1024 + 256 * 1024);
+	}, 15_000);
+
+	test("discards a flooding child's stdout when stdout is ignored", async () => {
+		const result = await spawnAndCollect({
+			cmd: [process.execPath, "-e", 'process.stdout.write("x".repeat(500_000))'],
+			purpose: "probe",
+			stdout: "ignore",
+		});
+
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toBe("");
+	}, 15_000);
+
 	test("still reports a child that runs past its timeout as timed out", async () => {
 		const result = await spawnAndCollect({
 			cmd: [process.execPath, "-e", "setTimeout(() => {}, 2_000)"],
