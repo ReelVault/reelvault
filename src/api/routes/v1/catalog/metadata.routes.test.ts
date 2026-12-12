@@ -5,6 +5,7 @@ import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middlewa
 import { episodeNeighborsRoutes } from "@/api/routes/v1/catalog/episode-neighbors.routes";
 import { meSeriesRoutes } from "@/api/routes/v1/users/me-series.routes";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-summaries.writer";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import {
@@ -16,6 +17,7 @@ import {
 	insertProfiles,
 	insertSeasons,
 	insertUsers,
+	insertWatchlist,
 } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { metadataRoutes } from "./metadata.routes";
@@ -83,6 +85,45 @@ test("the metadata list refuses the profile-scoped lastWatchedAt sort", async ()
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
+});
+
+function listRequest(query: string): Request {
+	return new Request(`http://localhost/metadata?${query}`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
+test("the metadata list adds the profile's watch state to the requested rows with include=state", async () => {
+	stubSignedInSession("user-1");
+	await insertWatchlist(client(), { profileId: "profile-1", metadataId: "show-1" });
+
+	const response = await app.handle(listRequest("metadataIds=show-1&fields=id&include=state"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as {
+		data: Array<{ id: string; state?: { inWatchlist: boolean; status: string; progressPercent: number | null } }>;
+	};
+	expect(body.data[0]).toMatchObject({ id: "show-1", state: { inWatchlist: true, status: "unwatched", progressPercent: null } });
+});
+
+test("the metadata list leaves state out unless it is asked for", async () => {
+	stubSignedInSession("user-1");
+	await refreshMediaSummaries(["show-1"]);
+
+	const response = await app.handle(listRequest("metadataIds=show-1&fields=id"));
+
+	const body = (await response.json()) as { data: Array<Record<string, unknown>> };
+	expect(body.data[0]?.id).toBe("show-1");
+	expect(body.data[0]).not.toHaveProperty("state");
+});
+
+test("the metadata list refuses an unknown include name", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(listRequest("include=secrets"));
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
 });
 
 test("the metadata list accepts the indexed runtime and castOrder sorts", async () => {

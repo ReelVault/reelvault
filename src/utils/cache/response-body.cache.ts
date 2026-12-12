@@ -255,7 +255,6 @@ const PROGRESS_RESPONSE_PATH_PREFIXES: readonly string[] = [
 	"/v1/me/continue-watching",
 	"/v1/me/playback-progress",
 	"/v1/me/playback-suggestions",
-	"/v1/me/watch-statuses",
 	"/v1/playback-sessions/view/",
 	"/v1/metadata/",
 ];

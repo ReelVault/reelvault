@@ -21,9 +21,7 @@ import {
 	WatchlistFiltersSchema,
 	WatchlistSchema,
 	WatchlistSortingSchema,
-	WatchlistStatusesResponseSchema,
 	WatchStateScopeSchema,
-	WatchStatusesResponseSchema,
 	WrappedInsightsSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -52,19 +50,8 @@ import { continueWatchingForProfile } from "@/services/users/discover/discover-r
 import { historyExportService } from "@/services/users/history/history-export.service";
 import { titleHistoryService } from "@/services/users/history/title-history.service";
 import { watchedHistoryService } from "@/services/users/history/watched-history.service";
-import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist/watchlist.service";
+import { watchlistService } from "@/services/users/watchlist/watchlist.service";
 import { splitCommaList } from "@/utils/array/array.utils";
-import { DomainError } from "@/utils/errors/domain.errors";
-
-/** The comma-separated title ids of a batch status read; more than the cap is refused with `code`. */
-function statusIds(ids: string, code: string): string[] {
-	const metadataIds = splitCommaList(ids);
-	if (metadataIds.length > MAX_STATUSES_IDS) {
-		throw new DomainError("validation", "Too many titles in one status request", { code, params: { limit: MAX_STATUSES_IDS } });
-	}
-
-	return metadataIds;
-}
 
 export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playback"] })
 	.use(commonModel)
@@ -82,8 +69,6 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"me.watchlist.bulk.response": WatchlistBulkResponseSchema,
 		"me.watchlist.clear.response": WatchlistClearResponseSchema,
 		"me.watchlist.status.response": t.Object({ inWatchlist: t.Boolean() }),
-		"me.watchlist.statuses.response": WatchlistStatusesResponseSchema,
-		"me.watchStatuses.response": WatchStatusesResponseSchema,
 
 		"me.watchedHistory.schema": WatchedHistoryWithRelationsSchema,
 		// Field projections omit properties at any depth, so the list item is deep-partial.
@@ -297,32 +282,6 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 			detail: { description: "Remove a title from the watchlist." },
-		},
-	)
-	// Static segment BEFORE :metadataId (the router must prefer "statuses" over the param).
-	.get(
-		"/watchlist/statuses",
-		async ({ query, profile }) =>
-			await watchlistService.getStatuses(statusIds(query.ids, "watchlist.statuses_too_many"), requireProfileId(profile)),
-		{
-			query: t.Object({ ids: t.String({ maxLength: MAX_STATUSES_IDS * 80 }) }),
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchlist.statuses.response" },
-			...cached({ maxAge: 10, private: true }),
-			detail: { description: "Batch check which titles are in the watchlist for the active profile." },
-		},
-	)
-	.get(
-		"/watch-statuses",
-		async ({ query, profile }) =>
-			await playbackProgressService.getWatchStatuses(statusIds(query.ids, "watch_statuses.too_many"), requireProfileId(profile)),
-		{
-			query: t.Object({ ids: t.String({ maxLength: MAX_STATUSES_IDS * 80 }) }),
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchStatuses.response" },
-			...cached({ maxAge: 10, private: true }),
-			detail: {
-				description:
-					"Batch check whether the active profile watched, started or has not started each title. A series counts as watched only when every episode is watched.",
-			},
 		},
 	)
 	.get(

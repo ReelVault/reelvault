@@ -90,7 +90,8 @@ async function toRepositoryFilters<F extends string>(
 
 	return {
 		...clientFilters,
-		hasMediaFiles: query?.hasMediaFiles ?? true,
+		// An explicit id list asks for those titles whether or not they have files yet.
+		...(query?.hasMediaFiles === undefined && query?.metadataIds !== undefined ? {} : { hasMediaFiles: query?.hasMediaFiles ?? true }),
 		viewerProfileId,
 		...(contentRatingPolicy ? { contentRatingPolicy } : {}),
 		...(watchedStatus ? { watchedStatus } : {}),

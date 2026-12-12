@@ -97,10 +97,3 @@ test.each(LIMIT_ACCEPTING_CASES)("$method $template accepts exactly $max items",
 
 	expect(response.status).toBe(200);
 });
-
-test("the watchlist status query refuses an oversized id list", async () => {
-	const oversized = "x".repeat(2001);
-	const response = await send("GET", `/v1/me/watchlist/statuses?metadataIds=${oversized}`, { role: "user" });
-
-	expect(response.status).toBe(400);
-});

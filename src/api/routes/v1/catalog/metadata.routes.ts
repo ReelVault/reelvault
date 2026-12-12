@@ -6,10 +6,13 @@ import {
 	CreateMetadataSchema,
 	FacetResultsSchema,
 	GlobalSearchResponseSchema,
+	type IncludeQuery,
+	IncludeQuerySchema,
 	LinkMetadataProviderSchema,
 	MetadataFiltersSchema,
 	MetadataGroupingSchema,
 	MetadataSortingSchema,
+	MetadataStateSchema,
 	PageResponseSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
@@ -39,6 +42,7 @@ import { withEtagResponse } from "@/api/utils/etag.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
+import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { titleHistoryService } from "@/services/users/history/title-history.service";
 
@@ -83,10 +87,24 @@ const metadataListBaseQuerySchema = cursorListQuerySchema({ filters: MetadataFil
 const MetadataListQuerySchema = t.Object({
 	...metadataListBaseQuerySchema.properties,
 	...MetadataGroupingSchema.properties,
+	...IncludeQuerySchema.properties,
 });
 
 /** Group counts travel with the page so the client never groups a full catalog list itself. */
 const MetadataListSchema = PageResponseSchema(ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema));
+
+/** The list adds the profile's `state` to a row when `include=state` is asked for. */
+const MetadataListWithStateSchema = PageResponseSchema(
+	ProjectedResponseSchema(t.Composite([metadataWithRelationAndContentRatingSchema, t.Object({ state: t.Optional(MetadataStateSchema) })])),
+);
+
+async function listMetadata(query: Parameters<typeof metadataService.getAll>[0] & IncludeQuery, profileId: string | undefined) {
+	const includes = parseMetadataIncludes(query.include);
+	const page = await metadataService.getAll(query, profileId);
+	if (!includes.has("state") || profileId === undefined) return page;
+
+	return await withMetadataState(page, profileId);
+}
 
 export const metadataRoutes = new Elysia({
 	prefix: "/metadata",
@@ -98,6 +116,7 @@ export const metadataRoutes = new Elysia({
 	.model({
 		"metadata.schema": ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema),
 		"metadata.paginated.schema": MetadataListSchema,
+		"metadata.list.schema": MetadataListWithStateSchema,
 		"metadata.details-view": ProjectedResponseSchema(DetailsViewWithSpecialsResponseSchema),
 		"metadata.create.body": CreateMetadataSchema,
 		"metadata.update.body": UpdateMetadataSchema,
@@ -105,13 +124,15 @@ export const metadataRoutes = new Elysia({
 		"metadata.history.create.body": manualViewingBodySchema,
 	})
 	.guard({ auth: true, profileUnlessOpenAccount: true })
-	.get("/", async ({ query, profile }) => await metadataService.getAll(query, profile?.id), {
+	.get("/", async ({ query, profile }) => await listMetadata(query, profile?.id), {
 		query: MetadataListQuerySchema,
-		response: { ...ROUTE_ERRORS.AUTH, 200: "metadata.paginated.schema" },
+		response: { ...ROUTE_ERRORS.AUTH, 200: "metadata.list.schema" },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
+			operationId: "listMetadata",
+			summary: "List titles",
 			description:
-				"Retrieve a paginated list of metadata entries for movies and TV shows. `q` is the existing FTS5 prefix/title search; `groupBy=decade|genre` returns whole-result group counts in `groups` and orders the page by group, and `foldersFirst=true` orders by library path before the requested sort.",
+				"Retrieve a paginated list of metadata entries for movies and TV shows. `include=state` adds the active profile's `state` (watchlist flag and watch status) to each row that has an `id`, so a grid asks once with `metadataIds` instead of per card. `q` is the existing FTS5 prefix/title search; `groupBy=decade|genre` returns whole-result group counts in `groups` and orders the page by group, and `foldersFirst=true` orders by library path before the requested sort.",
 		},
 	})
 	.get("/facets", async ({ query, profile }) => await metadataService.getFacets(query, profile?.id), {

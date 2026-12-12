@@ -7,7 +7,7 @@ import type {
 	WatchStateBulk,
 	WatchStateBulkResult,
 	WatchStateScope,
-	WatchStatusesResponse,
+	WatchStatus,
 } from "@reelvault/sdk/common";
 import type { SmartPlay, SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
@@ -522,7 +522,7 @@ async function getSmartPlay(metadataId: string, profileId?: string): Promise<Sma
 }
 
 /** Batch watch state — one request for every card of a grid. Unknown ids read as unwatched. */
-async function getWatchStatuses(metadataIds: string[], profileId?: string): Promise<WatchStatusesResponse> {
+async function getWatchStatuses(metadataIds: string[], profileId?: string): Promise<{ statuses: WatchStatus[] }> {
 	return await runSafely(serviceContext, "getWatchStatuses", async () => {
 		assertProfileId(profileId);
 		const ids = unique(metadataIds).slice(0, MAX_STATUSES_IDS);
