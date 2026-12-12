@@ -173,6 +173,74 @@ test("filter options validate against the SDK contract and reflect the seeded ca
 	expect(body.ratings).toEqual({ min: 7.5, max: 9 });
 });
 
+test("filter options with groups=genres return only the genres block", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await seedCatalog();
+
+	const response = await app.handle(
+		new Request("http://localhost/v1/metadata/filter-options?groups=genres", { headers: { authorization: "Bearer first" } }),
+	);
+	const body = (await response.json()) as Record<string, unknown>;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body)).toEqual(["genres"]);
+	expect(body.genres).toEqual([
+		{ value: "g-action", label: "Action", count: 2 },
+		{ value: "g-drama", label: "Drama", count: 2 },
+	]);
+});
+
+test("filter options with repeated groups return only the requested blocks", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await seedCatalog();
+
+	const response = await app.handle(
+		new Request("http://localhost/v1/metadata/filter-options?groups=genres&groups=years", { headers: { authorization: "Bearer first" } }),
+	);
+	const body = (await response.json()) as Record<string, unknown>;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted()).toEqual(["genres", "years"]);
+	expect(body.years).toEqual({ min: 1999, max: 2018 });
+});
+
+test("filter options without groups return every block", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await seedCatalog();
+
+	const response = await app.handle(optionsRequest());
+	const body = (await response.json()) as Record<string, unknown>;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted()).toEqual([
+		"audioCodecs",
+		"audioLanguages",
+		"decades",
+		"genres",
+		"hdr",
+		"libraries",
+		"ratings",
+		"resolutions",
+		"statuses",
+		"subtitleLanguages",
+		"updatedAt",
+		"videoCodecs",
+		"years",
+	]);
+});
+
+test("filter options refuse an unknown group name", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	const response = await app.handle(
+		new Request("http://localhost/v1/metadata/filter-options?groups=bogus", { headers: { authorization: "Bearer first" } }),
+	);
+	const body = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(400);
+	expect(body.code).toBe("validation.invalid_filter_group");
+});
+
 test("filter options refuse an anonymous caller", async () => {
 	const response = await app.handle(new Request("http://localhost/v1/metadata/filter-options"));
 
