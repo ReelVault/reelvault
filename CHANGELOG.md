@@ -58,6 +58,7 @@
 
 ### Performance
 
+- **CAST link signing derives its key once per secret** — the HKDF output is memoized like the existing secret crypto helper. Mint: **~1,490 → ~585 ns** (−62%), full verify: **~1,890 → ~1,014 ns** (−46%); tokens are byte-identical, including after a secret change.
 - **Audio-start offsets are cached per file version** — a bounded cache keyed by path, version signature and stream indexes keeps successful ffprobe results, so a create/switch after the shared probe cache evicted no longer respawns ffprobe: **3 spawns / 31–33 ms → 0 / 0.02–0.06 ms**; offsets, version busts, failed-probe retries and eviction are pinned by tests.
 - **Filename parsing stops rebuilding its patterns per name** — the provider-tag pattern is memoized, bracket and series-marker prefilters skip the scans that cannot match, the scene-noise strip is reused on the fallback path and years are scanned without match objects. Cold parse: **~2,080 → ~1,312 ns** (−38% paired under load); 2,613 golden names identical.
 - **Request identity keys are built once, not twice** — the dedup and response-cache middlewares share one key per request: the method-prefixed slot derives from the plain slot in the same cache entry, and array joins became template literals. Both-slot build: **425 → 286 ns** (−30%), representation key **134.5 → 86.5 ns** (−36%); a 21-row key matrix is byte-identical.
