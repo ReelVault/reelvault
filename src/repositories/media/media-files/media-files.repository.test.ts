@@ -4,6 +4,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import type { MediaFileVideoStreamWrite } from "../media-files.utils";
 import { mediaRepository } from "./media-files.repository";
 
 const db = useTestDatabase();
@@ -83,29 +84,17 @@ function storedRuntime(metadataId: string): number | null {
 	return row?.value ?? null;
 }
 
+function storedDefaultVideoHeight(fileId: string): number | null {
+	const row = db.sqlite().query("SELECT default_video_height AS value FROM media_files WHERE id = ?").get(fileId) as
+		| { value: number }
+		| undefined;
+
+	return row?.value ?? null;
+}
+
 /** Ingests a movie file through the real writer so the maintained summaries run. */
 async function createMovieFile(filePath: string, duration: number | null): Promise<string> {
-	const created = await mediaRepository.createWithStreams({
-		libraryId: "lib-1",
-		metadataId: "meta-movie-1",
-		movieId: "movie-1",
-		episodeId: null,
-		filePath,
-		fileName: filePath.slice(filePath.lastIndexOf("/") + 1),
-		formatName: "matroska",
-		duration,
-		size: 1_000,
-		bitRate: null,
-		source: null,
-		edition: null,
-		qualityTag: null,
-		sourceMtimeMs: null,
-		isEnabled: true,
-		videoStreams: [],
-		audioStreams: [],
-	});
-
-	return created.mediaFile.id;
+	return await createFileWithStreams(filePath, [], duration);
 }
 
 describe("mediaRepository.setDefault", () => {
@@ -293,22 +282,7 @@ describe("media file runtime summary", () => {
 		await seedTargets();
 		await insertMovieFile("file-1", "movie-1");
 
-		await mediaRepository.replaceTechnicalData({
-			mediaFileId: "file-1",
-			size: 1_000,
-			sourceMtimeMs: 1,
-			data: {
-				formatName: "matroska",
-				duration: 5_400,
-				bitRate: null,
-				source: null,
-				edition: null,
-				qualityTag: null,
-				videoStreams: [],
-				audioStreams: [],
-				subtitles: [],
-			},
-		});
+		await replaceFileStreams("file-1", [], 5_400);
 
 		expect(storedRuntime("meta-movie-1")).toBe(5_400);
 	});
@@ -318,30 +292,12 @@ describe("media file presence stamp", () => {
 	test("adds and removes the title from the recently-added list as its only file appears and disappears", async () => {
 		await seedTargets();
 
-		const created = await mediaRepository.createWithStreams({
-			libraryId: "lib-1",
-			metadataId: "meta-movie-1",
-			movieId: "movie-1",
-			episodeId: null,
-			filePath: "/media/heat.mkv",
-			fileName: "heat.mkv",
-			formatName: "matroska",
-			duration: 3_600,
-			size: 1_000,
-			bitRate: null,
-			source: null,
-			edition: null,
-			qualityTag: null,
-			sourceMtimeMs: null,
-			isEnabled: true,
-			videoStreams: [],
-			audioStreams: [],
-		});
+		const createdId = await createFileWithStreams("/media/heat.mkv", []);
 
 		const afterCreate = await metadataRepository.findRecentlyAddedByTypes(["movie"], 10);
 		expect(afterCreate.get("movie")?.map((row) => row.id)).toEqual(["meta-movie-1"]);
 
-		await mediaRepository.deleteByIds([created.mediaFile.id]);
+		await mediaRepository.deleteByIds([createdId]);
 
 		const afterDelete = await metadataRepository.findRecentlyAddedByTypes(["movie"], 10);
 		expect(afterDelete.get("movie")?.map((row) => row.id)).toEqual([]);
@@ -378,35 +334,68 @@ const AUDIO_STREAM = {
 	isCommentary: false,
 };
 
-describe("media file video color range", () => {
-	test("stored a probed full range on the ingested stream row", async () => {
-		await seedTargets();
+/** Ingests one movie file with the given probed video streams through the real writer. */
+async function createFileWithStreams(
+	filePath: string,
+	videoStreams: MediaFileVideoStreamWrite[],
+	duration: number | null = 3_600,
+): Promise<string> {
+	const created = await mediaRepository.createWithStreams({
+		libraryId: "lib-1",
+		metadataId: "meta-movie-1",
+		movieId: "movie-1",
+		episodeId: null,
+		filePath,
+		fileName: filePath.slice(filePath.lastIndexOf("/") + 1),
+		formatName: "matroska",
+		duration,
+		size: 1_000,
+		bitRate: null,
+		source: null,
+		edition: null,
+		qualityTag: null,
+		sourceMtimeMs: null,
+		isEnabled: true,
+		videoStreams,
+		audioStreams: [],
+	});
 
-		const created = await mediaRepository.createWithStreams({
-			libraryId: "lib-1",
-			metadataId: "meta-movie-1",
-			movieId: "movie-1",
-			episodeId: null,
-			filePath: "/media/full-range.mkv",
-			fileName: "full-range.mkv",
+	return created.mediaFile.id;
+}
+
+/** Replaces the probed technical data of one file through the real writer. */
+async function replaceFileStreams(fileId: string, videoStreams: MediaFileVideoStreamWrite[], duration = 3_600): Promise<void> {
+	await mediaRepository.replaceTechnicalData({
+		mediaFileId: fileId,
+		size: 1_000,
+		sourceMtimeMs: 1,
+		data: {
 			formatName: "matroska",
-			duration: 3_600,
-			size: 1_000,
+			duration,
 			bitRate: null,
 			source: null,
 			edition: null,
 			qualityTag: null,
-			sourceMtimeMs: null,
-			isEnabled: true,
-			videoStreams: [{ ...VIDEO_STREAM, index: 0, codecName: "h264", width: 1920, height: 1080, colorRange: "pc" }],
+			videoStreams,
 			audioStreams: [],
-		});
+			subtitles: [],
+		},
+	});
+}
+
+describe("media file video color range", () => {
+	test("stored a probed full range on the ingested stream row", async () => {
+		await seedTargets();
+
+		const fileId = await createFileWithStreams("/media/full-range.mkv", [
+			{ ...VIDEO_STREAM, index: 0, codecName: "h264", width: 1920, height: 1080, colorRange: "pc" },
+		]);
 
 		const [row] = await db
 			.client()
 			.select({ colorRange: schema.mediaFileVideoStreams.colorRange })
 			.from(schema.mediaFileVideoStreams)
-			.where(eq(schema.mediaFileVideoStreams.mediaFileId, created.mediaFile.id));
+			.where(eq(schema.mediaFileVideoStreams.mediaFileId, fileId));
 		expect(row?.colorRange).toBe("pc");
 	});
 
@@ -422,22 +411,7 @@ describe("media file video color range", () => {
 			colorRange: "tv",
 		});
 
-		await mediaRepository.replaceTechnicalData({
-			mediaFileId: "file-1",
-			size: 1_000,
-			sourceMtimeMs: 1,
-			data: {
-				formatName: "matroska",
-				duration: 3_600,
-				bitRate: null,
-				source: null,
-				edition: null,
-				qualityTag: null,
-				videoStreams: [{ ...VIDEO_STREAM, index: 0, codecName: "hevc", width: 3840, height: 2160, colorRange: "pc" }],
-				audioStreams: [],
-				subtitles: [],
-			},
-		});
+		await replaceFileStreams("file-1", [{ ...VIDEO_STREAM, index: 0, codecName: "hevc", width: 3840, height: 2160, colorRange: "pc" }]);
 
 		const [row] = await db
 			.client()
@@ -445,6 +419,40 @@ describe("media file video color range", () => {
 			.from(schema.mediaFileVideoStreams)
 			.where(eq(schema.mediaFileVideoStreams.mediaFileId, "file-1"));
 		expect(row?.colorRange).toBe("pc");
+	});
+});
+
+describe("stored default video height", () => {
+	test("ingest stores the default stream height of the new file", async () => {
+		await seedTargets();
+
+		const fileId = await createFileWithStreams("/media/heat.mkv", [
+			{ ...VIDEO_STREAM, index: 0, codecName: "h264", width: 1280, height: 720 },
+			{ ...VIDEO_STREAM, index: 1, codecName: "h264", width: 1920, height: 1080, isDefault: true },
+		]);
+
+		expect(storedDefaultVideoHeight(fileId)).toBe(1080);
+	});
+
+	test("a technical refresh stores the replacement streams' default height", async () => {
+		await seedTargets();
+		await insertMovieFile("file-1", "movie-1");
+
+		await replaceFileStreams("file-1", [
+			{ ...VIDEO_STREAM, index: 0, codecName: "h264", width: 1280, height: 720 },
+			{ ...VIDEO_STREAM, index: 1, codecName: "hevc", width: 3840, height: 2160, isDefault: true },
+		]);
+
+		expect(storedDefaultVideoHeight("file-1")).toBe(2160);
+	});
+
+	test("a technical refresh without video streams stores zero", async () => {
+		await seedTargets();
+		await insertMovieFile("file-1", "movie-1");
+		await replaceFileStreams("file-1", [{ ...VIDEO_STREAM, index: 0, codecName: "hevc", width: 3840, height: 2160, isDefault: true }]);
+		await replaceFileStreams("file-1", []);
+
+		expect(storedDefaultVideoHeight("file-1")).toBe(0);
 	});
 });
 

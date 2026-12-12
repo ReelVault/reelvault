@@ -28,6 +28,7 @@ import {
 } from "@/repositories/media/media-stats.repository";
 import { hasEntry } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { refreshDefaultVideoHeight } from "./default-video-height.writer";
 import { findByLibraryAndPaths, findByPrimaryId, findCleanupData, findCleanupDataByMediaFileIds } from "./queries.reader";
 
 export async function updateAndRead<F extends string>(mediaFileId: string, body: UpdateMediaFile, query?: FieldsQuery<F>) {
@@ -283,6 +284,7 @@ export async function createWithStreams(data: MediaFileCreateData, tx?: Database
 		});
 
 		await markLatestMediaCreatedAt(createdMediaFile.metadataId, createdMediaFile.createdAt, runTx);
+		await refreshDefaultVideoHeight([createdMediaFile.id], runTx);
 		await refreshRuntimeSeconds([createdMediaFile.metadataId], runTx);
 		await applyMediaFileStats([createdMediaFile], 1, runTx);
 
@@ -300,6 +302,7 @@ export async function replaceStreams(
 
 	await mediaFileVideoStreams.insert({ values: streams.videoStreams.map((stream) => ({ ...stream, mediaFileId })), tx });
 	await mediaFileAudioStreams.insert({ values: streams.audioStreams.map((stream) => ({ ...stream, mediaFileId })), tx });
+	await refreshDefaultVideoHeight([mediaFileId], tx);
 }
 
 export async function replaceEmbeddedSubtitles(
