@@ -20,14 +20,23 @@ interface Delivery {
 	readonly payload: PluginRoomMessage;
 }
 
+interface Dispatch {
+	readonly userIds: readonly string[];
+	readonly type: string;
+	readonly payloadJson: string;
+}
+
 function fixture(gate: () => void = () => undefined) {
 	let clock = FIXED_NOW;
 	const deliveries: Delivery[] = [];
+	const dispatches: Dispatch[] = [];
 	const onlineUsers = new Set<string>();
 	let gateCalls = 0;
 	const rooms = createPluginRooms(PLUGIN_ID, {
-		sendToUser: (userId, type, payload) => {
-			deliveries.push({ userId, type, payload });
+		sendToUsers: (userIds, type, payloadJson) => {
+			dispatches.push({ userIds, type, payloadJson });
+			const payload = JSON.parse(payloadJson) as PluginRoomMessage;
+			for (const userId of userIds) deliveries.push({ userId, type, payload });
 		},
 		isUserOnline: (userId) => onlineUsers.has(userId),
 		now: () => clock,
@@ -40,6 +49,7 @@ function fixture(gate: () => void = () => undefined) {
 	return {
 		rooms,
 		deliveries,
+		dispatches,
 		onlineUsers,
 		gateCalls: () => gateCalls,
 		advance: (ms: number) => {
@@ -73,6 +83,36 @@ describe("plugin room delivery", () => {
 				payload: { roomId: "watch-1", type: "play", data: { position: 12 } },
 			},
 		]);
+	});
+
+	test("send hands one serialized payload to the fan-out for every member", () => {
+		const { rooms, deliveries, dispatches } = fixture();
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1" });
+		room.addMember({ userId: "user-2" });
+
+		room.send("play", { position: 12 });
+
+		expect(dispatches).toEqual([
+			{
+				userIds: ["user-1", "user-2"],
+				type: "plugin:org.reelvault.test-rooms:room",
+				payloadJson: '{"roomId":"watch-1","type":"play","data":{"position":12}}',
+			},
+		]);
+		expect(deliveries.map((delivery) => delivery.userId)).toEqual(["user-1", "user-2"]);
+	});
+
+	test("send refuses data JSON.stringify omits instead of delivering it", () => {
+		const { rooms, deliveries, dispatches } = fixture();
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1" });
+
+		expect(() => room.send("play", undefined)).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.room.invalid_message" }),
+		);
+		expect(deliveries).toEqual([]);
+		expect(dispatches).toEqual([]);
 	});
 
 	test("members reports profile, joined timestamp and live presence", () => {

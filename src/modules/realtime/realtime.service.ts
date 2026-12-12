@@ -250,6 +250,29 @@ export class RealtimeService {
 		this.sendToConnections(this.registry.findConnectionsByUser(userId), type, payload, `user:${userId}`);
 	}
 
+	/**
+	 * Fan-out to several users under ONE sequence: `payloadJson` is already
+	 * serialized by the caller (the plugin room size check), so it is embedded
+	 * verbatim instead of being re-stringified per member. The replay buffer
+	 * keeps one entry per distinct user scope sharing the same wire and byte
+	 * weight, so a reconnecting member resyncs exactly as with `sendToUser`.
+	 */
+	sendSerializedToUsers(userIds: Iterable<string>, type: RealtimeEventName, payloadJson: string): void {
+		const connections: ClientConnection[] = [];
+		const scopes: RealtimeScope[] = [];
+		const seen = new Set<string>();
+		for (const userId of userIds) {
+			if (seen.has(userId)) continue;
+			seen.add(userId);
+			scopes.push(`user:${userId}`);
+			connections.push(...this.registry.findConnectionsByUser(userId));
+		}
+		if (scopes.length === 0) return;
+
+		const wire = this.buildWireEvent(type, payloadJson, scopes);
+		this.dispatch(connections, wire);
+	}
+
 	sendToProfile<E extends RealtimeEventName>(profileId: string, type: E, payload: RealtimePayload<E>): void {
 		this.sendToConnections(this.registry.findConnectionsByProfile(profileId), type, payload, `profile:${profileId}`);
 	}
@@ -333,32 +356,38 @@ export class RealtimeService {
 	}
 
 	private serializeMessage<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>, scope: RealtimeScope): RealtimeWireEvent {
+		// A plugin may broadcast `undefined`; keep the envelope parseable.
+		return this.buildWireEvent(type, JSON.stringify(payload ?? {}), [scope]);
+	}
+
+	/**
+	 * Stamps one sequence and embeds the already-serialized payload verbatim.
+	 * Only the canonical compact frame is built. The legacy aliases are rebuilt
+	 * from its `data` slice for sockets that did not negotiate compact mode, so
+	 * a compact client pays no duplicate-payload bytes at all. Every scope gets
+	 * its own replay entry, all sharing this wire and weighed once.
+	 */
+	private buildWireEvent(type: RealtimeEventName, payloadJson: string | undefined, scopes: readonly RealtimeScope[]): RealtimeWireEvent {
 		const seq = ++this.seq;
 		const at = this.now();
 		const timestamp = new Date(at).toISOString();
-		// Only the canonical compact frame is serialized. The legacy aliases are
-		// rebuilt from its `data` slice for sockets that did not negotiate compact
-		// mode, so a compact client pays no duplicate-payload bytes at all.
-		const compact = JSON.stringify({
-			version: REALTIME_SCHEMA_VERSION,
-			type,
-			seq,
-			timestamp,
-			// A plugin may broadcast `undefined`; keep the envelope parseable.
-			data: payload ?? {},
-		});
-		const marker = '"data":';
+		// JSON.stringify yields undefined at runtime for a function/symbol
+		// payload despite its lib types; keep the envelope parseable.
+		const body = payloadJson ?? "{}";
+		// ISO timestamps and integer seq/version need no JSON escaping; the
+		// event name goes through JSON.stringify like any string value.
+		const prefix = `{"version":${REALTIME_SCHEMA_VERSION},"type":${JSON.stringify(type)},"seq":${seq},"timestamp":"${timestamp}","data":`;
 		const wire: RealtimeWireEvent = {
-			compact,
-			dataStart: compact.indexOf(marker) + marker.length,
-			dataEnd: compact.length - 1,
+			compact: `${prefix}${body}}`,
+			dataStart: prefix.length,
+			dataEnd: prefix.length + body.length,
 			timestamp,
 		};
 		// Budget in legacy bytes: the cap must hold for a reconnecting legacy
 		// socket even though only the smaller compact frame is retained.
 		const bytes = legacyByteLength(wire);
-		this.replayBuffer.push({ seq, at, scope, wire, bytes });
-		this.replayBufferBytes += bytes;
+		for (const scope of scopes) this.replayBuffer.push({ seq, at, scope, wire, bytes });
+		this.replayBufferBytes += bytes * scopes.length;
 		this.trimReplayBuffer(at);
 
 		return wire;

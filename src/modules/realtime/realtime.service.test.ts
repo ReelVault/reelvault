@@ -32,6 +32,8 @@ function messageTypes(messages: string[]): string[] {
 
 const FIXED_NOW = 1_700_000_000_000;
 const FIXED_TIMESTAMP = "2023-11-14T22:13:20.000Z";
+const ROOM_PLAY = '{"roomId":"watch-1","type":"play","data":{"position":12}}';
+const ROOM_CHAT = '{"roomId":"watch-1","type":"chat","data":{"text":"hi"}}';
 
 let service: RealtimeService;
 const activeStubs: MethodStub[] = [];
@@ -386,6 +388,170 @@ describe("RealtimeService negotiated compact envelopes", () => {
 			{ version: 1, type: "system:ping", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} },
 		]);
 		expect(emitted).toBe(true);
+	});
+});
+
+describe("RealtimeService shared-sequence fan-out to users", () => {
+	test("stamps one shared sequence on a room message delivered to every member socket", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const user1Compact = recordingSocket();
+		const user1Legacy = recordingSocket();
+		const user2Legacy = recordingSocket();
+		const user3Compact = recordingSocket();
+		const outsider = recordingSocket();
+		service.register({ connectionId: "conn-u1c", userId: "user-1", compact: true, socket: user1Compact.socket });
+		service.register({ connectionId: "conn-u1l", userId: "user-1", socket: user1Legacy.socket });
+		service.register({ connectionId: "conn-u2", userId: "user-2", socket: user2Legacy.socket });
+		service.register({ connectionId: "conn-u3", userId: "user-3", compact: true, socket: user3Compact.socket });
+		service.register({ connectionId: "conn-out", userId: "user-9", socket: outsider.socket });
+
+		service.broadcast("system:ping", {});
+		service.sendSerializedToUsers(["user-1", "user-2", "user-3"], "plugin:org.example:room", ROOM_PLAY);
+		service.sendToUser("user-2", "notification:created", { id: "mid" });
+		service.sendSerializedToUsers(["user-1", "user-2", "user-3"], "plugin:org.example:room", ROOM_CHAT);
+
+		const pingCompact = { version: 1, type: "system:ping", seq: 1, timestamp: FIXED_TIMESTAMP, data: {} };
+		const pingLegacy = { ...pingCompact, payload: {}, occurredAt: FIXED_TIMESTAMP };
+		const playCompact = {
+			version: 1,
+			type: "plugin:org.example:room",
+			seq: 2,
+			timestamp: FIXED_TIMESTAMP,
+			data: { roomId: "watch-1", type: "play", data: { position: 12 } },
+		};
+		const playLegacy = {
+			...playCompact,
+			payload: { roomId: "watch-1", type: "play", data: { position: 12 } },
+			occurredAt: FIXED_TIMESTAMP,
+		};
+		const chatCompact = {
+			version: 1,
+			type: "plugin:org.example:room",
+			seq: 4,
+			timestamp: FIXED_TIMESTAMP,
+			data: { roomId: "watch-1", type: "chat", data: { text: "hi" } },
+		};
+		const chatLegacy = {
+			...chatCompact,
+			payload: { roomId: "watch-1", type: "chat", data: { text: "hi" } },
+			occurredAt: FIXED_TIMESTAMP,
+		};
+		const midLegacy = {
+			version: 1,
+			type: "notification:created",
+			seq: 3,
+			timestamp: FIXED_TIMESTAMP,
+			data: { id: "mid" },
+			payload: { id: "mid" },
+			occurredAt: FIXED_TIMESTAMP,
+		};
+
+		expect(user1Compact.messages.map((message) => JSON.parse(message))).toEqual([pingCompact, playCompact, chatCompact]);
+		expect(user1Legacy.messages.map((message) => JSON.parse(message))).toEqual([pingLegacy, playLegacy, chatLegacy]);
+		expect(user2Legacy.messages.map((message) => JSON.parse(message))).toEqual([pingLegacy, playLegacy, midLegacy, chatLegacy]);
+		expect(user3Compact.messages.map((message) => (JSON.parse(message) as { seq: number }).seq)).toEqual([1, 2, 4]);
+		expect(messageTypes(outsider.messages)).toEqual(["system:ping"]);
+		expect(service.getStats().totalMessagesSent).toBe(14);
+	});
+});
+
+describe("RealtimeService shared-sequence replay", () => {
+	test("replays a missed shared-sequence room message once after a member with two sockets reconnects", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const user1Compact = recordingSocket();
+		const user1Legacy = recordingSocket();
+		const user2Legacy = recordingSocket();
+		service.register({ connectionId: "conn-u1c", userId: "user-1", compact: true, socket: user1Compact.socket });
+		service.register({ connectionId: "conn-u1l", userId: "user-1", socket: user1Legacy.socket });
+		service.register({ connectionId: "conn-u2", userId: "user-2", socket: user2Legacy.socket });
+
+		service.sendSerializedToUsers(["user-1", "user-2"], "plugin:org.example:room", ROOM_PLAY);
+		service.unregister("conn-u1c");
+		service.unregister("conn-u1l");
+		service.sendSerializedToUsers(
+			["user-1", "user-2"],
+			"plugin:org.example:room",
+			'{"roomId":"watch-1","type":"play","data":{"position":99}}',
+		);
+		service.sendToUser("user-2", "notification:created", { id: "mid" });
+
+		const reconnected = recordingSocket();
+		service.register({
+			connectionId: "conn-u1-reconnect",
+			userId: "user-1",
+			socket: reconnected.socket,
+			resync: { since: 1, scope: "user:user-1" },
+		});
+		const secondSocket = recordingSocket();
+		service.register({ connectionId: "conn-u1-second", userId: "user-1", compact: true, socket: secondSocket.socket });
+		service.sendSerializedToUsers(["user-1", "user-2"], "plugin:org.example:room", '{"roomId":"watch-1","type":"end","data":null}');
+
+		expect(reconnected.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "plugin:org.example:room",
+				seq: 2,
+				timestamp: FIXED_TIMESTAMP,
+				data: { roomId: "watch-1", type: "play", data: { position: 99 } },
+				payload: { roomId: "watch-1", type: "play", data: { position: 99 } },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{ type: "resync.complete", version: 1, seq: 3, occurredAt: FIXED_TIMESTAMP },
+			{
+				version: 1,
+				type: "plugin:org.example:room",
+				seq: 4,
+				timestamp: FIXED_TIMESTAMP,
+				data: { roomId: "watch-1", type: "end", data: null },
+				payload: { roomId: "watch-1", type: "end", data: null },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+		]);
+		expect(secondSocket.messages).toEqual([
+			`{"version":1,"type":"plugin:org.example:room","seq":4,"timestamp":"${FIXED_TIMESTAMP}","data":{"roomId":"watch-1","type":"end","data":null}}`,
+		]);
+		expect(user2Legacy.messages.map((message) => JSON.parse(message).seq)).toEqual([1, 2, 3, 4]);
+		expect(messageTypes(user2Legacy.messages)).toEqual([
+			"plugin:org.example:room",
+			"plugin:org.example:room",
+			"notification:created",
+			"plugin:org.example:room",
+		]);
+	});
+});
+
+describe("RealtimeService shared-sequence duplicate users", () => {
+	test("records one replay entry when a user is listed twice in a shared-sequence fan-out", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const live = recordingSocket();
+		service.register({ connectionId: "conn-live", userId: "user-1", socket: live.socket });
+
+		service.sendSerializedToUsers(["user-1", "user-1"], "plugin:org.example:room", ROOM_PLAY);
+		service.unregister("conn-live");
+
+		const reconnected = recordingSocket();
+		service.register({
+			connectionId: "conn-reconnect",
+			userId: "user-1",
+			socket: reconnected.socket,
+			resync: { since: 0, scope: "user:user-1" },
+		});
+
+		const playLegacy = {
+			version: 1,
+			type: "plugin:org.example:room",
+			seq: 1,
+			timestamp: FIXED_TIMESTAMP,
+			data: { roomId: "watch-1", type: "play", data: { position: 12 } },
+			payload: { roomId: "watch-1", type: "play", data: { position: 12 } },
+			occurredAt: FIXED_TIMESTAMP,
+		};
+
+		expect(live.messages.map((message) => JSON.parse(message))).toEqual([playLegacy]);
+		expect(reconnected.messages.map((message) => JSON.parse(message))).toEqual([
+			playLegacy,
+			{ type: "resync.complete", version: 1, seq: 1, occurredAt: FIXED_TIMESTAMP },
+		]);
 	});
 });
 

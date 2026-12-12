@@ -1,4 +1,4 @@
-import type { PluginRealtimeRooms, PluginRoom, PluginRoomMember, PluginRoomMessage, PluginRoomOptions } from "@reelvault/sdk/plugin";
+import type { PluginRealtimeRooms, PluginRoom, PluginRoomMember, PluginRoomOptions } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -38,7 +38,8 @@ interface RoomEntry {
  * pass recorders and a pinned clock. `gate` reuses the host capability check.
  */
 export interface PluginRoomDeps {
-	readonly sendToUser?: (userId: string, type: RoomEventType, payload: PluginRoomMessage) => void;
+	/** Receives every member plus the once-serialized payload, so fan-out stamps one shared sequence. */
+	readonly sendToUsers?: (userIds: readonly string[], type: RoomEventType, payloadJson: string) => void;
 	readonly isUserOnline?: (userId: string) => boolean;
 	readonly now?: () => number;
 	readonly gate?: () => void;
@@ -47,8 +48,8 @@ export interface PluginRoomDeps {
 /** Rooms are keyed by plugin id, so a plugin cannot reach another plugin's rooms. */
 const roomsByPlugin = new Map<string, Map<string, RoomEntry>>();
 
-function defaultSendToUser(userId: string, type: RoomEventType, payload: PluginRoomMessage): void {
-	realtimeService.sendToUser(userId, type, payload);
+function defaultSendToUsers(userIds: readonly string[], type: RoomEventType, payloadJson: string): void {
+	realtimeService.sendSerializedToUsers(userIds, type, payloadJson);
 }
 
 function defaultIsUserOnline(userId: string): boolean {
@@ -70,11 +71,6 @@ function optionsKeyOf(options: PluginRoomOptions | undefined): string {
 
 function noop(): void {
 	// No capability gate in direct registry use (tests).
-}
-
-/** `JSON.stringify` can return undefined at runtime for a bare `undefined` payload. */
-function serializeRoomData(data: unknown): string | undefined {
-	return JSON.stringify(data);
 }
 
 function purgeExpired(rooms: Map<string, RoomEntry>, now: number): void {
@@ -172,21 +168,29 @@ function createRoomApi(pluginId: string, id: string, state: RoomState, maxMember
 			assertOpen();
 			const now = deps.now();
 			state.lastActiveAt = now;
-			let serialized: string | undefined;
+			// Serialize the whole room message once. The prefix built from the
+			// fixed fields bounds the `data` slice inside it, so the size check
+			// reuses this one serialization instead of stringifying data again.
+			let payloadJson: string;
+			let dataPrefix: string;
 			try {
-				serialized = serializeRoomData(data);
+				payloadJson = JSON.stringify({ roomId: id, type: messageType, data });
+				dataPrefix = `${JSON.stringify({ roomId: id, type: messageType }).slice(0, -1)},"data":`;
 			} catch (error) {
 				throw new DomainError("validation", "Plugin room message must be JSON-serializable", {
 					cause: error,
 					code: "plugin.room.invalid_message",
 				});
 			}
-			if (serialized === undefined) {
+			if (!payloadJson.startsWith(dataPrefix)) {
+				// `data` was omitted by JSON.stringify (undefined/function/symbol,
+				// or a toJSON returning one): not a serializable room message.
 				throw new DomainError("validation", "Plugin room message must be JSON-serializable", {
 					code: "plugin.room.invalid_message",
 				});
 			}
-			if (Buffer.byteLength(serialized, "utf8") > PLUGIN_ROOM_MAX_MESSAGE_BYTES) {
+			const dataBytes = Buffer.byteLength(payloadJson, "utf8") - Buffer.byteLength(dataPrefix, "utf8") - 1;
+			if (dataBytes > PLUGIN_ROOM_MAX_MESSAGE_BYTES) {
 				throw new DomainError("validation", "Plugin room message exceeds the size limit", {
 					code: "plugin.room.message_too_large",
 					params: { limit: PLUGIN_ROOM_MAX_MESSAGE_BYTES },
@@ -203,8 +207,7 @@ function createRoomApi(pluginId: string, id: string, state: RoomState, maxMember
 				});
 			}
 			state.windowCount++;
-			const payload: PluginRoomMessage = { roomId: id, type: messageType, data };
-			for (const member of state.members.values()) deps.sendToUser(member.userId, type, payload);
+			if (state.members.size > 0) deps.sendToUsers([...state.members.keys()], type, payloadJson);
 		},
 		close: (_reason) => {
 			deps.gate();
@@ -221,7 +224,7 @@ function createRoomApi(pluginId: string, id: string, state: RoomState, maxMember
  */
 export function createPluginRooms(pluginId: string, deps: PluginRoomDeps = {}): PluginRealtimeRooms {
 	const resolved: Required<PluginRoomDeps> = {
-		sendToUser: deps.sendToUser ?? defaultSendToUser,
+		sendToUsers: deps.sendToUsers ?? defaultSendToUsers,
 		isUserOnline: deps.isUserOnline ?? defaultIsUserOnline,
 		now: deps.now ?? Date.now,
 		gate: deps.gate ?? noop,

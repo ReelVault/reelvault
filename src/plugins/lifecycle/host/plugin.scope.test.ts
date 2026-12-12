@@ -137,7 +137,7 @@ describe("PluginScope room cleanup", () => {
 	test("cleanup closes rooms owned by the plugin", async () => {
 		const scope = new PluginScope();
 		const rooms = createPluginRooms("org.example.rooms", {
-			sendToUser: () => undefined,
+			sendToUsers: () => undefined,
 			isUserOnline: () => true,
 			now: () => 1_000,
 		});
