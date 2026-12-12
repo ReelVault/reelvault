@@ -89,13 +89,12 @@ export const ffMpegService = {
 				detach(
 					(async () => {
 						try {
-							await killFfmpegProcessGracefully(process);
+							await killFfmpegProcessGracefully(process, undefined, boundReap);
 						} catch {
 							// Graceful-kill failures are non-fatal; the timeout already fired.
 						}
 					})(),
 				);
-				boundReap();
 			},
 			unreapedMessage: "FFmpeg did not exit after SIGKILL",
 		});
@@ -165,22 +164,31 @@ async function readChunks(stream: ReadableStream<Uint8Array>, onChunk: (chunk: U
  */
 async function collectStderrTail(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<string> {
 	const chunks: Uint8Array[] = [];
+	let head = 0;
 	let retainedBytes = 0;
 	const decoder = new TextDecoder();
 
 	await readChunks(stream, (value) => {
 		chunks.push(value);
 		retainedBytes += value.byteLength;
-		while (retainedBytes > maxBytes && chunks.length > 1) {
-			const dropped = chunks.shift();
+		while (retainedBytes > maxBytes && chunks.length - head > 1) {
+			const dropped = chunks[head];
 			if (dropped === undefined) break;
 
+			head++;
 			retainedBytes -= dropped.byteLength;
+			if (head >= 512 && head * 2 >= chunks.length) {
+				chunks.splice(0, head);
+				head = 0;
+			}
 		}
 	});
 
 	const parts: string[] = [];
-	for (const chunk of chunks) parts.push(decoder.decode(chunk, { stream: true }));
+	for (let index = head; index < chunks.length; index++) {
+		const chunk = chunks[index];
+		if (chunk !== undefined) parts.push(decoder.decode(chunk, { stream: true }));
+	}
 
 	parts.push(decoder.decode());
 

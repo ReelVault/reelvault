@@ -39,13 +39,12 @@ export async function spawnAndCollect({ cmd, timeoutMs, purpose, maxBuffer, sign
 			detach(
 				(async () => {
 					try {
-						await killFfmpegProcessGracefully(process);
+						await killFfmpegProcessGracefully(process, undefined, boundReap);
 					} catch {
 						// Graceful-kill failures are non-fatal; the abort already fired.
 					}
 				})(),
 			);
-			boundReap();
 		},
 		// A process stuck in an uninterruptible state never reaps after SIGKILL;
 		// the bounded reap wait is what releases the caller's semaphore slot.

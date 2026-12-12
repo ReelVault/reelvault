@@ -14,10 +14,15 @@ export async function waitForExitWithTimeout(process: Subprocess, timeoutMs = KI
 	);
 }
 
-/** Attempts a graceful FFmpeg shutdown, escalating to SIGKILL after a timeout. */
+/**
+ * Attempts a graceful FFmpeg shutdown, escalating to SIGKILL after a timeout.
+ * `boundReap`, when given, is armed once SIGKILL has been sent — arming it
+ * earlier would let the reap window expire during the graceful wait above.
+ */
 export async function killFfmpegProcessGracefully(
 	process: Subprocess,
 	timeoutMs = serverConfig.ffmpeg.gracefulShutdownTimeoutMs,
+	boundReap?: () => void,
 ): Promise<void> {
 	if (!process.pid) return;
 
@@ -33,6 +38,7 @@ export async function killFfmpegProcessGracefully(
 		} catch {
 			// Already exited between the race and here.
 		}
+		boundReap?.();
 
 		// Bounded wait: an uninterruptible kernel state (e.g. a stalled network
 		// mount) would otherwise block session release and shutdown forever.
@@ -54,7 +60,7 @@ export interface UnreapedProcessWatch {
  * reaps after SIGKILL, so a wait on it has to be bounded — otherwise the caller
  * holds its semaphore slot (or its worker) forever.
  */
-export function watchForUnreapedProcess(process: Subprocess, message: string): UnreapedProcessWatch {
+export function watchForUnreapedProcess(process: Subprocess, message: string, reapTimeoutMs = KILL_EXIT_GRACE_MS): UnreapedProcessWatch {
 	let rejectUnreaped: ((error: DomainError) => void) | undefined;
 	const unreaped = new Promise<never>((_resolve, reject) => {
 		rejectUnreaped = reject;
@@ -64,7 +70,7 @@ export function watchForUnreapedProcess(process: Subprocess, message: string): U
 		detach(
 			(async () => {
 				try {
-					if (await waitForExitWithTimeout(process)) return;
+					if (await waitForExitWithTimeout(process, reapTimeoutMs)) return;
 				} catch {
 					// A failed exit read counts as unreaped.
 				}
