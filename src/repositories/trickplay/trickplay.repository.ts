@@ -1,4 +1,4 @@
-import { and, asc, count, countDistinct, eq, gt, inArray, isNotNull, notExists, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNotNull, notExists, type SQL, sql } from "drizzle-orm";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -73,21 +73,16 @@ class TrickplayRepository {
 			const client = databaseFactory.getClient();
 			const [row] = await client
 				.select({
+					total: count(),
 					// A file can own several trickplay artifacts (multiple versions/resolutions);
-					// the LEFT JOIN multiplies rows, so count distinct media files, not join rows.
-					total: countDistinct(schema.mediaFiles.id),
+					// the EXISTS probe counts each file once without the LEFT JOIN multiplying
+					// rows into a DISTINCT count over every artifact.
 					withTrickplay:
-						sql<number>`count(DISTINCT CASE WHEN ${schema.mediaArtifacts.id} IS NOT NULL THEN ${schema.mediaFiles.id} END)`.mapWith(Number),
+						sql<number>`coalesce(sum(case when exists (select 1 from ${schema.mediaArtifacts} where ${schema.mediaArtifacts.mediaFileId} = ${schema.mediaFiles.id} and ${schema.mediaArtifacts.kind} = 'trickplay' and ${schema.mediaArtifacts.pluginId} = ${CORE_ARTIFACTS_OWNER}) then 1 else 0 end), 0)`.mapWith(
+							Number,
+						),
 				})
 				.from(schema.mediaFiles)
-				.leftJoin(
-					schema.mediaArtifacts,
-					and(
-						eq(schema.mediaArtifacts.mediaFileId, schema.mediaFiles.id),
-						eq(schema.mediaArtifacts.kind, "trickplay"),
-						eq(schema.mediaArtifacts.pluginId, CORE_ARTIFACTS_OWNER),
-					),
-				)
 				.where(and(isNotNull(schema.mediaFiles.duration), gt(schema.mediaFiles.duration, 0)));
 			const total = row?.total ?? 0;
 			const withTrickplay = row?.withTrickplay ?? 0;
