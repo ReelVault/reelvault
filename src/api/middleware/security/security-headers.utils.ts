@@ -28,7 +28,7 @@ let mergedWebUiPolicy: { directives: Record<string, string[]>; castEnabled: bool
 const CAST_SENDER_SCRIPT_SOURCE = "https://www.gstatic.com";
 
 /** The web-UI policy with the sources loaded plugins declare and, while casting is on, the Cast sender script. */
-function resolveWebUiPolicy(): string {
+export function resolveWebUiPolicy(): string {
 	// Loaded plugins may contribute content sources (artwork CDNs, players).
 	const directives = pluginRegistry.getCspDirectives();
 	const castEnabled = serverConfig.cast.enabled;
