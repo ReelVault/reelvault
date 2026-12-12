@@ -58,7 +58,12 @@ function parseStringPayload(payload: string): string[] {
 	return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
 }
 
-/** Payload items with a nested `data` object (cast, crew, images) revive both levels. */
+/**
+ * Payload items with a nested `data` object (cast, crew, images) revive both levels.
+ * The SQL builder emits the same `data` keys for every row, so the nested shape is
+ * checked only until the first well-shaped `data`; later truncated records are
+ * revived as far as their fields go, like the outer items.
+ */
 function parseNestedPayload<T extends object>(
 	payload: string,
 	keys: readonly string[],
@@ -66,10 +71,15 @@ function parseNestedPayload<T extends object>(
 	outerDateKeys: readonly string[],
 	dataDateKeys: readonly string[],
 ): T[] {
+	let dataShapeValidated = false;
 	return parseJsonRelationArrayWith<T>(payload, keys, (item) => {
 		reviveJsonItem(item, { booleanKeys: [], dateKeys: outerDateKeys });
 		const data = isRecord(item) ? item.data : undefined;
-		if (isRelationItem(data, dataKeys)) reviveJsonItem(data, { booleanKeys: [], dateKeys: dataDateKeys });
+		if (!dataShapeValidated) {
+			if (!isRelationItem(data, dataKeys)) return;
+			dataShapeValidated = true;
+		}
+		if (isRecord(data)) reviveJsonItem(data, { booleanKeys: [], dateKeys: dataDateKeys });
 	});
 }
 
