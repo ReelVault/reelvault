@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Elysia } from "elysia";
@@ -99,9 +99,10 @@ test("refuses to serve config.json from a plugin directory", async () => {
 test("refuses to serve the plugin's server entry module and installed dependencies", async () => {
 	writeAsset("dist/index.js", 'export const secret = "server-side-key";');
 	writeAsset("node_modules/dep/index.js", "export default 1;");
+	writeAsset("dist/ui/node_modules/dep/index.js", "export default 3;");
 	writeAsset("dist/ui/widget.js", "export default 2;");
 
-	for (const path of ["dist/index.js", "node_modules/dep/index.js"]) {
+	for (const path of ["dist/index.js", "node_modules/dep/index.js", "dist/ui/node_modules/dep/index.js"]) {
 		const response = await get(path);
 
 		expect(response.status).toBe(403);
@@ -233,4 +234,112 @@ test("no requested path ever serves the server entry or an installed dependency"
 		},
 		{ runs: 50, seed: 0x55494153 },
 	);
+});
+
+test("serves a deeply nested UI asset", async () => {
+	writeAsset("dist/ui/assets/chunks/deep.js", "export default 'deep';");
+
+	const response = await get("dist/ui/assets/chunks/deep.js");
+
+	expect(response.status).toBe(200);
+	expect(await response.text()).toBe("export default 'deep';");
+});
+
+test("answers asset_not_found for encoded traversal instead of leaving the plugin directory", async () => {
+	writeFileSync(join(root, "outside.js"), "outside-sentinel");
+
+	for (const path of ["..%2f..%2foutside.js", "%2e%2e%2f%2e%2e%2foutside.js"]) {
+		const response = await get(path);
+		const body = await response.text();
+
+		expect(response.status).toBe(404);
+		expect((JSON.parse(body) as { code: string }).code).toBe("plugin_ui.asset_not_found");
+		expect(body).not.toContain("outside-sentinel");
+	}
+});
+
+test("refuses an absolute path instead of leaving the plugin directory", async () => {
+	const response = await get("/etc/passwd");
+	const payload = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(403);
+	expect(payload.code).toBe("plugin_ui.forbidden");
+});
+
+test("does not leave the plugin directory for an encoded absolute path", async () => {
+	writeAsset("index.html", "<html>root-entry</html>");
+
+	const response = await get("%2fetc%2fpasswd");
+
+	expect(response.status).toBe(200);
+	expect(await response.text()).toBe("<html>root-entry</html>");
+});
+
+test("refuses an empty asset path", async () => {
+	const response = await get("");
+	const payload = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(403);
+	expect(payload.code).toBe("plugin_ui.forbidden");
+});
+
+test("refuses the server entry path when the entry file does not exist on disk", async () => {
+	writeAsset("dist/ui/index.js", "export default 'ui';");
+
+	const entryResponse = await get("dist/index.js");
+	const payload = (await entryResponse.json()) as { code: string };
+
+	expect(entryResponse.status).toBe(403);
+	expect(payload.code).toBe("plugin_ui.forbidden");
+	expect((await get("dist/ui/index.js")).status).toBe(200);
+});
+
+test("serves assets from a directory whose name contains node_modules", async () => {
+	writeAsset("dist/ui/node_modules-backup/widget.js", "export default 'backup';");
+
+	const response = await get("dist/ui/node_modules-backup/widget.js");
+
+	expect(response.status).toBe(200);
+	expect(await response.text()).toBe("export default 'backup';");
+});
+
+test("serves the index.html of the requested directory itself for a directory request", async () => {
+	writeAsset("dist/ui/report/index.html", "<html>report-entry</html>");
+
+	const response = await get("dist/ui/report");
+
+	expect(response.status).toBe(200);
+	expect(await response.text()).toBe("<html>report-entry</html>");
+});
+
+test("answers asset_not_found beyond the SPA fallback depth even when a root entry exists", async () => {
+	writeAsset("index.html", "<html>root-entry</html>");
+	mkdirSync(join(pluginDir, "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8"), { recursive: true });
+
+	const response = await get("d1/d2/d3/d4/d5/d6/d7/d8/page");
+	const payload = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(404);
+	expect(payload.code).toBe("plugin_ui.asset_not_found");
+});
+
+test("serves UI assets through a symlinked plugin directory without serving its server entry", async () => {
+	const realDir = join(root, "real-plugin-dir");
+	mkdirSync(join(realDir, "dist", "ui"), { recursive: true });
+	writeFileSync(join(realDir, "dist", "ui", "index.js"), "linked-ui");
+	writeFileSync(join(realDir, "dist", "index.js"), "linked-server-sentinel");
+	rmSync(pluginDir, { recursive: true, force: true });
+	symlinkSync(realDir, pluginDir, "dir");
+
+	const response = await get("dist/ui/index.js");
+
+	expect(response.status).toBe(200);
+	expect(await response.text()).toBe("linked-ui");
+
+	const entryResponse = await get("dist/index.js");
+	const entryBody = await entryResponse.text();
+
+	expect(entryResponse.status).toBe(403);
+	expect((JSON.parse(entryBody) as { code: string }).code).toBe("plugin_ui.forbidden");
+	expect(entryBody).not.toContain("linked-server-sentinel");
 });

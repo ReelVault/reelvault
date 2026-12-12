@@ -1,4 +1,4 @@
-import { dirname, join, relative as relativePath, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { file } from "bun";
 import Elysia, { t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
@@ -41,6 +41,62 @@ const missingAssetCache = new MemoryCache<true>({
 	name: "plugin-ui.missing-asset",
 });
 
+const NODE_MODULES_SEGMENT = "node_modules";
+
+/**
+ * `resolve(pluginDir)` and the resolved server entry are pure functions of the
+ * (directory, entry) pair, fixed for a plugin's lifetime in this process. The
+ * pair is the cache key, so a reload that moves the directory or renames the
+ * entry derives a fresh value instead of serving a stale one. Bounded FIFO;
+ * evicting an entry only costs a re-derivation.
+ */
+const RESOLVED_PLUGIN_DIR_CACHE_MAX_ENTRIES = 128;
+
+interface ResolvedPluginDir {
+	/** `resolve(pluginDir)` — the canonical root every asset path is checked against. */
+	root: string;
+	/** `resolve(root, entry)` — the plugin's server entry, never servable. */
+	entryPath: string;
+}
+
+const resolvedPluginDirCache = new Map<string, ResolvedPluginDir>();
+
+function resolvePluginDir(pluginDir: string, entry: string): ResolvedPluginDir {
+	const key = `${pluginDir}\0${entry}`;
+	const cached = resolvedPluginDirCache.get(key);
+	if (cached) return cached;
+
+	const root = resolve(pluginDir);
+	const derived: ResolvedPluginDir = { root, entryPath: resolve(root, entry) };
+	resolvedPluginDirCache.set(key, derived);
+	if (resolvedPluginDirCache.size > RESOLVED_PLUGIN_DIR_CACHE_MAX_ENTRIES) {
+		const oldest = resolvedPluginDirCache.keys().next().value;
+		if (oldest !== undefined) resolvedPluginDirCache.delete(oldest);
+	}
+
+	return derived;
+}
+
+/**
+ * Whether any path segment below `root` is `node_modules`. `resolved` is a
+ * `safePath` result, so it is `root` itself or sits under `root + sep`:
+ * scanning the suffix after the root matches the old
+ * `relative(root, resolved).split(sep)` segments without building either.
+ */
+function hasNodeModulesSegment(root: string, resolved: string): boolean {
+	const separator = sep.charCodeAt(0);
+	let segmentStart = root.endsWith(sep) ? root.length : root.length + 1;
+
+	for (let index = segmentStart; index <= resolved.length; index++) {
+		if (index < resolved.length && resolved.charCodeAt(index) !== separator) continue;
+		if (index - segmentStart === NODE_MODULES_SEGMENT.length && resolved.startsWith(NODE_MODULES_SEGMENT, segmentStart)) return true;
+
+		segmentStart = index + 1;
+	}
+
+	return false;
+}
+
 /** Whether the path is a regular file on disk; directories and misses are remembered for one TTL window. */
 async function isServablePluginFile(path: string): Promise<boolean> {
 	if (missingAssetCache.has(path)) return false;
@@ -53,10 +109,10 @@ async function isServablePluginFile(path: string): Promise<boolean> {
 }
 
 /** Whether a path inside a plugin directory is the plugin's own server entry or sits in `node_modules`. */
-function isServerSideAsset(pluginDir: string, resolvedPath: string, entry: string): boolean {
-	if (relativePath(pluginDir, resolvedPath).split(sep).includes("node_modules")) return true;
+function isServerSideAsset(dir: ResolvedPluginDir, resolvedPath: string): boolean {
+	if (hasNodeModulesSegment(dir.root, resolvedPath)) return true;
 
-	return resolvedPath === resolve(pluginDir, entry);
+	return resolvedPath === dir.entryPath;
 }
 
 function safePath(base: string, relative: string): string | null {
@@ -69,10 +125,11 @@ function safePath(base: string, relative: string): string | null {
 /**
  * Resolves an extension-less SPA route to the nearest `index.html` inside the
  * plugin directory (e.g. `dist/ui/report/42` → `dist/ui/report/index.html`),
- * so history-routed bundles work regardless of their entry depth.
+ * so history-routed bundles work regardless of their entry depth. `resolved`
+ * came from `safePath`, so every ancestor down to `root` is inside it and the
+ * walk needs no per-depth subpath re-check.
  */
-async function resolveSpaFallback(pluginDir: string, resolved: string): Promise<string | null> {
-	const root = resolve(pluginDir);
+async function resolveSpaFallback(root: string, resolved: string): Promise<string | null> {
 	let current = resolved;
 
 	for (let depth = 0; depth <= MAX_SPA_FALLBACK_DEPTH; depth++) {
@@ -82,7 +139,7 @@ async function resolveSpaFallback(pluginDir: string, resolved: string): Promise<
 		if (current === root) return null;
 
 		const parent = dirname(current);
-		if (parent === current || !isSubpath(current, root)) return null;
+		if (parent === current) return null;
 
 		current = parent;
 	}
@@ -132,15 +189,16 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			}
 
 			const pluginDir = join(serverConfig.paths.plugins, directoryName);
+			const resolvedDir = resolvePluginDir(pluginDir, runtime.manifest.entry);
 
-			const resolved = safePath(pluginDir, filePath);
+			const resolved = safePath(resolvedDir.root, filePath);
 			if (!resolved) {
 				throw new DomainError("forbidden", "Plugin UI asset path is not allowed", { code: "plugin_ui.forbidden", params: { pluginId } });
 			}
 
 			// The route is public and the UI bundle is a browser module, so the plugin's server-side code
 			// (its entry module and installed dependencies) must never be served from the same directory.
-			if (isServerSideAsset(pluginDir, resolved, runtime.manifest.entry)) {
+			if (isServerSideAsset(resolvedDir, resolved)) {
 				throw new DomainError("forbidden", "Plugin UI asset is server-side code", { code: "plugin_ui.forbidden", params: { pluginId } });
 			}
 
@@ -156,7 +214,7 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			if (!(await isServablePluginFile(resolved))) {
 				// Extension-less request → SPA deep link, serve the nearest index.html.
 				assetPath = null;
-				if (!extension) assetPath = await resolveSpaFallback(pluginDir, resolved);
+				if (!extension) assetPath = await resolveSpaFallback(resolvedDir.root, resolved);
 			}
 			if (!assetPath) {
 				throw new DomainError("not_found", `Plugin UI asset not found: ${filePath}`, {
