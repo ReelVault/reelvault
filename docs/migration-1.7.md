@@ -116,17 +116,17 @@ A coverage test compares the left column with the old route table and the right 
 
 ## Discovery
 
-| Old                                            | New                                                                                                        |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `GET /discover` (index), `GET /discover/top10` | `GET /discover` stays as a documented exception; `/discover/top10` became `/discover/popular`              |
-| **NEW**                                        | `GET /discover/recommendations?type=` (`include=reasons`), `GET /discover/popular?basis&window&type&limit` |
-| "recently added"                               | `GET /metadata?sortBy=recentlyAdded&type=`                                                                 |
-| `GET /discover/upcoming`                       | `GET /calendar?from=&to=`                                                                                  |
-| `GET /discover/random`                         | =                                                                                                          |
-| `GET /search`                                  | = (local search)                                                                                           |
-| `GET /metadata/search/global`                  | `GET /search?types=movie,tv_show`                                                                          |
-| `POST /providers/search`                       | `GET /lookup/metadata?q=&type=&providerId=`                                                                |
-| `POST /subtitles/search`                       | `GET /lookup/subtitles?mediaFileId=&language=`                                                             |
+| Old                                            | New                                                                                                                                                                         |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /discover` (index), `GET /discover/top10` | `GET /discover` is gone: its sections became `/discover/recommendations`, `/discover/trending` and `/discover/recently-added`; `/discover/top10` became `/discover/popular` |
+| **NEW**                                        | `GET /discover/recommendations?type=` (`include=reasons`), `GET /discover/trending`, `GET /discover/recently-added?type=`, `GET /discover/popular?basis&window&type&limit`  |
+| "recently added"                               | `GET /discover/recently-added?type=` (keeps the new-content call-outs)                                                                                                      |
+| `GET /discover/upcoming`                       | `GET /calendar?from=&to=`                                                                                                                                                   |
+| `GET /discover/random`                         | =                                                                                                                                                                           |
+| `GET /search`                                  | = (local search)                                                                                                                                                            |
+| `GET /metadata/search/global`                  | `GET /search?types=movie,tv_show`                                                                                                                                           |
+| `POST /providers/search`                       | `GET /lookup/metadata?q=&type=&providerId=`                                                                                                                                 |
+| `POST /subtitles/search`                       | `GET /lookup/subtitles?mediaFileId=&language=`                                                                                                                              |
 
 ## Catalog
 
@@ -330,7 +330,6 @@ Release conditions: a rate-limit review of the new routes (loading a screen from
 
 ## Documented exceptions to the resource rule
 
-- `GET /discover` is the one sectioned feed. It takes `sections` and a per-section `limit`, is cached per profile for 60 s, and has no per-section resource that matches its ranking. Splitting it needs a home-screen rework in the website and the app, so it is deferred rather than silently kept.
 - Command-style PUT, PATCH and POST routes answer `204`. Two routes keep `{ success }` on purpose: `POST /me/notifications/bulk-update` and `POST /auth/quick-connect/authorize`.
 
 ## Limits review

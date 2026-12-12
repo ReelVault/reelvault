@@ -1,6 +1,9 @@
 import { ProjectedResponseSchema } from "@reelvault/sdk";
 import {
-	DiscoverSectionSchema,
+	DiscoverListQuerySchema,
+	type DiscoverSection,
+	type DiscoverTitles,
+	DiscoverTitlesSchema,
 	RandomPickQuerySchema,
 	RandomPickSchema,
 	Top10QuerySchema,
@@ -12,13 +15,64 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { DiscoverResponseWithNewContentSchema } from "@/api/schemas/catalog/discover.schema";
-import { ClampedNumeric, commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { pickRandom } from "@/services/users/discover/discover-random.service";
 import { discoverTop10Service, TOP10_CACHE_MAX_AGE_SECONDS } from "@/services/users/discover/discover-top10.service";
 import { getUpcomingPage } from "@/services/users/discover/discover-upcoming.service";
+
+interface SectionQuery {
+	limit?: number | undefined;
+	fields?: string | undefined;
+}
+
+function recommendationSection(type: "movie" | "tv_show" | undefined): DiscoverSection {
+	if (type === "movie") return "recommendedMovies";
+	if (type === "tv_show") return "recommendedShows";
+
+	return "recommendations";
+}
+
+function recentSection(type: "movie" | "tv_show" | undefined): DiscoverSection | DiscoverSection[] {
+	if (type === "movie") return "recentlyAddedMovies";
+	if (type === "tv_show") return "recentlyAddedShows";
+
+	return ["recentlyAddedMovies", "recentlyAddedShows"];
+}
+
+/** One discover list: the section rows of the cached per-profile view, with the staleness header. */
+async function listSection(
+	sections: DiscoverSection | DiscoverSection[],
+	query: SectionQuery,
+	profileId: string | undefined,
+	set: { headers: Record<string, string | number | undefined> },
+	withReasons: boolean,
+): Promise<DiscoverTitles> {
+	const wanted = Array.isArray(sections) ? sections : [sections];
+	const result = await discoverService.getDiscoverViewWithMeta(
+		{
+			sections: wanted,
+			...(query.limit === undefined ? {} : { limit: query.limit }),
+			...(query.fields === undefined ? {} : { fields: query.fields }),
+		},
+		profileId,
+	);
+	if (result.stale) set.headers["X-Discover-Stale"] = "1";
+	const rows = wanted.flatMap((section) => result.view[section] ?? []);
+	const data = Array.isArray(sections) ? mergeRecent(rows, query.limit) : rows;
+
+	return withReasons ? { data, reasons: result.view.recommendationReasons ?? [] } : { data };
+}
+
+function addedAt(row: object): string {
+	return "latestMediaCreatedAt" in row && typeof row.latestMediaCreatedAt === "string" ? row.latestMediaCreatedAt : "";
+}
+
+/** Movies and shows merged newest first (by `latestMediaCreatedAt` when it is selected), cut to the limit. */
+function mergeRecent<T extends object>(rows: T[], limit: number | undefined): T[] {
+	return rows.toSorted((a, b) => addedAt(b).localeCompare(addedAt(a))).slice(0, limit ?? 10);
+}
 
 export const discoverRoutes = new Elysia({
 	prefix: "/discover",
@@ -28,36 +82,49 @@ export const discoverRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"discover.response": ProjectedResponseSchema(DiscoverResponseWithNewContentSchema),
+		"discover.titles.response": ProjectedResponseSchema(DiscoverTitlesSchema),
 		"discover.top10.response": ProjectedResponseSchema(Top10ResponseSchema),
 	})
 	.guard({ auth: true, profileRequired: true })
 	.get(
-		"/",
-		async ({ query, profile, set }) => {
-			const result = await discoverService.getDiscoverViewWithMeta(query, profile?.id);
-			if (result.stale) set.headers["X-Discover-Stale"] = "1";
-
-			return result.view;
-		},
+		"/recommendations",
+		({ query, profile, set }) => listSection(recommendationSection(query.type), query, profile?.id, set, query.include === "reasons"),
 		{
-			rateLimit: routeLimit("discover", 30),
-			query: t.Composite([
-				t.Object({
-					limit: t.Optional(ClampedNumeric(1, 50, { default: 10 })),
-					sections: t.Optional(t.Array(DiscoverSectionSchema, { minItems: 1, maxItems: 6 })),
-				}),
-				FieldsSchema,
-			]),
-			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.response" },
-			// The service already caches the per-profile view for 60 s; this caches the
-			// rendered body on top so repeat views skip serialization/validation too.
+			rateLimit: routeLimit("discover-recommendations", 30),
+			query: t.Composite([DiscoverListQuerySchema, FieldsSchema]),
+			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
-				description: "Retrieve items for the home dashboard, including recently added movies and TV shows.",
+				operationId: "listRecommendations",
+				summary: "List recommended titles",
+				description:
+					"Titles recommended to the active profile, best first. `type` limits the list to movies or shows; `include=reasons` adds one reason per title. A list built from a stale snapshot carries `X-Discover-Stale: 1`.",
 			},
 		},
 	)
+	.get("/trending", ({ query, profile, set }) => listSection("trending", query, profile?.id, set, false), {
+		rateLimit: routeLimit("discover-trending", 30),
+		query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema]),
+		response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
+		...cached({ maxAge: 60, private: true }),
+		detail: {
+			operationId: "listTrendingTitles",
+			summary: "List trending titles",
+			description: "Titles most reached by viewers on this server, visible to the active profile.",
+		},
+	})
+	.get("/recently-added", ({ query, profile, set }) => listSection(recentSection(query.type), query, profile?.id, set, false), {
+		rateLimit: routeLimit("discover-recently-added", 30),
+		query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema]),
+		response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
+		...cached({ maxAge: 60, private: true }),
+		detail: {
+			operationId: "listRecentlyAddedTitles",
+			summary: "List recently added titles",
+			description:
+				"Titles whose media was added most recently, with `newContent` and `latestMediaCreatedAt` call-outs. `type` limits the list to movies or shows; both kinds are merged, newest first, when omitted.",
+		},
+	})
 	.get(
 		"/popular",
 		({ query, profile }) => discoverTop10Service.getTop10({ ...query, window: query.window ?? "week" }, undefined, profile?.id),

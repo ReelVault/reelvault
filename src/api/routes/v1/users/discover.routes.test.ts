@@ -489,7 +489,9 @@ test("exposes staleness of a served snapshot on the response header", async () =
 
 	try {
 		const response = await app.handle(
-			new Request("http://localhost/v1/discover", { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
+			new Request("http://localhost/v1/discover/recommendations", {
+				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+			}),
 		);
 
 		expect(response.status).toBe(200);
@@ -502,7 +504,7 @@ test("exposes staleness of a served snapshot on the response header", async () =
 	}
 });
 
-test("keeps the new-content fields on every discover section", async () => {
+test("keeps the new-content fields on every discover list", async () => {
 	const latestMediaCreatedAt = new Date("2026-06-15T12:34:56.000Z");
 	setSystemTime(new Date("2026-06-16T00:00:00.000Z"));
 	const directory = mkdtempSync(join(tmpdir(), "rv-discover-new-content-"));
@@ -530,14 +532,17 @@ test("keeps the new-content fields on every discover section", async () => {
 			false,
 		);
 
-		const response = await app.handle(
-			new Request("http://localhost/v1/discover", { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
-		);
-		const body = (await response.json()) as Record<string, Array<Record<string, unknown>>>;
+		const bodies: Record<string, Array<Record<string, unknown>>> = {};
+		for (const path of ["recommendations", "trending", "recently-added?type=movie"]) {
+			const response = await app.handle(
+				new Request(`http://localhost/v1/discover/${path}`, { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
+			);
+			expect(response.status).toBe(200);
+			bodies[path] = ((await response.json()) as { data: Array<Record<string, unknown>> }).data;
+		}
 
-		expect(response.status).toBe(200);
-		for (const section of ["recentlyAddedMovies", "recommendations", "recommendedMovies", "trending"]) {
-			expect(body[section]?.[0]).toMatchObject({
+		for (const list of Object.values(bodies)) {
+			expect(list[0]).toMatchObject({
 				id: "movie-new",
 				newContent: "title",
 				latestMediaCreatedAt: "2026-06-15T12:34:56.000Z",
