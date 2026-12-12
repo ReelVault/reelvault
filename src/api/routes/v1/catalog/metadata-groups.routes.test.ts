@@ -127,6 +127,65 @@ test("groupBy=genre assigns each title to one group", async () => {
 	expect(body.data.map((row) => row.id)).toEqual(["m-00", "m-90", "m-99", "m-08", "m-20"]);
 });
 
+test("groupBy=genre places multi-genre titles in their smallest genre group, genreless titles last", async () => {
+	const extra = [
+		{ id: "m-multi", title: "Middle", date: "2021-05-01" },
+		{ id: "m-early", title: "Aaa First", date: "2021-06-01" },
+		{ id: "m-tie-a", title: "Same Title", date: "2021-07-01" },
+		{ id: "m-tie-b", title: "Same Title", date: "2021-08-01" },
+	] as const;
+	await insertLibraries(client(), [{ id: "lib-empty", name: "Empty", type: "movies" }]);
+	await insertLibraryPaths(client(), [{ id: "lp-empty", libraryId: "lib-empty", stableKey: "lp-empty", path: "/empty" }]);
+	await insertMetadata(
+		client(),
+		extra.map((title) => ({
+			id: title.id,
+			stableKey: title.id,
+			title: title.title,
+			type: "movie" as const,
+			releaseDate: title.date,
+			latestMediaCreatedAt: new Date("2024-01-01T00:00:00.000Z"),
+		})),
+	);
+	await client()
+		.insert(schema.movies)
+		.values(extra.map((title) => ({ id: `movie-${title.id}`, stableKey: `movie-${title.id}`, metadataId: title.id })));
+	await insertMediaFiles(
+		client(),
+		extra.map((title) => ({
+			id: `f-${title.id}`,
+			libraryId: "lib-a",
+			metadataId: title.id,
+			movieId: `movie-${title.id}`,
+			filePath: `/alpha/${title.id}.mkv`,
+			fileName: `${title.id}.mkv`,
+		})),
+	);
+	await client()
+		.insert(schema.metadataGenres)
+		.values([
+			{ metadataId: "m-multi", genreId: "g-drama" },
+			{ metadataId: "m-multi", genreId: "g-action" },
+			{ metadataId: "m-tie-a", genreId: "g-drama" },
+			{ metadataId: "m-tie-b", genreId: "g-drama" },
+		]);
+
+	const { status, body } = await get("?groupBy=genre&limit=20");
+
+	expect(status).toBe(200);
+	// The empty library (path, no files) contributes no titles.
+	expect(body.total).toBe(9);
+	expect(body.groups).toEqual([
+		{ key: "g-action", label: "Action", count: 3 },
+		{ key: "g-drama", label: "Drama", count: 4 },
+		{ key: "unknown", label: "Unknown", count: 2 },
+	]);
+	// m-multi belongs to g-action (its smallest genre id) ahead of Omega by title;
+	// the Same Title pair ties on title and breaks by id; genreless titles
+	// stay last even though "Aaa First" sorts first by title.
+	expect(body.data.map((row) => row.id)).toEqual(["m-multi", "m-00", "m-90", "m-99", "m-08", "m-tie-a", "m-tie-b", "m-early", "m-20"]);
+});
+
 test("group counts stay whole-result while paging runs inside groups", async () => {
 	const expectedGroups = [
 		{ key: "1990", label: "1990s", count: 2 },
