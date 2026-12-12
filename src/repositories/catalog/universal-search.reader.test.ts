@@ -9,7 +9,7 @@ import {
 	insertPeople,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { searchUniversal } from "./universal-search.reader";
+import { clearUniversalSearchNamedCache, searchUniversal } from "./universal-search.reader";
 
 const db = useTestDatabase();
 
@@ -155,6 +155,27 @@ describe("universal search paging", () => {
 		const page = await searchUniversal({ q: "matrix", page: 4, limit: 2 });
 
 		expect(page).toMatchObject({ data: [], page: 4, limit: 2, total: 5, totalPages: 3, hasMore: false });
+	});
+});
+
+describe("universal search named cache", () => {
+	test("sees a new named match after a catalog write clears the cached matches", async () => {
+		await insertGenres(db.client(), [{ id: "genre-1", stableKey: "genre:matrix-a", name: "Matrix Genre" }]);
+
+		const first = await searchUniversal({ q: "matrix", types: ["genre"], page: 1, limit: 20 });
+		expect(first.total).toBe(1);
+		expect(first.data.map((hit) => hit.title)).toEqual(["Matrix Genre"]);
+
+		const repeated = await searchUniversal({ q: "matrix", types: ["genre"], page: 1, limit: 20 });
+		expect(repeated.total).toBe(1);
+		expect(repeated.data.map((hit) => hit.title)).toEqual(["Matrix Genre"]);
+
+		await insertGenres(db.client(), [{ id: "genre-2", stableKey: "genre:matrix-b", name: "Matrix Genre 2" }]);
+		clearUniversalSearchNamedCache();
+
+		const refreshed = await searchUniversal({ q: "matrix", types: ["genre"], page: 1, limit: 20 });
+		expect(refreshed.total).toBe(2);
+		expect(refreshed.data.map((hit) => hit.title)).toEqual(["Matrix Genre", "Matrix Genre 2"]);
 	});
 });
 

@@ -1,6 +1,7 @@
 import type { BulkRefreshItem } from "@reelvault/sdk/common";
 import type { ProviderSeasonResult } from "@reelvault/sdk/plugin";
 import { providerService } from "@/plugins/capabilities/provider.service";
+import { clearUniversalSearchNamedCache } from "@/repositories/catalog/universal-search.reader";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { CATALOG_LIST_PATH_PREFIXES, invalidateResponseBodiesForPathPrefixes } from "@/utils/cache/response-body.cache";
 import { errorCodeOf } from "@/utils/errors/domain.errors";
@@ -57,6 +58,9 @@ export function fallbackEpisodeExternalId(metadataId: string, seasonNumber: numb
 
 /** Flushes cached catalog list responses after a write that changes what they embed. */
 export function invalidateCatalogLists(): void {
+	// Named-entity rows (companies/genres/keywords/collections CRUD) feed
+	// universal search too, so their cached matches retire with the lists.
+	clearUniversalSearchNamedCache();
 	invalidateResponseBodiesForPathPrefixes(CATALOG_LIST_PATH_PREFIXES);
 }
 
