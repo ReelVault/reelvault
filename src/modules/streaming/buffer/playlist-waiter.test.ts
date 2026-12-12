@@ -9,6 +9,7 @@ import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.proce
 import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
+import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { PlaylistWaiter } from "./playlist.waiter";
@@ -220,6 +221,36 @@ describe("playlist waiter", () => {
 		const failure: unknown = await waiter.waitForPlaylist("s1", 60, async () => false).catch((error: unknown) => error);
 
 		expect(failure).toMatchObject({ category: "timeout", code: "playlist_generation_timeout" });
+	});
+});
+
+describe("playlist waiter when storage is degraded or the client disconnects", () => {
+	test("raises storage.unavailable for a playlist on a degraded root instead of reporting the process missing", async () => {
+		const { waiter } = createWaiter("degraded-root");
+		registerStorageHealthPort({
+			getRootForPath: () => root,
+			isRootDegraded: () => true,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+
+		try {
+			await expect(waiter.waitForPlaylist("s1", 5_000, () => Promise.resolve(false))).rejects.toMatchObject({
+				category: "internal",
+				code: "storage.unavailable",
+			});
+		} finally {
+			registerStorageHealthPort(undefined);
+		}
+	});
+
+	test("rejects with the client disconnect while the playlist of a pending reservation is still missing", async () => {
+		const { waiter } = createWaiter("pending-aborted", { pending: true });
+		const controller = new AbortController();
+		const reason = new Error("client gone");
+		controller.abort(reason);
+
+		await expect(waiter.waitForPlaylist("s1", 60_000, () => Promise.resolve(false), controller.signal)).rejects.toBe(reason);
 	});
 });
 

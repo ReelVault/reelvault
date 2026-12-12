@@ -58,6 +58,7 @@
 
 ### Performance
 
+- **Segment and playlist existence checks stop building full stats** — a bounded `exists()` behind the same storage-health gate replaces the stat probe. Existing file: **~10 → ~1.65 µs**, missing: **~12.5 → ~2.2 µs**, about **7.6 µs less per segment request**; outcomes identical, including degraded storage.
 - **Keyframe lookup parses each packet once** — the cache-hit path fuses the filter and the pick into a single bounded pass instead of parsing every packet twice and allocating an intermediate array. 600 packets: **21,592 → 9,064 ns per pick** (−58%, 2.38×); 232 golden cases identical.
 - **Playlist reads share one cache entry** — the streaming manager and the cushion waiter now pass the session generation like the playlist service does, so their reads hit the generation-keyed entry instead of forcing a re-read and re-parse. Five interleaved reads: **~5 misses / 2.3 ms → 1 miss + 4 hits / 0.52 ms** on an 1,800-segment playlist; raw, rewritten and analysis outputs are byte-identical.
 - **CAST link signing derives its key once per secret** — the HKDF output is memoized like the existing secret crypto helper. Mint: **~1,490 → ~585 ns** (−62%), full verify: **~1,890 → ~1,014 ns** (−46%); tokens are byte-identical, including after a secret change.

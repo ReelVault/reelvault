@@ -1,5 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { file } from "bun";
+import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { SegmentLookup, type SegmentWaitContext } from "./segment.lookup";
 
 /**
@@ -128,6 +132,77 @@ describe("segment lookup", () => {
 		await expect(lookup.find(createContext({ filePath: "/tmp/session-1/seg_5.m4s/enoent" }))).rejects.toMatchObject({
 			category: "timeout",
 			code: "stream.segment_removed",
+		});
+	});
+});
+
+describe("segment lookup against the real filesystem", () => {
+	const temporaryDirectories: string[] = [];
+
+	afterEach(async () => {
+		registerStorageHealthPort(undefined);
+		await Promise.all(temporaryDirectories.splice(0).map(async (directory) => await rm(directory, { recursive: true, force: true })));
+	});
+
+	function createRealLookup(): SegmentLookup {
+		return new SegmentLookup({ initialWaitMs: 30, seekWaitMs: 30 });
+	}
+
+	async function createSessionDir(): Promise<string> {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-segment-lookup-"));
+		temporaryDirectories.push(directory);
+
+		return directory;
+	}
+
+	test("returns the generated segment file when it is on disk", async () => {
+		const directory = await createSessionDir();
+		const filePath = join(directory, "seg_5.m4s");
+		await writeFile(filePath, "segment-bytes");
+
+		const result = await createRealLookup().find(createContext({ filePath }));
+
+		expect(result?.name).toBe(filePath);
+	});
+
+	test("serves a segment that is already on disk to a disconnected client", async () => {
+		const directory = await createSessionDir();
+		const filePath = join(directory, "seg_5.m4s");
+		await writeFile(filePath, "segment-bytes");
+		const controller = new AbortController();
+		controller.abort(new Error("client gone"));
+
+		const result = await createRealLookup().find(createContext({ filePath, signal: controller.signal }));
+
+		expect(result?.name).toBe(filePath);
+	});
+
+	test("treats a directory at the segment path as a segment that is not generated yet", async () => {
+		const directory = await createSessionDir();
+		const filePath = join(directory, "seg_5.m4s");
+		await mkdir(filePath);
+
+		await expect(createRealLookup().find(createContext({ filePath, isNearActiveWindow: true }))).rejects.toMatchObject({
+			category: "not_found",
+			code: "stream.segment_not_ready",
+			params: { segment: "seg_5.m4s" },
+		});
+	});
+
+	test("raises storage.unavailable for a segment on a degraded root instead of reporting it missing", async () => {
+		const directory = await createSessionDir();
+		const filePath = join(directory, "seg_5.m4s");
+		await writeFile(filePath, "segment-bytes");
+		registerStorageHealthPort({
+			getRootForPath: () => directory,
+			isRootDegraded: () => true,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+
+		await expect(createRealLookup().find(createContext({ filePath, isNearActiveWindow: true }))).rejects.toMatchObject({
+			category: "internal",
+			code: "storage.unavailable",
 		});
 	});
 });

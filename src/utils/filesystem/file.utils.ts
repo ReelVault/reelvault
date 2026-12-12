@@ -227,6 +227,31 @@ export async function checkFileExistence(path: string): Promise<"exists" | "miss
 	}
 }
 
+/**
+ * Existence probe for paths that are regular files when present (ffmpeg
+ * segments and playlists): a bounded `exists()` instead of a full stat.
+ * Semantics otherwise match {@link fileExists} — a degraded root raises
+ * `storage.unavailable`, and a probe that times out (dead mount) answers
+ * `false` so the caller waits and polls instead of wedging. One divergence:
+ * a directory answers `false` here where the stat probe answers `true`, so
+ * callers must only pass file paths.
+ */
+export async function boundedFileExists(path: string): Promise<boolean> {
+	const health = getStorageHealthPort();
+	if (health?.isRootDegraded(path)) throw storageUnavailableError(path);
+
+	try {
+		return await withStorageHealth(path, (target) => bunFile(target).exists(), { label: `exists ${path}` });
+	} catch (error) {
+		// A hung probe (dead NFS/CIFS) reads as not-yet-there, never as a
+		// wedged caller; the timeout was already recorded against storage.
+		if (error instanceof PromiseTimeoutError) return false;
+		if (error instanceof DomainError && error.code === "storage.unavailable") throw error;
+
+		return false;
+	}
+}
+
 export async function writeFile(path: string, content: string | object | Buffer | ArrayBuffer | Uint8Array): Promise<boolean> {
 	try {
 		const isBinary = Buffer.isBuffer(content) || content instanceof ArrayBuffer || content instanceof Uint8Array;

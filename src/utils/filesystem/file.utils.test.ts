@@ -8,6 +8,7 @@ import { registerStorageHealthPort, type StorageHealthPort } from "@/utils/stora
 import { stubFetch } from "../../../tests/helpers/fetch-stub.helper";
 import { removeTree } from "./directory.utils";
 import {
+	boundedFileExists,
 	checkFileExistence,
 	consumeStreamBounded,
 	deleteFile,
@@ -337,6 +338,58 @@ describe("checkFileExistence", () => {
 
 		// A name past the filesystem limit fails with ENAMETOOLONG, which says nothing about whether the file exists.
 		expect(await checkFileExistence(join(directory, "x".repeat(300)))).toBe("unavailable");
+	});
+});
+
+describe("boundedFileExists", () => {
+	test("answers true for a present file and false for an absent one", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const present = join(directory, "seg_0.m4s");
+		await write(present, "x");
+
+		expect(await boundedFileExists(present)).toBe(true);
+		expect(await boundedFileExists(join(directory, "seg_9.m4s"))).toBe(false);
+	});
+
+	test("answers false for a directory where the stat probe answers true", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+
+		expect(await boundedFileExists(directory)).toBe(false);
+		expect(await fileExists(directory)).toBe(true);
+	});
+
+	test("answers false for a path nested under a regular file", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const present = join(directory, "seg_0.m4s");
+		await write(present, "x");
+
+		expect(await boundedFileExists(join(present, "child.m4s"))).toBe(false);
+	});
+
+	test("answers false for an overlong path name", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+
+		expect(await boundedFileExists(join(directory, "x".repeat(300)))).toBe(false);
+	});
+
+	test("raises storage.unavailable from a degraded root instead of answering false", async () => {
+		const root = "/reelvault-no-such-mount";
+		registerStorageHealthPort({
+			getRootForPath: () => root,
+			isRootDegraded: () => true,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+
+		try {
+			await expect(boundedFileExists(join(root, "seg_0.m4s"))).rejects.toMatchObject({ category: "internal", code: "storage.unavailable" });
+		} finally {
+			registerStorageHealthPort(undefined);
+		}
 	});
 });
 

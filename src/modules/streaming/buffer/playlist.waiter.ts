@@ -9,7 +9,7 @@ import { PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils
 import { CancellationError, delay, linkSignals } from "@/utils/async/cancellation.utils";
 import { raceWithAbort, waitForFile } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { fileExists } from "@/utils/filesystem/file.utils";
+import { boundedFileExists, fileExists } from "@/utils/filesystem/file.utils";
 import { isNullish } from "@/utils/types/type.utils";
 
 /** A promise for the branch of a race that must stay silent. */
@@ -78,7 +78,7 @@ export class PlaylistWaiter {
 	): Promise<void> {
 		const playlistPath = this.getFilePath(sessionId, PLAYLIST_FILE_NAME);
 
-		if (!(await fileExists(playlistPath))) {
+		if (!(await boundedFileExists(playlistPath))) {
 			let session = this.store.get(sessionId);
 			const exitCode = session?.process?.exitCode ?? null;
 			if (session && !isNullish(exitCode) && session.process) {
