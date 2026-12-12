@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { ImageQuality } from "@reelvault/sdk/common";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { reencodeImage } from "@/integrations/sharp/sharp.actions";
 import {
 	EXPORTED_TITLE_BACKDROP_NAME,
@@ -17,18 +18,51 @@ import { assertEpisodeBaseName, seasonFileName } from "./sidecar-path.policy";
 
 const JPEG_QUALITY: ImageQuality = 85;
 
+/** Signatures of the last successful export of one target file. */
+export interface SidecarExportStamp {
+	sourceSignature: string;
+	targetSignature: string;
+}
+
 /**
- * Signatures of the last successful export per target file. Metadata mutations
- * re-save constantly; when both the source and the exported file are unchanged
- * (size + mtime), the re-encode is skipped entirely. A target replaced or a
- * source updated changes its signature and forces a fresh export. Bounded; a
- * deleted target misses and is re-exported.
+ * Metadata mutations re-save constantly; when both the source and the exported
+ * file are unchanged (size + mtime), the re-encode is skipped entirely. A
+ * target replaced or a source updated changes its signature and forces a fresh
+ * export. Bounded; a deleted target misses and is re-exported.
+ *
+ * One stamp per exported file, and a title export writes poster + backdrop, so
+ * holding a 10,000-title library takes 20,000 stamps; at the previous 2,048 a
+ * catalog-wide refresh missed on every unchanged image and re-encoded it
+ * (~25 ms poster, ~40 ms backdrop). Measured entry cost is ~400 B (target path
+ * plus two short signature strings), so the cap costs ~8 MiB at most: 10,000
+ * entries per GiB (~4 MiB, ~0.4% of RAM) up to the cap, reached from 2 GiB;
+ * unknown RAM keeps the previous 2,048 floor. Eviction only ever costs a
+ * re-encode — the miss path still compares bytes before writing — so a larger
+ * library degrades to CPU cost, never to wrong files.
  */
-const exportStamps = new MemoryCache<{ sourceSignature: string; targetSignature: string }>({
-	ttlMs: -1,
-	maxSize: 2048,
-	name: "sidecar-artwork-export",
-});
+const EXPORT_STAMP_ENTRIES_PER_GIB = 10_000;
+const EXPORT_STAMP_MIN_ENTRIES = 2048;
+const EXPORT_STAMP_MAX_ENTRIES = 20_000;
+
+export function sidecarExportStampCacheMaxSize(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(EXPORT_STAMP_ENTRIES_PER_GIB, EXPORT_STAMP_MIN_ENTRIES, EXPORT_STAMP_MAX_ENTRIES);
+}
+
+export interface SidecarExportStampCacheOptions {
+	readonly resources?: Pick<SystemResourcesService, "getRamScaled">;
+	readonly maxSize?: number;
+}
+
+/** The export-stamp cache; injectable so a test can bound it without touching host RAM. */
+export function createSidecarExportStampCache(options: SidecarExportStampCacheOptions = {}): MemoryCache<SidecarExportStamp> {
+	return new MemoryCache<SidecarExportStamp>({
+		ttlMs: -1,
+		maxSize: options.maxSize ?? sidecarExportStampCacheMaxSize(options.resources ?? systemResourcesService),
+		name: "sidecar-artwork-export",
+	});
+}
+
+const exportStamps = createSidecarExportStampCache();
 
 type ReencodeImage = (input: Buffer | string, quality: ImageQuality, signal?: AbortSignal) => Promise<Buffer>;
 type VersionSignature = (path: string) => Promise<string>;
@@ -37,6 +71,8 @@ interface SidecarArtworkExporterDependencies {
 	reencodeImage: ReencodeImage;
 	/** Injectable so a scan can count the stats an artwork export issues. */
 	versionSignature?: VersionSignature | undefined;
+	/** Injectable so a test can bound the stamp cache instead of the host-sized one. */
+	stampCache?: MemoryCache<SidecarExportStamp> | undefined;
 }
 
 const defaultDependencies: SidecarArtworkExporterDependencies = {
@@ -136,8 +172,9 @@ export class SidecarArtworkExporter implements SidecarArtworkWriter {
 
 	private async exportFile(sourcePath: string, targetPath: string): Promise<string | undefined> {
 		const versionSignature = this.dependencies.versionSignature ?? fileVersionSignature;
+		const stampCache = this.dependencies.stampCache ?? exportStamps;
 		const [sourceSignature, targetSignature] = await Promise.all([versionSignature(sourcePath), versionSignature(targetPath)]);
-		const cached = exportStamps.get(targetPath);
+		const cached = stampCache.get(targetPath);
 		// Both files untouched since the last export — nothing to re-encode.
 		if (cached && targetSignature !== "" && cached.sourceSignature === sourceSignature && cached.targetSignature === targetSignature) {
 			return undefined;
@@ -151,13 +188,13 @@ export class SidecarArtworkExporter implements SidecarArtworkWriter {
 		// next save skips the re-encode too.
 		const written = await writeSidecarFileIfChanged(targetPath, contents);
 		if (!written) {
-			exportStamps.set(targetPath, { sourceSignature, targetSignature });
+			stampCache.set(targetPath, { sourceSignature, targetSignature });
 
 			return undefined;
 		}
 
 		const writtenStats = await getFileStats(targetPath);
-		if (writtenStats) exportStamps.set(targetPath, { sourceSignature, targetSignature: fileStatSignature(writtenStats) });
+		if (writtenStats) stampCache.set(targetPath, { sourceSignature, targetSignature: fileStatSignature(writtenStats) });
 
 		return targetPath;
 	}

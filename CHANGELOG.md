@@ -119,6 +119,7 @@
 
 ### Performance
 
+- **The sidecar-artwork stamp cache grows with the library instead of thrashing** — sized from available RAM (10k entries/GiB, min 2,048, max 20,000; unknown RAM keeps the old size). A repeat pass over 10,000 titles re-encodes **20,000 → 0** JPEGs, for at most ~8 MiB of cache (~0.4% of a 2 GiB host).
 - **Plugin frame and sprite extraction share the heavy-subprocess budget** — their ffmpeg batches now take the same semaphore as analyses: two concurrent sprite builds peak at the budget (4 → 2 processes) instead of oversubscribing, a single caller is unchanged, and frames/sprites are byte-identical.
 - **A season queue loads library policy once instead of per episode** — path-policy entries are loaded once per operation and the route access checker resolves the profile policy once, with hook and transaction still per episode. 10-episode season: **95 → 86** statements; per-episode outcomes and order are pinned byte-identically.
 - **Downloads no longer upscale SD sources** — the re-encode filter caps the scale at the source size (even-truncated, aspect preserved) while the shared frame-extraction filter is untouched. Encode: 640×360 **2.11 → 0.58 s** (−72.5%), 854×480 **2.15 → 0.99 s** (−53.7%), output size ~−1%; the dimension matrix is pinned with real ffmpeg runs, portrait and odd sizes included.

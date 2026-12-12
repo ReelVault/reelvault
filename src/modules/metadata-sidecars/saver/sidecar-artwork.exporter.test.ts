@@ -3,10 +3,12 @@ import { mkdir, mkdtemp, readdir, readFile, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
+import { SystemResourcesService } from "@/config/system-resources.service";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { SidecarArtworkExporter } from "./sidecar-artwork.exporter";
+import { createSidecarExportStampCache, SidecarArtworkExporter, sidecarExportStampCacheMaxSize } from "./sidecar-artwork.exporter";
 
 const db = useTestDatabase();
 
@@ -233,6 +235,61 @@ describe("SidecarArtworkExporter re-exports changed files", () => {
 
 			expect(second).toEqual([join(target, "poster.jpg")]);
 			expect(await readFile(join(target, "poster.jpg"), "utf8")).toBe("jpeg-3");
+		} finally {
+			await removeTree(directory);
+		}
+	});
+});
+
+describe("SidecarArtworkExporter stamp cache", () => {
+	test("sizes the stamp cache to a 10,000-title library from installed memory", () => {
+		const atGiB = (gib: number): SystemResourcesService => new SystemResourcesService({ totalMemoryKiB: () => gib * MIB });
+
+		// Two stamps per title (poster + backdrop): 20,000 entries hold 10,000 titles.
+		expect(sidecarExportStampCacheMaxSize(new SystemResourcesService({ totalMemoryKiB: () => undefined }))).toBe(2048);
+		expect(sidecarExportStampCacheMaxSize(atGiB(1))).toBe(10_000);
+		expect(sidecarExportStampCacheMaxSize(atGiB(2))).toBe(20_000);
+		expect(sidecarExportStampCacheMaxSize(atGiB(8))).toBe(20_000);
+		expect(createSidecarExportStampCache({ resources: atGiB(8) }).stats().maxSize).toBe(20_000);
+	});
+
+	test("re-encodes the oldest season poster after the stamp cache evicts it and skips a retained one", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-artwork-"));
+		try {
+			await mkdir(join(directory, "sources"));
+			await mkdir(join(directory, "target"));
+			const first = await createImage(join(directory, "sources", "first.webp"));
+			const second = await createImage(join(directory, "sources", "second.webp"));
+			const third = await createImage(join(directory, "sources", "third.webp"));
+			const target = join(directory, "target");
+			let encodes = 0;
+			const exporter = new SidecarArtworkExporter({
+				reencodeImage: () => {
+					encodes++;
+
+					return Promise.resolve(Buffer.from(`jpeg-${encodes}`));
+				},
+				stampCache: createSidecarExportStampCache({ maxSize: 2 }),
+			});
+
+			expect(await exporter.saveSeasonArtwork({ imageId: first, directory: target, seasonNumber: 1 })).toEqual([
+				join(target, "season01-poster.jpg"),
+			]);
+			expect(await exporter.saveSeasonArtwork({ imageId: second, directory: target, seasonNumber: 2 })).toEqual([
+				join(target, "season02-poster.jpg"),
+			]);
+			expect(await exporter.saveSeasonArtwork({ imageId: third, directory: target, seasonNumber: 3 })).toEqual([
+				join(target, "season03-poster.jpg"),
+			]);
+			expect(encodes).toBe(3);
+
+			expect(await exporter.saveSeasonArtwork({ imageId: first, directory: target, seasonNumber: 1 })).toEqual([
+				join(target, "season01-poster.jpg"),
+			]);
+			expect(await readFile(join(target, "season01-poster.jpg"), "utf8")).toBe("jpeg-4");
+			expect(await exporter.saveSeasonArtwork({ imageId: third, directory: target, seasonNumber: 3 })).toEqual([]);
+			expect(await readFile(join(target, "season03-poster.jpg"), "utf8")).toBe("jpeg-3");
+			expect(encodes).toBe(4);
 		} finally {
 			await removeTree(directory);
 		}
