@@ -78,10 +78,15 @@ test("the default details view keeps the historical key order and statement coun
 	expect(baseline.seasons.flatMap((season) => season.episodes.map((episode) => episode.id))).toEqual(["ep-1", "ep-2"]);
 	expect(baseline.specialsCount).toBe(0);
 	expect(baseline.actions).toEqual(explicit.actions);
-	// The default path runs the historical aggregate; the opt-in related reads
-	// (similar/collection) are the only statements an explicit request adds.
-	expect(baselineStatements).toBeLessThanOrEqual(10);
-	expect(db.statements()).toBeGreaterThan(baselineStatements);
+	// Logger-counted statements, cold caches: the merged detail row, the profile
+	// read, the smart-play preferences, the details bundle, the watchlist and the
+	// rating. The explicit call reuses the profile/preferences caches the baseline
+	// warmed, and its opt-in similar read adds the crew-role title scan plus the
+	// fallback ranking (the crew-credit scan streams through a raw cursor the
+	// logger does not count; the fixture's title has no collection, so the
+	// collection read adds none). Both calls therefore count six.
+	expect(baselineStatements).toBe(6);
+	expect(db.statements()).toBe(6);
 });
 
 test("fields project only metadata, leaving the other sections full", async () => {

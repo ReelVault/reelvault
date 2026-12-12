@@ -7,6 +7,10 @@ import { MIB } from "@/utils/bytes/bytes.utils";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+import {
+	type RecommendationDocumentFrequency,
+	RecommendationDocumentFrequencyBuilder,
+} from "@/utils/recommendation/recommendation-document-frequency.utils";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isRecord } from "@/utils/types/type.utils";
@@ -36,6 +40,14 @@ interface PendingSave {
 	generatedAt: number;
 }
 
+/** The parsed snapshot for one exact file state; staleness is recomputed per load, so only the parse is memoized. */
+interface MemoizedSnapshot {
+	path: string;
+	mtimeMs: number;
+	size: number;
+	snapshot: PersistedRecommendationCensus;
+}
+
 function isNumber(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value);
 }
@@ -53,12 +65,34 @@ function parsePairs(value: unknown): Map<string, number> | null {
 	return pairs;
 }
 
+/**
+ * Parses the persisted document frequencies into the interned arrays the
+ * census keeps in memory. Pairs arrive in the order they were written (the
+ * builder sorts when they do not), and a key without a known feature kind
+ * makes the whole snapshot a miss, exactly like a malformed pair.
+ */
+function parseDocumentFrequency(value: unknown): RecommendationDocumentFrequency | null {
+	if (!Array.isArray(value)) return null;
+
+	const builder = new RecommendationDocumentFrequencyBuilder();
+	for (const entry of value) {
+		if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || !isNumber(entry[1])) return null;
+		if (!builder.addKeyed(entry[0], entry[1])) return null;
+	}
+
+	return builder.build();
+}
+
+function isSnapshotStale(generatedAt: number, now: number, dirty: boolean): boolean {
+	return now - generatedAt >= HOUR || dirty;
+}
+
 function parseSnapshot(raw: string, now: number, dirty: boolean): PersistedRecommendationCensus | null {
 	const parsed = safeParseJson(raw);
 	if (!isRecord(parsed) || parsed.version !== STORE_VERSION) return null;
 	if (!(isNumber(parsed.generatedAt) && isNumber(parsed.totalTitles) && isNumber(parsed.globalMeanRating))) return null;
 
-	const documentFrequency = parsePairs(parsed.documentFrequency);
+	const documentFrequency = parseDocumentFrequency(parsed.documentFrequency);
 	const keywordConcentration = parsePairs(parsed.keywordConcentration);
 	const roleWeights = parsePairs(parsed.roleWeights);
 	if (!(documentFrequency && keywordConcentration && roleWeights)) return null;
@@ -72,7 +106,7 @@ function parseSnapshot(raw: string, now: number, dirty: boolean): PersistedRecom
 			roleWeights,
 		},
 		generatedAt: parsed.generatedAt,
-		stale: now - parsed.generatedAt >= HOUR || dirty,
+		stale: isSnapshotStale(parsed.generatedAt, now, dirty),
 	};
 }
 
@@ -87,6 +121,7 @@ export class RecommendationCensusStore {
 	private clock: () => number;
 	private saving: Promise<void> | null = null;
 	private pending: PendingSave | null = null;
+	private memoized: MemoizedSnapshot | null = null;
 	private dirtyRevision = 0;
 	/** One marker write per dirty cycle: a scan calls markDirty() for every file. */
 	private dirtyMarkerPresent = false;
@@ -123,15 +158,33 @@ export class RecommendationCensusStore {
 	load(): PersistedRecommendationCensus | null {
 		try {
 			const path = this.path();
+			const stat = statSync(path);
 			// Cap the file before parsing it: a truncated or hostile file must not
 			// turn a cache read into a large allocation.
-			if (statSync(path).size > MAX_SNAPSHOT_BYTES) return null;
+			if (stat.size > MAX_SNAPSHOT_BYTES) return null;
 
 			const dirty = existsSync(this.dirtyPath());
 			if (dirty) this.dirtyMarkerPresent = true;
 
-			return parseSnapshot(readFileSync(path, "utf8"), this.clock(), dirty);
+			const memoized = this.memoized;
+			if (memoized?.path === path && memoized.mtimeMs === stat.mtimeMs && memoized.size === stat.size) {
+				return {
+					stats: memoized.snapshot.stats,
+					generatedAt: memoized.snapshot.generatedAt,
+					stale: isSnapshotStale(memoized.snapshot.generatedAt, this.clock(), dirty),
+				};
+			}
+
+			const parsed = parseSnapshot(readFileSync(path, "utf8"), this.clock(), dirty);
+			this.memoized = null;
+			if (parsed) {
+				this.memoized = { path, mtimeMs: stat.mtimeMs, size: stat.size, snapshot: parsed };
+			}
+
+			return parsed;
 		} catch {
+			this.memoized = null;
+
 			return null;
 		}
 	}
@@ -154,6 +207,8 @@ export class RecommendationCensusStore {
 					// awaits: sequential — the directory must exist before the atomic rename into it
 					await createDirectory(this.directoryProvider());
 					await writeFileAtomic(this.path(), JSON.stringify(this.encode(next)), { chmod: 0o600 });
+					// The memo keyed the old file state; drop it only once the new snapshot is in place.
+					this.memoized = null;
 					// A write landing during the rename keeps its marker for the next refresh.
 					if (this.dirtyRevision === revisionAtWrite) this.removeDirtyMarker();
 				}
@@ -170,6 +225,7 @@ export class RecommendationCensusStore {
 
 	/** Drops the snapshot and its marker. */
 	clear(): void {
+		this.memoized = null;
 		this.pending = null;
 		this.dirtyRevision += 1;
 		this.dirtyMarkerPresent = false;
