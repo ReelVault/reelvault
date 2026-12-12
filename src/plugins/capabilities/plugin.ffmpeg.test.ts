@@ -88,6 +88,34 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 	return { promise, resolve: settle };
 }
 
+/** Holds every ffmpeg spawn at `gate` while counting how many run at once. */
+function stubGatedRunToCompletion(gate: { promise: Promise<void> }): { readonly entered: number; readonly peak: number } {
+	const state = { entered: 0, peak: 0 };
+	activeStubs.push(
+		stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
+			state.entered++;
+			state.peak = Math.max(state.peak, state.entered);
+			await gate.promise;
+			for (const arg of args) {
+				if (OUTPUT_FILE_RE.test(arg)) writeFileSync(arg, Buffer.from(FAKE_FRAME_BYTES));
+			}
+			state.entered--;
+
+			return { exitCode: 0, stdout: new Uint8Array(), stderr: "" };
+		}),
+	);
+
+	return state;
+}
+
+/** Lets queued calls finish their pre-semaphore work (validation, media lookup) and reach the semaphore. */
+async function letQueuedWorkReachSemaphore(): Promise<void> {
+	for (let turn = 0; turn < 30; turn++)
+		await new Promise<void>((resolve) => {
+			setImmediate(resolve);
+		});
+}
+
 describe("pluginFfmpegService.runAnalyse", () => {
 	test("hands ffmpeg the 1000 ms timeout floor when a plugin asks for less", async () => {
 		const stub = stubMethod(ffMpegService, "runToCompletion", () => Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: "" }));
@@ -166,6 +194,52 @@ describe("pluginFfmpegService.extractFrame", () => {
 		expect(contentBytes(frame.content)).toBe(FAKE_FRAME_BYTES.length);
 	});
 
+	test("runs only one frame extraction at a time when the heavy-subprocess budget is one", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getHeavySubprocessConcurrency", () => 1));
+		const gate = deferred();
+		const state = stubGatedRunToCompletion(gate);
+
+		const runs = [1, 2, 3].map(() => pluginFfmpegService.extractFrame({ mediaFileId, timeMs: 1_000, width: 320 }));
+
+		try {
+			await letQueuedWorkReachSemaphore();
+			expect(state.entered).toBe(1);
+			expect(state.peak).toBe(1);
+		} finally {
+			gate.resolve();
+		}
+		const frames = await Promise.all(runs);
+		expect(frames.map((frame) => frame.contentType)).toEqual(["image/webp", "image/webp", "image/webp"]);
+		expect(frames.map((frame) => contentBytes(frame.content))).toEqual([
+			FAKE_FRAME_BYTES.length,
+			FAKE_FRAME_BYTES.length,
+			FAKE_FRAME_BYTES.length,
+		]);
+		expect(state.peak).toBe(1);
+	});
+
+	test("extracts a frame only after a running analysis releases the heavy-subprocess budget", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getHeavySubprocessConcurrency", () => 1));
+		const gate = deferred();
+		const state = stubGatedRunToCompletion(gate);
+
+		const analyse = pluginFfmpegService.runAnalyse(["-i", await libraryInput(), "-f", "null", "-"]);
+		const frameRun = pluginFfmpegService.extractFrame({ mediaFileId, timeMs: 1_000, width: 320 });
+
+		try {
+			await letQueuedWorkReachSemaphore();
+			expect(state.entered).toBe(1);
+			expect(state.peak).toBe(1);
+		} finally {
+			gate.resolve();
+		}
+		const [analysis, frame] = await Promise.all([analyse, frameRun]);
+		expect(analysis.exitCode).toBe(0);
+		expect(frame.contentType).toBe("image/webp");
+		expect(contentBytes(frame.content)).toBe(FAKE_FRAME_BYTES.length);
+		expect(state.entered).toBe(0);
+	});
+
 	test("cleans the temp output and reports process failures", async () => {
 		stubRunToCompletion(1);
 		const tempDir = serverConfig.paths.transcodeTmp;
@@ -228,6 +302,34 @@ describe("pluginFfmpegService.extractSprite", () => {
 		expect(sprite.rows).toBe(3);
 		expect(sprite.contentType).toBe("image/webp");
 		expect(contentBytes(sprite.content)).toBe(FAKE_FRAME_BYTES.length);
+	});
+
+	test("runs only one sprite batch at a time across concurrent builds when the heavy-subprocess budget is one", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getHeavySubprocessConcurrency", () => 1));
+		const gate = deferred();
+		const state = stubGatedRunToCompletion(gate);
+		const request = {
+			mediaFileId,
+			timeMs: [1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 7_000, 8_000, 9_000, 10_000, 11_000, 12_000],
+			width: 256,
+			height: 144,
+			columns: 4,
+		};
+
+		const runs = [pluginFfmpegService.extractSprite(request), pluginFfmpegService.extractSprite(request)];
+
+		try {
+			await letQueuedWorkReachSemaphore();
+			expect(state.entered).toBe(1);
+			expect(state.peak).toBe(1);
+		} finally {
+			gate.resolve();
+		}
+		const sprites = await Promise.all(runs);
+		expect(sprites.map((sprite) => sprite.columns)).toEqual([4, 4]);
+		expect(sprites.map((sprite) => sprite.rows)).toEqual([3, 3]);
+		expect(sprites.map((sprite) => contentBytes(sprite.content))).toEqual([FAKE_FRAME_BYTES.length, FAKE_FRAME_BYTES.length]);
+		expect(state.peak).toBe(1);
 	});
 
 	test("rejects an unknown media file before touching ffmpeg", async () => {

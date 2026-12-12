@@ -36,15 +36,18 @@ class PluginFfmpegService {
 	readonly logger = createLogger("PluginFfmpegService");
 
 	/**
-	 * Plugin-triggered ffmpeg analyses share the machine with playback transcoding —
+	 * Plugin-triggered ffmpeg work shares the machine with playback transcoding —
 	 * a batch plugin must not be able to spawn an unbounded number of ffmpeg
-	 * processes, so concurrent runAnalyse calls wait on this semaphore. Its width
-	 * is the heavy-subprocess budget (the same one sizing stream-init, subtitle
-	 * extraction and sprite batches), not a private multiplier beside every other
-	 * pool: at full budgets a 4-wide private cap beside 4 software transcodes and
-	 * trickplay measured ~50% per-op slowdown at 1+1+trickplay and ~270% at max.
+	 * processes, so concurrent runAnalyse calls and frame/sprite batch spawns
+	 * wait on this semaphore. Its width is the heavy-subprocess budget (the same
+	 * one sizing stream-init, subtitle extraction and sprite batches), not a
+	 * private multiplier beside every other pool: at full budgets a 4-wide
+	 * private cap beside 4 software transcodes and trickplay measured ~50%
+	 * per-op slowdown at 1+1+trickplay and ~270% at max. Sprite batches acquire
+	 * per batch: one build keeps its mapConcurrent width (the same budget),
+	 * while concurrent builds share the width instead of each spending it.
 	 */
-	private readonly analyseSemaphore = createSemaphore(() => systemResourcesService.getHeavySubprocessConcurrency());
+	private readonly heavySubprocessSemaphore = createSemaphore(() => systemResourcesService.getHeavySubprocessConcurrency());
 
 	/**
 	 * Generic ffmpeg run for analysis-type jobs (loudnorm passes, scene detection…).
@@ -69,7 +72,7 @@ class PluginFfmpegService {
 		const timeoutMs = clamp(options?.timeoutMs ?? FFMPEG_TIMEOUT_MS, 1_000, FFMPEG_TIMEOUT_MS);
 		const safeArgs = await hardenAnalyseArgs(args, options?.useHardwareDecode === true);
 
-		return await this.analyseSemaphore.run(async () => {
+		return await this.heavySubprocessSemaphore.run(async () => {
 			const result = await ffMpegService.runToCompletion(safeArgs, {
 				timeoutMs,
 				stdout: options?.captureStdout ? "pipe" : "ignore",
@@ -95,12 +98,15 @@ class PluginFfmpegService {
 		const hwDecodeArgs = hardwareDecodeArgs(getEffectiveHwaccel());
 
 		try {
-			const content = await this.runFfmpeg(
-				buildFrameExtractionCommand(mediaFile.filePath, request, tempFilePath, hwDecodeArgs),
-				request.mediaFileId,
-				"frame",
-				tempFilePath,
-				hwDecodeArgs.length > 0 ? buildFrameExtractionCommand(mediaFile.filePath, request, tempFilePath) : undefined,
+			const content = await this.heavySubprocessSemaphore.run(
+				async () =>
+					await this.runFfmpeg(
+						buildFrameExtractionCommand(mediaFile.filePath, request, tempFilePath, hwDecodeArgs),
+						request.mediaFileId,
+						"frame",
+						tempFilePath,
+						hwDecodeArgs.length > 0 ? buildFrameExtractionCommand(mediaFile.filePath, request, tempFilePath) : undefined,
+					),
 			);
 
 			return { content, contentType: contentTypeFor(format) };
@@ -166,7 +172,7 @@ class PluginFfmpegService {
 			framePath: join(framesDir, `frame_${String(index).padStart(4, "0")}.${ext}`),
 		}));
 		await mapConcurrent(chunk(frames, FRAME_BATCH_SIZE), systemResourcesService.getHeavySubprocessConcurrency(), async (batch) => {
-			await this.extractSpriteFrameBatch(filePath, request, batch, hwDecodeArgs);
+			await this.heavySubprocessSemaphore.run(async () => await this.extractSpriteFrameBatch(filePath, request, batch, hwDecodeArgs));
 		});
 	}
 
@@ -240,11 +246,14 @@ class PluginFfmpegService {
 		const framesPattern = join(framesDir, `frame_%04d.${ext}`);
 		const tileCmd = buildSpriteTileCommand(framesPattern, columns, rows, format, spriteOutputPath);
 
-		const { exitCode: tileExitCode, stderr: tileStderr } = await ffMpegService.runToCompletion(tileCmd, {
-			timeoutMs: FFMPEG_TIMEOUT_MS,
-			stdout: "ignore",
-			maxOutputBytes: serverConfig.plugins.ffmpeg.maxOutputBytes,
-		});
+		const { exitCode: tileExitCode, stderr: tileStderr } = await this.heavySubprocessSemaphore.run(
+			async () =>
+				await ffMpegService.runToCompletion(tileCmd, {
+					timeoutMs: FFMPEG_TIMEOUT_MS,
+					stdout: "ignore",
+					maxOutputBytes: serverConfig.plugins.ffmpeg.maxOutputBytes,
+				}),
+		);
 		if (tileExitCode !== 0) {
 			throw this.spriteProcessFailure("FFmpeg sprite tile failed", tileStderr, tileExitCode, "FFmpeg tile process", {
 				mediaFileId: request.mediaFileId,
