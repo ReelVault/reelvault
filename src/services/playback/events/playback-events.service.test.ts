@@ -116,6 +116,68 @@ describe("playback events on session end", () => {
 
 		expect(await storedEvents()).toEqual([expect.objectContaining({ sessionId: "session-1", eventKind: "stop" })]);
 	});
+});
+
+describe("playback events terminal arbitration", () => {
+	test("a completion reported after a stop keeps the stop event", async () => {
+		await playbackEventsService.recordSessionEnd({
+			sessionId: "session-1",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			position: 600,
+			duration: 1000,
+		});
+		await playbackEventsService.recordSessionEnd({
+			sessionId: "session-1",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			position: 1000,
+			duration: 1000,
+		});
+
+		expect(await storedEvents()).toEqual([
+			expect.objectContaining({ sessionId: "session-1", eventKind: "stop", position: 600, duration: 1000 }),
+		]);
+	});
+
+	test("concurrent duplicate session ends keep a single terminal event", async () => {
+		const stop = {
+			sessionId: "session-1",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			position: 600,
+			duration: 1000,
+		};
+
+		await Promise.all([playbackEventsService.recordSessionEnd(stop), playbackEventsService.recordSessionEnd(stop)]);
+
+		expect(await storedEvents()).toEqual([
+			expect.objectContaining({ sessionId: "session-1", eventKind: "stop", position: 600, duration: 1000 }),
+		]);
+	});
+
+	test("a second session writes its own terminal event", async () => {
+		await playbackEventsService.recordSessionEnd({
+			sessionId: "session-1",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			position: 600,
+			duration: 1000,
+		});
+		await playbackEventsService.recordSessionEnd({
+			sessionId: "session-2",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			position: 1000,
+			duration: 1000,
+		});
+
+		const events = (await storedEvents()).toSorted((a, b) => a.sessionId.localeCompare(b.sessionId));
+		expect(events).toEqual([
+			expect.objectContaining({ sessionId: "session-1", eventKind: "stop", position: 600 }),
+			expect.objectContaining({ sessionId: "session-2", eventKind: "complete", position: 1000 }),
+		]);
+	});
 
 	test("a session end does not add a stop after the progress write completed the title", async () => {
 		await db.client().insert(schema.playbackEvents).values({

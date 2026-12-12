@@ -2,7 +2,6 @@ import { daysAgo } from "@/config/server/server.constants";
 import { isCompleted, normalizePlaybackPosition } from "@/modules/streaming/utils/playback-position.utils";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
-import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 
 export interface PlaybackSessionEnd {
 	sessionId: string;
@@ -34,24 +33,18 @@ export const playbackEventsService = {
 		const position = normalizePlaybackPosition(input.position, duration);
 		const eventKind = isCompleted(position, duration) ? "complete" : "stop";
 
-		await unitOfWorkRepository.run(async (tx) => {
-			// Check and insert in one transaction: two end reports for a session, or
-			// a completion written concurrently, cannot produce a second event.
-			if (await playbackEventsRepository.hasTerminalEvent(input.sessionId, tx)) return;
-
-			await playbackEventsRepository.insert(
-				{
-					profileId: input.profileId,
-					mediaFileId: input.mediaFileId,
-					metadataId: mediaFile.metadataId,
-					sessionId: input.sessionId,
-					eventKind,
-					position,
-					duration,
-					isAutomated: input.isAutomated ?? false,
-				},
-				tx,
-			);
+		// The partial unique index arbitrates in the same statement: two end
+		// reports for a session, or a completion written concurrently, cannot
+		// produce a second event.
+		await playbackEventsRepository.insertTerminalIfAbsent({
+			profileId: input.profileId,
+			mediaFileId: input.mediaFileId,
+			metadataId: mediaFile.metadataId,
+			sessionId: input.sessionId,
+			eventKind,
+			position,
+			duration,
+			isAutomated: input.isAutomated ?? false,
 		});
 	},
 

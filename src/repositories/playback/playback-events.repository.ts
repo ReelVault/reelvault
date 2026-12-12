@@ -1,4 +1,4 @@
-import { and, count as countRows, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { and, count as countRows, desc, eq, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -23,10 +23,6 @@ export interface PlaybackEventPage {
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
-
-export async function insert(values: NewPlaybackEvent, tx?: DatabaseTransaction): Promise<void> {
-	await databaseFactory.getClient({ tx }).insert(schema.playbackEvents).values(values);
-}
 
 /**
  * Inserts a terminal (`stop`/`complete`) event only when the session has none
@@ -88,18 +84,6 @@ export async function count(): Promise<number> {
 	return row?.value ?? 0;
 }
 
-/** Whether the session already has its one terminal (stop or complete) event. */
-export async function hasTerminalEvent(sessionId: string, tx?: DatabaseTransaction): Promise<boolean> {
-	const [row] = await databaseFactory
-		.getClient({ tx })
-		.select({ id: schema.playbackEvents.id })
-		.from(schema.playbackEvents)
-		.where(and(eq(schema.playbackEvents.sessionId, sessionId), inArray(schema.playbackEvents.eventKind, ["stop", "complete"])))
-		.limit(1);
-
-	return row !== undefined;
-}
-
 /** Deletes rows older than `cutoff` in bounded batches, so a long retention sweep never holds a giant write. */
 export async function pruneOlderThan(cutoff: Date, batchSize?: number): Promise<number> {
 	return await pruneBefore({
@@ -112,11 +96,9 @@ export async function pruneOlderThan(cutoff: Date, batchSize?: number): Promise<
 }
 
 export const playbackEventsRepository = {
-	insert,
 	insertTerminalIfAbsent,
 	listByProfile,
 	listByTitle,
 	count,
-	hasTerminalEvent,
 	pruneOlderThan,
 };
