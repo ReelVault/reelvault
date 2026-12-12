@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { watchdogIntervalMs } from "./systemd-watchdog.service";
+import { SystemdWatchdogService, watchdogBackoffMs, watchdogIntervalMs } from "./systemd-watchdog.service";
 
 describe("watchdogIntervalMs", () => {
 	test("sends the heartbeat at half the configured window", () => {
@@ -17,5 +17,86 @@ describe("watchdogIntervalMs", () => {
 	test("stays off when WatchdogSec is absent", () => {
 		expect(watchdogIntervalMs(0)).toBe(0);
 		expect(watchdogIntervalMs(Number.NaN)).toBe(0);
+	});
+});
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 2_000): Promise<boolean> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (predicate()) return true;
+
+		await Bun.sleep(1);
+	}
+
+	return predicate();
+}
+
+/** A watchdog whose notifier follows a per-attempt script: `outcomes[i]` is whether heartbeat attempt `i` succeeds; the last entry repeats. */
+function createWatchdog(outcomes: readonly boolean[]) {
+	let watchdogAttempts = 0;
+	const service = new SystemdWatchdogService({
+		socketPath: "/run/systemd/notify",
+		intervalMs: 5,
+		command: "/fake/systemd-notify",
+		runNotify: (_command, args) => {
+			if (args[0] !== "--watchdog") return Promise.resolve();
+
+			const outcome = outcomes[Math.min(watchdogAttempts, outcomes.length - 1)] ?? true;
+			watchdogAttempts += 1;
+
+			return outcome ? Promise.resolve() : Promise.reject(new Error("transient notify failure"));
+		},
+	});
+
+	return { service, watchdogAttempts: () => watchdogAttempts };
+}
+
+describe("systemd watchdog failure tolerance", () => {
+	test("keeps sending heartbeats after one transient failure", async () => {
+		const { service, watchdogAttempts } = createWatchdog([false, true]);
+		service.start();
+		try {
+			expect(await waitUntil(() => watchdogAttempts() >= 2)).toBeTrue();
+			expect(service.isArmed).toBeTrue();
+		} finally {
+			await service.stop();
+		}
+	});
+
+	test("disables itself after three consecutive failed heartbeats and stops sending", async () => {
+		const { service, watchdogAttempts } = createWatchdog([false]);
+		service.start();
+		try {
+			expect(await waitUntil(() => !service.isArmed)).toBeTrue();
+			expect(watchdogAttempts()).toBe(3);
+
+			await Bun.sleep(30);
+
+			expect(watchdogAttempts()).toBe(3);
+		} finally {
+			await service.stop();
+		}
+	});
+
+	test("a successful heartbeat between failures resets the consecutive failure count", async () => {
+		const { service, watchdogAttempts } = createWatchdog([false, false, true, false, false, false]);
+		service.start();
+		try {
+			expect(await waitUntil(() => watchdogAttempts() >= 5)).toBeTrue();
+			expect(service.isArmed).toBeTrue();
+			expect(await waitUntil(() => !service.isArmed)).toBeTrue();
+			expect(watchdogAttempts()).toBe(6);
+		} finally {
+			await service.stop();
+		}
+	});
+});
+
+describe("watchdogBackoffMs", () => {
+	test("doubles the interval per consecutive failure, capped at the maximum", () => {
+		expect(watchdogBackoffMs(1_000, 0)).toBe(1_000);
+		expect(watchdogBackoffMs(1_000, 1)).toBe(2_000);
+		expect(watchdogBackoffMs(1_000, 2)).toBe(4_000);
+		expect(watchdogBackoffMs(1_000, 10)).toBe(30_000);
 	});
 });
