@@ -80,7 +80,10 @@ class WatchlistService {
 		PaginatedResponse<SelectFields<Watchlist, F>> | PaginatedResponse<Watchlist & { metadata: SelectFields<MetadataWithRelation, F> }>
 	> {
 		if (!hydrate || page.data.length === 0) {
-			const projected = page.data.map((row) => applyFields(row, parseFields({ fields })));
+			// Parse once for the whole page; an empty page never parses (a refused
+			// fields string on an empty page returned the empty page before).
+			const projectedFields = page.data.length === 0 ? undefined : parseFields({ fields });
+			const projected = page.data.map((row) => applyFields(row, projectedFields));
 
 			return { ...page, data: projected };
 		}

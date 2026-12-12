@@ -113,10 +113,12 @@ export async function loadExplicitRelations<F extends string>(
 	isDetailPage: boolean,
 ): Promise<void> {
 	const includes = (rel: string) => shouldLoadRelation(fields, rel, isDetailPage);
+	// One JSON encoding of the id list for every relation statement below.
+	const idsJson = JSON.stringify(metadataIds);
 
 	const [[collections, companies, genres, keywords, providers], [cast, crew, images, ratings, lockedFields]] = await Promise.all([
-		loadJunctionRows(client, metadataIds, fields, includes),
-		loadRelationRows(client, metadataIds, fields, includes),
+		loadJunctionRows(client, metadataIds, fields, includes, idsJson),
+		loadRelationRows(client, metadataIds, fields, includes, idsJson),
 	]);
 
 	for (const metadataId of metadataIds) {

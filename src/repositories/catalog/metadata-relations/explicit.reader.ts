@@ -48,15 +48,29 @@ async function loadPrepared(
 	signature: string,
 	build: (client: RelationClient) => PreparedIdsQuery,
 	client: RelationClient,
-	metadataIds: string[],
+	idsJson: string,
 ): Promise<unknown[]> {
-	if (metadataIds.length === 0) return [];
+	// An empty id list stringifies to "[]"; no statement runs for it.
+	if (idsJson === "[]") return [];
 
-	return await preparedExplicit(signature, build)(client).execute({ ids: JSON.stringify(metadataIds) });
+	return await preparedExplicit(signature, build)(client).execute({ ids: idsJson });
 }
 
+/**
+ * Selection objects are stable — a full column set or a `pickColumnsCached`
+ * result — and are never mutated, so each one's sorted key list is computed
+ * once (the same WeakMap pattern as `pickColumnsCached`).
+ */
+const columnsSignatureCache = new WeakMap<Record<string, unknown>, string>();
+
 function columnsSignature(selection: Record<string, unknown>): string {
-	return Object.keys(selection).toSorted().join(",");
+	const cached = columnsSignatureCache.get(selection);
+	if (cached !== undefined) return cached;
+
+	const signature = Object.keys(selection).toSorted().join(",");
+	columnsSignatureCache.set(selection, signature);
+
+	return signature;
 }
 
 interface JunctionRow<TData> {
@@ -78,14 +92,16 @@ export function loadJunctionRows<F extends string>(
 	metadataIds: string[],
 	fields: FieldsConfig<F> | undefined,
 	includes: (rel: string) => boolean,
+	idsJson?: string,
 ): Promise<ExplicitJunctionRows>;
 export async function loadJunctionRows<F extends string>(
 	client: RelationClient,
 	metadataIds: string[],
 	fields: FieldsConfig<F> | undefined,
 	includes: (rel: string) => boolean,
+	idsJson: string = JSON.stringify(metadataIds),
 ): Promise<unknown> {
-	const load = (name: NamedRelationName) => loadIf(includes(name), async () => await loadJunction(name, client, metadataIds, fields));
+	const load = (name: NamedRelationName) => loadIf(includes(name), async () => await loadJunction(name, client, idsJson, fields));
 
 	return await Promise.all([load("collections"), load("companies"), load("genres"), load("keywords"), load("providers")]);
 }
@@ -93,7 +109,7 @@ export async function loadJunctionRows<F extends string>(
 async function loadJunction<F extends string>(
 	name: NamedRelationName,
 	client: RelationClient,
-	metadataIds: string[],
+	idsJson: string,
 	fields: FieldsConfig<F> | undefined,
 ): Promise<unknown[]> {
 	const data = selectColumns(relationFields(fields, name), NAMED_RELATIONS[name].columns);
@@ -103,7 +119,7 @@ async function loadJunction<F extends string>(
 		signature,
 		(placeClient) => loadNamedRelation(placeClient, idListSubquery, { ...namedRelationBindings(name), data }).prepare(),
 		client,
-		metadataIds,
+		idsJson,
 	);
 }
 
@@ -162,19 +178,21 @@ export function loadRelationRows<F extends string>(
 	metadataIds: string[],
 	fields: FieldsConfig<F> | undefined,
 	includes: (rel: string) => boolean,
+	idsJson?: string,
 ): Promise<ExplicitRelationRows>;
 export async function loadRelationRows<F extends string>(
 	client: RelationClient,
 	metadataIds: string[],
 	fields: FieldsConfig<F> | undefined,
 	includes: (rel: string) => boolean,
+	idsJson: string = JSON.stringify(metadataIds),
 ): Promise<unknown> {
 	return await Promise.all([
-		loadIf(includes("cast"), async () => await loadCast(client, metadataIds, fields)),
-		loadIf(includes("crew"), async () => await loadCrew(client, metadataIds, fields)),
-		loadIf(includes("images"), async () => await loadImages(client, metadataIds, fields)),
-		loadIf(includes("rating"), async () => await loadRatings(client, metadataIds, fields)),
-		loadIf(includes("lockedFields"), async () => await loadLockedFields(client, metadataIds)),
+		loadIf(includes("cast"), async () => await loadCast(client, idsJson, fields)),
+		loadIf(includes("crew"), async () => await loadCrew(client, idsJson, fields)),
+		loadIf(includes("images"), async () => await loadImages(client, idsJson, fields)),
+		loadIf(includes("rating"), async () => await loadRatings(client, idsJson, fields)),
+		loadIf(includes("lockedFields"), async () => await loadLockedFields(client, idsJson)),
 	]);
 }
 
@@ -189,7 +207,7 @@ function imageTypeCondition(imageTypes: MetadataImageKind[] | undefined): SQL | 
 
 async function loadCast<F extends string>(
 	client: RelationClient,
-	metadataIds: string[],
+	idsJson: string,
 	fields: FieldsConfig<F> | undefined,
 ): Promise<unknown[]> {
 	const credit = selectColumns(relationFields(fields, "cast"), castColumns);
@@ -206,13 +224,13 @@ async function loadCast<F extends string>(
 				.where(inArray(schema.metadataCast.metadataId, idListSubquery))
 				.prepare(),
 		client,
-		metadataIds,
+		idsJson,
 	);
 }
 
 async function loadCrew<F extends string>(
 	client: RelationClient,
-	metadataIds: string[],
+	idsJson: string,
 	fields: FieldsConfig<F> | undefined,
 ): Promise<unknown[]> {
 	const credit = selectColumns(relationFields(fields, "crew"), crewColumns);
@@ -229,13 +247,13 @@ async function loadCrew<F extends string>(
 				.where(inArray(schema.metadataCrew.metadataId, idListSubquery))
 				.prepare(),
 		client,
-		metadataIds,
+		idsJson,
 	);
 }
 
 async function loadImages<F extends string>(
 	client: RelationClient,
-	metadataIds: string[],
+	idsJson: string,
 	fields: FieldsConfig<F> | undefined,
 ): Promise<unknown[]> {
 	const data = selectColumns(nestedRelationFields(relationFields(fields, "images"), "data"), imageColumns);
@@ -253,13 +271,13 @@ async function loadImages<F extends string>(
 				.where(and(inArray(schema.metadataImages.metadataId, idListSubquery), imageTypeCondition(imageTypes)))
 				.prepare(),
 		client,
-		metadataIds,
+		idsJson,
 	);
 }
 
 async function loadRatings<F extends string>(
 	client: RelationClient,
-	metadataIds: string[],
+	idsJson: string,
 	fields: FieldsConfig<F> | undefined,
 ): Promise<unknown[]> {
 	const data = selectColumns(ratingFields(fields), ratingColumns);
@@ -274,11 +292,11 @@ async function loadRatings<F extends string>(
 				.where(inArray(schema.metadataRatings.metadataId, idListSubquery))
 				.prepare(),
 		client,
-		metadataIds,
+		idsJson,
 	);
 }
 
-async function loadLockedFields(client: RelationClient, metadataIds: string[]): Promise<unknown[]> {
+async function loadLockedFields(client: RelationClient, idsJson: string): Promise<unknown[]> {
 	return await loadPrepared(
 		"lockedFields",
 		(placeClient) =>
@@ -288,16 +306,39 @@ async function loadLockedFields(client: RelationClient, metadataIds: string[]): 
 				.where(inArray(schema.metadataLockedFields.metadataId, idListSubquery))
 				.prepare(),
 		client,
-		metadataIds,
+		idsJson,
 	);
 }
+
+/**
+ * Per-fields-array memo of each relation's requested subfields.
+ * `parseFields` returns a fresh wrapper per call but shares one `fields`
+ * array across them, so the array is the stable key (the same WeakMap
+ * pattern as `pickColumnsCached`); a hand-built config gets a fresh array
+ * per call and simply never hits. The memoized sets are only read
+ * downstream (`selectColumns`, `nestedRelationFields`).
+ */
+const relationFieldsCache = new WeakMap<object, Map<string, Set<string> | undefined>>();
 
 function relationFields<F extends string>(fields: FieldsConfig<F> | undefined, relation: string): Set<string> | undefined {
 	if (!fields?.fields.length) return undefined;
 
-	if (includesField(fields, relation)) return undefined;
+	let byRelation = relationFieldsCache.get(fields.fields);
+	if (!byRelation) {
+		byRelation = new Map();
+		relationFieldsCache.set(fields.fields, byRelation);
+	}
+	if (byRelation.has(relation)) return byRelation.get(relation);
 
-	return new Set(fields.fields.filter((field) => field.startsWith(`${relation}.`)).map((field) => field.slice(relation.length + 1)));
+	let requested: Set<string> | undefined;
+	if (includesField(fields, relation)) {
+		requested = undefined;
+	} else {
+		requested = new Set(fields.fields.filter((field) => field.startsWith(`${relation}.`)).map((field) => field.slice(relation.length + 1)));
+	}
+	byRelation.set(relation, requested);
+
+	return requested;
 }
 
 function nestedRelationFields(fields: Set<string> | undefined, relation: string): Set<string> | undefined {

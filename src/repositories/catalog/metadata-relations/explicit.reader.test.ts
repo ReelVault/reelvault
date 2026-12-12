@@ -176,3 +176,67 @@ describe("explicit relation rows", () => {
 		expect(Object.keys(complete[0]?.data ?? {}).toSorted()).toEqual(["createdAt", "id", "name", "stableKey", "updatedAt"]);
 	});
 });
+
+describe("explicit relation rows on repeat calls", () => {
+	test("a repeated nested genre projection returns every genre column", async () => {
+		await seedTitles();
+		const client = factory.getClient();
+
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const fields = parseFields({ fields: "id,genres.name" });
+			const [, , genres] = await loadJunctionRows(client, ["meta-related"], fields, (rel) => shouldLoadRelation(fields, rel, false));
+
+			expect(genres).toHaveLength(1);
+			expect(genres[0]?.metadataId).toBe("meta-related");
+			expect(genres[0]?.data.id).toBe("genre-drama");
+			expect(genres[0]?.data.name).toBe("Drama");
+			expect(Object.keys(genres[0]?.data ?? {}).toSorted()).toEqual(["createdAt", "id", "name", "stableKey", "updatedAt"]);
+		}
+	});
+
+	test("a repeated nested projection returns every cast and rating column", async () => {
+		await seedTitles();
+		const client = factory.getClient();
+
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const fields = parseFields({ fields: "id,cast.role,cast.data.name,rating.scores.value" });
+			const [cast, , , rating] = await loadRelationRows(client, ["meta-related"], fields, (rel) => shouldLoadRelation(fields, rel, false));
+
+			expect(cast).toHaveLength(1);
+			expect(Object.keys(cast[0] ?? {}).toSorted()).toEqual(["character", "data", "metadataId", "role", "sortOrder"]);
+			expect(cast[0]?.role).toBe("Lead");
+			expect(cast[0]?.data.name).toBe("Lead Actor");
+			expect(Object.keys(cast[0]?.data ?? {}).toSorted()).toEqual([
+				"biography",
+				"birthday",
+				"createdAt",
+				"gender",
+				"id",
+				"imageId",
+				"knownCredits",
+				"name",
+				"popularity",
+				"providerExternalId",
+				"providerName",
+				"stableKey",
+				"updatedAt",
+			]);
+			expect(rating).toHaveLength(1);
+			expect(rating[0]?.data.value).toBe(7);
+			expect(Object.keys(rating[0]?.data ?? {}).toSorted()).toEqual(["label", "maxValue", "metadataId", "source", "url", "value", "votes"]);
+		}
+	});
+
+	test("the same fields narrowed to a different image kind keep only that kind", async () => {
+		await seedTitles();
+		const client = factory.getClient();
+		const base = parseFields({ fields: "images" });
+
+		const [, , posterImages] = await loadRelationRows(client, ["meta-related"], { ...base, imageTypes: ["poster"] }, () => true);
+		const [, , backdropImages] = await loadRelationRows(client, ["meta-related"], { ...base, imageTypes: ["backdrop"] }, () => true);
+
+		expect(posterImages).toHaveLength(1);
+		expect(posterImages[0]?.imageType).toBe("poster");
+		expect(backdropImages).toEqual([]);
+	});
+});

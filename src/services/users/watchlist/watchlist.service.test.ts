@@ -46,6 +46,32 @@ describe("WatchlistService getAll", () => {
 		);
 	});
 
+	test("a non-hydrated watchlist page projects each row to the requested fields", async () => {
+		await seedProfileWithTitles(["metadata-1", "metadata-2"]);
+		const stamp = new Date("2026-01-01T00:00:00.000Z");
+		await insertWatchlist(db.client(), [
+			{ id: "wl-1", profileId: "profile-1", metadataId: "metadata-1", createdAt: stamp, updatedAt: stamp },
+			{ id: "wl-2", profileId: "profile-1", metadataId: "metadata-2", createdAt: stamp, updatedAt: stamp },
+		]);
+
+		const result = await watchlistService.getAll({ fields: "id,metadataId" }, "profile-1");
+
+		const rows = result.data.map((item) => ({ id: item.id, metadataId: item.metadataId })).toSorted((a, b) => a.id.localeCompare(b.id));
+		expect(rows).toEqual([
+			{ id: "wl-1", metadataId: "metadata-1" },
+			{ id: "wl-2", metadataId: "metadata-2" },
+		]);
+		expect(Object.keys(result.data[0] ?? {}).toSorted()).toEqual(["id", "metadataId"]);
+	});
+
+	test("an empty watchlist page with fields returns no rows", async () => {
+		await seedProfileWithTitles([]);
+
+		const result = await watchlistService.getAll({ fields: "id,metadataId" }, "profile-1");
+
+		expect(result.data).toEqual([]);
+	});
+
 	test("a hydrated watchlist without fields returns the full card", async () => {
 		// The route validates against this union — a projection that drops
 		// profileId/updatedAt used to fail response validation with a cryptic 400.
