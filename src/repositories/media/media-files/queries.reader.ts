@@ -177,6 +177,8 @@ export async function findIdentityWithLibrary(
 
 export interface MediaFileDownloadSource {
 	readonly id: string;
+	readonly metadataId: string;
+	readonly episodeId: string | null;
 	readonly filePath: string;
 	readonly duration: number | null;
 	readonly fileName: string;
@@ -185,9 +187,10 @@ export interface MediaFileDownloadSource {
 }
 
 /**
- * The flat source fields a download reads — path, duration, name, size and the
- * stored source mtime — in one narrow statement. The library join keeps the
- * hydrating read's contract: a file whose library is gone reads as absent, so
+ * The flat source fields a download reads — title and episode ids, path, duration, name, size and the
+ * stored source mtime — in one narrow statement. The title/episode ids ride along so preparing a
+ * download needs no second source read for its same-source dedupe or its returned title id. The
+ * library join keeps the hydrating read's contract: a file whose library is gone reads as absent, so
  * a download against it fails as a missing source instead of transcoding it.
  */
 export async function findDownloadSourceById(id: string, tx?: DatabaseTransaction): Promise<MediaFileDownloadSource | undefined> {
@@ -195,6 +198,8 @@ export async function findDownloadSourceById(id: string, tx?: DatabaseTransactio
 		.getClient({ tx })
 		.select({
 			id: schema.mediaFiles.id,
+			metadataId: schema.mediaFiles.metadataId,
+			episodeId: schema.mediaFiles.episodeId,
 			filePath: schema.mediaFiles.filePath,
 			duration: schema.mediaFiles.duration,
 			fileName: schema.mediaFiles.fileName,

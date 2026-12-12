@@ -183,12 +183,8 @@ class DownloadsService {
 			// last-owner delete takes before removing the file.
 			const row = await unitOfWorkRepository.run(
 				async () => {
-					if (await downloadsRepository.hasActiveByProfileAndMedia(profileId, mediaFileId)) {
-						throw new DomainError("conflict", "This title is already downloading for this profile", { code: "downloads.in_progress" });
-					}
-
-					if (await downloadsRepository.hasActiveByMediaAndQuality(mediaFileId, resolvedQuality)) {
-						throw new DomainError("conflict", "This title is already downloading for another profile", { code: "downloads.in_progress" });
+					if (await downloadsRepository.hasActiveByProfileOrSourceQuality(profileId, mediaFileId, mediaFile, resolvedQuality)) {
+						throw new DomainError("conflict", "This download is already in progress", { code: "downloads.in_progress" });
 					}
 
 					if ((await downloadsRepository.countPendingByProfile(profileId)) >= MAX_QUEUED_DOWNLOADS_PER_PROFILE) {
@@ -199,6 +195,7 @@ class DownloadsService {
 						profileId,
 						mediaFileId,
 						sourceFilePath: mediaFile.filePath,
+						sourceEpisodeId: mediaFile.episodeId,
 						quality: resolvedQuality,
 						maxBytes,
 						maxPending: MAX_QUEUED_DOWNLOADS_PER_PROFILE,
@@ -221,7 +218,8 @@ class DownloadsService {
 
 			if (row.status === "pending" && options?.promote !== false) await this.promoteQueued(profileId);
 
-			return await toView(row, permissions);
+			// The row was just inserted here: its title id is the source read's, and no pin can exist for its fresh id.
+			return toDownloadView(row, mediaFile.metadataId, permissions, false);
 		});
 	}
 

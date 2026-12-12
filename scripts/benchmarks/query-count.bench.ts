@@ -547,15 +547,16 @@ async function seedSharedDownloadArtifact(): Promise<void> {
 function downloadOperationCases(): OperationCase[] {
 	return [
 		{
-			// The shared reuse: one media re-read inside the write transaction is gone.
+			// The shared reuse: one dedupe statement and one completed lookup on the
+			// already-resolved source, and the view rides the insert's own values.
 			name: DOWNLOAD_PREPARE_SHARED_CASE,
-			target: 15,
+			target: 7,
 			warmup: seedSharedDownloadArtifact,
 			run: () => downloadsService.prepare(PROFILE_ID, DOWNLOAD_SHARED_FILE_ID),
 		},
 		{
 			name: DOWNLOAD_PREPARE_FRESH_CASE,
-			target: 19,
+			target: 11,
 			run: () => downloadsService.prepare(PROFILE_ID, DOWNLOAD_FRESH_FILE_ID),
 		},
 		{
@@ -565,7 +566,7 @@ function downloadOperationCases(): OperationCase[] {
 			// disk-space guard would refuse most episodes on a small volume, and the case
 			// would measure refusals instead of the queue.
 			name: DOWNLOAD_QUEUE_SEASON_CASE,
-			target: 175,
+			target: 95,
 			warmup: () =>
 				Promise.resolve(databaseFactory.sqlite.prepare("UPDATE media_files SET file_size = 1000 WHERE id LIKE 'mf-episode-0-0-%'").run()),
 			run: () => downloadsService.queueSeason(PROFILE_ID, { seasonId: DOWNLOAD_SEASON_ID, force: true }, () => Promise.resolve()),

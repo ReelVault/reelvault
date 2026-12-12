@@ -87,10 +87,37 @@ function autoDeleteCandidateWhere(profileId?: string) {
 }
 
 /**
- * Downloads whose media file lives at the same source path. The artifact is keyed
+ * A source path a caller already resolved (the download prepare read), so the
+ * same-source checks below spend no extra statement re-reading the media file.
+ */
+export interface DownloadSourcePath {
+	readonly filePath: string;
+	readonly episodeId: string | null;
+}
+
+/**
+ * The media-file id subquery for one resolved source path. The artifact is keyed
  * by path and quality, and a multi-episode range file owns one row per episode, so
  * the media-file id alone would split one artifact into several references. The
  * episode-id predicate keeps the lookup on the matching partial path index.
+ */
+function sameSourceMediaIds(source: DownloadSourcePath, tx?: DatabaseTransaction) {
+	const client = databaseFactory.getClient({ tx });
+
+	return client
+		.select({ id: schema.mediaFiles.id })
+		.from(schema.mediaFiles)
+		.where(
+			and(
+				eq(schema.mediaFiles.filePath, source.filePath),
+				source.episodeId === null ? isNull(schema.mediaFiles.episodeId) : isNotNull(schema.mediaFiles.episodeId),
+			),
+		);
+}
+
+/**
+ * Downloads whose media file lives at the same source path as `mediaFileId`,
+ * resolved with one source read for callers that do not hold the path already.
  */
 async function sameSourcePath(mediaFileId: string, tx?: DatabaseTransaction) {
 	const client = databaseFactory.getClient({ tx });
@@ -101,57 +128,31 @@ async function sameSourcePath(mediaFileId: string, tx?: DatabaseTransaction) {
 		.limit(1);
 	if (!source) return sql`0 = 1`;
 
-	return inArray(
-		downloads.table.mediaFileId,
-		client
-			.select({ id: schema.mediaFiles.id })
-			.from(schema.mediaFiles)
-			.where(
-				and(
-					eq(schema.mediaFiles.filePath, source.filePath),
-					source.episodeId === null ? isNull(schema.mediaFiles.episodeId) : isNotNull(schema.mediaFiles.episodeId),
-				),
-			),
-	);
-}
-
-/** True while the profile has this file waiting or running: a second copy of the same download would repeat the work. */
-async function hasActiveByProfileAndMedia(profileId: string, mediaFileId: string, tx?: DatabaseTransaction): Promise<boolean> {
-	return await downloads.isExists({
-		where: and(
-			eq(downloads.table.profileId, profileId),
-			eq(downloads.table.mediaFileId, mediaFileId),
-			inArray(downloads.table.status, ["pending", "processing"]),
-		),
-		tx,
-	});
+	return inArray(downloads.table.mediaFileId, sameSourceMediaIds(source, tx));
 }
 
 /**
- * True while any profile has this source path at this quality waiting or running.
- * A second run would write the same file another profile is reading.
+ * True while an active row already serves this profile/file, or any profile has
+ * this source path at this quality waiting or running: a second run would repeat
+ * the work or write the same file another profile is reading. One statement.
  */
-async function hasActiveByMediaAndQuality(mediaFileId: string, quality: DownloadQuality, tx?: DatabaseTransaction): Promise<boolean> {
+async function hasActiveByProfileOrSourceQuality(
+	profileId: string,
+	mediaFileId: string,
+	source: DownloadSourcePath,
+	quality: DownloadQuality,
+	tx?: DatabaseTransaction,
+): Promise<boolean> {
 	return await downloads.isExists({
 		where: and(
-			await sameSourcePath(mediaFileId, tx),
-			eq(downloads.table.quality, quality),
 			inArray(downloads.table.status, ["pending", "processing"]),
+			anyOf(
+				and(eq(downloads.table.profileId, profileId), eq(downloads.table.mediaFileId, mediaFileId)),
+				and(eq(downloads.table.quality, quality), inArray(downloads.table.mediaFileId, sameSourceMediaIds(source, tx))),
+			),
 		),
 		tx,
 	});
-}
-
-/** The conflict a duplicate active download is reported with, whichever check caught it first. */
-function downloadInProgress(): DomainError {
-	return new DomainError("conflict", "This download is already in progress", { code: "downloads.in_progress" });
-}
-
-/** Refuses a row while another active row already serves this profile/file or this path at this quality. */
-async function assertNoActiveDownload(values: DownloadInsert, tx: DatabaseTransaction): Promise<void> {
-	const quality: DownloadQuality = values.quality ?? "720p-mobile";
-	if (await hasActiveByProfileAndMedia(values.profileId, values.mediaFileId, tx)) throw downloadInProgress();
-	if (await hasActiveByMediaAndQuality(values.mediaFileId, quality, tx)) throw downloadInProgress();
 }
 
 /** Inserts one row, translating the active unique indexes' verdict to the same conflict the checks raise. */
@@ -461,19 +462,18 @@ const overrides = {
 	},
 
 	/**
-	 * Inserts a download only while no active row already serves this profile/file
-	 * or this source path at this quality, the profile's committed bytes plus this
-	 * row's `sizeBytes` fit `maxBytes` (0 disables the quota) and, for a waiting
-	 * row, fewer than `maxPending` downloads already wait. The checks, the sums,
-	 * the count and the insert run in one immediate transaction, so two concurrent
-	 * queues cannot both pass dedupe or reserve past the quota; the partial unique
-	 * indexes on the active rows are the backstop when a writer bypasses this path.
+	 * Inserts a download only while the profile's committed bytes plus this row's
+	 * `sizeBytes` fit `maxBytes` (0 disables the quota) and, for a waiting row,
+	 * fewer than `maxPending` downloads already wait. The sums, the count and the
+	 * insert run in one immediate transaction, so two concurrent queues cannot
+	 * both reserve past the quota. Active-row dedupe is the caller's check inside
+	 * the same immediate transaction (prepare runs it before this insert, so no
+	 * writer can slip between check and insert); the partial unique indexes on
+	 * the active rows are the backstop, translated to the same conflict below.
 	 */
 	async insertWithinQuota(values: DownloadInsert, limits: { maxBytes: number; maxPending: number }): Promise<DownloadRow> {
 		return await databaseFactory.transaction(
 			async (tx) => {
-				await assertNoActiveDownload(values, tx);
-
 				const reservedBytes = values.sizeBytes ?? 0;
 				const client = databaseFactory.getClient({ tx });
 				const [committed] = await client
@@ -530,18 +530,23 @@ const overrides = {
 
 	findExistingQualityPairsByProfileAndMedia,
 
-	async hasActiveByProfileAndMedia(profileId: string, mediaFileId: string): Promise<boolean> {
-		return await hasActiveByProfileAndMedia(profileId, mediaFileId);
-	},
-
-	async hasActiveByMediaAndQuality(mediaFileId: string, quality: DownloadQuality): Promise<boolean> {
-		return await hasActiveByMediaAndQuality(mediaFileId, quality);
+	async hasActiveByProfileOrSourceQuality(
+		profileId: string,
+		mediaFileId: string,
+		source: DownloadSourcePath,
+		quality: DownloadQuality,
+	): Promise<boolean> {
+		return await hasActiveByProfileOrSourceQuality(profileId, mediaFileId, source, quality);
 	},
 
 	/** A finished row for this source path and quality: another profile reuses its MP4 instead of transcoding again. */
-	async findCompletedByMediaAndQuality(mediaFileId: string, quality: DownloadQuality): Promise<DownloadRow | undefined> {
+	async findCompletedBySourceAndQuality(source: DownloadSourcePath, quality: DownloadQuality): Promise<DownloadRow | undefined> {
 		return await downloads.selectFirst({
-			where: and(await sameSourcePath(mediaFileId), eq(downloads.table.quality, quality), eq(downloads.table.status, "completed")),
+			where: and(
+				inArray(downloads.table.mediaFileId, sameSourceMediaIds(source)),
+				eq(downloads.table.quality, quality),
+				eq(downloads.table.status, "completed"),
+			),
 		});
 	},
 

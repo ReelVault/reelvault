@@ -116,6 +116,7 @@
 
 ### Performance
 
+- **Creating a download runs half the statements** — one combined active check, one source read threaded through, and the result view built from the inserted values. `prepare`: **15 → 7** statements (−53%), fresh download **19 → 11** (−42%), a 10-episode season **175 → 95** (−46%); all combination-order outcomes pinned before and after.
 - **The `..`-name glob runs alongside the main walk instead of after it** — both globs stream concurrently with the same patterns and admission order, so detection of two-dot names and hidden-directory pruning are unchanged: glob wall **−40%** on multicore (neutral pinned to one core), end-to-end scan **−7…−11%**; exact order parity on 4,545 files.
 - **The downloads list counts without joins it does not need** — the COUNT joins only what its filters reference, so an unfiltered count reads the covering profile/created index: **10.2 → 0.32 ms** at 20k rows (−97%), **0.74 → 0.03 ms** at 2k; filtered counts are identical across 14 pinned cases and a 12-case scale parity run.
 - **Download adoption works in batches instead of per artifact** — manifests read concurrently, media rows and owned pairs loaded in chunks, and one insert per adopted item. At 1,000 artifacts: dry run **3,000 → 2** statements (**~459 → ~30 ms**), applied **5,000 → 1,002** (**~597 → ~66 ms**); a conflict with an owned row beyond the old 500-row cap is now reported instead of silently duplicated.

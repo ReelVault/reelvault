@@ -187,6 +187,36 @@ async function insertDownload(values: Partial<DownloadInsert> & Pick<DownloadIns
 		.values({ profileId: "profile-1", mediaFileId: "file-1", ...values });
 }
 
+/** `count` waiting rows over distinct files, seeded directly so the waiting cap is already met. */
+async function seedWaitingDownloads(profileId: string, count: number): Promise<void> {
+	await db
+		.client()
+		.insert(schema.mediaFiles)
+		.values(
+			Array.from({ length: count }, (_, index) => ({
+				id: `file-waiting-${index}`,
+				libraryId: "lib-1",
+				metadataId: "meta-1",
+				movieId: "movie-1",
+				fileName: `Waiting${index}.mkv`,
+				filePath: `/media/waiting-${index}.mkv`,
+				size: 1_000,
+				duration: 3_600,
+			})),
+		);
+	await db
+		.client()
+		.insert(schema.downloads)
+		.values(
+			Array.from({ length: count }, (_, index) => ({
+				id: `waiting-${index}`,
+				profileId,
+				mediaFileId: `file-waiting-${index}`,
+				status: "pending" as const,
+			})),
+		);
+}
+
 function daysAgo(days: number): Date {
 	return new Date(Date.now() - days * DAY_MS);
 }
@@ -684,6 +714,74 @@ describe("DownloadsService concurrent shares", () => {
 			sizeBytes: 1_000,
 		});
 		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(false);
+	});
+});
+
+describe("DownloadsService.prepare outcome order", () => {
+	test("returns the queued job with its title id, unpinned and no download link", async () => {
+		const view = await downloadsService.prepare("profile-1", "file-1", undefined, undefined, { promote: false });
+
+		expect(view.metadataId).toBe("meta-1");
+		expect(view.pinned).toBe(false);
+		expect(view.sizeBytes).toBeNull();
+		expect(view.downloadUrl).toBeNull();
+		expect(view.errorCode).toBeNull();
+		expect(view.status).toBe("pending");
+	});
+
+	test("returns the shared completed job with its title id, unpinned and its artifact size", async () => {
+		const first = await downloadsService.prepare("profile-1", "file-1");
+		fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, "video-bytes"));
+		await downloadsService.process(first.id);
+
+		const second = await downloadsService.prepare("profile-2", "file-1");
+
+		expect(second.metadataId).toBe("meta-1");
+		expect(second.pinned).toBe(false);
+		expect(second.sizeBytes).toBe(11);
+		expect(second.downloadUrl).toBe(`/v1/me/downloads/${second.id}/file`);
+		expect(second.status).toBe("completed");
+	});
+
+	test("refuses an active duplicate ahead of the waiting cap", async () => {
+		await seedWaitingDownloads("profile-1", 200);
+		await insertDownload({ id: "dl-active", status: "pending" });
+
+		await expect(downloadsService.prepare("profile-1", "file-1")).rejects.toMatchObject({
+			code: "downloads.in_progress",
+			category: "conflict",
+		});
+	});
+
+	test("refuses a full waiting queue ahead of reusing a shared artifact", async () => {
+		await shareMovieArtifact();
+		await seedWaitingDownloads("profile-2", 200);
+
+		await expect(downloadsService.prepare("profile-2", "file-1")).rejects.toMatchObject({
+			code: "downloads.queue_full",
+			category: "conflict",
+		});
+	});
+
+	test("refuses a download the disk cannot hold ahead of the storage quota", async () => {
+		await seedHugeFile();
+		systemSettingsStore.setRuntimeValue("downloads.maxStorageBytesPerProfile", 100);
+
+		await expect(downloadsService.prepare("profile-1", "file-huge")).rejects.toMatchObject({
+			code: "downloads.disk_space_low",
+			category: "conflict",
+			params: { reservedBytes: 10_000_000_000_000, minimumFreeBytes: 1_073_741_824 },
+		});
+	});
+
+	test("refuses an active duplicate ahead of the disk guard", async () => {
+		await seedHugeFile();
+		await insertDownload({ id: "dl-huge-active", status: "pending", mediaFileId: "file-huge" });
+
+		await expect(downloadsService.prepare("profile-1", "file-huge")).rejects.toMatchObject({
+			code: "downloads.in_progress",
+			category: "conflict",
+		});
 	});
 });
 

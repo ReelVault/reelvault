@@ -214,6 +214,8 @@ describe("findDownloadSourceById", () => {
 
 		expect(row).toEqual({
 			id,
+			metadataId: "source-meta-1",
+			episodeId: null,
 			filePath: "/media/source.mkv",
 			duration: 7540,
 			fileName: "source.mkv",

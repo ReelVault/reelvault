@@ -101,6 +101,8 @@ export async function insertSharedCompletedDownload(params: {
 	profileId: string;
 	mediaFileId: string;
 	sourceFilePath: string;
+	/** The resolved source's episode id (null for a movie file): the same-source predicate's other half. */
+	sourceEpisodeId: string | null;
 	quality: DownloadQuality;
 	/** Profile quota in bytes (0 disables it); the shared artifact's real size must fit it before the row is created. */
 	maxBytes: number;
@@ -112,7 +114,10 @@ export async function insertSharedCompletedDownload(params: {
 	/** The source file's stat, read by the caller before the transaction; null when the file cannot be stat'ed. */
 	sourceStats: { readonly size: number; readonly mtimeMs: number } | null;
 }): Promise<DownloadRow | null> {
-	const completed = await downloadsRepository.findCompletedByMediaAndQuality(params.mediaFileId, params.quality);
+	const completed = await downloadsRepository.findCompletedBySourceAndQuality(
+		{ filePath: params.sourceFilePath, episodeId: params.sourceEpisodeId },
+		params.quality,
+	);
 	if (!completed?.fileName) return null;
 
 	const directory = downloadDirectoryForPath(params.sourceFilePath, params.quality);
