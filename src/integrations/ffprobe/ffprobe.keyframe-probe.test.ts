@@ -58,6 +58,27 @@ describe("pickLastKeyframePackets", () => {
 		expect(pickLastKeyframePackets([packet("5", "__")], 10)).toBeNull();
 		expect(pickLastKeyframePackets([], 10)).toBeNull();
 	});
+
+	it("returns the later packet's timestamp when keyframe timestamps go backwards", () => {
+		const packets = [packet("99", "K__"), packet("90", "K__")];
+
+		expect(pickLastKeyframePackets(packets, 100)).toBe(90);
+	});
+
+	it("returns the shared timestamp when two keyframes carry equal timestamps", () => {
+		const packets = [packet("95.000000", "K__"), packet("95.000000", "K__"), packet("95.000000", "___")];
+
+		expect(pickLastKeyframePackets(packets, 100)).toBe(95);
+	});
+
+	it("returns null when the only keyframe lies before the earliest bound", () => {
+		expect(pickLastKeyframePackets([packet("84.998", "K__")], 100, 85)).toBeNull();
+	});
+
+	it("keeps a keyframe at the tolerated edge of the earliest bound", () => {
+		expect(pickLastKeyframePackets([packet("84.999", "K__")], 100, 85)).toBe(84.999);
+		expect(pickLastKeyframePackets([packet("85.000000", "K__")], 100, 85)).toBe(85);
+	});
 });
 
 describe("findKeyframeBefore", () => {
@@ -84,6 +105,36 @@ describe("findKeyframeBefore", () => {
 		serveProbe([packet("98.042000", "___")]);
 
 		expect(await findKeyframeBefore("/media/no-keyframe.mkv", 99.5)).toBeNull();
+	});
+
+	it("reports no keyframe when every keyframe in the window lies after the target", async () => {
+		serveProbe([packet("101.5", "K__")]);
+
+		expect(await findKeyframeBefore("/media/only-after.mkv", 100)).toBeNull();
+	});
+
+	it("reports no keyframe when the probe returns no packets", async () => {
+		serveProbe([]);
+
+		expect(await findKeyframeBefore("/media/empty-window.mkv", 100)).toBeNull();
+	});
+
+	it("returns the last keyframe in probe order when packet timestamps go backwards", async () => {
+		serveProbe([packet("99", "K__"), packet("90", "K__")]);
+
+		expect(await findKeyframeBefore("/media/backwards.mkv", 100)).toBe(90);
+	});
+
+	it("finds a keyframe at the tolerated edge of the 15 second look-back", async () => {
+		serveProbe([packet("84.999", "K__")]);
+
+		expect(await findKeyframeBefore("/media/window-edge.mkv", 100)).toBe(84.999);
+	});
+
+	it("ignores a keyframe just beyond the tolerated edge of the 15 second look-back", async () => {
+		serveProbe([packet("84.998", "K__")]);
+
+		expect(await findKeyframeBefore("/media/window-beyond-edge.mkv", 100)).toBeNull();
 	});
 
 	it("reuses one probe across an 8 second bucket while keeping each target exact", async () => {

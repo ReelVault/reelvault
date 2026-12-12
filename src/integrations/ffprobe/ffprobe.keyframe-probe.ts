@@ -54,14 +54,22 @@ export function createKeyframeCache(options: KeyframeCacheOptions = {}): MemoryC
 const keyframeCache = createKeyframeCache();
 
 /**
- * Returns the last keyframe packet with pts_time <= limit (small tolerance for
- * float rounding), or null when the window holds no usable keyframe.
+ * Returns the last keyframe packet (in list order) with pts_time between
+ * `earliest` and `limit`, each bound allowing a small tolerance for float
+ * rounding, or null when the window holds no usable keyframe. `earliest`
+ * defaults to unbounded below.
  */
-export function pickLastKeyframePackets(packets: FFProbePacket[], limit: number): number | null {
+export function pickLastKeyframePackets(
+	packets: FFProbePacket[],
+	limit: number,
+	earliest: number = Number.NEGATIVE_INFINITY,
+): number | null {
 	let result: number | null = null;
+	const lowerBound = earliest - PTS_EPSILON;
+	const upperBound = limit + PTS_EPSILON;
 	for (const packet of packets) {
 		const pts = Number.parseFloat(packet.pts_time ?? "");
-		if (Number.isNaN(pts) || pts > limit + PTS_EPSILON) continue;
+		if (Number.isNaN(pts) || pts < lowerBound || pts > upperBound) continue;
 
 		if (packet.flags?.startsWith("K")) result = pts;
 	}
@@ -107,13 +115,8 @@ export async function findKeyframeBefore(filePath: string, target: number, signa
 	}
 
 	// The bucket's probe window starts earlier than this target's own 15 s
-	// look-back; enforce the per-target bound before picking a keyframe.
+	// look-back; the pick enforces both per-target bounds in one pass.
 	const earliest = target - PROBE_WINDOW_SECONDS;
-	const inRange = packets.filter((packet) => {
-		const pts = Number.parseFloat(packet.pts_time ?? "");
 
-		return !Number.isNaN(pts) && pts >= earliest - PTS_EPSILON;
-	});
-
-	return pickLastKeyframePackets(inRange, target);
+	return pickLastKeyframePackets(packets, target, earliest);
 }
