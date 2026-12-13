@@ -226,7 +226,7 @@ const overrides = {
 			character: credit.character,
 			sortOrder: credit.order,
 		}));
-		await syncCastRows(metadataId, castValues, castLocked, tx);
+		const castChanged = await syncCastRows(metadataId, castValues, castLocked, tx);
 
 		const resolvedCrew = validCrew.map((credit) => {
 			const externalId = credit.id.trim();
@@ -242,9 +242,14 @@ const overrides = {
 		}));
 		await syncCrewRows(metadataId, crewValues, crewLocked, tx);
 
-		return [...creditsByExternalId].flatMap(([, { credit, personId }]) =>
-			credit.profilePath ? [{ personId, url: credit.profilePath }] : [],
-		);
+		// `castChanged` lets the caller refresh the derived cast order only
+		// when the cast rows themselves changed (crew rows never feed it).
+		return {
+			castChanged,
+			personImages: [...creditsByExternalId].flatMap(([, { credit, personId }]) =>
+				credit.profilePath ? [{ personId, url: credit.profilePath }] : [],
+			),
+		};
 	},
 };
 
@@ -371,14 +376,14 @@ async function upsertChangedPeople(
 	);
 }
 
-/** Rewrites the cast rows only when the stored set differs from the incoming one; a locked relation is left alone. */
+/** Rewrites the cast rows only when the stored set differs from the incoming one; a locked relation is left alone. Returns whether the rows changed. */
 async function syncCastRows(
 	metadataId: string,
 	castValues: Array<{ metadataId: string; personId: string; role: string; character: string; sortOrder: number }>,
 	locked: boolean,
 	tx: DatabaseTransaction | undefined,
-): Promise<void> {
-	if (locked) return;
+): Promise<boolean> {
+	if (locked) return false;
 
 	const client = databaseFactory.getClient({ tx });
 	const existingCast = await client
@@ -390,12 +395,14 @@ async function syncCastRows(
 		})
 		.from(schema.metadataCast)
 		.where(eq(schema.metadataCast.metadataId, metadataId));
-	if (isSameCastRows(existingCast, castValues)) return;
+	if (isSameCastRows(existingCast, castValues)) return false;
 
 	if (existingCast.length > 0) {
 		await metadataRepository.deleteCast({ where: eq(schema.metadataCast.metadataId, metadataId), tx });
 	}
 	await forEachChunked(castValues, (values) => metadataRepository.insertCast({ values, tx }));
+
+	return true;
 }
 
 /** Rewrites the crew rows only when the stored set differs from the incoming one; a locked relation is left alone. */

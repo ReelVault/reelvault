@@ -27,7 +27,7 @@ import { refreshRatingValue } from "./rating-value.writer";
 import { findUnchangedRelations, isRelationLocked, type LockedRelation } from "./unchanged-relations.reader";
 
 /** Person images the credit import attaches to a title. */
-type MetadataPersonImages = Awaited<ReturnType<typeof peopleRepository.processMetadataCredits>>;
+type MetadataPersonImages = Awaited<ReturnType<typeof peopleRepository.processMetadataCredits>>["personImages"];
 
 const RELATION_DELETES: Record<LockedRelation, (metadataId: string, tx: DatabaseTransaction) => Promise<unknown>> = {
 	cast: (metadataId, tx) => metadataRepository.deleteCast({ where: eq(schema.metadataCast.metadataId, metadataId), tx }),
@@ -162,7 +162,10 @@ class MetadataPersistenceRepository {
 
 				await this.deleteUnlockedRelations(metadataId, locked, tx, ALL_METADATA_RELATIONS);
 
-				const personImages = await this.createMetadataRelations(metadataId, providerName, metadata, tx, locked);
+				const personImages = await this.createMetadataRelations(metadataId, providerName, metadata, tx, {
+					locked,
+					castReset: !isRelationLocked(locked, "cast"),
+				});
 
 				return { personImages };
 			},
@@ -185,7 +188,7 @@ class MetadataPersistenceRepository {
 		}
 
 		return await databaseFactory.transaction(async (tx) => {
-			const personImages = await peopleRepository.processMetadataCredits({
+			const { castChanged, personImages } = await peopleRepository.processMetadataCredits({
 				metadataId,
 				providerName,
 				cast: metadata.cast,
@@ -194,7 +197,10 @@ class MetadataPersistenceRepository {
 				crewLocked: isCrewLocked,
 				tx,
 			});
-			await refreshCastOrder([metadataId], tx);
+			// Refresh only when the cast rows changed. The skipped refresh also
+			// loses its drift self-heal for a stale stored order under unchanged
+			// cast rows; the boot backfill repairs it and `db:check` reports it.
+			if (castChanged) await refreshCastOrder([metadataId], tx);
 
 			return personImages;
 		});
@@ -215,10 +221,11 @@ class MetadataPersistenceRepository {
 			const unchanged = await findUnchangedRelations(metadataId, metadata, toRatingRows(metadataId, providerName, metadata), lockedSet, tx);
 			const effectiveLocked = new Set([...lockedSet, ...unchanged]);
 			await this.deleteUnlockedRelations(metadataId, effectiveLocked, tx, ["genres", "keywords", "companies", "collections", "ratings"]);
+			// The changed-ratings path refreshes the rating value inside
+			// processMetadataRelations. Unchanged ratings skip that refresh:
+			// the lost drift self-heal is covered by the boot backfill, which
+			// repairs a stale value, and by `db:check`, which reports it.
 			await this.processMetadataRelations(metadataId, providerName, metadata, tx, effectiveLocked);
-			if (!isRelationLocked(lockedSet, "ratings") && unchanged.has("ratings")) {
-				await refreshRatingValue([metadataId], tx);
-			}
 		});
 	}
 
@@ -390,10 +397,13 @@ class MetadataPersistenceRepository {
 		providerName: string,
 		metadata: ProviderMetadataResult,
 		tx: DatabaseTransaction,
-		locked: ReadonlySet<string> = new Set(),
+		options: { locked?: ReadonlySet<string> | undefined; castReset?: boolean | undefined } = {},
 	) {
+		const locked = options.locked ?? new Set<string>();
+		const castReset = options.castReset ?? false;
 		const processCredits = () => {
-			if (locked.has("cast") && locked.has("crew")) return Promise.resolve<MetadataPersonImages>([]);
+			if (locked.has("cast") && locked.has("crew"))
+				return Promise.resolve({ castChanged: false, personImages: [] as MetadataPersonImages });
 			return peopleRepository.processMetadataCredits({
 				metadataId,
 				providerName,
@@ -407,8 +417,11 @@ class MetadataPersistenceRepository {
 
 		await this.processMetadataRelations(metadataId, providerName, metadata, tx, locked);
 
-		const personImages = await processCredits();
-		await refreshCastOrder([metadataId], tx);
+		const { castChanged, personImages } = await processCredits();
+		// `castReset` covers a rematch that deleted the cast rows first: with
+		// an empty incoming cast the row sync sees no change to make, yet the
+		// stored order must still fall back to the no-cast sentinel.
+		if (castChanged || castReset) await refreshCastOrder([metadataId], tx);
 
 		return personImages;
 	}

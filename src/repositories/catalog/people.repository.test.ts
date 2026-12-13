@@ -270,7 +270,7 @@ describe("peopleRepository.processMetadataCredits cast and crew rows", () => {
 	test("the provider person id and stable key are the literals the cast, crew and image list share", async () => {
 		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
 
-		const images = await peopleRepository.processMetadataCredits({
+		const { personImages: images } = await peopleRepository.processMetadataCredits({
 			metadataId: "title-1",
 			providerName: "tmdb",
 			cast: [{ ...CAST_CREDIT, profilePath: "/ann.jpg" }],
@@ -348,7 +348,7 @@ describe("peopleRepository.processMetadataCredits cast and crew rows", () => {
 	test("a duplicate cast credit leaves the last entry's row and the profiled entry's person", async () => {
 		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
 
-		const images = await peopleRepository.processMetadataCredits({
+		const { personImages: images } = await peopleRepository.processMetadataCredits({
 			metadataId: "title-1",
 			providerName: "tmdb",
 			cast: [CAST_CREDIT, { ...CAST_CREDIT, name: "Ann Other", character: "Villain", order: 3, profilePath: "/ann2.jpg" }, CAST_CREDIT],

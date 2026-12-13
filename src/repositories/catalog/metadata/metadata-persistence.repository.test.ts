@@ -453,9 +453,9 @@ test("an unchanged credit and relation sync runs no writes and keeps the stored 
 	const statements = db.statements();
 
 	// Reads only: people select, cast and crew selects, one select per named
-	// relation (three for collections), the ratings select, and the two
-	// derived-column refreshes whose WHERE clauses match zero rows.
-	expect(statements).toBe(12);
+	// relation (three for collections) and the ratings select. Neither
+	// derived-column refresh runs: cast rows and ratings are unchanged.
+	expect(statements).toBe(10);
 	expect(await storedCastRows(metadataId)).toEqual(EXPECTED_CAST);
 	expect(await storedCrewRows(metadataId)).toEqual(EXPECTED_CREW);
 	expect(await storedGenreNames(metadataId)).toEqual(["Drama", "Thriller"]);
@@ -480,9 +480,10 @@ test("a changed cast character rewrites the cast rows and keeps the crew rows", 
 	await metadataPersistenceRepository.syncMetadataRelations(metadataId, "tmdb", changed);
 	const statements = db.statements();
 
-	// The unchanged-refresh reads plus the cast delete and reinsert; crew,
-	// people and every named relation stay read-only.
-	expect(statements).toBe(14);
+	// The unchanged-refresh reads plus the cast delete, reinsert and its
+	// cast-order refresh; crew, people and every named relation stay
+	// read-only, and the unchanged ratings skip their refresh.
+	expect(statements).toBe(13);
 	expect(await storedCastRows(metadataId)).toEqual([
 		{ name: "First Actor", role: "Actor", character: "Antihero", sortOrder: 0 },
 		{ name: "Second Actor", role: "Actor", character: "Villain", sortOrder: 1 },
@@ -504,9 +505,9 @@ test("a renamed credit updates the person row and keeps the cast rows", async ()
 	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", changed);
 	const statements = db.statements();
 
-	// People/cast/crew reads, the one-person upsert, and the cast-order
-	// refresh (whose WHERE clause matches zero rows).
-	expect(statements).toBe(5);
+	// People/cast/crew reads and the one-person upsert. The cast rows are
+	// unchanged, so the cast-order refresh does not run.
+	expect(statements).toBe(4);
 
 	const [person] = await db
 		.client()
@@ -519,4 +520,81 @@ test("a renamed credit updates the person row and keeps the cast rows", async ()
 		{ name: "Second Actor", role: "Actor", character: "Villain", sortOrder: 1 },
 	]);
 	expect(await storedCrewRows(metadataId)).toEqual(EXPECTED_CREW);
+});
+
+test("a crew-only change rewrites the crew rows and skips the cast-order refresh", async () => {
+	const metadataId = await insertMovie();
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", refreshPayload());
+
+	const changed = refreshPayload();
+	const [director] = changed.crew;
+	if (!director) throw new Error("the refresh payload lost its crew credit");
+	director.department = "Production";
+
+	db.reset();
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", changed);
+	const statements = db.statements();
+
+	// People/cast/crew reads plus the crew delete and reinsert. The cast
+	// rows are unchanged, so no cast-order refresh statement runs.
+	expect(statements).toBe(5);
+	expect(await storedCastOrder(metadataId)).toBe(0);
+	expect(await storedCastRows(metadataId)).toEqual(EXPECTED_CAST);
+	expect(await storedCrewRows(metadataId)).toEqual([{ name: "The Director", job: "Director", department: "Production" }]);
+});
+
+test("a locked cast keeps the stored cast rows and order under a different incoming cast", async () => {
+	const metadataId = await insertMovie();
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", refreshPayload());
+
+	db.reset();
+	await metadataPersistenceRepository.syncCredits(
+		metadataId,
+		"tmdb",
+		{
+			...refreshPayload(),
+			cast: [{ id: "99", name: "Intruder", role: "Actor", character: "Fake", order: 0 }],
+		},
+		["cast"],
+	);
+	const statements = db.statements();
+
+	// Crew-person and crew-row reads only: the locked cast is not read, and
+	// no cast-order refresh runs.
+	expect(statements).toBe(2);
+	expect(await storedCastOrder(metadataId)).toBe(0);
+	expect(await storedCastRows(metadataId)).toEqual(EXPECTED_CAST);
+	expect(await storedCrewRows(metadataId)).toEqual(EXPECTED_CREW);
+});
+
+test("a rematch with an empty cast resets the stored cast order to the no-cast sentinel", async () => {
+	const metadataId = await insertMovie();
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", refreshPayload());
+	expect(await storedCastOrder(metadataId)).toBe(0);
+
+	await metadataPersistenceRepository.rematchProviderMetadata({
+		metadataId,
+		type: "movie",
+		providerName: "tmdb",
+		metadata: { externalId: "603", title: "Kept title", releaseDate: "2001-01-01", cast: [], crew: [] },
+	});
+
+	expect(await storedCastOrder(metadataId)).toBe(9_999);
+	expect(await storedCastRows(metadataId)).toEqual([]);
+
+	await metadataPersistenceRepository.rematchProviderMetadata({
+		metadataId,
+		type: "movie",
+		providerName: "tmdb",
+		metadata: {
+			externalId: "603",
+			title: "Kept title",
+			releaseDate: "2001-01-01",
+			cast: [{ id: "10", name: "First Actor", role: "Actor", character: "Hero", order: 2 }],
+			crew: [],
+		},
+	});
+
+	expect(await storedCastOrder(metadataId)).toBe(2);
+	expect(await storedCastRows(metadataId)).toEqual([{ name: "First Actor", role: "Actor", character: "Hero", sortOrder: 2 }]);
 });
