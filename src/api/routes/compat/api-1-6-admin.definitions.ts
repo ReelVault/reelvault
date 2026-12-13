@@ -170,4 +170,6 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	// The split preview is the same route with `dryRun: true`.
 	moved("POST", "/admin/metadata/:id/split/preview", "/metadata/:id/split", { body: DRY_RUN }),
 	moved("POST", "/admin/metadata/:id/split", "/metadata/:id/split"),
+	moved("POST", "/admin/metadata/:id/merge/preview", "/metadata/:id/merge", { body: DRY_RUN }),
+	moved("POST", "/admin/metadata/:id/merge", "/metadata/:id/merge"),
 ];

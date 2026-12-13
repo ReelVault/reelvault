@@ -1024,3 +1024,31 @@ test("a non-admin is refused a metadata split", async () => {
 
 	expect(response.status).toBe(403);
 });
+
+test("a merge dry run previews from the top-level metadata route", async () => {
+	stubSignedInSession("user-1", "admin");
+	await insertMetadata(client(), [
+		{ id: "dup-1", stableKey: "dup-1", title: "Film", type: "movie", releaseDate: "2020-01-01" },
+		{ id: "dup-2", stableKey: "dup-2", title: "Film (duplicate)", type: "movie", releaseDate: "2020-01-01" },
+	]);
+	await insertMovies(client(), { id: "dup-movie-row", stableKey: "dup-2", metadataId: "dup-2" });
+	await insertMediaFiles(client(), {
+		id: "mf-dup",
+		libraryId: "lib-tv",
+		metadataId: "dup-2",
+		movieId: "dup-movie-row",
+		filePath: "/tv/dup.mkv",
+		fileName: "dup.mkv",
+	});
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata/dup-1/merge", {
+			method: "POST",
+			headers: { authorization: "Bearer test", "content-type": "application/json" },
+			body: JSON.stringify({ sourceIds: ["dup-2"], dryRun: true }),
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ dryRun: true, targetId: "dup-1", sourceIds: ["dup-2"] });
+});

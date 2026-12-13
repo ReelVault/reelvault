@@ -605,6 +605,31 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
+test("the 1.6 merge preview answers from the top-level merge route", async () => {
+	const cookie = await signInLegacyAdmin("admin-merge", "profile-admin-merge", "admin-merge-test");
+	await seedMovie();
+	await insertMetadata(client(), {
+		id: "movie-dup",
+		stableKey: "movie-dup",
+		title: "Movie (duplicate)",
+		type: "movie",
+		releaseDate: "2020-01-01",
+	});
+	await client().insert(schema.movies).values({ id: "movie-dup-row", stableKey: "movie-dup", metadataId: "movie-dup" });
+	await insertMediaFiles(client(), {
+		libraryId: "lib-1",
+		metadataId: "movie-dup",
+		movieId: "movie-dup-row",
+		fileName: "dup.mkv",
+		filePath: "/movies/dup.mkv",
+	});
+
+	const response = await legacy("POST", `/admin/metadata/${MOVIE_ID}/merge/preview`, { sourceIds: ["movie-dup"] }, cookie);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ dryRun: true, targetId: MOVIE_ID, sourceIds: ["movie-dup"] });
+});
+
 test("the 1.6 split preview answers from the top-level split route", async () => {
 	const cookie = await signInLegacyAdmin("admin-split", "profile-admin-split", "admin-split-test");
 	await seedMovie();

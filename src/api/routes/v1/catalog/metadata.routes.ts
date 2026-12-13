@@ -8,7 +8,6 @@ import {
 	IncludeQuerySchema,
 	LinkMetadataProviderSchema,
 	METADATA_INCLUDES,
-	MergeMetadataResponseSchema,
 	MetadataByIdResponseSchema,
 	MetadataFiltersSchema,
 	MetadataGroupingSchema,
@@ -16,6 +15,9 @@ import {
 	MetadataImageTypeSchema,
 	MetadataImageTypesQuerySchema,
 	MetadataListItemSchema,
+	MetadataMergeBodySchema,
+	MetadataMergePreviewSchema,
+	MetadataMergeResultSchema,
 	MetadataPageFragmentSchema,
 	MetadataRefreshBodySchema,
 	MetadataSchema,
@@ -42,6 +44,7 @@ import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { MediaFileWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
+import { mergeMetadataTitles, previewMetadataMerge } from "@/services/admin/metadata/metadata-merge.service";
 import { previewMetadataSplit, splitMetadataTitle } from "@/services/admin/metadata/metadata-split.service";
 import { metadataActionsFromCounts, toResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { collectionsService } from "@/services/catalog/collections.service";
@@ -436,21 +439,24 @@ export const metadataRoutes = new Elysia({
 	)
 	.post(
 		"/:metadataId/merge",
-		async ({ params, body, user, request }) =>
-			await metadataService.mergeMetadata(params.metadataId, body.sourceMetadataId, actorContext({ user, request })),
+		async ({ params, body, user, request }) => {
+			if (body.dryRun === true) return await previewMetadataMerge({ targetId: params.metadataId, sourceIds: body.sourceIds });
+
+			return await mergeMetadataTitles({ targetId: params.metadataId, sourceIds: body.sourceIds }, actorContext({ user, request }));
+		},
 		{
 			rateLimit: routeLimit("metadata-merge", 10),
 			adminOnly: true,
 			params: MetadataIdParams,
-			body: t.Object({
-				sourceMetadataId: t.String(),
-			}),
+			body: MetadataMergeBodySchema,
 			response: {
 				...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
-				200: MergeMetadataResponseSchema,
+				409: "error.response",
+				200: t.Union([MetadataMergePreviewSchema, MetadataMergeResultSchema]),
 			},
 			detail: {
-				description: "Merge another metadata entry into this one.",
+				description:
+					"With `dryRun: true`, report the files, episodes, provider ids, collections, ratings, watchlist, progress and history that would move and write nothing. Otherwise merge duplicate titles into this one in one transaction. Media files and their progress/history follow the target; duplicate episodes with conflicting numbering are refused. Provider ids, collections, ratings, watchlist and user ratings keep the target's value on collision. Empty sources are deleted and the counts are audited.",
 			},
 		},
 	)
