@@ -174,11 +174,12 @@ async function listMetadata(
 	if (!includes.has("actions")) return result;
 
 	const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
-	const data = await Promise.all(
-		result.data.map(async (row) => {
-			const mediaFileCounts = await mediaFilesService.getMediaFileActionCounts(row.id);
-			return withActions(row, metadataActionsFromCounts({ ...actionContext, mediaFileCounts }));
-		}),
+	const countsByMetadataId = await mediaFilesService.getMediaFileActionCountsByMetadataIds(result.data.map((row) => row.id));
+	const data = result.data.map((row) =>
+		withActions(
+			row,
+			metadataActionsFromCounts({ ...actionContext, mediaFileCounts: countsByMetadataId.get(row.id) ?? { fileCount: 0, enabledCount: 0 } }),
+		),
 	);
 
 	return { ...result, data };

@@ -617,6 +617,36 @@ test("a single title with every file disabled reports its actions as unavailable
 	});
 });
 
+test("the metadata list reports each title's actions from its own files when actions is requested", async () => {
+	stubSignedInSession("user-1");
+	await seedMovieTitleActions("list-none", []);
+	await seedMovieTitleActions("list-one-disabled", [false]);
+	await seedMovieTitleActions("list-mixed", [true, false]);
+
+	const response = await app.handle(listRequest("metadataIds=list-none,list-one-disabled,list-mixed&include=actions&fields=id"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ id: string; actions?: unknown }> };
+	const actionsById = Object.fromEntries(body.data.map((row) => [row.id, row.actions]));
+	expect(actionsById).toEqual({
+		"list-none": {
+			play: { allowed: false, reason: "play.no_files" },
+			download: { allowed: false, reason: "download.no_files" },
+			...MANAGEMENT_DENIED,
+		},
+		"list-one-disabled": {
+			play: { allowed: false, reason: "play.unavailable" },
+			download: { allowed: false, reason: "download.unavailable" },
+			...MANAGEMENT_DENIED,
+		},
+		"list-mixed": {
+			play: { allowed: true },
+			download: { allowed: true },
+			...MANAGEMENT_DENIED,
+		},
+	});
+});
+
 test("a single title refuses playback and download in its actions until a profile is selected", async () => {
 	stubSignedInSession("user-1");
 

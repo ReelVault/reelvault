@@ -64,6 +64,15 @@ export async function getMediaFileActionCounts(metadataId: string) {
 	);
 }
 
+/** The file counts several titles' actions need in one grouped read; titles without files are absent from the map. */
+export async function getMediaFileActionCountsByMetadataIds(metadataIds: readonly string[]) {
+	return await runSafely(
+		mediaFilesLog,
+		"getMediaFileActionCountsByMetadataIds",
+		async () => await mediaRepository.findMediaFileActionCountsByMetadataIds(metadataIds),
+	);
+}
+
 export async function getById<F extends string>(
 	mediaFileId: string,
 	query?: FieldsQuery<F>,
