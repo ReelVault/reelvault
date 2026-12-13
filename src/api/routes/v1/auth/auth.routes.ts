@@ -4,6 +4,11 @@ import {
 	LoginRequestSchema,
 	LoginResponseSchema,
 	LogoutResponseSchema,
+	PluginAuthBeginChallengeSchema,
+	PluginAuthBeginRequestSchema,
+	PluginAuthCompleteRequestSchema,
+	PluginLoginBodySchema,
+	PluginLoginProvidersResponseSchema,
 	RegisterRequestSchema,
 	RegisterResponseSchema,
 	SessionResponseSchema,
@@ -13,13 +18,6 @@ import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
-import {
-	PluginAuthBeginBodySchema,
-	PluginAuthBeginResponseSchema,
-	PluginAuthCompleteBodySchema,
-	PluginAuthProvidersResponseSchema,
-	PluginLoginBodySchema,
-} from "@/api/schemas/plugins/plugin-auth.schema";
 import { authService } from "@/services/auth/auth.service";
 import { authPluginService } from "@/services/auth/plugin-auth/plugin-auth.service";
 import { quickConnectRoutes } from "./quick-connect.routes";
@@ -43,11 +41,11 @@ export const authRoutes = new Elysia({
 		"auth.change_password.response": ChangePasswordResponseSchema,
 		"auth.logout.response": LogoutResponseSchema,
 		"auth.session.response": SessionResponseSchema,
-		"auth.plugin_providers.response": PluginAuthProvidersResponseSchema,
+		"auth.plugin_providers.response": PluginLoginProvidersResponseSchema,
 		"auth.plugin_login.body": PluginLoginBodySchema,
-		"auth.plugin_begin.body": PluginAuthBeginBodySchema,
-		"auth.plugin_begin.response": PluginAuthBeginResponseSchema,
-		"auth.plugin_complete.body": PluginAuthCompleteBodySchema,
+		"auth.plugin_begin.body": PluginAuthBeginRequestSchema,
+		"auth.plugin_begin.response": PluginAuthBeginChallengeSchema,
+		"auth.plugin_complete.body": PluginAuthCompleteRequestSchema,
 	})
 	.post("/register", async ({ body, request }) => await authService.register(body, request), {
 		body: "auth.register.body",

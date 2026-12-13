@@ -1,9 +1,9 @@
+import { AddTitleHistoryEntrySchema, TitleHistoryQuerySchema, TitleHistoryResponseSchema } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
-import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/users/title-history.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { titleHistoryService } from "@/services/users/history/title-history.service";
@@ -19,8 +19,8 @@ export const meTitleHistoryRoutes = new Elysia({ prefix: "/me/title-history", ta
 		async ({ params, query, profile }) => await titleHistoryService.getHistory(params.metadataId, requireProfileId(profile), query),
 		{
 			params: MetadataIdParams,
-			query: titleHistoryQuerySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: titleHistoryResponseSchema },
+			query: TitleHistoryQuerySchema,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: TitleHistoryResponseSchema },
 			detail: {
 				operationId: "getTitleHistory",
 				summary: "List a title's viewings",
@@ -40,7 +40,7 @@ export const meTitleHistoryRoutes = new Elysia({ prefix: "/me/title-history", ta
 		{
 			rateLimit: routeLimit("title-history-add", 30),
 			params: MetadataIdParams,
-			body: manualViewingBodySchema,
+			body: AddTitleHistoryEntrySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "addTitleViewing",
