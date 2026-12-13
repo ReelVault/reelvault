@@ -13,7 +13,13 @@ import { useTestDatabase } from "../../../../../tests/helpers/test-database.help
 const UNLOCK_TOKEN_FORMAT = /^profile-3\.\d+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+$/;
 
 const { profilesRoutes, meSessionRoutes, profileReferenceRoutes } = await import("./profiles.routes");
-const app = new Elysia().use(domainErrorsMiddleware).use(profilesRoutes).use(meSessionRoutes).use(profileReferenceRoutes);
+const { profilePoliciesRoutes } = await import("./profile-policies.routes");
+const app = new Elysia()
+	.use(domainErrorsMiddleware)
+	.use(profilesRoutes)
+	.use(meSessionRoutes)
+	.use(profileReferenceRoutes)
+	.use(profilePoliciesRoutes);
 const { client } = useTestDatabase();
 
 const PROFILE_IDS = ["profile-1", "profile-2", "profile-3"];

@@ -6,15 +6,15 @@ import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-se
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { insertProfilePolicies, insertProfiles, insertUsers, selectProfiles } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { adminProfilePoliciesRoutes } from "./admin-profile-policies.routes";
+import { profilePoliciesRoutes } from "./profile-policies.routes";
 
 const db = useTestDatabase();
-const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminProfilePoliciesRoutes);
+const app = new Elysia().use(domainErrorsMiddleware).use(profilePoliciesRoutes);
 const stubs: MethodStub[] = [];
 
 function call(method: string, path: string, body?: unknown): Promise<Response> {
 	return app.handle(
-		new Request(`http://localhost/admin${path}`, {
+		new Request(`http://localhost${path}`, {
 			method,
 			headers: { authorization: "Bearer admin", "content-type": "application/json" },
 			...(body === undefined ? {} : { body: JSON.stringify(body) }),

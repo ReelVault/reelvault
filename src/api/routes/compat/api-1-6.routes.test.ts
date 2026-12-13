@@ -604,6 +604,18 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
+test("the 1.6 admin profile-policy family answers from the top-level profile-policies routes", async () => {
+	const cookie = await signInLegacyAdmin("admin-policies", "profile-admin-policies", "admin-policies-test");
+
+	const rules = await legacy("GET", "/admin/profile-policies/rules", undefined, cookie);
+	const refused = await legacy("POST", "/admin/profile-policies", { name: "Typo", rules: { "playback.blok": true } }, cookie);
+
+	expect(rules.status).toBe(200);
+	expect(Array.isArray(await rules.json())).toBe(true);
+	expect(refused.status).toBe(400);
+	expect(await refused.json()).toMatchObject({ code: "profile_policy.rule_unknown" });
+});
+
 test("the 1.6 trickplay generate answers from the media-file path", async () => {
 	const cookie = await signInLegacyAdmin("admin-trickplay", "profile-admin-trickplay", "admin-trickplay-test");
 	stubs.push(stubMethod(trickplayAdminService, "enqueueGeneration", async () => ({ operationId: "op-legacy" })));

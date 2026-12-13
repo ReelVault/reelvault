@@ -5,7 +5,6 @@ import {
 	ProfileAvatarResponseSchema,
 	ProfileByIdResponseSchema,
 	ProfileFiltersSchema,
-	ProfilePolicyListSchema,
 	ProfilePreferenceDefaultsSchema,
 	ProfilePreferencesSchema,
 	ProfileSortingSchema,
@@ -24,7 +23,6 @@ import { commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/
 import { IdParams } from "@/api/schemas/common/route-params.schema";
 import { PROFILE_AVATAR_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
-import { listProfilePolicies } from "@/services/users/profiles/profile-policy.service";
 import { profilesService } from "@/services/users/profiles/profiles.service";
 import { getCookieDomainFromOrigin } from "@/utils/http/cookie-domain.utils";
 import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
@@ -284,14 +282,6 @@ export const profileReferenceRoutes = new Elysia({ tags: ["Profiles"] })
 	.use(rateLimitMiddleware)
 	.model({ "profile.preferences.defaults": ProfilePreferenceDefaultsSchema })
 	.guard({ auth: true })
-	.get("/profile-policies", async () => await listProfilePolicies(), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: ProfilePolicyListSchema },
-		detail: {
-			operationId: "listProfilePolicies",
-			summary: "List the profile policies",
-			description: "Requires a session. The policies an administrator defined, for assigning one to a profile of the caller's account.",
-		},
-	})
 	.get("/preferences/defaults", () => profilesService.getPreferenceDefaults(), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: "profile.preferences.defaults" },
 		detail: {

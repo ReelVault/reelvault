@@ -40,6 +40,7 @@ import { meRatingsRoutes } from "@/api/routes/v1/users/me-ratings.routes";
 import { meSeriesRoutes } from "@/api/routes/v1/users/me-series.routes";
 import { meTitleHistoryRoutes } from "@/api/routes/v1/users/me-title-history.routes";
 import { meWatchStateRoutes } from "@/api/routes/v1/users/me-watch-state.routes";
+import { profilePoliciesRoutes } from "@/api/routes/v1/users/profile-policies.routes";
 import { meSessionRoutes, profileReferenceRoutes, profilesRoutes } from "@/api/routes/v1/users/profiles.routes";
 
 export const v1Routes = new Elysia()
@@ -69,6 +70,7 @@ export const v1Routes = new Elysia()
 	.use(librariesRoutes)
 	.use(mediaFilesRoutes)
 	.use(markersRoutes)
+	.use(profilePoliciesRoutes)
 	.use(playbackSessionsRoutes)
 	.use(mePlaybackSessionsRoutes)
 	.use(castStreamRoutes)

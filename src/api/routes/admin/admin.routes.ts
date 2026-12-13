@@ -1,6 +1,5 @@
 import { Elysia } from "elysia";
 import { adminApiKeysRoutes } from "@/api/routes/admin/access/admin-api-keys.routes";
-import { adminProfilePoliciesRoutes } from "@/api/routes/admin/access/admin-profile-policies.routes";
 import { adminCollectionsRoutes } from "@/api/routes/admin/catalog/admin-collections.routes";
 import { adminCurationRoutes } from "@/api/routes/admin/catalog/admin-curation.routes";
 import { adminMergeSplitRoutes } from "@/api/routes/admin/catalog/admin-merge-split.routes";
@@ -40,7 +39,6 @@ export const adminRoutes = new Elysia({
 	.use(adminCollectionsRoutes)
 	.use(adminCurationRoutes)
 	.use(adminApiKeysRoutes)
-	.use(adminProfilePoliciesRoutes)
 	.use(adminRegistrationInvitesRoutes)
 	.use(adminLiveSessionsRoutes)
 	.use(adminUpdateRoutes);
