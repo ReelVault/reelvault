@@ -13,6 +13,7 @@ import { isRecord } from "@/utils/types/type.utils";
 import { serializedBodyCache } from "./serialized-body.cache";
 
 export interface CacheOptions {
+	/** Seconds the server keeps the body. A public or immutable response also lets the client reuse it that long. */
 	maxAge: number;
 	private?: boolean | undefined;
 	immutable?: boolean | undefined;
@@ -26,8 +27,14 @@ export function cached(options: CacheOptions) {
 	return { cache: options, deduplicate: {} };
 }
 
-/** Builds the Cache-Control header for a route's cache options. */
+/**
+ * Builds the Cache-Control header for a route's cache options. A private body changes under the client
+ * (a watchlist toggle, an admin edit) and no write can reach a copy the client holds, only the server's
+ * own body cache. So the client keeps it but revalidates by ETag before every reuse.
+ */
 export function cacheControlFor(options: CacheOptions): string {
+	if (options.private && !options.immutable) return "private, no-cache";
+
 	return `${options.private ? "private" : "public"}, max-age=${options.maxAge}${options.immutable ? ", immutable" : ""}`;
 }
 

@@ -247,7 +247,7 @@ test("the response is cached privately and revalidated after invalidation", asyn
 	const second = await get("/v1/discover/popular?window=week");
 
 	expect(first.status).toBe(200);
-	expect(first.headers.get("Cache-Control")).toBe("private, max-age=60");
+	expect(first.headers.get("Cache-Control")).toBe("private, no-cache");
 	expect(first.headers.get("Vary")).toBe("Accept-Encoding, Cookie");
 	expect(reads).toBe(1);
 	expect(await second.json()).toEqual(await first.json());

@@ -46,7 +46,7 @@ describe("responseCacheMiddleware", () => {
 		const hit = await app.handle(new Request("http://localhost/headers"));
 
 		const expectedHeaders = {
-			"Cache-Control": "private, max-age=60",
+			"Cache-Control": "private, no-cache",
 			Vary: "Accept-Encoding, Cookie",
 			ETag: '"d6afcbd8ff7a55df"',
 		};

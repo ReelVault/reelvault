@@ -297,7 +297,7 @@ test("serves subtitle content with private cache-control and cookie vary on the 
 
 	expect(response.status).toBe(200);
 	expect(response.headers.get("content-type")).toBe("text/vtt");
-	expect(response.headers.get("cache-control")).toBe("private, max-age=300");
+	expect(response.headers.get("cache-control")).toBe("private, no-cache");
 	expect(response.headers.get("vary")).toBe("Origin, Accept-Encoding, Cookie");
 	expect(await response.text()).toBe(CONTENT_BODY);
 });
@@ -317,7 +317,7 @@ test("answers 304 with the same validators when a client revalidates subtitle co
 
 	expect(response.status).toBe(304);
 	expect(response.headers.get("etag")).toBe(etag);
-	expect(response.headers.get("cache-control")).toBe("private, max-age=300");
+	expect(response.headers.get("cache-control")).toBe("private, no-cache");
 	expect(response.headers.get("vary")).toBe("Origin, Accept-Encoding, Cookie");
 	expect(await response.text()).toBe("");
 });
