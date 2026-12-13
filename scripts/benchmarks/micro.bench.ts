@@ -1868,6 +1868,7 @@ function discoverSnapshotItem(index: number): MetadataWithRelation {
 		status: "Released",
 		contentRating: "PG-13",
 		releaseDate: "2024-05-17",
+		runtimeSeconds: null,
 		originCountry: "US",
 		budget: 1_000_000 + index,
 		revenue: 2_000_000 + index,

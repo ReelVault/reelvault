@@ -34,7 +34,7 @@ import { assertDownloadsEnabledForFilePath, assertDownloadsEnabledForPaths, type
 import { DEFAULT_DOWNLOAD_QUALITY } from "./download-quality.utils";
 import { runBeforeDownloadQueue } from "./download-queue.hooks";
 import { collectSeasonFiles } from "./download-season.utils";
-import { type DownloadJobView, type DownloadListView, displayOf, toDownloadView } from "./download-view.mapper";
+import { type DownloadDisplayFields, type DownloadJobView, type DownloadListView, displayOf, toDownloadView } from "./download-view.mapper";
 import { runBulkDownloadAction } from "./downloads-bulk.service";
 import { type OrphanArtifactsReport, removeOrphanArtifacts, reportOrphanArtifacts } from "./orphan-artifacts.service";
 import type { SmartDownloadPlan } from "./smart-downloads.planner";
@@ -108,12 +108,6 @@ async function metadataIdsOf(rows: readonly DownloadRow[]): Promise<Map<string, 
 		(identity) => identity.id,
 		(identity) => identity.metadataId,
 	);
-}
-
-async function toView(row: DownloadRow, permissions?: readonly Permission[]): Promise<DownloadJobView> {
-	const [metadataIds, pinned] = await Promise.all([metadataIdsOf([row]), downloadsRepository.isPinned(row.id)]);
-
-	return toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions, pinned);
 }
 
 /**
@@ -379,11 +373,17 @@ class DownloadsService {
 	}
 
 	/** Ownership-checked variants — a profile only ever sees its own jobs. */
-	async getJobViewForProfile(jobId: string, profileId: string, permissions?: readonly Permission[]): Promise<DownloadJobView | null> {
-		const row = await findOwnedDownload(jobId, profileId);
+	/** One owned job with its pin and title fields; the route prunes the title fields unless `include=display` asks. */
+	async getJobViewForProfile(
+		jobId: string,
+		profileId: string,
+		permissions?: readonly Permission[],
+	): Promise<(DownloadJobView & DownloadDisplayFields) | null> {
+		const [row] = (await downloadsRepository.findProfilePage({ profileId, id: jobId, limit: 1, offset: 0 })).data;
 		if (!row) return null;
+		const pinned = await downloadsRepository.isPinned(row.id);
 
-		return await toView(row, permissions);
+		return { ...toDownloadView(row, row.metadataId, permissions, pinned), ...displayOf(row) };
 	}
 
 	/** The owned download row; a route that also checks access or retries threads it through instead of reading the row twice. */

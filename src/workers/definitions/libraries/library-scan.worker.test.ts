@@ -60,6 +60,7 @@ function createHarness(options?: {
 		id: "library-1",
 		name: "Movies",
 		type: "movies",
+		sortOrder: 0,
 		imageId: null,
 		icon: null,
 		metadataStorageMode: "database",

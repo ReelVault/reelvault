@@ -913,3 +913,15 @@ test("GET /v1/me/downloads/auto-delete/preview counts only the requesting profil
 	expect(otherResponse.status).toBe(200);
 	expect(await otherResponse.json()).toEqual({ count: 2, retentionDays: 14 });
 });
+
+test("GET /v1/me/downloads/:jobId answers the title fields with include=display", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-display", mediaFileId });
+
+	const response = await app.handle(new Request("http://localhost/v1/me/downloads/dl-display?include=display", { headers: HEADERS }));
+	const body = (await response.json()) as { title?: string; pinned?: boolean };
+
+	expect(response.status).toBe(200);
+	expect(body.title).toEqual(expect.any(String));
+	expect(body.pinned).toBe(false);
+});

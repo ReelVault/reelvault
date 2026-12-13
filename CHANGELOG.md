@@ -62,6 +62,7 @@
 - **Subtitles carry their content url** - each subtitle row links `GET /subtitles/:id/content`.
 - **A projected media file count loads the stats** - `fields=mediaFileCount` no longer answers a constant zero.
 - **Popular answers ratings on request** - `include=rating` loads the rating on the Top-10 cards instead of being a silent no-op.
+- **A download detail answers its title fields on request** - `GET /me/downloads/:id` takes `include=display` for the title and episode fields; its pin is core.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.

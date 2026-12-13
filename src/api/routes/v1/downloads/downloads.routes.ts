@@ -41,6 +41,18 @@ const DownloadsListProjectedResponseSchema = t.Object({
 const DOWNLOADS_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(["display"]);
 
 /** The pin and display fields `include=display` adds to the job core. */
+/** The title fields of a download row, answered only with `include=display`; the pin is core on the detail read. */
+const DETAIL_DISPLAY_FIELDS = ["type", "mediaType", "title", "seasonNumber", "episodeNumber", "episodeTitle"] as const;
+
+function pruneDownloadDetail<T extends object>(row: T, included: ReadonlySet<string>): T {
+	if (included.has("display")) return row;
+
+	const base = { ...row };
+	for (const field of DETAIL_DISPLAY_FIELDS) Reflect.deleteProperty(base, field);
+
+	return base;
+}
+
 const DISPLAY_FIELDS = ["pinned", "type", "mediaType", "title", "seasonNumber", "episodeNumber", "episodeTitle"] as const;
 
 /** Drops the pin and display fields unless `include=display` asked for them; `fields` already narrowed the row. */
@@ -211,22 +223,23 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 	.get(
 		"/:jobId",
 		async ({ params, query, profile, user }) => {
+			const included = parseMetadataIncludes(query.include, DOWNLOADS_LIST_INCLUDE_NAMES);
 			const view = await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile), getPermissions(user));
 			if (view === null) {
 				throw new DomainError("not_found", "Download was not found", { code: "downloads.not_found", params: { jobId: params.jobId } });
 			}
 
-			return projectDownloadView(view, query.fields);
+			return pruneDownloadDetail(projectDownloadView(view, query.fields), included);
 		},
 		{
 			params: JobIdParams,
-			query: FieldsSchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: ProjectedResponseSchema(DownloadJobSchema) },
+			query: t.Composite([FieldsSchema, IncludeQuerySchema]),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: ProjectedResponseSchema(DownloadsListItemSchema) },
 			detail: {
 				operationId: "getMeDownload",
 				summary: "Read one download",
 				description:
-					"Poll a single download job owned by the calling profile. `fields` projects the job; without it the full job is returned. A missing or not-owned job answers 404.",
+					"Poll a single download job owned by the calling profile. `fields` projects the job, and `include=display` adds its title and episode fields; the pin is always answered. A missing or not-owned job answers 404. An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)

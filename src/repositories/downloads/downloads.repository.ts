@@ -174,6 +174,7 @@ async function insertDownloadRow(values: DownloadInsert, tx: DatabaseTransaction
 
 export interface DownloadProfilePageQuery {
 	profileId: string;
+	id?: string | undefined;
 	limit: number;
 	offset: number;
 	status?: DownloadStatus | undefined;
@@ -215,7 +216,7 @@ const profilePageColumns = {
 
 /** `profileId` and `status` lead with the indexed columns; the joins only narrow an already-small page. */
 function profilePageWhere(query: DownloadProfilePageQuery) {
-	const conditions = [eq(downloads.table.profileId, query.profileId)];
+	const conditions = [eq(downloads.table.profileId, query.profileId), ...(query.id ? [eq(downloads.table.id, query.id)] : [])];
 	if (query.status) conditions.push(eq(downloads.table.status, query.status));
 	if (query.type) conditions.push(eq(schema.metadata.type, query.type === "series" ? "tv_show" : "movie"));
 
