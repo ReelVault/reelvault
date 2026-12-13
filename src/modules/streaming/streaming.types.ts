@@ -36,6 +36,13 @@ export interface PlaybackSessionInput {
 
 export interface MediaFileInfo {
 	videoCodec: string | null;
+	/**
+	 * Whether the file has a video stream at all. Distinguishes audio-only files
+	 * (no stream, `videoCodec` null) from a stream whose codec probe came back
+	 * unknown (also null) — the latter must transcode, never copy blind. Absent on
+	 * hand-built infos keeps the older read of a null codec as "no video".
+	 */
+	hasVideoStream?: boolean | undefined;
 	audioCodec: string | null;
 	audioChannels?: number | undefined;
 	/** Seconds the audio's first packet trails the video's; unknown (`null`/absent) when it could not be probed. */

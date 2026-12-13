@@ -119,11 +119,15 @@ function judgeVideo(file: MediaFileInfo, videoCodec: string | null, capabilities
 	const passthroughTransfer = resolvePassthroughTransfer(file.doviProfile, hdrTransfer);
 	// A per-session force-SDR request overrides even a probed HDR render path.
 	const hdrPassthrough = isHdr && !forceSdr && passthroughTransfer !== null && clientHdrTransfers.has(passthroughTransfer);
-	const videoOk =
-		(!videoCodec || (videoCodecSet.has(videoCodec) && !FMP4_UNCARRYABLE_VIDEO_CODECS.has(videoCodec))) &&
-		!bitDepthUnsupported &&
-		!isHighTenH264 &&
-		(!isHdr || hdrPassthrough);
+	// An unknown codec on a file that does have a video stream is not copyable
+	// blind: only a file with no video stream at all (audio-only) passes with none.
+	let codecOk: boolean;
+	if (videoCodec) {
+		codecOk = videoCodecSet.has(videoCodec) && !FMP4_UNCARRYABLE_VIDEO_CODECS.has(videoCodec);
+	} else {
+		codecOk = file.hasVideoStream !== true;
+	}
+	const videoOk = codecOk && !bitDepthUnsupported && !isHighTenH264 && (!isHdr || hdrPassthrough);
 
 	return { videoOk, isHdr, hdrTransfer, hdrLabel, hdrPassthrough, isHighTenH264, isTwelveBit, bitDepthUnsupported };
 }

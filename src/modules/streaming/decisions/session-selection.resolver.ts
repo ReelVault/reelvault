@@ -143,6 +143,7 @@ function toMediaFileInfo(
 ): MediaFileInfo {
 	return {
 		videoCodec,
+		hasVideoStream: videoStream !== undefined,
 		// A resumed/saved audio track can differ from the smart-selected one.
 		audioCodec: audioStream?.codecName ?? null,
 		audioChannels: audioStream?.channels,

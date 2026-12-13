@@ -36,6 +36,26 @@ describe("direct play for clients that name codecs differently", () => {
 	});
 });
 
+describe("unknown video codec", () => {
+	test("transcodes a video stream whose codec is unknown instead of copying it blind", () => {
+		const decision = decidePlaybackMode(
+			{ videoCodec: null, hasVideoStream: true, audioCodec: "aac" },
+			{ videoCodecs: ["h264"], audioCodecs: ["aac"] },
+		);
+
+		expect(decision).toMatchObject({ mode: "transcode", videoTranscode: true, audioTranscode: false });
+	});
+
+	test("remuxes an audio-only file with no video stream and no video codec", () => {
+		const decision = decidePlaybackMode(
+			{ videoCodec: null, hasVideoStream: false, audioCodec: "aac" },
+			{ videoCodecs: ["h264"], audioCodecs: ["aac"] },
+		);
+
+		expect(decision).toMatchObject({ mode: "direct-stream", videoTranscode: false, audioTranscode: false });
+	});
+});
+
 describe("streaming quality decision", () => {
 	test("keeps the selected audio stream index in the playback decision", () => {
 		expect(decidePlaybackMode({ videoCodec: "h264", audioCodec: "aac" }, { videoCodecs: ["h264"], audioCodecs: ["aac"] }, 3)).toMatchObject(

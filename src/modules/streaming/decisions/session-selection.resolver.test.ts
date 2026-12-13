@@ -158,6 +158,28 @@ describe("session selection resolver", () => {
 	});
 });
 
+describe("session selection resolver: absent or unknown video codec", () => {
+	test("a file with no video stream is not forced into a video transcode", () => {
+		const input = createInput();
+		input.file.videoStreams = [];
+
+		const selection = resolveSessionSelection(input);
+
+		expect(selection.videoCodec).toBeNull();
+		expect(selection.decision).toMatchObject({ mode: "direct-stream", videoTranscode: false });
+	});
+
+	test("a video stream with an unknown codec is transcoded", () => {
+		const input = createInput();
+		input.file.videoStreams = [{ index: 0, isDefault: true, codecName: null }];
+
+		const selection = resolveSessionSelection(input);
+
+		expect(selection.videoCodec).toBeNull();
+		expect(selection.decision).toMatchObject({ mode: "transcode", videoTranscode: true, audioTranscode: false });
+	});
+});
+
 describe("session selection resolver: remembered audio track", () => {
 	test("an active title reopens on its remembered audio track", () => {
 		const selection = resolveSessionSelection(
