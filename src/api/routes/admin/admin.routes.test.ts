@@ -16,7 +16,7 @@ import { removeTree } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { insertProfiles, insertSessions, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { adminRoutes } from "./admin.routes";
 
@@ -864,6 +864,116 @@ test("an unknown include name is refused with validation.invalid_include", async
 	await seedPlugin();
 
 	const response = await app.handle(pluginRequest("?include=secrets"));
+	const body = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(400);
+	expect(body.code).toBe("validation.invalid_include");
+});
+
+const TARGET_USER_ID = "target-user";
+
+interface UserByIdBody {
+	id: string;
+	email: string;
+	activeSessionCount: number;
+	profiles?: Array<{
+		id: string;
+		userId: string;
+		name: string;
+		avatarUrl: string | null;
+		hasPin: boolean;
+	}>;
+	sessions?: {
+		total: number;
+		data: Array<{ id: string; ipAddress: string | null; userAgent: string | null }>;
+	};
+}
+
+const USER_CORE_KEYS =
+	"actions,activeSessionCount,banExpires,banReason,banned,createdAt,email,id,lastActiveAt,name,role,sessionIdleSeconds,sessionLifetimeSeconds,twoFactorEnabled,updatedAt";
+
+async function seedTargetUser(): Promise<void> {
+	await signInAs("admin");
+	await insertUsers(db.client(), { id: TARGET_USER_ID, name: "Target", email: "target@example.com", emailVerified: true });
+	await insertProfiles(db.client(), {
+		id: "target-profile",
+		userId: TARGET_USER_ID,
+		name: "Main",
+		avatarUrl: "https://example.com/main.png",
+	});
+	await insertSessions(db.client(), {
+		id: "target-session",
+		userId: TARGET_USER_ID,
+		token: "target-token",
+		ipAddress: "203.0.113.7",
+		userAgent: "test-agent",
+		expiresAt: new Date("2027-01-01T00:00:00Z"),
+	});
+}
+
+function userRequest(query = ""): Request {
+	return new Request(`http://localhost/admin/users/${TARGET_USER_ID}${query}`, { headers: { authorization: "Bearer admin" } });
+}
+
+test("a user answers exactly its core row without profiles or sessions", async () => {
+	await seedTargetUser();
+
+	const response = await app.handle(userRequest());
+	const body = (await response.json()) as UserByIdBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe(USER_CORE_KEYS);
+	expect(body.id).toBe(TARGET_USER_ID);
+	expect(body.email).toBe("target@example.com");
+	expect(body.activeSessionCount).toBe(1);
+});
+
+test("include=profiles adds only the user's profiles, as the profiles route reports them", async () => {
+	await seedTargetUser();
+
+	const response = await app.handle(userRequest("?include=profiles"));
+	const body = (await response.json()) as UserByIdBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe(
+		"actions,activeSessionCount,banExpires,banReason,banned,createdAt,email,id,lastActiveAt,name,profiles,role,sessionIdleSeconds,sessionLifetimeSeconds,twoFactorEnabled,updatedAt",
+	);
+	expect(body.profiles).toHaveLength(1);
+	expect(body.profiles?.[0]?.id).toBe("target-profile");
+	expect(body.profiles?.[0]?.userId).toBe(TARGET_USER_ID);
+	expect(body.profiles?.[0]?.name).toBe("Main");
+	expect(body.profiles?.[0]?.avatarUrl).toBe("https://example.com/main.png");
+	expect(body.profiles?.[0]?.hasPin).toBe(false);
+	expect(
+		Object.keys(body.profiles?.[0] ?? {})
+			.toSorted()
+			.join(","),
+	).toBe("avatarUrl,createdAt,hasPin,id,name,policyId,updatedAt,userId");
+	expect(body).not.toHaveProperty("sessions");
+});
+
+test("include=sessions adds only the first page of the user's active sessions", async () => {
+	await seedTargetUser();
+
+	const response = await app.handle(userRequest("?include=sessions"));
+	const body = (await response.json()) as UserByIdBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe(
+		"actions,activeSessionCount,banExpires,banReason,banned,createdAt,email,id,lastActiveAt,name,role,sessionIdleSeconds,sessionLifetimeSeconds,sessions,twoFactorEnabled,updatedAt",
+	);
+	expect(body.sessions?.total).toBe(1);
+	expect(body.sessions?.data).toHaveLength(1);
+	expect(body.sessions?.data[0]?.id).toBe("target-session");
+	expect(body.sessions?.data[0]?.ipAddress).toBe("203.0.113.7");
+	expect(body.sessions?.data[0]?.userAgent).toBe("test-agent");
+	expect(body).not.toHaveProperty("profiles");
+});
+
+test("an unknown user include name is refused with validation.invalid_include", async () => {
+	await seedTargetUser();
+
+	const response = await app.handle(userRequest("?include=secrets"));
 	const body = (await response.json()) as { code: string };
 
 	expect(response.status).toBe(400);

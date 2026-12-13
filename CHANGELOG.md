@@ -2,6 +2,7 @@
 
 ### Features
 
+- **A user is core by default** - `GET /admin/users/:id` returns the user row and adds its profiles only when `include` asks for them.
 - **A plugin is core by default** - `GET /plugins/:id` returns the plugin row and adds each related part only when `include` asks for it.
 - **A library is core by default** - `GET /libraries/:id` returns the library row and adds its actions, scan, health or paths only when `include` asks for them.
 - **A media file is core by default** - `GET /media-files/:id` returns the file row and adds its streams, artifacts, chapters, state or actions only when `include` asks for them.

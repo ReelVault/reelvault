@@ -15,6 +15,7 @@ import {
 	SeriesProgressTransferPreviewSchema,
 	SeriesProgressTransferResultSchema,
 	UpdateProfilePreferencesSchema,
+	UserByIdResponseSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -25,6 +26,7 @@ import { revokeSessionsForAdministration } from "@/services/admin/users/admin-us
 import { adminUsersService } from "@/services/admin/users/admin-users.service";
 import { previewSeriesProgressTransfer, transferSeriesProgress } from "@/services/admin/users/progress-transfer.service";
 import { actionViewer } from "@/services/auth/permissions/admin-actions.service";
+import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 
 /** Explicit ids and/or a scope; the server resolves both and applies the safety guards. */
 const RevokeSessionsWithScopeSchema = t.Object({
@@ -47,6 +49,45 @@ const RevokeSessionsPreviewResultSchema = t.Object({
 		}),
 	),
 });
+
+const USER_INCLUDES = ["profiles", "sessions"] as const;
+const USER_INCLUDE_NAMES: ReadonlySet<string> = new Set(USER_INCLUDES);
+
+const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+
+/**
+ * `GET /users/:userId` query: `include` with at most two names. The names
+ * themselves are checked by the handler against `USER_INCLUDES`, so an
+ * unknown one answers `validation.invalid_include` instead of a schema error.
+ */
+const UserByIdQuerySchema = t.Object({
+	include: t.Optional(
+		t.Union([
+			t.String({
+				minLength: 1,
+				maxLength: USER_INCLUDES.length * 64 + (USER_INCLUDES.length - 1),
+				pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${USER_INCLUDES.length - 1}}$`,
+			}),
+			t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
+				maxItems: USER_INCLUDES.length,
+			}),
+		]),
+	),
+});
+
+/** The fragments the by-id read does not already carry: profiles and the first active-sessions page, each only when asked for. */
+async function userFragments(userId: string, included: ReadonlySet<string>): Promise<Record<string, unknown>> {
+	const fragment: Record<string, unknown> = {};
+	const [profiles, sessions] = await Promise.all([
+		included.has("profiles") ? adminUsersService.getProfiles(userId) : undefined,
+		included.has("sessions") ? adminUsersService.getSessions(userId, { page: 1, limit: 25 }) : undefined,
+	]);
+
+	if (profiles) fragment.profiles = profiles;
+	if (sessions) fragment.sessions = sessions;
+
+	return fragment;
+}
 
 export const adminUsersRoutes = adminShell()
 	.model({
@@ -71,12 +112,28 @@ export const adminUsersRoutes = adminShell()
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 409: "error.response", 201: "admin.user" },
 		detail: { description: "Create a new user account as an administrator." },
 	})
-	.get("/users/:userId", async ({ params, user }) => await adminUsersService.getById(params.userId, actionViewer(user)), {
-		rateLimit: routeLimit("admin-users-get", 120),
-		params: UserIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.user" },
-		detail: { description: "Retrieve an account for administration." },
-	})
+	.get(
+		"/users/:userId",
+		async ({ params, query, user }) => {
+			const included = parseMetadataIncludes(query.include, USER_INCLUDE_NAMES);
+			const core = await adminUsersService.getById(params.userId, actionViewer(user));
+			const fragments = await userFragments(params.userId, included);
+
+			// This route alone answers the core row by default, restoring each
+			// fragment only on request (the service keeps its shape for other callers).
+			return { ...core, ...fragments };
+		},
+		{
+			rateLimit: routeLimit("admin-users-get", 120),
+			params: UserIdParams,
+			query: UserByIdQuerySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: UserByIdResponseSchema },
+			detail: {
+				description:
+					"Retrieve an account for administration. The response is the user row by default; `include` adds its profiles (`profiles`, exactly as the profiles route returns them, never a PIN value) or its active sessions page (`sessions`, the first page exactly as the sessions route returns it). An unknown include value answers 400 `validation.invalid_include`.",
+			},
+		},
+	)
 	.get("/users/:userId/full", async ({ params, user }) => await adminUsersService.getByIdWithProfiles(params.userId, actionViewer(user)), {
 		rateLimit: routeLimit("admin-users-get-full", 120),
 		params: UserIdParams,
