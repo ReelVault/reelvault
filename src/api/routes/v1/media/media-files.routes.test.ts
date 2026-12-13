@@ -7,6 +7,8 @@ import { mediaChaptersRepository } from "@/repositories/media/media-chapters.rep
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+import { mediaFilesRefreshAllWorker } from "@/workers/definitions/media/media-files-refresh-all.worker";
+import { workerService } from "@/workers/worker.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
@@ -295,6 +297,59 @@ test("a media file list with include=state adds the title state at half the movi
 	expect(response.status).toBe(200);
 	expect(body.data[0]?.state).toEqual({ inWatchlist: false, status: "in_progress", progressPercent: 50 });
 	expect(body.data[0]).not.toHaveProperty("videoStreams");
+});
+
+/** Replaces the signed-in viewer with an administrator; each test sends a bearer token of its own, because the resolver caches by token. */
+async function signInAdmin(userId: string, profileId: string): Promise<void> {
+	await client()
+		.insert(schema.users)
+		.values({ id: userId, name: "Admin", email: `${userId}@example.com`, emailVerified: true, role: "admin" });
+	await client().insert(schema.profiles).values({ id: profileId, userId, name: "Admin" });
+	stubs.push(stubSignedInSession(userId, "admin"));
+}
+
+function bulkRefreshRequest(body: unknown, token: string, profileId: string): Request {
+	return new Request("http://localhost/media-files/bulk-refresh", {
+		method: "POST",
+		headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-profile-id": profileId },
+		body: JSON.stringify(body),
+	});
+}
+
+test("a bulk refresh with all:true queues a full media refresh and answers the queued operation", async () => {
+	await signInAdmin("admin-refresh-all", "profile-admin-refresh-all");
+	workerService.registry.register(mediaFilesRefreshAllWorker);
+	try {
+		const response = await app.handle(bulkRefreshRequest({ all: true }, "admin-refresh-all-token", "profile-admin-refresh-all"));
+		const operations = await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+
+		expect(response.status).toBe(202);
+		expect(await response.json()).toEqual({ success: true, operationId: operations[0]?.id, status: "pending" });
+	} finally {
+		workerService.registry.unregister(mediaFilesRefreshAllWorker.id);
+	}
+});
+
+test("a bulk refresh with ids reports each listed file's outcome", async () => {
+	await signInAdmin("admin-refresh-ids", "profile-admin-refresh-ids");
+
+	const response = await app.handle(bulkRefreshRequest({ ids: ["missing-file"] }, "admin-refresh-ids-token", "profile-admin-refresh-ids"));
+
+	expect(response.status).toBe(202);
+	expect(await response.json()).toEqual({ results: [{ id: "missing-file", ok: false, code: "entity.not_found" }] });
+});
+
+test("the removed POST /media-files/refresh path answers 404", async () => {
+	await signInAdmin("admin-refresh-old", "profile-admin-refresh-old");
+
+	const response = await app.handle(
+		new Request("http://localhost/media-files/refresh", {
+			method: "POST",
+			headers: { authorization: "Bearer admin-refresh-old-token", "x-profile-id": "profile-admin-refresh-old" },
+		}),
+	);
+
+	expect(response.status).toBe(404);
 });
 
 test("a media file list refuses an unknown include name with validation.invalid_include", async () => {

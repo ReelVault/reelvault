@@ -83,4 +83,5 @@ export const SYSTEM_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("GET", "/admin/workers/operations/:id/jobs", "/admin/operations/:id/jobs"),
 	moved("POST", "/admin/workers/operations/cancel-all", "/admin/operations/bulk-cancel", { body: withBody({ all: true }) }),
 	moved("POST", "/media-files/:mediaFileId/scan", "/media-files/:mediaFileId/verify"),
+	moved("POST", "/media-files/refresh", "/media-files/bulk-refresh", { body: () => ({ all: true }) }),
 ];

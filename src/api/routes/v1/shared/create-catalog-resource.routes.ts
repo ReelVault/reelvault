@@ -1,5 +1,5 @@
 import {
-	BulkRefreshBodySchema,
+	BulkRefreshIdsBodySchema,
 	type BulkRefreshResult,
 	BulkRefreshResultSchema,
 	PaginatedResponseSchema,
@@ -296,7 +296,7 @@ export function createRefreshableCatalogResourceRoutes<TFilters extends TSchema,
 		.post("/bulk-refresh", async ({ body }) => await refreshMany(body.ids), {
 			adminOnly: true,
 			rateLimit: routeLimit(`${options.name}-bulk-refresh`, 30),
-			body: BulkRefreshBodySchema,
+			body: BulkRefreshIdsBodySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkRefreshResultSchema },
 			detail: { description: descriptions.refreshMany },
 		});

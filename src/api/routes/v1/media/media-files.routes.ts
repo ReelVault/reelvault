@@ -20,7 +20,6 @@ import {
 	UpdateMediaFileSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { LIBRARY_REFRESH_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -210,14 +209,6 @@ export const mediaFilesRoutes = new Elysia({
 			},
 		},
 	)
-	.post("/refresh", async ({ status, user, request }) => status(202, await mediaService.refreshAll(actorContext({ user, request }))), {
-		adminOnly: true,
-		rateLimit: routeLimit("media-files-refresh-all", 1, LIBRARY_REFRESH_WINDOW_MS),
-		response: { ...ROUTE_ERRORS.ADMIN, 202: OperationQueuedResponseSchema },
-		detail: {
-			description: "Queue a refresh of technical data and linked metadata for all media files.",
-		},
-	})
 	.post(
 		"/bulk-delete",
 		async ({ body, user, request }) => await mediaService.deleteMany(body.ids, { force: body.force }, actorContext({ user, request })),
@@ -234,14 +225,19 @@ export const mediaFilesRoutes = new Elysia({
 	)
 	.post(
 		"/bulk-refresh",
-		async ({ body, status, user, request }) => status(202, await mediaService.refreshMany(body.ids, actorContext({ user, request }))),
+		async ({ body, status, user, request }) => {
+			if ("all" in body) return status(202, await mediaService.refreshAll(actorContext({ user, request })));
+
+			return status(202, await mediaService.refreshMany(body.ids, actorContext({ user, request })));
+		},
 		{
 			adminOnly: true,
 			rateLimit: routeLimit("media-files-bulk-refresh", 30),
 			body: BulkRefreshBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 202: BulkRefreshResultSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 202: t.Union([BulkRefreshResultSchema, OperationQueuedResponseSchema]) },
 			detail: {
-				description: "Queue a technical refresh for up to 50 media files in one request. Each id reports whether it was queued.",
+				description:
+					"Queue a technical refresh for up to 50 media files in one request, each id reporting whether it was queued, or for all media files with `{ all: true }`, which answers the queued operation instead.",
 			},
 		},
 	)

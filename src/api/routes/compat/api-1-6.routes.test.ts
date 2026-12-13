@@ -6,6 +6,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { mediaFilesRefreshAllWorker } from "@/workers/definitions/media/media-files-refresh-all.worker";
 import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { workerService } from "@/workers/worker.service";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
@@ -561,6 +562,21 @@ test("the 1.6 admin refresh-metadata queues the title and answers the queued ope
 		expect(await response.json()).toEqual({ success: true, operationId: operations[0]?.id, status: "pending" });
 	} finally {
 		workerService.registry.unregister(metadataRefreshWorker.id);
+	}
+});
+
+test("the 1.6 media-files refresh queues a full media refresh through the bulk-refresh route", async () => {
+	const cookie = await signInLegacyAdmin("admin-media-refresh", "profile-admin-media-refresh", "admin-media-refresh-test");
+	workerService.registry.register(mediaFilesRefreshAllWorker);
+	try {
+		const response = await legacy("POST", "/media-files/refresh", undefined, cookie);
+		const operations = await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+
+		expect(response.status).toBe(202);
+		expect(response.headers.get("deprecation")).toBe("true");
+		expect(await response.json()).toEqual({ success: true, operationId: operations[0]?.id, status: "pending" });
+	} finally {
+		workerService.registry.unregister(mediaFilesRefreshAllWorker.id);
 	}
 });
 
