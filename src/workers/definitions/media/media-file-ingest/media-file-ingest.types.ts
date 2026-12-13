@@ -52,6 +52,8 @@ export interface MediaFileIngestTaskDependencies {
 	): Promise<void>;
 	emitMediaDiscovered(input: PluginEventInput<"media.file.discovered">): Promise<void>;
 	emitMediaIdentified(input: PluginEventInput<"media.file.identified">): Promise<void>;
+	/** When present and false for an event, completion skips that emit and its payload; absent always emits. */
+	hasSubscribers?(event: "media.file.discovered" | "media.file.identified"): boolean;
 	/** Which post-create side effects already ran (used by the retry path). */
 	readIngestProgress?(mediaFileId: string): Promise<{ sidecarWritten: boolean; discoveredEmitted: boolean }>;
 	markSidecarWritten?(mediaFileId: string): Promise<void>;

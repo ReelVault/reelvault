@@ -48,6 +48,7 @@ export const defaultDependencies: MediaFileIngestTaskDependencies = {
 	saveSidecars: (library, mediaFiles) => sidecarArtworkBatch.enqueue(library, mediaFiles),
 	emitMediaDiscovered: (input) => pluginEventBus.emit("media.file.discovered", input),
 	emitMediaIdentified: (input) => pluginEventBus.emit("media.file.identified", input),
+	hasSubscribers: (event) => pluginEventBus.hasSubscribers(event),
 	readIngestProgress: (mediaFileId) => mediaRepository.findIngestProgress(mediaFileId),
 	markSidecarWritten: (mediaFileId) => mediaRepository.markIngestSidecarWritten(mediaFileId),
 	markDiscoveredEmitted: (mediaFileId) => mediaRepository.markIngestDiscoveredEmitted(mediaFileId),

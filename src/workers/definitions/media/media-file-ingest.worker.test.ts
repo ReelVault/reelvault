@@ -133,6 +133,84 @@ function createMultiEpisodeHarness(failMetadataId?: string): MultiEpisodeHarness
 	return { calls, discovered, identified, dependencies };
 }
 
+function createGatedHarness(options: {
+	hasSubscribers: (event: "media.file.discovered" | "media.file.identified") => boolean;
+	created: boolean;
+	progress?: { sidecarWritten: boolean; discoveredEmitted: boolean };
+}): {
+	calls: string[];
+	discovered: unknown[];
+	identified: unknown[];
+	queriedEvents: string[];
+	dependencies: MediaFileIngestTaskDependencies;
+} {
+	const calls: string[] = [];
+	const discovered: unknown[] = [];
+	const identified: unknown[] = [];
+	const queriedEvents: string[] = [];
+	const progress = options.progress;
+	const dependencies: MediaFileIngestTaskDependencies = {
+		findLibrary: () => Promise.resolve(createMockLibrary({ id: "library-1" })),
+		processFile: () => Promise.resolve(createMockProcessedFile({ metadataId: "metadata-1" })),
+		upsertScanFinding: () => Promise.resolve(),
+		deleteScanFinding: () => Promise.resolve(),
+		createMediaFile: () => {
+			calls.push("persist");
+
+			return Promise.resolve({ mediaFile: { id: "media-1" }, created: options.created });
+		},
+		findMediaByPaths: () => Promise.resolve([]),
+		saveSidecars: () => {
+			calls.push("sidecars");
+
+			return Promise.resolve();
+		},
+		hasSubscribers: (event) => {
+			queriedEvents.push(event);
+
+			return options.hasSubscribers(event);
+		},
+		emitMediaDiscovered: (payload) => {
+			calls.push("discovered");
+			discovered.push(payload);
+
+			return Promise.resolve();
+		},
+		emitMediaIdentified: (payload) => {
+			calls.push("identified");
+			identified.push(payload);
+
+			return Promise.resolve();
+		},
+		markSidecarWritten: () => {
+			calls.push("markSidecar");
+
+			return Promise.resolve();
+		},
+		markDiscoveredEmitted: () => {
+			calls.push("markDiscovered");
+
+			return Promise.resolve();
+		},
+		enqueueAnalysis: () => {
+			calls.push("analysis");
+
+			return Promise.resolve({ id: "analysis-1" });
+		},
+		enqueueTrickplayGeneration: () => Promise.resolve({ id: "trickplay-1" }),
+	};
+
+	if (progress) {
+		dependencies.readIngestProgress = () => {
+			calls.push("progress");
+
+			return Promise.resolve(progress);
+		};
+	}
+
+	return { calls, discovered, identified, queriedEvents, dependencies };
+}
+
 describe("media-file-ingest worker", () => {
 	test("persists one ingested file before scheduling its analysis", async () => {
 		const calls: string[] = [];
@@ -687,5 +765,102 @@ describe("media-file-ingest worker: retry repairs additional targets", () => {
 			"markDiscovered:media-metadata-1",
 			"analysis:media-metadata-1",
 		]);
+	});
+});
+
+describe("media-file-ingest worker: plugin event subscriber gate on fresh ingest", () => {
+	test("builds no event payload when no plugin subscribes to either ingest event, but still marks discovered emitted", async () => {
+		const harness = createGatedHarness({ hasSubscribers: () => false, created: true });
+		let correlationReads = 0;
+		const context = {
+			get correlationId() {
+				correlationReads += 1;
+
+				return "corr-never-read";
+			},
+		};
+
+		await expect(
+			ingestMediaFileTask({ libraryId: "library-1", libraryType: "movie", filePath: "/media/movie.mkv" }, context, harness.dependencies, {
+				operationId: "op-1",
+			}),
+		).resolves.toEqual({
+			libraryId: "library-1",
+			filePath: "/media/movie.mkv",
+			mediaFileId: "media-1",
+			created: true,
+			analysisTaskId: "analysis-1",
+		});
+
+		expect(harness.queriedEvents).toEqual(["media.file.discovered", "media.file.identified"]);
+		expect(harness.discovered).toEqual([]);
+		expect(harness.identified).toEqual([]);
+		expect(correlationReads).toBe(0);
+		expect(harness.calls).toEqual(["persist", "sidecars", "markSidecar", "markDiscovered", "analysis"]);
+	});
+
+	test("emits only the subscribed ingest event with its literal payload when just one plugin subscribes", async () => {
+		const harness = createGatedHarness({
+			hasSubscribers: (event) => event === "media.file.identified",
+			created: true,
+		});
+
+		await expect(
+			ingestMediaFileTask(
+				{ libraryId: "library-1", libraryType: "movie", filePath: "/media/movie.mkv" },
+				{ correlationId: "corr-ctx" },
+				harness.dependencies,
+				{ operationId: "op-1" },
+			),
+		).resolves.toEqual({
+			libraryId: "library-1",
+			filePath: "/media/movie.mkv",
+			mediaFileId: "media-1",
+			created: true,
+			analysisTaskId: "analysis-1",
+		});
+
+		expect(harness.queriedEvents).toEqual(["media.file.discovered", "media.file.identified"]);
+		expect(harness.discovered).toEqual([]);
+		expect(harness.identified).toEqual([
+			{ mediaFileId: "media-1", metadataId: "metadata-1", status: "matched", correlationId: "corr-ctx" },
+		]);
+		expect(harness.calls).toEqual(["persist", "sidecars", "markSidecar", "markDiscovered", "identified", "analysis"]);
+	});
+});
+
+describe("media-file-ingest worker: plugin event subscriber gate on retry ingest", () => {
+	test("skips the retry discovered payload when no plugin subscribes but still records the discovered mark", async () => {
+		const harness = createGatedHarness({
+			hasSubscribers: () => false,
+			created: false,
+			progress: { sidecarWritten: false, discoveredEmitted: false },
+		});
+		let correlationReads = 0;
+		const context = {
+			get correlationId() {
+				correlationReads += 1;
+
+				return "corr-never-read";
+			},
+		};
+
+		await expect(
+			ingestMediaFileTask({ libraryId: "library-1", libraryType: "movie", filePath: "/media/movie.mkv" }, context, harness.dependencies, {
+				attempt: 2,
+			}),
+		).resolves.toEqual({
+			libraryId: "library-1",
+			filePath: "/media/movie.mkv",
+			mediaFileId: "media-1",
+			created: false,
+			analysisTaskId: "analysis-1",
+		});
+
+		expect(harness.queriedEvents).toEqual(["media.file.discovered"]);
+		expect(harness.discovered).toEqual([]);
+		expect(harness.identified).toEqual([]);
+		expect(correlationReads).toBe(0);
+		expect(harness.calls).toEqual(["persist", "progress", "sidecars", "markSidecar", "markDiscovered", "analysis"]);
 	});
 });

@@ -56,6 +56,8 @@ async function emitIngestDiscovered(
 	input: IngestCompletionInput,
 	dependencies: MediaFileIngestTaskDependencies,
 ): Promise<void> {
+	if (dependencies.hasSubscribers && !dependencies.hasSubscribers("media.file.discovered")) return;
+
 	await dependencies.emitMediaDiscovered({
 		libraryId: input.data.libraryId,
 		mediaFileId: target.mediaFileId,
@@ -68,6 +70,8 @@ async function emitIngestIdentified(
 	input: IngestCompletionInput,
 	dependencies: MediaFileIngestTaskDependencies,
 ): Promise<void> {
+	if (dependencies.hasSubscribers && !dependencies.hasSubscribers("media.file.identified")) return;
+
 	await dependencies.emitMediaIdentified({
 		mediaFileId: target.mediaFileId,
 		metadataId: target.metadataId,
