@@ -53,6 +53,10 @@ function parseLocal(value: Record<string, unknown>, id: string, backupsDir: stri
 }
 
 const SEALED_SECRET_PREFIX = "v1.";
+/** Segment shapes of a sealed secret: 12-byte IV, body and 16-byte auth tag, base64url. */
+const SEALED_IV_PATTERN = /^[A-Za-z0-9_-]{16}$/;
+const SEALED_BODY_PATTERN = /^[A-Za-z0-9_-]+$/;
+const SEALED_TAG_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 
 /** A stored secret is sealed; a plaintext one from an earlier version, or one just typed in, is used as it is. */
 function openSecret(stored: string): string {
@@ -64,10 +68,48 @@ function openSecret(stored: string): string {
 	}
 }
 
+/**
+ * The shape `encryptSecret` produces: `v1.` plus base64url IV (12 bytes), body
+ * and auth tag (16 bytes) segments. A stored value with this shape that does
+ * not decrypt was sealed under another master secret (e.g. after a
+ * `BETTER_AUTH_SECRET` rotation) or corrupted — never a typed-in plaintext.
+ */
+function hasSealedSecretShape(value: string): boolean {
+	const parts = value.split(".");
+	if (parts.length !== 4) return false;
+	const [version, iv, body, authTag] = parts;
+
+	return (
+		version === "v1" && SEALED_IV_PATTERN.test(iv ?? "") && SEALED_BODY_PATTERN.test(body ?? "") && SEALED_TAG_PATTERN.test(authTag ?? "")
+	);
+}
+
+/**
+ * The write-side counterpart of {@link openSecret}. Re-sealing a secret whose
+ * decryption failed would encrypt the ciphertext itself and permanently
+ * destroy the key, so an undecryptable sealed value refuses the save instead.
+ * The read path keeps returning the stored value so the settings stay editable
+ * and the secret can be replaced; a `v1.`-prefixed plaintext that is not
+ * ciphertext-shaped is a typed-in secret and still seals as itself.
+ */
+function openSecretForSeal(stored: string, id: string): string {
+	if (!stored.startsWith(SEALED_SECRET_PREFIX)) return stored;
+	try {
+		return decryptSecret(stored, env.BETTER_AUTH_SECRET);
+	} catch (error) {
+		if (!hasSealedSecretShape(stored)) return stored;
+		throw new DomainError("validation", "Stored backup target secret cannot be decrypted with the current server secret", {
+			code: "backup.target_secret_undecryptable",
+			cause: error,
+			params: { id },
+		});
+	}
+}
+
 function sealTargetSecret(item: unknown): unknown {
 	if (!(isRecord(item) && item.type === "s3" && typeof item.secretAccessKey === "string")) return item;
 
-	return { ...item, secretAccessKey: encryptSecret(openSecret(item.secretAccessKey), env.BETTER_AUTH_SECRET) };
+	return { ...item, secretAccessKey: encryptSecret(openSecretForSeal(item.secretAccessKey, targetId(item.id)), env.BETTER_AUTH_SECRET) };
 }
 
 /** The document as it is written to the settings table: every S3 secret sealed, so it never lands in a backup in clear. */

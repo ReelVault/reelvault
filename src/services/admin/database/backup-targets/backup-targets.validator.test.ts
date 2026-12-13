@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { SystemSettingsCreator } from "@/config/system-settings.utils";
+import { encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { checkProperty, custom } from "../../../../../tests/helpers/property.helper";
 import {
@@ -136,6 +137,26 @@ test("a sealed S3 secret is not stored in clear and still opens to the original 
 	expect(sealed).not.toContain("super-secret-key");
 	expect(parseBackupTargets(sealed)[0]).toMatchObject({ secretAccessKey: "super-secret-key" });
 	expect(parseBackupTargets(sealBackupTargetSecrets(sealed))[0]).toMatchObject({ secretAccessKey: "super-secret-key" });
+});
+
+test("refuses to re-seal a secret sealed under another master secret instead of destroying it", () => {
+	const foreignCiphertext = encryptSecret("super-secret-key", "a-different-master-secret");
+	const stored = JSON.stringify([
+		{
+			id: "offsite-s3",
+			type: "s3",
+			endpoint: "https://s3.example.com",
+			bucket: "b",
+			region: "r",
+			accessKeyId: "k",
+			secretAccessKey: foreignCiphertext,
+		},
+	]);
+
+	expect(failureCode(() => sealBackupTargetSecrets(stored))).toBe("backup.target_secret_undecryptable");
+	// The read path does not throw: the stored value comes back as-is so the
+	// settings stay editable and the secret can be replaced.
+	expect(parseBackupTargets(stored)[0]).toMatchObject({ secretAccessKey: foreignCiphertext });
 });
 
 test("a plaintext S3 secret saved by an earlier version still opens unchanged", () => {
