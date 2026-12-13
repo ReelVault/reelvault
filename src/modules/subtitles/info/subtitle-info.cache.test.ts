@@ -1,12 +1,21 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { subtitleContentCache } from "@/modules/subtitles/content/subtitle-content.cache";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { SubtitleInfoCache } from "./subtitle-info.cache";
+import { forgetSubtitleInfo, SubtitleInfoCache, subtitleInfoCache } from "./subtitle-info.cache";
 
 const db = useTestDatabase();
+
+afterEach(async () => {
+	for (const id of ["sub-1", "sub-2", "sub-other"]) {
+		await subtitleInfoCache.invalidateAndWait(id);
+		subtitleContentCache.invalidate(id);
+	}
+});
 
 /** One embedded and one external subtitle on a movie file, read back through the real repositories. */
 async function seedSubtitles(): Promise<string> {
@@ -121,6 +130,57 @@ describe("SubtitleInfoCache", () => {
 		await cache.invalidateAndWait("sub-2");
 
 		expect(cache.getCached("sub-2")).toBeNull();
+	});
+});
+
+describe("SubtitleInfoCache invalidation", () => {
+	test("the next read after a media file path update and forgetSubtitleInfo uses the new path", async () => {
+		const mediaFileId = await seedSubtitles();
+		expect((await subtitleInfoCache.getOrSet("sub-1")).mediaFilePath).toBe("/media/movie.mkv");
+		expect((await subtitleInfoCache.getOrSet("sub-2")).mediaFilePath).toBe("/media/movie.mkv");
+
+		await mediaRepository.updatePaths(mediaFileId, "/media/moved/movie.mkv", "movie.mkv");
+		await forgetSubtitleInfo(mediaFileId);
+
+		expect((await subtitleInfoCache.getOrSet("sub-1")).mediaFilePath).toBe("/media/moved/movie.mkv");
+		expect((await subtitleInfoCache.getOrSet("sub-2")).mediaFilePath).toBe("/media/moved/movie.mkv");
+	});
+
+	test("forgetSubtitleInfo for another media file leaves this file's cached info in place", async () => {
+		await seedSubtitles();
+		const otherMediaFileId = await insertMovieMediaFile(db.client(), "/media/other.mkv", "meta-other");
+		await db
+			.client()
+			.insert(schema.subtitles)
+			.values({
+				id: "sub-other",
+				mediaFileId: otherMediaFileId,
+				language: "fra",
+				format: "subrip",
+				type: "embedded",
+				streamIndex: 1,
+				createdAt: new Date(1_700_000_000_000),
+				updatedAt: new Date(1_700_000_000_000),
+			});
+		await subtitleInfoCache.getOrSet("sub-1");
+		await subtitleInfoCache.getOrSet("sub-other");
+
+		await forgetSubtitleInfo(otherMediaFileId);
+
+		expect(subtitleInfoCache.getCached("sub-1")?.mediaFilePath).toBe("/media/movie.mkv");
+		expect(subtitleInfoCache.getCached("sub-other")).toBeNull();
+	});
+
+	test("forgetSubtitleInfo on a media file without subtitles leaves a missing subtitle missing", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/lonely.mkv", "meta-lonely");
+
+		await forgetSubtitleInfo(mediaFileId);
+
+		await expect(subtitleInfoCache.getOrSet("sub-missing")).rejects.toMatchObject({
+			category: "not_found",
+			code: "entity.not_found",
+			params: { entityType: "Subtitle", entityId: "sub-missing" },
+		});
 	});
 
 	test("invalidateAndWait drops a value cached by a load that raced the invalidation", async () => {

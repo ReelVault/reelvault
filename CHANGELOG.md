@@ -208,6 +208,7 @@
 
 ### Fixes
 
+- **Relocating a media file no longer serves stale subtitle paths** – subtitle info and extracted content are invalidated on the move, so playback and extraction use the new folder immediately instead of for up to 30 minutes.
 - **Re-adopting a stored artifact no longer inflates the owner's storage total** – 200 retries leave the total at its true 10 bytes instead of 2,010, so storage-budget rejections stop firing falsely; an aborted recovery sweep now also drops cached byte totals.
 
 ### Performance

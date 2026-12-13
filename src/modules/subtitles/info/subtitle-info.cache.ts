@@ -1,5 +1,6 @@
 import type { SubtitleEntity } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
+import { subtitleContentCache } from "@/modules/subtitles/content/subtitle-content.cache";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { MemoryCache } from "@/utils/cache/memory.cache";
@@ -83,3 +84,20 @@ export class SubtitleInfoCache {
 }
 
 export const subtitleInfoCache = new SubtitleInfoCache();
+
+/**
+ * Drops the cached info and resolved payload of every subtitle of one media
+ * file after its path changed. The cached `mediaFilePath` feeds external-root
+ * confinement and embedded extraction, so it must not outlive a move; payloads
+ * resolved from the old path are dropped with it.
+ */
+export async function forgetSubtitleInfo(mediaFileId: string): Promise<void> {
+	const subtitles = await subtitlesRepository.findByMediaFileId(mediaFileId);
+
+	await Promise.all(
+		subtitles.map(async (subtitle) => {
+			await subtitleInfoCache.invalidateAndWait(subtitle.id);
+			subtitleContentCache.invalidate(subtitle.id);
+		}),
+	);
+}

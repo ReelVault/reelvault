@@ -2,6 +2,7 @@ import { rename, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
+import { forgetSubtitleInfo } from "@/modules/subtitles/info/subtitle-info.cache";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
@@ -115,6 +116,7 @@ export async function relocate(
 
 		librariesRepository.clearStatsCache();
 		invalidateCatalogLists();
+		await forgetSubtitleInfo(mediaFileId);
 		sidecarSyncService.scheduleSync(mediaFile.metadataId);
 		try {
 			await refresh(mediaFileId, context);
