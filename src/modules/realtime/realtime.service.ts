@@ -75,7 +75,16 @@ export class RealtimeService {
 
 	private readonly registry = new ConnectionRegistry();
 	private readonly startedAt = Date.now();
-	private readonly replayBuffer: BufferedRealtimeEvent[] = [];
+	private readonly replayBuffer: Array<BufferedRealtimeEvent | undefined> = [];
+	/**
+	 * Absolute index of the oldest live entry: how many entries were ever
+	 * dropped. Entries are addressed by absolute index minus `replayBase`, so
+	 * compaction (which moves slots) never invalidates an index a replay
+	 * already captured; a dropped entry's slot reads back cleared or negative.
+	 */
+	private replayDropped = 0;
+	/** Absolute index stored at physical index 0; advances to `replayDropped` at each compaction. */
+	private replayBase = 0;
 	private replayBufferBytes = 0;
 	private readonly now: () => number;
 	private readonly buildLegacyEnvelope: (wire: RealtimeWireEvent) => string;
@@ -167,17 +176,20 @@ export class RealtimeService {
 		const authorized = this.authorizedScopes(connection);
 		// Snapshot: a send handler may emit a new event, which belongs to the live
 		// side of the replay boundary, not to the replay itself.
-		const snapshotLength = this.replayBuffer.length;
+		const snapshotHead = this.replayDropped;
+		const snapshotLength = this.replayLength();
 		// Seqs are stamped in order and trim only drops from the front, so the
 		// buffer is seq-nondecreasing (duplicate seqs from a multi-scope fan-out
 		// stay adjacent). Lower-bound the first seq > since instead of scanning
 		// every skipped entry; the snapshot bound still keeps events emitted
-		// during replay on the live side of the boundary.
+		// during replay on the live side of the boundary. Indexes here are
+		// absolute; subtracting the live base addresses the same entry even if
+		// a trim during replay compacts the array.
 		let low = 0;
 		let high = snapshotLength;
 		while (low < high) {
 			const mid = (low + high) >>> 1;
-			const midEvent = this.replayBuffer[mid];
+			const midEvent = this.replayBuffer[snapshotHead + mid - this.replayBase];
 			if (!midEvent || midEvent.seq <= request.since) {
 				low = mid + 1;
 			} else {
@@ -188,7 +200,7 @@ export class RealtimeService {
 			// An overflow during replay already reset the client; nothing else in
 			// this replay may be sent or the client would see a partial stream.
 			if (!connection.isResyncPending) return;
-			const event = this.replayBuffer[index];
+			const event = this.replayBuffer[snapshotHead + index - this.replayBase];
 			if (!(event && authorized.has(event.scope))) continue;
 			connection.lastReplayedSeq = event.seq;
 			this.sendOne(connection, connection.compact ? event.wire.compact : this.buildLegacyEnvelope(event.wire), at);
@@ -476,8 +488,13 @@ export class RealtimeService {
 		return scopes;
 	}
 
+	/** Live replay entries: physical entries from the oldest live slot to the end. */
+	private replayLength(): number {
+		return this.replayBuffer.length - (this.replayDropped - this.replayBase);
+	}
+
 	private isGapTooOld(since: number): boolean {
-		const oldest = this.replayBuffer[0]?.seq;
+		const oldest = this.replayBuffer[this.replayDropped - this.replayBase]?.seq;
 		if (oldest === undefined) return since < this.seq;
 
 		return since < oldest - 1;
@@ -485,16 +502,40 @@ export class RealtimeService {
 
 	private trimReplayBuffer(at: number): void {
 		const cutoff = at - RESYNC_BUFFER_MAX_AGE_MS;
-		let oldest = this.replayBuffer[0];
+		let head = this.replayDropped - this.replayBase;
+		let oldest = this.replayBuffer[head];
 		while (
 			oldest &&
-			(this.replayBuffer.length > RESYNC_BUFFER_MAX_EVENTS ||
+			(this.replayBuffer.length - head > RESYNC_BUFFER_MAX_EVENTS ||
 				oldest.at < cutoff ||
-				(this.replayBufferBytes > RESYNC_BUFFER_MAX_BYTES && this.replayBuffer.length > 1))
+				(this.replayBufferBytes > RESYNC_BUFFER_MAX_BYTES && this.replayBuffer.length - head > 1))
 		) {
-			const removed = this.replayBuffer.shift();
-			if (removed) this.replayBufferBytes -= removed.bytes;
-			oldest = this.replayBuffer[0];
+			this.replayBuffer[head] = undefined;
+			this.replayBufferBytes -= oldest.bytes;
+			head++;
+			this.replayDropped++;
+			oldest = this.replayBuffer[head];
+		}
+		this.compactReplayBuffer();
+	}
+
+	/**
+	 * Drops the cleared prefix once it is at least half the array (the ffmpeg
+	 * stderr tail does the same), so the array stays bounded near twice the
+	 * live cap. Replays address entries by absolute index, so moving slots
+	 * here cannot misdirect an in-flight replay.
+	 */
+	private compactReplayBuffer(): void {
+		if (this.replayLength() === 0) {
+			this.replayBuffer.length = 0;
+			this.replayBase = this.replayDropped;
+
+			return;
+		}
+		const head = this.replayDropped - this.replayBase;
+		if (head >= 512 && head * 2 >= this.replayBuffer.length) {
+			this.replayBuffer.splice(0, head);
+			this.replayBase = this.replayDropped;
 		}
 	}
 

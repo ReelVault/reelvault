@@ -122,6 +122,7 @@
 
 ### Fixes
 
+- **An event emitted during a replay at the buffer cap is delivered once** – it could arrive twice while one snapshot frame was skipped; it now comes after the completion marker, as documented.
 - **A repeated shutdown signal no longer hangs on a stuck log sink** – the flush before the forced exit is bounded by its budget (5 s in production): a never-settling sink now exits at the budget instead of waiting for the global deadline (~96 s), while a healthy sink still flushes first (measured: exit at 250 ms vs no exit within 2 s).
 - **Image variants and artifact files no longer hang on a dead mount** — both serving probes are bounded by the storage-health deadline: a never-settling filesystem now answers absent at the deadline, while a degraded root reports `storage.unavailable`. Healthy-path cost is +0.6 µs per probe against encodes measured in tens of milliseconds.
 - **Batch watch state answers up to 500 titles** — `GET /me/playback-suggestions` and the watch-status batch refuse a longer list with `validation.id_batch_too_large` instead of silently answering only the first 50.
@@ -183,6 +184,7 @@
 
 ### Performance
 
+- **Replay recording skips dead buffer slots instead of shifting the array** – **206.8 → 165.4 ns** per event at the 500-entry cap (−20%), with a bounded array and identical replay frames elsewhere.
 - **The resync queue weighs events from their stored byte lengths** – per queued 4 KiB message **−88%** (32 KiB −98%), an 89% cheaper flush, with identical overflow points.
 - **Independent shutdown steps stop together** – four hung timer-only stops **2,408 → 601 ms** at 600 ms budgets (12 s → 3 s at production budgets); the normal path is unchanged and every log line still appears.
 - **Boot reads each plugin manifest once and probes stats once** – manifests **18 → 9 reads** (−58%), one stats select per table instead of two, and the loader reuses its lockfile cache, with an identical boot outcome.

@@ -1075,6 +1075,148 @@ describe("RealtimeService replay boundary", () => {
 	});
 });
 
+describe("RealtimeService replay buffer wrap", () => {
+	test("replays the retained tail after wrapping past three caps and resets a cursor before it", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		for (let index = 0; index < 1605; index++) service.broadcast("system:ping", {});
+
+		const boundary = recordingSocket();
+		service.register({
+			connectionId: "conn-wrap-boundary",
+			userId: "user-1",
+			compact: true,
+			socket: boundary.socket,
+			resync: { since: 1105 },
+		});
+		const gap = recordingSocket();
+		service.register({
+			connectionId: "conn-wrap-gap",
+			userId: "user-1",
+			compact: true,
+			socket: gap.socket,
+			resync: { since: 1104 },
+		});
+
+		const frames = boundary.messages.map((message) => JSON.parse(message));
+		expect(frames).toHaveLength(501);
+		expect(frames[0]).toEqual({ version: 1, type: "system:ping", seq: 1106, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[1]).toEqual({ version: 1, type: "system:ping", seq: 1107, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames.at(-1)).toEqual({ type: "resync.complete", version: 1, seq: 1605, occurredAt: FIXED_TIMESTAMP });
+		expect(gap.messages.map((message) => JSON.parse(message))).toEqual([
+			{ type: "resync.reset", version: 1, seq: 1605, reason: "gap", occurredAt: FIXED_TIMESTAMP },
+		]);
+	});
+
+	test("keeps a surviving multi-scope entry when trimming lands inside its duplicate group", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.sendSerializedToUsers(["user-1", "user-2", "user-3"], "plugin:org.example:room", ROOM_PLAY);
+		for (let index = 0; index < 499; index++) service.broadcast("system:ping", {});
+
+		const surviving = recordingSocket();
+		service.register({
+			connectionId: "conn-group-survivor",
+			userId: "user-3",
+			compact: true,
+			socket: surviving.socket,
+			resync: { since: 0 },
+		});
+		const dropped = recordingSocket();
+		service.register({
+			connectionId: "conn-group-dropped",
+			userId: "user-1",
+			compact: true,
+			socket: dropped.socket,
+			resync: { since: 0 },
+		});
+
+		const survivingFrames = surviving.messages.map((message) => JSON.parse(message));
+		const droppedFrames = dropped.messages.map((message) => JSON.parse(message));
+		expect(survivingFrames).toHaveLength(501);
+		expect(survivingFrames[0]).toEqual({
+			version: 1,
+			type: "plugin:org.example:room",
+			seq: 1,
+			timestamp: FIXED_TIMESTAMP,
+			data: { roomId: "watch-1", type: "play", data: { position: 12 } },
+		});
+		expect(survivingFrames[1]).toEqual({ version: 1, type: "system:ping", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(droppedFrames).toHaveLength(500);
+		expect(droppedFrames[0]).toEqual({ version: 1, type: "system:ping", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(droppedFrames.at(-1)).toEqual({ type: "resync.complete", version: 1, seq: 500, occurredAt: FIXED_TIMESTAMP });
+	});
+});
+
+describe("RealtimeService replay snapshot while trimming", () => {
+	test("delivers every snapshot frame once when an event emitted during replay trims the buffer at the cap", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		for (let index = 0; index < 500; index++) service.broadcast("system:ping", {});
+
+		const replay = recordingSocket();
+		const send = replay.socket.send;
+		let emitted = false;
+		replay.socket.send = (message: string) => {
+			const result = send(message);
+			if (!emitted && JSON.parse(message).type === "system:ping") {
+				emitted = true;
+				service.broadcast("system:ping", {});
+			}
+
+			return result;
+		};
+		service.register({
+			connectionId: "conn-snapshot-trim",
+			userId: "user-1",
+			compact: true,
+			socket: replay.socket,
+			resync: { since: 0 },
+		});
+
+		const frames = replay.messages.map((message) => JSON.parse(message));
+		expect(frames).toHaveLength(502);
+		expect(frames[1]).toEqual({ version: 1, type: "system:ping", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[499]).toEqual({ version: 1, type: "system:ping", seq: 500, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[500]).toEqual({ type: "resync.complete", version: 1, seq: 500, occurredAt: FIXED_TIMESTAMP });
+		expect(frames[501]).toEqual({ version: 1, type: "system:ping", seq: 501, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(emitted).toBe(true);
+	});
+
+	test("keeps addressing snapshot frames when the emit during replay compacts the buffer", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		// 1011 events leave the dropped prefix one below the compaction
+		// threshold, so the emit during replay runs the compaction mid-replay.
+		for (let index = 0; index < 1011; index++) service.broadcast("system:ping", {});
+
+		const replay = recordingSocket();
+		const send = replay.socket.send;
+		let emitted = false;
+		replay.socket.send = (message: string) => {
+			const result = send(message);
+			if (!emitted && JSON.parse(message).type === "system:ping") {
+				emitted = true;
+				service.broadcast("system:ping", {});
+			}
+
+			return result;
+		};
+		service.register({
+			connectionId: "conn-compact-replay",
+			userId: "user-1",
+			compact: true,
+			socket: replay.socket,
+			resync: { since: 511 },
+		});
+
+		const frames = replay.messages.map((message) => JSON.parse(message));
+		expect(frames).toHaveLength(502);
+		expect(frames[0]).toEqual({ version: 1, type: "system:ping", seq: 512, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[1]).toEqual({ version: 1, type: "system:ping", seq: 513, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[499]).toEqual({ version: 1, type: "system:ping", seq: 1011, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[500]).toEqual({ type: "resync.complete", version: 1, seq: 1011, occurredAt: FIXED_TIMESTAMP });
+		expect(frames[501]).toEqual({ version: 1, type: "system:ping", seq: 1012, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(emitted).toBe(true);
+	});
+});
+
 describe("RealtimeService resync duplicate-sequence boundary", () => {
 	test("resync skips every frame stamped with the cursor sequence after a multi-scope fan-out", () => {
 		service = new RealtimeService(() => FIXED_NOW);
