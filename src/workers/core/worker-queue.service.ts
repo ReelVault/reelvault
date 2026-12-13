@@ -90,8 +90,13 @@ export class WorkerQueueService {
 		return workerJobRepository.listItems(options);
 	}
 
-	async cancelJob(id: string): Promise<boolean> {
-		const item = await workerJobRepository.findItem(id);
+	/**
+	 * Cancels one job by id. A caller that already read the row passes it as
+	 * `knownItem` so the cancel reads it once; the repository's guarded
+	 * updates stay authoritative if the status moved on since that read.
+	 */
+	async cancelJob(id: string, knownItem?: WorkerItem): Promise<boolean> {
+		const item = knownItem ?? (await workerJobRepository.findItem(id));
 		if (!item) return false;
 
 		if (item.status === "pending") {

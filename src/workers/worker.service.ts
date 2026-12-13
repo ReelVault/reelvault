@@ -193,7 +193,7 @@ class WorkerService {
 			this.pool.cancel(id);
 		}
 
-		return this.queue.cancelJob(id);
+		return this.queue.cancelJob(id, item);
 	}
 
 	cancelAllPending(workerId?: string): Promise<number> {

@@ -24,7 +24,7 @@ function definition(workerId: string): WorkerDefinition {
 	return { id: workerId, handler: abortableHandler };
 }
 
-async function startRunningJob(jobId: string, workerId: string): Promise<WorkerItem> {
+async function insertPendingJob(jobId: string, workerId: string): Promise<void> {
 	await db
 		.client()
 		.insert(schema.workerJobs)
@@ -38,11 +38,21 @@ async function startRunningJob(jobId: string, workerId: string): Promise<WorkerI
 			backoffType: "fixed",
 			backoffDelayMs: 1_000,
 		});
+}
+
+async function claimJob(workerId: string): Promise<WorkerItem> {
 	const [item] = await workerJobRepository.claimNextBatch(
 		{ workerId, runnerId: RUNNER_ID, concurrency: 1, timeoutMs: 60_000, now: new Date() },
 		1,
 	);
 	if (!item) throw new Error("Expected the pending job to be claimed");
+
+	return item;
+}
+
+async function startRunningJob(jobId: string, workerId: string): Promise<WorkerItem> {
+	await insertPendingJob(jobId, workerId);
+	const item = await claimJob(workerId);
 	workerService.pool.start(definition(workerId), item);
 
 	return item;
@@ -66,6 +76,63 @@ afterEach(async () => {
 	workerService.registry.unregister(UNPROTECTED_WORKER);
 	workerService.registry.unregister(PROTECTED_WORKER);
 	workerService.pool.setRunnerId(`server-${process.pid}-${Bun.randomUUIDv7()}`);
+});
+
+describe("workerService.cancelItem", () => {
+	test("cancels a pending job by id and leaves another worker's job pending", async () => {
+		await insertPendingJob("cancel-pending-job", UNPROTECTED_WORKER);
+		await insertPendingJob("cancel-other-worker-job", PROTECTED_WORKER);
+
+		expect(await workerService.cancelItem("cancel-pending-job")).toBe(true);
+
+		expect(await statusOf("cancel-pending-job")).toBe("cancelled");
+		expect(await statusOf("cancel-other-worker-job")).toBe("pending");
+	});
+
+	test("cancels a running job that is not executing in this process", async () => {
+		await insertPendingJob("cancel-running-job", UNPROTECTED_WORKER);
+		await claimJob(UNPROTECTED_WORKER);
+
+		expect(await workerService.cancelItem("cancel-running-job")).toBe(true);
+
+		expect(await statusOf("cancel-running-job")).toBe("cancelled");
+	});
+
+	test("aborts the execution of a running job it cancels", async () => {
+		await startRunningJob("cancel-executing-job", UNPROTECTED_WORKER);
+
+		await workerService.cancelItem("cancel-executing-job");
+
+		await waitFor(
+			async () =>
+				(await statusOf("cancel-executing-job")) === "cancelled" && !workerService.pool.getActiveJobIds().includes("cancel-executing-job"),
+		);
+		expect(await statusOf("cancel-executing-job")).toBe("cancelled");
+		expect(workerService.pool.getActiveJobIds()).not.toContain("cancel-executing-job");
+	});
+
+	test("returns false for a missing job", async () => {
+		expect(await workerService.cancelItem("cancel-missing-job")).toBe(false);
+	});
+
+	test("returns false for a completed job and leaves it completed", async () => {
+		await insertPendingJob("cancel-completed-job", UNPROTECTED_WORKER);
+		await claimJob(UNPROTECTED_WORKER);
+		await workerJobRepository.complete("cancel-completed-job", RUNNER_ID, "{}");
+
+		expect(await workerService.cancelItem("cancel-completed-job")).toBe(false);
+
+		expect(await statusOf("cancel-completed-job")).toBe("completed");
+	});
+
+	test("returns false when the job was already cancelled", async () => {
+		await insertPendingJob("cancel-twice-job", UNPROTECTED_WORKER);
+		expect(await workerService.cancelItem("cancel-twice-job")).toBe(true);
+
+		expect(await workerService.cancelItem("cancel-twice-job")).toBe(false);
+
+		expect(await statusOf("cancel-twice-job")).toBe("cancelled");
+	});
 });
 
 describe("workerService.requeueBackgroundTasks", () => {

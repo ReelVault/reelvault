@@ -188,6 +188,64 @@ describe("WorkerQueueService cancellation", () => {
 		expect(await workerJobRepository.findItem(job.id)).toMatchObject({ status: "completed" });
 	});
 
+	test("cancelJob with an already-read pending item cancels it and nudges the poller", async () => {
+		const queue = new WorkerQueueService();
+		const nudges = countNudges(queue);
+		const job = await queue.enqueue("w-queue", {}, {});
+
+		expect(await queue.cancelJob(job.id, job)).toBe(true);
+
+		expect(await workerJobRepository.findItem(job.id)).toMatchObject({ status: "cancelled" });
+		expect(nudges()).toBe(2); // one nudge from the enqueue, one from the cancel
+	});
+
+	test("cancelJob with an already-read running item cancels it without nudging the poller", async () => {
+		const queue = new WorkerQueueService();
+		const job = await queue.enqueue("w-queue", {}, {});
+		await claimOne("w-queue");
+		const running = await workerJobRepository.findItem(job.id);
+		if (!running) throw new Error("Expected the claimed job to be readable");
+		const nudges = countNudges(queue);
+
+		expect(await queue.cancelJob(job.id, running)).toBe(true);
+
+		expect(await workerJobRepository.findItem(job.id)).toMatchObject({ status: "cancelled" });
+		expect(nudges()).toBe(0);
+	});
+
+	test("cancelJob refuses a stale pending snapshot once the job is running", async () => {
+		const queue = new WorkerQueueService();
+		const job = await queue.enqueue("w-queue", {}, {});
+		await claimOne("w-queue");
+
+		expect(await queue.cancelJob(job.id, job)).toBe(false);
+
+		expect(await workerJobRepository.findItem(job.id)).toMatchObject({ status: "running" });
+	});
+
+	test("cancelJob refuses a stale running snapshot once the job completed", async () => {
+		const queue = new WorkerQueueService();
+		const job = await queue.enqueue("w-queue", {}, {});
+		await claimOne("w-queue");
+		const running = await workerJobRepository.findItem(job.id);
+		if (!running) throw new Error("Expected the claimed job to be readable");
+		await workerJobRepository.complete(job.id, "runner-w-queue", JSON.stringify({ ok: true }));
+
+		expect(await queue.cancelJob(job.id, running)).toBe(false);
+
+		expect(await workerJobRepository.findItem(job.id)).toMatchObject({ status: "completed" });
+	});
+
+	test("concurrent cancels from the same pending snapshot cancel the job exactly once", async () => {
+		const queue = new WorkerQueueService();
+		const job = await queue.enqueue("w-queue", {}, {});
+
+		const results = await Promise.all([queue.cancelJob(job.id, job), queue.cancelJob(job.id, job)]);
+
+		expect(results.map(String).toSorted()).toEqual(["false", "true"]);
+		expect(await workerJobRepository.findItem(job.id)).toMatchObject({ status: "cancelled" });
+	});
+
 	test("cancelAllPending cancels every pending job of the worker and nudges only when something was cancelled", async () => {
 		const queue = new WorkerQueueService();
 		await queue.enqueue("w-queue", {}, {});
