@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **Keyframe lookups probe once per minute instead of once per 8 seconds** – a 10-minute scrub drops from 60 ffprobe spawns to 10, with unchanged cache memory at its bound and identical picks (exact keyframes at window edges are now found too).
 - **FFmpeg output parsing skips lines nobody listens to** – info lines **88 → 3.6 ns** (−96%), the stderr tail **−25%**, with identical parsed events.
 - **An admin media scan probes and decodes at the same time** – **161 → 80.6 ms** per file with equal probe/decode costs (−50%), identical findings and error handling.
 - **One clock read per realtime fan-out** – 1,000 sockets **−22 µs** per event and **−10…−14 µs** per 500-frame resync, with identical frames and sweep decisions.

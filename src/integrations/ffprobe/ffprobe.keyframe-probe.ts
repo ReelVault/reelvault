@@ -14,11 +14,17 @@ const PTS_EPSILON = 0.001;
 const PACKET_BYTES = 160;
 const BUCKET_OVERHEAD_BYTES = 512;
 
-// Scrubbing re-seeks around the same positions. Probe once per 8 s bucket and
+// Scrubbing re-seeks around the same positions. Probe once per 60 s bucket and
 // keep the packet list: every target in that bucket answers from it, and a
 // bucket containing no keyframes is cached as an empty list (a miss is repeatable).
-// The exact-target filter below still bounds each answer to its own look-back.
-const KEYFRAME_BUCKET_SECONDS = 8;
+// The probe window below is a superset of every target's own 15 s look-back in
+// the bucket, and the exact-target filter still bounds each answer to it, so
+// the filter — not the bucket size — decides every pick; widening the bucket
+// only returns larger packet lists (~3x weight per entry). The cache stays bounded by the same weight
+// budget either way, so the total retained weight is unchanged; fewer, larger
+// entries are kept instead. Scrub steps that cross a bucket boundary are the
+// common case, and each avoided probe is a ~36 ms ffprobe spawn.
+const KEYFRAME_BUCKET_SECONDS = 60;
 
 export function keyframeCacheBudgets(resources: Pick<SystemResourcesService, "getRamScaled">): { maxWeight: number; maxSize: number } {
 	return {
@@ -94,14 +100,21 @@ export async function findKeyframeBefore(filePath: string, target: number, signa
 	const cacheKey = `${filePath}:${signature}:${bucketEnd}`;
 	let packets: FFProbePacket[];
 	try {
-		// Cover the full look-back of the earliest target in this bucket.
-		const from = Math.max(0, bucketEnd - KEYFRAME_BUCKET_SECONDS - PROBE_WINDOW_SECONDS);
+		// Cover the full look-back of the earliest target in this bucket. The
+		// window extends one second past each end: ffprobe `-read_intervals`
+		// ends are exclusive (measured: a keyframe exactly at the interval end
+		// is dropped), so without the guard a target sitting exactly on a
+		// bucket boundary would miss its own keyframe. The pick below still
+		// enforces each target's exact bounds over whatever extra packets the
+		// guard admits.
+		const from = Math.max(0, bucketEnd - KEYFRAME_BUCKET_SECONDS - PROBE_WINDOW_SECONDS - 1);
+		const to = bucketEnd + 1;
 		// A packet listing, not a format probe: ffprobe answers
 		// `-show_entries packet=…` with the packets alone.
 		packets = await keyframeCache.getOrSet(cacheKey, () =>
 			ffProbeService
 				.create()
-				.addArg("-read_intervals", `${from}%${bucketEnd}`)
+				.addArg("-read_intervals", `${from}%${to}`)
 				.selectStreams("v")
 				.addArg("-show_entries", "packet=pts_time,flags")
 				.executePackets(filePath, signal),

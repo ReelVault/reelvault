@@ -19,12 +19,13 @@ const packet = (pts: string, flags: string) => ({ pts_time: pts, flags });
 
 /**
  * A stand-in for the ffprobe process, which is the only thing replaced. Like the
- * real binary it answers with the packets inside the `-read_intervals` window.
+ * real binary it answers with the packets inside the `-read_intervals` window;
+ * the real interval end is exclusive, so a packet exactly at the end is dropped.
  */
 function probeOf(packets: Array<{ pts_time: string; flags: string }>): FFProbeBuilder {
 	return new FFProbeBuilder(({ cmd }) => {
 		const [from = 0, to = Number.POSITIVE_INFINITY] = (cmd[cmd.indexOf("-read_intervals") + 1] ?? "").split("%").map(Number);
-		const inWindow = packets.filter((entry) => Number(entry.pts_time) >= from && Number(entry.pts_time) <= to);
+		const inWindow = packets.filter((entry) => Number(entry.pts_time) >= from && Number(entry.pts_time) < to);
 
 		return Promise.resolve({ exitCode: 0, stdout: JSON.stringify({ packets: inWindow }), stderr: "", timedOut: false });
 	});
@@ -137,13 +138,16 @@ describe("findKeyframeBefore", () => {
 		expect(await findKeyframeBefore("/media/window-beyond-edge.mkv", 100)).toBeNull();
 	});
 
-	it("reuses one probe across an 8 second bucket while keeping each target exact", async () => {
-		const create = spyOn(ffProbeService, "create").mockImplementation(() => probeOf([packet("98.0", "K__"), packet("101.5", "K__")]));
+	it("reuses one probe across a 60 second bucket while keeping each target exact", async () => {
+		const create = spyOn(ffProbeService, "create").mockImplementation(() =>
+			probeOf([packet("98.0", "K__"), packet("101.5", "K__"), packet("115.0", "K__")]),
+		);
 
-		// Both targets fall in the [96, 104) bucket, but the earlier one must not
-		// receive the later target's keyframe.
+		// All targets fall in the (60, 120] bucket, but each must receive only
+		// the last keyframe at or before itself within its own look-back.
 		expect(await findKeyframeBefore("/media/wide-bucket.mkv", 100.1)).toBe(98);
 		expect(await findKeyframeBefore("/media/wide-bucket.mkv", 103.8)).toBe(101.5);
+		expect(await findKeyframeBefore("/media/wide-bucket.mkv", 119.9)).toBe(115);
 		expect(create).toHaveBeenCalledTimes(1);
 	});
 
@@ -164,6 +168,41 @@ describe("findKeyframeBefore", () => {
 
 		expect(await findKeyframeBefore("/media/start-of-file.mkv", 0)).toBeNull();
 		expect(create).not.toHaveBeenCalled();
+	});
+});
+
+describe("findKeyframeBefore bucket window", () => {
+	it("reports no keyframe for a target before the bucket's first keyframe while a later target in the bucket uses it", async () => {
+		const create = spyOn(ffProbeService, "create").mockImplementation(() => probeOf([packet("98.0", "K__"), packet("115.0", "K__")]));
+
+		expect(await findKeyframeBefore("/media/before-first-in-bucket.mkv", 61)).toBeNull();
+		expect(await findKeyframeBefore("/media/before-first-in-bucket.mkv", 119.9)).toBe(115);
+		expect(create).toHaveBeenCalledTimes(1);
+	});
+
+	it("starts a new probe just after a 60 second bucket edge", async () => {
+		const create = spyOn(ffProbeService, "create").mockImplementation(() =>
+			probeOf([packet("105.0", "K__"), packet("119.9", "K__"), packet("120.0", "K__")]),
+		);
+
+		// 119.9 and exactly 120 share the (60, 120] bucket; 120.1 is the first
+		// target of the next bucket and probes again, but still picks 120. The
+		// exact-120 pick also pins the window guard: ffprobe drops a packet
+		// exactly at the interval end.
+		expect(await findKeyframeBefore("/media/bucket-edge.mkv", 119.9)).toBe(119.9);
+		expect(await findKeyframeBefore("/media/bucket-edge.mkv", 120)).toBe(120);
+		expect(await findKeyframeBefore("/media/bucket-edge.mkv", 120.1)).toBe(120);
+		expect(create).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not serve a sparse keyframe outside the look-back from the widened bucket window", async () => {
+		const create = spyOn(ffProbeService, "create").mockImplementation(() => probeOf([packet("60.0", "K__"), packet("90.0", "___")]));
+
+		// The cached window for the (60, 120] bucket starts at 44 s and holds
+		// the 60 s keyframe, but a target at 119 s may only look back to 104 s.
+		expect(await findKeyframeBefore("/media/sparse-gop.mkv", 74.9)).toBe(60);
+		expect(await findKeyframeBefore("/media/sparse-gop.mkv", 119)).toBeNull();
+		expect(create).toHaveBeenCalledTimes(1);
 	});
 });
 
