@@ -57,6 +57,36 @@ describe("libraryChangeNotificationService", () => {
 		});
 	});
 
+	test("caps a 1001-path bulk scan at a one-thousand-item digest", async () => {
+		const libraryId = `library-${crypto.randomUUID()}`;
+		const newFilePaths = Array.from({ length: 1001 }, (_, index) => `/media/title-${index}.mkv`);
+
+		await libraryChangeNotificationService.notifyChanges({ libraryId, newFilePaths, changedMediaFileIds: [] });
+
+		const rows = await selectNotifications(db.client());
+		expect(rows).toHaveLength(2);
+		expect(rows[0]).toMatchObject({
+			type: "library_added_digest",
+			data: {
+				code: "notification.library_added_digest",
+				libraryId,
+				count: 1000,
+				counts: { added: 1000 },
+				sample: ["/media/title-0.mkv", "/media/title-1.mkv", "/media/title-2.mkv", "/media/title-3.mkv", "/media/title-4.mkv"],
+			},
+		});
+		expect(notificationCoalescer.itemCount(`library_added:${libraryId}`)).toBe(1000);
+	});
+
+	test("sends nothing and remembers no key for a scan with no changes", async () => {
+		const libraryId = `library-${crypto.randomUUID()}`;
+
+		await libraryChangeNotificationService.notifyChanges({ libraryId, newFilePaths: [], changedMediaFileIds: [] });
+
+		expect(await selectNotifications(db.client())).toHaveLength(0);
+		expect(notificationCoalescer.keyCount).toBe(0);
+	});
+
 	test("drops a repeated scan result inside the quiet window", async () => {
 		const libraryId = `library-${crypto.randomUUID()}`;
 		const input = { libraryId, newFilePaths: ["/media/once.mkv"], changedMediaFileIds: [] };

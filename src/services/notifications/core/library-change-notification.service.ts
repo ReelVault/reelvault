@@ -12,19 +12,25 @@ export interface LibraryChangeInput {
 
 const logger = createLogger("LibraryChangeNotificationService");
 
+/** Yields the scan diff lazily; the coalescer stops pulling once its per-key cap is reached. */
+function* libraryChangeItems(input: LibraryChangeInput): Generator<CoalesceItem> {
+	for (const filePath of input.newFilePaths) {
+		yield { itemKey: `new:${filePath}`, label: filePath, group: "added" };
+	}
+	for (const id of input.changedMediaFileIds) {
+		yield { itemKey: `changed:${id}`, label: `media:${id}`, group: "changed" };
+	}
+}
+
 /**
  * Ops notification for one library scan. The whole disk diff is reported through
  * the coalescer: one digest for a bulk scan, one plain notification when a single
  * title changed, and nothing when the same scan result repeats inside the window.
  */
 async function notifyChanges(input: LibraryChangeInput): Promise<void> {
-	const items: CoalesceItem[] = [
-		...input.newFilePaths.map((filePath) => ({ itemKey: `new:${filePath}`, label: filePath, group: "added" })),
-		...input.changedMediaFileIds.map((id) => ({ itemKey: `changed:${id}`, label: `media:${id}`, group: "changed" })),
-	];
-	if (items.length === 0) return;
+	if (input.newFilePaths.length === 0 && input.changedMediaFileIds.length === 0) return;
 
-	const outcome = notificationCoalescer.coalesce(`library_added:${input.libraryId}`, items);
+	const outcome = notificationCoalescer.coalesce(`library_added:${input.libraryId}`, libraryChangeItems(input));
 	if (outcome.status === "suppressed") return;
 
 	const notification =

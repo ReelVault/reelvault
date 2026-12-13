@@ -83,7 +83,142 @@ describe("NotificationCoalescer", () => {
 
 		expect(coalescer.keyCount).toBe(64);
 	});
+});
 
+describe("NotificationCoalescer per-key cap", () => {
+	test("digests 999 fresh items below the one-thousand cap", () => {
+		const coalescer = createNotificationCoalescer();
+
+		const outcome = coalescer.coalesce("library_added:below-cap", additions(999));
+
+		expect(outcome).toEqual({
+			status: "digest",
+			count: 999,
+			counts: { added: 999 },
+			sample: ["title-0.mkv", "title-1.mkv", "title-2.mkv", "title-3.mkv", "title-4.mkv"],
+		});
+		expect(coalescer.itemCount("library_added:below-cap")).toBe(999);
+	});
+
+	test("digests 1000 fresh items at the one-thousand cap", () => {
+		const coalescer = createNotificationCoalescer();
+
+		const outcome = coalescer.coalesce("library_added:at-cap", additions(1000));
+
+		expect(outcome).toEqual({
+			status: "digest",
+			count: 1000,
+			counts: { added: 1000 },
+			sample: ["title-0.mkv", "title-1.mkv", "title-2.mkv", "title-3.mkv", "title-4.mkv"],
+		});
+		expect(coalescer.itemCount("library_added:at-cap")).toBe(1000);
+	});
+
+	test("caps the digest at 1000 items when 1001 items are fresh", () => {
+		const coalescer = createNotificationCoalescer();
+
+		const outcome = coalescer.coalesce("library_added:over-cap", additions(1001));
+
+		expect(outcome).toEqual({
+			status: "digest",
+			count: 1000,
+			counts: { added: 1000 },
+			sample: ["title-0.mkv", "title-1.mkv", "title-2.mkv", "title-3.mkv", "title-4.mkv"],
+		});
+		expect(coalescer.itemCount("library_added:over-cap")).toBe(1000);
+	});
+});
+
+describe("NotificationCoalescer generator feeds", () => {
+	test("stops pulling a generator feed once the per-key cap is reached", () => {
+		const coalescer = createNotificationCoalescer();
+		let pulled = 0;
+		function* feed(): Generator<CoalesceItem> {
+			for (let index = 0; index < 20_000; index++) {
+				pulled++;
+				yield { itemKey: `item-${index}`, label: `item-${index}`, group: "added" };
+			}
+		}
+
+		const outcome = coalescer.coalesce("library_added:generator-cap", feed());
+
+		expect(outcome).toEqual({
+			status: "digest",
+			count: 1000,
+			counts: { added: 1000 },
+			sample: ["item-0", "item-1", "item-2", "item-3", "item-4"],
+		});
+		// The 1001st pull is the first fresh item past the cap; the loop breaks on it.
+		expect(pulled).toBe(1001);
+		expect(coalescer.itemCount("library_added:generator-cap")).toBe(1000);
+	});
+
+	test("does not pull items past the cap after repeats fill the remaining room", () => {
+		const coalescer = createNotificationCoalescer();
+		const primed = Array.from({ length: 600 }, (_, index) => ({
+			itemKey: `new:/media/prime-${index}.mkv`,
+			label: `/media/prime-${index}.mkv`,
+			group: "added",
+		}));
+		coalescer.coalesce("library_added:mixed-cap", primed);
+
+		let pulled = 0;
+		function* feed(): Generator<CoalesceItem> {
+			for (const item of primed) {
+				pulled++;
+				yield item;
+			}
+			for (let index = 0; index < 500; index++) {
+				pulled++;
+				yield { itemKey: `new:/media/fresh-${index}.mkv`, label: `/media/fresh-${index}.mkv`, group: "added" };
+			}
+			for (let index = 0; index < 100; index++) {
+				pulled++;
+				yield { itemKey: `changed:changed-${index}`, label: `media:changed-${index}`, group: "changed" };
+			}
+		}
+
+		const outcome = coalescer.coalesce("library_added:mixed-cap", feed());
+
+		expect(outcome).toEqual({
+			status: "digest",
+			count: 400,
+			counts: { added: 400 },
+			sample: ["/media/fresh-0.mkv", "/media/fresh-1.mkv", "/media/fresh-2.mkv", "/media/fresh-3.mkv", "/media/fresh-4.mkv"],
+		});
+		// 600 repeats skipped, 400 fresh admitted, the 401st fresh breaks the loop:
+		// the changed items behind it are never pulled.
+		expect(pulled).toBe(1001);
+		expect(coalescer.itemCount("library_added:mixed-cap")).toBe(1000);
+	});
+
+	test("consumes the whole feed when every item repeats below the cap", () => {
+		const coalescer = createNotificationCoalescer();
+		const repeated: CoalesceItem[] = [
+			{ itemKey: "new:/media/a.mkv", label: "/media/a.mkv", group: "added" },
+			{ itemKey: "new:/media/b.mkv", label: "/media/b.mkv", group: "added" },
+		];
+		coalescer.coalesce("library_added:all-repeats", repeated);
+
+		let pulled = 0;
+		function* feed(): Generator<CoalesceItem> {
+			for (let round = 0; round < 10_000; round++) {
+				for (const item of repeated) {
+					pulled++;
+					yield item;
+				}
+			}
+		}
+
+		const outcome = coalescer.coalesce("library_added:all-repeats", feed());
+
+		expect(outcome).toEqual({ status: "suppressed" });
+		expect(pulled).toBe(20_000);
+		expect(coalescer.itemCount("library_added:all-repeats")).toBe(2);
+	});
+});
+
+describe("NotificationCoalescer quiet window", () => {
 	test("opens a new window after the configured quiet interval", () => {
 		setSystemTime(new Date(1_000_000));
 		systemSettingsStore.setRuntimeValue("notifications.coalesceQuietWindowMs", 60_000);

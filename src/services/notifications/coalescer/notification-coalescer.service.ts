@@ -42,6 +42,8 @@ export function summarizeCoalescedItems(
  * event when exactly one item changed, otherwise a digest with counts + sample.
  *
  * Both dimensions are bounded: keys by LRU/TTL, items per key by a hard ceiling.
+ * Items are pulled lazily from the iterable; consumption stops at the ceiling,
+ * so a generator feed never materializes the items past it.
  */
 export class NotificationCoalescer {
 	private readonly recent = new MemoryCache<Set<string>>({
@@ -66,7 +68,7 @@ export class NotificationCoalescer {
 		this.recent.clear();
 	}
 
-	coalesce(idempotencyKey: string, items: readonly CoalesceItem[]): CoalesceOutcome {
+	coalesce(idempotencyKey: string, items: Iterable<CoalesceItem>): CoalesceOutcome {
 		const seen = this.recent.get(idempotencyKey) ?? new Set<string>();
 		const fresh: CoalesceItem[] = [];
 		for (const item of items) {
