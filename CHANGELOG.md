@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **The facet cache is weighed and RAM-scaled** – keyword-heavy fills drop from **303.8 → 49.9 MiB** retained (−84%), with identical facet values.
 - **The log-tail cache keeps only the raw lines** – **6.74 → 2.53 MiB** retained per window (−62%) and a weighed budget, at ~+1–2.5 ms per admin query.
 - **Keyword concentration is a compact array view** – **190.9 → 90.4 B** per entry (~2.97 MB at 30k keywords) with an identical snapshot format.
 - **The playlist cache is weighed and RAM-scaled** – heap at its cap **117.2 → 30.4 MiB** (−74%) with accounting within 4% of real size.

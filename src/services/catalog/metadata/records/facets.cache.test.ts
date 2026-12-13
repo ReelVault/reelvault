@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { clearDefaultFacetCache, clearDefaultFacetCacheForProfile, defaultFacetCache, defaultFacetCacheKey } from "./facets.cache";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import {
+	clearDefaultFacetCache,
+	clearDefaultFacetCacheForProfile,
+	createDefaultFacetCache,
+	defaultFacetCache,
+	defaultFacetCacheKey,
+	facetCacheByteBudget,
+} from "./facets.cache";
 
 afterEach(() => clearDefaultFacetCache());
 
@@ -39,5 +47,51 @@ describe("facet cache keys", () => {
 
 		expect(defaultFacetCache.get(mine)).toBeNull();
 		expect(defaultFacetCache.get(other)).toEqual({});
+	});
+});
+
+// Each one-bucket entry below weighs 142 bytes (hand-counted from the JSON heap
+// token constants): outer key 16 + facet key 18 + leaf object 100 (its braces
+// included) + the two outer brace pairs 8. All three bucket names are six
+// characters so the three entries weigh the same.
+describe("facet cache byte budget", () => {
+	test("evicts the oldest entry once a third 142-byte entry crosses a 284-byte budget", () => {
+		const cache = createDefaultFacetCache({ getRamScaled: () => 284 });
+		const action = { genre: { action: { value: "action", count: 2, exhaustive: true } } };
+		const comedy = { genre: { comedy: { value: "comedy", count: 4, exhaustive: true } } };
+		const horror = { genre: { horror: { value: "horror", count: 6, exhaustive: true } } };
+
+		cache.set("first", action);
+		cache.set("second", comedy);
+		cache.set("third", horror);
+
+		expect(cache.get("first")).toBeNull();
+		expect(cache.get("second")).toEqual(comedy);
+		expect(cache.get("third")).toEqual(horror);
+		cache.destroy();
+	});
+
+	test("evicts the oldest entry when two 142-byte entries cross a 283-byte budget", () => {
+		const cache = createDefaultFacetCache({ getRamScaled: () => 283 });
+		const action = { genre: { action: { value: "action", count: 2, exhaustive: true } } };
+		const comedy = { genre: { comedy: { value: "comedy", count: 4, exhaustive: true } } };
+
+		cache.set("first", action);
+		cache.set("second", comedy);
+
+		expect(cache.get("first")).toBeNull();
+		expect(cache.get("second")).toEqual(comedy);
+		cache.destroy();
+	});
+
+	test("scales the byte budget with installed RAM and caps it", () => {
+		const atGiB = (gib: number) => new SystemResourcesService({ totalMemoryKiB: () => gib * 1024 * 1024 });
+
+		expect(facetCacheByteBudget(atGiB(0.5))).toBe(8_388_608);
+		expect(facetCacheByteBudget(atGiB(1))).toBe(16_777_216);
+		expect(facetCacheByteBudget(atGiB(2))).toBe(33_554_432);
+		expect(facetCacheByteBudget(atGiB(4))).toBe(67_108_864);
+		expect(facetCacheByteBudget(atGiB(32))).toBe(67_108_864);
+		expect(facetCacheByteBudget(new SystemResourcesService({ totalMemoryKiB: () => undefined }))).toBe(16_777_216);
 	});
 });
