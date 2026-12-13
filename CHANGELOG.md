@@ -169,6 +169,7 @@
 
 ### Performance
 
+- **Ingest resolves library policy paths once per entry set** – **65.8 → 18.4 µs** per file at 99 entries (−71%), and one policy load per scan instead of two per root, with identical decisions.
 - **Single-root scans read only their root's rows** – a file-path range instead of paging the whole library: a 962-file path scan **7.0 → 0.68 ms** (~10×) on a 12,606-file library, with identical added/removed/changed sets.
 - **Static assets reuse their response headers** – **1,246 → 565 ns** per asset (−55%), 304 revalidations **854 → 320 ns** (−63%), with byte-identical headers and bodies.
 - **The OpenAPI document is cached for clients that accept compression** – warm fetches **5–8 ms → 0.03–0.06 ms** for every encoding, with ETag, Cache-Control and 304 restored and byte-identical bodies.

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
 import { insertLibraries, insertLibraryPaths } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import {
@@ -9,6 +10,8 @@ import {
 	recognitionStrategyForPath,
 	resolveDownloadsPolicy,
 	resolveRecognitionStrategy,
+	scanIgnorePatternsForPath,
+	scanMaxDepthForPath,
 } from "./library-policy.service";
 
 const db = useTestDatabase();
@@ -238,6 +241,49 @@ describe("resolveRecognitionStrategy", () => {
 		});
 
 		await expect(resolveRecognitionStrategy("/media/Series/Show/S01E01.mkv")).resolves.toBe("auto");
+	});
+});
+
+describe("pick identity", () => {
+	test("the same entries array reuses its resolution while a new array resolves the longer root", () => {
+		const entries: LibraryPathPolicies[] = [{ id: "p1", libraryId: "l1", path: "/media", isActive: true, artworkPolicy: "none" }];
+
+		expect(artworkPolicyForPath(entries, "/media/tv/episode.mkv")).toBe("none");
+
+		entries.push({ id: "p2", libraryId: "l2", path: "/media/tv", isActive: true, artworkPolicy: "local_only" });
+
+		expect(artworkPolicyForPath(entries, "/media/tv/episode.mkv")).toBe("none");
+		expect(artworkPolicyForPath([...entries], "/media/tv/episode.mkv")).toBe("local_only");
+	});
+});
+
+describe("scan policy picks", () => {
+	test("scan patterns and depth follow the longest matching root, then the server patterns and depth 10", () => {
+		systemSettingsStore.setRuntimeValue("scanning.ignorePatterns", ["server-a", "server-b"]);
+		const entries: LibraryPathPolicies[] = [
+			{ id: "p1", libraryId: "l1", path: "/media", isActive: true, scanIgnorePatterns: "a.mkv, b.mkv\n\n c.mkv ", scanMaxDepth: 4 },
+			{
+				id: "p2",
+				libraryId: "l2",
+				path: "/media/tv",
+				isActive: true,
+				scanIgnorePatterns: null,
+				libraryScanIgnorePatterns: "!defaults\nextra.mkv",
+				scanMaxDepth: null,
+				libraryScanMaxDepth: 2,
+			},
+			{ id: "p3", libraryId: "l3", path: "/media/radio", isActive: true, scanIgnorePatterns: "", libraryScanIgnorePatterns: "ignored.mkv" },
+		];
+
+		expect(scanIgnorePatternsForPath(entries, "/media/movie.mkv")).toEqual(["a.mkv", "b.mkv", "c.mkv"]);
+		expect(scanMaxDepthForPath(entries, "/media/movie.mkv")).toBe(4);
+		expect(scanIgnorePatternsForPath(entries, "/media/tv/episode.mkv")).toEqual(["!defaults", "extra.mkv"]);
+		expect(scanMaxDepthForPath(entries, "/media/tv/episode.mkv")).toBe(2);
+		expect(scanIgnorePatternsForPath(entries, "/media/radio/show.mkv")).toEqual([]);
+		expect(scanIgnorePatternsForPath(entries, "/elsewhere/movie.mkv")).toEqual(["server-a", "server-b"]);
+		expect(scanMaxDepthForPath(entries, "/elsewhere/movie.mkv")).toBe(10);
+		expect(scanIgnorePatternsForPath([], "/media/movie.mkv")).toEqual(["server-a", "server-b"]);
+		expect(scanMaxDepthForPath([], "/media/movie.mkv")).toBe(10);
 	});
 });
 

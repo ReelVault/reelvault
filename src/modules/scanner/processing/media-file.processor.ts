@@ -65,6 +65,40 @@ export interface MetadataMatch {
 	episodeId: string | null;
 }
 
+const processingTokens = new WeakMap<object, number>();
+let nextProcessingToken = 1;
+
+function processingToken(value: object | undefined): string {
+	if (value === undefined) return "-";
+
+	let token = processingTokens.get(value);
+	if (token === undefined) {
+		token = nextProcessingToken;
+		nextProcessingToken += 1;
+		processingTokens.set(value, token);
+	}
+
+	return `#${token}`;
+}
+
+/**
+ * In-flight dedupe key. The array options contribute identity tokens, not
+ * contents: production threads one cached entries/paths array per library
+ * (see the ingest worker), so concurrent calls for one file share a run
+ * exactly as the old JSON key did. Distinct-but-equal arrays no longer
+ * dedupe against each other.
+ */
+export function mediaFileProcessKey(
+	libraryType: LibraryType,
+	filePath: string,
+	skipExistingLookup: boolean,
+	options: ProcessRunOptions,
+): string {
+	const scalars = JSON.stringify([filePath, libraryType, skipExistingLookup, options.libraryId ?? null]);
+
+	return `${scalars}\u0000p${processingToken(options.libraryPaths)}\u0000e${processingToken(options.pathPolicyEntries)}`;
+}
+
 export interface MetadataCheckInput {
 	type: "movie" | "tv_show";
 	parsed: MediaIdentity;
@@ -131,14 +165,7 @@ class MediaFileProcessor {
 		options: ProcessRunOptions = {},
 	): Promise<ProcessedMediaFileWithMarkers | SkippedMediaFile | null> {
 		// The flags change the result, so a call only shares a run started with the same ones.
-		const key = JSON.stringify([
-			filePath,
-			libraryType,
-			skipExistingLookup,
-			options.libraryId ?? null,
-			options.libraryPaths ?? null,
-			options.pathPolicyEntries ?? null,
-		]);
+		const key = mediaFileProcessKey(libraryType, filePath, skipExistingLookup, options);
 
 		return await this.processingFiles.getOrRun(key, () => this.processOnce(libraryType, filePath, skipExistingLookup, options));
 	}

@@ -6,6 +6,29 @@ import { isSubpath } from "@/utils/filesystem/path.utils";
 
 const PATTERN_SEPARATOR = /[\n,]/;
 
+interface ResolvedPolicyEntry {
+	entry: LibraryPathPolicies;
+	root: string;
+}
+
+/**
+ * Resolved roots keyed on the entries array identity: a fresh load is a new
+ * array and re-resolves, while the same array (the threaded/cached production
+ * shape) reuses its roots across picks. Callers must not mutate an entries
+ * array they hand to a pick; loads return a new array per load.
+ */
+const resolvedRootsByEntries = new WeakMap<readonly LibraryPathPolicies[], ResolvedPolicyEntry[]>();
+
+function resolvedPolicyEntries(entries: readonly LibraryPathPolicies[]): ResolvedPolicyEntry[] {
+	let resolved = resolvedRootsByEntries.get(entries);
+	if (!resolved) {
+		resolved = entries.map((entry) => ({ entry, root: resolve(entry.path) }));
+		resolvedRootsByEntries.set(entries, resolved);
+	}
+
+	return resolved;
+}
+
 /** Longest configured library path wins, then its library, then the fallback. */
 function pickPathPolicy<T>(
 	entries: readonly LibraryPathPolicies[],
@@ -18,8 +41,7 @@ function pickPathPolicy<T>(
 	let bestLength = -1;
 	let best: T | null | undefined;
 	let libraryOverride: T | null | undefined;
-	for (const entry of entries) {
-		const root = resolve(entry.path);
+	for (const { entry, root } of resolvedPolicyEntries(entries)) {
 		if (root.length <= bestLength || (target !== root && !isSubpath(target, root))) continue;
 		bestLength = root.length;
 		best = pathValue(entry);
@@ -158,8 +180,10 @@ export async function resolveArtworkPolicy(filePath: string): Promise<"download"
 	return artworkPolicyForPath(await loadPathPolicyEntries(), filePath);
 }
 
-export async function resolveScanIgnorePatterns(filePath: string): Promise<string[]> {
-	const patterns = await resolvePathPolicy<string | null>(
+/** Scan ignore patterns for one path against entries loaded once; a loaded-once failure reads as the server patterns. */
+export function scanIgnorePatternsForPath(entries: readonly LibraryPathPolicies[], filePath: string): string[] {
+	const patterns = pickPathPolicy<string | null>(
+		entries,
 		filePath,
 		serverConfig.media.ignorePatterns.join("\n"),
 		(entry) => entry.scanIgnorePatterns,
@@ -173,8 +197,10 @@ export async function resolveScanIgnorePatterns(filePath: string): Promise<strin
 		.filter((pattern) => pattern.length > 0);
 }
 
-export async function resolveScanMaxDepth(filePath: string): Promise<number> {
-	return await resolvePathPolicy(
+/** Scan max depth for one path against entries loaded once; a loaded-once failure reads as the default depth. */
+export function scanMaxDepthForPath(entries: readonly LibraryPathPolicies[], filePath: string): number {
+	return pickPathPolicy(
+		entries,
 		filePath,
 		10,
 		(entry) => entry.scanMaxDepth,

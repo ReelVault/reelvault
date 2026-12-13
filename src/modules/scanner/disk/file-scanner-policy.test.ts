@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { FileScannerService } from "./file.scanner";
@@ -8,10 +9,18 @@ import { FileScannerService } from "./file.scanner";
 const tempDir = useTempDir("reelvault-scanner-policy-");
 let policyDepth = 10;
 let policyPatterns: string[] = [];
+let loadSequence: LibraryPathPolicies[][] | undefined;
+
+function policyEntry(scanMaxDepth: number, scanIgnorePatterns: string): LibraryPathPolicies {
+	return { id: "p1", libraryId: "l1", path: tempDir(), isActive: true, scanMaxDepth, scanIgnorePatterns };
+}
 
 mockModuleWithRealExports("@/services/policies/library-policy.service", {
-	resolveScanMaxDepth: () => Promise.resolve(policyDepth),
-	resolveScanIgnorePatterns: () => Promise.resolve(policyPatterns),
+	loadPathPolicyEntries: () => {
+		if (loadSequence) return Promise.resolve(loadSequence.shift() ?? []);
+
+		return Promise.resolve([policyEntry(policyDepth, policyPatterns.join("\n"))]);
+	},
 });
 
 const extensions = [".mkv"];
@@ -19,6 +28,7 @@ const extensions = [".mkv"];
 beforeEach(() => {
 	policyDepth = 10;
 	policyPatterns = [];
+	loadSequence = undefined;
 	const root = tempDir();
 	mkdirSync(join(root, "nested"));
 	writeFileSync(join(root, "movie.mkv"), "x");
@@ -67,6 +77,17 @@ describe("file scanner path policies", () => {
 			join(tempDir(), "nested", "episode.mkv"),
 			join(tempDir(), "sample.mkv"),
 		]);
+	});
+
+	test("picks every root's depth from one loaded snapshot for the whole scan", async () => {
+		mkdirSync(join(tempDir(), "nested", "deeper"));
+		writeFileSync(join(tempDir(), "nested", "deeper", "deep.mkv"), "x");
+		// One depth-1 snapshot, then nothing: a second load would read the fallback depth 10 and admit the deep file.
+		loadSequence = [[policyEntry(1, "")]];
+
+		const files = await new FileScannerService().scan({ paths: [tempDir(), join(tempDir(), "nested")], extensions });
+
+		expect(files.toSorted()).toEqual([join(tempDir(), "movie.mkv"), join(tempDir(), "nested", "episode.mkv")].toSorted());
 	});
 
 	test("an explicit depth overrides the path policy depth", async () => {

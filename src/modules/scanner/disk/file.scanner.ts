@@ -7,7 +7,8 @@ import {
 	SCAN_YIELD_CHECK_EVERY,
 	SCAN_YIELD_SLICE_MS,
 } from "@/modules/scanner/utils/scanner.utils";
-import { resolveScanIgnorePatterns, resolveScanMaxDepth } from "@/services/policies/library-policy.service";
+import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
+import { loadPathPolicyEntries, scanIgnorePatternsForPath, scanMaxDepthForPath } from "@/services/policies/library-policy.service";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent, PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
@@ -130,13 +131,19 @@ export class FileScannerService {
 	): Promise<void> {
 		const { paths, extensions, maxDepth, signal } = resolveScanOptions(options);
 
+		// One entries load per scan: every root picks its depth and ignore
+		// patterns from the same snapshot, instead of two policy loads per
+		// root. A policy change mid-scan applies from the next scan.
+		const policyEntries: LibraryPathPolicies[] = [];
+		if (paths.length > 0) policyEntries.push(...(await loadPathPolicyEntries()));
+
 		await mapConcurrent(
 			paths,
 			systemResourcesService.getScannerConcurrency(),
 			async (path) => {
 				// Policies are path-scoped: the longest matching library path wins.
-				// Resolve once per root instead of once per file.
-				const [patterns, policyDepth] = await Promise.all([resolveScanIgnorePatterns(path), resolveScanMaxDepth(path)]);
+				const patterns = scanIgnorePatternsForPath(policyEntries, path);
+				const policyDepth = scanMaxDepthForPath(policyEntries, path);
 				const effectiveDepth = maxDepth ?? boundScanMaxDepth(policyDepth);
 				// The timeout signal stops the real glob; the race below guarantees the
 				// scan moves on even if the filesystem call ignores the abort.

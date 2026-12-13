@@ -256,6 +256,66 @@ describe("mediaFileProcessor.process processed movies", () => {
 	});
 });
 
+describe("mediaFileProcessor.process in-flight sharing with threaded entries", () => {
+	test("concurrent calls on the same threaded entries array share one processing run", async () => {
+		stubPhysicalFile();
+		let probeCalls = 0;
+		let releaseProbe: ((value: FFProbeResult | null) => void) | undefined;
+		stubs.push(
+			stubMethod(videoParser, "probe", () => {
+				probeCalls += 1;
+				if (releaseProbe) return Promise.resolve(null);
+
+				return new Promise<FFProbeResult | null>((resolve) => {
+					releaseProbe = resolve;
+				});
+			}),
+		);
+		const entries = [{ id: "p1", libraryId: "l1", path: "/media", isActive: true }];
+
+		const first = mediaFileProcessor.process("movie", "/media/Movie (2020)/movie.mkv", true, { pathPolicyEntries: entries });
+		await waitFor(() => releaseProbe !== undefined);
+		const second = mediaFileProcessor.process("movie", "/media/Movie (2020)/movie.mkv", true, { pathPolicyEntries: entries });
+		releaseProbe?.(null);
+
+		const [firstResult, secondResult] = await Promise.all([first, second]);
+		expect(firstResult).toBe(secondResult);
+		expect(probeCalls).toBe(1);
+		expect(checkMetadataCalls).toHaveLength(1);
+	});
+
+	test("concurrent calls with distinct but equal entries arrays run separately", async () => {
+		stubPhysicalFile();
+		let probeCalls = 0;
+		let releaseFirstProbe: ((value: FFProbeResult | null) => void) | undefined;
+		stubs.push(
+			stubMethod(videoParser, "probe", () => {
+				probeCalls += 1;
+				if (probeCalls === 1) {
+					return new Promise<FFProbeResult | null>((resolve) => {
+						releaseFirstProbe = resolve;
+					});
+				}
+
+				return Promise.resolve(validProbe);
+			}),
+		);
+		const entries = [{ id: "p1", libraryId: "l1", path: "/media", isActive: true }];
+
+		const first = mediaFileProcessor.process("movie", "/media/Movie (2020)/movie.mkv", true, { pathPolicyEntries: entries });
+		await waitFor(() => releaseFirstProbe !== undefined);
+		const second = mediaFileProcessor.process("movie", "/media/Movie (2020)/movie.mkv", true, { pathPolicyEntries: [...entries] });
+		await waitFor(() => probeCalls === 2);
+		releaseFirstProbe?.(validProbe);
+
+		const [firstResult, secondResult] = await Promise.all([first, second]);
+		expect(probeCalls).toBe(2);
+		expect(firstResult).toMatchObject({ metadataId: "meta-1", filePath: "/media/Movie (2020)/movie.mkv" });
+		expect(secondResult).toMatchObject({ metadataId: "meta-1", filePath: "/media/Movie (2020)/movie.mkv" });
+		expect(firstResult === secondResult).toBe(false);
+	});
+});
+
 describe("mediaFileProcessor.process multi-episode files", () => {
 	test("resolves one metadata target per episode in a range file", async () => {
 		stubPhysicalFile();
