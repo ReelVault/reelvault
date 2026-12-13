@@ -103,10 +103,11 @@ interface OuterParts {
 }
 
 /**
- * The caller's parts and bytes for one rewrite. A GET target never reads the caller's body, and a composed run
- * that reads the body from the request itself (the artwork upload's formData) must not have it read first —
- * Bun throws on a second body read — so those skip the outer read and build parts without bytes. Every other
- * rewrite keeps the eager read its target (or raw forwarding) needs.
+ * The caller's parts and bytes for a composed run (a simple rewrite builds its target byte-less first,
+ * in `rewriteTarget`). A GET run never reads the caller's body, and a run that reads the body from the
+ * request itself (the artwork upload's formData) must not have it read first — Bun throws on a second
+ * body read — so those skip the outer read and build parts without bytes. Every other run keeps the
+ * eager read its body access needs, since a run cannot be built twice.
  */
 async function outerParts(rewrite: Rewrite | Composed, request: Request, params: Record<string, string>): Promise<OuterParts> {
 	const cookie = () => request.headers.get("cookie") ?? "";
@@ -120,30 +121,39 @@ async function outerParts(rewrite: Rewrite | Composed, request: Request, params:
 interface RewriteTarget {
 	target: Target;
 	outer: OuterParts;
+	/**
+	 * What the inner request forwards: the caller's body stream for a raw upload whose body was never
+	 * read (the inner parser pulls the same bytes, so the body is never held in memory twice), and the
+	 * buffered bytes in every other case.
+	 */
+	upload: ArrayBuffer | ReadableStream<Uint8Array>;
 }
 
 /**
- * The target of one rewrite, building it again with the caller's bytes loaded when its first build read the
- * body from byte-less parts (a `to` is pure target construction, so building it twice changes nothing), and
- * loading the bytes a raw target forwards untouched.
+ * The target of one rewrite, built from byte-less parts first so a target that never reads the caller's
+ * body — a raw upload above all — never pays to buffer it; a target that does read it rebuilds once with
+ * the bytes loaded (a `to` is pure target construction, so building it twice changes nothing). A raw
+ * target then forwards the caller's body stream itself, unless the bytes were already loaded to build
+ * it or a reply mapper could still read them after the inner dispatch consumed the stream.
  */
 async function rewriteTarget(rewrite: Rewrite, request: Request, params: Record<string, string>): Promise<RewriteTarget> {
-	let outer = await outerParts(rewrite, request, params);
+	const cookie = () => request.headers.get("cookie") ?? "";
+	let outer: OuterParts = { source: lazyRequestParts(params, request.url, cookie), bytes: NO_BYTES };
 	let target: Target;
 	try {
 		target = rewrite.to(outer.source.parts);
 	} catch (error) {
 		if (!(error instanceof OuterBodyRequiredError)) throw error;
 		const bytes = await request.arrayBuffer();
-		outer = { source: lazyRequestParts(params, request.url, () => request.headers.get("cookie") ?? "", bytes), bytes };
+		outer = { source: lazyRequestParts(params, request.url, cookie, bytes), bytes };
 		target = rewrite.to(outer.source.parts);
 	}
-	if (outer.bytes === NO_BYTES && target.raw === true) {
-		const bytes = await request.arrayBuffer();
-		outer = { source: lazyRequestParts(params, request.url, () => request.headers.get("cookie") ?? "", bytes), bytes };
+	let upload: ArrayBuffer | ReadableStream<Uint8Array> = outer.bytes;
+	if (target.raw === true && outer.bytes === NO_BYTES && rewrite.reply === undefined) {
+		upload = request.body ?? NO_BYTES;
 	}
 
-	return { target, outer };
+	return { target, outer, upload };
 }
 
 /**
@@ -243,9 +253,9 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 
 					return withDeprecation(await rewrite.run(request, outer.source.parts, dispatchInner));
 				}
-				const { target, outer } = await rewriteTarget(rewrite, request, params);
+				const { target, outer, upload } = await rewriteTarget(rewrite, request, params);
 				const answer = await dispatchInner(
-					targetRequest(request, target, outer.bytes, { parseAnswer: rewrite.reply !== undefined, callerBody: outer.source.parsedBody }),
+					targetRequest(request, target, upload, { parseAnswer: rewrite.reply !== undefined, callerBody: outer.source.parsedBody }),
 				);
 				if (!rewrite.reply) return withDeprecation(answer);
 

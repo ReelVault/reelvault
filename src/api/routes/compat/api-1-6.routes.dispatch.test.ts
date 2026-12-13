@@ -174,6 +174,99 @@ test("an upload through a 1.6 route reaches its 1.7 route byte for byte", async 
 	expect(firstInner().body).toEqual(bytes);
 });
 
+test("a raw upload is dispatched to its 1.7 route before the caller's body has finished arriving", async () => {
+	let releaseSecondPull: (() => void) | undefined;
+	const secondPullGate = new Promise<void>((resolve) => {
+		releaseSecondPull = resolve;
+	});
+	let signalSecondPull: (() => void) | undefined;
+	const secondPull = new Promise<void>((resolve) => {
+		signalSecondPull = resolve;
+	});
+	let pulls = 0;
+	let dispatched = false;
+	let innerText = "";
+	const body = new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			pulls++;
+			if (pulls === 1) {
+				controller.enqueue(new TextEncoder().encode("ab"));
+				return;
+			}
+			if (pulls === 2) {
+				signalSecondPull?.();
+				await secondPullGate;
+				controller.enqueue(new TextEncoder().encode("cd"));
+				return;
+			}
+			controller.close();
+		},
+	});
+	const streamingApp = new Elysia().use(
+		createLegacyApiRoutes(async (request) => {
+			dispatched = true;
+			releaseSecondPull?.();
+			innerText = await request.text();
+
+			return Response.json({ ok: true });
+		}),
+	);
+	const init: RequestInit & { duplex: "half" } = {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream" },
+		body,
+		duplex: "half",
+	};
+	const pending = streamingApp.handle(new Request("http://localhost/v1/profiles/p1/avatar", init));
+
+	await secondPull;
+
+	// The second pull can only happen inside the inner read, so dispatch preceded it: the 1.6 route
+	// forwards the stream instead of buffering the whole upload before dispatching.
+	expect(dispatched).toBe(true);
+	const response = await pending;
+	expect(response.status).toBe(200);
+	expect(innerText).toBe("abcd");
+});
+
+test("an upload aborted mid-body settles its 1.7 dispatch with the abort", async () => {
+	let pulls = 0;
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			pulls++;
+			if (pulls === 1) controller.enqueue(new TextEncoder().encode("ab"));
+			else controller.error(new DOMException("aborted", "AbortError"));
+		},
+	});
+	let dispatched = false;
+	let innerErrorName = "";
+	const abortingApp = new Elysia().use(
+		createLegacyApiRoutes(async (request) => {
+			dispatched = true;
+			try {
+				await request.text();
+			} catch (error) {
+				innerErrorName = error instanceof Error ? error.name : String(error);
+
+				return new Response("aborted", { status: 500 });
+			}
+
+			return Response.json({ ok: true });
+		}),
+	);
+	const init: RequestInit & { duplex: "half" } = {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream" },
+		body,
+		duplex: "half",
+	};
+	const response = await abortingApp.handle(new Request("http://localhost/v1/profiles/p1/avatar", init));
+
+	expect(response.status).toBe(500);
+	expect(dispatched).toBe(true);
+	expect(innerErrorName).toBe("AbortError");
+});
+
 test("the artwork upload rebuilds the form from the caller's formData and dispatches the file alone", async () => {
 	const form = new FormData();
 	form.set("type", "poster");

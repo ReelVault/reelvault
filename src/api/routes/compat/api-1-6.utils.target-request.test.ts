@@ -273,6 +273,58 @@ test("a raw upload reaches its 1.7 route byte for byte with its content type", a
 	expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([0xff, 0xfe, 0x00, 0x80, 0x61]));
 });
 
+test("a streamed raw upload is forwarded unread and reaches its 1.7 route byte for byte", async () => {
+	let pulls = 0;
+	const chunks = [new TextEncoder().encode("ab"), new TextEncoder().encode("cd")];
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			const chunk = chunks[pulls++];
+			if (chunk === undefined) controller.close();
+			else controller.enqueue(chunk);
+		},
+	});
+	const init: RequestInit & { duplex: "half" } = {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream" },
+		body,
+		duplex: "half",
+	};
+	const source = new Request("http://localhost/v1/profiles/p1/avatar", init);
+	const stream = source.body;
+	if (stream === null) throw new Error("Expected the source request to carry a stream body");
+	const result = targetRequest(source, { method: "PUT", path: "/me/profiles/p1/avatar", raw: true }, stream);
+
+	// The non-read itself is the invariant: forwarding a stream must not pull the caller's body.
+	expect(pulls).toBe(0);
+	expect(result.method).toBe("PUT");
+	expect(result.url).toBe("http://localhost/v1/me/profiles/p1/avatar");
+	expect(result.headers.get("content-type")).toBe("application/octet-stream");
+	expect(await result.text()).toBe("abcd");
+});
+
+test("a streamed raw upload drops the caller's content-length as the buffered upload did", async () => {
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			controller.enqueue(new TextEncoder().encode("hello"));
+			controller.close();
+		},
+	});
+	const init: RequestInit & { duplex: "half" } = {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream", "content-length": "5" },
+		body,
+		duplex: "half",
+	};
+	const source = new Request("http://localhost/v1/profiles/p1/avatar", init);
+	const stream = source.body;
+	if (stream === null) throw new Error("Expected the source request to carry a stream body");
+	const result = targetRequest(source, { method: "PUT", path: "/me/profiles/p1/avatar", raw: true }, stream);
+
+	expect(result.headers.get("content-length")).toBeNull();
+	expect(result.headers.get("content-type")).toBe("application/octet-stream");
+	expect(await result.text()).toBe("hello");
+});
+
 test("a target whose answer will be parsed never asks for compressed bytes", () => {
 	const source = new Request("http://localhost/v1/x", { headers: { "accept-encoding": "gzip, br" } });
 	const result = targetRequest(source, { method: "GET", path: "/me/x" }, new ArrayBuffer(0), { parseAnswer: true });

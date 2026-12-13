@@ -454,7 +454,7 @@ export function lazyRequestParts(
 	params: Record<string, string>,
 	url: string,
 	cookie: string | (() => string),
-	bytes: ArrayBuffer | undefined,
+	bytes?: ArrayBuffer,
 ): LazyRequestParts {
 	let parsedBody: unknown;
 	let bodyParsed = false;
@@ -576,20 +576,23 @@ function targetUrl(sourceUrl: string, target: Target): string {
 	return `${origin}/v1${target.path}${query === "" ? "" : `?${query}`}${fragment}`;
 }
 
-export function targetRequest(source: Request, target: Target, upload: ArrayBuffer, options: TargetRequestOptions = {}): Request {
+/** What a target forwards as its body: buffered bytes, or the caller's body stream for a streamed raw upload. */
+type UploadBody = ArrayBuffer | ReadableStream<Uint8Array>;
+
+export function targetRequest(source: Request, target: Target, upload: UploadBody, options: TargetRequestOptions = {}): Request {
 	const url = targetUrl(source.url, target);
 	const hasBody = target.body !== undefined || target.bodyText !== undefined;
 	const unchanged = hasBody && options.callerBody !== undefined && target.body === options.callerBody;
-	let payload: string | ArrayBuffer | null = null;
+	let payload: string | UploadBody | null = null;
 	if (!target.raw) {
-		if (target.bodyText !== undefined) {
-			payload = target.bodyText;
-		} else if (unchanged) {
-			payload = upload;
-		} else if (hasBody) {
-			payload = JSON.stringify(target.body);
-		}
+		if (target.bodyText !== undefined) payload = target.bodyText;
+		else if (unchanged) payload = upload;
+		else if (hasBody) payload = JSON.stringify(target.body);
 	}
+	// A raw target forwards `upload` untouched.
+	const forwarded = target.raw ? upload : payload;
+	const init: RequestInit & { duplex?: "half" } = { method: target.method, body: forwarded };
+	if (forwarded instanceof ReadableStream) init.duplex = "half";
 
 	// `new Request` copies the headers it is given, so the caller's are never mutated through the result.
 	// When every adjustment below would be a no-op, pass them straight through instead of cloning first.
@@ -598,19 +601,16 @@ export function targetRequest(source: Request, target: Target, upload: ArrayBuff
 		(!options.parseAnswer || source.headers.get("accept-encoding") === null) &&
 		(target.raw === true ||
 			(hasBody ? source.headers.get("content-type") === "application/json" : source.headers.get("content-type") === null));
-	if (directHeaders) return new Request(url, { method: target.method, headers: source.headers, body: target.raw ? upload : payload });
+	if (directHeaders) return new Request(url, { ...init, headers: source.headers });
 
 	const headers = new Headers(source.headers);
 	headers.delete("content-length");
 	if (options.parseAnswer) headers.delete("accept-encoding");
-	if (target.raw) return new Request(url, { method: target.method, headers, body: upload });
-	if (hasBody) {
-		headers.set("content-type", "application/json");
-	} else {
-		headers.delete("content-type");
-	}
+	if (target.raw) return new Request(url, { ...init, headers });
+	if (hasBody) headers.set("content-type", "application/json");
+	else headers.delete("content-type");
 
-	return new Request(url, { method: target.method, headers, body: payload });
+	return new Request(url, { ...init, headers, body: payload });
 }
 
 const reported = new Set<string>();
