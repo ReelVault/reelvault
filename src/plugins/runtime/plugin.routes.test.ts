@@ -188,6 +188,116 @@ describe("plugin ROUTES request validation", () => {
 	});
 });
 
+describe("plugin ROUTES default-free body parsing", () => {
+	test("strips unknown keys and coerces string values in a body schema without defaults", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.clean-convert", [
+			{
+				method: "POST",
+				path: "/items",
+				body: Type.Object({
+					name: Type.String(),
+					count: Type.Number(),
+					nested: Type.Object({ flag: Type.Boolean() }),
+				}),
+				handler: (request) => ({ body: request.body }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.clean-convert", "POST", "/items");
+		const input = { name: "alpha", count: "42", nested: { flag: "true", junk: 1 }, dropped: "extra" };
+
+		await expect(registry.dispatch(resolved, pluginRequest({ body: input }))).resolves.toEqual({
+			body: { name: "alpha", count: 42, nested: { flag: true } },
+		});
+		expect(input).toEqual({ name: "alpha", count: "42", nested: { flag: "true", junk: 1 }, dropped: "extra" });
+	});
+
+	test("accepts a fifty-item body and strips unknown keys from every item", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.fifty", [
+			{
+				method: "POST",
+				path: "/items",
+				body: Type.Object({
+					items: Type.Array(Type.Object({ id: Type.Number(), label: Type.String() })),
+				}),
+				handler: (request) => ({ body: request.body }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.fifty", "POST", "/items");
+		const input = {
+			items: Array.from({ length: 50 }, (_, index) => ({ id: index, label: `item-${index}`, junk: true })),
+		};
+
+		await expect(registry.dispatch(resolved, pluginRequest({ body: input }))).resolves.toEqual({
+			body: { items: Array.from({ length: 50 }, (_, index) => ({ id: index, label: `item-${index}` })) },
+		});
+	});
+
+	test("rejects a body missing a required field under a schema without defaults", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.missing-body", [
+			{
+				method: "POST",
+				path: "/items",
+				body: Type.Object({ name: Type.String(), count: Type.Number() }),
+				handler: () => ({ body: {} }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.missing-body", "POST", "/items");
+
+		await expect(registry.dispatch(resolved, pluginRequest({ body: { count: 3 } }))).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.route_request_invalid",
+			params: { part: "body" },
+		});
+	});
+});
+
+describe("plugin ROUTES interpreted body schemas", () => {
+	test("applies a nested default from a default-bearing body schema", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.nested-default", [
+			{
+				method: "POST",
+				path: "/items",
+				body: Type.Object({
+					name: Type.String(),
+					nested: Type.Object({ label: Type.String(), level: Type.Number({ default: 3 }) }),
+				}),
+				handler: (request) => ({ body: request.body }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.nested-default", "POST", "/items");
+
+		await expect(registry.dispatch(resolved, pluginRequest({ body: { name: "alpha", nested: { label: "x" } } }))).resolves.toEqual({
+			body: { name: "alpha", nested: { label: "x", level: 3 } },
+		});
+	});
+
+	test("accepts a numeric code under a RegExp body schema", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.regexp-body", [
+			{
+				method: "POST",
+				path: "/code",
+				body: Type.Object({ code: Type.RegExp("[0-9]+") }),
+				handler: (request) => ({ body: request.body }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.regexp-body", "POST", "/code");
+
+		await expect(registry.dispatch(resolved, pluginRequest({ body: { code: 123 } }))).resolves.toEqual({
+			body: { code: 123 },
+		});
+	});
+});
+
 describe("plugin ROUTES response validation", () => {
 	test("rejects a handler response that does not match the response schema", async () => {
 		const registry = new PluginRouteRegistry();

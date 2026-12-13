@@ -11,12 +11,16 @@ const PLUGIN_ROUTE_ACCESS_LEVELS: ReadonlySet<string> = new Set(["admin", "publi
 /** Compiled (or fallback) schema check captured at registration; returns true when the value matches. */
 export type SchemaCheck = (value: unknown) => boolean;
 
+/** Parses a request body value against its schema, returning the parsed value or throwing. */
+export type BodyParser = (value: unknown) => unknown;
+
 interface RegisteredPluginRoute {
 	route: PluginHttpRoute;
 	segments: RouteSegment[];
 	checkParams?: SchemaCheck | undefined;
 	checkQuery?: SchemaCheck | undefined;
 	checkResponse?: SchemaCheck | undefined;
+	parseBody?: BodyParser | undefined;
 }
 
 type RouteSegment = { type: "literal"; value: string } | { type: "parameter"; name: string };
@@ -31,6 +35,7 @@ export interface ResolvedPluginRoute {
 	checkParams?: SchemaCheck | undefined;
 	checkQuery?: SchemaCheck | undefined;
 	checkResponse?: SchemaCheck | undefined;
+	parseBody?: BodyParser | undefined;
 }
 
 /** Bad client data in one part of a plugin route request; `part` is safe to interpolate in translations. */
@@ -89,6 +94,7 @@ export class PluginRouteRegistry {
 					checkParams: route.checkParams,
 					checkQuery: route.checkQuery,
 					checkResponse: route.checkResponse,
+					parseBody: route.parseBody,
 				};
 		}
 
@@ -98,7 +104,7 @@ export class PluginRouteRegistry {
 	async dispatch(route: ResolvedPluginRoute, request: PluginHttpRequest): Promise<PluginHttpResponse> {
 		assertRequestPart(route.checkParams, route.route.params, request.params, "params");
 		assertRequestPart(route.checkQuery, route.route.query, request.query, "query");
-		const body = parseRequestBody(route.route.body, request.body);
+		const body = parseRequestBody(route.parseBody, route.route.body, request.body);
 
 		const isPublic = route.route.access === "public";
 		const parsedRequest: PluginHttpRequest = {
@@ -146,6 +152,7 @@ export class PluginRouteRegistry {
 			checkParams: compileSchemaCheck(route.params),
 			checkQuery: compileSchemaCheck(route.query),
 			checkResponse: compileSchemaCheck(route.response),
+			parseBody: compileBodyParser(route.body),
 		};
 	}
 }
@@ -164,7 +171,6 @@ function assertRequestPart(check: SchemaCheck | undefined, schema: TSchema | und
  * (external `$ref`s, plain JSON schemas without TypeBox kinds) and RegExp schemas
  * (whose compiled form rejects non-string values the interpreted check accepts)
  * keep the interpreted check, preserving its exact decisions and error propagation.
- * The body schema is deliberately not compiled here: it is parsed, not checked.
  */
 function compileSchemaCheck(schema: TSchema | undefined): SchemaCheck | undefined {
 	if (!schema) return undefined;
@@ -180,6 +186,19 @@ function compileSchemaCheck(schema: TSchema | undefined): SchemaCheck | undefine
 }
 
 function containsRegExpSchema(schema: TSchema): boolean {
+	return schemaContains(schema, (node) => node.type === "RegExp" && typeof node.source === "string");
+}
+
+/**
+ * Any `default` key anywhere in the schema graph (a superset of the schema nodes
+ * Value.Default reads, so a property literally named `default` also matches).
+ * Such schemas stay on the interpreted parse, which applies defaults.
+ */
+function containsDefault(schema: TSchema): boolean {
+	return schemaContains(schema, (node) => Object.hasOwn(node, "default"));
+}
+
+function schemaContains(schema: TSchema, matches: (node: Record<string, unknown>) => boolean): boolean {
 	const seen = new Set<object>();
 	const pending: unknown[] = [schema];
 
@@ -188,7 +207,7 @@ function containsRegExpSchema(schema: TSchema): boolean {
 		if (typeof node !== "object" || node === null || seen.has(node)) continue;
 
 		seen.add(node);
-		if (isRecord(node) && node.type === "RegExp" && typeof node.source === "string") return true;
+		if (isRecord(node) && matches(node)) return true;
 
 		const children: unknown[] = Array.isArray(node) ? node : Object.values(node);
 		pending.push(...children);
@@ -197,11 +216,53 @@ function containsRegExpSchema(schema: TSchema): boolean {
 	return false;
 }
 
-function parseRequestBody(schema: TSchema | undefined, value: unknown): unknown {
+const compiledBodyParsers = new WeakMap<TSchema, BodyParser | undefined>();
+
+/**
+ * Compiles a body parser once per schema object (memoized). `Value.Parse` runs
+ * Clone → Clean → Default → Convert → Assert → Decode; with no `default` anywhere
+ * the Default step is a no-op, so the compiled parser replays Clone → Clean →
+ * Convert and lets the compiled check replace the interpreted Assert, preserving
+ * unknown-key stripping, coercion and clone isolation. Schemas with defaults,
+ * RegExp schemas (see compileSchemaCheck) and schemas the compiler cannot handle
+ * return undefined and keep the interpreted `Value.Parse`.
+ */
+function compileBodyParser(schema: TSchema | undefined): BodyParser | undefined {
+	if (!schema) return undefined;
+	if (compiledBodyParsers.has(schema)) return compiledBodyParsers.get(schema);
+
+	const parser = createBodyParser(schema);
+	compiledBodyParsers.set(schema, parser);
+	return parser;
+}
+
+function createBodyParser(schema: TSchema): BodyParser | undefined {
+	if (containsDefault(schema) || containsRegExpSchema(schema)) return undefined;
+
+	let compiled: ReturnType<typeof TypeCompiler.Compile>;
+	try {
+		compiled = TypeCompiler.Compile(schema);
+	} catch {
+		return undefined;
+	}
+
+	return (value) => {
+		const converted = Value.Convert(schema, Value.Clean(schema, Value.Clone(value)));
+		if (!compiled.Check(converted)) {
+			// Rejected bodies keep the interpreted Assert error (and acceptance, should
+			// the compiled check ever disagree with the interpreted one).
+			Value.Assert(schema, converted);
+			return Value.Decode(schema, converted);
+		}
+		return compiled.Decode(converted);
+	};
+}
+
+function parseRequestBody(parser: BodyParser | undefined, schema: TSchema | undefined, value: unknown): unknown {
 	if (!schema) return value;
 
 	try {
-		return Value.Parse(schema, value);
+		return parser ? parser(value) : Value.Parse(schema, value);
 	} catch (error) {
 		throw new PluginRouteValidationError("body", error);
 	}
