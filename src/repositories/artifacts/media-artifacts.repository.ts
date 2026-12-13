@@ -33,6 +33,23 @@ const overrides = {
 		});
 	},
 
+	/** The artifacts of several files, newest first — one read for the whole batch. */
+	async findByMediaFileIds(mediaFileIds: readonly string[], tx?: DatabaseTransaction) {
+		if (mediaFileIds.length === 0) return [];
+
+		const [first] = mediaFileIds;
+		const where =
+			first !== undefined && mediaFileIds.length === 1
+				? eq(mediaArtifacts.table.mediaFileId, first)
+				: inArray(mediaArtifacts.table.mediaFileId, [...mediaFileIds]);
+
+		return await getMediaArtifactsRepository().selectMany({
+			where,
+			orderBy: desc(mediaArtifacts.table.createdAt),
+			tx,
+		});
+	},
+
 	async findByPluginId(pluginId: string, tx?: DatabaseTransaction) {
 		return await getMediaArtifactsRepository().selectMany({ where: eq(mediaArtifacts.table.pluginId, pluginId), tx });
 	},

@@ -11,7 +11,9 @@ import {
 	getPlaybackContext,
 	listAllMarkers,
 	listArtifacts,
+	listArtifactsByMediaFileIds,
 	listChapters,
+	listChaptersByMediaFileIds,
 	listMarkers,
 } from "./queries.reader";
 import { scan } from "./scan.service";
@@ -26,9 +28,11 @@ export const mediaService = {
 	getMediaFileActionCounts,
 	getPlaybackContext,
 	listArtifacts,
+	listArtifactsByMediaFileIds,
 	getArtifact,
 	listMarkers,
 	listChapters,
+	listChaptersByMediaFileIds,
 	listAllMarkers,
 	exportMarkers,
 	importMarkers,

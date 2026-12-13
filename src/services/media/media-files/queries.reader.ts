@@ -147,6 +147,33 @@ export async function listChapters(mediaFileId: string, options?: { skipExistsCh
 	});
 }
 
+/**
+ * Artifacts of several files grouped by file. The caller already holds rows
+ * proving each file exists (a list page), so no per-file existence read runs.
+ */
+export async function listArtifactsByMediaFileIds(mediaFileIds: readonly string[]): Promise<Map<string, PlaybackArtifact[]>> {
+	return await runSafely(
+		mediaFilesLog,
+		"listArtifactsByMediaFileIds",
+		async () => await mediaArtifactsService.listByMediaFileIds(mediaFileIds),
+	);
+}
+
+/** Container chapters of several files grouped by file, each in playback order — one read for the page. */
+export async function listChaptersByMediaFileIds(mediaFileIds: readonly string[]): Promise<Map<string, PublicMediaChapter[]>> {
+	return await runSafely(mediaFilesLog, "listChaptersByMediaFileIds", async () => {
+		const chapters = await mediaChaptersRepository.findByMediaFileIds(mediaFileIds);
+		const rowsByFileId = new Map<string, Array<(typeof chapters)[number]>>();
+		for (const chapter of chapters) {
+			const existing = rowsByFileId.get(chapter.mediaFileId);
+			if (existing) existing.push(chapter);
+			else rowsByFileId.set(chapter.mediaFileId, [chapter]);
+		}
+
+		return new Map([...rowsByFileId].map(([mediaFileId, rows]) => [mediaFileId, toPublicChapters(rows)]));
+	});
+}
+
 export async function listAllMarkers(query: MediaMarkerListQuery & { page?: number } = {}) {
 	return await runSafely(mediaFilesLog, "listAllMarkers", async () => {
 		// Filters and LIMIT run in SQL — fetching every marker row to filter or slice in JS

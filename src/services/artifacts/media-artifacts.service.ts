@@ -99,6 +99,22 @@ class MediaArtifactsService {
 		return artifacts.map((artifact) => this.toPublicArtifact(artifact));
 	}
 
+	/** The artifacts of several files grouped by file, newest first per file — one read for the whole batch. */
+	async listByMediaFileIds(mediaFileIds: readonly string[]): Promise<Map<string, PlaybackArtifact[]>> {
+		const grouped = new Map<string, PlaybackArtifact[]>();
+		if (mediaFileIds.length === 0) return grouped;
+
+		const artifacts = await mediaArtifactsRepository.findByMediaFileIds(mediaFileIds);
+		for (const artifact of artifacts) {
+			const publicArtifact = this.toPublicArtifact(artifact);
+			const existing = grouped.get(artifact.mediaFileId);
+			if (existing) existing.push(publicArtifact);
+			else grouped.set(artifact.mediaFileId, [publicArtifact]);
+		}
+
+		return grouped;
+	}
+
 	async write(ownerId: string, artifact: PlaybackArtifactWrite, options?: ArtifactWriteOptions): Promise<PlaybackArtifact> {
 		// The quota/budget check reads-then-writes the cached byte total; serialise
 		// writes per owner so two concurrent artifacts cannot both pass against the
