@@ -1,4 +1,12 @@
-import type { FieldsQuery, LibrarySorting, PaginatedResponse, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
+import type {
+	FieldsQuery,
+	LibrarySorting,
+	MetadataStorageMode,
+	PaginatedResponse,
+	PaginationQuery,
+	SelectFields,
+	SidecarFlavor,
+} from "@reelvault/sdk/common";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -105,6 +113,41 @@ export async function findAllIds(): Promise<string[]> {
 	const rows = await databaseFactory.getClient().select({ id: schema.libraries.id }).from(schema.libraries);
 
 	return rows.map((row) => row.id);
+}
+
+/** The library facts a sidecar write consumes: storage mode, flavor and per-path modes. */
+export interface LibrarySidecarStorage {
+	readonly metadataStorageMode: MetadataStorageMode;
+	readonly sidecarFlavor: SidecarFlavor;
+	readonly paths: Array<{ path: string; metadataStorageMode: MetadataStorageMode | null }>;
+}
+
+/**
+ * One narrow join for sidecar syncs: every path (active or not, as the
+ * hydrated read returned them) with only the two mode columns and the flavor.
+ * Skips the hydrated library's stats aggregates and per-path enrichment,
+ * which no sidecar write reads.
+ */
+export async function findSidecarStorageLibrary(libraryId: string): Promise<LibrarySidecarStorage | undefined> {
+	const rows = await databaseFactory
+		.getClient()
+		.select({
+			metadataStorageMode: schema.libraries.metadataStorageMode,
+			sidecarFlavor: schema.libraries.sidecarFlavor,
+			path: schema.libraryPaths.path,
+			pathMetadataStorageMode: schema.libraryPaths.metadataStorageMode,
+		})
+		.from(schema.libraries)
+		.leftJoin(schema.libraryPaths, eq(schema.libraryPaths.libraryId, schema.libraries.id))
+		.where(eq(schema.libraries.id, libraryId));
+	const first = rows[0];
+	if (!first) return undefined;
+
+	return {
+		metadataStorageMode: first.metadataStorageMode,
+		sidecarFlavor: first.sidecarFlavor,
+		paths: rows.flatMap((row) => (row.path === null ? [] : [{ path: row.path, metadataStorageMode: row.pathMetadataStorageMode }])),
+	};
 }
 
 export async function findWithPaths(

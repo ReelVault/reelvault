@@ -17,7 +17,11 @@ afterEach(() => {
 	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 });
 
-async function seedLibrary(name: string, metadataStorageMode: "database" | "database_and_sidecar", path: string): Promise<string> {
+async function seedLibrary(
+	name: string,
+	metadataStorageMode: "database" | "sidecar" | "database_and_sidecar",
+	path: string,
+): Promise<string> {
 	const [library] = await db
 		.client()
 		.insert(schema.libraries)
@@ -25,6 +29,34 @@ async function seedLibrary(name: string, metadataStorageMode: "database" | "data
 		.returning({ id: schema.libraries.id });
 	if (!library) throw new Error("Expected the library insert to return a row");
 	await db.client().insert(schema.libraryPaths).values({ libraryId: library.id, stableKey: library.id, path });
+
+	return library.id;
+}
+
+async function seedLibraryWithPaths(
+	name: string,
+	metadataStorageMode: "database" | "sidecar" | "database_and_sidecar",
+	sidecarFlavor: "reelvault" | "kodi",
+	paths: Array<{ path: string; metadataStorageMode: "database" | "sidecar" | "database_and_sidecar" | null; isActive?: boolean }>,
+): Promise<string> {
+	const [library] = await db
+		.client()
+		.insert(schema.libraries)
+		.values({ name, type: "movies", metadataStorageMode, sidecarFlavor })
+		.returning({ id: schema.libraries.id });
+	if (!library) throw new Error("Expected the library insert to return a row");
+	for (const [index, libraryPath] of paths.entries()) {
+		await db
+			.client()
+			.insert(schema.libraryPaths)
+			.values({
+				libraryId: library.id,
+				stableKey: `${library.id}-path-${index}`,
+				path: libraryPath.path,
+				metadataStorageMode: libraryPath.metadataStorageMode,
+				isActive: libraryPath.isActive ?? true,
+			});
+	}
 
 	return library.id;
 }
@@ -48,6 +80,19 @@ async function seedFile(libraryId: string, filePath: string, metadataId: string,
 			libraryId,
 			metadataId,
 			movieId,
+			filePath,
+			fileName: filePath.slice(filePath.lastIndexOf("/") + 1),
+		});
+}
+
+async function seedEpisodeFile(libraryId: string, filePath: string, metadataId: string, episodeId: string): Promise<void> {
+	await db
+		.client()
+		.insert(schema.mediaFiles)
+		.values({
+			libraryId,
+			metadataId,
+			episodeId,
 			filePath,
 			fileName: filePath.slice(filePath.lastIndexOf("/") + 1),
 		});
@@ -97,7 +142,99 @@ describe("sidecarSyncService", () => {
 
 		expect(saveCalls).toBe(0);
 	});
+});
 
+describe("sidecarSyncService projected reads", () => {
+	test("writes the series, season and episode documents for a series title", async () => {
+		const libraryId = await seedLibrary("Series", "sidecar", "/media");
+		const client = db.client();
+		await client
+			.insert(schema.metadata)
+			.values({ id: "metadata-tv", stableKey: "metadata-tv", title: "Show", type: "tv_show", releaseDate: "2019-01-01" });
+		await client
+			.insert(schema.seasons)
+			.values({ id: "season-tv-1", metadataId: "metadata-tv", stableKey: "season-tv-1", seasonNumber: 1, name: "Season One" });
+		await client.insert(schema.episodes).values([
+			{ id: "episode-tv-1", seasonId: "season-tv-1", stableKey: "episode-tv-1", episodeNumber: 1, title: "Pilot" },
+			{ id: "episode-tv-2", seasonId: "season-tv-1", stableKey: "episode-tv-2", episodeNumber: 2, title: "Second" },
+		]);
+		await seedEpisodeFile(libraryId, "/media/show/Season 01/s01e01.mkv", "metadata-tv", "episode-tv-1");
+		await seedEpisodeFile(libraryId, "/media/show/Season 01/s01e02.mkv", "metadata-tv", "episode-tv-2");
+		const saved: string[] = [];
+		const writeResult = Promise.resolve({ documentPath: "", writtenFiles: [] });
+		activeStubs.push(
+			stubMethod(
+				sidecarMetadataWriter,
+				"saveSeries",
+				(input: { metadataId: string; seriesDirectory: string; flavor?: string | undefined }) => {
+					saved.push(`series:${input.metadataId}:${input.seriesDirectory}:${input.flavor}`);
+
+					return writeResult;
+				},
+			),
+			stubMethod(
+				sidecarMetadataWriter,
+				"saveSeason",
+				(input: { seasonId: string; seasonDirectory: string; seasonNumber: number; flavor?: string | undefined }) => {
+					saved.push(`season:${input.seasonId}:${input.seasonDirectory}:${input.seasonNumber}:${input.flavor}`);
+
+					return writeResult;
+				},
+			),
+			stubMethod(
+				sidecarMetadataWriter,
+				"saveEpisode",
+				(input: { episodeId: string; episodeDirectory: string; videoBaseName: string; flavor?: string | undefined }) => {
+					saved.push(`episode:${input.episodeId}:${input.episodeDirectory}:${input.videoBaseName}:${input.flavor}`);
+
+					return writeResult;
+				},
+			),
+		);
+
+		await sidecarSyncService.syncForMetadata("metadata-tv");
+
+		expect(saved.toSorted((a, b) => a.localeCompare(b))).toEqual([
+			"episode:episode-tv-1:/media/show/Season 01:s01e01:reelvault",
+			"episode:episode-tv-2:/media/show/Season 01:s01e02:reelvault",
+			"season:season-tv-1:/media/show/Season 01:1:reelvault",
+			"series:metadata-tv:/media/show:reelvault",
+		]);
+	});
+
+	test("honours per-path storage modes and the library flavor across multiple paths", async () => {
+		const movieId = await seedTitle("metadata-multi");
+		const libraryId = await seedLibraryWithPaths("Multi", "database", "kodi", [
+			{ path: "/media", metadataStorageMode: null },
+			{ path: "/elsewhere", metadataStorageMode: "database_and_sidecar" },
+			{ path: "/dormant", metadataStorageMode: "sidecar", isActive: false },
+		]);
+		await seedFile(libraryId, "/media/movie/movie.mkv", "metadata-multi", movieId);
+		await seedFile(libraryId, "/elsewhere/movie/movie.mkv", "metadata-multi", movieId);
+		await seedFile(libraryId, "/dormant/movie/movie.mkv", "metadata-multi", movieId);
+		const savedMovies: string[] = [];
+		activeStubs.push(
+			stubMethod(
+				sidecarMetadataWriter,
+				"saveMovie",
+				(input: { metadataId: string; movieDirectory: string; flavor?: string | undefined }) => {
+					savedMovies.push(`${input.metadataId}:${input.movieDirectory}:${input.flavor}`);
+
+					return Promise.resolve({ documentPath: "", writtenFiles: [] });
+				},
+			),
+		);
+
+		await sidecarSyncService.syncForMetadata("metadata-multi");
+
+		expect(savedMovies.toSorted((a, b) => a.localeCompare(b))).toEqual([
+			"metadata-multi:/dormant/movie:kodi",
+			"metadata-multi:/elsewhere/movie:kodi",
+		]);
+	});
+});
+
+describe("sidecarSyncService failure reporting", () => {
 	test("a failed sidecar write is reported as a warning, and the next sync still runs", async () => {
 		const movieId = await seedTitle("metadata-1");
 		const libraryId = await seedLibrary("Movies", "database_and_sidecar", "/media");

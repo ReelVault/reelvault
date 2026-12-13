@@ -62,23 +62,15 @@ class SidecarSyncService {
 
 	async syncForMetadata(metadataId: string): Promise<void> {
 		await runSafely(this, "syncForMetadata", async () => {
-			const mediaFiles = await mediaRepository.findRootsByMetadataId(metadataId);
+			const mediaFiles = await mediaRepository.findSidecarFilesByMetadataId(metadataId);
 			if (mediaFiles.length === 0) return;
 
 			const byLibrary = groupBy(mediaFiles, (mediaFile) => mediaFile.libraryId);
 			for (const [libraryId, libraryMediaFiles] of byLibrary) {
-				const library = await librariesRepository.findWithPaths(libraryId);
+				const library = await librariesRepository.findSidecarStorageLibrary(libraryId);
 				if (!library) continue;
 
-				await this.storage.saveLibraryMedia(
-					library,
-					libraryMediaFiles.map((mediaFile) => ({
-						filePath: mediaFile.filePath,
-						metadataId: mediaFile.metadataId,
-						movieId: mediaFile.movieId,
-						episodeId: mediaFile.episodeId,
-					})),
-				);
+				await this.storage.saveLibraryMedia(library, libraryMediaFiles);
 			}
 		});
 	}

@@ -20,6 +20,7 @@ import {
 	findById,
 	findMany,
 	findPage,
+	findSidecarStorageLibrary,
 	findWithPaths,
 	hasNameConflict,
 	type LibraryPathPolicies,
@@ -51,6 +52,11 @@ const overrides = {
 
 	async findWithPaths(libraryId: string, tx?: DatabaseTransaction): Promise<LocalLibraryWithRelations | undefined> {
 		return await findWithPaths(caches, libraryId, tx);
+	},
+
+	/** Storage mode, flavor and per-path modes only — the facts a sidecar write reads. */
+	async findSidecarStorageLibrary(libraryId: string) {
+		return await findSidecarStorageLibrary(libraryId);
 	},
 
 	async findPage<F extends string>(

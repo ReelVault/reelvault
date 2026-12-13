@@ -8,7 +8,7 @@ import {
 } from "@/repositories/media/media-files.utils";
 import { findMediaFileActionCounts } from "./action-counts.reader";
 import { findIngestProgress, markIngestDiscoveredEmitted, markIngestSidecarWritten } from "./ingest.writer";
-import { findFirstFilePathByMetadataId, findPathsAndLibrariesByMetadataId } from "./metadata-paths.reader";
+import { findFirstFilePathByMetadataId, findPathsAndLibrariesByMetadataId, findSidecarFilesByMetadataId } from "./metadata-paths.reader";
 import {
 	findForPlaybackSession,
 	findForStreamingDiagnostics,
@@ -120,6 +120,7 @@ const overrides = {
 	findMany,
 	findRootsByMetadataId,
 	findPathsAndLibrariesByMetadataId,
+	findSidecarFilesByMetadataId,
 	findFirstFilePathByMetadataId,
 	findMediaFileActionCounts,
 	scanAllIdentities,
