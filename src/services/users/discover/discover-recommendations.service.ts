@@ -1,6 +1,4 @@
 import type { MetadataType } from "@reelvault/sdk/common";
-import { HOUR } from "@/config/server/server.constants";
-import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import {
 	findRecommendationCandidates,
 	findRecommendationFallbackCandidates,
@@ -16,6 +14,7 @@ import {
 	RECOMMENDATION_CANDIDATE_LIMIT,
 	RECOMMENDATION_COLD_START_TYPE_SHARE,
 	RECOMMENDATION_MIN_ITEMS,
+	RECOMMENDATION_MIN_SIMILARITY_SCALE,
 	RECOMMENDATION_MINORITY_TYPE_SHARE,
 	RECOMMENDATION_SLATE_SEED_BUCKETS,
 	RECOMMENDATION_TOP_FEATURES,
@@ -35,26 +34,26 @@ import {
 	buildRecommendationTasteProfile,
 	type RecommendationTasteProfile,
 } from "@/services/users/recommendations/recommendation-taste.builder";
-import {
-	buildRecommendationItemVector,
-	type RecommendationItemVector,
-	type WeightedRecommendationFeature,
+import type {
+	RecommendationItemVector,
+	WeightedRecommendationFeature,
 } from "@/services/users/recommendations/recommendation-vector.builder";
-import { groupBy } from "@/utils/array/array.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
-import { MIB } from "@/utils/bytes/bytes.utils";
-import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp, roundTo } from "@/utils/math/math.utils";
-import {
-	RecommendationFeatureInterner,
-	type RecommendationFeatureKind,
-	type RecommendationFeatureRef,
-	type RecommendationFeatureRow,
-	type RecommendationFeatureStats,
+import type {
+	RecommendationFeatureKind,
+	RecommendationFeatureRef,
+	RecommendationFeatureStats,
 } from "@/utils/recommendation/recommendation-feature.utils";
 import type { RecommendationStages } from "./discover-recommendations.types";
+import {
+	createVectorLoader,
+	creditRolesOf,
+	recommendationItemVectorCache,
+	type VectorLoadYieldOptions,
+} from "./discover-recommendations-vectors.loader";
 
 const logger = createLogger("DiscoverRecommendations");
 
@@ -82,119 +81,12 @@ function stage<T>(timings: StageTimings, name: string, run: () => T): T {
 	return value;
 }
 
-interface CachedItemVector {
-	vector: RecommendationItemVector;
-	generation: number;
-}
+async function stageAsync<T>(timings: StageTimings, name: string, run: () => Promise<T>): Promise<T> {
+	const startedAt = performance.now();
+	const value = await run();
+	timings[name] = roundTo(performance.now() - startedAt, 2);
 
-/**
- * Measured 2026-12-13 (Bun.gc heap delta, real builder + shared interner, scored
- * mirror populated): 14.4 KiB/vector at 39 features, 4.4 KiB at 10, against
- * 7.4 KiB weighed at 96 B/slot. 192 B/slot keeps weighed within ~9% of real.
- */
-const VECTOR_SLOT_BYTES = 192;
-const VECTOR_ENTRY_OVERHEAD_BYTES = 256;
-
-export function weighRecommendationItemVector(cached: CachedItemVector): number {
-	return VECTOR_ENTRY_OVERHEAD_BYTES + (cached.vector.features.size + cached.vector.weights.size) * VECTOR_SLOT_BYTES;
-}
-
-export function itemVectorCacheBudgets(resources: Pick<SystemResourcesService, "getRamScaled">) {
-	return { maxWeight: resources.getRamScaled(8 * MIB, 16 * MIB, 128 * MIB), maxSize: 5000 };
-}
-
-export interface ItemVectorCacheOptions {
-	readonly resources?: Pick<SystemResourcesService, "getRamScaled">;
-	readonly maxWeight?: number;
-	readonly maxSize?: number;
-}
-
-export function createRecommendationItemVectorCache(options: ItemVectorCacheOptions = {}): MemoryCache<CachedItemVector> {
-	const budgets = itemVectorCacheBudgets(options.resources ?? systemResourcesService);
-
-	return new MemoryCache<CachedItemVector>({
-		ttlMs: HOUR,
-		maxSize: options.maxSize ?? budgets.maxSize,
-		maxWeight: options.maxWeight ?? budgets.maxWeight,
-		weigh: weighRecommendationItemVector,
-		name: "recommendation.item-vectors",
-	});
-}
-
-const recommendationItemVectorCache = createRecommendationItemVectorCache();
-
-function creditRolesOf(stats: RecommendationFeatureStats): string[] {
-	return [...(stats.roleWeights?.keys() ?? [])];
-}
-
-export interface VectorLoaderDependencies {
-	readonly cache: MemoryCache<CachedItemVector>;
-	readonly findRows: (ids: readonly string[], creditRoles: readonly string[]) => RecommendationFeatureRow[];
-}
-
-/** A mostly-stale cache is cheaper to rebuild than to reconcile id by id. */
-function retireStaleVectors(cache: MemoryCache<CachedItemVector>, generation: number): void {
-	const all = cache.values();
-	if (all.filter((entry) => entry.generation !== generation).length * 4 > all.length) cache.clear();
-}
-
-/** One lookup per id; a stale entry found on the way is dropped. */
-function readVectorCache(cache: MemoryCache<CachedItemVector>, ids: readonly string[], generation: number) {
-	const cachedById = new Map<string, CachedItemVector>();
-	const missing: string[] = [];
-	for (const id of ids) {
-		const cached = cache.get(id);
-		if (cached?.generation === generation) {
-			cachedById.set(id, cached);
-			continue;
-		}
-		if (cached) cache.delete(id);
-		missing.push(id);
-	}
-
-	return { cachedById, missing };
-}
-
-/** Loads vectors for `ids` under one census generation, clearing a mostly-stale cache. */
-export function createVectorLoader(dependencies: VectorLoaderDependencies) {
-	let seenGeneration = -1;
-	// One interner per census generation: every vector compared during a build
-	// was loaded under it, and cached vectors retire with their generation.
-	let interner = new RecommendationFeatureInterner();
-
-	return function loadVectors(
-		ids: readonly string[],
-		stats: RecommendationFeatureStats,
-		generation: number,
-	): Map<string, RecommendationItemVector> {
-		if (seenGeneration !== generation) {
-			seenGeneration = generation;
-			interner = new RecommendationFeatureInterner();
-			retireStaleVectors(dependencies.cache, generation);
-		}
-
-		const uniqueIds = [...new Set(ids)];
-		const { cachedById, missing } = readVectorCache(dependencies.cache, uniqueIds, generation);
-		const rowsByMetadata = groupBy(dependencies.findRows(missing, creditRolesOf(stats)), (row) => row.metadataId);
-		const vectors = new Map<string, RecommendationItemVector>();
-
-		for (const id of uniqueIds) {
-			const cached = cachedById.get(id);
-			if (cached) {
-				vectors.set(id, cached.vector);
-				continue;
-			}
-
-			const rows = rowsByMetadata.get(id) ?? [];
-			if (rows.length === 0) continue;
-
-			const vector = buildRecommendationItemVector(id, rows, stats, interner);
-			dependencies.cache.set(id, { vector, generation });
-			vectors.set(id, vector);
-		}
-
-		return vectors;
-	};
+	return value;
 }
 
 const loadVectors = createVectorLoader({ cache: recommendationItemVectorCache, findRows: findRecommendationFeatureRows });
@@ -276,21 +168,10 @@ function fallbackCandidatesByType(
 	return types.flatMap((type) => findRecommendationFallbackCandidates({ excludeIds, limit: Math.max(100, limit * 5), type }));
 }
 
-/** Well-rated, recently added titles for a profile without usable viewing history. */
-function coldStartEntries(
-	limit: number,
-	excludeIds: readonly string[],
-	stats: RecommendationFeatureStats,
-	generation: number,
+function coldStartEntriesFromVectors(
+	candidates: readonly RecommendationCandidateRow[],
+	vectors: ReadonlyMap<string, RecommendationItemVector>,
 ): RecommendationScore[] {
-	const candidates = fallbackCandidatesByType(excludeIds, limit, METADATA_TYPES);
-	if (candidates.length === 0) return [];
-
-	const vectors = loadVectors(
-		candidates.map((candidate) => candidate.id),
-		stats,
-		generation,
-	);
 	const maximumPopularity = Math.max(1, ...candidates.map((candidate) => candidate.popularity));
 	const now = Date.now();
 	const entries: RecommendationScore[] = [];
@@ -310,6 +191,46 @@ function coldStartEntries(
 	}
 
 	return entries;
+}
+
+/** Well-rated, recently added titles for a profile without usable viewing history. */
+function coldStartEntries(
+	limit: number,
+	excludeIds: readonly string[],
+	stats: RecommendationFeatureStats,
+	generation: number,
+): RecommendationScore[] {
+	const candidates = fallbackCandidatesByType(excludeIds, limit, METADATA_TYPES);
+	if (candidates.length === 0) return [];
+
+	const vectors = loadVectors(
+		candidates.map((candidate) => candidate.id),
+		stats,
+		generation,
+	);
+
+	return coldStartEntriesFromVectors(candidates, vectors);
+}
+
+/** Yielding variant of `coldStartEntries`: identical candidates, vectors and entries. */
+async function coldStartEntriesAsync(
+	limit: number,
+	excludeIds: readonly string[],
+	stats: RecommendationFeatureStats,
+	generation: number,
+	options: VectorLoadYieldOptions,
+): Promise<RecommendationScore[]> {
+	const candidates = fallbackCandidatesByType(excludeIds, limit, METADATA_TYPES);
+	if (candidates.length === 0) return [];
+
+	const vectors = await loadVectors.loadAsync(
+		candidates.map((candidate) => candidate.id),
+		stats,
+		generation,
+		options,
+	);
+
+	return coldStartEntriesFromVectors(candidates, vectors);
 }
 
 function scoreCandidates(
@@ -519,6 +440,72 @@ function prepareRecommendationScoring(profileId: string, limit: number, timings:
 	};
 }
 
+/**
+ * Yielding twin of `prepareRecommendationScoring`: same reads, same order, same
+ * interner sequence — the seed/candidate vector builds and the similarity-scale
+ * pass hand the loop back between slices instead of running as one span.
+ */
+async function prepareRecommendationScoringAsync(
+	profileId: string,
+	limit: number,
+	timings: StageTimings,
+	options: { signal?: AbortSignal | undefined },
+): Promise<ScoringSetup> {
+	const yieldLoop = createLoopYielder(RECOMMENDATION_SCORE_SLICE_MS, { primitive: "turn" });
+	const loadOptions: VectorLoadYieldOptions = { signal: options.signal, yieldLoop };
+	const seeds = stage(timings, "seeds", () => findRecommendationSeedRows(profileId));
+	const seedIds = seeds.map((seed) => seed.metadataId);
+	const { stats, generation } = stage(timings, "census", () => findRecommendationCensus());
+	const cold = async (seedSet: RecommendationSeedSet | null): Promise<ScoringSetup> => ({
+		kind: "cold",
+		result: coldStartResult(
+			seeds,
+			seedSet,
+			await stageAsync(timings, "fallback", () => coldStartEntriesAsync(limit, seedIds, stats, generation, loadOptions)),
+			limit,
+		),
+	});
+
+	if (seeds.length === 0) return cold(null);
+
+	const seedSet = buildRecommendationSeeds(seeds, Date.now());
+	const profile = await stageAsync(timings, "taste", async () =>
+		buildRecommendationTasteProfile(seedSet, await loadVectors.loadAsync(seedIds, stats, generation, loadOptions), stats.totalTitles),
+	);
+	if (!profile) return cold(seedSet);
+
+	const smallCatalog = stats.totalTitles <= RECOMMENDATION_CANDIDATE_LIMIT;
+	const candidates = stage(timings, "candidates", () => findProfileCandidates(profile, stats, seedIds, smallCatalog));
+	if (candidates.length === 0) return cold(seedSet);
+
+	// One projection per candidate vector serves both the similarity scale and the scorer.
+	const candidateVectors = await stageAsync(timings, "vectors", () =>
+		loadVectors.loadAsync(
+			candidates.map((candidate) => candidate.id),
+			stats,
+			generation,
+			loadOptions,
+		),
+	);
+	// Backfill titles are judged on the same scale as the profile's own candidates.
+	// The scale is a max over the vectors in order; chunking it by slice and taking
+	// the chunk maxima (each already floored) yields the identical value.
+	const candidateVectorList = [...candidateVectors.values()];
+	let similarityScale = RECOMMENDATION_MIN_SIMILARITY_SCALE;
+	for (let index = 0; index < candidateVectorList.length; index += RECOMMENDATION_SCORE_YIELD_EVERY) {
+		throwIfAborted(options.signal);
+		const slice = candidateVectorList.slice(index, index + RECOMMENDATION_SCORE_YIELD_EVERY);
+		similarityScale = Math.max(similarityScale, recommendationSimilarityScale(slice, profile));
+		const pending = yieldLoop();
+		if (pending) await pending;
+	}
+
+	return {
+		kind: "ready",
+		stages: { seeds, seedSet, profile, stats, generation, candidates, candidateVectors, similarityScale, smallCatalog },
+	};
+}
+
 function finishRecommendationScoring(
 	stages: RecommendationStages,
 	scored: RecommendationScore[],
@@ -575,10 +562,10 @@ export function buildRecommendations(profileId: string, requestedLimit: number):
 }
 
 /**
- * Background variant: scores in 25-candidate slices and hands the loop back once
- * a slice of work is spent, so the in-process worker cannot block unrelated HTTP
- * requests on a large scoring pass. The pure scorer and the slates are identical
- * to the synchronous path.
+ * Background variant: prepares vectors in slices and scores in 25-candidate
+ * slices, handing the loop back once a slice of work is spent, so the
+ * in-process worker cannot block unrelated HTTP requests on a large scoring
+ * pass. The pure scorer and the slates are identical to the synchronous path.
  */
 export async function buildRecommendationsAsync(
 	profileId: string,
@@ -587,7 +574,7 @@ export async function buildRecommendationsAsync(
 ): Promise<RecommendationPipelineResult> {
 	const limit = clamp(requestedLimit, 1, 50);
 	const timings: StageTimings = {};
-	const setup = prepareRecommendationScoring(profileId, limit, timings);
+	const setup = await prepareRecommendationScoringAsync(profileId, limit, timings, options);
 	if (setup.kind === "cold") return setup.result;
 
 	const { stages } = setup;

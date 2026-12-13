@@ -3,6 +3,7 @@ import { DAY } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
 import type { WeightedRecommendationFeature } from "@/services/users/recommendations/recommendation-vector.builder";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import type { RecommendationFeatureRow, RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
@@ -20,13 +21,13 @@ import {
 	type TestClient,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { buildRecommendations, buildRecommendationsAsync } from "./discover-recommendations.service";
 import {
-	buildRecommendations,
 	createRecommendationItemVectorCache,
 	createVectorLoader,
 	itemVectorCacheBudgets,
 	weighRecommendationItemVector,
-} from "./discover-recommendations.service";
+} from "./discover-recommendations-vectors.loader";
 
 const db = useTestDatabase();
 
@@ -1257,6 +1258,51 @@ describe("content-based recommendations for the reported binge profile", () => {
 		// A shows-only profile gets no padded movie row; any movie there earned its place.
 		expect(result.slateByType.movie.every((entry) => entry.qualifies)).toBe(true);
 	});
+
+	test("background build qualifies the same medical and romance shows", async () => {
+		const nowMs = Date.now();
+		await seedCatalog(db.client(), nowMs);
+		await seedWatching(db.client(), nowMs);
+
+		const result = await buildRecommendationsAsync(PROFILE_ID, 20);
+
+		expect(result.qualified.map((entry) => entry.candidate.id).toSorted()).toEqual(
+			[DR_HOUSE, GOOD_DOCTOR, OFF_CAMPUS, REZYDENCI].toSorted(),
+		);
+		expect(result.slate.filter((entry) => REJECT_IDS.has(entry.candidate.id))).toEqual([]);
+		expect(result.slateByType.tv_show.map((entry) => entry.candidate.id)).toEqual(expect.arrayContaining([DR_HOUSE, REZYDENCI]));
+	});
+
+	test("background build serves an empty slate for an empty catalog", async () => {
+		const result = await buildRecommendationsAsync(PROFILE_ID, 20);
+
+		expect(result.candidateCount).toBe(0);
+		expect(result.slate).toEqual([]);
+		expect(result.slateByType).toEqual({ movie: [], tv_show: [] });
+	});
+
+	test("background build serves the best rated titles when the profile has no seeds", async () => {
+		const nowMs = Date.now();
+		await seedCatalog(db.client(), nowMs);
+
+		const result = await buildRecommendationsAsync(PROFILE_ID, 20);
+
+		expect(result.slate.map((entry) => entry.candidate.id)).toEqual([
+			"01a01683-2360-773e-97fb-969013aac5e9",
+			"01a1dc3d-70fc-77b1-b1ab-f5d2c0802965",
+			"01a026da-6565-72f3-8f8a-cdd12c780e62",
+			"01a015af-f861-728f-a6e8-98d6a51e8e5b",
+			"01a1dc3d-5b17-758a-9c67-3fd00f31cc54",
+			"01a1dc3d-6074-763a-b87a-c0c0442abfb8",
+			"01a1f626-b39f-716d-82de-4ece15a2567f",
+			"01a0162a-f80a-7014-8519-68d94cfa1d2f",
+			"01a01607-59cd-74e4-86ca-45bce8767088",
+			"01a014dd-6df5-703e-b122-e25c8d4c07dc",
+			"01a01131-db7f-7730-81a6-c0aa9b03dc5a",
+			"01a01144-cd16-70cf-9f44-aee6900db715",
+			"01a011b3-5add-7028-be20-1597c8fa772a",
+		]);
+	});
 });
 
 describe("item vector cache budget", () => {
@@ -1376,6 +1422,83 @@ describe("item vector cache budget", () => {
 
 		expect(cache.size).toBe(5);
 		expect(cache.get("stale")?.generation).toBe(2);
+		cache.destroy();
+	});
+});
+
+describe("yielding vector loader", () => {
+	const stats: RecommendationFeatureStats = {
+		totalTitles: 100,
+		documentFrequency: new Map([
+			["genre\u0000g1", 9],
+			["keyword\u0000k1", 99],
+		]),
+		globalMeanRating: 7,
+	};
+	const genreRow = (metadataId: string): RecommendationFeatureRow => ({ metadataId, kind: "genre", id: "g1", label: "Drama" });
+	const keywordRow = (metadataId: string): RecommendationFeatureRow => ({ metadataId, kind: "keyword", id: "k1", label: "kw" });
+	const rowsById: Record<string, RecommendationFeatureRow[]> = {
+		a: [genreRow("a")],
+		b: [genreRow("b"), keywordRow("b")],
+		c: [genreRow("c"), keywordRow("c")],
+	};
+	const findRows = (ids: readonly string[]) => ids.flatMap((id) => rowsById[id] ?? []);
+
+	// Build order b, a, c interns genre g1 as 0 and keyword k1 as 1; duplicate
+	// features on c reuse those ids. Weights: genre 0.6*log(11), keyword 1.6*log(2), L2-normalized.
+	const sharedVectorParts = (vectors: ReadonlyMap<string, { weights: Map<string, number>; featureIds?: Int32Array | undefined }>) => ({
+		keys: [...vectors.keys()],
+		aWeights: [...(vectors.get("a")?.weights.entries() ?? [])],
+		aFeatureIds: [...(vectors.get("a")?.featureIds ?? [])],
+		bWeights: [...(vectors.get("b")?.weights.entries() ?? [])],
+		bFeatureIds: [...(vectors.get("b")?.featureIds ?? [])],
+		cWeights: [...(vectors.get("c")?.weights.entries() ?? [])],
+		cFeatureIds: [...(vectors.get("c")?.featureIds ?? [])],
+	});
+	const expectedSharedParts = {
+		keys: ["b", "a", "c"],
+		aWeights: [["genre\u0000g1", 1]],
+		aFeatureIds: [0],
+		bWeights: [
+			["genre\u0000g1", 0.7920078215035281],
+			["keyword\u0000k1", 0.6105109423075362],
+		],
+		bFeatureIds: [0, 1],
+		cWeights: [
+			["genre\u0000g1", 0.7920078215035281],
+			["keyword\u0000k1", 0.6105109423075362],
+		],
+		cFeatureIds: [0, 1],
+	};
+
+	test("builds shared-feature vectors in input order with dense ids by first sight", () => {
+		const cache = createRecommendationItemVectorCache({ maxSize: -1 });
+		const load = createVectorLoader({ cache, findRows });
+
+		expect(sharedVectorParts(load(["b", "a", "b", "c", "missing"], stats, 1))).toEqual(expectedSharedParts);
+		cache.destroy();
+	});
+
+	test("yielding build produces the same vectors in the same order", async () => {
+		const cache = createRecommendationItemVectorCache({ maxSize: -1 });
+		const load = createVectorLoader({ cache, findRows });
+
+		const vectors = await load.loadAsync(["b", "a", "b", "c", "missing"], stats, 1, {
+			yieldLoop: createLoopYielder(0, { primitive: "turn" }),
+		});
+
+		expect(sharedVectorParts(vectors)).toEqual(expectedSharedParts);
+		cache.destroy();
+	});
+
+	test("looks up each distinct id once when loading vectors asynchronously", async () => {
+		const cache = createRecommendationItemVectorCache({ maxSize: -1 });
+		const load = createVectorLoader({ cache, findRows });
+
+		await load.loadAsync(["a", "b", "a"], stats, 1);
+		const { hits, misses } = cache.stats();
+
+		expect(hits + misses).toBe(2);
 		cache.destroy();
 	});
 });

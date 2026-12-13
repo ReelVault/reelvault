@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **The discover background build yields while preparing candidates** – the longest synchronous span drops **20.35 → 8.29 ms** (−59%) with an unchanged total and identical recommendations.
 - **Episode lists load progress in one lean read instead of per title** – **21×** faster at 24 episodes (8.25 → 0.38 ms) and **30×** at 500 (41.4 → 1.36 ms), with identical states for ties, movies, wrong seasons and other profiles.
 - **Census snapshot loading stops rebuilding every feature id** – **90.3 → 40.4 ms** per process load (−50 ms) with a flat heap footprint and byte-identical keys.
 - **Census snapshot saves in yielded chunks** – the longest synchronous span drops from **17.5 ms to ~2.1 ms** (background total +3–5 ms, accepted), with byte-identical snapshot files.
