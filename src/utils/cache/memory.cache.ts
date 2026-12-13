@@ -143,6 +143,19 @@ export class MemoryCache<T, K extends string = string> {
 	}
 
 	/**
+	 * Presence-aware peek for warm-hit fast paths: the stored value on a fresh
+	 * hit (a cached `null` included, unlike `get()`), `undefined` on a miss or
+	 * expiry. Callers that store `undefined` cannot tell it from a miss here and
+	 * must fall back to `getOrSet`, which still returns it correctly. Tallies
+	 * hit/miss and touches LRU order exactly like `get()`; a miss followed by
+	 * `getOrSet` therefore tallies the miss twice, as the segment-guard `get()`
+	 * fast path already does.
+	 */
+	peek(key: K): T | undefined {
+		return this.lookup(key)?.value;
+	}
+
+	/**
 	 * Presence-aware lookup: returns the stored entry itself on a fresh hit,
 	 * `undefined` on a miss or expiry. `get()` cannot distinguish a miss from
 	 * a cached `null`, which broke negative caching (a cached "not found" was

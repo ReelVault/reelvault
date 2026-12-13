@@ -45,6 +45,10 @@ export async function insertSessions(client: TestClient, values: Insertable<type
 	await client.insert(schema.sessions).values(rowsOf(values));
 }
 
+export async function insertProfileSessionLocks(client: TestClient, values: Insertable<typeof schema.profileSessionLocks>): Promise<void> {
+	await client.insert(schema.profileSessionLocks).values(rowsOf(values));
+}
+
 export async function insertAccounts(client: TestClient, values: Insertable<typeof schema.accounts>): Promise<void> {
 	await client.insert(schema.accounts).values(rowsOf(values));
 }

@@ -8,6 +8,48 @@ afterEach(() => systemSettingsStore.clearRuntimeValues());
 
 const LAN_PATTERNS = ["http://10.*:*", "https://192.168.*:*", "http://172.16.*:*", "http://*.lan:*", "https://*.home.arpa:*"];
 
+/** Every static trusted-origin pattern in order, before any env-configured public URL or allowed origin. */
+const STATIC_PREFIX_TRUST_ON = [
+	"tauri://localhost",
+	"http://tauri.localhost",
+	"capacitor://localhost",
+	"https://*.reelvault.mobile",
+	"http://localhost:*",
+	"http://127.0.0.1:*",
+	"https://localhost:*",
+	"https://127.0.0.1:*",
+	"http://10.*:*",
+	"https://10.*:*",
+	"http://172.16.*:*",
+	"http://172.17.*:*",
+	"http://172.18.*:*",
+	"http://172.19.*:*",
+	"http://172.20.*:*",
+	"http://172.21.*:*",
+	"http://172.22.*:*",
+	"http://172.23.*:*",
+	"http://172.24.*:*",
+	"http://172.25.*:*",
+	"http://172.26.*:*",
+	"http://172.27.*:*",
+	"http://172.28.*:*",
+	"http://172.29.*:*",
+	"http://172.30.*:*",
+	"http://172.31.*:*",
+	"http://192.168.*:*",
+	"https://192.168.*:*",
+	"http://*.lan:*",
+	"http://*.local:*",
+	"http://*.home:*",
+	"http://*.home.arpa:*",
+	"http://*.internal:*",
+	"https://*.lan:*",
+	"https://*.local:*",
+	"https://*.home:*",
+	"https://*.home.arpa:*",
+	"https://*.internal:*",
+];
+
 /** A request to the server itself, so the same-origin rule never decides for the origin under test. */
 function requestFrom(origin: string | undefined): Request {
 	return new Request("http://reelvault.test:3000/v1/auth/session", { headers: origin ? { origin } : {} });
@@ -52,5 +94,76 @@ describe("Better Auth trusted origins", () => {
 
 		expect(trustedOriginsFor(requestFrom(origin)).includes(origin)).toBe(trusted);
 		expect(isOriginAllowed(origin, undefined, "http://reelvault.test:3000/v1/auth/session")).toBe(trusted);
+	});
+});
+
+describe("Better Auth trusted origin lists", () => {
+	// Exact-prefix pins: the static core precedes any env-configured public URL, so the prefix is env-independent.
+	test("lists exactly the native-shell and loopback patterns in order while LAN trust is off", () => {
+		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", false);
+
+		expect(trustedOriginsFor(undefined).slice(0, 8)).toEqual([
+			"tauri://localhost",
+			"http://tauri.localhost",
+			"capacitor://localhost",
+			"https://*.reelvault.mobile",
+			"http://localhost:*",
+			"http://127.0.0.1:*",
+			"https://localhost:*",
+			"https://127.0.0.1:*",
+		]);
+	});
+
+	test("lists every LAN pattern in order after the loopback patterns once LAN trust is on", () => {
+		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", true);
+
+		expect(trustedOriginsFor(undefined).slice(0, STATIC_PREFIX_TRUST_ON.length)).toEqual(STATIC_PREFIX_TRUST_ON);
+	});
+
+	test("keeps the operator-named LAN pattern in its static position while LAN trust is off", () => {
+		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", false);
+		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["http://*.lan:*"]);
+
+		expect(trustedOriginsFor(undefined).slice(0, 9)).toEqual([
+			"tauri://localhost",
+			"http://tauri.localhost",
+			"capacitor://localhost",
+			"https://*.reelvault.mobile",
+			"http://localhost:*",
+			"http://127.0.0.1:*",
+			"https://localhost:*",
+			"https://127.0.0.1:*",
+			"http://*.lan:*",
+		]);
+	});
+
+	test("keeps configured wildcard and localhost origins at the end of the list", () => {
+		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["*", "http://localhost:9999"]);
+
+		const patterns = trustedOriginsFor(undefined);
+
+		expect(patterns.at(-2)).toBe("*");
+		expect(patterns.at(-1)).toBe("http://localhost:9999");
+	});
+
+	test("re-derives the list when a settings write changes the allowed origins, and holds it across repeated calls", () => {
+		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["https://a.example"]);
+
+		expect(trustedOriginsFor(undefined).at(-1)).toBe("https://a.example");
+		// Repeated call at the same revision: identical content, last entry unchanged.
+		expect(trustedOriginsFor(undefined).at(-1)).toBe("https://a.example");
+
+		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["https://b.example"]);
+
+		const afterBump = trustedOriginsFor(undefined);
+		expect(afterBump.at(-1)).toBe("https://b.example");
+		expect(afterBump).not.toContain("https://a.example");
+
+		// An unrelated settings write bumps the revision but not the origin list.
+		systemSettingsStore.setRuntimeValue("auth.sessionLifetimeDays", 30);
+
+		const afterUnrelatedWrite = trustedOriginsFor(undefined);
+		expect(afterUnrelatedWrite.at(-1)).toBe("https://b.example");
+		expect(afterUnrelatedWrite).not.toContain("https://a.example");
 	});
 });

@@ -16,6 +16,20 @@ test("a profile stores the policy it was created with and an update releases it"
 	expect((await selectProfiles(db.client()))[0]?.policyId).toBeNull();
 });
 
+test("a missing profile stays missing from the cache until the entry is invalidated", async () => {
+	await insertUsers(db.client(), { id: "user-later", name: "Lee", email: "lee-later@example.test", emailVerified: true });
+
+	expect(await profilesRepository.findByPrimaryIdCached("profile-later")).toBeUndefined();
+
+	await insertProfiles(db.client(), { id: "profile-later", userId: "user-later", name: "Later" });
+
+	expect(await profilesRepository.findByPrimaryIdCached("profile-later")).toBeUndefined();
+
+	profilesRepository.invalidateCached("profile-later");
+
+	expect((await profilesRepository.findByPrimaryIdCached("profile-later"))?.name).toBe("Later");
+});
+
 test("a cached profile read started before an update does not keep the pre-update name", async () => {
 	await insertUsers(db.client(), { id: "user-cache", name: "Ann", email: "ann-cache@example.test", emailVerified: true });
 	await insertProfiles(db.client(), { id: "profile-cache", userId: "user-cache", name: "Ann" });

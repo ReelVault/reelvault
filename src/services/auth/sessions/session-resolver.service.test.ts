@@ -197,6 +197,40 @@ describe("API-key account status", () => {
 	});
 });
 
+test("a missing session stays missing from the 5s cache until the cache is invalidated", async () => {
+	let current: ReturnType<typeof sessionPayload> | null = null;
+	getSessionStub = stubMethod(betterAuthApi, "getSession", async () => current);
+
+	const first = await sessionResolver.fromSessionCookie(cookieRequest("missing-token"), undefined, undefined, "missing-token");
+	current = sessionPayload("missing-token", false, null);
+	const second = await sessionResolver.fromSessionCookie(cookieRequest("missing-token"), undefined, undefined, "missing-token");
+	invalidateSessionCache();
+	const third = await sessionResolver.fromSessionCookie(cookieRequest("missing-token"), undefined, undefined, "missing-token");
+
+	expect(first).toEqual({ user: null, session: null, profile: null });
+	expect(second).toEqual({ user: null, session: null, profile: null });
+	expect(third.user?.id).toBe("user-1");
+	expect(getSessionStub.calls).toHaveLength(2);
+});
+
+test("non-numeric session policy fields read as no per-user policy", async () => {
+	stubPolicySession("string-policy-token", new Date("2026-05-31T11:59:00.000Z"), SIGNED_IN_AT, {
+		sessionLifetimeSeconds: "600",
+		sessionIdleSeconds: "600",
+	});
+
+	const resolved = await sessionResolver.fromSessionCookie(
+		cookieRequest("string-policy-token"),
+		undefined,
+		undefined,
+		"string-policy-token",
+	);
+
+	expect(resolved.session).toMatchObject({ id: "session-1", userId: "user-1" });
+	expect(resolved.user?.sessionLifetimeSeconds).toBeNull();
+	expect(resolved.user?.sessionIdleSeconds).toBeNull();
+});
+
 test("an active session within its policy still resolves", async () => {
 	stubPolicySession("active-token", new Date("2026-06-01T11:58:00.000Z"), new Date("2026-06-01T11:59:30.000Z"), {
 		sessionIdleSeconds: 600,

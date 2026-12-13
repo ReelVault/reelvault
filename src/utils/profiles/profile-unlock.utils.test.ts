@@ -19,6 +19,23 @@ describe("profile unlock token", () => {
 		expect(verifyProfileUnlock(token, "other-secret")).toBeNull();
 	});
 
+	test("rejects a token under a rotated secret after it verified under the original secret", () => {
+		const token = signProfileUnlock("profile-1", SECRET, profilePinFingerprint("$argon2id$stored-hash"), 60);
+
+		expect(verifyProfileUnlock(token, SECRET)?.profileId).toBe("profile-1");
+		expect(verifyProfileUnlock(token, "rotated-secret")).toBeNull();
+		expect(verifyProfileUnlock(token, SECRET)?.pinFingerprint).toBe("FTCpVyNENg3xN0Gm");
+		expect(verifyProfileUnlock(token, "rotated-secret")).toBeNull();
+	});
+
+	test("still verifies the original token after a tampered copy of it was rejected", () => {
+		const token = signProfileUnlock("profile-1", SECRET, profilePinFingerprint("$argon2id$stored-hash"), 60);
+
+		expect(verifyProfileUnlock(token, SECRET)?.profileId).toBe("profile-1");
+		expect(verifyProfileUnlock(`${token}x`, SECRET)).toBeNull();
+		expect(verifyProfileUnlock(token, SECRET)?.profileId).toBe("profile-1");
+	});
+
 	test("rejects a token whose profile id was changed after signing", () => {
 		const token = signProfileUnlock("profile-1", SECRET, "", 60);
 
@@ -32,6 +49,7 @@ describe("profile unlock token", () => {
 
 	test("rejects malformed input", () => {
 		expect(verifyProfileUnlock(undefined, SECRET)).toBeNull();
+		expect(verifyProfileUnlock("", SECRET)).toBeNull();
 		expect(verifyProfileUnlock("not-a-token", SECRET)).toBeNull();
 	});
 
@@ -82,6 +100,22 @@ describe("isProfileLocked", () => {
 		const token = signProfileUnlock("profile-1", SECRET, profilePinFingerprint(pin), 60);
 
 		expect(isProfileLocked({ id: "profile-1", pin }, token, SECRET)).toBeFalse();
+	});
+
+	test("relocks when the PIN changes after the token verified for the old PIN", () => {
+		const token = signProfileUnlock("profile-1", SECRET, profilePinFingerprint(pin), 60);
+
+		expect(isProfileLocked({ id: "profile-1", pin }, token, SECRET)).toBeFalse();
+		expect(isProfileLocked({ id: "profile-1", pin }, token, SECRET)).toBeFalse();
+		expect(isProfileLocked({ id: "profile-1", pin: "$argon2id$new-hash" }, token, SECRET)).toBeTrue();
+		expect(isProfileLocked({ id: "profile-1", pin }, token, SECRET)).toBeFalse();
+	});
+
+	test("stays locked for an expired or empty token", () => {
+		const expired = signProfileUnlock("profile-1", SECRET, profilePinFingerprint(pin), -1);
+
+		expect(isProfileLocked({ id: "profile-1", pin }, expired, SECRET)).toBeTrue();
+		expect(isProfileLocked({ id: "profile-1", pin }, "", SECRET)).toBeTrue();
 	});
 
 	test("stays true for a token of another profile or a changed PIN", () => {

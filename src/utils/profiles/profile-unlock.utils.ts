@@ -82,11 +82,51 @@ export function signProfileUnlock(profileId: string, secret: string, pinFingerpr
 	return `${payload}${TOKEN_SEPARATOR}${signatureFor(payload, secret)}`;
 }
 
+interface VerifiedProfileUnlock {
+	profileId: string;
+	expiresAt: number;
+	pinFingerprint: string;
+}
+
+const MAX_VERIFIED_UNLOCK_ENTRIES = 200;
+
+/**
+ * Memo of HMAC-verified unlock payloads, keyed by token plus a tag of the
+ * signing secret and expiring with the token itself. Only a payload that
+ * passed the signature check is stored, so a rotated secret misses (its tag
+ * differs) and re-verifies. The profile-id/PIN-fingerprint comparisons stay
+ * per call in `isProfileUnlocked`, so a changed PIN still locks the profile
+ * even on a cache hit.
+ */
+const verifiedUnlocks = new MemoryCache<VerifiedProfileUnlock>({
+	ttlMs: -1,
+	maxSize: MAX_VERIFIED_UNLOCK_ENTRIES,
+	expiresAt: (verified) => verified.expiresAt * 1000 - 1,
+	name: "profile-unlock-verified",
+});
+
+let cachedSecret: string | undefined;
+let cachedSecretTag = "";
+
+/** Full sha256 of the secret, memoised for the last secret seen (cast-token precedent). */
+function secretTag(secret: string): string {
+	if (cachedSecret === secret) return cachedSecretTag;
+
+	cachedSecret = secret;
+	cachedSecretTag = createHash("sha256").update(secret).digest("base64url");
+
+	return cachedSecretTag;
+}
+
 export function verifyProfileUnlock(
 	token: string | undefined,
 	secret: string,
 ): { profileId: string; expiresAt: number; pinFingerprint: string } | null {
 	if (!token) return null;
+
+	const cacheKey = `${secretTag(secret)}:${token}`;
+	const cached = verifiedUnlocks.get(cacheKey);
+	if (cached !== null) return { ...cached };
 
 	const parts = token.split(TOKEN_SEPARATOR);
 	if (parts.length !== 4) return null;
@@ -101,5 +141,8 @@ export function verifyProfileUnlock(
 	const expected = signatureFor(`${profileId}${TOKEN_SEPARATOR}${expiresText}${TOKEN_SEPARATOR}${fingerprint}`, secret);
 	if (!constantTimeEquals(signature, expected)) return null;
 
-	return { profileId, expiresAt, pinFingerprint: fingerprint };
+	const verified: VerifiedProfileUnlock = { profileId, expiresAt, pinFingerprint: fingerprint };
+	verifiedUnlocks.set(cacheKey, { ...verified });
+
+	return verified;
 }

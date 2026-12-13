@@ -38,6 +38,49 @@ test("mget increments hits/misses per key like individual get() calls", () => {
 	expect(stats.misses).toBe(1);
 });
 
+test("peek distinguishes a cached null hit from a miss", () => {
+	const cache = new MemoryCache<string | null>({ ttlMs: -1, maxSize: -1 });
+	cache.set("present", "value");
+	cache.set("missing-profile", null);
+
+	expect(cache.peek("present")).toBe("value");
+	expect(cache.peek("missing-profile")).toBeNull();
+	expect(cache.peek("absent")).toBeUndefined();
+});
+
+test("peek tallies hits and misses like get", () => {
+	const cache = new MemoryCache<string | null>({ ttlMs: -1, maxSize: -1 });
+	cache.set("present", "value");
+	cache.set("missing-profile", null);
+
+	cache.peek("present");
+	cache.peek("missing-profile");
+	cache.peek("absent");
+
+	const stats = cache.stats();
+	expect(stats.hits).toBe(2);
+	expect(stats.misses).toBe(1);
+});
+
+test("peek reads an expired entry as a miss", () => {
+	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: -1, expiresAt: (value) => value });
+	cache.set("past", 1);
+	cache.set("future", Number.MAX_SAFE_INTEGER);
+
+	expect(cache.peek("past")).toBeUndefined();
+	expect(cache.peek("future")).toBe(Number.MAX_SAFE_INTEGER);
+});
+
+test("peek stops answering a deleted entry", () => {
+	const cache = new MemoryCache<string>({ ttlMs: -1, maxSize: -1 });
+	cache.set("present", "value");
+	expect(cache.peek("present")).toBe("value");
+
+	cache.delete("present");
+
+	expect(cache.peek("present")).toBeUndefined();
+});
+
 test("getOrSetMany returns cached values without invoking the loader for them", async () => {
 	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: -1 });
 	cache.set("a", 1);

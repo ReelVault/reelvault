@@ -17,9 +17,12 @@ const lockCache = new MemoryCache<string | null>({
 });
 
 export const profileSessionLocksRepository = {
-	/** The profile the session is locked to, or null. */
-	async findProfileId(sessionId: string): Promise<string | null> {
-		return await lockCache.getOrSet(sessionId, async () => {
+	/** The profile the session is locked to, or null. A warm hit (null included) returns without a promise. */
+	findProfileId(sessionId: string): string | null | Promise<string | null> {
+		const cached = lockCache.peek(sessionId);
+		if (cached !== undefined) return cached;
+
+		return lockCache.getOrSet(sessionId, async () => {
 			const [row] = await databaseFactory
 				.getClient()
 				.select({ profileId: table.profileId })

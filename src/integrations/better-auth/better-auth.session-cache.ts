@@ -16,7 +16,12 @@ export type SessionResult = Awaited<ReturnType<typeof auth.api.getSession>>;
 
 const sessionCache = new MemoryCache<SessionResult>({ ttlMs: SESSION_CACHE_TTL_MS, maxSize: 2000, name: "auth-session" });
 
-export function getOrSetSession(token: string, loader: () => Promise<SessionResult>): Promise<SessionResult> {
+export function getOrSetSession(token: string, loader: () => Promise<SessionResult>): SessionResult | Promise<SessionResult> {
+	// Warm hit (a cached missing session is `null`, not `undefined`): return it
+	// without allocating the promise `getOrSet` would.
+	const cached = sessionCache.peek(token);
+	if (cached !== undefined) return cached;
+
 	return sessionCache.getOrSet(token, loader);
 }
 

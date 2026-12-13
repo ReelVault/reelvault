@@ -51,14 +51,18 @@ const openAccountCache = new MemoryCache<true>({
 	name: "profile-open-account",
 });
 
-function readProfileCached(profileId: string): Promise<ProfileRow | undefined> {
+function readProfileCached(profileId: string): ProfileRow | undefined | Promise<ProfileRow | undefined> {
+	// Warm hit (a cached missing profile is `null`): map it without a promise.
+	const cached = profileCache.peek(profileId);
+	if (cached !== undefined) return cached ?? undefined;
+
 	return profileCache
 		.getOrSet(profileId, async () => {
 			const profile = await profiles.findById({ primaryId: profileId });
 
 			return profile ?? null;
 		})
-		.then((cached) => cached ?? undefined);
+		.then((loaded) => loaded ?? undefined);
 }
 
 const profileQueryMap: QueryMap<ProfileFilters, ProfileSorting> = {
@@ -83,8 +87,8 @@ const overrides = {
 	 * Auth hot-path lookup (profile context for every authenticated request).
 	 * Served from a short-TTL in-memory cache; mutations invalidate implicitly.
 	 */
-	async findByPrimaryIdCached(profileId: string): Promise<ProfileRow | undefined> {
-		return await readProfileCached(profileId);
+	findByPrimaryIdCached(profileId: string): ProfileRow | undefined | Promise<ProfileRow | undefined> {
+		return readProfileCached(profileId);
 	},
 
 	/**

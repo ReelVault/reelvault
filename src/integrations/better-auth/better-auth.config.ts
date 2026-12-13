@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { AUTH_SESSION_LIFETIME_SECONDS, sessionLifetimeSeconds } from "@/config/definitions/system.definitions";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
+import { revisionMemo } from "@/config/settings-revision.cache";
 import { authSession, authUserCreated } from "@/integrations/better-auth/better-auth.ports";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -58,14 +59,16 @@ function isLanOriginPattern(pattern: string): boolean {
 /**
  * The patterns Better Auth may trust for any request. A LAN pattern is dropped while LAN trust is off, unless the operator
  * named that exact pattern in the public or allowed-origin settings: an explicit entry is trusted as `isOriginAllowed` trusts it.
+ * Derived from env (static) and settings (revision-bound), so memoized per settings revision — Better Auth only ever
+ * spreads the returned array, never mutates it.
  */
-function trustedOriginPatterns(): string[] {
+const trustedOriginPatterns = revisionMemo((): string[] => {
 	const explicit = new Set([...parseAllowedOrigins(env.APP_ALLOWED_ORIGINS), ...serverConfig.network.allowedOrigins]);
 
 	return getTrustedOriginPatterns().filter(
 		(pattern) => serverConfig.network.trustLocalNetworks || !isLanOriginPattern(pattern) || explicit.has(pattern),
 	);
-}
+});
 
 /**
  * Better Auth's trusted origins for a request. The request's own origin is listed when `isOriginAllowed` accepts it, so the

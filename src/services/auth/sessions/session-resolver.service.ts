@@ -196,11 +196,8 @@ export const sessionResolver = {
 		// A ban must end every credential at once, including a still-valid cookie.
 		// The lifetime and idle checks run here as well, so the 5 s session cache
 		// cannot extend an expired or abandoned session by a few seconds.
-		const policyInput = {
-			sessionLifetimeSeconds: readPolicySeconds(session.user, "sessionLifetimeSeconds"),
-			sessionIdleSeconds: readPolicySeconds(session.user, "sessionIdleSeconds"),
-		};
-		if (isBlockedAccount(user, now) || !isSessionWithinPolicy(viewerSession, policyInput, now)) return sessionResolver.anonymous();
+		// `toUser` already read the two policy fields off the raw user record.
+		if (isBlockedAccount(user, now) || !isSessionWithinPolicy(viewerSession, user, now)) return sessionResolver.anonymous();
 
 		// A session held in a switch-locked profile stays there whatever profile the cookie names.
 		const lockedProfile = await profileSessionLockService.lockedProfile(viewerSession.id, user.id);
