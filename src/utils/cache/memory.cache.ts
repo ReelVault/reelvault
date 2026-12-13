@@ -363,6 +363,35 @@ export class MemoryCache<T, K extends string = string> {
 		return entry !== undefined;
 	}
 
+	/**
+	 * Deletes every entry whose key satisfies `predicate` and returns how many were removed.
+	 * Walks the LRU list directly instead of materializing `keys()`, so a flush that matches
+	 * few entries (or none) allocates only for the matches. Matches are collected before any
+	 * removal, as in `sweep`, because `onEvict` may touch the cache while being notified;
+	 * the predicate itself must not mutate the cache. Removals notify as "delete", like
+	 * `delete()`, and `generation` bumps once when anything was removed so a load started
+	 * before the flush cannot write a stale value back.
+	 */
+	deleteWhere(predicate: (key: K) => boolean): number {
+		const matched: Array<CacheEntry<T, K>> = [];
+		for (let entry = this.head; entry; entry = entry.next) {
+			if (predicate(entry.key)) matched.push(entry);
+		}
+		if (matched.length === 0) return 0;
+
+		let deleted = 0;
+		for (const entry of matched) {
+			const removed = this.remove(entry.key);
+			if (removed) {
+				deleted++;
+				this.notifyEvict(removed.key, removed.value, "delete");
+			}
+		}
+		if (deleted > 0) this.generation++;
+
+		return deleted;
+	}
+
 	clear(): void {
 		if (this.onEvict) {
 			for (const [key, entry] of this.cache) this.notifyEvict(key, entry.value, "clear");

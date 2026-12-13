@@ -226,16 +226,14 @@ export const CATALOG_LIST_PATH_PREFIXES = [
 export function invalidateResponseBodiesForPathPrefixes(pathPrefixes: readonly string[]): void {
 	if (pathPrefixes.length === 0) return;
 
-	let dropped = false;
-	for (const key of responseBodyCache.keys()) {
-		const path = keySegment(key, 0) ?? "";
-		if (!pathPrefixes.some((prefix) => path.startsWith(prefix))) continue;
+	// Segment 0 holds no separator, so a prefix containing one can never match it. Dropping
+	// such prefixes makes `key.startsWith(prefix)` exactly the old segment test: for a
+	// separator-free prefix, matching past segment 0 would need the separator itself.
+	const prefixes = pathPrefixes.filter((prefix) => !prefix.includes(KEY_SEGMENT_SEPARATOR));
+	if (prefixes.length === 0) return;
 
-		responseBodyCache.delete(key);
-		dropped = true;
-	}
 	// A flush that matched nothing did not stale any preview — no need to drop them all.
-	if (dropped) invalidationEpoch++;
+	if (responseBodyCache.deleteWhere((key) => prefixes.some((prefix) => key.startsWith(prefix))) > 0) invalidationEpoch++;
 }
 
 /** Longest a background write waits to flush the catalog lists after another flush; see `invalidateCatalogListsInBackground`. */
@@ -286,8 +284,8 @@ export function invalidateProgressResponseBodies(profileId: string): void {
 	const keys = profileKeyIndex.get(profileId);
 	if (!keys) return;
 
+	// The progress prefixes hold no separator, so testing the key itself is the segment test.
 	for (const key of keys) {
-		const path = keySegment(key, 0) ?? "";
-		if (PROGRESS_RESPONSE_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))) responseBodyCache.delete(key);
+		if (PROGRESS_RESPONSE_PATH_PREFIXES.some((prefix) => key.startsWith(prefix))) responseBodyCache.delete(key);
 	}
 }

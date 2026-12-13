@@ -368,6 +368,123 @@ test("delete and clear release their weight", () => {
 	expect(cache.has("f")).toBe(true);
 });
 
+test("deleteWhere removes only the matching entries and returns their count", () => {
+	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: -1 });
+	cache.set("match-1", 1);
+	cache.set("keep-1", 2);
+	cache.set("match-2", 3);
+	cache.set("keep-2", 4);
+
+	expect(cache.deleteWhere((key) => key.startsWith("match-"))).toBe(2);
+	expect(cache.keys()).toEqual(["keep-1", "keep-2"]);
+	expect(cache.values()).toEqual([2, 4]);
+	expect(cache.stats().evictions).toBe(0);
+});
+
+test("deleteWhere removes interleaved matches without skipping the entries after them", () => {
+	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: -1 });
+	cache.set("drop-0", 0);
+	cache.set("keep-0", 1);
+	cache.set("drop-1", 2);
+	cache.set("keep-1", 3);
+	cache.set("drop-2", 4);
+
+	expect(cache.deleteWhere((key) => key.startsWith("drop-"))).toBe(3);
+	expect(cache.keys()).toEqual(["keep-0", "keep-1"]);
+	expect(cache.values()).toEqual([1, 3]);
+});
+
+test("deleteWhere returns zero and removes nothing when no key matches", () => {
+	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: -1 });
+	cache.set("a", 1);
+	cache.set("b", 2);
+
+	expect(cache.deleteWhere((key) => key.startsWith("match-"))).toBe(0);
+	expect(cache.keys()).toEqual(["a", "b"]);
+	expect(cache.values()).toEqual([1, 2]);
+});
+
+test("deleteWhere returns zero on an empty cache", () => {
+	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: -1 });
+
+	expect(cache.deleteWhere(() => true)).toBe(0);
+	expect(cache.keys()).toEqual([]);
+	expect(cache.size).toBe(0);
+});
+
+test("entries surviving a deleteWhere keep their order for the next max-size eviction", () => {
+	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: 3 });
+	cache.set("match-1", 1);
+	cache.set("keep-1", 2);
+	cache.set("keep-2", 3);
+
+	expect(cache.deleteWhere((key) => key.startsWith("match-"))).toBe(1);
+	cache.set("keep-3", 4);
+	cache.set("keep-4", 5); // over the cap: evicts keep-1, the oldest survivor
+
+	expect(cache.keys()).toEqual(["keep-2", "keep-3", "keep-4"]);
+	expect(cache.values()).toEqual([3, 4, 5]);
+});
+
+test("deleteWhere releases the weight of the entries it removes", () => {
+	const cache = new MemoryCache<string>({ ttlMs: -1, maxSize: -1, maxWeight: 10, weigh: (value) => value.length });
+	cache.set("match-1", "aaaaaa");
+	cache.set("keep-1", "bbb"); // total 9
+
+	expect(cache.deleteWhere((key) => key.startsWith("match-"))).toBe(1);
+	cache.set("keep-2", "cccccc"); // total 9 once the removed weight is released
+
+	expect(cache.keys()).toEqual(["keep-1", "keep-2"]);
+});
+
+test("deleteWhere still removes every match when an eviction handler deletes another entry", () => {
+	const evicted: string[] = [];
+	const cache = new MemoryCache<number>({
+		ttlMs: -1,
+		maxSize: -1,
+		onEvict: (key) => {
+			evicted.push(key);
+			if (key === "match-1") cache.delete("victim");
+		},
+	});
+	cache.set("match-1", 1);
+	cache.set("victim", 2);
+	cache.set("match-2", 3);
+	cache.set("keep-1", 4);
+
+	expect(cache.deleteWhere((key) => key.startsWith("match-"))).toBe(2);
+	expect(cache.keys()).toEqual(["keep-1"]);
+	expect(cache.values()).toEqual([4]);
+	expect(evicted).toEqual(["match-1", "victim", "match-2"]);
+});
+
+test("a load started before a no-match deleteWhere still caches its value", async () => {
+	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: -1 });
+	cache.set("present", 1);
+	const gate = deferred<number>();
+	const loaded = cache.getOrSet("loaded", () => gate.promise);
+
+	expect(cache.deleteWhere((key) => key === "absent")).toBe(0);
+	gate.resolve(7);
+
+	expect(await loaded).toBe(7);
+	expect(cache.get("loaded")).toBe(7);
+});
+
+test("a load started before a matching deleteWhere does not cache its value", async () => {
+	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: -1 });
+	cache.set("match-1", 1);
+	const gate = deferred<number>();
+	const loaded = cache.getOrSet("loaded", () => gate.promise);
+
+	expect(cache.deleteWhere((key) => key.startsWith("match-"))).toBe(1);
+	gate.resolve(7);
+
+	expect(await loaded).toBe(7);
+	expect(cache.get("loaded")).toBeNull();
+	expect(cache.keys()).toEqual([]);
+});
+
 test("expired entries release their weight when they are read", async () => {
 	const cache = new MemoryCache<string>({
 		ttlMs: 50,

@@ -299,6 +299,71 @@ describe("invalidateResponseBodiesForPathPrefixes", () => {
 
 		expect(responseBodyEpoch()).toBe(before);
 	});
+});
+
+describe("invalidateResponseBodiesForPathPrefixes edge cases", () => {
+	test("drops every body when a prefix matches all paths and advances the epoch", () => {
+		const before = responseBodyEpoch();
+		const metadataKey = cacheKey("/v1/all-match/metadata");
+		const profilesKey = cacheKey("/v1/all-match/profiles");
+		setCachedResponseBody(metadataKey, entry());
+		setCachedResponseBody(profilesKey, entry());
+
+		invalidateResponseBodiesForPathPrefixes(["/v1/all-match"]);
+
+		expect(responseBodyEpoch()).toBe(before + 1);
+		expect(getCachedResponseBody(metadataKey)).toBeUndefined();
+		expect(getCachedResponseBody(profilesKey)).toBeUndefined();
+	});
+
+	test("drops a body whose path is a longer numeric id starting with the prefix", () => {
+		const before = responseBodyEpoch();
+		const firstKey = cacheKey("/v1/collision/metadata/1");
+		const tenthKey = cacheKey("/v1/collision/metadata/10");
+		const secondKey = cacheKey("/v1/collision/metadata/2");
+		const second = entry();
+		setCachedResponseBody(firstKey, entry());
+		setCachedResponseBody(tenthKey, entry());
+		setCachedResponseBody(secondKey, second);
+
+		invalidateResponseBodiesForPathPrefixes(["/v1/collision/metadata/1"]);
+
+		expect(responseBodyEpoch()).toBe(before + 1);
+		expect(getCachedResponseBody(firstKey)).toBeUndefined();
+		expect(getCachedResponseBody(tenthKey)).toBeUndefined();
+		expect(getCachedResponseBody(secondKey)).toEqual(second);
+	});
+
+	test("drops no body for a prefix containing the key separator", () => {
+		const before = responseBodyEpoch();
+		const metadataKey = cacheKey("/v1/separator/metadata");
+		const stored = entry();
+		setCachedResponseBody(metadataKey, stored);
+
+		invalidateResponseBodiesForPathPrefixes(["/v1/separator/metadata\u0000c"]);
+
+		expect(responseBodyEpoch()).toBe(before);
+		expect(getCachedResponseBody(metadataKey)).toEqual(stored);
+	});
+
+	test("leaves the epoch alone on an empty cache", () => {
+		const before = responseBodyEpoch();
+
+		invalidateResponseBodiesForPathPrefixes(["/v1/metadata"]);
+
+		expect(responseBodyEpoch()).toBe(before);
+		expect(storedBodyCount()).toBe(0);
+	});
+
+	test("advances the epoch for an expired body matching the prefix", () => {
+		const before = responseBodyEpoch();
+		setCachedResponseBody(cacheKey("/v1/expired-match/metadata"), { ...entry(), expiresAt: Date.now() - 1 });
+
+		invalidateResponseBodiesForPathPrefixes(["/v1/expired-match/metadata"]);
+
+		expect(responseBodyEpoch()).toBe(before + 1);
+		expect(storedBodyCount()).toBe(0);
+	});
 
 	test("is a no-op for an empty prefix list", () => {
 		const before = responseBodyEpoch();

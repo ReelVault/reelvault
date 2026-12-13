@@ -165,6 +165,7 @@
 
 ### Performance
 
+- **Response-body invalidation walks the cache without collecting its keys** – prefix matching on the key itself: no-match flush **−18…−38%**, all-match **−17…−39%** at 500–8,192 entries, with identical remaining entries and order.
 - **Image stable keys encode their constant component once** – **444 → 298 ns** per key (−33%; short keys −36%), byte-identical keys.
 - **Dotted request paths skip the dot-segment rebuild** – a path can only contain a dot segment (or an encoded dot) when it has `%` or `/.`: dotted paths **195–290 → 21–25 ns** (−88…−91%), dot-free paths unchanged.
 - **A first write no longer encodes its payload twice** – the buffer conversion happens only when an existing file must be compared: 100 KB first write **58.7 → 49.8 µs** (−15%), unchanged writes flat.
