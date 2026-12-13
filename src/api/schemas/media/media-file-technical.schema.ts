@@ -1,6 +1,7 @@
 import {
 	MediaFileAudioStreamSchema,
 	MediaFileByIdResponseSchema,
+	MediaFileListItemSchema,
 	MediaFileVideoStreamSchema,
 	MediaFileWithRelationSchema,
 	PlaybackViewResponseSchema,
@@ -49,6 +50,16 @@ export const MediaFileWithTechnicalStreamsSchema = ProjectedResponseSchema(media
 export const MediaFileByIdWithTechnicalStreamsSchema = ProjectedResponseSchema(
 	t.Object({
 		...MediaFileByIdResponseSchema.properties,
+		videoStreams: t.Optional(t.Array(videoStreamSchema)),
+		audioStreams: t.Optional(t.Array(audioStreamSchema)),
+		subtitles: t.Optional(t.Array(subtitleEntityWithFlags)),
+	}),
+);
+
+/** The list response: the SDK core-plus-includes row, with streams in their technical form. */
+export const MediaFileListItemWithTechnicalStreamsSchema = ProjectedResponseSchema(
+	t.Object({
+		...MediaFileListItemSchema.properties,
 		videoStreams: t.Optional(t.Array(videoStreamSchema)),
 		audioStreams: t.Optional(t.Array(audioStreamSchema)),
 		subtitles: t.Optional(t.Array(subtitleEntityWithFlags)),

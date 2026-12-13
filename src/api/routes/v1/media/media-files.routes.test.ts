@@ -105,6 +105,12 @@ function mediaFileRequest(mediaFileId: string, query = ""): Request {
 	});
 }
 
+function mediaFileListRequest(query = ""): Request {
+	return new Request(`http://localhost/media-files${query}`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
 interface MediaFileBody {
 	id: string;
 	fileName: string;
@@ -232,6 +238,70 @@ test("an unknown include name is refused with validation.invalid_include", async
 	const mediaFileId = await insertMovieMediaFile(client(), "/media/unknown-include.mkv");
 
 	const response = await app.handle(mediaFileRequest(mediaFileId, "?include=secrets"));
+	const body = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(400);
+	expect(body.code).toBe("validation.invalid_include");
+});
+
+test("a media file list answers exactly the core rows without streams or library", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/list-core.mkv");
+	await client().insert(schema.mediaFileVideoStreams).values({ mediaFileId, index: 0, codecName: "h264", width: 1920, height: 1080 });
+
+	const response = await app.handle(mediaFileListRequest("?limit=10"));
+	const body = (await response.json()) as { data: MediaFileBody[] };
+
+	expect(response.status).toBe(200);
+	expect(body.data[0]?.fileName).toBe("list-core.mkv");
+	expect(
+		Object.keys(body.data[0] ?? {})
+			.toSorted()
+			.join(","),
+	).toBe(
+		"bitRate,createdAt,duration,edition,episodeId,fileName,filePath,formatName,id,isDefault,isEnabled,libraryId,metadataId,movieId,qualityTag,size,source,sourceMtimeMs,updatedAt",
+	);
+});
+
+test("a media file list with include=streams adds only the tracks", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/list-streams.mkv");
+	await client().insert(schema.mediaFileVideoStreams).values({ mediaFileId, index: 0, codecName: "h264", width: 1920, height: 1080 });
+	await client().insert(schema.mediaFileAudioStreams).values({ mediaFileId, index: 1, codecName: "aac", channels: 2 });
+
+	const response = await app.handle(mediaFileListRequest("?limit=10&include=streams"));
+	const body = (await response.json()) as { data: MediaFileBody[] };
+	const row = body.data[0] as MediaFileBody;
+
+	expect(response.status).toBe(200);
+	expect(row.videoStreams?.map((stream) => stream.codecName)).toEqual(["h264"]);
+	expect(row.audioStreams?.map((stream) => stream.codecName)).toEqual(["aac"]);
+	expect(row.subtitles).toEqual([]);
+	expect(row).not.toHaveProperty("library");
+	expect(row).not.toHaveProperty("artifacts");
+	expect(row).not.toHaveProperty("chapters");
+	expect(row).not.toHaveProperty("state");
+	expect(row).not.toHaveProperty("actions");
+});
+
+test("a media file list with include=state adds the title state at half the movie", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/list-state.mkv");
+	await insertPlaybackProgress(client(), { profileId: "profile-1", mediaFileId, position: 500, duration: 1000, completed: false });
+
+	const response = await app.handle(mediaFileListRequest("?limit=10&include=state"));
+	const body = (await response.json()) as { data: MediaFileBody[] };
+
+	expect(response.status).toBe(200);
+	expect(body.data[0]?.state).toEqual({ inWatchlist: false, status: "in_progress", progressPercent: 50 });
+	expect(body.data[0]).not.toHaveProperty("videoStreams");
+});
+
+test("a media file list refuses an unknown include name with validation.invalid_include", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/list-unknown-include.mkv");
+
+	const response = await app.handle(mediaFileListRequest("?limit=10&include=secrets"));
 	const body = (await response.json()) as { code: string };
 
 	expect(response.status).toBe(400);

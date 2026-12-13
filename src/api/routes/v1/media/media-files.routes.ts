@@ -35,12 +35,17 @@ import {
 import { MediaFileArtifactParams, MediaFileIdParams } from "@/api/schemas/common/route-params.schema";
 import {
 	MediaFileByIdWithTechnicalStreamsSchema,
+	MediaFileListItemWithTechnicalStreamsSchema,
 	MediaFileWithTechnicalStreamsSchema,
 } from "@/api/schemas/media/media-file-technical.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
-import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
+import {
+	mediaFileActions,
+	type ResourceActionContext,
+	toResourceActionContext,
+} from "@/services/auth/permissions/resource-actions.service";
 import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
@@ -56,24 +61,30 @@ const STREAM_KEYS = ["videoStreams", "audioStreams", "subtitles", "audioStreamCo
 const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
 
 /**
- * `GET /:mediaFileId` query: `fields` plus `include` with at most five names. The
- * names themselves are checked by the handler against `MEDIA_FILE_INCLUDES`, so an
- * unknown one answers `validation.invalid_include` instead of a schema error.
+ * The shared `include` query: at most five names. The names themselves are
+ * checked by the handler against `MEDIA_FILE_INCLUDES`, so an unknown one
+ * answers `validation.invalid_include` instead of a schema error.
  */
-const MediaFileByIdQuerySchema = t.Composite([
-	FieldsSchema,
-	t.Object({
-		include: t.Optional(
-			t.Union([
-				t.String({
-					minLength: 1,
-					maxLength: MEDIA_FILE_INCLUDES.length * 64 + (MEDIA_FILE_INCLUDES.length - 1),
-					pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${MEDIA_FILE_INCLUDES.length - 1}}$`,
-				}),
-				t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), { maxItems: MEDIA_FILE_INCLUDES.length }),
-			]),
-		),
-	}),
+const MediaFileIncludeQuerySchema = t.Object({
+	include: t.Optional(
+		t.Union([
+			t.String({
+				minLength: 1,
+				maxLength: MEDIA_FILE_INCLUDES.length * 64 + (MEDIA_FILE_INCLUDES.length - 1),
+				pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${MEDIA_FILE_INCLUDES.length - 1}}$`,
+			}),
+			t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), { maxItems: MEDIA_FILE_INCLUDES.length }),
+		]),
+	),
+});
+
+/** `GET /:mediaFileId` query: `fields` plus the shared `include`. */
+const MediaFileByIdQuerySchema = t.Composite([FieldsSchema, MediaFileIncludeQuerySchema]);
+
+/** `GET /` query: pagination, `fields`, filters and sorting, plus the shared `include`. */
+const MediaFileListQuerySchema = t.Composite([
+	listQuerySchema({ filters: MediaFileFiltersSchema, sorting: MediaFileSortingSchema }),
+	MediaFileIncludeQuerySchema,
 ]);
 
 function stringField(entity: unknown, key: string): string | undefined {
@@ -120,6 +131,44 @@ async function mediaFileFragments(
 	return fragment;
 }
 
+/**
+ * One list row answers the core file row, restoring each fragment only on
+ * request — the shape the by-id route answers for one file. The projected
+ * stream counts stay: `fields` asks for them by name.
+ */
+async function mediaFileListRow(
+	entity: unknown,
+	included: ReadonlySet<string>,
+	profileId: string | undefined,
+	actionContext: ResourceActionContext | undefined,
+): Promise<Record<string, unknown>> {
+	if (!isRecord(entity)) return {};
+
+	const result: Record<string, unknown> = { ...entity };
+
+	// Neither is a list fragment: the library row, and the storage-only height column outside the core.
+	Reflect.deleteProperty(result, "library");
+	Reflect.deleteProperty(result, "defaultVideoHeight");
+	if (!included.has("streams")) {
+		for (const key of ["videoStreams", "audioStreams", "subtitles"]) Reflect.deleteProperty(result, key);
+	}
+	if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
+
+	const mediaFileId = stringField(entity, "id");
+
+	let fragments: Record<string, unknown> = {};
+	if (mediaFileId !== undefined) {
+		fragments = await mediaFileFragments(mediaFileId, entity, included, profileId);
+	}
+
+	let actions: ReturnType<typeof mediaFileActions> | undefined;
+	if (actionContext !== undefined) {
+		actions = mediaFileActions({ ...actionContext, mediaFile: { isEnabled: entity.isEnabled === false ? false : undefined } });
+	}
+
+	return { ...result, ...(actions === undefined ? {} : { actions }), ...fragments };
+}
+
 export const mediaFilesRoutes = new Elysia({
 	prefix: "/media-files",
 	tags: ["Media Files"],
@@ -131,21 +180,36 @@ export const mediaFilesRoutes = new Elysia({
 		"media-file.schema": MediaFileWithTechnicalStreamsSchema,
 		"media-file.by-id.schema": MediaFileByIdWithTechnicalStreamsSchema,
 		"media-files.paginated.schema": PaginatedResponseSchema(MediaFileWithTechnicalStreamsSchema),
+		"media-files.list.schema": PaginatedResponseSchema(MediaFileListItemWithTechnicalStreamsSchema),
 		"media-files.create.body": CreateMediaFileSchema,
 		"media-files.update.body": UpdateMediaFileSchema,
 		"media-files.reassign.body": ReassignMediaFileSchema,
 	})
 	.guard({ auth: true, profileUnlessOpenAccount: true })
-	.get("/", async ({ query, profile }) => await mediaService.getAll(query, profile?.id), {
-		query: listQuerySchema({ filters: MediaFileFiltersSchema, sorting: MediaFileSortingSchema }),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "media-files.paginated.schema" },
-		// Bursty browse traffic repeats the same page seconds apart; the key already
-		// carries the session and profile, and catalog/media writes flush it.
-		...cached({ maxAge: 10, private: true }),
-		detail: {
-			description: "Retrieve a paginated list of media files with extensive filtering by library, metadata, and technical properties.",
+	.get(
+		"/",
+		async ({ query, profile, user }) => {
+			const included = parseMetadataIncludes(query.include, MEDIA_FILE_INCLUDE_NAMES);
+			const page = await mediaService.getAll(query, profile?.id);
+			const actionContext = included.has("actions") ? toResourceActionContext(user, profile, serverCapabilitiesService.get()) : undefined;
+
+			// awaits: sequential — each row is pruned from the loaded page
+			const data = await Promise.all(page.data.map((entity) => mediaFileListRow(entity, included, profile?.id, actionContext)));
+
+			return { ...page, data };
 		},
-	})
+		{
+			query: MediaFileListQuerySchema,
+			response: { ...ROUTE_ERRORS.AUTH, 200: "media-files.list.schema" },
+			// Bursty browse traffic repeats the same page seconds apart; the key already
+			// carries the session and profile, and catalog/media writes flush it.
+			...cached({ maxAge: 10, private: true }),
+			detail: {
+				description:
+					"Retrieve a paginated list of media files with extensive filtering by library, metadata, and technical properties. Each row is the media file row by default; `fields` projects the row, and `include` adds its video, audio and subtitle tracks (`streams`), its generated artifacts (`artifacts`), its container chapters (`chapters`), the active profile's title state (`state`) or the actions the caller may run (`actions`). An unknown include value answers 400 `validation.invalid_include`.",
+			},
+		},
+	)
 	.post("/refresh", async ({ status, user, request }) => status(202, await mediaService.refreshAll(actorContext({ user, request }))), {
 		adminOnly: true,
 		rateLimit: routeLimit("media-files-refresh-all", 1, LIBRARY_REFRESH_WINDOW_MS),
