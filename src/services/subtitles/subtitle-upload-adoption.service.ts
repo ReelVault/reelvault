@@ -3,8 +3,10 @@ import { readdir } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
@@ -128,30 +130,46 @@ interface UploadManifestEntry {
 	readonly manifest: SubtitleUploadManifest | null;
 }
 
+interface UploadManifestCandidate {
+	readonly directory: string;
+	readonly candidateName: string;
+}
+
 /** Every manifest under `by-upload/<bucket>/<key>`, with malformed ones kept for the orphan report. */
 export async function scanUploadManifests(): Promise<UploadManifestEntry[]> {
 	const root = join(serverConfig.paths.subtitles, SUBTITLE_UPLOAD_ROOT);
+	const ioConcurrency = systemResourcesService.getIoConcurrency();
 	const buckets = await readdir(root, { withFileTypes: true }).catch(() => []);
-	const entries: UploadManifestEntry[] = [];
-	for (const bucket of buckets) {
-		if (!bucket.isDirectory()) continue;
-		const keys = await readdir(join(root, bucket.name), { withFileTypes: true }).catch(() => []);
-		for (const key of keys) {
-			if (!(key.isDirectory() && HASH_PATTERN.test(key.name) && key.name.startsWith(bucket.name))) continue;
-			const directory = join(root, bucket.name, key.name);
-			const files = await readdir(directory, { withFileTypes: true }).catch(() => []);
-			for (const candidate of files) {
-				if (!(candidate.isFile() && candidate.name.startsWith(MANIFEST_PREFIX) && candidate.name.endsWith(MANIFEST_SUFFIX))) continue;
-				const manifestPath = join(directory, candidate.name);
-				const subtitleId = candidate.name.slice(MANIFEST_PREFIX.length, -MANIFEST_SUFFIX.length);
-				const manifest = await file(manifestPath)
-					.text()
-					.then((raw) => parseSubtitleUploadManifest(raw) ?? null)
-					.catch(() => null);
-				entries.push({ directory, manifestPath, subtitleId, manifest });
-			}
-		}
-	}
+	const keyDirectories = await mapConcurrent(
+		buckets.filter((bucket) => bucket.isDirectory()),
+		ioConcurrency,
+		async (bucket) => {
+			const keys = await readdir(join(root, bucket.name), { withFileTypes: true }).catch(() => []);
+
+			return keys.flatMap((key) =>
+				key.isDirectory() && HASH_PATTERN.test(key.name) && key.name.startsWith(bucket.name) ? [join(root, bucket.name, key.name)] : [],
+			);
+		},
+	);
+	const candidates = await mapConcurrent(keyDirectories.flat(), ioConcurrency, async (directory) => {
+		const files = await readdir(directory, { withFileTypes: true }).catch(() => []);
+
+		return files.flatMap((candidate) =>
+			candidate.isFile() && candidate.name.startsWith(MANIFEST_PREFIX) && candidate.name.endsWith(MANIFEST_SUFFIX)
+				? [{ directory, candidateName: candidate.name } satisfies UploadManifestCandidate]
+				: [],
+		);
+	});
+	const entries = await mapConcurrent(candidates.flat(), ioConcurrency, async (candidate) => {
+		const manifestPath = join(candidate.directory, candidate.candidateName);
+		const subtitleId = candidate.candidateName.slice(MANIFEST_PREFIX.length, -MANIFEST_SUFFIX.length);
+		const manifest = await file(manifestPath)
+			.text()
+			.then((raw) => parseSubtitleUploadManifest(raw) ?? null)
+			.catch(() => null);
+
+		return { directory: candidate.directory, manifestPath, subtitleId, manifest };
+	});
 
 	return entries.toSorted((left, right) => left.manifestPath.localeCompare(right.manifestPath));
 }
@@ -257,25 +275,24 @@ async function inspectEntry(entry: UploadManifestEntry, occupiedPaths: ReadonlyS
 /** Inspects every manifest without writing; adoption and the admin report share this classification. */
 export async function inspectSubtitleUploads(): Promise<SubtitleUploadInspection[]> {
 	const [entries, occupiedPaths] = await Promise.all([scanUploadManifests(), subtitlesRepository.findAllFilePaths()]);
-	const inspections: SubtitleUploadInspection[] = [];
-	for (const entry of entries) {
+
+	return await mapConcurrent(entries, systemResourcesService.getIoConcurrency(), async (entry) => {
 		try {
-			inspections.push(await inspectEntry(entry, occupiedPaths));
+			return await inspectEntry(entry, occupiedPaths);
 		} catch (error) {
 			adoptionLog.error("Could not inspect an uploaded subtitle manifest", error, { manifestPath: entry.manifestPath });
-			inspections.push({
+
+			return {
 				subtitleId: entry.subtitleId,
 				filePath: entry.manifest?.filePath ?? "",
 				mediaFileId: undefined,
 				storedPath: undefined,
 				manifest: entry.manifest,
-				status: "failed",
-				code: "subtitle_upload.failed",
-			});
+				status: "failed" as const,
+				code: "subtitle_upload.failed" as const,
+			};
 		}
-	}
-
-	return inspections;
+	});
 }
 
 export interface SubtitleUploadItemResult {

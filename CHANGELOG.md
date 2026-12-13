@@ -149,6 +149,7 @@
 
 ### Performance
 
+- **Subtitle upload inspection runs in bounded parallel instead of one by one** – manifest scanning is three concurrent phases and per-entry inspection keeps its error isolation: scan **4.6× faster**, full inspection **133.9 → 74.3 ms** (−45%) for 1,000 uploads; 8 golden scenarios byte-identical.
 - **Editing a subtitle's label or language no longer throws away its extracted cues** – artifacts are dropped only when the content key changes: the next serve after a label edit is a cache hit, **~30.6 → 0.4–0.8 ms**; 11 golden rows identical, bitmap formats still refuse to serve.
 - **The subtitle pre-extraction pass resolves each file's locations once** – one path-key hash and directory pair per distinct media file, the sidecar probe reuses the known location and is bounded, and the artifact scan stops at the byte budget: pass **10,787 → 4,056 µs** (−62%), budgeted scan **43,285 → 8,721 µs** (−80%); 13 golden rows identical.
 - **Artwork export looks up poster and backdrop in one prepared query** – instead of two identical joins per title save: **22.6 → 10.6 µs per title** (−53%). The smallest-image-id-per-type rule is preserved exactly; 8 golden rows identical.
