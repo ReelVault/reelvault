@@ -8,16 +8,19 @@ import {
 	type IncludeQuery,
 	IncludeQuerySchema,
 	LinkMetadataProviderSchema,
+	METADATA_INCLUDES,
 	MergeMetadataResponseSchema,
+	MetadataByIdResponseSchema,
 	MetadataFiltersSchema,
 	MetadataGroupingSchema,
 	MetadataImageTypesQuerySchema,
+	MetadataPageFragmentSchema,
+	MetadataSchema,
 	MetadataSortingSchema,
 	MetadataStateSchema,
 	PageResponseSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
-	ResourceActionsSchema,
 	SuccessResponseSchema,
 	UpdateMetadataSchema,
 } from "@reelvault/sdk/common";
@@ -29,15 +32,80 @@ import { CatalogImageOptionSchema, CatalogImageTypeSchema, SelectCatalogImageSch
 import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/catalog/metadata-write-fields.schema";
 import { commonModel, cursorListQuerySchema, FieldsSchema, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
+import { MediaFileWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { metadataActionsFromCounts, toResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
+import { collectionsService } from "@/services/catalog/collections.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
+import { seasonsService } from "@/services/catalog/seasons.service";
 import { mediaService as mediaFilesService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 
-const TITLE_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "actions"]);
+const TITLE_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_INCLUDES);
+
+/** The frozen core of `GET /metadata/:id`: the `Metadata` schema's own fields. */
+const METADATA_CORE_FIELDS: readonly string[] = Object.keys(MetadataSchema.properties);
+
+/** Attribute groups of the title row; each is loaded only when its `include` name is asked for. */
+const ATTRIBUTE_GROUPS = ["images", "genres", "companies", "keywords", "cast"] as const;
+
+/** Relation keys that never ride the by-id response under their row names. */
+const NON_RESPONSE_RELATIONS = ["collections", "crew", "rating", "providers", "lockedFields"] as const;
+
+/**
+ * The fields mask handed to the by-id read: the caller's `fields` projection when
+ * given, otherwise the core, plus every requested attribute group (and the two
+ * internal loads `collection` and `externalIds` are read from). Unrequested
+ * groups the projection named are stripped from the assembled response below.
+ */
+function byIdFieldsMask(userFields: string | undefined, includes: ReadonlySet<string>): string {
+	let base: string[];
+	if (userFields) {
+		base = userFields
+			.split(",")
+			.map((field) => field.trim())
+			.filter((field) => field.length > 0);
+	} else {
+		base = [...METADATA_CORE_FIELDS];
+	}
+	const extras: string[] = [];
+	for (const group of ATTRIBUTE_GROUPS) {
+		if (includes.has(group)) extras.push(group);
+	}
+	if (includes.has("collection")) extras.push("collections");
+	if (includes.has("externalIds")) extras.push("providers");
+
+	return [...new Set([...base, ...extras])].join(",");
+}
+
+const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+
+/**
+ * `GET /:metadataId` query: `fields` plus `include` with at most 12 names. The
+ * names themselves are checked by the handler against `METADATA_INCLUDES`, so an
+ * unknown one answers `validation.invalid_include` instead of a schema error.
+ */
+const MetadataByIdQuerySchema = t.Composite([
+	FieldsSchema,
+	t.Object({
+		include: t.Optional(
+			t.Union([
+				t.String({ minLength: 1, maxLength: 791, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,11}$` }),
+				t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), { maxItems: 12 }),
+			]),
+		),
+	}),
+]);
+
+/** The by-id response: the SDK core-plus-includes shape, with media files in their owning route's technical form. */
+const MetadataByIdRouteResponseSchema = ProjectedResponseSchema(
+	t.Object({
+		...MetadataByIdResponseSchema.properties,
+		mediaFiles: t.Optional(MetadataPageFragmentSchema(MediaFileWithTechnicalStreamsSchema)),
+	}),
+);
 
 /**
  * List filters plus the bounded facet list. The names themselves are checked by the
@@ -90,12 +158,7 @@ export const metadataRoutes = new Elysia({
 	.use(rateLimitMiddleware)
 	.model({
 		"metadata.schema": ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema),
-		"metadata.included.schema": ProjectedResponseSchema(
-			t.Composite([
-				metadataWithRelationAndContentRatingSchema,
-				t.Object({ state: t.Optional(MetadataStateSchema), actions: t.Optional(ResourceActionsSchema) }),
-			]),
-		),
+		"metadata.by-id.schema": MetadataByIdRouteResponseSchema,
 		"metadata.paginated.schema": MetadataListSchema,
 		"metadata.list.schema": MetadataListWithStateSchema,
 		"metadata.create.body": CreateMetadataSchema,
@@ -183,25 +246,68 @@ export const metadataRoutes = new Elysia({
 		async ({ params, query, profile, user }) => {
 			const includes = parseMetadataIncludes(query.include, TITLE_INCLUDE_NAMES);
 			const profileId: string | undefined = profile?.id;
-			const row = await metadataService.getById(params.metadataId, query, profileId);
-			let withState = row;
-			if (includes.has("state") && profileId !== undefined) {
-				const page = await withMetadataState({ data: [row] }, profileId);
-				withState = page.data[0] ?? row;
+			const row = await metadataService.getById(params.metadataId, { fields: byIdFieldsMask(query.fields, includes) }, profileId);
+
+			// The row carries only the core (or the caller's projection) plus the
+			// requested attribute groups; the internal loads are read off it and
+			// every non-response relation key is dropped before assembly.
+			const firstCollectionId = includes.has("collection") ? row.collections[0]?.id : undefined;
+			const externalIds = includes.has("externalIds") ? row.providers : undefined;
+			const base = { ...row };
+			for (const relation of NON_RESPONSE_RELATIONS) Reflect.deleteProperty(base, relation);
+			for (const group of ATTRIBUTE_GROUPS) {
+				if (!includes.has(group)) Reflect.deleteProperty(base, group);
 			}
-			if (!includes.has("actions")) return withState;
+
+			const loadCollection = async () => {
+				if (firstCollectionId === undefined) return;
+				return await collectionsService.getById(firstCollectionId);
+			};
+			const loadSeasons = async () => {
+				if (!includes.has("seasons")) return;
+				return await seasonsService.getAll({ metadataId: params.metadataId, page: 1, limit: 20 });
+			};
+			const loadMediaFiles = async () => {
+				if (!includes.has("mediaFiles")) return;
+				return await mediaFilesService.getAll({ metadataId: params.metadataId, page: 1, limit: 20 }, profileId);
+			};
+			const loadSimilar = async () => {
+				if (!includes.has("similar")) return;
+				return await metadataService.getSimilar(params.metadataId, { page: 1, limit: 20 }, profileId);
+			};
+			const [collection, seasonsPage, mediaFilesPage, similarPage] = await Promise.all([
+				loadCollection(),
+				loadSeasons(),
+				loadMediaFiles(),
+				loadSimilar(),
+			]);
+
+			let result = {
+				...base,
+				...(includes.has("collection") ? { collection: collection ?? null } : {}),
+				...(externalIds === undefined ? {} : { externalIds }),
+				...(seasonsPage === undefined ? {} : { seasons: { data: seasonsPage.data, hasMore: seasonsPage.hasMore } }),
+				...(mediaFilesPage === undefined ? {} : { mediaFiles: { data: mediaFilesPage.data, hasMore: mediaFilesPage.hasMore } }),
+				...(similarPage === undefined ? {} : { similar: { data: similarPage.data, hasMore: similarPage.hasMore } }),
+			};
+
+			if (includes.has("state") && profileId !== undefined) {
+				const page = await withMetadataState({ data: [result] }, profileId);
+				result = page.data[0] ?? result;
+			}
+			if (!includes.has("actions")) return result;
 			const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
 			const mediaFileCounts = await mediaFilesService.getMediaFileActionCounts(params.metadataId);
-			return withActions(withState, metadataActionsFromCounts({ ...actionContext, mediaFileCounts }));
+			return withActions(result, metadataActionsFromCounts({ ...actionContext, mediaFileCounts }));
 		},
 		{
 			params: MetadataIdParams,
-			query: t.Composite([FieldsSchema, IncludeQuerySchema]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.included.schema" },
+			query: MetadataByIdQuerySchema,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.by-id.schema" },
 			...cached({ maxAge: 120, private: true }),
 			detail: {
 				description:
-					"Retrieve detailed information about a specific metadata entry by its ID. `fields` projects the row; `include=state` adds the active profile's watchlist flag, watch status and progress percent; `include=actions` adds the actions the caller may run on the title.",
+					"Retrieve a specific metadata entry by its ID. The response is the core row by default; `fields` projects the core, and each relation arrives only through its `include` value: `state` (the active profile's watchlist flag, watch status and progress percent), `actions` (the actions the caller may run), `images`, `genres`, `companies`, `keywords`, `cast`, `collection`, `seasons`, `mediaFiles`, `similar` and `externalIds`. An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)

@@ -9,14 +9,21 @@ import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-sum
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import {
+	insertCollections,
+	insertCompanies,
 	insertEpisodes,
 	insertGenres,
+	insertKeywords,
 	insertLibraries,
 	insertMediaFiles,
 	insertMetadata,
+	insertMetadataCast,
+	insertMetadataProviders,
 	insertMovies,
+	insertPeople,
 	insertProfilePolicies,
 	insertProfiles,
+	insertProviders,
 	insertSeasons,
 	insertUsers,
 	insertWatchlist,
@@ -293,6 +300,138 @@ test("a single title carries watch state and actions when both are requested", a
 	expect(body.actions?.play).toEqual({ allowed: true });
 });
 
+/** One genre, company, keyword, cast credit, poster, collection and provider link on show-1. */
+async function seedTitleRelations(): Promise<void> {
+	await insertGenres(client(), { id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
+	await client().insert(schema.metadataGenres).values({ metadataId: "show-1", genreId: "genre-drama" });
+	await insertCompanies(client(), { id: "company-studio", stableKey: "company-studio", name: "Studio" });
+	await client().insert(schema.metadataCompanies).values({ metadataId: "show-1", companyId: "company-studio" });
+	await insertKeywords(client(), { id: "keyword-reunion", stableKey: "keyword-reunion", name: "reunion" });
+	await client().insert(schema.metadataKeywords).values({ metadataId: "show-1", keywordId: "keyword-reunion" });
+	await insertPeople(client(), { id: "person-lead", stableKey: "person-lead", name: "Lead Actor" });
+	await insertMetadataCast(client(), { metadataId: "show-1", personId: "person-lead", role: "Lead", character: "Hero", sortOrder: 1 });
+	await client()
+		.insert(schema.images)
+		.values({ id: "img-poster", stableKey: "img-poster", localPath: "/img/poster.jpg", contentType: "image/jpeg" });
+	await client().insert(schema.metadataImages).values({ metadataId: "show-1", imageId: "img-poster", imageType: "poster" });
+	await insertCollections(client(), { id: "collection-saga", stableKey: "collection-saga", name: "Saga" });
+	await client().insert(schema.metadataCollections).values({ metadataId: "show-1", collectionId: "collection-saga", sortOrder: 1 });
+	await insertProviders(client(), { id: "provider-tmdb", stableKey: "tmdb", name: "tmdb", entityType: "tv_show", externalId: "42" });
+	await insertMetadataProviders(client(), { metadataId: "show-1", providerId: "provider-tmdb" });
+}
+
+test("a single title answers with only its core fields by default", async () => {
+	stubSignedInSession("user-1");
+	await seedTitleRelations();
+
+	const response = await app.handle(titleRequest(""));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as Record<string, unknown>;
+	expect(body.title).toBe("Show");
+	expect(Object.keys(body).toSorted()).toEqual([
+		"budget",
+		"contentRating",
+		"createdAt",
+		"hasMissingTranslation",
+		"id",
+		"matchScore",
+		"numberingMode",
+		"originCountry",
+		"originalTitle",
+		"overview",
+		"popularity",
+		"primaryProviderId",
+		"releaseDate",
+		"revenue",
+		"sortTitle",
+		"stableKey",
+		"status",
+		"tagline",
+		"title",
+		"type",
+		"updatedAt",
+	]);
+});
+
+test("a single title adds only the attribute group its include value names", async () => {
+	stubSignedInSession("user-1");
+	await seedTitleRelations();
+
+	const genres = (await (await app.handle(titleRequest("include=genres"))).json()) as {
+		genres?: Array<{ name: string }>;
+		companies?: unknown;
+	};
+	expect(genres.genres?.map((genre) => genre.name)).toEqual(["Drama"]);
+	expect(genres).not.toHaveProperty("companies");
+
+	const companies = (await (await app.handle(titleRequest("include=companies"))).json()) as {
+		companies?: Array<{ name: string }>;
+		genres?: unknown;
+	};
+	expect(companies.companies?.map((company) => company.name)).toEqual(["Studio"]);
+	expect(companies).not.toHaveProperty("genres");
+
+	const keywords = (await (await app.handle(titleRequest("include=keywords"))).json()) as {
+		keywords?: Array<{ name: string }>;
+	};
+	expect(keywords.keywords?.map((keyword) => keyword.name)).toEqual(["reunion"]);
+
+	const cast = (await (await app.handle(titleRequest("include=cast"))).json()) as {
+		cast?: Array<{ role: string; character: string | null }>;
+	};
+	expect(cast.cast?.map((credit) => ({ role: credit.role, character: credit.character }))).toEqual([{ role: "Lead", character: "Hero" }]);
+
+	const images = (await (await app.handle(titleRequest("include=images"))).json()) as {
+		images?: Array<{ imageType: string; data: { localPath: string } | null }>;
+	};
+	expect(images.images?.map((image) => image.imageType)).toEqual(["poster"]);
+	expect(images.images?.map((image) => image.data?.localPath)).toEqual(["/img/poster.jpg"]);
+});
+
+test("a single title adds its collection, seasons, media files, similar titles and external ids when requested", async () => {
+	stubSignedInSession("user-1");
+	await seedTitleRelations();
+	await insertMetadata(client(), { id: "show-2", stableKey: "show-2", title: "Other Show", type: "tv_show", releaseDate: "2026-01-01" });
+	await client().insert(schema.metadataGenres).values({ metadataId: "show-2", genreId: "genre-drama" });
+
+	const response = await app.handle(titleRequest("include=collection,seasons,mediaFiles,similar,externalIds"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as {
+		collection?: { id: string; name: string } | null;
+		seasons?: { data: Array<{ id: string }>; hasMore: boolean };
+		mediaFiles?: { data: Array<{ id: string }>; hasMore: boolean };
+		similar?: { data: Array<{ id: string }>; hasMore: boolean };
+		externalIds?: Array<{ name: string; externalId: string }>;
+	};
+	expect({ id: body.collection?.id, name: body.collection?.name }).toEqual({ id: "collection-saga", name: "Saga" });
+	expect(body.seasons?.data.map((season) => season.id)).toEqual(["season-1"]);
+	expect(body.seasons?.hasMore).toBe(false);
+	expect(body.mediaFiles?.data.map((file) => file.id).toSorted()).toEqual(["mf-1", "mf-2", "mf-3", "mf-4", "mf-5", "mf-6"]);
+	expect(body.mediaFiles?.hasMore).toBe(false);
+	expect(body.similar?.data.map((row) => row.id)).toEqual(["show-2"]);
+	expect(body.similar?.hasMore).toBe(false);
+	expect(body.externalIds?.map((provider) => provider.externalId)).toEqual(["42"]);
+	expect(body.externalIds?.map((provider) => provider.name)).toEqual(["tmdb"]);
+	expect(body).not.toHaveProperty("collections");
+	expect(body).not.toHaveProperty("providers");
+	expect(body).not.toHaveProperty("genres");
+});
+
+test("a single title projects its core with fields and still carries the requested group", async () => {
+	stubSignedInSession("user-1");
+	await seedTitleRelations();
+
+	const response = await app.handle(titleRequest("fields=id,title&include=genres"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { id: string; title: string; genres?: Array<{ name: string }> };
+	expect({ id: body.id, title: body.title }).toEqual({ id: "show-1", title: "Show" });
+	expect(Object.keys(body).toSorted()).toEqual(["genres", "id", "title"]);
+	expect(body.genres?.map((genre) => genre.name)).toEqual(["Drama"]);
+});
+
 /** A movie title with the given enabled flags, for the include=actions matrix below. */
 async function seedMovieTitleActions(id: string, enabled: boolean[], contentRating?: string): Promise<void> {
 	await insertMetadata(client(), {
@@ -304,6 +443,7 @@ async function seedMovieTitleActions(id: string, enabled: boolean[], contentRati
 		...(contentRating === undefined ? {} : { contentRating }),
 	});
 	await insertMovies(client(), { id: `movie-${id}`, stableKey: id, metadataId: id });
+	if (enabled.length === 0) return;
 	await insertMediaFiles(
 		client(),
 		enabled.map((isEnabled, index) => ({
