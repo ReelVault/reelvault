@@ -1,9 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
+import { symmetricEncrypt } from "better-auth/crypto";
+import { sleep } from "bun";
+import { env } from "@/config/env.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { isRecord } from "@/utils/types/type.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
+import { insertTwoFactors, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { twoFactorService } from "./two-factor.service";
+
+const db = useTestDatabase();
 
 const stubs: Array<{ restore(): void }> = [];
 
@@ -153,4 +162,91 @@ test("a correct backup code signs in and clears the failures counted against its
 			code: "auth.two_factor.invalid_backup_code",
 		});
 	}
+});
+
+test("the signed-in account sees how many backup codes it can still use", async () => {
+	stubs.push(stubMethod(betterAuthApi, "getSessionUserId", () => "user-1"));
+	const encrypted = await symmetricEncrypt({
+		key: env.BETTER_AUTH_SECRET,
+		data: JSON.stringify(["code-one", "code-two"]),
+	});
+	await insertUsers(db.client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+	await insertTwoFactors(db.client(), { userId: "user-1", secret: "secret-1", backupCodes: encrypted });
+
+	expect(await twoFactorService.countRemainingBackupCodes(new Headers())).toEqual({ remaining: 2 });
+});
+
+test("an account with no session reads no backup-code count", async () => {
+	stubs.push(stubMethod(betterAuthApi, "getSessionUserId", () => null));
+
+	await expect(twoFactorService.countRemainingBackupCodes(new Headers())).rejects.toMatchObject({
+		category: "unauthorized",
+		code: "auth.session_invalid",
+	});
+});
+
+test("enabling two-factor announces the account whose session the caller used", async () => {
+	stubs.push(
+		stubMethod(betterAuthApi, "enableTwoFactor", () => new Response("{}", { status: 200 })),
+		stubMethod(betterAuthApi, "getSessionUserId", () => "user-1"),
+	);
+	const announced: Array<{ userId: string; enabled: boolean }> = [];
+	const unsubscribe = pluginEventBus.on("two-factor-toggle-observer", "user.two-factor-changed", (payload) => {
+		announced.push({ userId: payload.userId, enabled: payload.enabled });
+	});
+
+	try {
+		const response = await twoFactorService.enable(new Headers(), "pw");
+		await waitFor(() => announced.length === 1);
+
+		expect(response.status).toBe(200);
+	} finally {
+		unsubscribe();
+	}
+
+	expect(announced).toEqual([{ userId: "user-1", enabled: true }]);
+});
+
+test("disabling two-factor announces the account whose session the caller used", async () => {
+	stubs.push(
+		stubMethod(betterAuthApi, "disableTwoFactor", () => new Response("{}", { status: 200 })),
+		stubMethod(betterAuthApi, "getSessionUserId", () => "user-1"),
+	);
+	const announced: Array<{ userId: string; enabled: boolean }> = [];
+	const unsubscribe = pluginEventBus.on("two-factor-toggle-observer", "user.two-factor-changed", (payload) => {
+		announced.push({ userId: payload.userId, enabled: payload.enabled });
+	});
+
+	try {
+		const response = await twoFactorService.disable(new Headers(), "pw");
+		await waitFor(() => announced.length === 1);
+
+		expect(response.status).toBe(200);
+	} finally {
+		unsubscribe();
+	}
+
+	expect(announced).toEqual([{ userId: "user-1", enabled: false }]);
+});
+
+test("a two-factor change made with no session announces no account", async () => {
+	stubs.push(
+		stubMethod(betterAuthApi, "enableTwoFactor", () => new Response("{}", { status: 200 })),
+		stubMethod(betterAuthApi, "getSessionUserId", () => null),
+	);
+	const announced: Array<{ userId: string; enabled: boolean }> = [];
+	const unsubscribe = pluginEventBus.on("two-factor-toggle-observer", "user.two-factor-changed", (payload) => {
+		announced.push({ userId: payload.userId, enabled: payload.enabled });
+	});
+
+	try {
+		const response = await twoFactorService.enable(new Headers(), "pw");
+
+		expect(response.status).toBe(200);
+		await sleep(30);
+	} finally {
+		unsubscribe();
+	}
+
+	expect(announced).toEqual([]);
 });

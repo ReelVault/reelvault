@@ -172,9 +172,9 @@ export const authService = {
 		return await runSafely(authService, "logout", async () => {
 			assertFound(request.headers, "Auth", "logout");
 
-			const userId = (await betterAuthApi.getSession({ headers: request.headers, query: { disableCookieCache: true } }))?.user.id;
+			const userId = await betterAuthApi.getSessionUserId(request.headers);
 			const response = await betterAuthApi.signOut(request.headers);
-			if (userId !== undefined && response.ok) pluginEventBus.publish("user.logged-out", { userId });
+			if (userId !== null && response.ok) pluginEventBus.publish("user.logged-out", { userId });
 
 			return rewriteCookieDomain(response, request.headers.get("origin"));
 		});

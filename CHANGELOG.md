@@ -152,6 +152,15 @@
 
 ### Performance
 
+- **2FA, backup-code count and logout reads reuse the 5 s session cache** – primed 2FA resolve **~280 µs → 0.9 µs**, backup-code count **~315 → ~44 µs**, logout one statement fewer, with expiry still re-checked on every hit.
+- **Warm session, profile-lock and profile cache hits skip the promise path** – session **50 → 39 ns** (−22%), lock **93.5 → 37 ns** (−60%), profile **120 → 40 ns** (−67%), negative hits included.
+- **Login skips the user lookup when no plugin hook is registered** – one statement fewer per password sign-in and 2FA verify (**1 → 0**), quick-connect redeem **2 → 1**, with identical hook candidates.
+- **Resolved profile policies are reused until their row or the rule registry changes** – unrestricted **132 → 8.6 ns**, restricted **229 → 9.6 ns** per resolution, with identical policies.
+- **Revoking the other sessions of a user is one statement** – the delete returns the ended ids instead of selecting them first: **3 → 2** statements per call, ~69 → ~60–63 µs, with the same rows, sockets and events.
+- **Better Auth reuses its trusted origin list per settings revision** – instead of rebuilding it on every call: **~2,050 → ~2 ns** per call with trust off and **~320 → ~2 ns** with trust on, with identical lists.
+- **The rate limiter updates buckets without relinking its LRU and memoizes IPv6 keys** – consume at 100 buckets **137 → 11.8 ns** (−91%), IPv6 key derivation **198 → 6.3 ns** (−97%), with identical allow/deny results and eviction choices.
+- **PIN-unlock token verification is memoized** – a verified token is keyed by the token and a tag of the secret, expiring with the token: **945 → 117 ns** per locked-profile check (−87.5%), with rotated secrets and PIN changes still re-locking.
+- **The notification channel limiter prunes its timestamps in place** – no filtered array per decision: **272.8 → 75.6 ns** per decision (−72%), with identical allow/deny verdicts and retained stamps.
 - **The digest flush summarizes buffered items directly** – no temporary objects per item: **13,325 → 5,139 ns** per 1,000-item flush (−61%), with byte-identical digest payloads.
 - **Notification inserts return only the id** – callers never used the other columns: a 500-row fan-out insert drops from ~3.6 to ~2.7 µs per row (−25–28%, ~0.5 ms per fan-out); stored rows are unchanged.
 - **Webhook dispatch reuses its routing config and decrypts the secret once per settings revision** – routed event **2,858 → 1,111 ns** (−61%), unrouted **437 → 60 ns** (−86%); routing decisions and signatures are byte-identical, including after a secret change.

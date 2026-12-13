@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { sleep } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -6,11 +7,13 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../tests/helpers/realtime-socket.helper";
 import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { authService } from "./auth.service";
 
 const db = useTestDatabase();
@@ -234,6 +237,81 @@ describe("authService sessions and push devices", () => {
 		await authService.logout(logoutRequest);
 
 		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a", "device-2a"]);
+	});
+});
+
+describe("authService.logout announcements", () => {
+	function logoutRequest(): Request {
+		return new Request("http://localhost:3030/v1/auth/logout", {
+			method: "POST",
+			headers: { cookie: "better-auth.session_token=token-1" },
+		});
+	}
+
+	function observeLogouts(): { announced: Array<{ userId: string }>; unsubscribe: () => void } {
+		const announced: Array<{ userId: string }> = [];
+		const unsubscribe = pluginEventBus.on("logout-observer", "user.logged-out", (payload) => {
+			announced.push({ userId: payload.userId });
+		});
+
+		return { announced, unsubscribe };
+	}
+
+	test("signing out announces the account whose session the caller used", async () => {
+		stubs.push(
+			stubMethod(betterAuthApi, "getSessionUserId", () => "user-1"),
+			stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })),
+		);
+		const { announced, unsubscribe } = observeLogouts();
+
+		try {
+			const response = await authService.logout(logoutRequest());
+			await waitFor(() => announced.length === 1);
+
+			expect(response.status).toBe(200);
+		} finally {
+			unsubscribe();
+		}
+
+		expect(announced).toEqual([{ userId: "user-1" }]);
+	});
+
+	test("signing out with no session announces no account", async () => {
+		stubs.push(
+			stubMethod(betterAuthApi, "getSessionUserId", () => null),
+			stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })),
+		);
+		const { announced, unsubscribe } = observeLogouts();
+
+		try {
+			const response = await authService.logout(logoutRequest());
+
+			expect(response.status).toBe(200);
+			await sleep(30);
+		} finally {
+			unsubscribe();
+		}
+
+		expect(announced).toEqual([]);
+	});
+
+	test("a refused sign-out announces no account", async () => {
+		stubs.push(
+			stubMethod(betterAuthApi, "getSessionUserId", () => "user-1"),
+			stubMethod(betterAuthApi, "signOut", () => Response.json({}, { status: 401 })),
+		);
+		const { announced, unsubscribe } = observeLogouts();
+
+		try {
+			const response = await authService.logout(logoutRequest());
+
+			expect(response.status).toBe(401);
+			await sleep(30);
+		} finally {
+			unsubscribe();
+		}
+
+		expect(announced).toEqual([]);
 	});
 });
 

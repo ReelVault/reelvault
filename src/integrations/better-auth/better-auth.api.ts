@@ -2,7 +2,7 @@ import { hashPassword, makeSignature } from "better-auth/crypto";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { auth } from "./better-auth.config";
 import { withAuthFailures } from "./better-auth.failures";
-import { invalidateSessionCache } from "./better-auth.session-cache";
+import { getOrSetSession, invalidateSessionCache } from "./better-auth.session-cache";
 
 interface SignUpInput {
 	name: string;
@@ -34,6 +34,11 @@ async function mutateAuth<T>(operation: () => Promise<T>): Promise<T> {
 export const betterAuthApi = {
 	async getSession(input: { headers: Headers; query: { disableCookieCache: boolean } }) {
 		return await auth.api.getSession(input);
+	},
+
+	/** The signed-in account behind `headers`, read through the 5 s session cache. */
+	async getSessionUserId(headers: Headers): Promise<string | null> {
+		return await readSessionUserId(headers);
 	},
 
 	/** Hashes a password exactly the way better-auth stores and verifies it (account recovery writes it directly). */
@@ -143,8 +148,8 @@ export const betterAuthApi = {
 	 * refuses the verification itself).
 	 */
 	async resolvePendingTwoFactorUserId(headers: Headers): Promise<string | null> {
-		const session = await auth.api.getSession({ headers, query: { disableCookieCache: true } });
-		if (session) return session.user.id;
+		const userId = await readSessionUserId(headers);
+		if (userId) return userId;
 
 		const ctx = await auth.$context;
 		const signedValue = readCookieValue(headers, ctx.createAuthCookie("two_factor").name);
@@ -174,6 +179,29 @@ export const betterAuthApi = {
 		return await auth.api.generateBackupCodes({ body: { password: input.password }, headers: input.headers, asResponse: true });
 	},
 };
+
+/**
+ * The account behind the request's session cookie, through the 5 s session cache the auth
+ * derive already primed. The cache key is better-auth's own session cookie value, read with
+ * the cookie reader below; without that cookie there is nothing to key on, so the read goes
+ * straight through (better-auth answers it without touching the database). A cached session
+ * whose expiry has since passed counts as no session, exactly as a fresh better-auth read
+ * refuses it — the cache must not extend an expired session.
+ */
+async function readSessionUserId(headers: Headers): Promise<string | null> {
+	const readSession = () => betterAuthApi.getSession({ headers, query: { disableCookieCache: true } });
+	const ctx = await auth.$context;
+	const token = readCookieValue(headers, ctx.authCookies.sessionToken.name);
+	let session: Awaited<ReturnType<typeof betterAuthApi.getSession>>;
+	if (token) session = await getOrSetSession(token, readSession);
+	else session = await readSession();
+	if (!session) return null;
+
+	const expiresAt = new Date(session.session.expiresAt).getTime();
+	if (Number.isFinite(expiresAt) && expiresAt < Date.now()) return null;
+
+	return session.user.id;
+}
 
 /** The first value sent for one cookie name, URL-decoded the way better-auth reads cookies. */
 function readCookieValue(headers: Headers, name: string): string | null {

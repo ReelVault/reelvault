@@ -1,0 +1,134 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { makeSignature } from "better-auth/crypto";
+import { eq } from "drizzle-orm";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { betterAuthApi } from "./better-auth.api";
+import { auth } from "./better-auth.config";
+import { getOrSetSession, invalidateSessionCache } from "./better-auth.session-cache";
+
+const FAR_FUTURE = new Date("2100-01-01T00:00:00.000Z");
+const PAST = new Date("2020-01-01T00:00:00.000Z");
+const SESSION_COOKIE = "__Secure-better-auth.session_token";
+const CHALLENGE_IDENTIFIERS = ["api-test-challenge-valid", "api-test-challenge-expired"];
+
+const stubs: MethodStub[] = [];
+let ctx: Awaited<typeof auth.$context>;
+
+beforeAll(async () => {
+	databaseFactory.migrate();
+	ctx = await auth.$context;
+});
+
+beforeEach(() => {
+	invalidateSessionCache();
+});
+
+afterEach(async () => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+	invalidateSessionCache();
+	const client = databaseFactory.getClient();
+	for (const identifier of CHALLENGE_IDENTIFIERS) {
+		await client.delete(schema.verifications).where(eq(schema.verifications.identifier, identifier));
+	}
+});
+
+function sessionPayload(expiresAt: Date): { user: { id: string }; session: { expiresAt: Date } } {
+	return { user: { id: "user-1" }, session: { expiresAt } };
+}
+
+function headersWithCookie(value: string): Headers {
+	return new Headers({ cookie: `${SESSION_COOKIE}=${value}` });
+}
+
+describe("the cached signed-in account lookup", () => {
+	test("the same session cookie resolves its account from the cache on the second lookup", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));
+		stubs.push(reader);
+		const headers = headersWithCookie("token-1.sig");
+
+		expect(await betterAuthApi.getSessionUserId(headers)).toBe("user-1");
+		expect(await betterAuthApi.getSessionUserId(headers)).toBe("user-1");
+		expect(reader.calls.length).toBe(1);
+	});
+
+	test("a session the auth derive already read is not read again", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));
+		stubs.push(reader);
+		const headers = headersWithCookie("token-1.sig");
+
+		await getOrSetSession("token-1.sig", () => betterAuthApi.getSession({ headers, query: { disableCookieCache: true } }));
+
+		expect(await betterAuthApi.getSessionUserId(headers)).toBe("user-1");
+		expect(reader.calls.length).toBe(1);
+	});
+
+	test("a session cookie better-auth does not read under its own name is never cached", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));
+		stubs.push(reader);
+		const headers = new Headers({ cookie: "better-auth.session_token=token-1.sig" });
+
+		expect(await betterAuthApi.getSessionUserId(headers)).toBe("user-1");
+		expect(await betterAuthApi.getSessionUserId(headers)).toBe("user-1");
+		expect(reader.calls.length).toBe(2);
+	});
+
+	test("a session whose expiry has passed resolves to no account", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(PAST));
+		stubs.push(reader);
+		const headers = headersWithCookie("token-1.sig");
+
+		expect(await betterAuthApi.getSessionUserId(headers)).toBeNull();
+		expect(await betterAuthApi.getSessionUserId(headers)).toBeNull();
+		expect(reader.calls.length).toBe(1);
+	});
+});
+
+describe("the pending two-factor account", () => {
+	test("a pending two-factor challenge belongs to the signed-in account when a session is present", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));
+		stubs.push(reader);
+		const challengeName = ctx.createAuthCookie("two_factor").name;
+		const headers = new Headers({ cookie: `${SESSION_COOKIE}=token-1.sig; ${challengeName}=someone-else.sig` });
+
+		expect(await betterAuthApi.resolvePendingTwoFactorUserId(headers)).toBe("user-1");
+		expect(reader.calls.length).toBe(1);
+	});
+
+	test("a pending two-factor challenge belongs to the account its signed cookie names", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => null);
+		stubs.push(reader);
+		const client = databaseFactory.getClient();
+		await client.insert(schema.verifications).values({
+			id: "api-test-verification-valid",
+			identifier: "api-test-challenge-valid",
+			value: "challenge-user-1",
+			expiresAt: FAR_FUTURE,
+		});
+		const challengeName = ctx.createAuthCookie("two_factor").name;
+		const headers = new Headers({
+			cookie: `${challengeName}=api-test-challenge-valid.${await makeSignature("api-test-challenge-valid", ctx.secret)}`,
+		});
+
+		expect(await betterAuthApi.resolvePendingTwoFactorUserId(headers)).toBe("challenge-user-1");
+	});
+
+	test("an expired two-factor challenge belongs to no account", async () => {
+		const reader = stubMethod(betterAuthApi, "getSession", () => null);
+		stubs.push(reader);
+		const client = databaseFactory.getClient();
+		await client.insert(schema.verifications).values({
+			id: "api-test-verification-expired",
+			identifier: "api-test-challenge-expired",
+			value: "challenge-user-1",
+			expiresAt: PAST,
+		});
+		const challengeName = ctx.createAuthCookie("two_factor").name;
+		const headers = new Headers({
+			cookie: `${challengeName}=api-test-challenge-expired.${await makeSignature("api-test-challenge-expired", ctx.secret)}`,
+		});
+
+		expect(await betterAuthApi.resolvePendingTwoFactorUserId(headers)).toBeNull();
+	});
+});

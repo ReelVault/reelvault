@@ -35,10 +35,10 @@ const twoFactorAttemptLimiter = new InMemoryRateLimiter();
 export const twoFactorService = {
 	/** Backup codes the signed-in account can still use (`null` when they cannot be read). The codes themselves are never returned. */
 	async countRemainingBackupCodes(headers: Headers): Promise<{ remaining: number | null }> {
-		const session = await betterAuthApi.getSession({ headers, query: { disableCookieCache: true } });
-		if (!session) throw new DomainError("unauthorized", "Sign in to see your backup codes", { code: "auth.session_invalid" });
+		const userId = await betterAuthApi.getSessionUserId(headers);
+		if (userId === null) throw new DomainError("unauthorized", "Sign in to see your backup codes", { code: "auth.session_invalid" });
 
-		const encrypted = await twoFactorRepository.findEncryptedBackupCodes(session.user.id);
+		const encrypted = await twoFactorRepository.findEncryptedBackupCodes(userId);
 		if (encrypted === null) return { remaining: 0 };
 
 		return { remaining: await countEncryptedBackupCodes(encrypted) };
@@ -132,8 +132,8 @@ function consumeTwoFactorAttempt(userId: string, headers: Headers): string {
 
 /** Announces a two-factor change once Better Auth stored it; the account is the one the caller's session belongs to. */
 async function publishTwoFactorChanged(headers: Headers, enabled: boolean): Promise<void> {
-	const session = await betterAuthApi.getSession({ headers, query: { disableCookieCache: true } });
-	if (session) pluginEventBus.publish("user.two-factor-changed", { userId: session.user.id, enabled });
+	const userId = await betterAuthApi.getSessionUserId(headers);
+	if (userId) pluginEventBus.publish("user.two-factor-changed", { userId, enabled });
 }
 
 async function withErrorMapping(pending: Promise<Response>, rejectionCode: string): Promise<Response> {
