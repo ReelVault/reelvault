@@ -4,9 +4,9 @@ import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keys
 import { episodeRangeSpan, parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { linkSignals, throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
-import { mapConcurrent } from "@/utils/async/promise.utils";
+import { createSemaphore, mapConcurrent } from "@/utils/async/promise.utils";
 import { toDomainError } from "@/utils/errors/domain.errors";
 import type { ScannedFileEntry } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -27,6 +27,16 @@ import {
 
 /** Rows read per keyset page while diffing a library against disk. */
 const SCAN_DB_PAGE_SIZE = 5000;
+
+/**
+ * DB pages buffered while filesystem discovery runs (whole-library and
+ * multi-root scans only; single-root scans keep the path-range read). The
+ * producer pauses when this many pages are buffered, so at most
+ * `SCAN_DB_BUFFER_PAGES * SCAN_DB_PAGE_SIZE` stat rows (20,000) are held in
+ * memory waiting for discovery to finish — the remaining pages stream
+ * through the same bound after discovery completes.
+ */
+const SCAN_DB_BUFFER_PAGES = 4;
 
 /** Above this many concrete paths a full path walk is cheaper than the per-file diff. */
 export const MAX_CHANGED_SCAN_PATHS = 256;
@@ -124,6 +134,146 @@ function accumulateDiff(
 	}
 }
 
+/** The single path range for a one-root scan, or `undefined` for a whole-library walk. */
+function scanRootPathRange(roots: readonly string[]): { lowerBound: string; upperBound: string } | undefined {
+	const root = roots.length === 1 ? roots[0] : undefined;
+
+	return root === undefined ? undefined : rootPathRange(root);
+}
+
+/**
+ * Pages fetched from the DB while discovery is still running. The producer
+ * fills `pages` up to the semaphore bound and then waits; the consumer (which
+ * starts only once discovery has produced its map) drains pages in fetch
+ * order, releasing one slot per page. Producer failures are recorded in
+ * `error` instead of rejecting, so the promise never floats unhandled: the
+ * consumer rethrows it after discovery succeeds, and a discovery failure
+ * discards it — exactly the precedence of the sequential walk, where the DB
+ * was never read when discovery failed.
+ */
+interface BufferedScanPages {
+	pages: ScanStatRow[][];
+	slots: ReturnType<typeof createSemaphore>;
+	stop: AbortController;
+	done: boolean;
+	hasError: boolean;
+	error: unknown;
+	notifyWaiter: (() => void) | undefined;
+}
+
+function createBufferedScanPages(): BufferedScanPages {
+	return {
+		pages: [],
+		slots: createSemaphore(SCAN_DB_BUFFER_PAGES),
+		stop: new AbortController(),
+		done: false,
+		hasError: false,
+		error: undefined,
+		notifyWaiter: undefined,
+	};
+}
+
+function wakePageWaiter(buffer: BufferedScanPages): void {
+	const waiter = buffer.notifyWaiter;
+	buffer.notifyWaiter = undefined;
+	waiter?.();
+}
+
+/** Resolves on the next pushed page or on producer settle; the consumer is the only waiter. */
+function waitForBufferedPage(buffer: BufferedScanPages): Promise<void> {
+	return new Promise<void>((_resolve) => {
+		buffer.notifyWaiter = _resolve;
+	});
+}
+
+/**
+ * Takes one buffer slot, waking on caller abort or internal stop. A caller
+ * abort rethrows as the usual `CancellationError`; an internal stop (discovery
+ * failed) reports `false` so the producer settles quietly.
+ */
+async function acquireBufferSlot(buffer: BufferedScanPages, signal: AbortSignal | undefined): Promise<boolean> {
+	const bufferSignal = signal ? linkSignals(signal, buffer.stop.signal) : buffer.stop.signal;
+	try {
+		await buffer.slots.acquire(bufferSignal);
+	} catch {
+		throwIfAborted(signal);
+
+		return false;
+	}
+
+	return true;
+}
+
+/** Fetches DB pages into the buffer until done, stopped, aborted, or failed; never rejects. */
+async function bufferScanPages(
+	buffer: BufferedScanPages,
+	findPage: (cursor: string | undefined, limit: number) => Promise<ScanStatRow[]>,
+	signal: AbortSignal | undefined,
+): Promise<void> {
+	const yieldLoop = createLoopYielder(SCAN_YIELD_SLICE_MS);
+	let cursor: string | undefined;
+	try {
+		for (;;) {
+			throwIfAborted(signal);
+			if (buffer.stop.signal.aborted) return;
+			if (!(await acquireBufferSlot(buffer, signal))) return;
+			let rows: ScanStatRow[];
+			try {
+				rows = await findPage(cursor, SCAN_DB_PAGE_SIZE);
+			} catch (error) {
+				buffer.slots.release();
+				throw error;
+			}
+			if (rows.length === 0) {
+				buffer.slots.release();
+				break;
+			}
+			buffer.pages.push(rows);
+			wakePageWaiter(buffer);
+			if (rows.length < SCAN_DB_PAGE_SIZE) break;
+			const lastId = rows.at(-1)?.id;
+			if (!lastId) break;
+			cursor = lastId;
+			const handedBack = yieldLoop();
+			if (handedBack) await handedBack;
+		}
+	} catch (error) {
+		buffer.hasError = true;
+		buffer.error = error;
+	} finally {
+		buffer.done = true;
+		wakePageWaiter(buffer);
+	}
+}
+
+/** Accumulates buffered pages in fetch order once discovery has produced its map. */
+async function drainBufferedScanPages(
+	buffer: BufferedScanPages,
+	statsByPath: ReadonlyMap<string, { size: number; mtimeMs: number }>,
+	roots: readonly string[],
+	signal: AbortSignal | undefined,
+): Promise<ScanDiff> {
+	const accumulator = createDiffAccumulator(roots);
+	const yieldLoop = createLoopYielder(SCAN_YIELD_SLICE_MS);
+	for (;;) {
+		throwIfAborted(signal);
+		const rows = buffer.pages.shift();
+		if (rows) {
+			buffer.slots.release();
+			accumulateDiff(accumulator, rows, statsByPath);
+			const handedBack = yieldLoop();
+			if (handedBack) await handedBack;
+			continue;
+		}
+		if (buffer.hasError) throw buffer.error;
+		if (buffer.done) break;
+		await waitForBufferedPage(buffer);
+	}
+	throwIfAborted(signal);
+
+	return accumulator.diff;
+}
+
 interface ServiceDependencies {
 	findStatsPage: typeof mediaRepository.findStatsByLibraryIdPage;
 	findStatsPathPage: typeof mediaRepository.findStatsByLibraryIdPathPage;
@@ -172,8 +322,7 @@ export class ScannerService {
 		// path could otherwise purge it while staying under the library-wide half.
 		const accumulator = createDiffAccumulator(roots);
 		const yieldLoop = createLoopYielder(SCAN_YIELD_SLICE_MS);
-		const root = roots.length === 1 ? roots[0] : undefined;
-		const range = root === undefined ? undefined : rootPathRange(root);
+		const range = scanRootPathRange(roots);
 		if (range) {
 			// Single-root scans read only the rows under the root, by `file_path`
 			// range; the JS root filter in accumulateDiff still decides which of
@@ -209,6 +358,41 @@ export class ScannerService {
 		return accumulator.diff;
 	}
 
+	/**
+	 * Whole-library/multi-root diff: DB pages are buffered concurrently with
+	 * discovery and accumulated once the on-disk map exists. Discovery runs
+	 * first in the join, so its error (including a caller abort) wins exactly
+	 * as in the sequential walk, and the producer is always settled before
+	 * this returns or throws — no page fetch outlives the scan.
+	 */
+	private async collectDatabaseStatsOverlappingDiscovery(
+		libraryId: string,
+		roots: readonly string[],
+		signal: AbortSignal | undefined,
+		discovery: Promise<Map<string, ScannedFileEntry>>,
+	): Promise<{ statsByPath: Map<string, ScannedFileEntry>; diff: ScanDiff }> {
+		const buffer = createBufferedScanPages();
+		const producer = bufferScanPages(buffer, (cursor, limit) => this.dependencies.findStatsPage(libraryId, cursor, limit), signal);
+		let statsByPath: Map<string, ScannedFileEntry>;
+		try {
+			statsByPath = await discovery;
+		} catch (error) {
+			buffer.stop.abort();
+			await producer;
+			throw error;
+		}
+		try {
+			throwIfAborted(signal);
+			const diff = await drainBufferedScanPages(buffer, statsByPath, roots, signal);
+
+			return { statsByPath, diff };
+		} catch (error) {
+			buffer.stop.abort();
+			await producer;
+			throw error;
+		}
+	}
+
 	async scanPaths(libraryId: string, type: LibraryType, paths?: string[], signal?: AbortSignal): Promise<LibraryScanResult> {
 		return await runSafely(
 			this,
@@ -225,8 +409,18 @@ export class ScannerService {
 					return { filePaths: [], newFilePaths: [], changedMediaFileIds: [], unchangedFilePaths: [], removedFilePaths: [] };
 				}
 
-				const statsByPath = await this.dependencies.discover(effectivePaths, signal);
-				const diff = await this.collectDatabaseStats(libraryId, statsByPath, effectivePaths, signal);
+				let statsByPath: Map<string, ScannedFileEntry>;
+				let diff: ScanDiff;
+				if (scanRootPathRange(effectivePaths)) {
+					// Single-root scans keep the sequential path-range read.
+					statsByPath = await this.dependencies.discover(effectivePaths, signal);
+					diff = await this.collectDatabaseStats(libraryId, statsByPath, effectivePaths, signal);
+				} else {
+					// Discovery starts first, so a synchronous discovery failure
+					// still reads no DB pages, as before.
+					const discovery = this.dependencies.discover(effectivePaths, signal);
+					({ statsByPath, diff } = await this.collectDatabaseStatsOverlappingDiscovery(libraryId, effectivePaths, signal, discovery));
+				}
 
 				return await this.finishScan({ libraryId, type, roots: effectivePaths, statsByPath, diff, signal, scanStartedAt });
 			},

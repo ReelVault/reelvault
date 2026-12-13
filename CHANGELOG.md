@@ -173,6 +173,7 @@
 
 ### Performance
 
+- **A scan pages the database while it is still walking the disk** – **69.1 → 66.5 ms** per no-change whole-library scan (pooled −3.0 ms; up to ~10 ms on a real catalog), with identical results and error precedence.
 - **Freshly ingested files skip impossible chapter and marker deletes** – **22.6 → 0.4 µs** per file with no chapters (−98%), −21% with an intro marker, with identical stored rows.
 - **Technical refresh reads only the fields its unchanged check needs** – **22.5 → 13.4 µs** per file (−40%), with the full row fetched only after a changed probe.
 - **NFO lookup shares the directory listing cache** – one listing instead of two: **32.5 → 19.3 µs** per directory (−41%) in the locate+subtitles pipeline, and a dead mount now fails within its deadline instead of holding an ingest slot.

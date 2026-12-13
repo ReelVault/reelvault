@@ -6,7 +6,9 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { removeTree } from "@/utils/filesystem/directory.utils";
+import { CancellationError } from "@/utils/async/cancellation.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { removeTree, type ScannedFileEntry } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -171,6 +173,85 @@ function countingScanner(counters: ScanCounters): ScannerService {
 		},
 		guard: removalGuard,
 		cleaner: staleArtifactCleaner,
+		optimizeDatabase: () => {
+			counters.optimizations++;
+		},
+	});
+}
+
+interface OverlapRow {
+	id: string;
+	filePath: string;
+	size: number | null;
+	sourceMtimeMs: number | null;
+}
+
+interface OverlapCounters {
+	fetchCount: number;
+	cleaned: string[][];
+	optimizations: number;
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+	let resolveDeferred!: () => void;
+	const promise = new Promise<void>((_resolve) => {
+		resolveDeferred = _resolve;
+	});
+
+	return { promise, resolve: resolveDeferred };
+}
+
+function overlapRows(count: number, root: string): OverlapRow[] {
+	return Array.from({ length: count }, (_, index) => ({
+		id: `row-${String(index).padStart(6, "0")}`,
+		filePath: `${root}/f-${index}.mkv`,
+		size: 5,
+		sourceMtimeMs: 1000,
+	}));
+}
+
+function tick(): Promise<void> {
+	return new Promise<void>((resolve) => {
+		setTimeout(resolve, 0);
+	});
+}
+
+function overlappingScanner(
+	counters: OverlapCounters,
+	options: {
+		rows: OverlapRow[];
+		discover: (_paths: string[], signal?: AbortSignal) => Promise<Map<string, ScannedFileEntry>>;
+		onFetch?: ((fetchNumber: number) => Promise<void> | void) | undefined;
+	},
+): ScannerService {
+	return new ScannerService({
+		findStatsPage: async (_libraryId, cursor, limit) => {
+			counters.fetchCount++;
+			if (options.onFetch) await options.onFetch(counters.fetchCount);
+			const eligible = cursor === undefined ? options.rows : options.rows.filter((row) => row.id > cursor);
+
+			return eligible.slice(0, limit);
+		},
+		findStatsPathPage: () => {
+			throw new Error("path page must not be called for a multi-root scan");
+		},
+		findStatsByPaths: async () => [],
+		statChangedPath: async () => null,
+		discover: options.discover,
+		guard: {
+			assess: async (input) => ({
+				removedFiles: input.candidates,
+				storageUnavailable: false,
+				massRemoval: false,
+				skipRemovals: false,
+			}),
+		},
+		cleaner: {
+			cleanup: (_libraryId, removed) => {
+				counters.cleaned.push([...removed]);
+				return Promise.resolve();
+			},
+		},
 		optimizeDatabase: () => {
 			counters.optimizations++;
 		},
@@ -484,5 +565,198 @@ describe("ScannerService.scanChangedPaths", () => {
 		expect(counters.stats).toEqual([]);
 		expect(counters.fullWalks).toBe(1);
 		expect(result.newFilePaths).toEqual([newFile]);
+	});
+});
+
+describe("ScannerService.scanPaths overlapping discovery", () => {
+	test("buffers DB pages during discovery and diffs files across both roots", async () => {
+		const secondRoot = join(workDir, "second-overlap");
+		await mkdir(secondRoot);
+		const unchangedPath = join(libraryRoot, "unchanged.mkv");
+		const changedPath = join(libraryRoot, "changed.mkv");
+		const gonePath = join(secondRoot, "gone.mkv");
+		const newPath = join(secondRoot, "new.mkv");
+		const rows: OverlapRow[] = [
+			{ id: "id-01", filePath: unchangedPath, size: 5, sourceMtimeMs: 1000 },
+			{ id: "id-02", filePath: changedPath, size: 999, sourceMtimeMs: 1000 },
+			{ id: "id-03", filePath: gonePath, size: 5, sourceMtimeMs: 1000 },
+			{ id: "id-04", filePath: "/elsewhere/outside.mkv", size: 5, sourceMtimeMs: 1000 },
+		];
+		const firstFetch = deferred();
+		const counters: OverlapCounters = { fetchCount: 0, cleaned: [], optimizations: 0 };
+		const scanner = overlappingScanner(counters, {
+			rows,
+			onFetch: (fetchNumber) => {
+				if (fetchNumber === 1) firstFetch.resolve();
+			},
+			// Discovery cannot finish until the first DB page was fetched: a
+			// sequential scan would deadlock here instead of diffing.
+			discover: async () => {
+				await firstFetch.promise;
+
+				return new Map<string, ScannedFileEntry>([
+					[unchangedPath, { filePath: unchangedPath, size: 5, mtimeMs: 1000 }],
+					[changedPath, { filePath: changedPath, size: 5, mtimeMs: 1000 }],
+					[newPath, { filePath: newPath, size: 5, mtimeMs: 1000 }],
+				]);
+			},
+		});
+
+		const result = await scanner.scanPaths("lib-overlap", "movie", [libraryRoot, secondRoot]);
+
+		expect(result.filePaths.toSorted()).toEqual([changedPath, unchangedPath, newPath].toSorted());
+		expect(result.newFilePaths).toEqual([newPath]);
+		expect(result.changedMediaFileIds).toEqual(["id-02"]);
+		expect(result.unchangedFilePaths).toEqual([unchangedPath]);
+		expect(result.removedFilePaths).toEqual([gonePath]);
+		expect(counters.cleaned).toEqual([[gonePath]]);
+		expect(counters.fetchCount).toBe(1);
+	});
+
+	test("stops buffering after the in-flight page when the caller aborts discovery", async () => {
+		const secondRoot = join(workDir, "second-abort-discovery");
+		await mkdir(secondRoot);
+		const controller = new AbortController();
+		const firstFetch = deferred();
+		const secondFetchStarted = deferred();
+		const releaseSecondFetch = deferred();
+		const releaseDiscovery = deferred();
+		const counters: OverlapCounters = { fetchCount: 0, cleaned: [], optimizations: 0 };
+		const scanner = overlappingScanner(counters, {
+			rows: overlapRows(10001, libraryRoot),
+			onFetch: async (fetchNumber) => {
+				if (fetchNumber === 1) firstFetch.resolve();
+				if (fetchNumber === 2) {
+					secondFetchStarted.resolve();
+					await releaseSecondFetch.promise;
+				}
+			},
+			discover: async (_paths, signal) => {
+				await releaseDiscovery.promise;
+				signal?.throwIfAborted();
+
+				return new Map<string, ScannedFileEntry>();
+			},
+		});
+
+		const scan = scanner.scanPaths("lib-overlap", "movie", [libraryRoot, secondRoot], controller.signal);
+		await firstFetch.promise;
+		await secondFetchStarted.promise;
+		controller.abort();
+		releaseDiscovery.resolve();
+		releaseSecondFetch.resolve();
+		let caught: unknown;
+		try {
+			await scan;
+		} catch (error) {
+			caught = error;
+		}
+
+		expect(caught).toBeInstanceOf(DomainError);
+		expect((caught as DomainError).code).toBe("scan.failed");
+		expect((caught as DomainError).category).toBe("internal");
+		expect(counters.fetchCount).toBe(2);
+		expect(counters.cleaned).toEqual([]);
+	});
+});
+
+describe("ScannerService.scanPaths overlapping discovery failures", () => {
+	test("keeps the discovery failure when a DB page also fails and stops fetching", async () => {
+		const secondRoot = join(workDir, "second-both-fail");
+		await mkdir(secondRoot);
+		const secondFetchStarted = deferred();
+		const releaseSecondFetch = deferred();
+		const releaseDiscovery = deferred();
+		const counters: OverlapCounters = { fetchCount: 0, cleaned: [], optimizations: 0 };
+		const scanner = overlappingScanner(counters, {
+			rows: overlapRows(10001, libraryRoot),
+			onFetch: async (fetchNumber) => {
+				if (fetchNumber === 2) {
+					secondFetchStarted.resolve();
+					await releaseSecondFetch.promise;
+				}
+				if (fetchNumber === 3) throw new Error("db boom");
+			},
+			discover: async () => {
+				await releaseDiscovery.promise;
+				throw new Error("discover boom");
+			},
+		});
+
+		const scan = scanner.scanPaths("lib-overlap", "movie", [libraryRoot, secondRoot]);
+		await secondFetchStarted.promise;
+		releaseDiscovery.resolve();
+		// Let the discovery failure settle the producer stop before the
+		// in-flight page is released, so no further fetch can start.
+		await tick();
+		releaseSecondFetch.resolve();
+		let caught: unknown;
+		try {
+			await scan;
+		} catch (error) {
+			caught = error;
+		}
+
+		expect(caught).toBeInstanceOf(DomainError);
+		expect((caught as DomainError).code).toBe("scan.failed");
+		expect(((caught as DomainError).cause as Error).message).toBe("discover boom");
+		expect(counters.fetchCount).toBe(2);
+	});
+	test("fails the scan when a buffered DB page fails", async () => {
+		const secondRoot = join(workDir, "second-db-fail");
+		await mkdir(secondRoot);
+		const counters: OverlapCounters = { fetchCount: 0, cleaned: [], optimizations: 0 };
+		const scanner = overlappingScanner(counters, {
+			rows: overlapRows(6000, libraryRoot),
+			onFetch: (fetchNumber) => {
+				if (fetchNumber === 2) throw new Error("db boom");
+			},
+			discover: async () =>
+				new Map<string, ScannedFileEntry>([
+					[join(libraryRoot, "f-0.mkv"), { filePath: join(libraryRoot, "f-0.mkv"), size: 5, mtimeMs: 1000 }],
+				]),
+		});
+
+		let caught: unknown;
+		try {
+			await scanner.scanPaths("lib-overlap", "movie", [libraryRoot, secondRoot]);
+		} catch (error) {
+			caught = error;
+		}
+
+		expect(caught).toBeInstanceOf(DomainError);
+		expect((caught as DomainError).code).toBe("scan.failed");
+		expect((caught as DomainError).category).toBe("internal");
+		expect(((caught as DomainError).cause as Error).message).toBe("db boom");
+		expect(counters.fetchCount).toBe(2);
+	});
+});
+
+describe("ScannerService.scanPaths overlapping discovery cancellation", () => {
+	test("cancels the scan when the caller aborts while a DB page is in flight", async () => {
+		const secondRoot = join(workDir, "second-abort-page");
+		await mkdir(secondRoot);
+		const controller = new AbortController();
+		const counters: OverlapCounters = { fetchCount: 0, cleaned: [], optimizations: 0 };
+		const scanner = overlappingScanner(counters, {
+			rows: overlapRows(10001, libraryRoot),
+			onFetch: (fetchNumber) => {
+				if (fetchNumber === 2) controller.abort();
+			},
+			discover: async () =>
+				new Map<string, ScannedFileEntry>([
+					[join(libraryRoot, "f-0.mkv"), { filePath: join(libraryRoot, "f-0.mkv"), size: 5, mtimeMs: 1000 }],
+				]),
+		});
+
+		let caught: unknown;
+		try {
+			await scanner.scanPaths("lib-overlap", "movie", [libraryRoot, secondRoot], controller.signal);
+		} catch (error) {
+			caught = error;
+		}
+
+		expect(caught).toBeInstanceOf(CancellationError);
+		expect(counters.fetchCount).toBe(2);
 	});
 });
