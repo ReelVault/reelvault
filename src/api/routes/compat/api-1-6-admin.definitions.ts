@@ -167,4 +167,7 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("DELETE", "/admin/profile-policies/:id", "/profile-policies/:id"),
 	moved("PATCH", "/admin/collections/:collectionId", "/collections/:collectionId"),
 	moved("PUT", "/admin/collections/:collectionId/order", "/collections/:collectionId/order"),
+	// The split preview is the same route with `dryRun: true`.
+	moved("POST", "/admin/metadata/:id/split/preview", "/metadata/:id/split", { body: DRY_RUN }),
+	moved("POST", "/admin/metadata/:id/split", "/metadata/:id/split"),
 ];

@@ -20,6 +20,9 @@ import {
 	MetadataRefreshBodySchema,
 	MetadataSchema,
 	MetadataSortingSchema,
+	MetadataSplitBodySchema,
+	MetadataSplitPreviewSchema,
+	MetadataSplitResultSchema,
 	MetadataStateSchema,
 	OperationQueuedResponseSchema,
 	PageResponseSchema,
@@ -39,6 +42,7 @@ import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { MediaFileWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
+import { previewMetadataSplit, splitMetadataTitle } from "@/services/admin/metadata/metadata-split.service";
 import { metadataActionsFromCounts, toResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { collectionsService } from "@/services/catalog/collections.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
@@ -447,6 +451,26 @@ export const metadataRoutes = new Elysia({
 			},
 			detail: {
 				description: "Merge another metadata entry into this one.",
+			},
+		},
+	)
+	.post(
+		"/:metadataId/split",
+		async ({ params, body, user, request }) => {
+			const { dryRun, ...options } = body;
+			if (dryRun === true) return await previewMetadataSplit({ metadataId: params.metadataId, ...options });
+
+			return await splitMetadataTitle({ metadataId: params.metadataId, ...options }, actorContext({ user, request }));
+		},
+		{
+			rateLimit: routeLimit("metadata-split", 10),
+			adminOnly: true,
+			params: MetadataIdParams,
+			body: MetadataSplitBodySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: t.Union([MetadataSplitPreviewSchema, MetadataSplitResultSchema]) },
+			detail: {
+				description:
+					"With `dryRun: true`, report the new titles and what would move without writing. Otherwise split a title into one metadata record per library or folder group. The largest group stays on the original. New records carry only title, type and year plus a provider link when an id can be derived safely from the folder path; media files, seasons and dependent rows follow their group. The operation is audited with counts.",
 			},
 		},
 	)

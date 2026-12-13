@@ -605,6 +605,24 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
+test("the 1.6 split preview answers from the top-level split route", async () => {
+	const cookie = await signInLegacyAdmin("admin-split", "profile-admin-split", "admin-split-test");
+	await seedMovie();
+	await insertLibraries(client(), { id: "lib-2", name: "Films 2", type: "movies" });
+	await insertMediaFiles(client(), {
+		libraryId: "lib-2",
+		metadataId: MOVIE_ID,
+		movieId: "movie-row-1",
+		fileName: "movie-2.mkv",
+		filePath: "/movies2/movie.mkv",
+	});
+
+	const response = await legacy("POST", `/admin/metadata/${MOVIE_ID}/split/preview`, { mode: "library" }, cookie);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ dryRun: true, metadataId: MOVIE_ID, mode: "library", counts: { groupsFound: 2 } });
+});
+
 test("the 1.6 collection write answers from the top-level collections route", async () => {
 	const cookie = await signInLegacyAdmin("admin-collection", "profile-admin-collection", "admin-collection-test");
 	await insertCollections(client(), { id: "collection-compat", stableKey: "collection-compat", name: "Shelf" });

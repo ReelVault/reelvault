@@ -987,3 +987,40 @@ test("a title refresh refuses an unknown scope", async () => {
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
 });
+
+test("a split dry run previews from the top-level metadata route", async () => {
+	stubSignedInSession("user-1", "admin");
+	// Two libraries, one movie file each: the split has two groups to report.
+	await insertMetadata(client(), { id: "movie-1", stableKey: "movie-1", title: "Movie", type: "movie", releaseDate: "2020-01-01" });
+	await insertMovies(client(), { id: "movie-row-1", stableKey: "movie-1", metadataId: "movie-1" });
+	await insertLibraries(client(), { id: "lib-movies", name: "Movies", type: "movies" });
+	await insertMediaFiles(client(), [
+		{ id: "mf-a", libraryId: "lib-tv", metadataId: "movie-1", movieId: "movie-row-1", filePath: "/tv/a.mkv", fileName: "a.mkv" },
+		{ id: "mf-b", libraryId: "lib-movies", metadataId: "movie-1", movieId: "movie-row-1", filePath: "/movies/b.mkv", fileName: "b.mkv" },
+	]);
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata/movie-1/split", {
+			method: "POST",
+			headers: { authorization: "Bearer test", "content-type": "application/json" },
+			body: JSON.stringify({ mode: "library", dryRun: true }),
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ dryRun: true, metadataId: "movie-1", mode: "library", counts: { groupsFound: 2 } });
+});
+
+test("a non-admin is refused a metadata split", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata/show-1/split", {
+			method: "POST",
+			headers: { authorization: "Bearer test", "content-type": "application/json" },
+			body: JSON.stringify({ mode: "library", dryRun: true }),
+		}),
+	);
+
+	expect(response.status).toBe(403);
+});
