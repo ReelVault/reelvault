@@ -3,6 +3,7 @@ import {
 	ClosedCountResponseSchema,
 	HeartbeatBodySchema,
 	IdempotencyKeyHeadersSchema,
+	IncludeQuerySchema,
 	MediaChaptersResponseSchema,
 	MyPlaybackSessionsResponseSchema,
 	SessionQueueResponseSchema,
@@ -39,8 +40,9 @@ import { seekService } from "@/modules/streaming/seeking/seek.service";
 import { assertSegmentAccess, assertSessionAccess, assertSessionOwnershipById } from "@/modules/streaming/sessions/session-access.guard";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
+import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { mediaService } from "@/services/media/media-files/media-files.service";
-import { playbackViewService } from "@/services/media/playback-view.service";
+import { PLAYBACK_VIEW_SECTIONS, playbackViewService } from "@/services/media/playback-view.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { heartbeatService } from "@/services/playback/progress/heartbeat.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
@@ -77,8 +79,12 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	.guard({ auth: true })
 	.get(
 		"/view/:mediaFileId",
-		async ({ params, profile, request, set, user }) =>
-			withEtagResponse(
+		async ({ params, profile, query, request, set, user }) => {
+			// An unknown section name is refused here, before any read runs.
+			const included = parseMetadataIncludes(query.include, new Set(PLAYBACK_VIEW_SECTIONS));
+			const include = new Set(PLAYBACK_VIEW_SECTIONS.filter((section) => included.has(section)));
+
+			return await withEtagResponse(
 				request,
 				set,
 				async () => {
@@ -88,6 +94,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 						params.mediaFileId,
 						profile?.id,
 						toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+						include,
 					);
 				},
 				{
@@ -95,15 +102,20 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 					// invalidateProfileResponseBodies() on progress writes.
 					profileId: profile?.id,
 				},
-			),
+			);
+		},
 		{
 			params: MediaFileIdParams,
+			query: IncludeQuerySchema,
 			response: {
-				...ROUTE_ERRORS.NOT_FOUND,
+				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
 				200: PlaybackViewWithTechnicalStreamsSchema,
 			},
 			deduplicate: {},
-			detail: { description: "Get complete initial payload for starting playback (file, metadata, subtitles, markers, resume progress)." },
+			detail: {
+				description:
+					"Initial payload for starting playback. The core — the media file, its title and the effective preferences — is always returned; `include` adds the named sections (episode, markers, subtitles, progress, nextEpisode, actions, chapters, subtitleDelayMs, segments, segmentModes). An unknown section name answers 400 `validation.invalid_include`.",
+			},
 		},
 	)
 	.post(

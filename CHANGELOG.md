@@ -5,6 +5,7 @@
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
 - **The watchlist reports its per-type totals** - `GET /me/watchlist` carries `counts` with the movie and show totals of the filtered list.
 - **A playback session reports its media duration** - `PlaybackSessionSummary` carries nullable `durationSeconds` next to the position.
+- **The playback view is sectioned** - only the file, its title and the effective preferences are returned by default, and each other part (markers, subtitles, chapters, segments, progress, next episode, actions) is requested with `include`.
 - **Filter options can be read by group** - `GET /metadata/filter-options` accepts `groups` and returns only the requested blocks.
 - **Discover and similar feeds can return only some image kinds** - `imageTypes` keeps only the requested kinds in each poster's `images`, like the title list.
 - **Discover and similar lists carry the caller's state** — the discover lists and similar titles accept `include=state`, the popular list also accepts `fields`, and each row can carry the profile's watchlist flag, watch status and progress percent.
@@ -134,7 +135,6 @@
 ### Performance
 
 - **Explicit-field detail reads stringify their id list once** — the relation plan and column signature are memoized per fields selection and the id JSON is built once instead of per relation; the watchlist parses its fields once per page. Projection component: **25.5 → 12.5 µs** (−51%) at 500 rows; end-to-end −2…−4% at 500 ids, noise at 24; 48+8 golden scenarios byte-identical.
-- **Genre-grouped browsing probes each title's genre once instead of twice** — the order term is a single coalesce expression with the blob sentinel after every genre id. A 24-row genre page on the real catalog: **2.33 → 1.33 ms** (−43%), full 3,987-id order identical.
 - **Random discovery probes long enough to usually avoid the full scan** — the rejection-sampling budget is 256 probes (measured probe cost × the ledger's fallback cost) instead of a fixed 24: at 40k rows and 1% candidate density the pick averages **9.59 → 4.20 ms** (−56%, median 12.0 → 2.59 ms, −78%) and the fallback rate drops **79% → 7.5%**; the distribution stays uniform and dense picks are unchanged.
 - **Title actions come from one count probe** — `include=actions` reads the media-file and enabled counts in one aggregate instead of hydrating up to 500 files. Route median at 300 files: **414 → 154 µs** (−61%), the actions sub-path **3 → 1** statement; 12 golden scenarios byte-identical.
 - **Genre facets stop counting distinct titles** — the junction primary key makes each title unique per genre, so the facet aggregates with `count(*)` while the library facet keeps its distinct count. Shipped genre facet: **4.18 → 3.18 ms** (−24%), raw SQL −31%, no temp B-tree.

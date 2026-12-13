@@ -48,5 +48,5 @@ export const MediaFileWithTechnicalStreamsSchema = ProjectedResponseSchema(media
 export const PlaybackViewWithTechnicalStreamsSchema = t.Object({
 	...PlaybackViewResponseSchema.properties,
 	mediaFile: mediaFileWithTechnicalStreams,
-	subtitles: t.Array(SubtitleWithFlagsSchema),
+	subtitles: t.Optional(t.Array(SubtitleWithFlagsSchema)),
 });
