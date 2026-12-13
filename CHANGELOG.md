@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Notification creation skips the hook bus when no plugin subscribes** – **129.5 → 72.0 ns** per call (−45%), with identical normalized candidates.
 - **A notification with nothing configured dispatches nothing**: the emit sequence drops from **~190–226 ns to ~11–15 ns** (~15×) by gating each transport before building its arguments.
 - **The delivery decision is computed once per fan-out, not per recipient** – the 500-recipient decision loop **103.4 → 6.9 µs** (−93%), with identical decisions.
 - **Push notifications are sent in batches across a fanout** – 500 recipients go from 500 Expo requests to 5 (stubbed wall −12% median), with identical messages, device updates and warnings.

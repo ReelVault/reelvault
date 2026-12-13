@@ -30,6 +30,7 @@ export async function runBeforeNotificationCreate(draft: NotificationDraft): Pro
 		message: draft.message ?? null,
 		data: draft.data ?? {},
 	};
+	if (!pluginHookBus.hasHandlers(hook)) return original;
 	const candidate = await pluginHookBus.run(hook, original);
 	assertHookChangesAllowed(hook, original, candidate, MUTABLE_FIELDS);
 	if (candidate.skip === true) return null;
