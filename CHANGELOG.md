@@ -159,6 +159,7 @@
 
 ### Performance
 
+- **A write claims the queue lock synchronously when it is free** – **−0.13…−0.19 µs** per statement (~45% of the proxy overhead; ~26–38 ms per 200k-write scan here, ~3× on Pi-class CPU), with FIFO order and async context preserved.
 - **An offset page without an id field no longer re-runs its query for the cursor** – the id is selected internally and stripped from the rows: **352 → ~200 µs** at offset 10,000 (−43%), one statement instead of two, with identical pages and cursors.
 - **A refresh enqueues its person-image jobs as one batch** – instead of up to 25 single enqueues: **2.85 → 0.35 ms** (−88%), **75 → 3** statements, with identical job rows.
 - **The mmap window is refreshed after a scan's optimize()** – it now covers the grown database file without a restart (64 MiB floor → 92 MB after an 80 MiB growth), for ~3.5 µs per optimize.

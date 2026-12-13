@@ -18,7 +18,7 @@ import { MIGRATIONS_DIR } from "./constants/migrations.constants";
 import type { DatabaseTransaction, DatabaseType } from "./database.types";
 import { FTS_OPTIMIZE_INDEXES, needsFtsOptimize } from "./fts-optimize.utils";
 import { ensureFtsObjects } from "./query/fts.initializer";
-import { createQueuedWriteClient } from "./query/write-queue.utils";
+import { createQueuedWriteClient, createWriteLock } from "./query/write-queue.utils";
 import { DatabaseQueryLogger, instrumentSqliteClient } from "./query-logger.logger";
 import { relations } from "./relations.schema";
 
@@ -154,7 +154,8 @@ export class DatabaseFactory {
 	private txSqlite: Database | null = null;
 	private txDb: DatabaseType | null = null;
 	private readonly als = new AsyncLocalStorage<TransactionContext>();
-	private transactionLock: Promise<void> = Promise.resolve();
+	/** The FIFO lock shared by transactions and queued writes. */
+	private readonly writeLock = createWriteLock();
 	/**
 	 * The write scope of the current async context while it still holds the write lock (a queued write
 	 * or a top-level transaction) — nested writes must run inline instead of
@@ -470,7 +471,10 @@ export class DatabaseFactory {
 		// connection sees its own uncommitted writes and never waits on itself.
 		if (this.currentTransaction()) return this.getTransactionDrizzle();
 
-		this.queuedClient ??= createQueuedWriteClient(this.db, (write) => this.runWrite(write));
+		this.queuedClient ??= createQueuedWriteClient(this.db, {
+			runWrite: (write) => this.runWrite(write),
+			tryClaimWriteLock: () => this.writeLock.tryClaim(),
+		});
 
 		return this.queuedClient;
 	}
@@ -539,7 +543,7 @@ export class DatabaseFactory {
 		const scope: WriteScope = { open: true };
 		let releaseLock: (() => void) | undefined;
 		if (!holdsWriteLock) {
-			releaseLock = await this.acquireWriteLock();
+			releaseLock = await this.writeLock.acquire();
 		}
 		try {
 			// Opening/configuring the transaction connection can throw (EMFILE,
@@ -592,7 +596,7 @@ export class DatabaseFactory {
 	async runWrite<T>(write: () => Promise<T>): Promise<T> {
 		if (this.holdsWriteLock()) return await write();
 
-		const releaseLock = await this.acquireWriteLock();
+		const releaseLock = this.writeLock.tryClaim() ?? (await this.writeLock.acquire());
 		const scope: WriteScope = { open: true };
 
 		try {
@@ -613,18 +617,6 @@ export class DatabaseFactory {
 	/** Whether the current async context still owns the write lock, so nested writes run inline. */
 	private holdsWriteLock(): boolean {
 		return this.writeLockStore.getStore()?.open === true;
-	}
-
-	/** Takes the next slot in the transaction/write chain. Callers MUST release. */
-	private async acquireWriteLock(): Promise<() => void> {
-		const previousLock = this.transactionLock;
-		let releaseLock!: () => void;
-		this.transactionLock = new Promise<void>((resolve) => {
-			releaseLock = resolve;
-		});
-		await previousLock;
-
-		return releaseLock;
 	}
 
 	/**

@@ -266,3 +266,206 @@ describe("DatabaseFactory transaction interleaving", () => {
 		}
 	});
 });
+
+describe("DatabaseFactory queued-client execution paths", () => {
+	test("two writes started in the same tick execute and settle in call order", async () => {
+		const suffix = crypto.randomUUID();
+		const firstValue = `same-tick-first-${suffix}`;
+		const secondValue = `same-tick-second-${suffix}`;
+		const order: string[] = [];
+		const first = client
+			.insert(probe)
+			.values({ value: firstValue })
+			.execute()
+			.then(() => {
+				order.push("first");
+			});
+		const second = client
+			.insert(probe)
+			.values({ value: secondValue })
+			.execute()
+			.then(() => {
+				order.push("second");
+			});
+
+		await Promise.all([first, second]);
+
+		expect(order).toEqual(["first", "second"]);
+		const rows = await databaseFactory.getClient().select().from(probe);
+		const sameTick = rows.filter((row) => row.value?.includes(suffix)).toSorted((a, b) => a.id - b.id);
+		expect(sameTick.map((row) => row.value)).toEqual([firstValue, secondValue]);
+	});
+
+	test("writes from two async contexts interleaved at gates keep arrival order", async () => {
+		const order: string[] = [];
+		let releaseA!: () => void;
+		let releaseB!: () => void;
+		const gateA = new Promise<void>((resolve) => {
+			releaseA = resolve;
+		});
+		const gateB = new Promise<void>((resolve) => {
+			releaseB = resolve;
+		});
+		const contextA = (async () => {
+			await client.insert(probe).values({ value: "context-a-first" });
+			order.push("a-first");
+			await gateA;
+			await client.insert(probe).values({ value: "context-a-second" });
+			order.push("a-second");
+		})();
+		const contextB = (async () => {
+			await gateB;
+			await client.insert(probe).values({ value: "context-b-first" });
+			order.push("b-first");
+		})();
+
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
+		releaseB();
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
+		releaseA();
+		await Promise.all([contextA, contextB]);
+
+		expect(order).toEqual(["a-first", "b-first", "a-second"]);
+	});
+
+	test("two writes queued behind an open transaction run in arrival order", async () => {
+		const suffix = crypto.randomUUID();
+		const txValue = `fifo-tx-${suffix}`;
+		const firstValue = `fifo-first-${suffix}`;
+		const secondValue = `fifo-second-${suffix}`;
+		const order: string[] = [];
+		let releaseGate!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			releaseGate = resolve;
+		});
+		const transaction = databaseFactory.transaction(async (tx) => {
+			await gate;
+			await tx.insert(probe).values({ value: txValue });
+			order.push("tx");
+		});
+
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
+		const first = (async () => {
+			await client.insert(probe).values({ value: firstValue });
+			order.push("first");
+		})();
+		const second = (async () => {
+			await client.insert(probe).values({ value: secondValue });
+			order.push("second");
+		})();
+
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
+		releaseGate();
+		await Promise.all([transaction, first, second]);
+
+		expect(order).toEqual(["tx", "first", "second"]);
+		const rows = await databaseFactory.getClient().select().from(probe);
+		const mine = rows
+			.filter((row) => row.value === txValue || row.value === firstValue || row.value === secondValue)
+			.toSorted((a, b) => a.id - b.id);
+		expect(mine.map((row) => row.value)).toEqual([txValue, firstValue, secondValue]);
+	});
+});
+
+describe("DatabaseFactory queued-client execution outcomes", () => {
+	test("a prepared statement executed through the queued client returns a promise and updates its row", async () => {
+		const suffix = crypto.randomUUID();
+		const afterValue = `prepared-after-${suffix}`;
+		await client.insert(probe).values({ value: `prepared-before-${suffix}` });
+		const [base] = await databaseFactory
+			.getClient()
+			.select()
+			.from(probe)
+			.where(eq(probe.value, `prepared-before-${suffix}`));
+		const stmt = client
+			.update(probe)
+			.set({ value: sql.placeholder("v") })
+			.where(eq(probe.id, base?.id ?? -1))
+			.prepare();
+
+		const execution = stmt.execute({ v: afterValue });
+
+		expect(execution).toBeInstanceOf(Promise);
+		await execution;
+
+		const [row] = await databaseFactory
+			.getClient()
+			.select()
+			.from(probe)
+			.where(eq(probe.id, base?.id ?? -1));
+		expect(row?.value).toBe(afterValue);
+	});
+
+	test("a rejected queued statement releases the lock for the next write", async () => {
+		const suffix = crypto.randomUUID();
+		const clashValue = `rejected-clash-${suffix}`;
+		const followUpValue = `rejected-follow-up-${suffix}`;
+		await client.insert(probe).values({ value: `rejected-base-${suffix}` });
+		const [base] = await databaseFactory
+			.getClient()
+			.select()
+			.from(probe)
+			.where(eq(probe.value, `rejected-base-${suffix}`));
+
+		let caught = false;
+		try {
+			await client.insert(probe).values({ id: base?.id ?? -1, value: clashValue });
+		} catch {
+			caught = true;
+		}
+		await client.insert(probe).values({ value: followUpValue });
+
+		expect(caught).toBe(true);
+		const rows = await databaseFactory.getClient().select().from(probe);
+		expect(rows.filter((row) => row.value === clashValue)).toHaveLength(0);
+		expect(rows.filter((row) => row.value === followUpValue)).toHaveLength(1);
+	});
+
+	test("a failing statement reaches its catch handler and the next write still runs", async () => {
+		const suffix = crypto.randomUUID();
+		const followUpValue = `catch-follow-up-${suffix}`;
+		await client.insert(probe).values({ value: `catch-base-${suffix}` });
+		const [base] = await databaseFactory
+			.getClient()
+			.select()
+			.from(probe)
+			.where(eq(probe.value, `catch-base-${suffix}`));
+
+		let caught = false;
+		await client
+			.insert(probe)
+			.values({ id: base?.id ?? -1, value: `catch-clash-${suffix}` })
+			.catch(() => {
+				caught = true;
+			});
+		await client.insert(probe).values({ value: followUpValue });
+
+		expect(caught).toBe(true);
+		const rows = await databaseFactory.getClient().select().from(probe);
+		expect(rows.filter((row) => row.value === followUpValue)).toHaveLength(1);
+	});
+
+	test("a transaction inside a queued write commits both its own and the queued client's statements", async () => {
+		const suffix = crypto.randomUUID();
+		const txValue = `tx-in-queue-row-${suffix}`;
+		const queuedValue = `queued-in-tx-row-${suffix}`;
+		await databaseFactory.runWrite(async () => {
+			await databaseFactory.transaction(async (tx) => {
+				await tx.insert(probe).values({ value: txValue });
+				await databaseFactory.getClient().insert(probe).values({ value: queuedValue });
+			});
+		});
+
+		const rows = await databaseFactory.getClient().select().from(probe);
+		const mine = rows.filter((row) => row.value === txValue || row.value === queuedValue).toSorted((a, b) => a.id - b.id);
+		expect(mine.map((row) => row.value)).toEqual([txValue, queuedValue]);
+	});
+});

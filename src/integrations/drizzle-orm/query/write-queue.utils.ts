@@ -1,10 +1,81 @@
 import type { DatabaseType } from "@/integrations/drizzle-orm/database.types";
+import { detach } from "@/utils/async/promise.utils";
 
 /** Builder methods that execute a statement — every one must run under the lock. */
 const EXECUTION_METHODS: ReadonlySet<string> = new Set(["then", "catch", "finally", "execute", "run", "all", "get"]);
 
+const isCallable = (value: unknown): value is (...args: unknown[]) => unknown => typeof value === "function";
+
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+	value !== null && (typeof value === "object" || typeof value === "function") && typeof Reflect.get(value, "then") === "function";
+
 /** Client methods that start a write (or a raw statement) and must be queued. */
 const QUEUED_METHODS: ReadonlySet<string> = new Set(["insert", "update", "delete", "run"]);
+
+/** A FIFO write lock: synchronous claim when free, queued grant otherwise. */
+export interface WriteLock {
+	/** Claims synchronously when free and nobody waits; `null` means queue via `acquire`. */
+	tryClaim: () => (() => void) | null;
+	/** Takes the next slot in the queue. Callers MUST release. */
+	acquire: () => Promise<() => void>;
+}
+
+/**
+ * The write lock as an explicit FIFO queue. Ownership transfers synchronously on
+ * release (the oldest waiter is granted in place, the lock stays held), so a claim
+ * made in the same tick can never overtake a waiter — statement order is exactly
+ * the order writers arrived.
+ */
+export function createWriteLock(): WriteLock {
+	let held = false;
+	const waiters: Array<() => void> = [];
+
+	const makeRelease = (): (() => void) => {
+		let released = false;
+
+		return () => {
+			if (released) return;
+			released = true;
+
+			const grantNext = waiters.shift();
+			if (grantNext) grantNext();
+			else held = false;
+		};
+	};
+
+	return {
+		tryClaim: () => {
+			if (held || waiters.length > 0) return null;
+			held = true;
+
+			return makeRelease();
+		},
+		acquire: async () => {
+			if (!held && waiters.length === 0) {
+				held = true;
+
+				return makeRelease();
+			}
+
+			await new Promise<void>((resolve) => {
+				waiters.push(resolve);
+			});
+
+			return makeRelease();
+		},
+	};
+}
+
+/** The write lock the queued client delegates to. */
+export interface WriteQueue {
+	runWrite: <T>(write: () => Promise<T>) => Promise<T>;
+	/**
+	 * Claims the lock synchronously when it is free and nobody is waiting, returning the
+	 * release; `null` when the write must queue through `runWrite` instead. The claim
+	 * replaces the lock tail in the same tick, so queued writers keep their FIFO order.
+	 */
+	tryClaimWriteLock: () => (() => void) | null;
+}
 
 /**
  * Wraps the main drizzle client so standalone writes queue on the transaction
@@ -16,22 +87,104 @@ const QUEUED_METHODS: ReadonlySet<string> = new Set(["insert", "update", "delete
  * builder whose `.values()` yields a second builder, and the statement runs when
  * the chain is awaited (`then`) or a terminal (`run`/`all`/`get`/`execute`) is
  * called. Every chain step therefore returns a proxy and every execution path
- * runs inside `runWrite`, so no repository can bypass the queue.
+ * runs inside the write lock, so no repository can bypass the queue.
+ *
+ * Fast path: when the lock is free, the statement executes synchronously under a
+ * synchronous claim — bun:sqlite builders execute their SQL synchronously
+ * anyway, so this only drops the promise + lock-chain hops `runWrite` would add.
+ * The claim is held until the execution promise settles, and released before the
+ * caller's continuation runs, so a queued writer never overtakes this statement
+ * and a statement awaited next still finds the lock free. Anything that cannot
+ * claim synchronously (a transaction or queued write is active) takes the full
+ * `runWrite` path with its AsyncLocalStorage scope, exactly as before.
  */
-export function createQueuedWriteClient(client: DatabaseType, runWrite: <T>(write: () => Promise<T>) => Promise<T>): DatabaseType {
+export function createQueuedWriteClient(client: DatabaseType, queue: WriteQueue): DatabaseType {
+	// True only while a fast-path statement executes synchronously: a write
+	// re-entered from inside that execution already owns the lock and runs inline.
+	let syncExecuting = false;
+
+	const executeQueued = (value: (...args: unknown[]) => unknown, target: object, args: unknown[], property: string): unknown => {
+		if (syncExecuting) {
+			try {
+				return Promise.resolve(value.apply(target, args));
+			} catch (error) {
+				return Promise.reject(error);
+			}
+		}
+
+		const releaseLock = queue.tryClaimWriteLock();
+		if (releaseLock === null) {
+			return queue.runWrite(async () => {
+				const execution: unknown = value.apply(target, args);
+
+				return await execution;
+			});
+		}
+
+		syncExecuting = true;
+		let result: unknown;
+		try {
+			if (property === "then") {
+				const [onFulfilled, onRejected] = args;
+				// Release before delegating, so the caller's continuation finds the
+				// lock free and its next write takes the fast path too.
+				const releaseAndFulfill = (fulfilledValue: unknown): unknown => {
+					releaseLock();
+
+					return isCallable(onFulfilled) ? onFulfilled(fulfilledValue) : fulfilledValue;
+				};
+				const releaseAndReject = (reason: unknown): unknown => {
+					releaseLock();
+					if (isCallable(onRejected)) return onRejected(reason);
+
+					throw reason;
+				};
+				result = value.apply(target, [releaseAndFulfill, releaseAndReject]);
+			} else {
+				result = value.apply(target, args);
+			}
+		} catch (error) {
+			syncExecuting = false;
+			releaseLock();
+
+			return Promise.reject(error);
+		}
+		syncExecuting = false;
+
+		if (!isThenable(result)) {
+			releaseLock();
+
+			return Promise.resolve(result);
+		}
+		if (property === "then") return result;
+
+		const execution = Promise.resolve(result);
+		// Attached before the caller can await, so the lock is released first and the
+		// caller's next write still finds it free. The rejection stays the caller's.
+		detach(
+			(async () => {
+				try {
+					await execution;
+				} catch {
+					// The caller owns the rejection; the release below runs either way.
+				} finally {
+					releaseLock();
+				}
+			})(),
+		);
+
+		return execution;
+	};
+
 	const queueBuilder = (builder: object): object =>
 		new Proxy(builder, {
 			get(target, property, receiver) {
 				const value: unknown = Reflect.get(target, property, receiver);
-				if (typeof value !== "function") return value;
+				if (!isCallable(value)) return value;
 
-				return (...args: unknown[]) => {
+				return (...args: unknown[]): unknown => {
 					if (typeof property === "string" && EXECUTION_METHODS.has(property)) {
-						return runWrite(async () => {
-							const execution: unknown = value.apply(target, args);
-
-							return await execution;
-						});
+						return executeQueued(value, target, args, property);
 					}
 
 					const result: unknown = value.apply(target, args);
@@ -60,15 +213,11 @@ export function createQueuedWriteClient(client: DatabaseType, runWrite: <T>(writ
 			}
 
 			const original: unknown = Reflect.get(target, property, receiver);
-			if (typeof original !== "function") return original;
+			if (!isCallable(original)) return original;
 
 			return (...args: unknown[]): unknown => {
 				if (property === "run") {
-					return runWrite(async () => {
-						const execution: unknown = original.apply(target, args);
-
-						return await execution;
-					});
+					return executeQueued(original, target, args, "run");
 				}
 
 				const result: unknown = original.apply(target, args);
