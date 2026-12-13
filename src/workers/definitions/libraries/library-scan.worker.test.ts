@@ -24,6 +24,8 @@ interface TestHarness {
 	ingested: string[];
 	refreshed: string[];
 	progress: ScanProgress[];
+	startedNotifications: Array<{ libraryId: string; libraryTitle?: string | undefined }>;
+	progressNotifications: Array<{ libraryId: string; percent: number }>;
 	changedPathScans: Array<readonly string[] | undefined>;
 	getPruneCount(): number;
 	enqueueFailure: Error;
@@ -47,6 +49,8 @@ function createHarness(options?: {
 	const ingested: string[] = [];
 	const refreshed: string[] = [];
 	const progress: ScanProgress[] = [];
+	const startedNotifications: Array<{ libraryId: string; libraryTitle?: string | undefined }> = [];
+	const progressNotifications: Array<{ libraryId: string; percent: number }> = [];
 	const changedPathScans: Array<readonly string[] | undefined> = [];
 	let prunes = 0;
 	const library: LocalLibraryWithRelations = {
@@ -100,6 +104,8 @@ function createHarness(options?: {
 		emitScanCompleted: (input) => {
 			events.push(`completed:errors=${input.errors}`);
 		},
+		notifyScanStarted: (input) => startedNotifications.push(input),
+		notifyScanProgress: (input) => progressNotifications.push(input),
 		notifyScanCompleted: (input) => events.push(`notified:${input.libraryId}${input.libraryTitle ? `:${input.libraryTitle}` : ""}`),
 		loadCheckpoint: (libraryId) => Promise.resolve(checkpoints.get(libraryId)),
 		saveCheckpoint: (libraryId, checkpoint) => {
@@ -135,6 +141,8 @@ function createHarness(options?: {
 		ingested,
 		refreshed,
 		progress,
+		startedNotifications,
+		progressNotifications,
 		changedPathScans,
 		getPruneCount: () => prunes,
 		enqueueFailure,
@@ -533,6 +541,58 @@ describe("library scan enqueue progress", () => {
 			"subtitle-preextract",
 		]);
 		expect(checkpoints.has("library-1")).toBe(false);
+	});
+});
+
+describe("library scan realtime notifications", () => {
+	test("announces the start of a library scan once per scan", async () => {
+		const { dependencies, startedNotifications } = createHarness({
+			scanResult: {
+				filePaths: ["/media/a.mkv"],
+				newFilePaths: ["/media/a.mkv"],
+				changedMediaFileIds: [],
+				removedFilePaths: [],
+			},
+		});
+
+		await scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-started-frame" }, dependencies);
+
+		expect(startedNotifications).toEqual([{ libraryId: "library-1", libraryTitle: "Movies" }]);
+	});
+
+	test("reports each whole enqueue percent of a library scan", async () => {
+		const { dependencies, progressNotifications } = createHarness({
+			scanResult: {
+				filePaths: ["/media/a", "/media/b", "/media/c"],
+				newFilePaths: ["/media/a", "/media/b", "/media/c"],
+				changedMediaFileIds: ["media-1", "media-2"],
+				removedFilePaths: [],
+			},
+			mode: "incremental",
+		});
+
+		await scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-progress-frames" }, dependencies);
+
+		expect(progressNotifications).toEqual([
+			{ libraryId: "library-1", percent: 60 },
+			{ libraryId: "library-1", percent: 100 },
+		]);
+	});
+
+	test("reports a whole percent only once when the last enqueue phase is empty", async () => {
+		const { dependencies, progressNotifications } = createHarness({
+			scanResult: {
+				filePaths: ["/media/a.mkv"],
+				newFilePaths: ["/media/a.mkv"],
+				changedMediaFileIds: [],
+				removedFilePaths: [],
+			},
+			mode: "incremental",
+		});
+
+		await scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-progress-suppressed" }, dependencies);
+
+		expect(progressNotifications).toEqual([{ libraryId: "library-1", percent: 100 }]);
 	});
 });
 

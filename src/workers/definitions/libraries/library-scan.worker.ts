@@ -67,6 +67,8 @@ const defaultDependencies: LibraryScanTaskDependencies = {
 	enqueueSubtitlePreExtraction,
 	publishScanStarted: (input) => pluginEventBus.publish("library.scan.started", input),
 	emitScanCompleted: (input) => pluginEventBus.publish("library.scan.completed", input),
+	notifyScanStarted: (input) => realtimeService.broadcast("library:scan:started", input),
+	notifyScanProgress: (input) => realtimeService.broadcast("library:scan:progress", input),
 	notifyScanCompleted: (input) => realtimeService.broadcast("library:scan:completed", input),
 	notifyLibraryChanges: (input) => libraryChangeNotificationService.notifyChanges(input),
 	loadCheckpoint: (libraryId) => scanStateRepository.get(libraryId),
@@ -172,6 +174,7 @@ async function runScanLibraryTask(
 
 		const library = await dependencies.findLibrary(data.libraryId);
 		assertFound(library, "Library", data.libraryId);
+		dependencies.notifyScanStarted({ libraryId: data.libraryId, libraryTitle: library.name });
 
 		scanTimeoutMinutes = library.scanTimeoutMinutes;
 		// Null or zero keeps the server's stall guard as the only bound: a big but

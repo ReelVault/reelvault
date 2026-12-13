@@ -68,6 +68,8 @@ export interface ScanEnqueueState {
 	progress: ScanProgress;
 	/** Actual enqueue workload of this mode — the denominator for enqueue progress. */
 	progressTotal: number;
+	/** Last whole percent broadcast for this scan; an unchanged percent is not re-sent. */
+	lastNotifiedProgressPercent?: number | undefined;
 }
 
 export interface LibraryScanTaskDependencies {
@@ -96,6 +98,10 @@ export interface LibraryScanTaskDependencies {
 	enqueueSubtitlePreExtraction: () => Promise<void>;
 	publishScanStarted(input: { libraryId: string; scanId: string; correlationId: string }): void;
 	emitScanCompleted(input: { libraryId: string; scanId: string; errors: number; correlationId: string }): void;
+	/** Pushes `library:scan:started` to connected realtime clients when a scan begins. */
+	notifyScanStarted(input: { libraryId: string; libraryTitle?: string }): void;
+	/** Pushes `library:scan:progress` (whole percent) after the scan progress write for the chunk. */
+	notifyScanProgress(input: { libraryId: string; percent: number }): void;
 	/** Pushes `library:scan:completed` to connected realtime clients (web/mobile UIs invalidate their catalog caches). */
 	notifyScanCompleted(input: { libraryId: string; libraryTitle?: string }): void;
 	/** Reports the whole disk diff to the notification gate as one bulk event. */

@@ -27,8 +27,11 @@ export function registerStreamingLifecycle(): void {
 		onSessionStarted: ({ sessionId, mediaFileId, profileId }) => {
 			pluginEventBus.publish("playback.session.started", { sessionId, mediaFileId });
 			// Per-session/per-profile, not a global broadcast — other users must
-			// not receive session ids or media ids.
-			realtimeService.sendToProfile(profileId, "playback:session:started", { sessionId, mediaFileId });
+			// not receive session ids or media ids. Administrators get the same
+			// frame on the admin room so their session pages update live.
+			const payload = { sessionId, mediaFileId };
+			realtimeService.sendToProfile(profileId, "playback:session:started", payload);
+			realtimeService.broadcastToAdmins("playback:session:started", payload);
 		},
 		onSessionEnded: ({
 			sessionId,
@@ -68,7 +71,9 @@ export function registerStreamingLifecycle(): void {
 				reason,
 				stoppedAt: new Date().toISOString(),
 			});
-			realtimeService.sendToProfile(profileId, "playback:session:ended", { sessionId, mediaFileId, reason });
+			const endedPayload = { sessionId, mediaFileId, reason };
+			realtimeService.sendToProfile(profileId, "playback:session:ended", endedPayload);
+			realtimeService.broadcastToAdmins("playback:session:ended", endedPayload);
 			realtimeService.dropPlaybackSession(sessionId);
 		},
 	});

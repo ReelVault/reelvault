@@ -154,19 +154,32 @@ async function persistScanCursors(
 	});
 	// awaits: sequential — counters are persisted before the percent is reported
 	await dependencies.updateScanProgress(state.operationId, state.progress);
-	await reportEnqueueProgress(state, context);
+	await reportEnqueueProgress(state, libraryId, dependencies, context);
 }
 
 /**
  * Percent of the enqueue workload already handed to the queues. Discovery has no
- * total yet, so a scan reports nothing until its enqueue phase starts.
+ * total yet, so a scan reports nothing until its enqueue phase starts. The
+ * caller has just persisted the chunk's counters, so the realtime frame goes
+ * out after the write; a whole percent already sent for this scan is not
+ * re-sent when a chunk advances the workload by less than one percent.
  */
-async function reportEnqueueProgress(state: ScanEnqueueState, context: ApplicationContext): Promise<void> {
+async function reportEnqueueProgress(
+	state: ScanEnqueueState,
+	libraryId: string,
+	dependencies: LibraryScanTaskDependencies,
+	context: ApplicationContext,
+): Promise<void> {
 	const total = state.progressTotal;
 	if (total === 0) return;
 
 	const done = state.ingestCursor + state.refreshCursor;
-	await context.updateProgress?.(Math.min(100, Math.floor((done * 100) / total)));
+	const percent = Math.min(100, Math.floor((done * 100) / total));
+	await context.updateProgress?.(percent);
+	if (percent === state.lastNotifiedProgressPercent) return;
+
+	state.lastNotifiedProgressPercent = percent;
+	dependencies.notifyScanProgress({ libraryId, percent });
 }
 
 /**
