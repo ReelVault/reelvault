@@ -46,6 +46,43 @@ test("InMemoryRateLimiter keeps buckets in LRU order and evicts the least recent
 	expect(limiter.peek("k3", 10, 4000)?.count).toBe(1);
 });
 
+test("evicts an untouched bucket before a bucket touched at the same time", () => {
+	const limiter = new InMemoryRateLimiter();
+	const windowMs = 60_000;
+
+	limiter.consume("k1", 10, windowMs, 1000);
+	limiter.consume("k2", 10, windowMs, 1000);
+	limiter.consume("k3", 10, windowMs, 1000);
+	limiter.consume("k1", 10, windowMs, 1000);
+
+	limiter.evictOldest();
+
+	expect(limiter.peek("k2", 10, 1000)).toBeUndefined();
+	expect(limiter.peek("k1", 10, 1000)?.count).toBe(2);
+	expect(limiter.peek("k3", 10, 1000)?.count).toBe(1);
+
+	limiter.evictOldest();
+
+	expect(limiter.peek("k3", 10, 1000)).toBeUndefined();
+	expect(limiter.peek("k1", 10, 1000)?.count).toBe(2);
+});
+
+test("a denied hit counts as the latest access when the oldest bucket is evicted", () => {
+	const limiter = new InMemoryRateLimiter();
+	const windowMs = 60_000;
+
+	limiter.consume("a", 1, windowMs, 1000);
+	limiter.consume("b", 10, windowMs, 2000);
+	limiter.consume("c", 10, windowMs, 3000);
+	expect(limiter.consume("a", 1, windowMs, 4000).allowed).toBe(false);
+
+	limiter.evictOldest();
+
+	expect(limiter.peek("b", 10, 4000)).toBeUndefined();
+	expect(limiter.peek("a", 1, 4000)?.count).toBe(1);
+	expect(limiter.peek("c", 10, 4000)?.count).toBe(1);
+});
+
 test("a full limiter keeps live buckets and counts new keys in one overflow bucket", () => {
 	withMaxBuckets(3, () => {
 		const limiter = new InMemoryRateLimiter();

@@ -236,6 +236,14 @@ function scanIpv6RateLimitKey(ip: string): string | null {
 }
 
 /**
+ * Single-entry memo of the last IPv6 rate-limit key (cast-token precedent):
+ * `toRateLimitKey` is a pure function of its input, so an identical input string
+ * always yields the cached key, and any other input replaces the entry.
+ */
+let cachedRateLimitIp: string | null = null;
+let cachedRateLimitKey = "";
+
+/**
  * The key a rate limiter counts an address under. An IPv6 subscriber owns a
  * whole /64, so counting each address separately lets one client rotate
  * through 2^64 budgets: every IPv6 address maps to its /64 prefix instead.
@@ -251,8 +259,13 @@ export function toRateLimitKey(ip: string): string {
 		firstSeparator++;
 	}
 	if (firstSeparator < ip.length && ip.charCodeAt(firstSeparator) === 58) {
+		if (ip === cachedRateLimitIp) return cachedRateLimitKey;
 		const fast = scanIpv6RateLimitKey(ip);
-		if (fast !== null) return fast;
+		if (fast !== null) {
+			cachedRateLimitIp = ip;
+			cachedRateLimitKey = fast;
+			return fast;
+		}
 	}
 	if (isIP(ip) !== 6) return ip;
 
@@ -262,10 +275,14 @@ export function toRateLimitKey(ip: string): string {
 	const missing = tail === undefined ? 0 : 8 - headGroups.length - tailGroups.length;
 	const groups = [...headGroups, ...Array.from({ length: missing }, () => "0"), ...tailGroups];
 
-	return `${groups
+	const key = `${groups
 		.slice(0, 4)
 		.map((group) => Number.parseInt(group, 16).toString(16))
 		.join(":")}::/64`;
+	cachedRateLimitIp = ip;
+	cachedRateLimitKey = key;
+
+	return key;
 }
 
 /**

@@ -10,6 +10,7 @@ const OVERFLOW_BUCKET_KEY = "\u0000overflow";
 interface Bucket {
 	startedAt: number;
 	lastAccess: number;
+	accessOrder: number;
 	count: number;
 	windowMs: number;
 }
@@ -22,6 +23,7 @@ interface RateLimitResult {
 
 export class InMemoryRateLimiter {
 	private readonly buckets = new Map<string, Bucket>();
+	private accessCounter = 0;
 	/** Sweeps run from `consume` at most once per cleanup window. A timer would outlive the server's shutdown. */
 	private lastSweepAt = 0;
 	/** The at-cap sweep is throttled too: a flood of new keys must not rescan the full map per request. */
@@ -41,12 +43,12 @@ export class InMemoryRateLimiter {
 			const target = this.buckets.get(targetKey);
 			// The overflow bucket may already hold other clients' requests; add to
 			// its counter instead of replacing it — unless its own window elapsed.
-			if (target && now - target.startedAt < target.windowMs) return this.recordHit(targetKey, target, max, now);
+			if (target && now - target.startedAt < target.windowMs) return this.recordHit(target, max, now);
 
 			return this.startBucket(targetKey, max, windowMs, now);
 		}
 
-		return this.recordHit(key, current, max, now);
+		return this.recordHit(current, max, now);
 	}
 
 	/**
@@ -68,25 +70,20 @@ export class InMemoryRateLimiter {
 	}
 
 	private startBucket(key: string, max: number, windowMs: number, now: number): RateLimitResult {
-		this.buckets.set(key, { startedAt: now, lastAccess: now, count: 1, windowMs });
+		this.buckets.set(key, { startedAt: now, lastAccess: now, accessOrder: ++this.accessCounter, count: 1, windowMs });
 
 		return { allowed: true, remaining: max - 1, resetMs: windowMs };
 	}
 
-	private recordHit(key: string, bucket: Bucket, max: number, now: number): RateLimitResult {
-		// Re-insert to keep LRU order (most recently accessed at the tail).
-		this.buckets.delete(key);
+	private recordHit(bucket: Bucket, max: number, now: number): RateLimitResult {
+		// No relink: Map order does not track recency. evictOldest scans lastAccess/accessOrder instead.
 		bucket.lastAccess = now;
+		bucket.accessOrder = ++this.accessCounter;
 		const resetMs = bucket.windowMs - (now - bucket.startedAt);
 
-		if (bucket.count >= max) {
-			this.buckets.set(key, bucket);
-
-			return { allowed: false, remaining: 0, resetMs };
-		}
+		if (bucket.count >= max) return { allowed: false, remaining: 0, resetMs };
 
 		bucket.count += 1;
-		this.buckets.set(key, bucket);
 
 		return { allowed: true, remaining: max - bucket.count, resetMs };
 	}
@@ -120,7 +117,16 @@ export class InMemoryRateLimiter {
 	}
 
 	evictOldest(): void {
-		const oldestKey = this.buckets.keys().next().value;
+		let oldestKey: string | undefined;
+		let oldestLastAccess = Number.POSITIVE_INFINITY;
+		let oldestAccessOrder = Number.POSITIVE_INFINITY;
+		for (const [key, bucket] of this.buckets) {
+			if (bucket.lastAccess < oldestLastAccess || (bucket.lastAccess === oldestLastAccess && bucket.accessOrder < oldestAccessOrder)) {
+				oldestKey = key;
+				oldestLastAccess = bucket.lastAccess;
+				oldestAccessOrder = bucket.accessOrder;
+			}
+		}
 		if (oldestKey !== undefined) this.buckets.delete(oldestKey);
 	}
 

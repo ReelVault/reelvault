@@ -151,6 +151,7 @@
 
 ### Performance
 
+- **The rate limiter updates buckets without relinking its LRU and memoizes IPv6 keys** – consume at 100 buckets **137 → 11.8 ns** (−91%), IPv6 key derivation **198 → 6.3 ns** (−97%), with identical allow/deny results and eviction choices.
 - **PIN-unlock token verification is memoized** – a verified token is keyed by the token and a tag of the secret, expiring with the token: **945 → 117 ns** per locked-profile check (−87.5%), with rotated secrets and PIN changes still re-locking.
 - **The notification channel limiter prunes its timestamps in place** – no filtered array per decision: **272.8 → 75.6 ns** per decision (−72%), with identical allow/deny verdicts and retained stamps.
 - **The digest flush summarizes buffered items directly** – no temporary objects per item: **13,325 → 5,139 ns** per 1,000-item flush (−61%), with byte-identical digest payloads.

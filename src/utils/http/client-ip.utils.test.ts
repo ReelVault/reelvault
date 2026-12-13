@@ -228,6 +228,18 @@ describe("toRateLimitKey", () => {
 	test("leaves an IPv4 address untouched", () => {
 		expect(toRateLimitKey("192.0.2.10")).toBe("192.0.2.10");
 	});
+
+	test("keeps each IPv6 address on its own /64 key when addresses repeat in alternation", () => {
+		expect(toRateLimitKey("2001:db8:1:2::1")).toBe("2001:db8:1:2::/64");
+		expect(toRateLimitKey("2001:db8:1:2::1")).toBe("2001:db8:1:2::/64");
+		expect(toRateLimitKey("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+		expect(toRateLimitKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:1:2::/64");
+		expect(toRateLimitKey("192.0.2.10")).toBe("192.0.2.10");
+		expect(toRateLimitKey("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+		expect(toRateLimitKey("1:2:3:4:5:6:1.2.3.4")).toBe("1:2:3:4::/64");
+		expect(toRateLimitKey("1:2:3:4:5:6:1.2.3.4")).toBe("1:2:3:4::/64");
+		expect(toRateLimitKey("2001:db8:1:2::1")).toBe("2001:db8:1:2::/64");
+	});
 });
 
 describe("local client address", () => {
