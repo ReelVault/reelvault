@@ -73,14 +73,24 @@ export class SubtitlesService {
 	/**
 	 * The media file a subtitle belongs to, for access checks before its content is read.
 	 * A cached info row already carries the id, so the check costs no database read;
-	 * on a cache miss the stored row is read (and asserted) exactly as `getById` reads it.
+	 * on a cache miss the info cache is loaded (and asserted) once, so the content
+	 * read that follows reuses it instead of reading the row a second time. An
+	 * embedded track whose media file is gone fails that load, but the access
+	 * check must still run before the content read: fall back to the row read
+	 * for the id and let `getContent` raise the media-file error after access.
 	 */
 	async getSubtitleMediaFileId(id: string): Promise<string> {
 		return await runSafely(this, "getSubtitleMediaFileId", async () => {
 			const cached = subtitleInfoCache.getCached(id);
 			if (cached) return cached.mediaFileId;
 
-			return (await this.loadSubtitle(id, () => findSubtitle(id))).mediaFileId;
+			try {
+				return (await subtitleInfoCache.getOrSet(id)).mediaFileId;
+			} catch (error) {
+				if (!isMissingMediaFile(error)) throw error;
+
+				return (await this.loadSubtitle(id, () => findSubtitle(id))).mediaFileId;
+			}
 		});
 	}
 
@@ -296,6 +306,11 @@ export class SubtitlesService {
 
 		return toPublicSubtitle(result);
 	}
+}
+
+/** The info load asserts the subtitle first and an embedded track's media file second, so this error proves the subtitle exists. */
+function isMissingMediaFile(error: unknown): boolean {
+	return error instanceof DomainError && error.code === "entity.not_found" && error.params?.entityType === "Media file";
 }
 
 function findSubtitle(id: string): Promise<SubtitleEntity | undefined> {

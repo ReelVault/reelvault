@@ -12,6 +12,8 @@ import { subtitleVttPath } from "@/modules/subtitles/files/subtitle-path.utils";
 import { subtitleVttPathFor } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { subtitleInfoCache } from "@/modules/subtitles/info/subtitle-info.cache";
 import { subtitleProviderService } from "@/plugins/capabilities/subtitle-provider.service";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { deleteFile } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
@@ -135,6 +137,52 @@ test("getSubtitleMediaFileId throws not found for a missing subtitle", async () 
 		category: "not_found",
 		code: "entity.not_found",
 		params: { entityType: "Subtitle", entityId: "missing" },
+	});
+});
+
+test("a cold media-file lookup and content read read the subtitle row once", async () => {
+	stubExtraction();
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+	const findByPrimaryId = subtitlesRepository.findByPrimaryId.bind(subtitlesRepository);
+	const rowReads = stubMethod(subtitlesRepository, "findByPrimaryId", (params: Parameters<typeof findByPrimaryId>[0]) =>
+		findByPrimaryId(params),
+	);
+	stubs.push(rowReads);
+
+	expect(await subtitlesService.getSubtitleMediaFileId("sub-1")).toBe(mediaFileId);
+	const content = await subtitlesService.getContent("sub-1");
+
+	expect(await content.file.text()).toBe("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nextracted:sub-1:/media/movie.mkv:2\n");
+	expect(rowReads.calls).toHaveLength(1);
+});
+
+test("getSubtitleMediaFileId returns the stored media file id when the embedded media file is gone", async () => {
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+	stubs.push(stubMethod(mediaRepository, "findForSubtitleExtraction", () => Promise.resolve(null)));
+
+	expect(await subtitlesService.getSubtitleMediaFileId("sub-1")).toBe(mediaFileId);
+});
+
+test("getContent throws not found for the missing media file of an embedded track", async () => {
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+	stubs.push(stubMethod(mediaRepository, "findForSubtitleExtraction", () => Promise.resolve(null)));
+
+	await expect(subtitlesService.getContent("sub-1")).rejects.toMatchObject({
+		category: "not_found",
+		code: "entity.not_found",
+		params: { entityType: "Media file", entityId: mediaFileId },
 	});
 });
 

@@ -7,6 +7,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { subtitleContentCache } from "@/modules/subtitles/content/subtitle-content.cache";
 import { subtitlesService } from "@/modules/subtitles/core/subtitles.service";
 import { subtitleInfoCache } from "@/modules/subtitles/info/subtitle-info.cache";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
@@ -51,6 +52,21 @@ async function seedContentWorld(): Promise<void> {
 	await createDirectory(serverConfig.paths.subtitles);
 	await Bun.write(CONTENT_PATH, CONTENT_BODY);
 	await insertSubtitles(client(), [{ id: "sub-1", mediaFileId, language: "eng", format: "vtt", type: "external", filePath: CONTENT_PATH }]);
+}
+
+/** One embedded subtitle of a movie file, served to an unrestricted and a playback-blocked profile. */
+async function seedEmbeddedContentWorld(): Promise<string> {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertUsers(client(), { id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true });
+	await insertProfilePolicies(client(), { id: "policy-block", name: "Blocked", rules: { "playback.block": true } });
+	await insertProfiles(client(), [
+		{ id: "profile-adult", userId: "user-1", name: "Adult" },
+		{ id: "profile-blocked", userId: "user-1", name: "Blocked", policyId: "policy-block" },
+	]);
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/movie.mkv", "meta-content");
+	await insertSubtitles(client(), [{ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 }]);
+
+	return mediaFileId;
 }
 
 function getContent(id: string, profileId: string): Promise<Response> {
@@ -194,6 +210,46 @@ test("answers not found rather than forbidden for a missing subtitle requested b
 	expect(body.status).toBe(404);
 	expect(body.code).toBe("entity.not_found");
 	expect(body.params).toEqual({ entityType: "Subtitle", entityId: "missing" });
+});
+
+test("reads the subtitle row once for a cold content request", async () => {
+	await seedContentWorld();
+	const findByPrimaryId = subtitlesRepository.findByPrimaryId.bind(subtitlesRepository);
+	const rowReads = stubMethod(subtitlesRepository, "findByPrimaryId", (params: Parameters<typeof findByPrimaryId>[0]) =>
+		findByPrimaryId(params),
+	);
+	stubs.push(rowReads);
+
+	const response = await getContent("sub-1", "profile-adult");
+
+	expect(response.status).toBe(200);
+	expect(await response.text()).toBe(CONTENT_BODY);
+	expect(rowReads.calls).toHaveLength(1);
+});
+
+test("answers not found for an embedded track whose media file is gone", async () => {
+	const mediaFileId = await seedEmbeddedContentWorld();
+	stubs.push(stubMethod(mediaRepository, "findForSubtitleExtraction", () => Promise.resolve(null)));
+
+	const response = await getContent("sub-1", "profile-adult");
+	const body = (await response.json()) as { status: number; code: string; params: { entityType: string; entityId: string } };
+
+	expect(response.status).toBe(404);
+	expect(body.status).toBe(404);
+	expect(body.code).toBe("entity.not_found");
+	expect(body.params).toEqual({ entityType: "Media file", entityId: mediaFileId });
+});
+
+test("refuses a blocked profile before reporting the missing media file of an embedded track", async () => {
+	await seedEmbeddedContentWorld();
+	stubs.push(stubMethod(mediaRepository, "findForSubtitleExtraction", () => Promise.resolve(null)));
+
+	const response = await getContent("sub-1", "profile-blocked");
+	const body = (await response.json()) as { status: number; code: string };
+
+	expect(response.status).toBe(403);
+	expect(body.status).toBe(403);
+	expect(body.code).toBe("profile.playback_blocked");
 });
 
 test("answers not found instead of serving cached content after the subtitle is deleted through the service", async () => {
