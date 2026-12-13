@@ -31,7 +31,7 @@ function capture() {
 	const queued: BufferedNotification[] = [];
 	const buffer = new NotificationDeliveryBuffer(
 		(digest) => digests.push(digest),
-		(entry) => queued.push(entry),
+		(entries) => queued.push(...entries),
 	);
 
 	return { buffer, digests, queued };

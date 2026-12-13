@@ -48,7 +48,13 @@ import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { runBeforeNotificationCreate } from "./notification-create.hooks";
-import { episodeLabel, type NotificationEvent, toPluginNotificationCreatedPayload, toRealtimePayload } from "./notification-event.utils";
+import {
+	episodeLabel,
+	type NotificationEvent,
+	toNotificationEvent,
+	toPluginNotificationCreatedPayload,
+	toRealtimePayload,
+} from "./notification-event.utils";
 import { unreadCountCache, unreadCountKey } from "./unread-count.cache";
 
 export type { NotificationEvent } from "./notification-event.utils";
@@ -64,7 +70,7 @@ class NotificationsService {
 	constructor() {
 		this.deliveryBuffer = new NotificationDeliveryBuffer(
 			(digest) => detach(this.deliver(this.publishDigest(digest), "Could not deliver a notification digest")),
-			(item) => detach(this.deliver(this.deliverQueuedItem(item), "Could not deliver a queued notification")),
+			(items) => detach(this.deliver(this.deliverQueuedItems(items), "Could not deliver queued notifications")),
 		);
 	}
 
@@ -211,20 +217,23 @@ class NotificationsService {
 		this.deliverNow(event, await this.mutedTypesFor(digest.profileId));
 	}
 
-	/** A quiet-hours item kept for later is delivered as its original notification. */
-	private async deliverQueuedItem(item: BufferedNotification): Promise<void> {
-		const event: NotificationEvent = {
-			id: item.id,
-			userId: item.userId,
-			profileId: item.profileId,
-			type: item.type,
-			title: item.title,
-			message: item.message,
-			link: item.link,
-			data: item.data,
-			sourcePluginId: item.sourcePluginId,
-		};
-		this.deliverNow(event, await this.mutedTypesFor(item.profileId));
+	/**
+	 * Quiet-hours items kept for later, delivered as their original notifications. One window shares one
+	 * user/profile/category key, so the muted types are read once for the whole window. The buffer's flush
+	 * is synchronous, so this read starts in the same segment in which the old per-item reads all started:
+	 * no preference write can interleave between them, and a hit (or one shared in-flight load on a miss)
+	 * gives every item the same snapshot either way.
+	 */
+	private async deliverQueuedItems(items: readonly BufferedNotification[]): Promise<void> {
+		// An empty window reads no profile and delivers nothing.
+		const mutedTypes = await this.mutedTypesFor(items[0]?.profileId);
+		for (const item of items) {
+			try {
+				this.deliverNow(toNotificationEvent(item), mutedTypes);
+			} catch (error) {
+				this.logger.warn("Could not deliver a queued notification", { error });
+			}
+		}
 	}
 
 	/** Live delivery of a created notification: to its profile (unless muted there), or to the account. */

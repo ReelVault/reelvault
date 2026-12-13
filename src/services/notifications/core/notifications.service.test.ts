@@ -1140,6 +1140,84 @@ describe("notificationsService delivery policy", () => {
 	});
 });
 
+describe("notificationsService quiet-hours flush", () => {
+	function queueQuietHours(): void {
+		const start = new Date(Date.now() - 60 * 60_000);
+		const end = new Date(Date.now() + 60 * 60_000);
+		const fmt = (date: Date) => `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+		systemSettingsStore.setRuntimeValues({
+			"notifications.digestWindowMinutes": 0,
+			"notifications.quietHoursStart": fmt(start),
+			"notifications.quietHoursEnd": fmt(end),
+		});
+	}
+
+	async function createQueued(title: string, type = "new_episode"): Promise<string> {
+		const id = await notificationsService.create({ userId: "user-1", profileId: "profile-1", type, title, data: {} });
+		if (id === null) throw new Error("create returned no notification id");
+
+		return id;
+	}
+
+	test("suppresses the realtime event of the type muted before the flush and delivers the rest of the window", async () => {
+		queueQuietHours();
+		await createQueued("Episode");
+		await createQueued("Library", "library_added");
+		await profilePreferencesRepository.applyUpdate({ profileId: "profile-1", body: { mutedNotificationTypes: "new_episode" } });
+		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
+		stubs.push(sendToProfile);
+
+		await notificationsService.flushPendingDeliveries();
+
+		expect(sendToProfile.calls.map((call) => (call[2] as { type: string }).type)).toEqual(["library_added"]);
+		expect((await storedNotifications()).map((row) => row.type).toSorted()).toEqual(["library_added", "new_episode"]);
+	});
+
+	test("delivers a flushed window whose category was muted after queueing, because delivery mutes by type", async () => {
+		queueQuietHours();
+		await createQueued("Episode");
+		await createQueued("Library", "library_added");
+		await profilePreferencesRepository.applyUpdate({ profileId: "profile-1", body: { mutedNotificationTypes: "library" } });
+		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
+		stubs.push(sendToProfile);
+
+		await notificationsService.flushPendingDeliveries();
+
+		expect(sendToProfile.calls.map((call) => (call[2] as { type: string }).type)).toEqual(["new_episode", "library_added"]);
+	});
+
+	test("keeps delivering the flushed window after a delivery mutes its type", async () => {
+		queueQuietHours();
+		await createQueued("One");
+		await createQueued("Two");
+		await createQueued("Three");
+		let write: ReturnType<typeof profilePreferencesRepository.applyUpdate> | undefined;
+		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => {
+			write ??= profilePreferencesRepository.applyUpdate({ profileId: "profile-1", body: { mutedNotificationTypes: "new_episode" } });
+
+			return 1;
+		});
+		stubs.push(sendToProfile);
+
+		await notificationsService.flushPendingDeliveries();
+		if (!write) throw new Error("delivery never started the preference write");
+		await write;
+
+		expect(sendToProfile.calls.map((call) => (call[2] as { type: string }).type)).toEqual(["new_episode", "new_episode", "new_episode"]);
+		expect(await profilePreferencesRepository.getMutedNotificationTypes({ profileId: "profile-1" })).toEqual(["new_episode"]);
+	});
+
+	test("delivers nothing when a flush finds no queued window", async () => {
+		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
+		stubs.push(sendToProfile);
+
+		await notificationsService.flushPendingDeliveries();
+
+		expect(sendToProfile.calls).toEqual([]);
+		expect(await storedNotifications()).toEqual([]);
+	});
+});
+
 describe("notificationsService pending deliveries at shutdown", () => {
 	/** Queues one new episode for the digest window, so the next flush delivers it as a digest. */
 	async function queueDigestEpisode(id: string, showTitle: string): Promise<void> {

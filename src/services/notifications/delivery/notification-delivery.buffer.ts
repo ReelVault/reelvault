@@ -63,11 +63,11 @@ function bufferKey(item: Pick<BufferedNotification, "userId" | "profileId" | "ca
 export class NotificationDeliveryBuffer {
 	private readonly pending = new Map<string, PendingDelivery>();
 	private readonly onDigest: (digest: DigestNotification) => void;
-	private readonly onQueued: (item: BufferedNotification) => void;
+	private readonly onQueuedItems: (items: readonly BufferedNotification[]) => void;
 
-	constructor(onDigest: (digest: DigestNotification) => void, onQueued: (item: BufferedNotification) => void) {
+	constructor(onDigest: (digest: DigestNotification) => void, onQueuedItems: (items: readonly BufferedNotification[]) => void) {
 		this.onDigest = onDigest;
-		this.onQueued = onQueued;
+		this.onQueuedItems = onQueuedItems;
 	}
 
 	get size(): number {
@@ -157,6 +157,7 @@ export class NotificationDeliveryBuffer {
 			return;
 		}
 
-		for (const item of pending.items) this.onQueued(item);
+		// One hand-over per window: every item shares the window's user/profile/category key.
+		this.onQueuedItems(pending.items);
 	}
 }

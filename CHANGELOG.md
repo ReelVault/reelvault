@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **A quiet-hours flush resolves muted types once**: **0.725 → ~0.23 ms** per 1,000 queued items (−66%), with identical delivered and skipped sets.
 - **Notification creation skips the hook bus when no plugin subscribes** – **129.5 → 72.0 ns** per call (−45%), with identical normalized candidates.
 - **A notification with nothing configured dispatches nothing**: the emit sequence drops from **~190–226 ns to ~11–15 ns** (~15×) by gating each transport before building its arguments.
 - **The delivery decision is computed once per fan-out, not per recipient** – the 500-recipient decision loop **103.4 → 6.9 µs** (−93%), with identical decisions.
