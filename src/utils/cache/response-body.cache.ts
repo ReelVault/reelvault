@@ -185,14 +185,19 @@ export function setCachedResponseBody(key: string, entry: CachedResponseBody): v
 	else profileKeyIndex.set(profileId, new Set([key]));
 }
 
-/** Caches an uncompressed aggregation body unless it exceeds RESPONSE_BODY_CACHE_MAX_BYTES. */
-export function setEtagResponseBody(key: string, body: string, etag: string): void {
+/**
+ * Caches an uncompressed aggregation body unless it exceeds
+ * RESPONSE_BODY_CACHE_MAX_BYTES, returning the stored bytes so the caller can
+ * serve them without encoding the same body a second time. Undefined when the
+ * body was not stored (oversized): the caller then serves the string as before.
+ */
+export function setEtagResponseBody(key: string, body: string, etag: string): Uint8Array<ArrayBuffer> | undefined {
 	// UTF-8 bytes are never fewer than the string's code units, so this pre-check
 	// skips the encode for bodies that cannot fit anyway.
-	if (body.length > RESPONSE_BODY_CACHE_MAX_BYTES) return;
+	if (body.length > RESPONSE_BODY_CACHE_MAX_BYTES) return undefined;
 
 	const bytes = Buffer.from(body, "utf8");
-	if (bytes.byteLength > RESPONSE_BODY_CACHE_MAX_BYTES) return;
+	if (bytes.byteLength > RESPONSE_BODY_CACHE_MAX_BYTES) return undefined;
 
 	setCachedResponseBody(key, {
 		etag,
@@ -201,6 +206,8 @@ export function setEtagResponseBody(key: string, body: string, etag: string): vo
 		expiresAt: Date.now() + ETAG_BODY_CACHE_TTL_MS,
 		encoded: new Map(),
 	});
+
+	return bytes;
 }
 
 let invalidationEpoch = 0;

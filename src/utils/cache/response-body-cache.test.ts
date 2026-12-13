@@ -198,6 +198,30 @@ describe("cache entries", () => {
 	});
 });
 
+describe("setEtagResponseBody stored bytes", () => {
+	test("returns the stored bytes for a body under the cap", () => {
+		const key = cacheKey("/v1/etag-bytes");
+		const returned = setEtagResponseBody(key, '{"run":1}', '"etag-1"');
+
+		expect(returned?.byteLength).toBe(9);
+		expect(returned).toEqual(new TextEncoder().encode('{"run":1}'));
+		expect(getCachedResponseBody(key)?.body).toEqual(new TextEncoder().encode('{"run":1}'));
+	});
+
+	test("returns undefined for bodies over the cap, by characters or by UTF-8 bytes", () => {
+		const byCharacters = "x".repeat(524_289);
+		// 300_000 characters but 600_000 UTF-8 bytes: over the cap once encoded.
+		const byBytes = "é".repeat(300_000);
+		const charsKey = cacheKey("/v1/etag-over-chars");
+		const bytesKey = cacheKey("/v1/etag-over-bytes");
+
+		expect(setEtagResponseBody(charsKey, byCharacters, "over-chars")).toBeUndefined();
+		expect(setEtagResponseBody(bytesKey, byBytes, "over-bytes")).toBeUndefined();
+		expect(getCachedResponseBody(charsKey)).toBeUndefined();
+		expect(getCachedResponseBody(bytesKey)).toBeUndefined();
+	});
+});
+
 describe("catalog list flushes", () => {
 	const catalogLists = [
 		"/v1/people?limit=20",

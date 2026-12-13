@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **A compressible ETag miss encodes its body once** – paired saving **3–4.4 µs** at 10 KB and **8.5–11.4 µs** at 200 KB (gzip), with identical ETags and bytes.
 - **Cached JSON responses reuse their Headers** – cache hit **721 → 281 ns** (−61%), 304 revalidation **585 → 215 ns** (−63%), with identical headers in identical order.
 - **Binary routes stop running a cache lookup that can never hit** – subtitles **−0.4 µs** per request, images within drift, dedupe and Vary unchanged.
 - **The compat layer marks deprecation on the response it already has** – **670 → 70 ns** per legacy answer (~91%), with byte-identical responses.

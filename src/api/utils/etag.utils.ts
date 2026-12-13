@@ -197,7 +197,12 @@ export async function withEtagResponse<T>(
 	const body = JSON.stringify(resolved);
 	const etag = jsonEtag(body);
 
-	if (cacheKey) setEtagResponseBody(cacheKey, body, etag);
+	if (cacheKey) {
+		// Serve the stored bytes: encoding the string again in buildJsonResponse
+		// (or in the Response constructor) would encode a compressible miss twice.
+		const stored = setEtagResponseBody(cacheKey, body, etag);
+		if (stored) return await respond(stored, etag, stored.byteLength);
+	}
 
 	return await respond(body, etag);
 }

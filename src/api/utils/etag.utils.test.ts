@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
-import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+import { getCachedResponseBody, invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+import { requestIdentityKey } from "@/utils/http/http.utils";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { buildJsonResponse, withEtagResponse } from "./etag.utils";
 
@@ -307,6 +308,43 @@ describe("withEtagResponse body cache", () => {
 		// Not cached: the second call had to run the loader again.
 		expect(run).toBe(2);
 	});
+});
+
+describe("withEtagResponse compressible cacheable misses", () => {
+	test.each([{ encoding: "gzip" }, { encoding: "br" }, { encoding: "zstd" }] as const)(
+		"encodes the miss body exactly once and serves the stored bytes ($encoding)",
+		async ({ encoding }) => {
+			const text = "reelvault".repeat(400);
+			const expectedBody = `{"text":"${text}"}`;
+			const decompressors = {
+				gzip: (bytes: Uint8Array) => gunzipSync(bytes).toString("utf-8"),
+				br: (bytes: Uint8Array) => brotliDecompressSync(bytes).toString("utf-8"),
+				zstd: (bytes: Uint8Array) => Bun.zstdDecompressSync(bytes).toString("utf-8"),
+			} as const;
+			const options = { profileId: "profile-encode-once" };
+			const request = makeRequest({ "accept-encoding": encoding });
+			const key = requestIdentityKey(request, options);
+
+			// The encode itself is the invariant here (a second UTF-8 encode of the
+			// same string on every compressible miss); the response outcome below
+			// pins what the single encode must still produce.
+			const fromSpy = spyOn(Buffer, "from");
+			try {
+				const response = await withEtagResponse(request, setHeaders(), () => Promise.resolve({ text }), options);
+				// Every string-input Buffer.from on this path is a UTF-8 encode of the body.
+				const utf8Encodes = fromSpy.mock.calls.filter(([input]) => typeof input === "string").length;
+
+				expect(utf8Encodes).toBe(1);
+				expect(response.status).toBe(200);
+				expect(response.headers.get("Content-Encoding")).toBe(encoding);
+				expect(response.headers.get("ETag")).toBe('"4b45cdfad0815519"');
+				expect(decompressors[encoding](new Uint8Array(await response.arrayBuffer()))).toBe(expectedBody);
+				expect(getCachedResponseBody(key)?.body).toEqual(new TextEncoder().encode(expectedBody));
+			} finally {
+				fromSpy.mockRestore();
+			}
+		},
+	);
 });
 
 test("a unicode body round-trips byte-identical from the cache with the same etag and variants, and still answers 304", async () => {
