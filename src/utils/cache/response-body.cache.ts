@@ -1,6 +1,7 @@
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { createLeadingTrailingCoalescer } from "@/utils/async/coalesce.utils";
 import { KIB, MIB } from "@/utils/bytes/bytes.utils";
+import { createHash } from "@/utils/crypto/crypto.utils";
 import { MemoryCache } from "./memory.cache";
 
 /**
@@ -48,7 +49,8 @@ const RESPONSE_BODY_HEAP_FACTOR_DENOMINATOR = 10;
 /**
  * Fixed heap per entry beyond its bytes: the cache-entry and body objects, the
  * byte-array and variants-map wrappers, the etag, and a typical retained key
- * (path+query+cookie, held by the cache map, the entry and the profile index).
+ * (path+query plus hashed credential segments and profile id, held by the
+ * cache map, the entry and the profile index).
  * Measured retention of a 220-byte body is ~790 B with a ~200-char key and
  * ~600 B with a 16-char key — ~360 B of structures plus ~1 B per key character.
  * `weigh` receives only the value, so the key's own length cannot be charged
@@ -148,11 +150,20 @@ export function createResponseBodyCache(options: ResponseBodyCacheOptions = {}):
  */
 const responseBodyCache = createResponseBodyCache();
 
+/** SHA-256 hex of a credential segment; empty stays empty so anonymous keys keep their shape. */
+function hashCredentialSegment(value: string): string {
+	if (!value) return "";
+
+	return createHash("sha256").update(value).digest("hex");
+}
+
 /**
  * Path+query+identity key. The cookie (session), resolved profile id and
  * `x-api-key` make the key per-identity, so per-user payloads never leak
  * between sessions, profiles or machine API keys, and per-profile writes can
- * invalidate precisely. The profile id stays the third segment — the profile
+ * invalidate precisely. Credential segments are stored only as SHA-256 hex —
+ * the raw cookie, Authorization header and API key never become cache or
+ * dedup map keys. The profile id stays the third segment — the profile
  * index parses it by position.
  */
 export function responseCacheKey(parts: {
@@ -162,7 +173,7 @@ export function responseCacheKey(parts: {
 	auth: string;
 	apiKey: string;
 }): string {
-	return `${parts.pathWithQuery}${KEY_SEGMENT_SEPARATOR}${parts.cookie}${KEY_SEGMENT_SEPARATOR}${parts.profileId}${KEY_SEGMENT_SEPARATOR}${parts.auth}${KEY_SEGMENT_SEPARATOR}${parts.apiKey}`;
+	return `${parts.pathWithQuery}${KEY_SEGMENT_SEPARATOR}${hashCredentialSegment(parts.cookie)}${KEY_SEGMENT_SEPARATOR}${parts.profileId}${KEY_SEGMENT_SEPARATOR}${hashCredentialSegment(parts.auth)}${KEY_SEGMENT_SEPARATOR}${hashCredentialSegment(parts.apiKey)}`;
 }
 
 export function responseBodyCacheTtlMs(maxAgeSeconds: number): number {

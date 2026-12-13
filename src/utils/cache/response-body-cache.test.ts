@@ -43,8 +43,8 @@ afterEach(() => {
 	setSystemTime();
 });
 
-// Golden keys captured from the array-join implementation before the
-// template-literal change: segment order is path, cookie, profile, auth, api key.
+// Golden keys: segment order is path, cookie, profile, auth, api key, and the
+// credential segments are SHA-256 hex of their raw values (empty stays empty).
 describe("responseCacheKey literal keys", () => {
 	const cases: ReadonlyArray<{
 		name: string;
@@ -59,7 +59,8 @@ describe("responseCacheKey literal keys", () => {
 		{
 			name: "distinct single-letter segments",
 			parts: { pathWithQuery: "p", cookie: "c", profileId: "pr", auth: "a", apiKey: "k" },
-			expected: "p\u0000c\u0000pr\u0000a\u0000k",
+			expected:
+				"p\u00002e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6\u0000pr\u0000ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb\u00008254c329a92850f6d539dd376f4816ee2764517da5e0235514af433164480d7a",
 		},
 		{
 			name: "every segment present",
@@ -70,17 +71,19 @@ describe("responseCacheKey literal keys", () => {
 				auth: "Bearer token",
 				apiKey: "machine-key",
 			},
-			expected: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+			expected:
+				"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 		},
 		{
 			name: "an empty path with no auth or api key",
 			parts: { pathWithQuery: "/", cookie: "c", profileId: "p", auth: "", apiKey: "" },
-			expected: "/\u0000c\u0000p\u0000\u0000",
+			expected: "/\u00002e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6\u0000p\u0000\u0000",
 		},
 		{
 			name: "percent-encoded and repeated query parameters",
 			parts: { pathWithQuery: "/v1/items/%20x?q=%C3%A9&tag=a&tag=b", cookie: "", profileId: "", auth: "Bearer t", apiKey: "" },
-			expected: "/v1/items/%20x?q=%C3%A9&tag=a&tag=b\u0000\u0000\u0000Bearer t\u0000",
+			expected:
+				"/v1/items/%20x?q=%C3%A9&tag=a&tag=b\u0000\u0000\u000063a25a26464c310e30f3e4f90b7f2153a2aac6e236fd9d9e8782bd4139df0c26\u0000",
 		},
 		{
 			name: "profile cookies in the cookie segment and a resolved profile",
@@ -91,12 +94,31 @@ describe("responseCacheKey literal keys", () => {
 				auth: "",
 				apiKey: "k",
 			},
-			expected: "/v1/me/playback-progress\u0000session=abc; current_profile_id=profile-1\u0000profile-9\u0000\u0000k",
+			expected:
+				"/v1/me/playback-progress\u0000f56184744ed2778fbed0d15b77b36914d3d1683eb9fd1ef44a749acff5ed828d\u0000profile-9\u0000\u00008254c329a92850f6d539dd376f4816ee2764517da5e0235514af433164480d7a",
 		},
 	];
 
 	test.each(cases)("builds the literal key for $name", ({ parts, expected }) => {
 		expect(responseCacheKey(parts)).toBe(expected);
+	});
+
+	test("keeps raw credentials out of the stored key while identical requests share one key", () => {
+		const parts = {
+			pathWithQuery: "/v1/items?page=2",
+			cookie: "better-auth.session_token=raw-session-secret",
+			profileId: "profile-1",
+			auth: "Bearer raw-auth-secret",
+			apiKey: "raw-api-secret",
+		};
+
+		const key = responseCacheKey(parts);
+
+		expect(key).not.toContain("raw-session-secret");
+		expect(key).not.toContain("raw-auth-secret");
+		expect(key).not.toContain("raw-api-secret");
+		expect(responseCacheKey(parts)).toBe(key);
+		expect(key.startsWith("/v1/items?page=2\u0000")).toBe(true);
 	});
 });
 

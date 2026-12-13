@@ -17,9 +17,9 @@ const identityCaseBaseHeaders = {
 	"x-api-key": "machine-key",
 };
 
-// Golden matrix captured from the array-join implementation before the
-// template-literal / cross-slot derivation change: every key must stay
-// byte-identical in both slot orders (plain-first and method-first).
+// Golden matrix: segment order is path, cookie, profile, auth, api key, with
+// credential segments as SHA-256 hex; every key must stay byte-identical in
+// both slot orders (plain-first and method-first).
 const identityCases: ReadonlyArray<{
 	name: string;
 	url: string;
@@ -34,80 +34,100 @@ const identityCases: ReadonlyArray<{
 		url: "http://localhost/v1/items?page=2&limit=20",
 		method: "GET",
 		headers: identityCaseBaseHeaders,
-		plain: "/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2&limit=20\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?page=2&limit=20\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "a POST with every credential",
 		url: "http://localhost/v1/items?page=2&limit=20",
 		method: "POST",
 		headers: identityCaseBaseHeaders,
-		plain: "/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "POST:/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2&limit=20\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"POST:/v1/items?page=2&limit=20\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "a HEAD with every credential",
 		url: "http://localhost/v1/items?page=2&limit=20",
 		method: "HEAD",
 		headers: identityCaseBaseHeaders,
-		plain: "/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "HEAD:/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2&limit=20\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"HEAD:/v1/items?page=2&limit=20\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "an OPTIONS with every credential",
 		url: "http://localhost/v1/items?page=2&limit=20",
 		method: "OPTIONS",
 		headers: identityCaseBaseHeaders,
-		plain: "/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "OPTIONS:/v1/items?page=2&limit=20\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2&limit=20\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"OPTIONS:/v1/items?page=2&limit=20\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "query parameters in a-then-b order",
 		url: "http://localhost/v1/items?a=1&b=2",
 		method: "GET",
 		headers: identityCaseBaseHeaders,
-		plain: "/v1/items?a=1&b=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?a=1&b=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?a=1&b=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?a=1&b=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "query parameters in b-then-a order",
 		url: "http://localhost/v1/items?b=2&a=1",
 		method: "GET",
 		headers: identityCaseBaseHeaders,
-		plain: "/v1/items?b=2&a=1\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?b=2&a=1\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?b=2&a=1\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?b=2&a=1\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "repeated query parameters",
 		url: "http://localhost/v1/items?tag=a&tag=b&tag=a",
 		method: "GET",
 		headers: identityCaseBaseHeaders,
-		plain: "/v1/items?tag=a&tag=b&tag=a\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?tag=a&tag=b&tag=a\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?tag=a&tag=b&tag=a\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?tag=a&tag=b&tag=a\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "an empty path",
 		url: "http://localhost",
 		method: "GET",
 		headers: identityCaseBaseHeaders,
-		plain: "/\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "an empty path with a query",
 		url: "http://localhost?x=1",
 		method: "GET",
 		headers: identityCaseBaseHeaders,
-		plain: "/?x=1\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/?x=1\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/?x=1\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/?x=1\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "percent-encoded path and query values",
 		url: "http://localhost/v1/items/%20spaced%2Fslash?q=%C3%A9+%2B&empty=",
 		method: "GET",
 		headers: identityCaseBaseHeaders,
-		plain: "/v1/items/%20spaced%2Fslash?q=%C3%A9+%2B&empty=\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items/%20spaced%2Fslash?q=%C3%A9+%2B&empty=\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items/%20spaced%2Fslash?q=%C3%A9+%2B&empty=\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items/%20spaced%2Fslash?q=%C3%A9+%2B&empty=\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "a resolved profile overriding the header profile",
@@ -115,8 +135,10 @@ const identityCases: ReadonlyArray<{
 		method: "GET",
 		headers: identityCaseBaseHeaders,
 		profileId: "profile-resolved",
-		plain: "/v1/items?page=2\u0000session=abc\u0000profile-resolved\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-resolved\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-resolved\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-resolved\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "an empty resolved profile overriding the header profile",
@@ -124,24 +146,28 @@ const identityCases: ReadonlyArray<{
 		method: "GET",
 		headers: identityCaseBaseHeaders,
 		profileId: "",
-		plain: "/v1/items?page=2\u0000session=abc\u0000\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "profile cookies in the cookie header",
 		url: "http://localhost/v1/items?page=2",
 		method: "GET",
 		headers: { cookie: "session=abc; current_profile_id=profile-1; profile_unlock=token-1", authorization: "Bearer token" },
-		plain: "/v1/items?page=2\u0000session=abc; current_profile_id=profile-1; profile_unlock=token-1\u0000\u0000Bearer token\u0000",
-		withMethod: "GET:/v1/items?page=2\u0000session=abc; current_profile_id=profile-1; profile_unlock=token-1\u0000\u0000Bearer token\u0000",
+		plain:
+			"/v1/items?page=2\u0000ca4ab993b519bc92eaf8f7529d3cac0026f34ef14aa78c113de7e99064264b12\u0000\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u0000",
+		withMethod:
+			"GET:/v1/items?page=2\u0000ca4ab993b519bc92eaf8f7529d3cac0026f34ef14aa78c113de7e99064264b12\u0000\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u0000",
 	},
 	{
 		name: "no cookie header",
 		url: "http://localhost/v1/items?page=2",
 		method: "GET",
 		headers: { authorization: "Bearer token" },
-		plain: "/v1/items?page=2\u0000\u0000\u0000Bearer token\u0000",
-		withMethod: "GET:/v1/items?page=2\u0000\u0000\u0000Bearer token\u0000",
+		plain: "/v1/items?page=2\u0000\u0000\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u0000",
+		withMethod: "GET:/v1/items?page=2\u0000\u0000\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u0000",
 	},
 	{
 		name: "no credentials at all",
@@ -156,48 +182,60 @@ const identityCases: ReadonlyArray<{
 		url: "http://localhost/v1/items?page=2",
 		method: "GET",
 		headers: { ...identityCaseBaseHeaders, "accept-encoding": "gzip" },
-		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "a br Accept-Encoding offer",
 		url: "http://localhost/v1/items?page=2",
 		method: "GET",
 		headers: { ...identityCaseBaseHeaders, "accept-encoding": "br" },
-		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "an application/json Accept offer",
 		url: "http://localhost/v1/items?page=2",
 		method: "GET",
 		headers: { ...identityCaseBaseHeaders, accept: "application/json" },
-		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "a text/html Accept offer",
 		url: "http://localhost/v1/items?page=2",
 		method: "GET",
 		headers: { ...identityCaseBaseHeaders, accept: "text/html" },
-		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "a Vary request header",
 		url: "http://localhost/v1/items?page=2",
 		method: "GET",
 		headers: { ...identityCaseBaseHeaders, vary: "Accept-Encoding" },
-		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 	{
 		name: "range and validator request headers",
 		url: "http://localhost/v1/items?page=2",
 		method: "GET",
 		headers: { ...identityCaseBaseHeaders, "if-none-match": '"abc"', range: "bytes=0-99", "if-range": '"xyz"' },
-		plain: "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
-		withMethod: "GET:/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key",
+		plain:
+			"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		withMethod:
+			"GET:/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 	},
 ];
 
@@ -209,8 +247,9 @@ describe("requestIdentityKey", () => {
 		"x-profile-id": "profile-1",
 		"x-api-key": "machine-key",
 	};
-	// The key segments are joined with a NUL, in the order path, cookie, profile, auth, api key.
-	const headerProfileKey = "/v1/items?page=2\u0000session=abc\u0000profile-1\u0000Bearer token\u0000machine-key";
+	// The key segments are joined with a NUL, in the order path, cookie, profile, auth, api key; credentials are SHA-256 hex.
+	const headerProfileKey =
+		"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-1\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034";
 
 	it("scopes the key by path, credentials and the header profile", () => {
 		const key = requestIdentityKey(new Request(url, { headers }));
@@ -225,7 +264,9 @@ describe("requestIdentityKey", () => {
 
 		expect(getKey).toBe(`GET:${headerProfileKey}`);
 		expect(headKey).toBe(`HEAD:${headerProfileKey}`);
-		expect(resolvedProfileKey).toBe("/v1/items?page=2\u0000session=abc\u0000profile-2\u0000Bearer token\u0000machine-key");
+		expect(resolvedProfileKey).toBe(
+			"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-2\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
+		);
 	});
 
 	it("reuses the key built earlier in the same request for the same identity", () => {
@@ -238,7 +279,7 @@ describe("requestIdentityKey", () => {
 		expect(repeated).toBe(headerProfileKey);
 		expect(withMethod).toBe(`GET:${headerProfileKey}`);
 		expect(requestIdentityKey(request, { profileId: "profile-2" })).toBe(
-			"/v1/items?page=2\u0000session=abc\u0000profile-2\u0000Bearer token\u0000machine-key",
+			"/v1/items?page=2\u0000a47daa9671e781e941fe41c1fd65a2115d045c0f02f061b11e8511a512278a79\u0000profile-2\u0000b22ac30e61f624d5d9ecfaec62edc932976e15d2f1599809297f5422ed3b396b\u000007e9236af2ff422fe354b6152f4f57b73f956d59d8fa22632d3965259c1e1034",
 		);
 	});
 
