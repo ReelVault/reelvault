@@ -2,6 +2,7 @@
 
 ### Features
 
+- **A second server instance refuses to start** - Starting ReelVault while another instance is already running now fails immediately, naming the running process, instead of opening the same database and logs. A lock left behind by a crashed process is taken over automatically on the next start.
 - **A profile is core by default** - `GET /me/profiles/:id` returns the profile row and adds each related part only when `include` asks for it.
 - **A user is core by default** - `GET /admin/users/:id` returns the user row and adds its profiles only when `include` asks for them.
 - **A plugin is core by default** - `GET /plugins/:id` returns the plugin row and adds each related part only when `include` asks for it.

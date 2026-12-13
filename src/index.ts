@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import {
 	type FfmpegCapabilities,
 	initializeFfmpegCapabilities,
@@ -32,6 +33,7 @@ import { secureCookiesWarningNeeded } from "@/utils/http/cookie-scheme.utils";
 import { isUsableOriginEntry } from "@/utils/http/origin-trust.utils";
 import { closeBulkDownloadFetchSession } from "@/utils/http/url-guard.utils";
 import { flushLogs, logger, setLogLevel } from "@/utils/logging/logger.utils";
+import { acquireInstanceLock, INSTANCE_LOCK_FILE_NAME, releaseInstanceLock } from "@/utils/process/instance-lock.utils";
 import { createHttpApp } from "./api/http-app.factory";
 import { env } from "./config/env.config";
 import { serverConfig } from "./config/server/server.config";
@@ -76,6 +78,9 @@ const FFMPEG_MAJOR_VERSION_REGEX = /^n?(\d+)/;
 
 /** Wildcard binds are reachable from any network the host is on. */
 const PUBLIC_BIND_HOSTS: ReadonlySet<string> = new Set(["0.0.0.0", "::", "*"]);
+
+/** Single-instance lock in the data directory; acquired before the database opens, released last at shutdown. */
+const INSTANCE_LOCK_PATH = join(env.ROOT_DIR, INSTANCE_LOCK_FILE_NAME);
 
 // Per-step shutdown budgets. The global timer is derived from their sum (plus
 // the final log flush and a margin) so one slow step cannot skip the FFmpeg
@@ -348,6 +353,10 @@ async function startServices(): Promise<void> {
 
 async function setupServer(): Promise<void> {
 	try {
+		// Refuse a second instance before anything touches the database or the
+		// log files: a taken port is only discovered at listen, long after the
+		// migrations have run. A lock left by a crashed process is taken over.
+		acquireInstanceLock(INSTANCE_LOCK_PATH);
 		// awaits: sequential — each step needs the state the one before it sets up,
 		// except the capability probe below, which needs only the loaded settings
 		// and is awaited in checkDependencies.
@@ -540,6 +549,16 @@ const shutdownSteps: ShutdownStep[] = [
 		name: "database",
 		message: "Closing database...",
 		run: () => databaseFactory.shutdown(),
+		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+	},
+	// Released last: the lock stays held across the whole shutdown so a
+	// replacement instance cannot start (and touch the database) while this
+	// one is still closing. A crash skips this step; the stale pid is then
+	// taken over by the next start.
+	{
+		name: "instance-lock",
+		message: "Releasing instance lock...",
+		run: () => releaseInstanceLock(INSTANCE_LOCK_PATH),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
 	},
 ];

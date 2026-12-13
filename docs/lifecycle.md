@@ -49,6 +49,7 @@ Steps run in array order. Each step has its own budget; the global timer is the 
 | 18  | `plugins`                 | `onDisable`/`onUnload`/`dispose`     | Plugins get their teardown while the database is still open.                                                                    |
 | 19  | `bulk-download-pool`      | Idle bulk-download sockets           | HTTP and workers have stopped, so no download is in flight; the sockets self-expire in 30 s regardless.                         |
 | 20  | `database`                | SQLite connection                    | Nothing writes after it.                                                                                                        |
+| 21  | `instance-lock`           | Single-instance pid lock             | Held across the whole shutdown so a replacement cannot touch the database while this closes; a crash leaves it for stale takeover. |
 
 Steps 8–11 (`library-watchers`, `resource-allocator`, `system-resources`, `server-rescue`) run concurrently: each only stops its own timers/watchers (the allocator flushes one metrics row before the database closes), keeps its own budget, and the group settles before step 12. Every other boundary stays sequential.
 
