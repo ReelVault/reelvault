@@ -18,6 +18,7 @@ import { seasonsRoutes } from "@/api/routes/v1/catalog/seasons.routes";
 import { downloadsRoutes } from "@/api/routes/v1/downloads/downloads.routes";
 import { librariesRoutes } from "@/api/routes/v1/libraries/libraries.routes";
 import { imagesRoutes } from "@/api/routes/v1/media/images.routes";
+import { markersRoutes } from "@/api/routes/v1/media/markers.routes";
 import { mediaFilesRoutes } from "@/api/routes/v1/media/media-files.routes";
 import { subtitleProvidersRoutes, subtitlesRoutes } from "@/api/routes/v1/media/subtitles.routes";
 import { notificationsRoutes, pushDevicesRoutes } from "@/api/routes/v1/notifications/notifications.routes";
@@ -67,6 +68,7 @@ export const v1Routes = new Elysia()
 	// Media Files
 	.use(librariesRoutes)
 	.use(mediaFilesRoutes)
+	.use(markersRoutes)
 	.use(playbackSessionsRoutes)
 	.use(mePlaybackSessionsRoutes)
 	.use(castStreamRoutes)

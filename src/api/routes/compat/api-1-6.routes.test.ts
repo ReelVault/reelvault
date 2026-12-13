@@ -603,6 +603,16 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
+test("the 1.6 marker list answers from the top-level markers route", async () => {
+	const cookie = await signInLegacyAdmin("admin-markers", "profile-admin-markers", "admin-markers-test");
+
+	const response = await legacy("GET", "/media-files/markers", undefined, cookie);
+	const body = (await response.json()) as { data: unknown[] };
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([]);
+});
+
 test("the 1.6 person refresh-image route refreshes the artwork through the refresh body", async () => {
 	const cookie = await signInLegacyAdmin("admin-person", "profile-admin-person", "admin-person-test");
 	await insertPeople(client(), { id: "p-1", stableKey: "person:ann", name: "Ann" });

@@ -30,6 +30,7 @@
 - **The downloads list is core by default** - `GET /me/downloads` returns the job row and adds its pin and display fields only when `include=display` asks for them.
 - **Announcement writes are one upsert** - `PUT /admin/announcement` creates or patches the banner, replacing `POST`, and the old path stays served for 1.6 clients.
 - **A full media refresh is one bulk call** - `POST /media-files/bulk-refresh` takes `{ ids }` or `{ all: true }`, replacing `POST /media-files/refresh`, and the old path stays served for 1.6 clients.
+- **Timeline markers are a top-level resource** - `GET /markers`, `GET /markers/export` and `POST /markers/import` replace their `/media-files` sub-paths, which stay served for 1.6 clients.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.

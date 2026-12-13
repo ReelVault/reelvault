@@ -84,4 +84,8 @@ export const SYSTEM_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("POST", "/admin/workers/operations/cancel-all", "/admin/operations/bulk-cancel", { body: withBody({ all: true }) }),
 	moved("POST", "/media-files/:mediaFileId/scan", "/media-files/:mediaFileId/verify"),
 	moved("POST", "/media-files/refresh", "/media-files/bulk-refresh", { body: () => ({ all: true }) }),
+	// Timeline markers are a top-level resource, not a media-files sub-path.
+	moved("GET", "/media-files/markers", "/markers"),
+	moved("GET", "/media-files/markers/export", "/markers/export"),
+	moved("POST", "/media-files/markers/import", "/markers/import", { raw: true }),
 ];

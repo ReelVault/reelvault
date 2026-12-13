@@ -4,12 +4,10 @@ import {
 	BulkRefreshBodySchema,
 	BulkRefreshResultSchema,
 	CreateMediaFileSchema,
-	MarkerImportResultSchema,
 	MediaChapterSchema,
 	MediaFileFiltersSchema,
 	MediaFileScanResultSchema,
 	MediaFileSortingSchema,
-	MediaMarkerFiltersSchema,
 	MediaMarkerSchema,
 	type MetadataState,
 	OperationQueuedResponseSchema,
@@ -23,14 +21,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import {
-	BinaryResponseSchema,
-	ClampedNumeric,
-	commonModel,
-	FieldsSchema,
-	listQuerySchema,
-	ROUTE_ERRORS,
-} from "@/api/schemas/common/common.schema";
+import { BinaryResponseSchema, commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MediaFileArtifactParams, MediaFileIdParams } from "@/api/schemas/common/route-params.schema";
 import {
 	MediaFileByIdWithTechnicalStreamsSchema,
@@ -39,7 +30,6 @@ import {
 } from "@/api/schemas/media/media-file-technical.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
-import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import {
 	mediaFileActions,
 	type ResourceActionContext,
@@ -238,59 +228,6 @@ export const mediaFilesRoutes = new Elysia({
 			detail: {
 				description:
 					"Queue a technical refresh for up to 50 media files in one request, each id reporting whether it was queued, or for all media files with `{ all: true }`, which answers the queued operation instead.",
-			},
-		},
-	)
-	.get(
-		"/markers/export",
-		async ({ query }) => {
-			const text = await mediaService.exportMarkers(query);
-
-			return attachmentResponse(text, { filename: "media-markers.ndjson", contentType: "application/x-ndjson; charset=utf-8" });
-		},
-		{
-			adminOnly: true,
-			query: MediaMarkerFiltersSchema,
-			// Attachment download: the handler returns a Response, not JSON.
-			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
-			detail: {
-				description:
-					"Download every timeline marker matching the filters as NDJSON, one marker per line, for backup or for moving them to another server.",
-			},
-		},
-	)
-	.post(
-		"/markers/import",
-		async ({ body, user, request }) => {
-			return await mediaService.importMarkers(body, actorContext({ user, request }));
-		},
-		{
-			rateLimit: routeLimit("media-file-markers-import", 10),
-			adminOnly: true,
-			// Sent as text/plain; a larger file than this is refused by the schema.
-			body: t.String({ maxLength: 10_000_000 }),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: MarkerImportResultSchema },
-			detail: {
-				description:
-					"Replace the timeline markers of every media file named in an NDJSON body (text/plain). The whole file is checked before anything is written.",
-			},
-		},
-	)
-	.get(
-		"/markers",
-		async ({ query }) => {
-			return await mediaService.listAllMarkers(query);
-		},
-		{
-			adminOnly: true,
-			query: t.Composite([
-				t.Object({ page: t.Optional(t.Integer({ minimum: 1 })), limit: t.Optional(ClampedNumeric(1, 1000)) }),
-				MediaMarkerFiltersSchema,
-			]),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: PaginatedResponseSchema(MediaMarkerSchema) },
-			detail: {
-				description:
-					"List timeline markers across all media files (admin). `type`, `source` and `q` filter and `limit` sets the page size and `page` picks the page; the filters run in the database query.",
 			},
 		},
 	)
