@@ -63,21 +63,23 @@ export async function loadLibraryStats(libraryIds: readonly string[], tx?: Datab
 /**
  * Computes per-path file counts/sizes. Single-path libraries reuse the
  * library-level stats; multi-path libraries resolve ownership through the
- * prefix-stats cache (or the longest-prefix SQL below).
+ * prefix-stats cache (or the longest-prefix scan below). `skipPathStats`
+ * leaves every path at zero counts without scanning the library's files —
+ * only for callers that discard the counts.
  */
 export async function enrichPathsWithStats(
 	caches: LibraryStatsCaches,
 	libraryIds: readonly string[],
 	rawPaths: Array<typeof schema.libraryPaths.$inferSelect>,
 	libraryStats: Map<string, LibraryStats>,
-	tx?: DatabaseTransaction,
+	options?: { tx?: DatabaseTransaction | undefined; skipPathStats?: boolean | undefined },
 ): Promise<Map<string, EnrichedLibraryPath[]>> {
 	const enrichedPaths = new Map<string, EnrichedLibraryPath[]>();
 	const pathsByLibrary = groupBy(rawPaths, (path) => path.libraryId);
 	const multiPathLibraryIds = libraryIds.filter((id) => (pathsByLibrary.get(id)?.length ?? 0) > 1);
 	let pathStatsByPathId: Map<string, LibraryPathStats>;
-	if (multiPathLibraryIds.length > 0) {
-		pathStatsByPathId = await loadPathStats(caches, pathsByLibrary, multiPathLibraryIds, tx);
+	if (multiPathLibraryIds.length > 0 && options?.skipPathStats !== true) {
+		pathStatsByPathId = await loadPathStats(caches, pathsByLibrary, multiPathLibraryIds, options?.tx);
 	} else {
 		pathStatsByPathId = new Map<string, LibraryPathStats>();
 	}

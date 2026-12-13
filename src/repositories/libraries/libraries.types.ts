@@ -23,8 +23,9 @@ export interface LibraryRelations {
  * Opt-in suppression of relation loads the caller will discard (the library
  * routes prune `paths` and the stats keys unless asked for them). Absent or
  * false keeps the fields-driven default every internal caller relies on.
- * `skipStats` is only sound alongside `skipPaths`: loaded paths are enriched
- * from the library stats, so suppressing stats alone would zero their counts.
+ * `skipStats` suppresses the library aggregate and the per-path enrichment
+ * too (loaded paths then carry zero counts), so it is only for callers that
+ * discard every count — an internal read that needs the paths themselves.
  */
 export interface LibraryRelationsLoadOptions {
 	skipPaths?: boolean | undefined;

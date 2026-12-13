@@ -217,6 +217,7 @@
 
 ### Performance
 
+- **Trickplay jobs no longer load library statistics they discard** – resolving a file's storage mode loaded the library with its per-path file counts, rescanning a multi-path library's files whenever the cached counts had expired (and on every call for a library with an empty path); the counts are now skipped, so a cold start on the largest library in the real catalog drops **12.6 → 0.02 ms** (longest synchronous span **3.9 → 0.06 ms**), with identical storage decisions.
 - **The recommendation census snapshot is parsed at startup instead of on the first Discover request** – the first request after a restart no longer waits on the snapshot parse; a missing or unusable snapshot still counts as a miss and startup continues.
 - **URL parsing no longer shares cached mutable objects** – a warm hit costs ~60 ns more but distinct-URL churn is **−96 ns** faster, and a caller can no longer pollute another's parsed URL; 40 input classes unchanged.
 - **Streaming durations are read from the row instead of a 30-minute cache** – a direct duration write is visible immediately (previously stale up to 30 minutes) and eight scattered invalidation sites disappear; the read costs one indexed lookup (18 µs, stated).

@@ -52,8 +52,12 @@ const overrides = {
 		return await findAllIds();
 	},
 
-	async findWithPaths(libraryId: string, tx?: DatabaseTransaction): Promise<LocalLibraryWithRelations | undefined> {
-		return await findWithPaths(caches, libraryId, tx);
+	async findWithPaths(
+		libraryId: string,
+		tx?: DatabaseTransaction,
+		options?: LibraryRelationsLoadOptions,
+	): Promise<LocalLibraryWithRelations | undefined> {
+		return await findWithPaths(caches, libraryId, tx, options);
 	},
 
 	/** Storage mode, flavor and per-path modes only — the facts a sidecar write reads. */

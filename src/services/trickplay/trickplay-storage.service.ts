@@ -20,7 +20,10 @@ async function resolveTrickplayOverride<T>(
 ): Promise<T> {
 	if (!libraryId) return fallback;
 
-	const library = await librariesRepository.findWithPaths(libraryId);
+	// Only the paths and the library/path modes are read below; the stats
+	// aggregates (a full file scan on a cold cache for multi-path libraries)
+	// would be discarded, so skip them.
+	const library = await librariesRepository.findWithPaths(libraryId, undefined, { skipStats: true });
 	if (!library) return fallback;
 
 	const target = resolve(filePath);
@@ -66,7 +69,7 @@ export function resolveTrickplayAutoGenerationForLibrary(library: LocalLibraryWi
 /** Whether ingest and technical refresh should queue trickplay for this video. */
 export async function resolveTrickplayAutoGeneration(libraryId: string, filePath: string): Promise<boolean> {
 	let library: LocalLibraryWithRelations | undefined;
-	if (libraryId) library = await librariesRepository.findWithPaths(libraryId);
+	if (libraryId) library = await librariesRepository.findWithPaths(libraryId, undefined, { skipStats: true });
 
 	return resolveTrickplayAutoGenerationForLibrary(library, filePath);
 }

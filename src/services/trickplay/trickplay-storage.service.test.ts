@@ -88,6 +88,14 @@ describe("resolveTrickplayStorageMode", () => {
 
 		expect(await resolveTrickplayStorageMode("lib-1", "/media/Movies/movie.mkv")).toBe("sidecar");
 	});
+
+	test("loads the library without stats (the call is the invariant: trickplay reads only paths and modes)", async () => {
+		const stub = stubMethod(librariesRepository, "findWithPaths", async () => libraryWith("sidecar", [{ path: "/media", mode: "global" }]));
+		activeStubs.push(stub);
+
+		expect(await resolveTrickplayStorageMode("lib-1", "/media/Movies/movie.mkv")).toBe("global");
+		expect(stub.calls[0]?.[2]).toEqual({ skipStats: true });
+	});
 });
 
 describe("resolveTrickplayAutoGeneration", () => {
@@ -109,5 +117,13 @@ describe("resolveTrickplayAutoGeneration", () => {
 		activeStubs.push(stubMethod(librariesRepository, "findWithPaths", async () => autoLibraryWith(true, false)));
 
 		expect(await resolveTrickplayAutoGeneration("lib-1", "/media/Movies/movie.mkv")).toBe(false);
+	});
+
+	test("loads the library without stats (the call is the invariant: trickplay reads only paths and modes)", async () => {
+		const stub = stubMethod(librariesRepository, "findWithPaths", async () => autoLibraryWith(true, false));
+		activeStubs.push(stub);
+
+		expect(await resolveTrickplayAutoGeneration("lib-1", "/media/Movies/movie.mkv")).toBe(false);
+		expect(stub.calls[0]?.[2]).toEqual({ skipStats: true });
 	});
 });

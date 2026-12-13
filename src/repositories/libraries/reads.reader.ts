@@ -180,8 +180,9 @@ export async function findWithPaths(
 	caches: LibraryStatsCaches,
 	libraryId: string,
 	tx?: DatabaseTransaction,
+	options?: LibraryRelationsLoadOptions,
 ): Promise<LocalLibraryWithRelations | undefined> {
-	return await findById<never>(caches, { primaryId: libraryId, tx });
+	return await findById<never>(caches, { primaryId: libraryId, tx, skipPaths: options?.skipPaths, skipStats: options?.skipStats });
 }
 
 export async function findPage<F extends string>(

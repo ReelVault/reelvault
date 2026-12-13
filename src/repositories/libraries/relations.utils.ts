@@ -76,7 +76,10 @@ export async function loadRelations<F extends string>(
 
 	let enrichedPaths: Map<string, EnrichedLibraryPath[]>;
 	if (shouldLoadPaths && rawPaths.length > 0) {
-		enrichedPaths = await enrichPathsWithStats(caches, libraryIds, rawPaths, libraryStats, tx);
+		enrichedPaths = await enrichPathsWithStats(caches, libraryIds, rawPaths, libraryStats, {
+			tx,
+			skipPathStats: options?.skipStats === true,
+		});
 	} else {
 		enrichedPaths = new Map<string, EnrichedLibraryPath[]>();
 	}
