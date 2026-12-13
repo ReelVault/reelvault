@@ -132,6 +132,12 @@ describe("systemSettingsService notification validation", () => {
 		expect(await systemSettingsRepository.list()).toEqual([]);
 	});
 
+	test("saves a nested category list exactly as sent", async () => {
+		await systemSettingsService.updateSettings({ "notifications.disabledCategories": ["library", "system"] });
+
+		expect(systemSettingsStore.get("notifications.disabledCategories")).toEqual(["library", "system"]);
+	});
+
 	test("refuses a malformed time of day", async () => {
 		await expect(
 			systemSettingsService.updateSettings({ "notifications.quietHoursStart": "25:00", "notifications.quietHoursEnd": "06:00" }),

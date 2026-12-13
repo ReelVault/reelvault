@@ -207,8 +207,13 @@ class SystemSettingsService {
 	 */
 	private async runBeforeSettingsUpdate(updates: Record<string, unknown>): Promise<Record<string, unknown>> {
 		const hook = PLUGIN_HOOK_NAMES.settingsUpdate;
+		// No handler can change the update, and the caller below only reads the returned record.
+		if (!pluginHookBus.hasHandlers(hook)) return updates;
+
 		const original: SettingsUpdateCandidate = { changes: { ...updates } };
 		const candidate = await pluginHookBus.run(hook, original);
+		if (candidate === original) return updates;
+
 		assertHookChangesAllowed(hook, original, candidate, ["changes"]);
 
 		const changes: unknown = candidate.changes;

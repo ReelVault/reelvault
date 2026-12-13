@@ -33,6 +33,24 @@ describe("beforeSettingsUpdate hook on settings update", () => {
 		expect(systemSettingsStore.get(RETRY)).toBe(60);
 	});
 
+	it("stores the sent values when a hook keeps the candidate by returning nothing", async () => {
+		unsubscribers.push(pluginHookBus.register("settings-plugin", "beforeSettingsUpdate", () => undefined));
+
+		await systemSettingsService.updateSettings({ [RETRY]: 45, [GRACE]: 5000 });
+
+		expect(systemSettingsStore.get(RETRY)).toBe(45);
+		expect(systemSettingsStore.get(GRACE)).toBe(5000);
+	});
+
+	it("stores the sent values when a hook echoes the candidate it was given", async () => {
+		unsubscribers.push(pluginHookBus.register("settings-plugin", "beforeSettingsUpdate", ({ candidate }) => candidate));
+
+		await systemSettingsService.updateSettings({ [RETRY]: 45, [GRACE]: 5000 });
+
+		expect(systemSettingsStore.get(RETRY)).toBe(45);
+		expect(systemSettingsStore.get(GRACE)).toBe(5000);
+	});
+
 	it("drops a key a hook removes from the update", async () => {
 		unsubscribers.push(
 			pluginHookBus.register("settings-plugin", "beforeSettingsUpdate", ({ candidate }) => ({

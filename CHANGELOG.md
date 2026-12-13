@@ -199,6 +199,7 @@
 
 ### Performance
 
+- **The settings hook returns early when no handler exists or nothing changed** – **630 → 45 ns** per run at 12 keys (−93%), 2,178 → 49 ns at 50 (−98%).
 - **The stale-artifact cleaner emits only when a plugin listens** – **87.1 → 0.57 µs** per 1,000 removed files (~150×), with deletions and subscribed events unchanged.
 - **Ingest emits its discovered/identified events only when a plugin listens** – **75–82 ns per file** saved plus 40k fewer microtask yields per 20k-file scan, with identical payloads when subscribed and unchanged bookkeeping.
 - **Playback progress and session lifecycle events are built only when someone listens** – the plugin segment drops **132 → 6 ns** per progress publish (−95%), session started/stopped −96%, with identical realtime frames and replay sequence.
