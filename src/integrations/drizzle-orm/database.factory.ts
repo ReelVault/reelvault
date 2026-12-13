@@ -18,7 +18,7 @@ import { MIGRATIONS_DIR } from "./constants/migrations.constants";
 import type { DatabaseTransaction, DatabaseType } from "./database.types";
 import { FTS_OPTIMIZE_INDEXES, needsFtsOptimize } from "./fts-optimize.utils";
 import { ensureFtsObjects } from "./query/fts.initializer";
-import { createQueuedWriteClient, createWriteLock } from "./query/write-queue.utils";
+import { createQueuedWriteClient, createWriteLock, wrapClientByScope } from "./query/write-queue.utils";
 import { DatabaseQueryLogger, instrumentSqliteClient } from "./query-logger.logger";
 import { relations } from "./relations.schema";
 
@@ -533,6 +533,10 @@ export class DatabaseFactory {
 
 	async transaction<T>(callback: (tx: DatabaseTransaction) => Promise<T>, options: { immediate?: boolean } = {}): Promise<T> {
 		const currentStore = this.currentTransaction();
+		// The callback client: transaction connection while its scope is open, and
+		// the queued main client (via `getClient()` with no open scope) after it
+		// closes, so a detached continuation holding the explicit `tx` queues.
+		const wrapTx = (txScope: WriteScope) => wrapClientByScope(this.getTransactionDrizzle(), txScope, () => this.getClient());
 
 		if (currentStore) {
 			const depth = currentStore.depth + 1;
@@ -541,7 +545,7 @@ export class DatabaseFactory {
 			txClient.run(`SAVEPOINT ${savepoint}`);
 
 			try {
-				const result = await this.als.run({ depth, scope: currentStore.scope }, () => callback(this.getTransactionDrizzle()));
+				const result = await this.als.run({ depth, scope: currentStore.scope }, () => callback(wrapTx(currentStore.scope)));
 				txClient.run(`RELEASE SAVEPOINT ${savepoint}`);
 
 				return result;
@@ -578,9 +582,7 @@ export class DatabaseFactory {
 			// depth rather than a requirement.
 			txClient.run(options.immediate ? "BEGIN IMMEDIATE" : "BEGIN");
 			try {
-				const result = await this.writeLockStore.run(scope, () =>
-					this.als.run({ depth: 1, scope }, () => callback(this.getTransactionDrizzle())),
-				);
+				const result = await this.writeLockStore.run(scope, () => this.als.run({ depth: 1, scope }, () => callback(wrapTx(scope))));
 				txClient.run("COMMIT");
 
 				return result;
@@ -782,6 +784,9 @@ export class DatabaseFactory {
 
 	shutdown() {
 		if (this.closed) return;
+
+		// Queued writers reject now instead of waiting out the shutdown timer.
+		this.writeLock.close();
 
 		try {
 			// SQLite's recommended shutdown hook: refreshes statistics for tables

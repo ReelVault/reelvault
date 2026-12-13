@@ -1,5 +1,6 @@
 import type { DatabaseType } from "@/integrations/drizzle-orm/database.types";
 import { detach } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Builder methods that execute a statement — every one must run under the lock. */
 const EXECUTION_METHODS: ReadonlySet<string> = new Set(["then", "catch", "finally", "execute", "run", "all", "get"]);
@@ -16,8 +17,14 @@ const QUEUED_METHODS: ReadonlySet<string> = new Set(["insert", "update", "delete
 export interface WriteLock {
 	/** Claims synchronously when free and nobody waits; `null` means queue via `acquire`. */
 	tryClaim: () => (() => void) | null;
-	/** Takes the next slot in the queue. Callers MUST release. */
+	/** Takes the next slot in the queue. Callers MUST release. Rejects once the lock is closed. */
 	acquire: () => Promise<() => void>;
+	/** Rejects every queued waiter and refuses later claims; called at shutdown so no writer waits on a dead lock. */
+	close: () => void;
+}
+
+function shuttingDownError(): DomainError {
+	return new DomainError("internal", "Database write lock is closing", { code: "database.shutting_down" });
 }
 
 /**
@@ -28,7 +35,8 @@ export interface WriteLock {
  */
 export function createWriteLock(): WriteLock {
 	let held = false;
-	const waiters: Array<() => void> = [];
+	let closed = false;
+	const waiters: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
 
 	const makeRelease = (): (() => void) => {
 		let released = false;
@@ -38,32 +46,58 @@ export function createWriteLock(): WriteLock {
 			released = true;
 
 			const grantNext = waiters.shift();
-			if (grantNext) grantNext();
+			if (grantNext) grantNext.resolve();
 			else held = false;
 		};
 	};
 
 	return {
 		tryClaim: () => {
-			if (held || waiters.length > 0) return null;
+			if (closed || held || waiters.length > 0) return null;
 			held = true;
 
 			return makeRelease();
 		},
 		acquire: async () => {
+			if (closed) throw shuttingDownError();
+
 			if (!held && waiters.length === 0) {
 				held = true;
 
 				return makeRelease();
 			}
 
-			await new Promise<void>((resolve) => {
-				waiters.push(resolve);
+			await new Promise<void>((resolve, reject) => {
+				waiters.push({ resolve, reject });
 			});
 
 			return makeRelease();
 		},
+		close: () => {
+			if (closed) return;
+			closed = true;
+
+			for (const waiter of waiters.splice(0)) waiter.reject(shuttingDownError());
+		},
 	};
+}
+
+/**
+ * A client that delegates to `client` while `scope.open`, and to `fallback()`
+ * once the scope closes. Method fetches resolve the delegate at fetch time, so
+ * a builder created inside the scope keeps the target it was built from; only
+ * fresh calls through this client switch.
+ */
+export function wrapClientByScope(client: DatabaseType, scope: { readonly open: boolean }, fallback: () => DatabaseType): DatabaseType {
+	return new Proxy(client, {
+		get: (target, property, receiver) => {
+			const delegate: DatabaseType = scope.open ? target : fallback();
+			const value: unknown = Reflect.get(delegate, property, receiver);
+			if (typeof value !== "function") return value;
+
+			return (...args: unknown[]): unknown => value.apply(delegate, args);
+		},
+	});
 }
 
 /** The write lock the queued client delegates to. */

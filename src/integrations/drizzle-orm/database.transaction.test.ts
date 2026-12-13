@@ -1,10 +1,14 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { env } from "@/config/env.config";
-import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { createWriteLock } from "@/integrations/drizzle-orm/query/write-queue.utils";
 
 const client = databaseFactory.getClient();
 
@@ -234,6 +238,40 @@ describe("DatabaseFactory write scopes", () => {
 		await Promise.all(continuations);
 
 		expect(order).toEqual(["transaction-end", "leaked-write"]);
+	});
+
+	test("a write through an explicit tx after its transaction closes queues behind the next transaction", async () => {
+		let leakedTx: DatabaseTransaction | undefined;
+		await databaseFactory.transaction((tx) => {
+			leakedTx = tx;
+
+			return Promise.resolve();
+		});
+		if (!leakedTx) throw new Error("transaction callback never ran");
+
+		const order: string[] = [];
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const transaction = databaseFactory.transaction(async () => {
+			await gate;
+			order.push("transaction-end");
+		});
+		const write = (async () => {
+			await leakedTx.insert(probe).values({ value: "explicit-leaked-write" });
+			order.push("explicit-write");
+		})();
+
+		await new Promise((resolve) => {
+			setTimeout(resolve, 20);
+		});
+		release();
+		await Promise.all([transaction, write]);
+
+		expect(order).toEqual(["transaction-end", "explicit-write"]);
+		const [written] = await databaseFactory.getClient().select().from(probe).where(eq(probe.value, "explicit-leaked-write"));
+		expect(written).toMatchObject({ value: "explicit-leaked-write" });
 	});
 });
 
@@ -467,5 +505,53 @@ describe("DatabaseFactory queued-client execution outcomes", () => {
 		const rows = await databaseFactory.getClient().select().from(probe);
 		const mine = rows.filter((row) => row.value === txValue || row.value === queuedValue).toSorted((a, b) => a.id - b.id);
 		expect(mine.map((row) => row.value)).toEqual([txValue, queuedValue]);
+	});
+});
+
+describe("write lock shutdown", () => {
+	test("a queued acquire rejects when the lock closes instead of waiting forever", async () => {
+		const lock = createWriteLock();
+		const releaseFirst = lock.tryClaim();
+		const waiting = lock.acquire();
+
+		lock.close();
+
+		await expect(waiting).rejects.toMatchObject({ category: "internal", code: "database.shutting_down" });
+		await expect(lock.acquire()).rejects.toMatchObject({ category: "internal", code: "database.shutting_down" });
+		expect(lock.tryClaim()).toBeNull();
+		releaseFirst?.();
+	});
+
+	test("shutdown rejects a transaction still waiting for the write lock", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "rv-lock-shutdown-"));
+		const factory = new DatabaseFactory(join(dir, "test.sqlite"));
+
+		try {
+			let releaseHolder!: () => void;
+			const gate = new Promise<void>((resolve) => {
+				releaseHolder = resolve;
+			});
+			let markEntered!: () => void;
+			const entered = new Promise<void>((resolve) => {
+				markEntered = resolve;
+			});
+			const boom = new Error("holder aborted");
+			const holder = factory.transaction(async () => {
+				markEntered();
+				await gate;
+				throw boom;
+			});
+			await entered;
+			const waiting = factory.transaction(async () => undefined);
+
+			factory.shutdown();
+
+			await expect(waiting).rejects.toMatchObject({ category: "internal", code: "database.shutting_down" });
+			releaseHolder();
+			await expect(holder).rejects.toBe(boom);
+		} finally {
+			factory.shutdown();
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 });
