@@ -12,6 +12,8 @@ import { BACKUP_FILE_PATTERN, backupManifestName, joinRemoteDir, selectBackupsTo
 const ALGORITHM = "AWS4-HMAC-SHA256";
 const SERVICE = "s3";
 const LIST_MAX_KEYS = 1000;
+/** Per-page listing cap: 1000 keys plus per-key fields stays far below this; a larger page is not a listing to trust for retention. */
+const LIST_PAGE_MAX_BYTES = 4 * 1024 * 1024;
 const MILLIS_SUFFIX_REGEX = /\.\d{3}Z$/;
 const TRAILING_SLASH_REGEX = /\/$/;
 const WHITESPACE_REGEX = /\s+/g;
@@ -253,27 +255,37 @@ async function getObjectText(target: S3BackupTarget, url: URL, signal: AbortSign
 }
 
 async function listObjects(target: S3BackupTarget, signal: AbortSignal): Promise<string[]> {
-	const query = new URLSearchParams({ "list-type": "2", prefix: target.prefix, "max-keys": String(LIST_MAX_KEYS) });
-	const [{ XMLParser }, response] = await Promise.all([
-		loadXmlParser(),
-		signedRequest(target, {
+	const { XMLParser } = await loadXmlParser();
+	const parser = new XMLParser({ ignoreAttributes: false, parseTagValue: false, parseAttributeValue: false });
+	const keys: string[] = [];
+	let continuationToken: string | undefined;
+	for (;;) {
+		const query = new URLSearchParams({ "list-type": "2", prefix: target.prefix, "max-keys": String(LIST_MAX_KEYS) });
+		if (continuationToken !== undefined) query.set("continuation-token", continuationToken);
+		const response = await signedRequest(target, {
 			method: "GET",
 			url: objectUrl(target, "", query),
 			signal,
 			failureCode: "backup.target_unreachable",
-		}),
-	]);
-	const parsed: unknown = new XMLParser({ ignoreAttributes: false, parseTagValue: false, parseAttributeValue: false }).parse(
-		await response.text(),
-	);
-	const result = isRecord(parsed) && isRecord(parsed.ListBucketResult) ? parsed.ListBucketResult : {};
-	const contents: unknown = result.Contents;
-	const entries: unknown[] = Array.isArray(contents) ? contents : [contents].filter((value) => value !== undefined);
+		});
+		const parsed: unknown = parser.parse(await readResponseTextBounded(response, LIST_PAGE_MAX_BYTES, () => verificationFailed(target.id)));
+		const result = isRecord(parsed) && isRecord(parsed.ListBucketResult) ? parsed.ListBucketResult : {};
+		const contents: unknown = result.Contents;
+		const entries: unknown[] = Array.isArray(contents) ? contents : [contents].filter((value) => value !== undefined);
+		for (const entry of entries) {
+			if (isRecord(entry) && isNonEmptyString(entry.Key)) keys.push(entry.Key);
+		}
 
-	return entries
-		.filter((value) => isRecord(value))
-		.map((entry) => entry.Key)
-		.filter((key) => isNonEmptyString(key));
+		const truncated = result.IsTruncated === "true" || result.IsTruncated === true;
+		if (!truncated) return keys;
+
+		// A truncated page without a fresh continuation token is a listing we
+		// cannot complete: fail closed so retention never acts on a partial
+		// picture (it may be about to delete the newest verified backup).
+		const nextToken = result.NextContinuationToken;
+		if (!isNonEmptyString(nextToken) || nextToken === continuationToken) throw verificationFailed(target.id);
+		continuationToken = nextToken;
+	}
 }
 
 async function objectMatches(

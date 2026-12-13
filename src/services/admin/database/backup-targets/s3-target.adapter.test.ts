@@ -40,6 +40,24 @@ const AUTH_HEADER_PATTERN =
 const calls: Call[] = [];
 let objects = new Map<string, Uint8Array>();
 let corruptGet = false;
+let listPageSize = Number.POSITIVE_INFINITY;
+let oversizedListing = false;
+let truncatedWithoutToken = false;
+
+/** One listing page of the stub bucket; the page size and failure modes are test-controlled. */
+function listingResponse(url: URL): Response {
+	if (oversizedListing) return new Response("x".repeat(4 * 1024 * 1024 + 1));
+	const allKeys = [...objects.keys()];
+	const start = Number(url.searchParams.get("continuation-token") ?? "0") || 0;
+	const pageKeys = allKeys.slice(start, start + listPageSize);
+	const contents = pageKeys.map((key) => `<Contents><Key>${key.replaceAll("&", "&amp;")}</Key></Contents>`).join("");
+	const truncated = truncatedWithoutToken || start + pageKeys.length < allKeys.length;
+	const token = truncated && !truncatedWithoutToken ? `<NextContinuationToken>${start + pageKeys.length}</NextContinuationToken>` : "";
+
+	return new Response(`<ListBucketResult><IsTruncated>${truncated}</IsTruncated>${contents}${token}</ListBucketResult>`, {
+		headers: { "content-type": "application/xml" },
+	});
+}
 
 const server = Bun.serve({
 	port: 0,
@@ -50,12 +68,7 @@ const server = Bun.serve({
 		const body = method === "PUT" ? new Uint8Array(await request.arrayBuffer()) : new Uint8Array();
 		calls.push({ method, url: url.href, headers: request.headers, body });
 
-		if (url.searchParams.get("list-type") === "2") {
-			const keys = [...objects.keys()].map((key) => `<Contents><Key>${key.replaceAll("&", "&amp;")}</Key></Contents>`).join("");
-			return new Response(`<ListBucketResult><IsTruncated>false</IsTruncated>${keys}</ListBucketResult>`, {
-				headers: { "content-type": "application/xml" },
-			});
-		}
+		if (url.searchParams.get("list-type") === "2") return listingResponse(url);
 
 		const key = decodeURIComponent(url.pathname.slice(BUCKET_PATH.length));
 		const stored = objects.get(key);
@@ -90,6 +103,9 @@ beforeEach(() => {
 	calls.length = 0;
 	objects = new Map();
 	corruptGet = false;
+	listPageSize = Number.POSITIVE_INFINITY;
+	oversizedListing = false;
+	truncatedWithoutToken = false;
 });
 
 afterEach(async () => {
@@ -309,4 +325,45 @@ test("lists and deletes old objects but never the newest verified copy", async (
 	expect(methods).toContain("GET");
 	expect(objects.has("backups/reelvault_backup_2026-11-28_00-00-00-000.sqlite")).toBe(true);
 	expect(objects.has("backups/reelvault_backup_2026-11-29_00-00-00-000.sqlite")).toBe(true);
+});
+
+test("applies retention only after following every listing page", async () => {
+	listPageSize = 2;
+	for (const day of ["2026-11-27", "2026-11-28", "2026-11-29"]) {
+		const bytes = new TextEncoder().encode(`backup ${day}`);
+		const sha256 = createHash("sha256").update(bytes).digest("hex");
+		objects.set(`backups/reelvault_backup_${day}_00-00-00-000.sqlite`, bytes);
+		objects.set(
+			`backups/reelvault_backup_${day}_00-00-00-000.sqlite.manifest.json`,
+			new TextEncoder().encode(JSON.stringify({ sha256, sizeBytes: bytes.byteLength })),
+		);
+	}
+
+	const deleted = await applyS3Retention(target(1), new AbortController().signal);
+
+	expect(deleted).toEqual(["reelvault_backup_2026-11-28_00-00-00-000.sqlite", "reelvault_backup_2026-11-27_00-00-00-000.sqlite"]);
+	expect(objects.has("backups/reelvault_backup_2026-11-29_00-00-00-000.sqlite")).toBe(true);
+	expect(objects.has("backups/reelvault_backup_2026-11-27_00-00-00-000.sqlite")).toBe(false);
+});
+
+test("deletes nothing when a listing page exceeds the size cap", async () => {
+	oversizedListing = true;
+	objects.set("backups/reelvault_backup_2026-11-27_00-00-00-000.sqlite", new TextEncoder().encode("backup"));
+
+	expect(await codeOf(async () => await applyS3Retention(target(1), new AbortController().signal))).toBe(
+		"backup.target_verification_failed",
+	);
+	expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
+	expect(objects.has("backups/reelvault_backup_2026-11-27_00-00-00-000.sqlite")).toBe(true);
+});
+
+test("deletes nothing when a truncated listing carries no continuation token", async () => {
+	truncatedWithoutToken = true;
+	objects.set("backups/reelvault_backup_2026-11-27_00-00-00-000.sqlite", new TextEncoder().encode("backup"));
+
+	expect(await codeOf(async () => await applyS3Retention(target(1), new AbortController().signal))).toBe(
+		"backup.target_verification_failed",
+	);
+	expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
+	expect(objects.has("backups/reelvault_backup_2026-11-27_00-00-00-000.sqlite")).toBe(true);
 });
