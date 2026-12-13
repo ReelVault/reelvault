@@ -151,6 +151,7 @@
 
 ### Performance
 
+- **Push delivery clears device failures in one statement per batch** – instead of one UPDATE per device: 100 devices **101 → 2** statements (**754–794 → 84–163 µs**), 3 devices 4 → 2; error-ticket handling stays per device and 9 golden rows are identical.
 - **Serving subtitle content no longer re-reads the subtitle row** – the access check takes the media-file id from the info cache (falling back to the unchanged DB read on a miss): cache-hit route **~103 → ~22 µs**, one statement fewer, with 404-before-403 ordering and post-delete 404s preserved.
 - **A 200-id subtitle bulk delete flushes the response cache once and unlinks in parallel** – **44.6 → 39.2 ms** (−12%, −14.6% in the interleaved block), with identical deleted rows, files and per-id codes.
 - **Subtitle upload inspection runs in bounded parallel instead of one by one** – manifest scanning is three concurrent phases and per-entry inspection keeps its error isolation: scan **4.6× faster**, full inspection **133.9 → 74.3 ms** (−45%) for 1,000 uploads; 8 golden scenarios byte-identical.

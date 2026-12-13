@@ -131,12 +131,14 @@ export const pushDevicesRepository = {
 		return deleted.length;
 	},
 
-	/** Resets the failure count after a successful send. A device without failures is not written. */
-	async clearFailures(id: string): Promise<void> {
+	/** Resets the failure counts after successful sends in one statement. Devices without failures are not written. */
+	async clearFailures(ids: readonly string[]): Promise<void> {
+		if (ids.length === 0) return;
+
 		await databaseFactory
 			.getClient()
 			.update(pushDevices)
 			.set({ failureCount: 0 })
-			.where(and(eq(pushDevices.id, id), gt(pushDevices.failureCount, 0)));
+			.where(and(inArray(pushDevices.id, [...ids]), gt(pushDevices.failureCount, 0)));
 	},
 };

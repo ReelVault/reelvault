@@ -59,3 +59,66 @@ describe("pushDevicesRepository.deleteStale", () => {
 		expect((await selectPushDevices(client())).map((row) => row.id)).toEqual(["device-live"]);
 	});
 });
+
+/** Seeds one account with devices carrying the given failure counts, in row order. */
+async function seedDevices(specs: ReadonlyArray<readonly [string, number]>): Promise<void> {
+	await insertUsers(client(), [{ id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true }]);
+	await insertPushDevices(
+		client(),
+		specs.map(([id, failureCount]) => pushDeviceSeed(id, "user-1", `ExponentPushToken[${id}]`, null, failureCount)),
+	);
+}
+
+async function failureCountsById(): Promise<Array<readonly [string, number]>> {
+	const rows = (await selectPushDevices(client())).toSorted((a, b) => a.id.localeCompare(b.id));
+
+	return rows.map((row) => [row.id, row.failureCount] as const);
+}
+
+describe("pushDevicesRepository.clearFailures", () => {
+	test("resets the listed devices and leaves every other device unchanged", async () => {
+		await seedDevices([
+			["device-a", 3],
+			["device-b", 0],
+			["device-c", 2],
+			["device-d", 2],
+		]);
+
+		await pushDevicesRepository.clearFailures(["device-a", "device-b", "device-c"]);
+
+		expect(await failureCountsById()).toEqual([
+			["device-a", 0],
+			["device-b", 0],
+			["device-c", 0],
+			["device-d", 2],
+		]);
+	});
+
+	test("clears a device listed twice and ignores a device that no longer exists", async () => {
+		await seedDevices([
+			["device-a", 3],
+			["device-b", 2],
+		]);
+
+		await pushDevicesRepository.clearFailures(["device-a", "device-a", "device-ghost"]);
+
+		expect(await failureCountsById()).toEqual([
+			["device-a", 0],
+			["device-b", 2],
+		]);
+	});
+
+	test("changes nothing for an empty device list", async () => {
+		await seedDevices([
+			["device-a", 3],
+			["device-b", 2],
+		]);
+
+		await pushDevicesRepository.clearFailures([]);
+
+		expect(await failureCountsById()).toEqual([
+			["device-a", 3],
+			["device-b", 2],
+		]);
+	});
+});

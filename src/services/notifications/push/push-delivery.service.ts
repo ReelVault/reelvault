@@ -65,20 +65,21 @@ async function sendBatch(event: PushNotificationEvent, batch: readonly PushDeliv
 		return;
 	}
 
+	const okIds: string[] = [];
 	for (const [index, device] of batch.entries()) {
 		const ticket = tickets[index];
-		if (ticket) await applyTicket(device.id, ticket, event.type);
+		if (!ticket) continue;
+		if (ticket.status === "ok") {
+			okIds.push(device.id);
+			continue;
+		}
+		await applyErrorTicket(device.id, ticket, event.type);
 	}
+	if (okIds.length > 0) await pushDevicesRepository.clearFailures(okIds);
 }
 
-/** Updates the device from one ticket. Only token-level answers from Expo change the device row. */
-async function applyTicket(deviceId: string, ticket: ExpoPushTicket, type: string): Promise<void> {
-	if (ticket.status === "ok") {
-		await pushDevicesRepository.clearFailures(deviceId);
-
-		return;
-	}
-
+/** Updates the device from one error ticket. Only token-level answers from Expo change the device row. */
+async function applyErrorTicket(deviceId: string, ticket: Extract<ExpoPushTicket, { status: "error" }>, type: string): Promise<void> {
 	const reason = ticket.details?.error ?? "unknown";
 	logger.warn("Expo rejected a push message", { reason, type });
 	if (reason === "DeviceNotRegistered") {
