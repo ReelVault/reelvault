@@ -151,6 +151,8 @@
 
 ### Performance
 
+- **Revoking the other sessions of a user is one statement** – the delete returns the ended ids instead of selecting them first: **3 → 2** statements per call, ~69 → ~60–63 µs, with the same rows, sockets and events.
+- **Better Auth reuses its trusted origin list per settings revision** – instead of rebuilding it on every call: **~2,050 → ~2 ns** per call with trust off and **~320 → ~2 ns** with trust on, with identical lists.
 - **The rate limiter updates buckets without relinking its LRU and memoizes IPv6 keys** – consume at 100 buckets **137 → 11.8 ns** (−91%), IPv6 key derivation **198 → 6.3 ns** (−97%), with identical allow/deny results and eviction choices.
 - **PIN-unlock token verification is memoized** – a verified token is keyed by the token and a tag of the secret, expiring with the token: **945 → 117 ns** per locked-profile check (−87.5%), with rotated secrets and PIN changes still re-locking.
 - **The notification channel limiter prunes its timestamps in place** – no filtered array per decision: **272.8 → 75.6 ns** per decision (−72%), with identical allow/deny verdicts and retained stamps.
