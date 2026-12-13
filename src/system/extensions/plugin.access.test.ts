@@ -51,9 +51,24 @@ describe("plugin access bus", () => {
 
 	test("fails closed when a policy throws", async () => {
 		pluginAccessBus.register("org.example.broken", { id: "broken", beforeAccess: () => Promise.reject(new Error("unavailable")) });
-		await expect(pluginAccessBus.check({ userId: "user-1", resource: "stream", action: "play" })).resolves.toMatchObject({
+		await expect(pluginAccessBus.check({ userId: "user-1", resource: "stream", action: "play" })).resolves.toEqual({
 			allowed: false,
 			code: "PLUGIN_ACCESS_UNAVAILABLE",
+			message: "Access could not be verified",
+		});
+	});
+
+	test("fails closed when a policy throws synchronously", async () => {
+		pluginAccessBus.register("org.example.broken", {
+			id: "broken",
+			beforeAccess: () => {
+				throw new Error("unavailable");
+			},
+		});
+		await expect(pluginAccessBus.check({ userId: "user-1", resource: "stream", action: "play" })).resolves.toEqual({
+			allowed: false,
+			code: "PLUGIN_ACCESS_UNAVAILABLE",
+			message: "Access could not be verified",
 		});
 	});
 
@@ -66,9 +81,10 @@ describe("plugin access bus", () => {
 				}),
 		});
 
-		await expect(pluginAccessBus.check({ userId: "user-1", resource: "stream", action: "play" })).resolves.toMatchObject({
+		await expect(pluginAccessBus.check({ userId: "user-1", resource: "stream", action: "play" })).resolves.toEqual({
 			allowed: false,
 			code: "PLUGIN_ACCESS_UNAVAILABLE",
+			message: "Access could not be verified",
 		});
 	});
 

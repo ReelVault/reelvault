@@ -35,7 +35,26 @@ class PluginAccessBus {
 
 		for (const [pluginId, policies] of this.policiesByPlugin) {
 			for (const policy of policies.values()) {
-				const denial = await this.runPolicy(pluginId, policy, frozenContext);
+				let denial: PluginAccessDenial | undefined;
+				try {
+					// withTimeoutIfThenable returns a Promise only for a thenable handler
+					// result; a sync handler's denial can be used without suspending.
+					const result = withTimeoutIfThenable(
+						policy.beforeAccess(frozenContext),
+						serverConfig.plugins.runtime.accessPolicyTimeoutMs,
+						"Plugin access policy",
+					);
+					if (result instanceof Promise) denial = await result;
+					else denial = result;
+				} catch (error) {
+					this.logger.error("Plugin access policy failed", error, { pluginId, policyId: policy.id });
+
+					return {
+						allowed: false,
+						code: "PLUGIN_ACCESS_UNAVAILABLE",
+						message: "Access could not be verified",
+					};
+				}
 				if (denial) return denial;
 			}
 		}
@@ -52,28 +71,6 @@ class PluginAccessBus {
 		const policies = this.policiesByPlugin.get(pluginId);
 
 		return policies === undefined ? [] : [...policies.keys()];
-	}
-
-	private async runPolicy(
-		pluginId: string,
-		policy: PluginAccessPolicy,
-		context: PluginAccessContext,
-	): Promise<PluginAccessDenial | undefined> {
-		try {
-			return await withTimeoutIfThenable(
-				policy.beforeAccess(context),
-				serverConfig.plugins.runtime.accessPolicyTimeoutMs,
-				"Plugin access policy",
-			);
-		} catch (error) {
-			this.logger.error("Plugin access policy failed", error, { pluginId, policyId: policy.id });
-
-			return {
-				allowed: false,
-				code: "PLUGIN_ACCESS_UNAVAILABLE",
-				message: "Access could not be verified",
-			};
-		}
 	}
 
 	private unregister(pluginId: string, policyId: string): void {
