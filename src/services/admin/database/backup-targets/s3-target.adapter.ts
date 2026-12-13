@@ -221,7 +221,9 @@ async function signedRequest(target: S3BackupTarget, options: SignedRequestOptio
 		const headers = { ...signed.headers };
 		// Unsigned on purpose: the signed header set stays host;x-amz-content-sha256;x-amz-date, and the length only has to reach the wire.
 		if (options.contentLength !== undefined) headers["content-length"] = String(options.contentLength);
-		const init: RequestInit = { method: signed.method, headers, signal: options.signal };
+		// Redirects are never followed: a 3xx from the endpoint fails loudly below
+		// instead of replaying a signed write/delete against another host.
+		const init: RequestInit = { method: signed.method, headers, signal: options.signal, redirect: "manual" };
 		if (options.method !== "GET" && options.method !== "HEAD") {
 			// Stream a Blob body instead of passing the blob itself: Bun fetch can only sendfile a blob over plain HTTP and buffers
 			// the whole body over TLS (oven-sh/bun#46495), so an HTTPS backup spike would hold the entire backup in RAM. The explicit

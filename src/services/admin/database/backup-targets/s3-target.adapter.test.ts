@@ -299,6 +299,25 @@ test("refuses to upload a backup file truncated below its manifest size", async 
 	expect(await codeOf(async () => await uploadS3(target(), replication, new AbortController().signal))).toBe("backup.target_write_failed");
 });
 
+test("fails a listing the endpoint answers with a redirect instead of following it to another host", async () => {
+	const redirects: Array<RequestRedirect | undefined> = [];
+	let fetchCalls = 0;
+	const fetchStub = stubMethod(globalThis, "fetch", (_input: RequestInfo | URL, init?: RequestInit) => {
+		fetchCalls++;
+		redirects.push(init?.redirect);
+
+		return Promise.resolve(new Response(null, { status: 307, headers: { location: "https://elsewhere.example/bucket" } }));
+	});
+	try {
+		expect(await codeOf(async () => await testS3(target(), new AbortController().signal))).toBe("backup.target_unreachable");
+	} finally {
+		fetchStub.restore();
+	}
+
+	expect(fetchCalls).toBe(1);
+	expect(redirects).toEqual(["manual"]);
+});
+
 test("tests connectivity with a signed list request", async () => {
 	await testS3(target(), new AbortController().signal);
 
