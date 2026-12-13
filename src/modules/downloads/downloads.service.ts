@@ -8,6 +8,7 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { loadDownloadsEnabledForPath } from "@/services/policies/library-policy.service";
 import { toMap } from "@/utils/array/array.utils";
+import { CancellationError, linkSignals, throwIfAborted } from "@/utils/async/cancellation.utils";
 import { detach } from "@/utils/async/promise.utils";
 import { assertFound, assertProfileId, DomainError, errorCodeOf, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -111,6 +112,8 @@ class DownloadsService {
 
 	private readonly runContext: DownloadRunContext = { logger: this.logger, abortHandles: new Map() };
 	private retentionTimers: { first: Timer; interval: Timer } | undefined;
+	/** Retention sweeps currently in flight, with the controller shutdown aborts to stop them. */
+	private readonly activeSweeps = new Set<{ controller: AbortController; promise: Promise<unknown> }>();
 
 	/** Arms the retention sweeps. Boot calls this once; importing the module arms nothing. */
 	start(): void {
@@ -502,7 +505,7 @@ class DownloadsService {
 	}
 
 	/** Deletes completed/failed/cancelled downloads older than the retention window. */
-	async sweepExpired(): Promise<{ removed: number }> {
+	async sweepExpired(signal?: AbortSignal): Promise<{ removed: number }> {
 		const retentionDays = serverConfig.downloads.retentionDays;
 		if (retentionDays <= 0) return { removed: 0 };
 
@@ -510,6 +513,7 @@ class DownloadsService {
 			(limit) => downloadsRepository.findExpired(retentionDays, limit),
 			"Retention sweep failed for a download",
 			"Retention sweep removed downloads",
+			signal,
 		);
 	}
 
@@ -518,7 +522,7 @@ class DownloadsService {
 	 * `downloads.autoDeleteWatchedDays` ago. Pinned rows and active jobs are never
 	 * candidates; 0 disables the sweep.
 	 */
-	async sweepAutoDeleteWatched(): Promise<{ removed: number }> {
+	async sweepAutoDeleteWatched(signal?: AbortSignal): Promise<{ removed: number }> {
 		const days = serverConfig.downloads.autoDeleteWatchedDays;
 		if (days <= 0) return { removed: 0 };
 
@@ -526,6 +530,7 @@ class DownloadsService {
 			(limit) => downloadsRepository.findWatchedExpired(days, limit),
 			"Watched-download cleanup failed",
 			"Removed watched downloads",
+			signal,
 		);
 	}
 
@@ -577,51 +582,80 @@ class DownloadsService {
 		return { removed };
 	}
 
-	/** Stops the retention sweeps so none of them touches the database after shutdown has closed it. */
-	shutdown(): void {
-		if (!this.retentionTimers) return;
-
-		clearTimeout(this.retentionTimers.first);
-		clearInterval(this.retentionTimers.interval);
+	/**
+	 * Stops the retention sweeps so none of them touches the database after shutdown has closed
+	 * it: clears the timers, aborts every sweep still in flight and awaits their settling
+	 * (the shutdown step's own budget bounds the wait). Async since the sweeps became
+	 * awaitable; the step runner already accepts a promise.
+	 */
+	async shutdown(): Promise<void> {
+		clearTimeout(this.retentionTimers?.first);
+		clearInterval(this.retentionTimers?.interval);
 		this.retentionTimers = undefined;
+
+		for (const entry of this.activeSweeps) entry.controller.abort();
+		await Promise.allSettled([...this.activeSweeps].map((entry) => entry.promise));
 	}
 
-	/** Removes candidate rows in bounded pages; one unremovable file must not abort the whole sweep. */
+	/**
+	 * Removes candidate rows in bounded pages; one unremovable file must not abort the whole
+	 * sweep. The run registers itself (with its own controller, linked to the caller's signal)
+	 * in `activeSweeps` for the run's duration, so `shutdown()` can abort and await it;
+	 * cancellation is checked between pages and between rows — never inside a row's removal,
+	 * whose file-then-row atomicity belongs to `removeDownload`.
+	 */
 	private async removePages(
 		fetchPage: (limit: number) => Promise<DownloadRow[]>,
 		failureMessage: string,
 		summaryMessage: string,
+		signal?: AbortSignal,
 	): Promise<{ removed: number }> {
-		let removed = 0;
-		// Loop until a short page comes back — the sweep may span thousands of rows.
-		for (;;) {
-			const rows = await fetchPage(SWEEP_PAGE_SIZE);
-			if (rows.length === 0) break;
+		const controller = new AbortController();
+		const entry = { controller, promise: Promise.resolve<{ removed: number }>({ removed: 0 }) };
+		this.activeSweeps.add(entry);
+		const promise = (async (): Promise<{ removed: number }> => {
+			try {
+				const sweepSignal = linkSignals(controller.signal, signal);
+				let removed = 0;
+				// Loop until a short page comes back — the sweep may span thousands of rows.
+				for (;;) {
+					throwIfAborted(sweepSignal);
+					const rows = await fetchPage(SWEEP_PAGE_SIZE);
+					if (rows.length === 0) break;
 
-			// One chunked read of the page's sources instead of resolving each row's source
-			// path inside its removal; removals stay sequential, so the last-owner check in
-			// download-files.utils still reads the rows still present at each row's turn.
-			const sources = await mediaRepository.findPathsByIds(rows.map((row) => row.mediaFileId));
+					// One chunked read of the page's sources instead of resolving each row's source
+					// path inside its removal; removals stay sequential, so the last-owner check in
+					// download-files.utils still reads the rows still present at each row's turn.
+					const sources = await mediaRepository.findPathsByIds(rows.map((row) => row.mediaFileId));
 
-			let progressed = false;
-			for (const row of rows) {
-				// One EBUSY/EACCES must not abort the whole sweep.
-				try {
-					await removeDownload(row, sources.get(row.mediaFileId));
-					removed++;
-					progressed = true;
-				} catch (error) {
-					this.logger.warn(failureMessage, { downloadId: row.id, error: errorMessage(error) });
+					let progressed = false;
+					for (const row of rows) {
+						// Outside the per-row try below: cancellation stops the sweep, it is not a
+						// removable-row failure to log and continue past.
+						throwIfAborted(sweepSignal);
+						// One EBUSY/EACCES must not abort the whole sweep.
+						try {
+							await removeDownload(row, sources.get(row.mediaFileId));
+							removed++;
+							progressed = true;
+						} catch (error) {
+							this.logger.warn(failureMessage, { downloadId: row.id, error: errorMessage(error) });
+						}
+					}
+
+					// No row could be removed → stop instead of re-fetching the same page forever.
+					if (!progressed || rows.length < SWEEP_PAGE_SIZE) break;
 				}
+
+				if (removed > 0) this.logger.info(summaryMessage, { removed });
+
+				return { removed };
+			} finally {
+				this.activeSweeps.delete(entry);
 			}
-
-			// No row could be removed → stop instead of re-fetching the same page forever.
-			if (!progressed || rows.length < SWEEP_PAGE_SIZE) break;
-		}
-
-		if (removed > 0) this.logger.info(summaryMessage, { removed });
-
-		return { removed };
+		})();
+		entry.promise = promise;
+		return await promise;
 	}
 
 	/**
@@ -652,6 +686,10 @@ class DownloadsService {
 			await this.sweepExpired();
 			await this.sweepOrphanArtifacts();
 		} catch (error) {
+			// Shutdown cancelling the sweep mid-removal is the expected stop, not a failure:
+			// the cancellation error also keeps the orphan pass below from starting.
+			if (error instanceof CancellationError) return;
+
 			this.logger.warn("Retention sweep failed", { error });
 		}
 	}

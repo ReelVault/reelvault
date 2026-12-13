@@ -18,6 +18,6 @@ export const downloadsAutoDeleteWorker = defineMaintenanceWorker({
 		throwIfAborted(signal);
 		const { downloadsService } = await loadDownloadsService();
 
-		return await downloadsService.sweepAutoDeleteWatched();
+		return await downloadsService.sweepAutoDeleteWatched(signal);
 	},
 });

@@ -16,6 +16,7 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { CancellationError } from "@/utils/async/cancellation.utils";
 import { detach } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
@@ -2101,6 +2102,69 @@ describe("DownloadsService.sweepExpired failures and pages", () => {
 		expect(await fileExists(artifactPath("dl-first", "dl-first.mp4"))).toBe(false);
 		expect(await fileExists(artifactPath("dl-broken", "dl-broken.mp4"))).toBe(false);
 		expect(await fileExists(artifactPath("dl-last", "dl-last.mp4"))).toBe(false);
+	});
+
+	test("shutdown stops a sweep in flight and resolves only after it settles, leaving the gated page in place", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await db
+			.client()
+			.insert(schema.downloads)
+			.values(
+				Array.from({ length: 501 }, (_, index) => ({
+					id: `dl-shutdown-${index}`,
+					profileId: "profile-1",
+					mediaFileId: "file-1",
+					status: "completed" as const,
+					updatedAt: daysAgo(30),
+				})),
+			);
+		const originalFindExpired = downloadsRepository.findExpired;
+		let releaseSecondPage: () => void = () => {
+			// Replaced by the gate promise's resolver below.
+		};
+		const secondPageGate = new Promise<void>((resolve) => {
+			releaseSecondPage = resolve;
+		});
+		let secondPageEntered = false;
+		let findCalls = 0;
+		spies.push(
+			spyOn(downloadsRepository, "findExpired").mockImplementation(async (retentionDays: number, limit: number) => {
+				findCalls++;
+				if (findCalls === 2) {
+					secondPageEntered = true;
+					await secondPageGate;
+				}
+
+				return await originalFindExpired(retentionDays, limit);
+			}),
+		);
+		const sweeping = downloadsService.sweepExpired().then(
+			() => "resolved",
+			(error: unknown) => error,
+		);
+		let shutdownResolved = false;
+		try {
+			await waitFor(() => secondPageEntered);
+
+			const shuttingDown = downloadsService.shutdown().then(() => {
+				shutdownResolved = true;
+			});
+			await Bun.sleep(0);
+			// The sweep is still gated on its second page, so shutdown cannot be done yet.
+			expect(shutdownResolved).toBe(false);
+
+			releaseSecondPage();
+			await shuttingDown;
+
+			expect(shutdownResolved).toBe(true);
+			expect(await sweeping).toBeInstanceOf(CancellationError);
+			// The first page was removed before shutdown; the gated page's row stays.
+			expect(await downloadsRepository.findByProfile("profile-1")).toHaveLength(1);
+		} finally {
+			releaseSecondPage();
+			await downloadsService.shutdown();
+			await sweeping;
+		}
 	});
 
 	test("sweeps past a full page into the next page", async () => {
