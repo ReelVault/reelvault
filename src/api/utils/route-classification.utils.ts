@@ -1,4 +1,5 @@
 import { serverConstants } from "@/config/server/server.constants";
+import { getNormalizedPathname, getSearchParams } from "@/utils/http/http.utils";
 
 /**
  * Single source of route-shape classification shared by auth, rate-limit and
@@ -69,6 +70,39 @@ export function isPublicHealthSummaryPath(pathname: string, freshRequested: bool
 	if (freshRequested) return false;
 
 	return isHealthSummaryPath(pathname);
+}
+
+/**
+ * GET requests whose handlers need no session: image assets, the public v1
+ * reads, the cached health summary, web assets and plugin UI assets (not its
+ * role-filtered manifest). Shared by the auth derive's anonymous verdict and
+ * the cookie-scheme middleware's skip, so the two never drift apart.
+ */
+export function isPublicGetRequest(request: Request): boolean {
+	if (request.method !== "GET") return false;
+
+	const path = getNormalizedPathname(request);
+	if (isImageAssetPath(path)) return true;
+
+	// Health probes, first-run state and capability flags are the same for
+	// everyone. Skipping session verification keeps orchestrator probes cheap.
+	if (isPublicV1GetPath(path)) return true;
+
+	// `?fresh=` triggers admin-only I/O probes; only the cached health summary
+	// is public. Parse the URL here, on the rare health path, not per request.
+	if (isHealthSummaryPath(path) && isPublicHealthSummaryPath(path, getSearchParams(request.url).has("fresh"))) {
+		return true;
+	}
+
+	// The SPA's own asset bundle: a page load pulls dozens of hashed chunks,
+	// and they carry no user data — the session lookup they would trigger is
+	// pure overhead on every one of them.
+	if (isWebAssetPath(path)) return true;
+
+	// Plugin UI assets are static bundle files (secret-free) imported cross-origin
+	// as ESM modules — browsers omit credentials on those requests. The manifest
+	// stays authenticated (it is role-filtered), as do plugin API routes.
+	return isPluginUiPath(path) && !isPluginUiManifestPath(path);
 }
 
 /** The HLS segment route: a player fetches many segments per second, so it is exempt from the global limit. */

@@ -344,6 +344,27 @@ test("a public GET image request never reads the cookie header", async () => {
 	expect(request.cookieReads).toBe(1);
 });
 
+test("a public GET image request reads no cookie header with the cookie-scheme middleware mounted", async () => {
+	const app = new Elysia()
+		.use(cookieSchemeMiddleware)
+		.use(domainErrorsMiddleware)
+		.use(authMiddleware)
+		.get("/v1/images/*", () => ({ ok: true }));
+	const request = new CookieCountingRequest("http://localhost/v1/images/cache/poster.webp", {
+		headers: { cookie: "better-auth.session_token=abc; current_profile_id=profile-1" },
+	});
+
+	const response = await app.handle(request);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ ok: true });
+	expect(request.cookieReads).toBe(0);
+
+	// The counter itself is live: a direct read registers.
+	request.headers.get("cookie");
+	expect(request.cookieReads).toBe(1);
+});
+
 test("the first current_profile_id cookie wins over a later duplicate", async () => {
 	mockSession();
 	const profiles: Record<string, Profile> = {

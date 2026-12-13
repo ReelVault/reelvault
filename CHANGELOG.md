@@ -224,6 +224,7 @@
 - **Binary routes read only the conditional header they need** – ~**210 ns** fewer per image/subtitle request (replica), ~100 ns for library icons, with byte-identical 304/200 decisions.
 - **WebSocket handshakes parse cookies only when the unlock is needed** – **−2.6 µs** per handshake in the isolated measurement, with 18 identical lock/unlock outcomes.
 - **Plugin route bodies are decoded with a compiled check when the schema allows it** – dispatch **1.52 → 0.52 µs** for small bodies (2.9×), 17.9 → 7.8 µs for 50 items, with identical values and errors across 30 cases.
+- **Public GETs skip cookie-scheme adaptation** – **294 → 11 ns** per image request on HTTP (−96%), with identical responses and Set-Cookie rewriting.
 - **Image source versions are read fresh instead of cached** – an in-place rewrite is now detected immediately (previously invisible for 5 minutes); the warm descriptor path pays one bounded stat (+12.4 µs, stated), with pinned variant etags.
 - **Compat preview bodies get `dryRun` inserted as text** – **−42%** at 34 KB (82 → 49 µs) and −11…−14% at 225 B, falling back to the old parse path whenever the shape is not provable, with 32 identical inner values.
 - **New-content badges are hoisted per page and skipped where they would be stripped** – the by-ids card pipeline drops **80.6 → 37.8 µs** per 500-row page (−43 µs), list pages −5 µs, with identical badge output.

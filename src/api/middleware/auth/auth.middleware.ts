@@ -1,19 +1,10 @@
 import type { User } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
-import {
-	isHealthSummaryPath,
-	isImageAssetPath,
-	isPluginUiManifestPath,
-	isPluginUiPath,
-	isPublicHealthSummaryPath,
-	isPublicV1GetPath,
-	isWebAssetPath,
-} from "@/api/utils/route-classification.utils";
+import { isPublicGetRequest } from "@/api/utils/route-classification.utils";
 import { type ResolvedSession, sessionResolver } from "@/services/auth/sessions/session-resolver.service";
 import { resolvePolicyById } from "@/services/users/profiles/profile-policy.service";
 import { assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
-import { getNormalizedPathname, getSearchParams } from "@/utils/http/http.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { extractAuthCookiesForRequest } from "./auth-cookies.utils";
 import { assertAuthRequestOrigin, assertPresentOriginAllowed } from "./auth-origin.guard";
@@ -55,39 +46,9 @@ export function markCompatSessionReuse(source: Request, target: Request): void {
 	if (resolved) compatDispatchSessions.set(target, resolved);
 }
 
-/**
- * GET prefixes that are public by design (rate limiter exempts them too).
- * The derive is global, so without this early-out every poster/backdrop request
- * paid full session verification + profile lookup — a catalog grid loads
- * dozens of images per view, each carrying the session cookie.
- */
-function isPublicGet(request: Request): boolean {
-	if (request.method !== "GET") return false;
-
-	const path = getNormalizedPathname(request);
-	if (isImageAssetPath(path)) return true;
-
-	// Health probes, first-run state and capability flags are the same for
-	// everyone. Skipping session verification keeps orchestrator probes cheap.
-	if (isPublicV1GetPath(path)) return true;
-
-	// `?fresh=` triggers admin-only I/O probes; only the cached health summary
-	// is public. Parse the URL here, on the rare health path, not per request.
-	if (isHealthSummaryPath(path) && isPublicHealthSummaryPath(path, getSearchParams(request.url).has("fresh"))) {
-		return true;
-	}
-
-	// The SPA's own asset bundle: a page load pulls dozens of hashed chunks,
-	// and they carry no user data — the session lookup they would trigger is
-	// pure overhead on every one of them.
-	if (isWebAssetPath(path)) return true;
-
-	// Plugin UI assets are static bundle files (secret-free) imported cross-origin
-	// as ESM modules — browsers omit credentials on those requests. The manifest
-	// stays authenticated (it is role-filtered), as do plugin API routes.
-	return isPluginUiPath(path) && !isPluginUiManifestPath(path);
-}
-
+// The derive is global, so without the public-GET early-out (isPublicGetRequest)
+// every poster/backdrop request paid full session verification + profile lookup
+// — a catalog grid loads dozens of images per view, each carrying the session cookie.
 export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 	.derive(
 		{ as: "global" },
@@ -95,7 +56,7 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 		// signature, which an interface does not carry, and the middleware must not
 		// repeat the shape the session resolver owns.
 		async ({ request }): Promise<{ [K in keyof ResolvedSession]: ResolvedSession[K] }> => {
-			if (isPublicGet(request)) {
+			if (isPublicGetRequest(request)) {
 				return sessionResolver.anonymous();
 			}
 
