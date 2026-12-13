@@ -177,6 +177,25 @@ async function bulkRefreshImagesLegacy(request: Request, parts: RequestParts, di
 	return jsonResponse(result);
 }
 
+/**
+ * 1.6 uploaded one artwork kind in a multipart body (`type`, `file`); 1.7 puts the kind in
+ * the path, so this rebuilds the form without `type` and dispatches to the PUT route.
+ */
+async function metadataImageUploadLegacy(request: Request, parts: RequestParts, dispatch: Dispatch): Promise<Response> {
+	const form = await request.formData();
+	const type = form.get("type");
+	const file = form.get("file");
+	const body = new FormData();
+	if (file instanceof File) body.set("file", file, file.name);
+	const headers = new Headers(request.headers);
+	// The rebuilt form gets its own multipart boundary and length.
+	headers.delete("content-type");
+	headers.delete("content-length");
+	const url = new URL(`/metadata/${enc(param(parts, "metadataId"))}/images/${enc(typeof type === "string" ? type : "")}`, request.url);
+
+	return await dispatch(new Request(url, { method: "PUT", headers, body }));
+}
+
 /** The 1.6 routes of titles: statuses, search, subtitle delays, smart downloads and the watchlist toggle. */
 export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	{
@@ -209,6 +228,22 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	},
 	{ method: "PUT", from: "/me/media-files/:mediaFileId/subtitle-delay", to: (p) => fileDelayTarget(p, bodyField(p.body, "delayMs")) },
 	{ method: "DELETE", from: "/me/media-files/:mediaFileId/subtitle-delay", to: (p) => fileDelayTarget(p, null) },
+	// One artwork write per kind: the candidates read and the PUT that selects or uploads.
+	{
+		method: "GET",
+		from: "/metadata/:metadataId/images/options",
+		to: (p) => ({ method: "GET", path: `/metadata/${enc(param(p, "metadataId"))}/image-candidates`, query: queryRecord(p.query) }),
+	},
+	{
+		method: "POST",
+		from: "/metadata/:metadataId/images/select",
+		to: (p) => ({
+			method: "PUT",
+			path: `/metadata/${enc(param(p, "metadataId"))}/images/${enc(String(bodyField(p.body, "type")))}`,
+			body: { providerId: bodyField(p.body, "providerId"), url: bodyField(p.body, "url") },
+		}),
+	},
+	{ method: "POST", from: "/metadata/:metadataId/images/upload", run: metadataImageUploadLegacy },
 	// Linking a provider is a provider link on the title.
 	{
 		method: "POST",

@@ -43,6 +43,7 @@
 - **A title merge is one metadata route** - `POST /metadata/:id/merge` takes `{ sourceIds, dryRun? }`, replacing `/admin/metadata/:id/merge` and its preview, which stay served for 1.6 clients.
 - **One subtitles write** - `POST /subtitles` takes a JSON create body, a multipart upload or a provider download body, replacing `/subtitles/upload` and `/subtitles/providers/:id/download`, which stay served for 1.6 clients.
 - **Provider linking is a provider link** - `POST /metadata/:id/provider-links` replaces `/metadata/:id/providers`, which stays served for 1.6 clients.
+- **Artwork is set per kind** - `PUT /metadata/:id/images/:kind` selects a candidate (JSON) or uploads a file (multipart), replacing the select and upload routes, and `GET /metadata/:id/image-candidates` replaces the options read.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.

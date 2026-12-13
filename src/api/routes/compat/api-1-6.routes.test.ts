@@ -880,6 +880,22 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
+test("the 1.6 artwork routes answer from the image candidates read and the artwork PUT", async () => {
+	await seedMovie();
+
+	const options = await legacy("GET", `/metadata/${MOVIE_ID}/images/options`);
+	const select = await legacy("POST", `/metadata/${MOVIE_ID}/images/select`, {
+		providerId: "tmdb",
+		type: "logo",
+		url: "https://image.example/logo.png",
+	});
+
+	expect(options.status).toBe(200);
+	expect(await options.json()).toEqual([]);
+	// The viewer session reaches the admin-only PUT through the rewrite: 403, not an unrouted 404.
+	expect(select.status).toBe(403);
+});
+
 test("the 1.6 provider link answers from /metadata/:id/provider-links", async () => {
 	// A viewer session reaches the admin-only target through the rewrite: 403, not an unrouted 404.
 	const response = await legacy("POST", "/metadata/movie-1/providers", { providerId: "tmdb", externalId: "1" });

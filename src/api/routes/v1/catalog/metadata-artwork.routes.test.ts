@@ -42,10 +42,10 @@ afterEach(() => {
 	clearRateLimitBuckets();
 });
 
-test("the image-options route offers a provider logo", async () => {
+test("the image-candidates route offers a provider logo", async () => {
 	offerLogo();
 
-	const response = await app.handle(new Request("http://localhost/v1/metadata/m-1/images/options", { headers: JSON_HEADERS }));
+	const response = await app.handle(new Request("http://localhost/v1/metadata/m-1/image-candidates", { headers: JSON_HEADERS }));
 	const body = (await response.json()) as Array<{ type: string; url: string }>;
 
 	expect(response.status).toBe(200);
@@ -58,10 +58,10 @@ test("the select route accepts a logo the provider offers", async () => {
 	stubs.push(stubMethod(imageProcessingService, "replaceMetadataImage", () => Promise.resolve()));
 
 	const response = await app.handle(
-		new Request("http://localhost/v1/metadata/m-1/images/select", {
-			method: "POST",
+		new Request("http://localhost/v1/metadata/m-1/images/logo", {
+			method: "PUT",
 			headers: JSON_HEADERS,
-			body: JSON.stringify({ providerId: "tmdb", type: "logo", url: "https://image.example/logo.png" }),
+			body: JSON.stringify({ providerId: "tmdb", url: "https://image.example/logo.png" }),
 		}),
 	);
 
@@ -73,10 +73,10 @@ test("the select route still rejects an artwork type the catalog does not store"
 	offerLogo();
 
 	const response = await app.handle(
-		new Request("http://localhost/v1/metadata/m-1/images/select", {
-			method: "POST",
+		new Request("http://localhost/v1/metadata/m-1/images/banner", {
+			method: "PUT",
 			headers: JSON_HEADERS,
-			body: JSON.stringify({ providerId: "tmdb", type: "banner", url: "https://image.example/banner.jpg" }),
+			body: JSON.stringify({ providerId: "tmdb", url: "https://image.example/banner.jpg" }),
 		}),
 	);
 
@@ -97,13 +97,12 @@ test("the upload route accepts a logo and keeps poster uploads working", async (
 
 	async function upload(type: string): Promise<number> {
 		const form = new FormData();
-		form.set("type", type);
 		form.set("file", new File([ONE_PIXEL_PNG], `${type}.png`, { type: "image/png" }));
 
 		return (
 			await app.handle(
-				new Request("http://localhost/v1/metadata/m-1/images/upload", {
-					method: "POST",
+				new Request(`http://localhost/v1/metadata/m-1/images/${type}`, {
+					method: "PUT",
 					headers: { authorization: "Bearer test" },
 					body: form,
 				}),

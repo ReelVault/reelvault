@@ -30,7 +30,7 @@ import {
 	PageResponseSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
-	SelectMetadataImageSchema,
+	SelectMetadataImageCandidateSchema,
 	SuccessResponseSchema,
 	UpdateMetadataSchema,
 	type User,
@@ -238,7 +238,7 @@ export const metadataRoutes = new Elysia({
 		},
 	)
 	.get(
-		"/:metadataId/images/options",
+		"/:metadataId/image-candidates",
 		async ({ params, profile }) => await metadataService.getImageOptions(params.metadataId, profile?.id),
 		{
 			params: MetadataIdParams,
@@ -247,34 +247,24 @@ export const metadataRoutes = new Elysia({
 			detail: { description: "Retrieve poster, backdrop and logo candidates from linked metadata providers." },
 		},
 	)
-	.post(
-		"/:metadataId/images/select",
-		async ({ params, body, user, request }) => await metadataService.selectImage(params.metadataId, body, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("metadata-image-select", 30),
-			adminOnly: true,
-			params: MetadataIdParams,
-			body: SelectMetadataImageSchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
-			detail: { description: "Select and download a poster, backdrop or logo candidate." },
+	.put(
+		"/:metadataId/images/:kind",
+		async ({ params, body, user, request }) => {
+			if ("file" in body)
+				return await metadataService.uploadImage(params.metadataId, params.kind, body.file, actorContext({ user, request }));
+
+			return await metadataService.selectImage(params.metadataId, { ...body, type: params.kind }, actorContext({ user, request }));
 		},
-	)
-	.post(
-		"/:metadataId/images/upload",
-		async ({ params, body, user, request }) =>
-			await metadataService.uploadImage(params.metadataId, body.type, body.file, actorContext({ user, request })),
 		{
-			rateLimit: routeLimit("metadata-image-upload", 20),
+			rateLimit: routeLimit("metadata-image-write", 20),
 			adminOnly: true,
-			params: MetadataIdParams,
-			body: t.Object({
-				type: MetadataImageTypeSchema,
-				// The real limit is the live `images.maxUploadBytes` setting (enforced
-				// in the service); this is only the protocol ceiling for the body.
-				file: t.File({ type: "image/*", maxSize: MAX_REQUEST_BODY_BYTES }),
-			}),
+			params: t.Object({ metadataId: t.String(), kind: MetadataImageTypeSchema }),
+			body: t.Union([SelectMetadataImageCandidateSchema, t.Object({ file: t.File({ type: "image/*", maxSize: MAX_REQUEST_BODY_BYTES }) })]),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
-			detail: { description: "Upload, optimize and activate a custom poster, backdrop or logo." },
+			detail: {
+				description:
+					"Set one artwork kind: a JSON body with `providerId` and `url` selects a candidate, a multipart `file` uploads, optimizes and activates a custom image.",
+			},
 		},
 	)
 	.get(
