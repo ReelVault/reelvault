@@ -4,6 +4,7 @@ import {
 	BulkDownloadsBodySchema,
 	BulkDownloadsResponseSchema,
 	DownloadJobSchema,
+	DownloadPlanQuerySchema,
 	DownloadSeasonQueueResultSchema,
 	DownloadsListItemSchema,
 	DownloadsListQuerySchema,
@@ -189,6 +190,21 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 				summary: "Queue many downloads",
 				description:
 					"Queue several downloads for offline use, chosen by `scope`. `season` queues every episode of a season, each reporting its own outcome, and refuses a season larger than the free storage unless `force` is set. `next-episodes` queues a bounded window of a series' remaining episodes from the first unwatched one, skipping those already downloaded; with `dryRun: true` it returns the plan (queue, downloaded and total progress) and queues nothing.",
+			},
+		},
+	)
+	.get(
+		"/plan",
+		async ({ query, profile }) =>
+			await downloadsService.smartDownloadPlan(requireProfileId(profile), { metadataId: query.metadataId, limit: query.count }),
+		{
+			query: DownloadPlanQuerySchema,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SmartDownloadPlanSchema },
+			detail: {
+				operationId: "getMeDownloadPlan",
+				summary: "Plan the next-episodes download",
+				description:
+					"The dry-run plan of `scope: next-episodes` for a series: the queue window, downloaded and total progress; queues nothing. `count` bounds the window.",
 			},
 		},
 	)

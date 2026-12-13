@@ -743,6 +743,21 @@ test("POST /v1/me/downloads/bulk-create with dryRun returns the full plan to an 
 	expect(body.queue.map((item) => item.mediaFileId)).toEqual(["file-show-r-1", "file-show-r-2", "file-show-r-3"]);
 });
 
+test("GET /v1/me/downloads/plan returns the next-episodes plan without queueing", async () => {
+	await seedSmartSeries("show-p", "P");
+
+	const response = await app.handle(
+		new Request("http://localhost/v1/me/downloads/plan?metadataId=show-p&count=3", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-2" },
+		}),
+	);
+	const body = (await response.json()) as SmartPlanBody;
+
+	expect(response.status).toBe(200);
+	expect(body).toMatchObject({ metadataId: "show-p", total: 3, downloaded: 0, remaining: 3, progress: "0/3" });
+	expect(body.queue.map((item) => item.episodeId)).toEqual(["ep-show-p-1", "ep-show-p-2", "ep-show-p-3"]);
+});
+
 test("POST /v1/me/downloads/bulk-create with dryRun refuses a downloads-blocked profile", async () => {
 	await assignDownloadsBlockedPolicy();
 	await seedSmartSeries("show-g", "G");

@@ -290,9 +290,9 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 		method: "GET",
 		from: "/downloads/smart/:metadataId/plan",
 		to: (p) => ({
-			method: "POST",
-			path: "/me/downloads/bulk-create",
-			body: { ...queryRecord(p.query), metadataId: param(p, "metadataId"), scope: "next-episodes", dryRun: true },
+			method: "GET",
+			path: "/me/downloads/plan",
+			query: { ...queryRecord(p.query), metadataId: param(p, "metadataId") },
 		}),
 		reply: smartPlanReply,
 	},
