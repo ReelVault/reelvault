@@ -141,12 +141,179 @@ export async function backupCodesStatusReply(response: Response): Promise<Respon
 	return jsonResponse({ remaining: status.backupCodesRemaining ?? null });
 }
 
-/** 1.6 answered the whole inbox as an array; 1.7 answers a Page. */
+/** A JSON-text answer with the same headers `Response.json` sets, without re-serializing the value. */
+export function jsonTextResponse(text: string): Response {
+	return new Response(text, { headers: { "content-type": "application/json;charset=utf-8" } });
+}
+
+/** Whether the `\uXXXX` escape at `slash` is the form the serializer emits (a control without a short escape, lowercase hex). */
+function isCanonicalUnicodeEscape(text: string, slash: number): boolean {
+	let value = 0;
+	for (let j = 0; j < 4; j++) {
+		const code = text.charCodeAt(slash + 2 + j);
+		if (code >= 0x30 && code <= 0x39) {
+			value = value * 16 + (code - 0x30);
+			continue;
+		}
+		if (code >= 0x61 && code <= 0x66) {
+			value = value * 16 + (code - 0x61 + 10);
+			continue;
+		}
+
+		return false;
+	}
+
+	return value < 0x20 && value !== 0x08 && value !== 0x09 && value !== 0x0a && value !== 0x0c && value !== 0x0d;
+}
+
+/** The index just after the string starting at `start`, or -1 when it never ends or carries an escape re-serialization would rewrite. */
+function jsonStringEnd(text: string, start: number): number {
+	let i = start + 1;
+	while (i < text.length) {
+		const code = text.charCodeAt(i);
+		if (code === 0x5c) {
+			if (text.charCodeAt(i + 1) === 0x75 && !isCanonicalUnicodeEscape(text, i)) return -1;
+			i += 2;
+			continue;
+		}
+		if (code === 0x22) return i + 1;
+		i++;
+	}
+
+	return -1;
+}
+
+/** The index just after the bracketed value starting at `start`, or -1 on structural whitespace or an unterminated value. */
+function jsonBracketValueEnd(text: string, start: number): number {
+	let depth = 0;
+	let i = start;
+	while (i < text.length) {
+		const code = text.charCodeAt(i);
+		if (code === 0x22) {
+			const end = jsonStringEnd(text, i);
+			if (end === -1) return -1;
+			i = end;
+			continue;
+		}
+		if (code === 0x5b || code === 0x7b) {
+			depth++;
+			i++;
+			continue;
+		}
+		if (code === 0x5d || code === 0x7d) {
+			depth--;
+			i++;
+			if (depth === 0) return i;
+			continue;
+		}
+		if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d) return -1;
+		i++;
+	}
+
+	return -1;
+}
+
+/** The index just after a primitive value starting at `start`, or -1 on structural whitespace or the end of the text. */
+function jsonPrimitiveValueEnd(text: string, start: number): number {
+	let i = start;
+	while (i < text.length) {
+		const code = text.charCodeAt(i);
+		if (code === 0x2c || code === 0x7d) return i;
+		if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d) return -1;
+		i++;
+	}
+
+	return -1;
+}
+
+/** The index just after the JSON value starting at `start`, or -1 when the scan cannot delimit it. */
+function jsonValueEnd(text: string, start: number): number {
+	const code = text.charCodeAt(start);
+	if (code === 0x22) return jsonStringEnd(text, start);
+	if (code === 0x5b || code === 0x7b) return jsonBracketValueEnd(text, start);
+
+	return jsonPrimitiveValueEnd(text, start);
+}
+
+/** Whether the raw string token `text[start..end)` is exactly `"<key>"` with no escapes. */
+function isRawJsonKey(text: string, start: number, end: number, key: string): boolean {
+	if (end - start !== key.length + 2) return false;
+	for (let j = 0; j < key.length; j++) {
+		if (text.charCodeAt(start + 1 + j) !== key.charCodeAt(j)) return false;
+	}
+
+	return true;
+}
+
+interface Depth1Member {
+	isKey: boolean;
+	valueStart: number;
+	valueEnd: number;
+}
+
+/** One `"key":value` member starting at `start`, or `undefined` when the text is not shaped like one. */
+function depth1Member(text: string, key: string, start: number): Depth1Member | undefined {
+	if (text.charCodeAt(start) !== 0x22) return undefined;
+	const keyEnd = jsonStringEnd(text, start);
+	if (keyEnd === -1) return undefined;
+	if (text.charCodeAt(keyEnd) !== 0x3a) return undefined;
+	const valueStart = keyEnd + 1;
+	const valueEnd = jsonValueEnd(text, valueStart);
+	if (valueEnd === -1) return undefined;
+
+	return { isKey: isRawJsonKey(text, start, keyEnd, key), valueStart, valueEnd };
+}
+
+/**
+ * The `[start, end)` span of `key`'s value when the text is one compact object holding that key exactly once
+ * at depth 1; `undefined` otherwise (no such key, a duplicate, or text the serializer would have written
+ * differently), so the caller falls back to parsing. Strings are skipped escape-aware, so brackets, quotes
+ * and nested `hasMore`/`data` keys inside values never confuse the depth count.
+ */
+function depth1JsonValueSpan(text: string, key: string): readonly [number, number] | undefined {
+	if (text.charCodeAt(0) !== 0x7b) return undefined;
+	let found: readonly [number, number] | undefined;
+	let i = 1;
+	while (i < text.length) {
+		const member = depth1Member(text, key, i);
+		if (member === undefined) return undefined;
+		if (member.isKey) {
+			if (found !== undefined) return undefined;
+			found = [member.valueStart, member.valueEnd];
+		}
+		i = member.valueEnd;
+		const code = text.charCodeAt(i);
+		if (code === 0x2c) {
+			i++;
+			continue;
+		}
+		if (code === 0x7d) return i === text.length - 1 ? found : undefined;
+
+		return undefined;
+	}
+
+	return undefined;
+}
+
+/** The raw JSON text of `key`'s depth-1 value in a compact object holding the key exactly once, else `undefined`. */
+export function depth1JsonValue(text: string, key: string): string | undefined {
+	const span = depth1JsonValueSpan(text, key);
+
+	return span === undefined ? undefined : text.slice(span[0], span[1]);
+}
+
+/** 1.6 answered the whole inbox as an array; 1.7 answers a Page. The `data` array is spliced out of the answer text instead of parsing and re-serializing every row. */
 export async function arrayOfDataReply(response: Response): Promise<Response> {
 	if (!response.ok) return response;
-	const page = await jsonOf(response);
+	const text = await response.text();
+	const span = depth1JsonValueSpan(text, "data");
+	if (span !== undefined && text.charCodeAt(span[0]) === 0x5b) {
+		return jsonTextResponse(text.slice(span[0], span[1]));
+	}
+	const page: unknown = JSON.parse(text);
+	const record = isRecord(page) ? page : {};
 
-	return jsonResponse(Array.isArray(page.data) ? page.data : []);
+	return jsonResponse(Array.isArray(record.data) ? record.data : []);
 }
 
 export function param(parts: RequestParts, name: string): string {

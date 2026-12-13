@@ -1,12 +1,15 @@
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { isRecord } from "@/utils/types/type.utils";
 import {
+	arrayOfDataReply,
 	bodyField,
 	type Composed,
 	type Dispatch,
+	depth1JsonValue,
 	enc,
 	jsonOf,
 	jsonResponse,
+	jsonTextResponse,
 	NO_BYTES,
 	param,
 	queryRecord,
@@ -73,15 +76,13 @@ async function globalSearchReply(response: Response): Promise<Response> {
 /** 1.6 answered the plan alone; 1.7 answers the whole queue result, whose `plan` is the same object. */
 async function smartPlanReply(response: Response): Promise<Response> {
 	if (!response.ok) return response;
-	const result = await jsonOf(response);
+	const text = await response.text();
+	const plan = depth1JsonValue(text, "plan");
+	if (plan?.charCodeAt(0) === 0x7b) return jsonTextResponse(plan);
+	const parsed: unknown = JSON.parse(text);
+	const result = isRecord(parsed) ? parsed : {};
 
 	return jsonResponse(isRecord(result.plan) ? result.plan : result);
-}
-
-async function sidecarAssetsReply(response: Response): Promise<Response> {
-	if (!response.ok) return response;
-
-	return jsonResponse(rowsOf(await jsonOf(response)));
 }
 
 function fileDelayTarget(p: RequestParts, subtitleDelayMs: unknown): Target {
@@ -300,7 +301,7 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 		method: "GET",
 		from: "/libraries/:libraryId/metadata-sidecars/assets",
 		to: (p) => ({ method: "GET", path: `/libraries/${enc(param(p, "libraryId"))}/sidecar-assets` }),
-		reply: sidecarAssetsReply,
+		reply: arrayOfDataReply,
 	},
 	{ method: "POST", from: "/me/watchlist/toggle", run: toggleWatchlist },
 	{ method: "POST", from: "/metadata/:metadataId/refresh-images", run: refreshImagesLegacy },
