@@ -121,8 +121,8 @@ task("sidecars: artwork export skip", async () => {
 				.toBuffer(),
 		);
 
-		const originalFindMetadataImagePath = imageRepository.findMetadataImagePath.bind(imageRepository);
-		imageRepository.findMetadataImagePath = () => Promise.resolve(sourcePath);
+		const originalFindPosterAndBackdropPaths = imageRepository.findPosterAndBackdropPaths.bind(imageRepository);
+		imageRepository.findPosterAndBackdropPaths = () => Promise.resolve({ poster: sourcePath, backdrop: sourcePath });
 		try {
 			const exporter = new SidecarArtworkExporter();
 			// First save writes both files; the measured saves must skip.
@@ -142,7 +142,7 @@ task("sidecars: artwork export skip", async () => {
 				[[fmtMs(stats.p50Ms), fmtMs(stats.p95Ms), fmtMs(stats.maxMs)]],
 			);
 		} finally {
-			imageRepository.findMetadataImagePath = originalFindMetadataImagePath;
+			imageRepository.findPosterAndBackdropPaths = originalFindPosterAndBackdropPaths;
 		}
 	} finally {
 		removeTreeSync(directory);

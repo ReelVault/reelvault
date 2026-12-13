@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { ImageQuality } from "@reelvault/sdk/common";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
+import type { PosterAndBackdropPaths } from "@/integrations/drizzle-orm/utils/poster-backdrop-paths.reader";
 import { reencodeImage } from "@/integrations/sharp/sharp.actions";
 import {
 	EXPORTED_TITLE_BACKDROP_NAME,
@@ -118,9 +119,19 @@ export class SidecarArtworkExporter implements SidecarArtworkWriter {
 	}
 
 	async saveTitleArtwork({ metadataId, directory }: TitleArtworkInput): Promise<readonly string[]> {
+		let paths: PosterAndBackdropPaths;
+		try {
+			paths = await imageRepository.findPosterAndBackdropPaths(metadataId);
+		} catch (error) {
+			// A failed lookup must not fail the sidecar batch, as the per-type lookups did not.
+			this.logger.warn("Sidecar artwork export failed", { error: errorMessage(error) });
+
+			return [];
+		}
+
 		return await this.exportAll(
-			this.exportMetadataImage(metadataId, "poster", directory, EXPORTED_TITLE_POSTER_NAME),
-			this.exportMetadataImage(metadataId, "backdrop", directory, EXPORTED_TITLE_BACKDROP_NAME),
+			this.exportMetadataImage(paths.poster, directory, EXPORTED_TITLE_POSTER_NAME),
+			this.exportMetadataImage(paths.backdrop, directory, EXPORTED_TITLE_BACKDROP_NAME),
 		);
 	}
 
@@ -151,13 +162,7 @@ export class SidecarArtworkExporter implements SidecarArtworkWriter {
 		return written;
 	}
 
-	private async exportMetadataImage(
-		metadataId: string,
-		imageType: "poster" | "backdrop",
-		directory: string,
-		fileName: string,
-	): Promise<string | undefined> {
-		const sourcePath = await imageRepository.findMetadataImagePath(metadataId, imageType);
+	private async exportMetadataImage(sourcePath: string | undefined, directory: string, fileName: string): Promise<string | undefined> {
 		if (!sourcePath) return undefined;
 
 		return await this.exportFile(sourcePath, join(directory, fileName));

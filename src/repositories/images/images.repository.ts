@@ -8,6 +8,7 @@ import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.par
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
+import { type PosterAndBackdropPaths, selectPosterAndBackdropPaths } from "@/integrations/drizzle-orm/utils/poster-backdrop-paths.reader";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
@@ -451,6 +452,11 @@ const overrides = {
 			.limit(1);
 
 		return row?.localPath;
+	},
+
+	/** Both title artwork paths in one statement; the first row per type wins, as in `findMetadataImagePath`. */
+	async findPosterAndBackdropPaths(metadataId: string, tx?: DatabaseTransaction): Promise<PosterAndBackdropPaths> {
+		return await selectPosterAndBackdropPaths(metadataId, tx);
 	},
 };
 

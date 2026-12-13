@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import sharp from "sharp";
 import { SystemResourcesService } from "@/config/system-resources.service";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -56,6 +56,25 @@ async function createMetadata(metadataId: string, links: { poster?: string; back
 	if (links.backdrop) {
 		await client.insert(schema.metadataImages).values({ metadataId: metadata.id, imageId: links.backdrop, imageType: "backdrop" });
 	}
+}
+
+/** Persists an image row with a fixed id and source path; the file itself need not exist for a marking exporter. */
+async function createImageRow(id: string, localPath: string): Promise<void> {
+	await db
+		.client()
+		.insert(schema.images)
+		.values({ id, stableKey: `stable-${id}`, localPath, contentType: "image/webp" });
+}
+
+async function linkImage(metadataId: string, imageId: string, imageType: "poster" | "backdrop" | "logo" | "thumbnail"): Promise<void> {
+	await db.client().insert(schema.metadataImages).values({ metadataId, imageId, imageType });
+}
+
+/** Encoder stand-in that names the source it read, so the exported bytes show which image won. */
+function sourceMarkingExporter(): SidecarArtworkExporter {
+	return new SidecarArtworkExporter({
+		reencodeImage: (input) => Promise.resolve(Buffer.from(`from:${basename(String(input))}`)),
+	});
 }
 
 /** Encoder stand-in that writes a numbered marker per call, so the stored bytes show which export ran last. */
@@ -132,6 +151,145 @@ describe("SidecarArtworkExporter exports artwork", () => {
 			expect(episode).toEqual([]);
 			expect(noImageId).toEqual([]);
 			expect(await readdir(join(directory, "target"))).toEqual([]);
+		} finally {
+			await removeTree(directory);
+		}
+	});
+});
+
+describe("SidecarArtworkExporter single-image titles", () => {
+	test("exports only poster.jpg when a title has a poster and no backdrop", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-artwork-"));
+		try {
+			await mkdir(join(directory, "sources"));
+			await mkdir(join(directory, "target"));
+			await createMetadata("metadata-1", { poster: await createImage(join(directory, "sources", "poster.webp")) });
+
+			const written = await new SidecarArtworkExporter().saveTitleArtwork({
+				metadataId: "metadata-1",
+				directory: join(directory, "target"),
+			});
+
+			expect(written).toEqual([join(directory, "target", "poster.jpg")]);
+			expect(await readdir(join(directory, "target"))).toEqual(["poster.jpg"]);
+		} finally {
+			await removeTree(directory);
+		}
+	});
+
+	test("exports only fanart.jpg when a title has a backdrop and no poster", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-artwork-"));
+		try {
+			await mkdir(join(directory, "sources"));
+			await mkdir(join(directory, "target"));
+			await createMetadata("metadata-1", { backdrop: await createImage(join(directory, "sources", "backdrop.webp")) });
+
+			const written = await new SidecarArtworkExporter().saveTitleArtwork({
+				metadataId: "metadata-1",
+				directory: join(directory, "target"),
+			});
+
+			expect(written).toEqual([join(directory, "target", "fanart.jpg")]);
+			expect(await readdir(join(directory, "target"))).toEqual(["fanart.jpg"]);
+		} finally {
+			await removeTree(directory);
+		}
+	});
+
+	test("exports nothing when a title holds neither a poster nor a backdrop", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-artwork-"));
+		try {
+			await mkdir(join(directory, "target"));
+			await createMetadata("metadata-1", {});
+
+			const written = await new SidecarArtworkExporter().saveTitleArtwork({
+				metadataId: "metadata-1",
+				directory: join(directory, "target"),
+			});
+
+			expect(written).toEqual([]);
+			expect(await readdir(join(directory, "target"))).toEqual([]);
+		} finally {
+			await removeTree(directory);
+		}
+	});
+});
+
+describe("SidecarArtworkExporter title artwork selection", () => {
+	test("exports the smallest-id poster and backdrop when a title holds several of each type", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-artwork-"));
+		try {
+			await mkdir(join(directory, "sources"));
+			await mkdir(join(directory, "target"));
+			await createMetadata("metadata-1", {});
+			await createImageRow("img-zzz-poster", join(directory, "sources", "poster-zzz.webp"));
+			await createImageRow("img-aaa-poster", join(directory, "sources", "poster-aaa.webp"));
+			await createImageRow("img-zzz-backdrop", join(directory, "sources", "backdrop-zzz.webp"));
+			await createImageRow("img-aaa-backdrop", join(directory, "sources", "backdrop-aaa.webp"));
+			// Linked in reverse id order: the winner is the smallest image id, not the first link.
+			await linkImage("metadata-1", "img-zzz-poster", "poster");
+			await linkImage("metadata-1", "img-aaa-poster", "poster");
+			await linkImage("metadata-1", "img-zzz-backdrop", "backdrop");
+			await linkImage("metadata-1", "img-aaa-backdrop", "backdrop");
+
+			const written = await sourceMarkingExporter().saveTitleArtwork({
+				metadataId: "metadata-1",
+				directory: join(directory, "target"),
+			});
+
+			expect(written).toEqual([join(directory, "target", "poster.jpg"), join(directory, "target", "fanart.jpg")]);
+			expect(await readFile(join(directory, "target", "poster.jpg"), "utf8")).toBe("from:poster-aaa.webp");
+			expect(await readFile(join(directory, "target", "fanart.jpg"), "utf8")).toBe("from:backdrop-aaa.webp");
+		} finally {
+			await removeTree(directory);
+		}
+	});
+
+	test("exports only the title's own poster when logo, thumbnail and another title's poster exist", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-artwork-"));
+		try {
+			await mkdir(join(directory, "sources"));
+			await mkdir(join(directory, "target"));
+			await createMetadata("metadata-1", {});
+			await createMetadata("metadata-2", {});
+			await createImageRow("img-logo", join(directory, "sources", "logo-source.webp"));
+			await createImageRow("img-thumb", join(directory, "sources", "thumb-source.webp"));
+			await createImageRow("img-other-poster", join(directory, "sources", "other-poster.webp"));
+			await createImageRow("img-poster", join(directory, "sources", "poster-source.webp"));
+			await linkImage("metadata-1", "img-logo", "logo");
+			await linkImage("metadata-1", "img-thumb", "thumbnail");
+			await linkImage("metadata-2", "img-other-poster", "poster");
+			await linkImage("metadata-1", "img-poster", "poster");
+
+			const written = await sourceMarkingExporter().saveTitleArtwork({
+				metadataId: "metadata-1",
+				directory: join(directory, "target"),
+			});
+
+			expect(written).toEqual([join(directory, "target", "poster.jpg")]);
+			expect(await readFile(join(directory, "target", "poster.jpg"), "utf8")).toBe("from:poster-source.webp");
+			expect(await readdir(join(directory, "target"))).toEqual(["poster.jpg"]);
+		} finally {
+			await removeTree(directory);
+		}
+	});
+
+	test("exports the backdrop and no poster when the poster file is missing on disk", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-artwork-"));
+		try {
+			await mkdir(join(directory, "sources"));
+			await mkdir(join(directory, "target"));
+			await createMetadata("metadata-1", { backdrop: await createImage(join(directory, "sources", "backdrop.webp")) });
+			await createImageRow("img-missing-poster", join(directory, "sources", "missing.webp"));
+			await linkImage("metadata-1", "img-missing-poster", "poster");
+
+			const written = await new SidecarArtworkExporter().saveTitleArtwork({
+				metadataId: "metadata-1",
+				directory: join(directory, "target"),
+			});
+
+			expect(written).toEqual([join(directory, "target", "fanart.jpg")]);
+			expect(await readdir(join(directory, "target"))).toEqual(["fanart.jpg"]);
 		} finally {
 			await removeTree(directory);
 		}
