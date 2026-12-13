@@ -83,14 +83,19 @@ function claimBlocker(
 	return null;
 }
 
+/** Running count as an uncorrelated scalar subquery, folded into the candidates SELECT (same value on every row). */
+function runningCountSubquery(workerId: string) {
+	return sql<number>`(select count(*) from ${items} where ${items.workerId} = ${workerId} and ${items.status} = 'running')`.mapWith(Number);
+}
+
 /** One claim pass inside its transaction: recovers expired leases, then claims runnable candidates up to `max`. */
 async function claimRunnableItems(tx: DatabaseTransaction, input: ClaimNextInput, max: number): Promise<WorkerItem[]> {
 	const { workerId, concurrency, now } = input;
 	await recoverExpired(workerId, now, tx, input.excludeActiveIds);
 
-	// Claim decisions need only these columns — the arbitrary `data` JSON
-	// payload would be materialized per poll for candidates it discards
-	// (claimed rows return full data via the guarded UPDATE ... RETURNING).
+	// Claim decisions need only these columns — the arbitrary `data` JSON payload
+	// would be materialized per poll for discarded candidates; claimed rows return
+	// full data via the guarded UPDATE ... RETURNING; running count folds in as a scalar subquery.
 	const candidates = await tx
 		.select({
 			id: items.id,
@@ -101,13 +106,13 @@ async function claimRunnableItems(tx: DatabaseTransaction, input: ClaimNextInput
 			maxAttempts: items.maxAttempts,
 			priority: items.priority,
 			runAt: items.runAt,
+			runningCount: runningCountSubquery(workerId),
 		})
 		.from(items)
 		.where(and(eq(items.workerId, workerId), eq(items.status, "pending"), lte(items.runAt, now)))
 		.orderBy(asc(items.priority), asc(items.runAt), asc(items.createdAt))
 		.limit(Math.max(max, 20, concurrency * 2));
-
-	let runningCount = await tx.$count(items, and(eq(items.workerId, workerId), eq(items.status, "running")));
+	let runningCount = candidates[0]?.runningCount ?? 0;
 
 	const parentStatuses = await loadParentStatuses(candidates, tx);
 	// A cancel request and this claim are separate statements: consult the

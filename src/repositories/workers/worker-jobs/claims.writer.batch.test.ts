@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { withUpdateStatementCount } from "../../../../tests/helpers/transaction-count.helper";
-import { claimNextBatch, complete, retry } from "./claims.writer";
+import { claimNextBatch, claimNextBatchMany, complete, retry } from "./claims.writer";
 
 const { sqlite } = useTestDatabase();
 const WORKER_ID = "claim-worker";
@@ -24,14 +24,62 @@ function seedOperation(operationId: string, count: number, cancelRequested = fal
 	);
 }
 
-function seedJobs(rows: ReadonlyArray<{ id: string; operationId?: string; dependsOn?: string; createdAt?: number }>): void {
+interface SeedJobRow {
+	id: string;
+	operationId?: string | undefined;
+	dependsOn?: string;
+	createdAt?: number;
+	workerId?: string;
+	status?: string;
+	priority?: number;
+	runAt?: number;
+	leaseUntil?: number | null;
+	attempts?: number;
+	maxAttempts?: number;
+	runnerId?: string | null;
+	claimToken?: string | null;
+}
+
+function seedJobs(rows: readonly SeedJobRow[]): void {
 	const now = Math.floor(Date.now() / 1000);
 	for (const row of rows) {
 		sqlite().run(
-			"INSERT INTO worker_jobs (id, worker_id, operation_id, depends_on_job_id, data, status, run_at, created_at, updated_at) VALUES (?, ?, ?, ?, '{}', 'pending', ?, ?, ?)",
-			[row.id, WORKER_ID, row.operationId ?? null, row.dependsOn ?? null, now, row.createdAt ?? now, now],
+			"INSERT INTO worker_jobs (id, worker_id, operation_id, depends_on_job_id, data, status, priority, attempts, max_attempts, run_at, lease_until, runner_id, claim_token, created_at, updated_at) VALUES (?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			[
+				row.id,
+				row.workerId ?? WORKER_ID,
+				row.operationId ?? null,
+				row.dependsOn ?? null,
+				row.status ?? "pending",
+				row.priority ?? 0,
+				row.attempts ?? 0,
+				row.maxAttempts ?? 3,
+				row.runAt ?? now,
+				row.leaseUntil ?? null,
+				row.runnerId ?? null,
+				row.claimToken ?? null,
+				row.createdAt ?? now,
+				now,
+			],
 		);
 	}
+}
+
+function seedRunningJobs(prefix: string, count: number, operationId: string | null): void {
+	const now = Math.floor(Date.now() / 1000);
+	seedJobs(
+		Array.from({ length: count }, (_, index) => ({
+			id: `${prefix}-${index}`,
+			operationId: operationId ?? undefined,
+			status: "running",
+			attempts: 1,
+			runAt: now - 100,
+			leaseUntil: now + 3600,
+			runnerId: "other-runner",
+			claimToken: `${prefix}-token-${index}`,
+			createdAt: now + index,
+		})),
+	);
 }
 
 function jobStatus(id: string): string {
@@ -191,5 +239,171 @@ describe("blocked candidate cancellation in claims", () => {
 			cancelled: 2,
 			status: "cancelled",
 		});
+	});
+});
+
+describe("running-count claim limits", () => {
+	test("claims nothing when the running count is at the concurrency limit", async () => {
+		seedOperation("op-at-limit", 5);
+		sqlite().run("UPDATE worker_operations SET pending_items = 3, running_items = 2 WHERE id = 'op-at-limit'");
+		seedRunningJobs("run", 2, "op-at-limit");
+		seedJobs([
+			{ id: "pend-0", operationId: "op-at-limit", createdAt: 10 },
+			{ id: "pend-1", operationId: "op-at-limit", createdAt: 11 },
+			{ id: "pend-2", operationId: "op-at-limit", createdAt: 12 },
+		]);
+
+		const claimed = await claim(10, 2, new Date());
+
+		expect(claimed).toEqual([]);
+		expect(jobStatus("pend-0")).toBe("pending");
+		expect(counters("op-at-limit")).toEqual({ total: 5, pending: 3, running: 2, completed: 0, cancelled: 0, status: "pending" });
+	});
+
+	test("claims nothing when the running count is over the concurrency limit", async () => {
+		seedOperation("op-over-limit", 6);
+		sqlite().run("UPDATE worker_operations SET pending_items = 3, running_items = 3 WHERE id = 'op-over-limit'");
+		seedRunningJobs("run", 3, "op-over-limit");
+		seedJobs([
+			{ id: "pend-0", operationId: "op-over-limit", createdAt: 10 },
+			{ id: "pend-1", operationId: "op-over-limit", createdAt: 11 },
+			{ id: "pend-2", operationId: "op-over-limit", createdAt: 12 },
+		]);
+
+		const claimed = await claim(10, 2, new Date());
+
+		expect(claimed).toEqual([]);
+		expect(jobStatus("pend-0")).toBe("pending");
+		expect(counters("op-over-limit")).toEqual({ total: 6, pending: 3, running: 3, completed: 0, cancelled: 0, status: "pending" });
+	});
+
+	test("claims exactly the slots left when running is one below the limit", async () => {
+		seedOperation("op-one-below", 6);
+		sqlite().run("UPDATE worker_operations SET pending_items = 5, running_items = 1 WHERE id = 'op-one-below'");
+		seedRunningJobs("run", 1, "op-one-below");
+		seedJobs(Array.from({ length: 5 }, (_, index) => ({ id: `pend-${index}`, operationId: "op-one-below", createdAt: 10 + index })));
+
+		const claimed = await claim(10, 3, new Date());
+
+		expect(claimed.map((item) => item.id)).toEqual(["pend-0", "pend-1"]);
+		expect(jobStatus("pend-2")).toBe("pending");
+		expect(counters("op-one-below")).toEqual({ total: 6, pending: 3, running: 3, completed: 0, cancelled: 0, status: "running" });
+	});
+
+	test("does not count another worker's running jobs against this worker's limit", async () => {
+		seedOperation("op-other-worker", 2);
+		const now = Math.floor(Date.now() / 1000);
+		seedJobs([
+			{
+				id: "other-run-0",
+				workerId: "other-worker",
+				status: "running",
+				attempts: 1,
+				runAt: now - 100,
+				leaseUntil: now + 3600,
+				runnerId: "other-runner",
+				claimToken: "other-token-0",
+				createdAt: now,
+			},
+			{
+				id: "other-run-1",
+				workerId: "other-worker",
+				status: "running",
+				attempts: 1,
+				runAt: now - 100,
+				leaseUntil: now + 3600,
+				runnerId: "other-runner",
+				claimToken: "other-token-1",
+				createdAt: now + 1,
+			},
+			{ id: "pend-0", operationId: "op-other-worker", createdAt: 10 },
+			{ id: "pend-1", operationId: "op-other-worker", createdAt: 11 },
+		]);
+
+		const claimed = await claim(10, 2, new Date());
+
+		expect(claimed.map((item) => item.id)).toEqual(["pend-0", "pend-1"]);
+		expect(counters("op-other-worker")).toEqual({ total: 2, pending: 0, running: 2, completed: 0, cancelled: 0, status: "running" });
+	});
+});
+
+describe("running-count claim limits after recovery", () => {
+	test("recovers an expired lease before the running count limits the pass", async () => {
+		seedOperation("op-expired", 3);
+		sqlite().run("UPDATE worker_operations SET pending_items = 2, running_items = 1 WHERE id = 'op-expired'");
+		const now = Math.floor(Date.now() / 1000);
+		seedJobs([
+			{
+				id: "expired-0",
+				operationId: "op-expired",
+				status: "running",
+				attempts: 1,
+				maxAttempts: 3,
+				runAt: now - 100,
+				leaseUntil: now - 10,
+				runnerId: "dead-runner",
+				claimToken: "expired-token",
+				createdAt: 1,
+			},
+			{ id: "pend-0", operationId: "op-expired", createdAt: 10 },
+			{ id: "pend-1", operationId: "op-expired", createdAt: 11 },
+		]);
+
+		const claimed = await claim(10, 2, new Date());
+
+		expect(claimed.map((item) => item.id)).toEqual(["expired-0", "pend-0"]);
+		expect(claimed[0]).toMatchObject({ attempts: 2, runnerId: RUNNER_ID });
+		expect(jobStatus("pend-1")).toBe("pending");
+		expect(counters("op-expired")).toEqual({ total: 3, pending: 1, running: 2, completed: 0, cancelled: 0, status: "running" });
+	});
+
+	test("claims in priority order ahead of run time and creation order", async () => {
+		seedOperation("op-priority", 4);
+		const now = Math.floor(Date.now() / 1000);
+		seedJobs([
+			{ id: "job-low", operationId: "op-priority", priority: 5, runAt: now - 500, createdAt: 1 },
+			{ id: "job-mid-late", operationId: "op-priority", priority: 0, runAt: now - 10, createdAt: 2 },
+			{ id: "job-high", operationId: "op-priority", priority: -1, runAt: now - 100, createdAt: 3 },
+			{ id: "job-mid-early", operationId: "op-priority", priority: 0, runAt: now - 100, createdAt: 9 },
+		]);
+
+		const claimed = await claim(10, 10, new Date());
+
+		expect(claimed.map((item) => item.id)).toEqual(["job-high", "job-mid-early", "job-mid-late", "job-low"]);
+		expect(counters("op-priority")).toEqual({ total: 4, pending: 0, running: 4, completed: 0, cancelled: 0, status: "running" });
+	});
+
+	test("claims nothing through the batch entry when no candidate is pending", async () => {
+		seedOperation("op-no-candidates", 1);
+		sqlite().run("UPDATE worker_operations SET pending_items = 0, running_items = 1 WHERE id = 'op-no-candidates'");
+		seedRunningJobs("run", 1, "op-no-candidates");
+
+		const batches = await claimNextBatchMany([
+			{ input: { workerId: WORKER_ID, runnerId: RUNNER_ID, concurrency: 10, timeoutMs: 60_000, now: new Date() }, max: 10 },
+		]);
+
+		expect(batches).toEqual([[]]);
+		expect(jobStatus("run-0")).toBe("running");
+		expect(counters("op-no-candidates")).toEqual({ total: 1, pending: 0, running: 1, completed: 0, cancelled: 0, status: "pending" });
+	});
+
+	test("a cancelled head candidate does not consume the last running slot", async () => {
+		seedOperation("op-slot-main", 4);
+		seedOperation("op-slot-cancelled", 1, true);
+		sqlite().run("UPDATE worker_operations SET pending_items = 3, running_items = 1 WHERE id = 'op-slot-main'");
+		seedRunningJobs("run", 1, "op-slot-main");
+		seedJobs([
+			{ id: "job-cancel-head", operationId: "op-slot-cancelled", createdAt: 10 },
+			{ id: "pend-0", operationId: "op-slot-main", createdAt: 11 },
+			{ id: "pend-1", operationId: "op-slot-main", createdAt: 12 },
+			{ id: "pend-2", operationId: "op-slot-main", createdAt: 13 },
+		]);
+
+		const claimed = await claim(10, 2, new Date());
+
+		expect(claimed.map((item) => item.id)).toEqual(["pend-0"]);
+		expect(jobStatus("job-cancel-head")).toBe("cancelled");
+		expect(counters("op-slot-main")).toEqual({ total: 4, pending: 2, running: 2, completed: 0, cancelled: 0, status: "running" });
+		expect(counters("op-slot-cancelled")).toEqual({ total: 1, pending: 0, running: 0, completed: 0, cancelled: 1, status: "cancelled" });
 	});
 });

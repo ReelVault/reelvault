@@ -156,6 +156,7 @@
 
 ### Performance
 
+- **The claim pass counts running jobs in its candidate query** – one statement fewer per pass (**6 → 5**), realistic-shape pass **~350 → ~325 µs** (~4%).
 - **A push fan-out loads its device targets in one query** – instead of one per recipient: 20 recipients **20 → 1** SELECTs, wall **727 → 538 µs** (−26%); profile and account targeting are unchanged.
 - **Enqueueing a worker job no longer re-validates the operation it just created** – **4 → 3** statements per single enqueue; caller-supplied operation ids keep the full existence and cancellation checks.
 - **Download workers and deduped enqueues reuse their lazily loaded modules** – **~1.2–2.5 µs → ~25–40 ns** per later call (−98%), one evaluation preserved.
