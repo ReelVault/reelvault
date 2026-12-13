@@ -159,6 +159,8 @@
 
 ### Performance
 
+- **An offset page without an id field no longer re-runs its query for the cursor** – the id is selected internally and stripped from the rows: **352 → ~200 µs** at offset 10,000 (−43%), one statement instead of two, with identical pages and cursors.
+- **A refresh enqueues its person-image jobs as one batch** – instead of up to 25 single enqueues: **2.85 → 0.35 ms** (−88%), **75 → 3** statements, with identical job rows.
 - **The mmap window is refreshed after a scan's optimize()** – it now covers the grown database file without a restart (64 MiB floor → 92 MB after an 80 MiB growth), for ~3.5 µs per optimize.
 - **A multi-row CASE update runs in 100-row statements** – SQLite evaluates the CASE chain per row, so a 2,000-row call drops from **19.8 to 5.5 ms** (−72%; 500 rows −36%), with identical stored rows, duplicates and transaction behavior.
 - **The SQL statement cache holds 512 statements on every host** – low-RAM servers no longer recompile after 128 distinct statements: with 300 distinct texts **8.54 → 6.61 µs** per point query (−23%) and **10.03 → 6.73 µs** per join (−33%); RSS is unchanged (44.6–45.4 MiB across caps).

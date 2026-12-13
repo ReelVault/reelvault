@@ -91,6 +91,7 @@ export async function findPageWithQueryMap<
 			countKey: filterSignature(filters, queryMap.filters),
 		});
 	}
+	const pageFields = withOffsetCursorKey(fields);
 	const { data, total } = await findOffsetPage<TRow>({
 		access,
 		where,
@@ -100,55 +101,36 @@ export async function findPageWithQueryMap<
 		tiebreakerOrder: resolveSortOrder(sorting, queryMap.defaults),
 		countKey: filterSignature(filters, queryMap.filters),
 		count: () => access.count({ where }),
-		findMany: (page) => findMany({ ...page, fields }),
+		findMany: (page) => findMany({ ...page, fields: pageFields }),
 	});
 	const response = createPageResponse({ total, pagination, data });
-	if (!response.hasMore) return response;
-
-	const nextCursor = await offsetPageCursor({ access, queryMap, sorting, where, data, offset: pagination.offset, limit: pagination.limit });
+	let nextCursor: string | undefined;
+	if (response.hasMore) nextCursor = offsetPageCursor({ access, queryMap, sorting, data });
+	if (pageFields !== fields) stripOffsetCursorKey(data);
 
 	return nextCursor === undefined ? response : { ...response, nextCursor };
 }
 
 /**
  * The cursor that continues an offset page, so a client can switch to cursor paging at any page and
- * read past the offset ceiling. The last row's id comes from the page itself or, when the projection
- * left it out, from one extra key lookup at the page boundary.
+ * read past the offset ceiling. The last row's id was selected with the page (see withOffsetCursorKey);
+ * a computed-expression sort cannot anchor a cursor, so those pages carry none.
  */
-async function offsetPageCursor<TTable extends DatabaseTables, TFilters extends object, TSorting extends SortQuery>({
+function offsetPageCursor<TTable extends DatabaseTables, TFilters extends object, TSorting extends SortQuery>({
 	access,
 	queryMap,
 	sorting,
-	where,
 	data,
-	offset,
-	limit,
 }: {
 	access: TableAccess<TTable>;
 	queryMap: QueryMap<TFilters, TSorting>;
 	sorting: TSorting | undefined;
-	where: SQL | undefined;
 	data: unknown[];
-	offset: number;
-	limit: number;
-}): Promise<string | undefined> {
-	const keysetSort = resolveKeysetSort(access, queryMap, sorting);
-	if (!keysetSort) return undefined;
+}): string | undefined {
+	if (!resolveKeysetSort(access, queryMap, sorting)) return undefined;
 
 	const last = data.at(-1);
-	if (isRecord(last) && typeof last.id === "string") return encodeListCursor(last.id);
-
-	const orderBy = withTiebreaker(applySorting(keysetSort.column, keysetSort.order), access.primaryKeyColumn, keysetSort.order);
-	const [boundary] = await databaseFactory
-		.getClient()
-		.select({ id: access.primaryKeyColumn })
-		.from(access.table)
-		.where(where)
-		.orderBy(orderBy)
-		.limit(1)
-		.offset(offset + limit - 1);
-
-	return typeof boundary?.id === "string" ? encodeListCursor(boundary.id) : undefined;
+	return isRecord(last) && typeof last.id === "string" ? encodeListCursor(last.id) : undefined;
 }
 
 /** The plain column and direction a cursor can follow for this request, or none when the sort is a computed expression. */
@@ -171,6 +153,30 @@ function withCursorKey<F extends string>(fields: FieldsConfig<F>): FieldsConfig<
 	if (fields.fields.length === 0 || fields.fields.includes("id")) return fields;
 
 	return { ...fields, fields: [...fields.fields, "id"] };
+}
+
+/**
+ * Offset pages need the last row's `id` to mint `nextCursor`, so the id is selected with the page
+ * and stripped again before returning (see stripOffsetCursorKey) instead of re-running the page
+ * query at the boundary. The config is rebuilt without the caller's parsed mask/set, so loaders
+ * that re-project rows through `applyFields` keep the id for the cursor read.
+ */
+function withOffsetCursorKey<F extends string>(fields: FieldsConfig<F>): FieldsConfig<F> {
+	if (fields.fields.length === 0 || fields.fields.includes("id")) return fields;
+
+	return {
+		fields: [...fields.fields, "id"],
+		relations: fields.relations,
+		imageTypes: fields.imageTypes,
+		__original: fields.__original,
+	};
+}
+
+/** Removes the internally selected id from freshly loaded page rows, restoring the caller's projection. */
+function stripOffsetCursorKey(rows: unknown[]): void {
+	for (const row of rows) {
+		if (isRecord(row)) Reflect.deleteProperty(row, "id");
+	}
 }
 
 /**

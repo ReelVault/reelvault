@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import type { GenreFilters, GenreSorting } from "@reelvault/sdk/common";
 import { desc, eq, isNotNull } from "drizzle-orm";
 import { serverConstants } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
+import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { findOffsetPage, findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
@@ -97,6 +100,68 @@ describe("findOffsetPage", () => {
 		expect(first.total).toBe(7);
 		expect(second.total).toBe(7);
 		expect(countCalls).toBe(1);
+	});
+});
+
+describe("findPageWithQueryMap", () => {
+	const genreQueryMap: QueryMap<GenreFilters, GenreSorting> = {
+		filters: { name: (value: string) => filterEquals(schema.genres.name, value) },
+		orderBy: { name: schema.genres.name, createdAt: schema.genres.createdAt, updatedAt: schema.genres.updatedAt },
+		defaults: { sortBy: "name", sortOrder: "asc" },
+	};
+
+	async function seedGenres(): Promise<void> {
+		await client()
+			.insert(schema.genres)
+			.values(
+				Array.from({ length: 9 }, (_, index) => ({
+					id: `g${index + 1}`,
+					stableKey: `gs${index + 1}`,
+					name: `Genre ${String(index + 1).padStart(2, "0")}`,
+				})),
+			);
+	}
+
+	test("returns a first page without id and the cursor of its last row", async () => {
+		await seedGenres();
+
+		const page = await findPageWithQueryMap({
+			access: genres,
+			queryMap: genreQueryMap,
+			query: { limit: 2, page: 1, fields: "name" },
+			findMany: (params) => genres.findMany(params),
+		});
+
+		expect(page).toEqual({
+			page: 1,
+			limit: 2,
+			total: 9,
+			totalPages: 5,
+			data: [{ name: "Genre 01" }, { name: "Genre 02" }],
+			hasMore: true,
+			nextCursor: "eyJ2IjoxLCJpZCI6ImcyIn0",
+		});
+	});
+
+	test("returns a deep page without id and the cursor of its last row", async () => {
+		await seedGenres();
+
+		const page = await findPageWithQueryMap({
+			access: genres,
+			queryMap: genreQueryMap,
+			query: { limit: 2, page: 4, fields: "name" },
+			findMany: (params) => genres.findMany(params),
+		});
+
+		expect(page).toEqual({
+			page: 4,
+			limit: 2,
+			total: 9,
+			totalPages: 5,
+			data: [{ name: "Genre 07" }, { name: "Genre 08" }],
+			hasMore: true,
+			nextCursor: "eyJ2IjoxLCJpZCI6Imc4In0",
+		});
 	});
 });
 
