@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { file } from "bun";
+import { file, write } from "bun";
 import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -48,6 +48,23 @@ async function expireBlob(key: string): Promise<void> {
 		.update(schema.pluginBlobs)
 		.set({ expiresAt: new Date(Date.now() - 1_000) })
 		.where(eq(schema.pluginBlobs.key, key));
+}
+
+/** Stores a blob row with its file, as an earlier put would leave it. */
+async function seedStoredBlob(key: string, storageKey: string, size: number, text: string): Promise<void> {
+	await mkdir(serverConfig.paths.pluginBlobs, { recursive: true });
+	await write(blobPath(storageKey), text);
+	await db
+		.client()
+		.insert(schema.pluginBlobs)
+		.values({
+			pluginId: PLUGIN,
+			key,
+			storageKey,
+			contentType: "text/plain",
+			size,
+			expiresAt: new Date(Date.now() + 60_000),
+		});
 }
 
 /** Fills part of the plugin's quota with a row that has no file, as an earlier write would leave it. */
@@ -168,6 +185,56 @@ describe("pluginBlobsService.put", () => {
 	});
 });
 
+describe("pluginBlobsService.put — replacement quota", () => {
+	test("accepts a replacement that fills the quota exactly only by subtracting the replaced entry", async () => {
+		await seedStoredBlob("existing.bin", "quota-other", serverConfig.plugins.blobs.maxStorageBytes - 10, "other");
+		await seedStoredBlob("settings.json", "quota-target", 5, "12345");
+
+		const metadata = await pluginBlobsService.put(PLUGIN, "settings.json", bytes("1234567890"), {
+			contentType: "text/plain",
+			expiresInMs: 60_000,
+		});
+
+		expect(metadata.size).toBe(10);
+		const rows = await storedBlobs();
+		expect(rows.map((row) => row.key).toSorted()).toEqual(["existing.bin", "settings.json"]);
+		const target = rows.find((row) => row.key === "settings.json");
+		if (isNullish(target)) throw new Error("Expected the replaced settings.json row");
+		expect(await file(blobPath(target.storageKey)).text()).toBe("1234567890");
+		expect(await file(blobPath("quota-target")).exists()).toBe(false);
+	});
+
+	test("rejects a put over an expired entry when its new size alone exceeds the quota", async () => {
+		await seedStoredBlob("existing.bin", "expired-quota-other", serverConfig.plugins.blobs.maxStorageBytes - 10, "other");
+		await seedStoredBlob("settings.json", "expired-quota-target", 5, "12345");
+		await expireBlob("settings.json");
+
+		await expect(
+			pluginBlobsService.put(PLUGIN, "settings.json", bytes("12345678901"), { contentType: "text/plain", expiresInMs: 60_000 }),
+		).rejects.toMatchObject({ category: "validation", code: "plugin.blobs_quota_exceeded" });
+
+		expect((await storedBlobs()).map((row) => row.key)).toEqual(["existing.bin"]);
+		expect(await file(blobPath("expired-quota-other")).text()).toBe("other");
+		expect(await file(blobPath("expired-quota-target")).exists()).toBe(false);
+	});
+});
+
+describe("pluginBlobsService.put — concurrent puts", () => {
+	test("keeps the last concurrent put of a key when puts race", async () => {
+		const metadata = await Promise.all([
+			pluginBlobsService.put(PLUGIN, "race.bin", bytes("one"), { contentType: "text/plain", expiresInMs: 60_000 }),
+			pluginBlobsService.put(PLUGIN, "race.bin", bytes("two2"), { contentType: "text/plain", expiresInMs: 60_000 }),
+			pluginBlobsService.put(PLUGIN, "race.bin", bytes("three3"), { contentType: "text/plain", expiresInMs: 60_000 }),
+		]);
+
+		expect(metadata.map((entry) => entry.size)).toEqual([3, 4, 6]);
+		const row = await onlyStoredBlob();
+		expect(row.key).toBe("race.bin");
+		expect(row.size).toBe(6);
+		expect(await file(blobPath(row.storageKey)).text()).toBe("three3");
+	});
+});
+
 describe("pluginBlobsService.put — combined quota cache", () => {
 	test("accepts a blob that fits the combined quota only after the previous blob was deleted", async () => {
 		await pluginBlobsService.put(PLUGIN, "settings.bin", bytes("12345678"), { contentType: "text/plain", expiresInMs: 60_000 }, 10);
@@ -182,6 +249,23 @@ describe("pluginBlobsService.put — combined quota cache", () => {
 		);
 
 		expect(metadata.size).toBe(10);
+	});
+
+	test("accepts a same-size replacement at the exact combined quota", async () => {
+		await pluginStorageService.set(PLUGIN, "state", "1234567890");
+		await pluginBlobsService.put(PLUGIN, "settings.bin", bytes("abc"), { contentType: "text/plain", expiresInMs: 60_000 }, 15);
+
+		const metadata = await pluginBlobsService.put(
+			PLUGIN,
+			"settings.bin",
+			bytes("xyz"),
+			{ contentType: "text/plain", expiresInMs: 60_000 },
+			15,
+		);
+
+		expect(metadata.size).toBe(3);
+		const row = await onlyStoredBlob();
+		expect(await file(blobPath(row.storageKey)).text()).toBe("xyz");
 	});
 
 	test("stops counting a blob against the combined quota once its expiry passes, without any delete", async () => {

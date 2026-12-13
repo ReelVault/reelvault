@@ -42,7 +42,8 @@ class PluginBlobsService {
 
 		return await this.operationQueue.runExclusive(pluginId, async () => {
 			return await withPluginStorageQuota(pluginId, async () => {
-				await this.removeExpiredForPluginKey(pluginId, key);
+				// Both locks serialize this plugin, so the entry read here is still current in the transaction below.
+				const current = await this.removeExpiredForPluginKey(pluginId, key);
 				const size = contentByteSize(content);
 
 				const storageKey = crypto.randomUUID();
@@ -50,13 +51,11 @@ class PluginBlobsService {
 				const expiresAt = new Date(now.getTime() + options.expiresInMs);
 				await this.ensureStorageDirectory();
 
-				let current: PluginBlobRow | undefined;
 				let quotaChecked: PluginStorageByteEntry | undefined;
 				// The file is copied before the transaction, so the database write lock is not held for the copy.
 				// A rejected row (quota) removes the file again through writeFileWithRollback.
 				await writeFileWithRollback(this.storagePath(storageKey), content, () =>
 					pluginBlobData.transaction(async (tx) => {
-						current = await pluginBlobData.findEntry(pluginId, key, tx);
 						quotaChecked = await this.assertWithinPluginQuota(pluginId, size, current, tx, maxBytes);
 						await pluginBlobData.set(
 							{
@@ -204,9 +203,13 @@ class PluginBlobsService {
 		});
 	}
 
-	private async removeExpiredForPluginKey(pluginId: string, key: string): Promise<void> {
+	private async removeExpiredForPluginKey(pluginId: string, key: string): Promise<PluginBlobRow | undefined> {
 		const entry = await pluginBlobData.findEntry(pluginId, key);
-		if (entry && isExpired(entry.expiresAt)) await this.deleteEntry(entry);
+		if (entry && isExpired(entry.expiresAt)) {
+			await this.deleteEntry(entry);
+			return undefined;
+		}
+		return entry;
 	}
 
 	private async deleteEntry(entry: PluginBlobRow): Promise<void> {
