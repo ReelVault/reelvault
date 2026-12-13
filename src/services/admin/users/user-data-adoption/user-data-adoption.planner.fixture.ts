@@ -132,7 +132,6 @@ async function seedUserData(fixture: BackupFixture): Promise<void> {
 			profileId: sourceProfileId,
 			metadataId: BACKUP_METADATA_ID,
 			rating: 2,
-			ratingValue: 9,
 			createdAt: now,
 			updatedAt: now,
 		});

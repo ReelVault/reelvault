@@ -175,7 +175,6 @@ async function writeRow(row: PreparedAdoptionRow, tx: DatabaseTransaction): Prom
 				profileId,
 				metadataId: requiredString(row.values, "metadataId"),
 				rating: requiredNumber(row.values, "rating"),
-				ratingValue: optionalNumber(row.values, "ratingValue"),
 				tx,
 			});
 			return;

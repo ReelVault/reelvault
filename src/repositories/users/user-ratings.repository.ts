@@ -32,23 +32,11 @@ const overrides = {
 		});
 	},
 
-	async upsert({
-		profileId,
-		metadataId,
-		rating,
-		ratingValue = null,
-		tx,
-	}: {
-		profileId: string;
-		metadataId: string;
-		rating: number;
-		ratingValue?: number | null | undefined;
-		tx?: DatabaseTransaction;
-	}) {
+	async upsert({ profileId, metadataId, rating, tx }: { profileId: string; metadataId: string; rating: number; tx?: DatabaseTransaction }) {
 		const [result] = await userRatings.upsert({
-			values: { profileId, metadataId, rating, ratingValue },
+			values: { profileId, metadataId, rating },
 			target: [userRatings.table.profileId, userRatings.table.metadataId],
-			set: { rating, ratingValue, updatedAt: new Date() },
+			set: { rating, updatedAt: new Date() },
 			returning: true,
 			tx,
 		});

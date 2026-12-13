@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "68a6e4de-a034-4f7f-ac91-9e44206a2e9b",
+	"id": "7afb562b-f52c-4bf5-b9e1-62b07952c54e",
 	"prevIds": ["8ad3a8bb-6140-4a01-8136-049064c0e48b"],
 	"ddl": [
 		{
@@ -6743,16 +6743,6 @@
 			"name": "rating",
 			"type": "integer",
 			"notNull": true,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "user_ratings",
-			"name": "rating_value",
-			"type": "real",
-			"notNull": false,
 			"autoincrement": false,
 			"default": null,
 			"generated": null,

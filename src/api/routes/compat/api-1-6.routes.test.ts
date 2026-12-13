@@ -189,6 +189,28 @@ test("a 1.6 rating creates the rating the 1.7 route stores for the title", async
 	expect(body).toMatchObject({ metadataId: MOVIE_ID, profileId: "profile-1", rating: 2 });
 });
 
+test("a 1.6 rating with only the exact value stores the bucket it converts to", async () => {
+	await seedMovie();
+
+	const response = await legacy("POST", "/me/ratings", { metadataId: MOVIE_ID, ratingValue: 8.5 });
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body).toMatchObject({ metadataId: MOVIE_ID, profileId: "profile-1", rating: 2 });
+	expect(await client().select().from(schema.userRatings)).toMatchObject([{ profileId: "profile-1", metadataId: MOVIE_ID, rating: 2 }]);
+});
+
+test("a 1.6 rating with both fields stores the explicit bucket", async () => {
+	await seedMovie();
+
+	const response = await legacy("POST", "/me/ratings", { metadataId: MOVIE_ID, rating: 0, ratingValue: 9 });
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body).toMatchObject({ metadataId: MOVIE_ID, profileId: "profile-1", rating: 0 });
+	expect(await client().select().from(schema.userRatings)).toMatchObject([{ profileId: "profile-1", metadataId: MOVIE_ID, rating: 0 }]);
+});
+
 test("a 1.6 watchlist add answers { success } and puts the title on the watchlist", async () => {
 	await seedMovie();
 

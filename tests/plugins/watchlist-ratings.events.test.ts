@@ -95,14 +95,14 @@ describe("rating.changed event", () => {
 			}),
 		);
 
-		await userRatingsService.rate({ metadataId: "meta-1", ratingValue: 8 }, "profile-1");
+		await userRatingsService.rate({ metadataId: "meta-1", rating: 2 }, "profile-1");
 		await waitFor(() => received.length === 1);
 
 		expect(received).toEqual([{ profileId: "profile-1", metadataId: "meta-1", rating: 2 }]);
 	});
 
-	it("announces a deleted rating with no rating value", async () => {
-		await userRatingsService.rate({ metadataId: "meta-1", ratingValue: 8 }, "profile-1");
+	it("announces a deleted rating with no bucket", async () => {
+		await userRatingsService.rate({ metadataId: "meta-1", rating: 2 }, "profile-1");
 		const received: Array<{ profileId: string; metadataId: string; rating: number | null }> = [];
 		unsubscribers.push(
 			pluginEventBus.on("event-observer", "rating.changed", (payload) => {

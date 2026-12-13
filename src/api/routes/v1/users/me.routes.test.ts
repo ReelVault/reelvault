@@ -227,18 +227,18 @@ test("includeDismissed=false keeps the default continue watching set", async () 
 	expect(body.data[0]).toMatchObject({ metadata: { id: "meta-default" }, pinned: false });
 });
 
-test("GET /me/ratings exposes the exact 0-10 value additively", async () => {
+test("GET /me/ratings lists the profile's 0-2 rating of a title", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMovieMediaFile(client(), "/media/rated.mkv", "meta-rated");
-	await client().insert(schema.userRatings).values({ profileId: "profile-1", metadataId: "meta-rated", rating: 2, ratingValue: 8.5 });
+	await client().insert(schema.userRatings).values({ profileId: "profile-1", metadataId: "meta-rated", rating: 2 });
 
 	const response = await app.handle(
 		new Request("http://localhost/me/ratings", { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
 	);
 
 	expect(response.status).toBe(200);
-	const body = (await response.json()) as { data: Array<{ metadataId: string; rating: number; ratingValue: number | null }> };
-	expect(body.data).toMatchObject([{ metadataId: "meta-rated", rating: 2, ratingValue: 8.5 }]);
+	const body = (await response.json()) as { data: Array<{ metadataId: string; rating: number }> };
+	expect(body.data).toMatchObject([{ metadataId: "meta-rated", rating: 2 }]);
 });
 
 test("GET /me/ratings embeds the title card projected by fields only when include=metadata", async () => {
@@ -246,7 +246,7 @@ test("GET /me/ratings embeds the title card projected by fields only when includ
 	await insertMovieMediaFile(client(), "/media/rated-card.mkv", "meta-rated-card");
 	await client()
 		.insert(schema.userRatings)
-		.values({ id: "rating-card-1", profileId: "profile-1", metadataId: "meta-rated-card", rating: 2, ratingValue: 8.5 });
+		.values({ id: "rating-card-1", profileId: "profile-1", metadataId: "meta-rated-card", rating: 2 });
 	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
 
 	const plain = await app.handle(new Request("http://localhost/me/ratings?fields=id,title", { headers }));
@@ -269,12 +269,10 @@ test("GET /me/ratings embeds the title card projected by fields only when includ
 	});
 });
 
-test("GET /me/playback-progress exposes the title's exact rating value additively", async () => {
+test("GET /me/playback-progress answers the title progress and no rating value for a rated title", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMovieMediaFile(client(), "/media/rated-progress.mkv", "meta-rated-progress");
-	await client()
-		.insert(schema.userRatings)
-		.values({ profileId: "profile-1", metadataId: "meta-rated-progress", rating: 1, ratingValue: 6.25 });
+	await client().insert(schema.userRatings).values({ profileId: "profile-1", metadataId: "meta-rated-progress", rating: 1 });
 
 	const response = await app.handle(
 		new Request("http://localhost/me/playback-progress?metadataId=meta-rated-progress", {
@@ -283,99 +281,52 @@ test("GET /me/playback-progress exposes the title's exact rating value additivel
 	);
 
 	expect(response.status).toBe(200);
-	const body = (await response.json()) as { ratingValue: number | null };
-	expect(body.ratingValue).toBe(6.25);
+	const body = (await response.json()) as Record<string, unknown>;
+	expect(body).toMatchObject({ status: "unwatched", progress: null, completedEpisodes: 0 });
+	expect(body).not.toHaveProperty("ratingValue");
 });
 
-test("PUT /me/ratings/:metadataId stores an exact 0-10 value and returns it on the DTO", async () => {
+test("PUT /me/ratings/:metadataId stores the loved bucket and returns it on the DTO", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMovieMediaFile(client(), "/media/rated-exact.mkv", "meta-exact");
 
-	const response = await postRating({ metadataId: "meta-exact", ratingValue: 8.5 });
+	const response = await postRating({ metadataId: "meta-exact", rating: 2 });
 
 	expect(response.status).toBe(200);
-	expect(await response.json()).toMatchObject({ metadataId: "meta-exact", rating: 2, ratingValue: 8.5 });
-	expect(await client().select().from(schema.userRatings)).toMatchObject([
-		{ profileId: "profile-1", metadataId: "meta-exact", rating: 2, ratingValue: 8.5 },
-	]);
+	expect(await response.json()).toMatchObject({ metadataId: "meta-exact", rating: 2 });
+	expect(await client().select().from(schema.userRatings)).toMatchObject([{ profileId: "profile-1", metadataId: "meta-exact", rating: 2 }]);
 });
 
-test("PUT /me/ratings/:metadataId derives the like bucket from fixed 0-10 boundaries", async () => {
+test("PUT /me/ratings/:metadataId stores each bucket as sent", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMovieMediaFile(client(), "/media/rated-bounds.mkv", "meta-bounds");
-	const boundaries = [
-		{ ratingValue: 0, rating: 0 },
-		{ ratingValue: 3.99, rating: 0 },
-		{ ratingValue: 4, rating: 1 },
-		{ ratingValue: 6.99, rating: 1 },
-		{ ratingValue: 7, rating: 2 },
-		{ ratingValue: 10, rating: 2 },
-	];
 
-	for (const { ratingValue, rating } of boundaries) {
-		const response = await postRating({ metadataId: "meta-bounds", ratingValue });
+	for (const rating of [0, 1, 2]) {
+		const response = await postRating({ metadataId: "meta-bounds", rating });
 		const [row] = await client().select().from(schema.userRatings);
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ rating, ratingValue });
-		expect(row).toMatchObject({ rating, ratingValue });
+		expect(await response.json()).toMatchObject({ rating });
+		expect(row).toMatchObject({ rating });
 	}
-});
-
-test("PUT /me/ratings/:metadataId with only a like bucket leaves the exact value cleared", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	await insertMovieMediaFile(client(), "/media/rated-like.mkv", "meta-like");
-	await postRating({ metadataId: "meta-like", ratingValue: 9.25 });
-
-	const response = await postRating({ metadataId: "meta-like", rating: 1 });
-
-	expect(response.status).toBe(200);
-	expect(await response.json()).toMatchObject({ rating: 1, ratingValue: null });
-	expect(await client().select().from(schema.userRatings)).toMatchObject([{ metadataId: "meta-like", rating: 1, ratingValue: null }]);
-});
-
-test("PUT /me/ratings/:metadataId refuses a like bucket that disagrees with the exact value", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	await insertMovieMediaFile(client(), "/media/rated-conflict.mkv", "meta-conflict");
-
-	const response = await postRating({ metadataId: "meta-conflict", rating: 1, ratingValue: 9 });
-
-	expect(response.status).toBe(400);
-	expect(await response.json()).toMatchObject({ code: "user_rating.value_bucket_mismatch" });
-	expect(await client().select().from(schema.userRatings)).toEqual([]);
-});
-
-test("PUT /me/ratings/:metadataId with a null value keeps the bucket and clears the number", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	await insertMovieMediaFile(client(), "/media/rated-clear.mkv", "meta-clear");
-	await postRating({ metadataId: "meta-clear", ratingValue: 7.5 });
-
-	const kept = await postRating({ metadataId: "meta-clear", ratingValue: null });
-	expect(kept.status).toBe(200);
-	expect(await kept.json()).toMatchObject({ rating: 2, ratingValue: null });
-
-	const explicit = await postRating({ metadataId: "meta-clear", rating: 1, ratingValue: null });
-	expect(explicit.status).toBe(200);
-	expect(await explicit.json()).toMatchObject({ rating: 1, ratingValue: null });
-	expect(await client().select().from(schema.userRatings)).toMatchObject([{ metadataId: "meta-clear", rating: 1, ratingValue: null }]);
 });
 
 test("ratings written for one profile stay out of the other profile's list", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMovieMediaFile(client(), "/media/rated-isolated.mkv", "meta-isolated");
-	await postRating({ metadataId: "meta-isolated", ratingValue: 8 }, "profile-1");
+	await postRating({ metadataId: "meta-isolated", rating: 2 }, "profile-1");
 
-	const other = await postRating({ metadataId: "meta-isolated", ratingValue: 3 }, "profile-2");
+	const other = await postRating({ metadataId: "meta-isolated", rating: 0 }, "profile-2");
 	expect(other.status).toBe(200);
 
 	const rows = await client().select().from(schema.userRatings);
-	expect(rows.find((row) => row.profileId === "profile-1")).toMatchObject({ rating: 2, ratingValue: 8 });
-	expect(rows.find((row) => row.profileId === "profile-2")).toMatchObject({ rating: 0, ratingValue: 3 });
+	expect(rows.find((row) => row.profileId === "profile-1")).toMatchObject({ rating: 2 });
+	expect(rows.find((row) => row.profileId === "profile-2")).toMatchObject({ rating: 0 });
 
 	const response = await app.handle(new Request("http://localhost/me/ratings", { headers: authHeaders("profile-2") }));
 	expect(response.status).toBe(200);
-	const body = (await response.json()) as { data: Array<{ profileId: string; ratingValue: number | null }> };
-	expect(body.data).toMatchObject([{ profileId: "profile-2", ratingValue: 3 }]);
+	const body = (await response.json()) as { data: Array<{ profileId: string; rating: number }> };
+	expect(body.data).toMatchObject([{ profileId: "profile-2", rating: 0 }]);
 });
 
 test("PUT /me/ratings/:metadataId updates an existing rating and answers 200", async () => {
@@ -387,20 +338,20 @@ test("PUT /me/ratings/:metadataId updates an existing rating and answers 200", a
 		new Request("http://localhost/me/ratings/meta-put", {
 			method: "PUT",
 			headers: { ...authHeaders("profile-1"), "content-type": "application/json" },
-			body: JSON.stringify({ ratingValue: 5.5 }),
+			body: JSON.stringify({ rating: 1 }),
 		}),
 	);
 
 	expect(response.status).toBe(200);
-	expect(await response.json()).toMatchObject({ metadataId: "meta-put", rating: 1, ratingValue: 5.5 });
-	expect(await client().select().from(schema.userRatings)).toMatchObject([{ metadataId: "meta-put", rating: 1, ratingValue: 5.5 }]);
+	expect(await response.json()).toMatchObject({ metadataId: "meta-put", rating: 1 });
+	expect(await client().select().from(schema.userRatings)).toMatchObject([{ metadataId: "meta-put", rating: 1 }]);
 });
 
-test("PUT /me/ratings/:metadataId refuses an exact value above 10", async () => {
+test("PUT /me/ratings/:metadataId refuses a bucket above loved", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMovieMediaFile(client(), "/media/rated-range.mkv", "meta-range");
 
-	const response = await postRating({ metadataId: "meta-range", ratingValue: 11 });
+	const response = await postRating({ metadataId: "meta-range", rating: 3 });
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });

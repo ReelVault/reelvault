@@ -228,7 +228,6 @@ async function processPagedRow(resolution: AdoptionResolution, row: AdoptionSour
 			profileId: targetProfileId,
 			metadataId: target.id,
 			rating: row.rating,
-			ratingValue: row.ratingValue,
 		});
 		return;
 	}

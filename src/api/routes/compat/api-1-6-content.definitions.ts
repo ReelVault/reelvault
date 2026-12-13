@@ -8,12 +8,29 @@ import {
 	notificationsQuery,
 	param,
 	queryRecord,
+	type RequestParts,
 	type Rewrite,
 	stringField,
 	successReply,
 	watchedReply,
 	watchStateTarget,
 } from "./api-1-6.utils";
+
+/**
+ * A 1.6 client may send only the exact 0–10 `ratingValue`; it becomes the 0–2 bucket under the old
+ * thresholds (<4 → 0, <7 → 1, else 2). An explicit `rating` wins when both are sent.
+ */
+function legacyRating(p: RequestParts): unknown {
+	const rating = bodyField(p.body, "rating");
+	if (rating !== undefined) return rating;
+
+	const ratingValue = bodyField(p.body, "ratingValue");
+	if (typeof ratingValue !== "number" || !Number.isFinite(ratingValue)) return rating;
+	if (ratingValue < 4) return 0;
+	if (ratingValue < 7) return 1;
+
+	return 2;
+}
 
 /** The 1.6 routes of playback, title state, downloads, libraries, subtitles and playlists. */
 export const CONTENT_REWRITES: readonly Rewrite[] = [
@@ -79,7 +96,7 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 		to: (p) => ({
 			method: "PUT",
 			path: `/me/ratings/${enc(stringField(p.body, "metadataId"))}`,
-			body: { rating: bodyField(p.body, "rating"), ratingValue: bodyField(p.body, "ratingValue") },
+			body: { rating: legacyRating(p) },
 		}),
 	},
 	{ method: "POST", from: "/me/watch-state/bulk", to: watchStateTarget },

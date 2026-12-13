@@ -113,12 +113,12 @@ describe("plugin metadata writes", () => {
 });
 
 describe("plugin metadata rating writes", () => {
-	test("stores the exact 0-10 rating and clears both columns on null", async () => {
+	test("stores the 0-2 bucket and clears the rating on null", async () => {
 		await insertMetadata(db.client(), { id: "meta-1", stableKey: "meta-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
 
-		await pluginMetadataWriteService.setUserRating(PLUGIN_ID, { metadataId: "meta-1", profileId: "profile-1", rating: 8.5 });
+		await pluginMetadataWriteService.setUserRating(PLUGIN_ID, { metadataId: "meta-1", profileId: "profile-1", rating: 2 });
 		expect(await db.client().select().from(schema.userRatings)).toMatchObject([
-			{ metadataId: "meta-1", profileId: "profile-1", rating: 2, ratingValue: 8.5 },
+			{ metadataId: "meta-1", profileId: "profile-1", rating: 2 },
 		]);
 		await pluginMetadataWriteService.setUserRating(PLUGIN_ID, { metadataId: "meta-1", profileId: "profile-1", rating: null });
 		expect(await db.client().select().from(schema.userRatings)).toEqual([]);
@@ -127,43 +127,29 @@ describe("plugin metadata rating writes", () => {
 		);
 		const audits = (await selectAdminAuditLogs(db.client())).filter((entry) => entry.resourceType === "user_rating");
 		expect(audits.at(-1)).toMatchObject({ resourceName: `plugin:${PLUGIN_ID}`, resourceId: "meta-1" });
-		expect(JSON.parse(audits[0]?.afterJson ?? "null")).toMatchObject({ rating: 2, ratingValue: 8.5 });
-		expect(JSON.parse(audits.at(-1)?.afterJson ?? "null")).toMatchObject({ rating: null, ratingValue: null });
+		expect(JSON.parse(audits[0]?.afterJson ?? "null")).toEqual({ metadataId: "meta-1", profileId: "profile-1", rating: 2 });
+		expect(JSON.parse(audits.at(-1)?.afterJson ?? "null")).toEqual({ metadataId: "meta-1", profileId: "profile-1", rating: null });
 	});
 
-	test("derives the 0-2 bucket from fixed 0-10 boundaries", async () => {
-		await insertMetadata(db.client(), { id: "meta-1", stableKey: "meta-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
-		const boundaries = [
-			{ rating: 0, bucket: 0 },
-			{ rating: 3.99, bucket: 0 },
-			{ rating: 4, bucket: 1 },
-			{ rating: 6.99, bucket: 1 },
-			{ rating: 7, bucket: 2 },
-			{ rating: 10, bucket: 2 },
-		];
-
-		for (const { rating, bucket } of boundaries) {
-			await pluginMetadataWriteService.setUserRating(PLUGIN_ID, { metadataId: "meta-1", profileId: "profile-1", rating });
-			const [row] = await db.client().select().from(schema.userRatings);
-			expect(row).toMatchObject({ rating: bucket, ratingValue: rating });
-		}
-	});
-
-	test("keeps a legacy 0-2 service write unchanged and leaves the exact value unset", async () => {
+	test("a liked bucket written through the rating service is stored as sent", async () => {
 		await insertMetadata(db.client(), { id: "meta-1", stableKey: "meta-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
 
 		await userRatingsService.rate({ metadataId: "meta-1", rating: 1 }, "profile-1");
 
-		expect(await db.client().select().from(schema.userRatings)).toMatchObject([{ rating: 1, ratingValue: null }]);
+		expect(await db.client().select().from(schema.userRatings)).toMatchObject([{ rating: 1 }]);
 	});
 
-	test("refuses a rating outside the documented scale", async () => {
+	test("refuses a rating outside the 0-2 bucket scale", async () => {
 		await insertMetadata(db.client(), { id: "meta-1", stableKey: "meta-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
-		const update: PluginUserRatingUpdate = { metadataId: "meta-1", profileId: "profile-1", rating: 11 };
 
-		await expect(pluginMetadataWriteService.setUserRating(PLUGIN_ID, update)).rejects.toMatchObject({
-			code: "plugin.metadata.rating_invalid",
-		});
+		for (const rating of [3, -1, 1.5]) {
+			const update: PluginUserRatingUpdate = { metadataId: "meta-1", profileId: "profile-1", rating };
+
+			await expect(pluginMetadataWriteService.setUserRating(PLUGIN_ID, update)).rejects.toMatchObject({
+				code: "plugin.metadata.rating_invalid",
+			});
+		}
+		expect(await db.client().select().from(schema.userRatings)).toEqual([]);
 	});
 });
 

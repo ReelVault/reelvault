@@ -61,7 +61,6 @@ export type AdoptionSourceRow =
 			readonly sourceProfileId: string;
 			readonly metadataId: string;
 			readonly rating: number;
-			readonly ratingValue: number | null;
 	  }
 	| { readonly kind: "watchlist"; readonly sourceId: string; readonly sourceProfileId: string; readonly metadataId: string }
 	| {
@@ -138,7 +137,6 @@ const pagedTables: Record<
 			`${getTableColumns(schema.userRatings).profileId.name} AS sourceProfileId`,
 			`${getTableColumns(schema.userRatings).metadataId.name} AS metadataId`,
 			getTableColumns(schema.userRatings).rating.name,
-			`${getTableColumns(schema.userRatings).ratingValue.name} AS ratingValue`,
 		].join(", "),
 		mapRow: (row) => ({
 			kind: "rating",
@@ -146,7 +144,6 @@ const pagedTables: Record<
 			sourceProfileId: String(row.sourceProfileId),
 			metadataId: String(row.metadataId),
 			rating: Number(row.rating),
-			ratingValue: row.ratingValue === null || row.ratingValue === undefined ? null : Number(row.ratingValue),
 		}),
 	},
 	watchlist: {

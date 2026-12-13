@@ -88,7 +88,6 @@ export interface ProfileMetadataRow {
 
 export interface UserRatingRow extends ProfileMetadataRow {
 	rating: number;
-	ratingValue: number | null;
 }
 
 export interface LibrarySummary {
@@ -358,7 +357,6 @@ export async function findUserRatingsByMetadata(ids: readonly string[], tx?: Dat
 				metadataId: schema.userRatings.metadataId,
 				profileId: schema.userRatings.profileId,
 				rating: schema.userRatings.rating,
-				ratingValue: schema.userRatings.ratingValue,
 			},
 			chunk,
 			tx,

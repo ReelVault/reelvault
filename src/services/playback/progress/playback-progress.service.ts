@@ -15,7 +15,6 @@ import { type PlaybackEventKind, playbackEventsRepository } from "@/repositories
 import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profileStreamPrefsRepository } from "@/repositories/users/profiles/profile-stream-prefs.repository";
-import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { buildContinueWatching, type LooseOptional } from "@/services/playback/continue-watching/continue-watching.builder";
@@ -123,16 +122,13 @@ function publishCompletion(
 	});
 }
 
-/** The progress DTO plus the exact rating value, from one shared title-progress load. */
+/** The progress DTO from the shared title-progress load. */
 async function loadProgressState(metadataId: string, profileId: string | undefined) {
 	assertProfileId(profileId);
-	const [data, rating] = await Promise.all([
-		playbackRepository.findPlaybackProgressAndSmartPlayData(metadataId, profileId),
-		userRatingsRepository.findByProfileAndMetadata(profileId, metadataId),
-	]);
+	const data = await playbackRepository.findPlaybackProgressAndSmartPlayData(metadataId, profileId);
 	assertFound(data, "Metadata", metadataId);
 
-	return { ...computePlaybackProgress(data), ratingValue: rating?.ratingValue ?? null };
+	return computePlaybackProgress(data);
 }
 
 /** Takes a title off the watchlist once it is watched, when the profile has asked for that. */
@@ -150,8 +146,7 @@ async function removeWatchedTitleFromWatchlist(profileId: string, metadataId: st
  * The bulk form of {@link removeWatchedTitleFromWatchlist}: one preference read, one
  * batched progress read and one watchlist delete replace the per-title fan-out. The
  * decision is unchanged — a title leaves the watchlist only when auto-removal is on
- * and its status is `watched` — and the rating read of the single-title load is
- * dropped because that decision never reads it.
+ * and its status is `watched`.
  */
 async function removeWatchedTitlesFromWatchlist(profileId: string, metadataIds: string[]): Promise<void> {
 	if (metadataIds.length === 0) return;

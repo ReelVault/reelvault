@@ -84,7 +84,6 @@ test("resolves a rating through the exact source stable key and target metadata 
 		profileId: TARGET_PROFILE,
 		metadataId: TARGET_METADATA,
 		rating: 2,
-		ratingValue: 9,
 	});
 });
 
@@ -147,7 +146,7 @@ test("reports a media conflict when one path maps to several matching target fil
 test("reports an existing target row as already exists", async () => {
 	const backupPath = await createAdoptionBackup(tempDir(), { filePath: TARGET_PATH });
 	await seedTarget();
-	await client().insert(schema.userRatings).values({ profileId: TARGET_PROFILE, metadataId: TARGET_METADATA, rating: 1, ratingValue: 5 });
+	await client().insert(schema.userRatings).values({ profileId: TARGET_PROFILE, metadataId: TARGET_METADATA, rating: 1 });
 
 	const { plan, rows } = await planUserDataAdoption(manifestFor(backupPath));
 

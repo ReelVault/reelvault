@@ -18,7 +18,7 @@ import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { userRatingsService } from "@/services/users/ratings/user-ratings.service";
 
-/** The active profile's ratings: a 0–10 value or a 0–2 bucket per title. */
+/** The active profile's ratings: a 0–2 bucket per title. */
 export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playback"] })
 	.use(commonModel)
 	.use(authMiddleware)
@@ -38,7 +38,7 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 		...cached({ maxAge: 10, private: true }),
 		detail: {
 			description:
-				"List ratings; `ratingValue` is returned, filters and sort use the 0–2 `rating` bucket. `include=metadata` adds each rating's title card, projected by `fields`.",
+				"List ratings; filters and sort use the 0–2 `rating` bucket. `include=metadata` adds each rating's title card, projected by `fields`.",
 		},
 	})
 	.put(
@@ -53,8 +53,7 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 			detail: {
 				operationId: "rateMetadata",
 				summary: "Rate a title",
-				description:
-					"Creates or replaces the active profile's rating of the title. Send `ratingValue` (0–10) and/or `rating` (0–2); a mismatch fails with `user_rating.value_bucket_mismatch`. A null `ratingValue` clears the number and keeps the bucket.",
+				description: "Creates or replaces the active profile's rating of the title. Send `rating` (0 = disliked, 1 = liked, 2 = loved).",
 			},
 		},
 	)

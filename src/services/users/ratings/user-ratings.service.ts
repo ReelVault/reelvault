@@ -18,19 +18,10 @@ import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalid
 import { assertMetadataExists } from "@/services/users/profiles/metadata-existence.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap, unique } from "@/utils/array/array.utils";
-import { assertFound, assertProfileId, DomainError } from "@/utils/errors/domain.errors";
+import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-import { isNotNullish } from "@/utils/types/type.utils";
 import { assertTitleAllowedForProfile } from "./content-rating.service";
-
-/** Buckets the exact 0–10 value onto the profile's 0–2 like scale. */
-export function toRatingBucket(value: number): 0 | 1 | 2 {
-	if (value < 4) return 0;
-	if (value < 7) return 1;
-
-	return 2;
-}
 
 const RATING_INCLUDE_NAMES: ReadonlySet<string> = new Set(["metadata"]);
 
@@ -83,33 +74,10 @@ export const userRatingsService = {
 			await assertMetadataExists([body.metadataId]);
 			await assertTitleAllowedForProfile(profileId, body.metadataId);
 
-			const value = body.ratingValue;
-			let rating: number;
-			if (isNotNullish(value)) {
-				rating = toRatingBucket(value);
-				if (isNotNullish(body.rating) && body.rating !== rating) {
-					throw new DomainError("validation", "Rating value disagrees with its bucket", {
-						code: "user_rating.value_bucket_mismatch",
-						params: { ratingValue: value, rating: body.rating, derived: rating },
-					});
-				}
-			} else if (isNotNullish(body.rating)) {
-				rating = body.rating;
-			} else if (value === null) {
-				const stored = await userRatingsRepository.findByProfileAndMetadata(profileId, body.metadataId);
-				if (!stored) {
-					throw new DomainError("validation", "A rating bucket is required", { code: "user_rating.rating_required" });
-				}
-				rating = stored.rating;
-			} else {
-				throw new DomainError("validation", "A rating or exact value is required", { code: "user_rating.rating_required" });
-			}
-
 			const result = await userRatingsRepository.upsert({
 				profileId,
 				metadataId: body.metadataId,
-				rating,
-				ratingValue: isNotNullish(value) ? value : null,
+				rating: body.rating,
 			});
 			assertFound(result, "UserRating", body.metadataId);
 			invalidateProfileCaches(profileId);

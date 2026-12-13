@@ -7,7 +7,7 @@ import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import type { MetadataUpdateBody } from "@/services/catalog/metadata/records/writes.writer";
 import { titleHistoryService } from "@/services/users/history/title-history.service";
 import { watchedHistoryService } from "@/services/users/history/watched-history.service";
-import { toRatingBucket, userRatingsService } from "@/services/users/ratings/user-ratings.service";
+import { userRatingsService } from "@/services/users/ratings/user-ratings.service";
 import { deepFreeze } from "@/system/extensions/plugin.object.utils";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -16,7 +16,6 @@ import { isRecord } from "@/utils/types/type.utils";
 import { pluginMetadataService } from "./plugin.metadata";
 
 const MAX_TAGS = 50;
-const MAX_RATING = 10;
 /** A client and the server may disagree by a moment; a later watch date is still refused. */
 const FUTURE_SKEW_MS = 60_000;
 /** The allow-list is the only contract: a runtime-injected key is never forwarded. */
@@ -124,19 +123,19 @@ async function setUserRating(pluginId: string, input: PluginUserRatingUpdate): P
 		const metadataId = requireId(safe.metadataId);
 		const profileId = requireId(safe.profileId);
 		const { rating } = safe;
-		if (rating !== null && (typeof rating !== "number" || !Number.isFinite(rating) || rating < 0 || rating > MAX_RATING)) {
+		if (rating !== null && (typeof rating !== "number" || !Number.isInteger(rating) || rating < 0 || rating > 2)) {
 			throw invalid("plugin.metadata.rating_invalid");
 		}
 
 		if (rating === null) await userRatingsService.delete(metadataId, profileId);
-		else await userRatingsService.rate({ metadataId, rating: toRatingBucket(rating), ratingValue: rating }, profileId);
+		else await userRatingsService.rate({ metadataId, rating }, profileId);
 
 		recordAuditSafe(
 			{
 				action: "update",
 				resourceType: "user_rating",
 				resourceId: metadataId,
-				after: { metadataId, profileId, rating: rating === null ? null : toRatingBucket(rating), ratingValue: rating },
+				after: { metadataId, profileId, rating },
 				context: context(pluginId),
 			},
 			logger,

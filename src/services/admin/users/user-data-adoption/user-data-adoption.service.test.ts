@@ -77,7 +77,7 @@ async function userRatingsRows() {
 }
 
 function ratingRow(targetProfileId: string, metadataId: string): PreparedAdoptionRow {
-	return { kind: "rating", sourceId: metadataId, targetProfileId, values: { metadataId, rating: 2, ratingValue: 9 } };
+	return { kind: "rating", sourceId: metadataId, targetProfileId, values: { metadataId, rating: 2 } };
 }
 
 function watchlistRow(targetProfileId: string, metadataId: string): PreparedAdoptionRow {
@@ -156,7 +156,7 @@ describe("user data adoption writes", () => {
 		const result = await adoptUserData({ manifest: manifestFor("target-profile"), actorUserId: "admin-1" });
 
 		expect(await userRatingsRows()).toEqual([
-			expect.objectContaining({ profileId: "target-profile", metadataId: "movie-apply", rating: 2, ratingValue: 9 }),
+			expect.objectContaining({ profileId: "target-profile", metadataId: "movie-apply", rating: 2 }),
 		]);
 		expect(await selectWatchlist(client())).toEqual([expect.objectContaining({ profileId: "target-profile", metadataId: "movie-apply" })]);
 		expect(await selectWatchedHistory(client())).toEqual([
