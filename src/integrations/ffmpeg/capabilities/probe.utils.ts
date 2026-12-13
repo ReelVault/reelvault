@@ -28,9 +28,19 @@ export function getDetectedDriDevice(): string | null {
 	return cachedDriDevice;
 }
 
-/** Runs the configured FFmpeg binary for a diagnostic probe. Pass `stdout: "ignore"` for encodes whose result lands in a file or on stderr. */
-export function runFfmpegDiagnostic(args: string[], timeoutMs?: number, options?: { stdout?: "pipe" | "ignore" | undefined }) {
-	return spawnAndCollect({ cmd: [serverConfig.ffmpeg.path, ...args], timeoutMs, purpose: "diagnostic", stdout: options?.stdout });
+/** Runs the configured FFmpeg binary for a diagnostic probe. Pass `stdout: "ignore"` for encodes whose result lands in a file or on stderr; `signal` ends the child early when aborted. */
+export function runFfmpegDiagnostic(
+	args: string[],
+	timeoutMs?: number,
+	options?: { stdout?: "pipe" | "ignore" | undefined; signal?: AbortSignal | undefined },
+) {
+	return spawnAndCollect({
+		cmd: [serverConfig.ffmpeg.path, ...args],
+		timeoutMs,
+		purpose: "diagnostic",
+		stdout: options?.stdout,
+		signal: options?.signal,
+	});
 }
 
 /** The version from `ffmpeg -version`, or undefined when the banner is unexpected. */
