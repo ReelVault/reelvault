@@ -1,5 +1,6 @@
 import type { PluginHttpMethod, PluginHttpRequest, PluginHttpResponse, PluginHttpRoute, PluginHttpStream } from "@reelvault/sdk/plugin";
 import type { TSchema } from "@sinclair/typebox";
+import { TypeCompiler } from "@sinclair/typebox/compiler";
 import { Value } from "@sinclair/typebox/value";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
@@ -7,9 +8,15 @@ import { isRecord } from "@/utils/types/type.utils";
 const PLUGIN_HTTP_METHODS: ReadonlySet<string> = new Set<PluginHttpMethod>(["DELETE", "GET", "PATCH", "POST", "PUT"]);
 const PLUGIN_ROUTE_ACCESS_LEVELS: ReadonlySet<string> = new Set(["admin", "public", "user"]);
 
+/** Compiled (or fallback) schema check captured at registration; returns true when the value matches. */
+export type SchemaCheck = (value: unknown) => boolean;
+
 interface RegisteredPluginRoute {
 	route: PluginHttpRoute;
 	segments: RouteSegment[];
+	checkParams?: SchemaCheck | undefined;
+	checkQuery?: SchemaCheck | undefined;
+	checkResponse?: SchemaCheck | undefined;
 }
 
 type RouteSegment = { type: "literal"; value: string } | { type: "parameter"; name: string };
@@ -21,6 +28,9 @@ const TRIM_SLASHES = /^\/+|\/+$/g;
 export interface ResolvedPluginRoute {
 	route: PluginHttpRoute;
 	params: Readonly<Record<string, string>>;
+	checkParams?: SchemaCheck | undefined;
+	checkQuery?: SchemaCheck | undefined;
+	checkResponse?: SchemaCheck | undefined;
 }
 
 /** Bad client data in one part of a plugin route request; `part` is safe to interpolate in translations. */
@@ -72,15 +82,22 @@ export class PluginRouteRegistry {
 			if (route.route.method !== method) continue;
 
 			const params = matchRoute(route.segments, normalizedPath);
-			if (params) return { route: route.route, params };
+			if (params)
+				return {
+					route: route.route,
+					params,
+					checkParams: route.checkParams,
+					checkQuery: route.checkQuery,
+					checkResponse: route.checkResponse,
+				};
 		}
 
 		return undefined;
 	}
 
 	async dispatch(route: ResolvedPluginRoute, request: PluginHttpRequest): Promise<PluginHttpResponse> {
-		assertRequestPart(route.route.params, request.params, "params");
-		assertRequestPart(route.route.query, request.query, "query");
+		assertRequestPart(route.checkParams, route.route.params, request.params, "params");
+		assertRequestPart(route.checkQuery, route.route.query, request.query, "query");
 		const body = parseRequestBody(route.route.body, request.body);
 
 		const isPublic = route.route.access === "public";
@@ -100,8 +117,10 @@ export class PluginRouteRegistry {
 			throw new DomainError("validation", "Plugin HTTP route must return a response object", { code: "plugin.route_response_invalid" });
 
 		// A stream is validated by its shape, not by the declared body schema.
-		if (!response.stream && route.route.response && !Value.Check(route.route.response, response.body)) {
-			throw new DomainError("validation", "Plugin HTTP response did not match its schema", { code: "plugin.route_response_schema" });
+		if (!response.stream && route.route.response) {
+			const responseMatches = route.checkResponse ? route.checkResponse(response.body) : Value.Check(route.route.response, response.body);
+			if (!responseMatches)
+				throw new DomainError("validation", "Plugin HTTP response did not match its schema", { code: "plugin.route_response_schema" });
 		}
 
 		return response;
@@ -121,16 +140,61 @@ export class PluginRouteRegistry {
 		if (typeof route.handler !== "function")
 			throw new DomainError("validation", "Plugin HTTP route handler is required", { code: "plugin.route_handler_missing" });
 
-		return { route, segments: parseRoutePath(route.path) };
+		return {
+			route,
+			segments: parseRoutePath(route.path),
+			checkParams: compileSchemaCheck(route.params),
+			checkQuery: compileSchemaCheck(route.query),
+			checkResponse: compileSchemaCheck(route.response),
+		};
 	}
 }
 
-function assertRequestPart(schema: TSchema | undefined, value: unknown, name: "params" | "query"): void {
+function assertRequestPart(check: SchemaCheck | undefined, schema: TSchema | undefined, value: unknown, name: "params" | "query"): void {
 	if (!schema) return;
 
-	if (!Value.Check(schema, value)) {
+	const matches = check ? check(value) : Value.Check(schema, value);
+	if (!matches) {
 		throw new PluginRouteValidationError(name);
 	}
+}
+
+/**
+ * Compiles a schema check once at registration. Schemas the compiler cannot handle
+ * (external `$ref`s, plain JSON schemas without TypeBox kinds) and RegExp schemas
+ * (whose compiled form rejects non-string values the interpreted check accepts)
+ * keep the interpreted check, preserving its exact decisions and error propagation.
+ * The body schema is deliberately not compiled here: it is parsed, not checked.
+ */
+function compileSchemaCheck(schema: TSchema | undefined): SchemaCheck | undefined {
+	if (!schema) return undefined;
+
+	if (containsRegExpSchema(schema)) return (value) => Value.Check(schema, value);
+
+	try {
+		const compiled = TypeCompiler.Compile(schema);
+		return (value) => compiled.Check(value);
+	} catch {
+		return (value) => Value.Check(schema, value);
+	}
+}
+
+function containsRegExpSchema(schema: TSchema): boolean {
+	const seen = new Set<object>();
+	const pending: unknown[] = [schema];
+
+	while (pending.length > 0) {
+		const node = pending.pop();
+		if (typeof node !== "object" || node === null || seen.has(node)) continue;
+
+		seen.add(node);
+		if (isRecord(node) && node.type === "RegExp" && typeof node.source === "string") return true;
+
+		const children: unknown[] = Array.isArray(node) ? node : Object.values(node);
+		pending.push(...children);
+	}
+
+	return false;
 }
 
 function parseRequestBody(schema: TSchema | undefined, value: unknown): unknown {

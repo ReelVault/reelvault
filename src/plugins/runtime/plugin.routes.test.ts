@@ -1,9 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { type PluginHttpRoute, sse } from "@reelvault/sdk/plugin";
+import { type PluginHttpRequest, type PluginHttpRoute, sse } from "@reelvault/sdk/plugin";
 import { Type } from "@sinclair/typebox";
-import { PluginRouteRegistry } from "./plugin.routes";
+import { PluginRouteRegistry, type ResolvedPluginRoute } from "./plugin.routes";
 
 const objectSchema = Type.Record(Type.String(), Type.Unknown());
+
+function mustResolve(registry: PluginRouteRegistry, pluginId: string, method: string, path: string): ResolvedPluginRoute {
+	const resolved = registry.resolve(pluginId, method, path);
+	if (!resolved) throw new Error("Plugin HTTP route was not resolved");
+
+	return resolved;
+}
+
+function pluginRequest(overrides: Partial<PluginHttpRequest> = {}): PluginHttpRequest {
+	return { params: {}, query: {}, body: undefined, isPublic: false, user: { id: "user-1", role: "user" }, ...overrides };
+}
 
 describe("plugin ROUTES registry", () => {
 	test("dispatches an owned route with parsed parameters and unregisters it", async () => {
@@ -93,6 +104,150 @@ describe("plugin ROUTES registry", () => {
 				},
 			]),
 		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.route_access_invalid" }));
+	});
+});
+
+describe("plugin ROUTES request validation", () => {
+	test("dispatches a request matching its params, query and body schemas, coercing the body and applying its defaults", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.golden", [
+			{
+				method: "POST",
+				path: "/items/:id",
+				access: "user",
+				params: Type.Object({ id: Type.String({ minLength: 1 }) }),
+				query: Type.Object({ limit: Type.String() }),
+				body: Type.Object({
+					nested: Type.Object({ count: Type.Number() }),
+					flag: Type.Optional(Type.Boolean()),
+					level: Type.Optional(Type.Number({ default: 7 })),
+				}),
+				response: Type.Record(Type.String(), Type.Unknown()),
+				handler: (request) => ({ body: { params: request.params, query: request.query, body: request.body } }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.golden", "POST", "/items/f1");
+
+		await expect(
+			registry.dispatch(
+				resolved,
+				pluginRequest({
+					params: { id: "f1", extra: "kept" },
+					query: { limit: "10", other: "kept" },
+					body: { nested: { count: "42" }, flag: "true", dropped: "extra" },
+				}),
+			),
+		).resolves.toEqual({
+			body: {
+				params: { id: "f1", extra: "kept" },
+				query: { limit: "10", other: "kept" },
+				body: { nested: { count: 42 }, flag: true, level: 7 },
+			},
+		});
+	});
+
+	test("rejects a request missing a required param", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.params", [
+			{
+				method: "GET",
+				path: "/items/:id",
+				params: Type.Object({ id: Type.String(), mode: Type.String() }),
+				handler: () => ({ body: {} }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.params", "GET", "/items/f1");
+
+		await expect(registry.dispatch(resolved, pluginRequest({ params: { id: "f1" } }))).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.route_request_invalid",
+			params: { part: "params" },
+		});
+	});
+
+	test("rejects a request missing a required query field", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.query", [
+			{
+				method: "GET",
+				path: "/items/:id",
+				query: Type.Object({ limit: Type.String() }),
+				handler: () => ({ body: {} }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.query", "GET", "/items/f1");
+
+		await expect(registry.dispatch(resolved, pluginRequest({ params: resolved.params }))).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.route_request_invalid",
+			params: { part: "query" },
+		});
+	});
+});
+
+describe("plugin ROUTES response validation", () => {
+	test("rejects a handler response that does not match the response schema", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.response", [
+			{
+				method: "GET",
+				path: "/status",
+				response: Type.Object({ ok: Type.Boolean() }),
+				handler: () => ({ body: { ok: "yes" } }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.response", "GET", "/status");
+
+		await expect(registry.dispatch(resolved, pluginRequest())).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.route_response_schema",
+		});
+	});
+
+	test("rejects a non-object request against an external-$ref params schema through the interpreted fallback", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.extref", [
+			{
+				method: "GET",
+				path: "/items/:id",
+				params: Type.Object({ id: Type.String(), value: Type.Unsafe<string>(Type.Ref("ExternalThing")) }),
+				handler: () => ({ body: {} }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.extref", "GET", "/items/f1");
+
+		await expect(
+			registry.dispatch(
+				resolved,
+				// Runtime guard: params arrive as strings on the wire, but JS callers can still pass anything.
+				pluginRequest({ params: JSON.parse('"hi"') }),
+			),
+		).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.route_request_invalid",
+			params: { part: "params" },
+		});
+	});
+
+	test("returns a numeric response body for a RegExp response field unchanged", async () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.regexp", [
+			{
+				method: "GET",
+				path: "/code",
+				response: Type.Object({ code: Type.RegExp("[0-9]+") }),
+				handler: () => ({ body: { code: 123 } }),
+			},
+		]);
+
+		const resolved = mustResolve(registry, "org.example.regexp", "GET", "/code");
+
+		await expect(registry.dispatch(resolved, pluginRequest())).resolves.toEqual({ body: { code: 123 } });
 	});
 });
 
