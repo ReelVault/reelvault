@@ -73,6 +73,38 @@ describe("workerOperationRepository streaming slots", () => {
 		const row = db.query("SELECT status FROM worker_operations WHERE id = 'op-stream'").get() as { status: string };
 		expect(row.status).toBe("completed");
 	});
+
+	test("an EOF on a zero-item operation neither completes it nor stamps it", async () => {
+		const db = testDb.sqlite();
+		insertStreamOperation(db, { status: "running", cancelRequested: 0, total: 0, running: 1, completed: 0, cancelled: 0 });
+
+		await workerOperationRepository.completeStreamSlot("op-stream");
+
+		const row = db
+			.query("SELECT status, running_items AS running, completed_at AS completedAt FROM worker_operations WHERE id = 'op-stream'")
+			.get() as {
+			status: string;
+			running: number;
+			completedAt: number | null;
+		};
+		expect(row).toEqual({ status: "running", running: 0, completedAt: null });
+	});
+
+	test("an EOF on an operation whose cancellation was requested does not complete it", async () => {
+		const db = testDb.sqlite();
+		insertStreamOperation(db, { status: "running", cancelRequested: 1, total: 1, running: 1, completed: 1, cancelled: 0 });
+
+		await workerOperationRepository.completeStreamSlot("op-stream");
+
+		const row = db
+			.query("SELECT status, running_items AS running, completed_at AS completedAt FROM worker_operations WHERE id = 'op-stream'")
+			.get() as {
+			status: string;
+			running: number;
+			completedAt: number | null;
+		};
+		expect(row).toEqual({ status: "running", running: 0, completedAt: null });
+	});
 });
 
 describe("workerOperationRepository resume accounting", () => {
