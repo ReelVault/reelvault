@@ -167,6 +167,7 @@
 
 ### Performance
 
+- **The OpenAPI document is cached for clients that accept compression** – warm fetches **5–8 ms → 0.03–0.06 ms** for every encoding, with ETag, Cache-Control and 304 restored and byte-identical bodies.
 - **TV scans parse an episode range only for names that can carry one** – **11.2 → 1.5 ms** over 12,606 existing files (−87%), with identical range files.
 - **Universal search stops scanning past the named-branch cache cap** – a `LIMIT cap+1` probe: keyword-only cold search **3.81 → 2.59 ms** (−32%), titles+names −27%, company-only −21% on the catalog copy, with identical results and totals.
 - **Host memory snapshots stop re-reading what cannot change** – **9.9 → 7.25 µs** per snapshot (−26%) when ZFS ARC stats are absent and the cgroup is unlimited, with identical readings.

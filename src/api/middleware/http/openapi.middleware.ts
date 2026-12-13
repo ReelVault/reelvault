@@ -11,6 +11,7 @@ const OPENAPI_VARY = "Accept-Encoding";
 
 interface SerializedSpec {
 	body: string;
+	byteLength: number;
 	etag: string;
 	encoded: Map<string, Uint8Array<ArrayBuffer>>;
 }
@@ -84,6 +85,7 @@ if (serverConfig.api.openapi.enabled) {
 	const respond = async (request: Request, spec: SerializedSpec): Promise<Response> =>
 		await buildJsonResponse({
 			body: spec.body,
+			bodyByteLength: spec.byteLength,
 			etag: spec.etag,
 			cacheControl: OPENAPI_CACHE_CONTROL,
 			vary: OPENAPI_VARY,
@@ -95,6 +97,13 @@ if (serverConfig.api.openapi.enabled) {
 	// A warm hit skips the OpenAPI handler, the JSON.stringify and the compression
 	// hook (mapResponse ignores pre-built Responses). The first request captures the
 	// plugin's own document, so the published bytes stay identical to its output.
+	// Capture lives in onAfterHandle, not mapResponse: compression is a mapResponse
+	// hook registered earlier, so it would turn the document into a Response before
+	// a mapResponse capture could see the record — an Accept-Encoding first request
+	// would then never prime the cache. onAfterHandle runs before every mapResponse
+	// hook regardless of registration order, and its pre-built Response (compressed
+	// per negotiated encoding, memoized on the spec) is one the compression hook
+	// passes through untouched.
 	openapiMiddleware
 		.use(
 			new Elysia({ name: "OpenApiSpecCache" })
@@ -106,14 +115,24 @@ if (serverConfig.api.openapi.enabled) {
 
 					return cached;
 				})
-				.mapResponse(async ({ path, request, responseValue }) => {
+				.onAfterHandle(async ({ path, request, responseValue }) => {
 					let generated: Response | undefined;
 					// A spec request that races route registration can see an empty document;
 					// caching it would keep `/openapi/json` at `{}` for the process lifetime.
-					const isPublishedSpec = isRecord(responseValue) && isRecord(responseValue.paths) && Object.keys(responseValue.paths).length > 0;
-					if (request.method === "GET" && path === specPath && isPublishedSpec && !serializedSpec) {
+					const isPublishedSpec =
+						request.method === "GET" &&
+						path === specPath &&
+						isRecord(responseValue) &&
+						isRecord(responseValue.paths) &&
+						Object.keys(responseValue.paths).length > 0;
+					if (isPublishedSpec && !serializedSpec) {
 						const body = JSON.stringify(responseValue);
-						serializedSpec = { body, etag: `"${createHash("sha256").update(body).digest("hex")}"`, encoded: new Map() };
+						serializedSpec = {
+							body,
+							byteLength: Buffer.byteLength(body),
+							etag: `"${createHash("sha256").update(body).digest("hex")}"`,
+							encoded: new Map(),
+						};
 						generated = await respond(request, serializedSpec);
 					}
 
