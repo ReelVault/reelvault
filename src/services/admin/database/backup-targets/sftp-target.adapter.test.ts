@@ -29,6 +29,7 @@ const FAKE_SFTP_SCRIPT = [
 	'    pwd) echo "$PWD" ;;',
 	"    ls)",
 	'      if [ "$2" = "-1" ]; then',
+	'        if [ -n "$RV_FAKE_SFTP_FLOOD_BYTES" ]; then yes x | head -c "$RV_FAKE_SFTP_FLOOD_BYTES"; exit 0; fi',
 	'        for f in "$3"/*; do [ -e "$f" ] && basename "$f"; done',
 	"      else",
 	'        /bin/ls -l "$3"',
@@ -77,12 +78,14 @@ async function installFakeSftp(retentionCount = 7): Promise<FakeSftp> {
 	Bun.env.RV_FAKE_SFTP_LOG = logPath;
 	Bun.env.RV_FAKE_SFTP_COUNT = join(dir, "count");
 	Bun.env.RV_FAKE_SFTP_EARLY_EXIT_AFTER = "";
+	Bun.env.RV_FAKE_SFTP_FLOOD_BYTES = "";
 
 	const cleanup = async () => {
 		Bun.env.PATH = savedPath;
 		Bun.env.RV_FAKE_SFTP_LOG = "";
 		Bun.env.RV_FAKE_SFTP_COUNT = "";
 		Bun.env.RV_FAKE_SFTP_EARLY_EXIT_AFTER = "";
+		Bun.env.RV_FAKE_SFTP_FLOOD_BYTES = "";
 		await rm(dir, { recursive: true, force: true });
 	};
 	const target: SftpBackupTarget = {
@@ -191,6 +194,27 @@ test("retention deletes every past-count copy in one sftp session", async () => 
 
 	const remaining = (await readdir(fake.remoteDir)).filter((name) => name.endsWith(".sqlite")).toSorted();
 	expect(remaining).toEqual([newest]);
+});
+
+test("retention refuses an over-cap sftp listing and deletes nothing", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp(1);
+	const oldest = "reelvault_backup_2026-11-26_00-00-00-000.sqlite";
+	const newest = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	for (const name of [oldest, newest]) await copyTestBackup(backup.replication, fake.remoteDir, name);
+	Bun.env.RV_FAKE_SFTP_FLOOD_BYTES = String(5 * 1024 * 1024);
+
+	await expect(applySftpRetention(fake.target, new AbortController().signal)).rejects.toMatchObject({
+		category: "internal",
+		code: "backup.target_unreachable",
+	});
+
+	const calls = await readCalls(fake.logPath);
+	expect(calls).toHaveLength(1);
+
+	const remaining = (await readdir(fake.remoteDir)).filter((name) => name.endsWith(".sqlite")).toSorted();
+	expect(remaining).toEqual([oldest, newest]);
 });
 
 test("retention does not protect a corrupt newest remote copy over a verified older one", async () => {

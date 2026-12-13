@@ -18,6 +18,13 @@ const MIN_TRANSFER_BYTES_PER_SECOND = 128 * 1024;
 const SERVER_ALIVE_INTERVAL_SECONDS = 15;
 const SERVER_ALIVE_COUNT_MAX = 4;
 const LIST_WHITESPACE_REGEX = /\s+/;
+/**
+ * Bounds accumulated stdout+stderr of one batch (the retention listing is parsed
+ * from stdout). Same bound as the S3 adapter's `LIST_PAGE_MAX_BYTES`: a remote
+ * directory listing past this is not a plausible backup catalog, and an
+ * unbounded buffer would let a hostile or broken server exhaust memory.
+ */
+const SFTP_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
 
 /** Bounds a transfer batch by payload at a conservative floor rate, instead of the fixed connect-scale timeout. */
 function transferTimeoutMs(bytes: number): number {
@@ -89,12 +96,26 @@ async function runBatch(
 	const child = spawn("sftp", args, { signal: timeoutSignal(options.timeoutMs ?? SFTP_BATCH_TIMEOUT_MS, signal) });
 	let stdout = "";
 	let stderr = "";
-	child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-		stdout += chunk;
-	});
-	child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-		stderr += chunk;
-	});
+	let outputBytes = 0;
+	let outputCapped = false;
+	const appendChunk = (chunk: string, isStdout: boolean): void => {
+		if (outputCapped) return;
+
+		outputBytes += Buffer.byteLength(chunk);
+		if (outputBytes > SFTP_OUTPUT_MAX_BYTES) {
+			// Kill now and drop everything further: the batch fails below on the
+			// killed exit code, and memory stays bounded by the cap plus one chunk.
+			outputCapped = true;
+			child.kill();
+
+			return;
+		}
+
+		if (isStdout) stdout += chunk;
+		else stderr += chunk;
+	};
+	child.stdout.setEncoding("utf8").on("data", (chunk: string) => appendChunk(chunk, true));
+	child.stderr.setEncoding("utf8").on("data", (chunk: string) => appendChunk(chunk, false));
 	const settled = new Promise<BatchResult>((resolve, reject) => {
 		child.on("error", reject);
 		// A client that exits before reading its batch (bad host, rejected key) closes the pipe; without this listener
