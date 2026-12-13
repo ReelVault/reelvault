@@ -1,8 +1,15 @@
-import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+import { episodes } from "@/integrations/drizzle-orm/schemas/catalog/episodes.schema";
+import { metadata } from "@/integrations/drizzle-orm/schemas/catalog/metadata.schema";
+import { movies } from "@/integrations/drizzle-orm/schemas/catalog/movies.schema";
+import { seasons } from "@/integrations/drizzle-orm/schemas/catalog/seasons.schema";
+import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
 import { playlistItems } from "@/integrations/drizzle-orm/schemas/playlists/playlist-items.schema";
+import { buildContentRatingPolicyFilterFor, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { chunk } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -13,6 +20,76 @@ export type PlaylistItemInsert = typeof playlistItems.$inferInsert;
 export interface PlaylistItemPosition {
 	id: string;
 	position: number;
+}
+
+/** One visible item of a page, with whether an enabled file plays its title. */
+export interface PlaylistItemPageEntry {
+	item: PlaylistItemRow;
+	playable: boolean;
+}
+
+/** One page of visible items with the counts the list response carries. */
+export interface PlaylistItemPage {
+	items: PlaylistItemPageEntry[];
+	/** Visible items across every page. */
+	total: number;
+	/** Items the profile's rating ceiling keeps out of the list. */
+	hiddenCount: number;
+}
+
+const movieMetadata = alias(metadata, "playlist_item_movie_metadata");
+const showMetadata = alias(metadata, "playlist_item_show_metadata");
+
+/**
+ * The hidden predicate for one playlist item over the joined title rows, mirroring `classifyPlaylistItem`: a
+ * title the catalog lacks (no movie row, and no episode with a season and show behind it) falls to `else 0` and
+ * is never hidden. When a valid episode title exists its show's rating decides, as the titles reader overwrites
+ * a movie row sharing the id. `(allowed) is not 1` reads a NULL or false allowed-filter as disallowed, which is
+ * how an unrated title is hidden when the policy excludes unrated titles.
+ */
+function hiddenPlaylistItem(contentRatingPolicy: ContentRatingPolicyFilter): SQL {
+	const movieAllowed = buildContentRatingPolicyFilterFor(movieMetadata.contentRating, contentRatingPolicy);
+	const showAllowed = buildContentRatingPolicyFilterFor(showMetadata.contentRating, contentRatingPolicy);
+
+	return sql`case when ${episodes.id} is not null and ${seasons.id} is not null and ${showMetadata.id} is not null then ((${showAllowed}) is not 1) when ${movieMetadata.id} is not null then ((${movieAllowed}) is not 1) else 0 end`;
+}
+
+/** Item and hidden totals of one playlist; an unrestricted profile joins no title rows, since nothing is hidden. */
+async function countVisibleAndHidden(
+	client: DatabaseTransaction,
+	playlistId: string,
+	contentRatingPolicy: ContentRatingPolicyFilter | undefined,
+): Promise<{ totalItems: number; hiddenCount: number }> {
+	if (!contentRatingPolicy) {
+		const [row] = await client
+			.select({ totalItems: sql<number>`count(*)`.mapWith(Number) })
+			.from(playlistItems)
+			.where(eq(playlistItems.playlistId, playlistId));
+
+		return { totalItems: row?.totalItems ?? 0, hiddenCount: 0 };
+	}
+
+	const [row] = await client
+		.select({
+			totalItems: sql<number>`count(*)`.mapWith(Number),
+			hiddenCount: sql<number>`coalesce(sum(case when (${hiddenPlaylistItem(contentRatingPolicy)}) then 1 else 0 end), 0)`.mapWith(Number),
+		})
+		.from(playlistItems)
+		.leftJoin(movieMetadata, and(eq(movieMetadata.id, playlistItems.metadataId), eq(movieMetadata.type, "movie")))
+		.leftJoin(episodes, eq(episodes.id, playlistItems.metadataId))
+		.leftJoin(seasons, eq(seasons.id, episodes.seasonId))
+		.leftJoin(showMetadata, eq(showMetadata.id, seasons.metadataId))
+		.where(eq(playlistItems.playlistId, playlistId));
+
+	return row ?? { totalItems: 0, hiddenCount: 0 };
+}
+
+/** Whether an enabled media file plays the item's title: through its joined movie row, or through a valid episode path. */
+function playablePlaylistItem(): SQL<boolean> {
+	const moviePlayable = sql`exists (select 1 from ${mediaFiles} where ${mediaFiles.movieId} = ${movies.id} and ${mediaFiles.isEnabled} = 1)`;
+	const episodePlayable = sql`exists (select 1 from ${mediaFiles} where ${mediaFiles.episodeId} = ${episodes.id} and ${mediaFiles.isEnabled} = 1 and ${seasons.id} is not null and ${showMetadata.id} is not null)`;
+
+	return sql<boolean>`case when (${moviePlayable}) or (${episodePlayable}) then 1 else 0 end`.mapWith(Boolean);
 }
 
 /**
@@ -44,6 +121,56 @@ export const playlistItemsRepository = {
 			.from(playlistItems)
 			.where(eq(playlistItems.playlistId, playlistId))
 			.orderBy(asc(playlistItems.position), asc(playlistItems.id));
+	},
+
+	/**
+	 * One page of the items a profile may see, in playlist order, with the visible total and the hidden count.
+	 * Visibility is decided in SQL over the joined movie/episode title rows, so a page turn returns only the
+	 * requested page instead of classifying the whole playlist; the counts come from one aggregate over the
+	 * playlist. An unrestricted profile joins no title rows for the counts, since nothing is hidden.
+	 */
+	async findVisiblePage(
+		playlistId: string,
+		contentRatingPolicy: ContentRatingPolicyFilter | undefined,
+		offset: number,
+		limit: number,
+		tx?: DatabaseTransaction,
+	): Promise<PlaylistItemPage> {
+		const client = databaseFactory.getClient({ tx });
+		const conditions: SQL[] = [eq(playlistItems.playlistId, playlistId)];
+		if (contentRatingPolicy) conditions.push(sql`not (${hiddenPlaylistItem(contentRatingPolicy)})`);
+
+		const [counts, rows] = await Promise.all([
+			countVisibleAndHidden(client, playlistId, contentRatingPolicy),
+			client
+				.select({
+					id: playlistItems.id,
+					playlistId: playlistItems.playlistId,
+					metadataId: playlistItems.metadataId,
+					position: playlistItems.position,
+					addedAt: playlistItems.addedAt,
+					playable: playablePlaylistItem(),
+				})
+				.from(playlistItems)
+				.leftJoin(movieMetadata, and(eq(movieMetadata.id, playlistItems.metadataId), eq(movieMetadata.type, "movie")))
+				.leftJoin(episodes, eq(episodes.id, playlistItems.metadataId))
+				.leftJoin(seasons, eq(seasons.id, episodes.seasonId))
+				.leftJoin(showMetadata, eq(showMetadata.id, seasons.metadataId))
+				.leftJoin(movies, eq(movies.metadataId, movieMetadata.id))
+				.where(and(...conditions))
+				.orderBy(asc(playlistItems.position), asc(playlistItems.id))
+				.limit(limit)
+				.offset(offset),
+		]);
+
+		return {
+			items: rows.map((row) => ({
+				item: { id: row.id, playlistId: row.playlistId, metadataId: row.metadataId, position: row.position, addedAt: row.addedAt },
+				playable: row.playable,
+			})),
+			total: counts.totalItems - counts.hiddenCount,
+			hiddenCount: counts.hiddenCount,
+		};
 	},
 
 	async countForPlaylist(playlistId: string, tx?: DatabaseTransaction): Promise<number> {

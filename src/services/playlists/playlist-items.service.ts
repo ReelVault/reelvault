@@ -17,6 +17,7 @@ import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.reposit
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { requireOwnedPlaylist } from "./playlist.access";
 import { toPlaylistItem } from "./playlist.mapper";
@@ -99,11 +100,11 @@ function cardsById<T extends { id?: string | undefined }>(cards: readonly T[]): 
 }
 
 /** The cards of the page's titles by id, in one catalog read; empty unless the request asked for `include=metadata`. */
-async function loadItemCards(profileId: string, page: readonly ClassifiedItem[], query: PlaylistItemsQuery) {
+async function loadItemCards(profileId: string, page: readonly PlaylistItemRow[], query: PlaylistItemsQuery) {
 	const includes = parseItemIncludes(query.include);
 	if (!includes.has("metadata") || page.length === 0) return new Map<string, NonNullable<PlaylistItem["metadata"]>>();
 
-	const metadataIds = page.map((entry) => entry.item.metadataId);
+	const metadataIds = page.map((item) => item.metadataId);
 	// The card is matched to its item by id, so a projection that leaves `id` out gets it added.
 	const fields = query.fields === undefined || query.fields.split(",").includes("id") ? query.fields : `id,${query.fields}`;
 	const cards = await metadataService.getAll({ metadataIds: metadataIds.join(","), fields, limit: metadataIds.length }, profileId);
@@ -124,23 +125,26 @@ export async function listPlaylistItems(
 	assertProfileId(profileId);
 	const playlist = await requireOwnedPlaylist(profileId, playlistId);
 	const pagination = resolvePageParams(query, { defaultLimit: DEFAULT_ITEM_PAGE_LIMIT, maxLimit: MAX_PLAYLIST_ITEMS });
-	const classified = await classifyItems(profileId, await playlistItemsRepository.listByPlaylist(playlist.id));
-	const visible = classified.filter((entry) => entry.visibility !== "hidden");
-	const page = visible.slice(pagination.offset, pagination.offset + pagination.limit);
-	const cards = await loadItemCards(profileId, page, query);
+	const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
+	const page = await playlistItemsRepository.findVisiblePage(playlist.id, contentRatingPolicy, pagination.offset, pagination.limit);
+	const cards = await loadItemCards(
+		profileId,
+		page.items.map((entry) => entry.item),
+		query,
+	);
 
 	return {
 		...createPageResponse({
-			total: visible.length,
+			total: page.total,
 			pagination,
-			data: page.map((entry) => {
-				const item = toPlaylistItem(entry.item, entry.visibility === "playable" ? "playable" : "unavailable");
+			data: page.items.map((entry) => {
+				const item = toPlaylistItem(entry.item, entry.playable ? "playable" : "unavailable");
 				const card = cards.get(entry.item.metadataId);
 
 				return card === undefined ? item : { ...item, metadata: card };
 			}),
 		}),
-		hiddenCount: classified.length - visible.length,
+		hiddenCount: page.hiddenCount,
 	};
 }
 

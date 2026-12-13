@@ -172,6 +172,49 @@ test("an unrestricted profile lists every item of its playlist, with none hidden
 	expect(page).toMatchObject({ total: 2, hiddenCount: 0, data: [{ metadataId: "movie-g" }, { metadataId: "movie-r" }] });
 });
 
+test("lists a title whose stored rating pads the allowed value and hides a whitespace-only rating for kids", async () => {
+	await setContentRating(db.client(), "movie-padded", " PG ");
+	await setContentRating(db.client(), "movie-ws", "  ");
+	await insertPlaylistItems(db.client(), [
+		{ id: "item-padded", playlistId: "playlist-kids", metadataId: "movie-padded", position: 0, addedAt: ADDED_AT },
+		{ id: "item-ws", playlistId: "playlist-kids", metadataId: "movie-ws", position: 1, addedAt: ADDED_AT },
+		{ id: "item-g", playlistId: "playlist-kids", metadataId: "movie-g", position: 2, addedAt: ADDED_AT },
+	]);
+
+	const page = await playlistItemsService.list("profile-kids", "playlist-kids", {});
+
+	expect(page).toMatchObject({
+		total: 2,
+		hiddenCount: 1,
+		data: [
+			{ id: "item-padded", status: "playable" },
+			{ id: "item-g", status: "playable" },
+		],
+	});
+});
+
+test("hides an episode whose show carries no rating the kids ceiling keeps out, and lists it playable for an unrestricted profile", async () => {
+	const { episodeId } = await insertSeriesEpisode(db.client(), "en");
+	await insertPlaylistItems(db.client(), [
+		{ id: "item-ep-kids", playlistId: "playlist-kids", metadataId: episodeId, position: 0, addedAt: ADDED_AT },
+		{ id: "item-ep-adult", playlistId: "playlist-adult", metadataId: episodeId, position: 0, addedAt: ADDED_AT },
+	]);
+
+	const kidsPage = await playlistItemsService.list("profile-kids", "playlist-kids", {});
+	const adultPage = await playlistItemsService.list("profile-adult", "playlist-adult", {});
+
+	expect(kidsPage).toMatchObject({ total: 0, hiddenCount: 1, data: [] });
+	expect(adultPage).toMatchObject({ total: 1, hiddenCount: 0, data: [{ id: "item-ep-adult", status: "playable" }] });
+});
+
+test("a page past the visible end is empty and keeps both counts", async () => {
+	await seedKidsItems(db.client());
+
+	const page = await playlistItemsService.list("profile-kids", "playlist-kids", { page: 99, limit: 10 });
+
+	expect(page).toMatchObject({ total: 2, hiddenCount: 1, hasMore: false, data: [] });
+});
+
 test("a reorder saves the new order and hidden items keep their positions", async () => {
 	await seedKidsItems(db.client());
 

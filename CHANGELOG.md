@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **A playlist page reads only the visible page** – **−52%** for a restricted profile at 500 items and **−82%** unrestricted, with identical totals, hidden counts and items.
 - **Detail fragments probe one row past the page instead of counting** – seasons **−30%** (−14…−16 µs cold), media files −12…−16 µs, with identical pages and hasMore.
 - **Library health reads only the requested library** – **2.59 → 0.39 ms** per detail request (~6.8×; 401 → 3 path stats), with identical payloads and 404 precedence.
 - **Download file and retry read their owned job once** – retry **−13%**, a 50-job bulk retry **−39%** (−6.8 µs per job), with identical responses.

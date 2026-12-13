@@ -526,11 +526,16 @@ const JS_TRIM_CHARACTERS =
  * the in-memory decision does with the set it is handed.
  */
 export function buildContentRatingPolicyFilter(value: ContentRatingPolicyFilter): SQL {
-	const rating = sql`trim(${schema.metadata.contentRating}, ${JS_TRIM_CHARACTERS})`;
+	return buildContentRatingPolicyFilterFor(schema.metadata.contentRating, value);
+}
+
+/** {@link buildContentRatingPolicyFilter} over any metadata rating column (a joined movie or show rating). */
+export function buildContentRatingPolicyFilterFor(ratingColumn: SQLiteColumn, value: ContentRatingPolicyFilter): SQL {
+	const rating = sql`trim(${ratingColumn}, ${JS_TRIM_CHARACTERS})`;
 	const allowed = value.allowedRatings.length === 0 ? sql`0 = 1` : inArray(rating, [...value.allowedRatings]);
 	if (!value.includeUnrated) return allowed;
 
-	return anyOf(allowed, isNull(schema.metadata.contentRating), eq(rating, ""));
+	return anyOf(allowed, isNull(ratingColumn), eq(rating, ""));
 }
 
 /**
