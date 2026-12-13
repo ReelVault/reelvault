@@ -166,6 +166,7 @@
 
 ### Performance
 
+- **Universal search stops scanning past the named-branch cache cap** – a `LIMIT cap+1` probe: keyword-only cold search **3.81 → 2.59 ms** (−32%), titles+names −27%, company-only −21% on the catalog copy, with identical results and totals.
 - **Host memory snapshots stop re-reading what cannot change** – **9.9 → 7.25 µs** per snapshot (−26%) when ZFS ARC stats are absent and the cgroup is unlimited, with identical readings.
 - **An uncontended keyed lock allocates only its own gate** – **~325 → ~130 ns** per acquire (−61%), FIFO order and release-on-throw unchanged.
 - **A manual collection order updates in 100-row CASE statements** – 500 rows **−43.5%**, 2,000 rows **44.9 → 5.0 ms** (−88.8%), with identical orders and transaction behavior.

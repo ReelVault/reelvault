@@ -158,6 +158,47 @@ describe("universal search paging", () => {
 	});
 });
 
+describe("universal search named-branch cap", () => {
+	async function seedNamedGenres(label: string, count: number) {
+		const suffix = label.toLowerCase();
+		await insertGenres(
+			db.client(),
+			Array.from({ length: count }, (_, index) => {
+				const number = String(index + 1).padStart(3, "0");
+				return { id: `g${number}`, stableKey: `genre:${suffix}-${number}`, name: `${label} ${number}` };
+			}),
+		);
+	}
+
+	test("returns every match when the named matches exactly fill the cache cap", async () => {
+		await seedNamedGenres("Bounda", 512);
+
+		const first = await searchUniversal({ q: "bounda", types: ["genre"], page: 1, limit: 3 });
+		expect(first.data.map((hit) => hit.title)).toEqual(["Bounda 001", "Bounda 002", "Bounda 003"]);
+		expect(first.total).toBe(512);
+		expect(first.hasMore).toBe(true);
+
+		const last = await searchUniversal({ q: "bounda", types: ["genre"], page: 171, limit: 3 });
+		expect(last.data.map((hit) => hit.title)).toEqual(["Bounda 511", "Bounda 512"]);
+		expect(last.total).toBe(512);
+		expect(last.hasMore).toBe(false);
+	});
+
+	test("returns every match when the named matches exceed the cache cap by one", async () => {
+		await seedNamedGenres("Boundb", 513);
+
+		const first = await searchUniversal({ q: "boundb", types: ["genre"], page: 1, limit: 3 });
+		expect(first.data.map((hit) => hit.title)).toEqual(["Boundb 001", "Boundb 002", "Boundb 003"]);
+		expect(first.total).toBe(513);
+		expect(first.hasMore).toBe(true);
+
+		const last = await searchUniversal({ q: "boundb", types: ["genre"], page: 171, limit: 3 });
+		expect(last.data.map((hit) => hit.title)).toEqual(["Boundb 511", "Boundb 512", "Boundb 513"]);
+		expect(last.total).toBe(513);
+		expect(last.hasMore).toBe(false);
+	});
+});
+
 describe("universal search named cache", () => {
 	test("sees a new named match after a catalog write clears the cached matches", async () => {
 		await insertGenres(db.client(), [{ id: "genre-1", stableKey: "genre:matrix-a", name: "Matrix Genre" }]);

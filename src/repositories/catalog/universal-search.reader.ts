@@ -264,7 +264,12 @@ function namedSource(source: NamedSource, needle: string, patterns: readonly str
 		where ${filterLike(table.name, needle)}`;
 }
 
-/** The named branch's rows on their own, so a miss can cache them for later pages and terms. */
+/**
+ * The named branch's rows on their own, so a miss can cache them for later pages
+ * and terms. The read stops one row past the cache cap: that extra row is only
+ * the overflow signal that sends wide terms to the scanning branch, so a term
+ * can never materialize (and then discard) thousands of rows here.
+ */
 function namedHitRows(
 	source: NamedSource,
 	needle: string,
@@ -284,7 +289,8 @@ function namedHitRows(
 		${tier} as rankTier,
 		length(${table.name}) as rankSecondary
 		from ${table}
-		where ${filterLike(table.name, needle)}`);
+		where ${filterLike(table.name, needle)}
+		limit ${NAMED_SOURCE_MAX_CACHED_ROWS + 1}`);
 }
 
 /** Cached named rows as a VALUES branch: same columns and rank constants as `namedSource`, no table scan. */
