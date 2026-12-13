@@ -28,6 +28,22 @@ function stringField(entity: unknown, key: string): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
 
+/** The entity's poster previews, or undefined when the projection did not carry every image id (the augment then re-reads previews). */
+function posterImagesOf(entity: unknown): Array<{ imageId: string }> | undefined {
+	if (!isRecord(entity)) return undefined;
+
+	const posters = entity.posterImages;
+	if (!Array.isArray(posters)) return undefined;
+
+	const images: Array<{ imageId: string }> = [];
+	for (const poster of posters) {
+		if (!isRecord(poster) || typeof poster.imageId !== "string") return undefined;
+		images.push({ imageId: poster.imageId });
+	}
+
+	return images;
+}
+
 export const collectionRoutes = createCatalogResourceRoutes({
 	prefix: "/collections",
 	tag: "Collections",
@@ -61,7 +77,7 @@ export const collectionRoutes = createCatalogResourceRoutes({
 				const collectionId = stringField(entity, "id");
 
 				if (collectionId !== undefined) {
-					fragment.images = await collectionsService.getImages(collectionId);
+					fragment.images = await collectionsService.getImages(collectionId, posterImagesOf(entity));
 				}
 			}
 

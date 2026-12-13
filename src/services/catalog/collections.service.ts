@@ -10,14 +10,20 @@ import type {
 } from "@reelvault/sdk/common";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
+import { loadMetadataPreviews } from "@/repositories/catalog/collections/previews.reader";
 import { imageRepository } from "@/repositories/images/images.repository";
 import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { collectionActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
+import { toMap } from "@/utils/array/array.utils";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { invalidateCatalogLists } from "./catalog.utils";
 import { DictionaryCrudService } from "./dictionary-crud.service";
+
+const POSTER_IMAGE_FIELDS = parseFields({
+	fields: "id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt",
+});
 
 class CollectionsService extends DictionaryCrudService<
 	CollectionWithRelations,
@@ -31,14 +37,25 @@ class CollectionsService extends DictionaryCrudService<
 		super("CollectionsService", "Collection", collectionRepository);
 	}
 
-	/** The detail read attaches server-owned actions; list rows keep the projected collection shape. */
+	/**
+	 * The detail read attaches server-owned actions; list rows keep the projected
+	 * collection shape. The route passes its include set: providers and the
+	 * member count are always pruned there, so they are not loaded, and the
+	 * poster previews load only for `include=images` (its augment reuses them).
+	 * Internal callers pass no set and keep the full fields-driven read.
+	 */
 	override async getById<F extends string>(
 		collectionId: string,
 		query?: FieldsQuery<F>,
 		actionContext?: ResourceActionContext,
+		included?: ReadonlySet<string>,
 	): Promise<SelectFields<CollectionWithRelations, F>> {
 		return await runSafely(this, "getById", async () => {
-			const collection = await collectionRepository.findByIdForRead(collectionId, query);
+			let relations: { includeProviders: boolean; includeMetadataCount: boolean; includePosterImages: boolean } | undefined;
+			if (included !== undefined) {
+				relations = { includeProviders: false, includeMetadataCount: false, includePosterImages: included.has("images") };
+			}
+			const collection = await collectionRepository.findByIdForRead(collectionId, query, relations);
 			assertFound(collection, "Collection", collectionId);
 
 			return withActions(collection, actionContext && collectionActions(actionContext));
@@ -49,24 +66,32 @@ class CollectionsService extends DictionaryCrudService<
 	 * The collection's images for `include=images`: its ranked member posters
 	 * (the same previews the list rows carry), in the attribute-group shape a
 	 * title's images use. A collection without member posters carries no entries.
+	 * Callers that already read the collection pass its `posterImages` and no
+	 * second read happens; without them only the poster previews are read (the
+	 * preview map has no entry for a missing collection, which refuses here).
 	 */
-	async getImages(collectionId: string): Promise<Array<{ imageType: string; data: Image | null }>> {
+	async getImages(
+		collectionId: string,
+		knownPosterImages?: ReadonlyArray<{ imageId: string }>,
+	): Promise<Array<{ imageType: string; data: Image | null }>> {
 		return await runSafely(this, "getImages", async () => {
-			const collection = await collectionRepository.findByIdForRead(collectionId);
-			assertFound(collection, "Collection", collectionId);
+			let posterImages: ReadonlyArray<{ imageId: string }>;
+			if (knownPosterImages === undefined) {
+				const previews = await loadMetadataPreviews([collectionId], undefined, { withCounts: true, withPosters: true });
+				const preview = previews.get(collectionId);
+				assertFound(preview, "Collection", collectionId);
+				posterImages = preview.posterImages;
+			} else {
+				posterImages = knownPosterImages;
+			}
+			if (posterImages.length === 0) return [];
 
-			return await Promise.all(
-				collection.posterImages.map(async (poster) => {
-					const image = await imageRepository.findById({
-						primaryId: poster.imageId,
-						fields: parseFields({
-							fields: "id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt",
-						}),
-					});
-
-					return { imageType: "poster", data: image ?? null };
-				}),
+			const imagesById = toMap(
+				await imageRepository.findByIds({ ids: posterImages.map((poster) => poster.imageId), fields: POSTER_IMAGE_FIELDS }),
+				(image) => image.id,
 			);
+
+			return posterImages.map((poster) => ({ imageType: "poster", data: imagesById.get(poster.imageId) ?? null }));
 		});
 	}
 

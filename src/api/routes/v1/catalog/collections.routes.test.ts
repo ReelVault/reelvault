@@ -93,6 +93,32 @@ test("include=images leaves a collection without member posters imageless", asyn
 	expect(body.images).toEqual([]);
 });
 
+test("include=images still answers when fields projects the posters away", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(collectionRequest("collection-1", "?fields=id,name&include=images"));
+	const body = (await response.json()) as CollectionBody & { name: string };
+
+	expect(response.status).toBe(200);
+	expect(body.name).toBe("Shelf One");
+	expect(body.images).toHaveLength(1);
+	expect(body.images?.[0]?.data?.id).toBe("img-1");
+	expect(body).not.toHaveProperty("posterImages");
+});
+
+test("include=images answers when fields projects only the poster previews", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(collectionRequest("collection-1", "?fields=id,posterImages&include=images"));
+	const body = (await response.json()) as CollectionBody;
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe("collection-1");
+	expect(body.images).toHaveLength(1);
+	expect(body.images?.[0]?.data?.id).toBe("img-1");
+	expect(body).not.toHaveProperty("posterImages");
+});
+
 test("an unknown include name is refused with validation.invalid_include", async () => {
 	stubSignedInSession("user-1");
 

@@ -29,7 +29,11 @@ import {
 import { withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 
-import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import {
+	defineRepository,
+	defineTableAccess,
+	parseFieldsForRead,
+} from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { loadNamedRelation } from "@/integrations/drizzle-orm/utils/named-relation.reader";
@@ -37,7 +41,7 @@ import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-ke
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { findOrCreateByNameKey } from "@/repositories/catalog/named-entity-repository.factory";
 import { processNamedEntities, upsertNamedEntities } from "@/repositories/catalog/provider-entity-sync.writer";
-import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
+import type { ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
 import { chunk, groupBy, toMap, unique } from "@/utils/array/array.utils";
 import { findQualifyingCollectionPage } from "./listing.reader";
 import { loadMetadataPreviews } from "./previews.reader";
@@ -86,7 +90,16 @@ export const collectionQueryMap: QueryMap<CollectionFilters, CollectionSorting> 
 	defaults: { sortBy: "name", sortOrder: "asc" },
 };
 
-function loadCollectionById<F extends string>(params: ReadByIdParams<F>): Promise<SelectFields<CollectionWithRelations, F> | undefined> {
+/** Relation loads a read may skip; an omitted option keeps the fields-driven default. */
+interface CollectionReadRelations {
+	includeProviders?: boolean | undefined;
+	includeMetadataCount?: boolean | undefined;
+	includePosterImages?: boolean | undefined;
+}
+
+function loadCollectionById<F extends string>(
+	params: ReadByIdParams<F> & { relations?: CollectionReadRelations | undefined },
+): Promise<SelectFields<CollectionWithRelations, F> | undefined> {
 	return getCollectionRepository().findById(params);
 }
 
@@ -124,7 +137,9 @@ const overrides = {
 		return buildPageResponse({ total, pagination, data });
 	},
 
-	findByIdForRead: defineFindByIdForRead<CollectionWithRelations>(loadCollectionById),
+	async findByIdForRead<F extends string>(id: string, query?: FieldsQuery<F>, relations?: CollectionReadRelations) {
+		return await loadCollectionById({ primaryId: id, fields: parseFieldsForRead(query), relations });
+	},
 
 	async findByName(name: string) {
 		return await collections.selectFirst({ where: eq(collections.table.name, name) });
@@ -187,15 +202,17 @@ const overrides = {
 		primaryId,
 		fields,
 		tx,
+		relations,
 	}: {
 		primaryId: string;
 		fields: FieldsConfig<F>;
 		tx?: DatabaseTransaction | undefined;
+		relations?: CollectionReadRelations | undefined;
 	}): Promise<SelectFields<CollectionWithRelations, F> | undefined> {
 		const collection = await collections.selectFirstById({ primaryId, tx });
 		if (!collection) return undefined;
 
-		const [hydrated] = await hydrateRelations([collection], fields, tx);
+		const [hydrated] = await hydrateRelations([collection], fields, tx, relations);
 
 		return hydrated;
 	},
@@ -296,16 +313,19 @@ async function hydrateRelations<F extends string>(
 	items: Array<typeof schema.collections.$inferSelect>,
 	fields?: FieldsConfig<F>,
 	tx?: DatabaseTransaction,
+	relations?: CollectionReadRelations,
 ): Promise<Array<SelectFields<CollectionWithRelations, F>>> {
 	const ids = items.map((c) => c.id);
-	const includeProviders = includesField(fields, "providers");
-	const includeMetadataCount = includesField(fields, "metadataCount");
-	const includePosterImages = includesField(fields, "posterImages");
+	const includeProviders = relations?.includeProviders !== false && includesField(fields, "providers");
+	const includeMetadataCount = relations?.includeMetadataCount !== false && includesField(fields, "metadataCount");
+	const includePosterImages = relations?.includePosterImages !== false && includesField(fields, "posterImages");
 	let providersByCollectionId = new Map<string, Array<typeof schema.providers.$inferSelect>>();
 	if (includeProviders) providersByCollectionId = await loadProviders(ids, tx);
 
+	// A posters-only read rides the full cached preview (the count is computed in
+	// the same statement); a suppressed count is discarded when the row is built.
 	const metadataByCollectionId = await loadMetadataPreviews(ids, tx, {
-		withCounts: includeMetadataCount,
+		withCounts: includeMetadataCount || includePosterImages,
 		withPosters: includePosterImages,
 	});
 
@@ -320,7 +340,7 @@ async function hydrateRelations<F extends string>(
 			{
 				...item,
 				providers: providersByCollectionId.get(item.id) ?? [],
-				metadataCount: meta?.count ?? 0,
+				metadataCount: includeMetadataCount ? (meta?.count ?? 0) : 0,
 				posterImages: meta?.posterImages ?? [],
 			},
 			fields,

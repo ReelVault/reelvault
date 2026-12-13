@@ -73,42 +73,9 @@ describe("collectionRepository poster previews", () => {
 		removeTreeSync(tempDir);
 	});
 
-	// Collection ids are process-global cache keys, so each test uses its own.
-	// Returns the id of the collection's first title.
-	async function seedShelf(collectionId: string): Promise<string> {
-		const db = factory.getClient();
-		await db.insert(schema.collections).values({ id: collectionId, stableKey: collectionId, name: collectionId });
-
-		let firstTitleId: string | undefined;
-		for (let index = 0; index < 2; index++) {
-			const [row] = await db
-				.insert(schema.metadata)
-				.values({
-					stableKey: `${collectionId}-${index}`,
-					title: `${collectionId} ${index}`,
-					type: "movie",
-					releaseDate: "2001-01-01",
-					overview: "Overview",
-				})
-				.returning({ id: schema.metadata.id });
-			if (!row) throw new Error("metadata insert returned no row");
-			await db.insert(schema.metadataCollections).values({ metadataId: row.id, collectionId, sortOrder: index });
-			firstTitleId ??= row.id;
-		}
-		if (!firstTitleId) throw new Error("seed produced no titles");
-
-		return firstTitleId;
-	}
-
-	async function insertPoster(db: DatabaseTransaction, metadataId: string) {
-		const imageId = `poster-${metadataId}`;
-		await db.insert(schema.images).values({ id: imageId, stableKey: imageId, localPath: `/${imageId}.png`, contentType: "image/png" });
-		await db.insert(schema.metadataImages).values({ metadataId, imageId, imageType: "poster" });
-	}
-
 	test("serves previews from the cache until a write flushes list bodies", async () => {
 		const collectionId = `shelf-${Math.random().toString(36).slice(2)}`;
-		const firstTitleId = await seedShelf(collectionId);
+		const firstTitleId = await seedPosterShelf(factory, collectionId);
 
 		expect((await collectionRepository.findByIdForRead(collectionId))?.posterImages).toEqual([]);
 
@@ -123,7 +90,7 @@ describe("collectionRepository poster previews", () => {
 
 	test("a read naming no relations answers only the named fields", async () => {
 		const collectionId = `shelf-${Math.random().toString(36).slice(2)}`;
-		await seedShelf(collectionId);
+		await seedPosterShelf(factory, collectionId);
 
 		const collection = await collectionRepository.findByIdForRead(collectionId, { fields: "id,name" });
 
@@ -138,7 +105,7 @@ describe("collectionRepository poster previews", () => {
 	test("does not cache previews read inside a transaction that rolls back", async () => {
 		const rollback = new Error("roll back");
 		const collectionId = `shelf-${Math.random().toString(36).slice(2)}`;
-		const firstTitleId = await seedShelf(collectionId);
+		const firstTitleId = await seedPosterShelf(factory, collectionId);
 
 		await expect(
 			factory.transaction(async (tx) => {
@@ -151,6 +118,104 @@ describe("collectionRepository poster previews", () => {
 		).rejects.toBe(rollback);
 
 		expect((await collectionRepository.findByIdForRead(collectionId))?.posterImages).toEqual([]);
+	});
+});
+
+// Collection ids are process-global cache keys, so each test uses its own.
+// Returns the id of the collection's first title.
+async function seedPosterShelf(factory: DatabaseFactory, collectionId: string): Promise<string> {
+	const db = factory.getClient();
+	await db.insert(schema.collections).values({ id: collectionId, stableKey: collectionId, name: collectionId });
+
+	let firstTitleId: string | undefined;
+	for (let index = 0; index < 2; index++) {
+		const [row] = await db
+			.insert(schema.metadata)
+			.values({
+				stableKey: `${collectionId}-${index}`,
+				title: `${collectionId} ${index}`,
+				type: "movie",
+				releaseDate: "2001-01-01",
+				overview: "Overview",
+			})
+			.returning({ id: schema.metadata.id });
+		if (!row) throw new Error("metadata insert returned no row");
+		await db.insert(schema.metadataCollections).values({ metadataId: row.id, collectionId, sortOrder: index });
+		firstTitleId ??= row.id;
+	}
+	if (!firstTitleId) throw new Error("seed produced no titles");
+
+	return firstTitleId;
+}
+
+async function insertPoster(db: DatabaseTransaction, metadataId: string) {
+	const imageId = `poster-${metadataId}`;
+	await db.insert(schema.images).values({ id: imageId, stableKey: imageId, localPath: `/${imageId}.png`, contentType: "image/png" });
+	await db.insert(schema.metadataImages).values({ metadataId, imageId, imageType: "poster" });
+}
+
+describe("collectionRepository suppressed relations", () => {
+	let tempDir: string;
+	let factory: DatabaseFactory;
+	const spies: Array<{ mockRestore(): void }> = [];
+
+	beforeEach(() => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-collection-suppressed-"));
+		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
+		factory.migrate();
+		spies.push(spyOn(databaseFactory, "getClient").mockImplementation((options) => factory.getClient(options)));
+	});
+
+	afterEach(() => {
+		for (const spy of spies.splice(0)) spy.mockRestore();
+		factory.shutdown();
+		removeTreeSync(tempDir);
+	});
+
+	test("a read suppressing every relation skips providers, count and posters", async () => {
+		const collectionId = `shelf-${Math.random().toString(36).slice(2)}`;
+		const firstTitleId = await seedPosterShelf(factory, collectionId);
+		await insertPoster(factory.getClient(), firstTitleId);
+		const db = factory.getClient();
+		await db
+			.insert(schema.providers)
+			.values({ id: "provider-1", stableKey: "provider-1", name: "Provider One", entityType: "collection", externalId: "ext-1" });
+		await db.insert(schema.collectionProviders).values({ collectionId, providerId: "provider-1" });
+
+		const full = await collectionRepository.findByIdForRead(collectionId);
+		expect(full?.metadataCount).toBe(2);
+		expect(full?.providers.map((provider) => provider.name)).toEqual(["Provider One"]);
+		expect(full?.posterImages.map((poster) => poster.imageId)).toEqual([`poster-${firstTitleId}`]);
+
+		const suppressed = await collectionRepository.findByIdForRead(collectionId, undefined, {
+			includeProviders: false,
+			includeMetadataCount: false,
+			includePosterImages: false,
+		});
+		expect(suppressed?.providers).toEqual([]);
+		expect(suppressed?.metadataCount).toBe(0);
+		expect(suppressed?.posterImages).toEqual([]);
+	});
+
+	test("a posters-only suppressed read keeps posters and drops providers and count", async () => {
+		const collectionId = `shelf-${Math.random().toString(36).slice(2)}`;
+		const firstTitleId = await seedPosterShelf(factory, collectionId);
+		await insertPoster(factory.getClient(), firstTitleId);
+		const db = factory.getClient();
+		await db
+			.insert(schema.providers)
+			.values({ id: "provider-2", stableKey: "provider-2", name: "Provider Two", entityType: "collection", externalId: "ext-2" });
+		await db.insert(schema.collectionProviders).values({ collectionId, providerId: "provider-2" });
+
+		const collection = await collectionRepository.findByIdForRead(collectionId, undefined, {
+			includeProviders: false,
+			includeMetadataCount: false,
+			includePosterImages: true,
+		});
+
+		expect(collection?.posterImages.map((poster) => poster.imageId)).toEqual([`poster-${firstTitleId}`]);
+		expect(collection?.providers).toEqual([]);
+		expect(collection?.metadataCount).toBe(0);
 	});
 });
 
