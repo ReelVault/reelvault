@@ -17,7 +17,7 @@ import {
 	writeSubtitleCacheManifest,
 } from "@/services/subtitles/subtitle-cache.service";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
-import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { CancellationError, throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createSemaphore, detachCatching, withTimeout } from "@/utils/async/promise.utils";
 import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
@@ -88,6 +88,23 @@ export interface SubtitleExtractionResult {
 	content: SubtitleContent | null;
 	/** Why a rendition failed; set only when its output exceeded a size cap. */
 	reason?: OutputLimitReason | undefined;
+}
+
+/** Cancellation is expected flow (client abort, shutdown): warn without a stack; anything else is an extraction failure. */
+function logExtractionError(
+	logger: ReturnType<typeof createLogger>,
+	error: unknown,
+	cancelledMessage: string,
+	failedMessage: string,
+	mediaFilePath: string,
+): void {
+	if (error instanceof CancellationError) {
+		logger.warn(cancelledMessage, { mediaFilePath });
+
+		return;
+	}
+
+	logger.error(failedMessage, error, { mediaFilePath });
 }
 
 function failedExtraction(subtitleId: string, reason?: OutputLimitReason): SubtitleExtractionResult {
@@ -284,7 +301,7 @@ export class SubtitleExtractorService {
 			try {
 				extracted = await this.extractionSemaphore.run(async () => await this.runBatchExtraction(mediaFilePath, toExtract, signal, batch));
 			} catch (error) {
-				this.logger.error("Error during subtitle extraction", error, { mediaFilePath });
+				logExtractionError(this.logger, error, "Subtitle extraction cancelled", "Error during subtitle extraction", mediaFilePath);
 				extracted = new Map(toExtract.map(({ track }) => [track.subtitleId, failedExtraction(track.subtitleId)]));
 			}
 
@@ -412,7 +429,13 @@ export class SubtitleExtractorService {
 
 			await this.writeExtractionManifest(mediaFilePath, outputs, results, batch.manifestContext());
 		} catch (error) {
-			this.logger.error("Error during batched subtitle extraction", error, { mediaFilePath });
+			logExtractionError(
+				this.logger,
+				error,
+				"Batched subtitle extraction cancelled",
+				"Error during batched subtitle extraction",
+				mediaFilePath,
+			);
 
 			for (const output of outputs) results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId));
 		} finally {

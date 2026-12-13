@@ -201,6 +201,40 @@ describe("SubtitleExtractorService requests that never reach FFmpeg", () => {
 		expect(ffmpegSignal?.aborted).toBe(true);
 	});
 
+	test("a cancelled extraction warns instead of logging an error and still fails the track", async () => {
+		const controller = new AbortController();
+		let markStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve;
+		});
+		const { extractor } = createExtractor({
+			runFfmpeg: async (_args, signal) => {
+				markStarted();
+				await waitUntilAborted(signal);
+
+				throw new CancellationError();
+			},
+		});
+		const errorLog = stubMethod(extractor.logger, "error", () => undefined);
+		const warnLog = stubMethod(extractor.logger, "warn", () => undefined);
+
+		try {
+			const pending = extractor.extractBatchToVtt("/media/movie.mkv", [{ subtitleId: "sub-cancelled", streamIndex: 2 }], controller.signal);
+			await started;
+			controller.abort();
+			const results = await pending;
+
+			expect(results.map(({ subtitleId, status }) => ({ subtitleId, status }))).toEqual([
+				{ subtitleId: "sub-cancelled", status: "failed" },
+			]);
+			expect(errorLog.calls).toEqual([]);
+			expect(warnLog.calls.map((call) => call[0])).toEqual(["Batched subtitle extraction cancelled"]);
+		} finally {
+			errorLog.restore();
+			warnLog.restore();
+		}
+	});
+
 	test("serves an already extracted VTT from the cache without spawning FFmpeg", async () => {
 		await writeFile(join(subtitlesDir, "sub-cached.vtt"), WEBVTT_BODY, "utf8");
 		const { extractor, ffmpegCalls } = createExtractor();
