@@ -76,10 +76,12 @@ export async function resolveScanWorkload(
 	let ingestFilePaths = scanResult.filePaths;
 	let newFilePaths = scanResult.newFilePaths;
 	if (dependencies.filterBlockedPaths) {
-		[ingestFilePaths, newFilePaths] = await Promise.all([
-			dependencies.filterBlockedPaths(data.libraryId, scanResult.filePaths),
-			dependencies.filterBlockedPaths(data.libraryId, scanResult.newFilePaths),
-		]);
+		// The scanner collects new files from the same discovered set, so the
+		// new-file list is a subset of filePaths and filtering it separately
+		// only repeats the same per-path decision.
+		ingestFilePaths = await dependencies.filterBlockedPaths(data.libraryId, scanResult.filePaths);
+		const ingestSet = new Set(ingestFilePaths);
+		newFilePaths = scanResult.newFilePaths.filter((filePath) => ingestSet.has(filePath));
 	}
 	// awaits: sequential — findings are pruned before the checkpoint is saved
 	await dependencies.pruneScanFindings?.(data.libraryId, scanResult.filePaths, pathsToScan);

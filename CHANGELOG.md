@@ -152,6 +152,7 @@
 
 ### Performance
 
+- **A library scan normalizes its blocked paths once per pass** – instead of per file, and filters the discovered list only once: **2.6 → 1.53 ms** per 20k-path pass with one blocked path (18 → 3.3 ms with ten, 77.7 → 9.2 ms with fifty), with identical results including `..` entries.
 - **2FA, backup-code count and logout reads reuse the 5 s session cache** – primed 2FA resolve **~280 µs → 0.9 µs**, backup-code count **~315 → ~44 µs**, logout one statement fewer, with expiry still re-checked on every hit.
 - **Warm session, profile-lock and profile cache hits skip the promise path** – session **50 → 39 ns** (−22%), lock **93.5 → 37 ns** (−60%), profile **120 → 40 ns** (−67%), negative hits included.
 - **Login skips the user lookup when no plugin hook is registered** – one statement fewer per password sign-in and 2FA verify (**1 → 0**), quick-connect redeem **2 → 1**, with identical hook candidates.
