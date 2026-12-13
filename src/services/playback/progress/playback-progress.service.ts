@@ -4,9 +4,7 @@ import type {
 	ContinueWatchingQuery,
 	EpisodeState,
 	FieldsQuery,
-	MetadataPlaybackProgress,
 	PlaybackItemStatus,
-	SelectFields,
 	UpdatePlaybackProgress,
 	WatchStateBulk,
 	WatchStateBulkResult,
@@ -34,7 +32,7 @@ import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
-import { computePlaybackOverview, computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
+import { computeCoreProgress, computePlaybackOverview, computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
 import { getPlaybackItemStatus, watchStatusProgress } from "./playback-status.utils";
 import { normalizeStreamPrefLanguage, resolveProgressState, resolveTracks, toWatchStatus } from "./progress.utils";
@@ -128,13 +126,13 @@ function publishCompletion(
 	});
 }
 
-/** The progress DTO from the shared title-progress load. */
-async function loadProgressState(metadataId: string, profileId: string | undefined) {
+/** The progress DTO from the shared title-progress load; the core form skips the per-file fragment. */
+async function loadProgressState(metadataId: string, profileId: string | undefined, includeFileProgress = true) {
 	assertProfileId(profileId);
 	const data = await playbackRepository.findPlaybackProgressAndSmartPlayData(metadataId, profileId);
 	assertFound(data, "Metadata", metadataId);
 
-	return computePlaybackProgress(data);
+	return includeFileProgress ? computePlaybackProgress(data) : computeCoreProgress(data);
 }
 
 /** Takes a title off the watchlist once it is watched, when the profile has asked for that. */
@@ -454,13 +452,10 @@ async function getPlaybackOverview(
 	});
 }
 
-async function getPlaybackProgress<F extends string = string>(
-	metadataId: string,
-	profileId?: string,
-	query?: FieldsQuery<F>,
-): Promise<SelectFields<MetadataPlaybackProgress, F>> {
+async function getPlaybackProgress(metadataId: string, profileId?: string, query?: FieldsQuery, includes?: ReadonlySet<string>) {
 	return await runSafely(serviceContext, "getPlaybackProgress", async () => {
-		const progress = await loadProgressState(metadataId, profileId);
+		// The route prunes `fileProgress` unless included, so a passed set builds only the core; no set keeps the full read.
+		const progress = await loadProgressState(metadataId, profileId, includes?.has("fileProgress") ?? true);
 
 		return applyFields(progress, parseFields({ fields: query?.fields }));
 	});

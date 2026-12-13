@@ -559,6 +559,68 @@ describe("playback progress service: reads and language preferences", () => {
 	});
 });
 
+describe("playback progress service: progress fragment reads", () => {
+	test("getPlaybackProgress skips the fileProgress fragment when the include set omits it and keeps it otherwise", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 600, updatedAt: new Date("2026-01-02T00:00:00.000Z") });
+		const service = createService();
+		const progressItem = expect.objectContaining({
+			mediaFileId: fileId,
+			position: 600,
+			duration: 1000,
+			completed: false,
+			updatedAt: "2026-01-02T00:00:00.000Z",
+		});
+
+		const core = await service.getPlaybackProgress("meta-1", "profile-1", undefined, new Set());
+		const full = await service.getPlaybackProgress("meta-1", "profile-1");
+		const included = await service.getPlaybackProgress("meta-1", "profile-1", undefined, new Set(["fileProgress"]));
+
+		expect(core).toEqual({
+			status: "in_progress",
+			progress: progressItem,
+			completedEpisodes: 0,
+			totalEpisodes: 0,
+			episodes: {},
+		});
+		const fullKeys = ["completedEpisodes", "episodes", "fileProgress", "progress", "status", "totalEpisodes"];
+		const expectedFull = expect.objectContaining({
+			status: "in_progress",
+			progress: progressItem,
+			fileProgress: { [fileId]: { status: "in_progress", progress: progressItem } },
+			completedEpisodes: 0,
+			totalEpisodes: 0,
+			episodes: {},
+		});
+		expect(Object.keys(full).toSorted()).toEqual(fullKeys);
+		expect(full).toEqual(expectedFull);
+		expect(Object.keys(included).toSorted()).toEqual(fullKeys);
+		expect(included).toEqual(expectedFull);
+	});
+
+	test("getPlaybackProgress answers no fileProgress for a fields projection without the include", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 600, updatedAt: new Date("2026-01-02T00:00:00.000Z") });
+		const service = createService();
+
+		const fieldsOnly = await service.getPlaybackProgress("meta-1", "profile-1", { fields: "fileProgress" }, new Set());
+		const fieldsIncluded = await service.getPlaybackProgress("meta-1", "profile-1", { fields: "fileProgress" }, new Set(["fileProgress"]));
+
+		expect(Object.keys(fieldsOnly).toSorted()).toEqual([]);
+		expect(Object.keys(fieldsIncluded).toSorted()).toEqual(["fileProgress"]);
+		expect(fieldsIncluded).toEqual(
+			expect.objectContaining({
+				fileProgress: {
+					[fileId]: {
+						status: "in_progress",
+						progress: expect.objectContaining({ mediaFileId: fileId, position: 600, duration: 1000, completed: false }),
+					},
+				},
+			}),
+		);
+	});
+});
+
 describe("playback progress service: continue watching wiring", () => {
 	test("forwards the stored pin and the include-dismissed flag to the builder", async () => {
 		const fileId = await seedMovie();

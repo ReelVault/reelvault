@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computePlaybackOverview, computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
+import { computeCoreProgress, computePlaybackOverview, computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 
 const animeSeries = {
 	metadata: { type: "tv_show", numberingMode: "absolute" },
@@ -99,6 +99,118 @@ describe("computePlaybackProgress", () => {
 
 		expect(result.status).toBe("unwatched");
 		expect(result.totalEpisodes).toBe(1);
+	});
+});
+
+describe("computeCoreProgress", () => {
+	test("movie: derives status from the newest progress row without the fileProgress fragment", () => {
+		const result = computeCoreProgress({
+			metadata: { type: "movie" },
+			mediaFiles: [{ id: "file-1", movieId: "movie-1", episodeId: null }],
+			progressRows: [
+				{ mediaFileId: "file-1", position: 600, duration: 1200, completed: false, updatedAt: new Date("2026-01-02T00:00:00Z") },
+			],
+			episodes: [],
+		});
+
+		expect(result).toEqual({
+			status: "in_progress",
+			progress: {
+				mediaFileId: "file-1",
+				position: 600,
+				duration: 1200,
+				completed: false,
+				updatedAt: "2026-01-02T00:00:00.000Z",
+			},
+			completedEpisodes: 0,
+			totalEpisodes: 0,
+			episodes: {},
+		});
+	});
+
+	test("tv: keeps the updatedAt tie winner and the counts without the fileProgress fragment", () => {
+		const result = computeCoreProgress({
+			metadata: { type: "tv_show" },
+			mediaFiles: [
+				{ id: "file-a", movieId: null, episodeId: "ep-1" },
+				{ id: "file-b", movieId: null, episodeId: "ep-1" },
+				{ id: "file-c", movieId: null, episodeId: "ep-2" },
+			],
+			progressRows: [
+				{
+					mediaFileId: "file-a",
+					episodeId: "ep-1",
+					position: 1200,
+					duration: 1200,
+					completed: true,
+					updatedAt: new Date("2026-01-03T00:00:00Z"),
+				},
+				{
+					mediaFileId: "file-b",
+					episodeId: "ep-1",
+					position: 500,
+					duration: 1200,
+					completed: false,
+					updatedAt: new Date("2026-01-03T00:00:00Z"),
+				},
+				{
+					mediaFileId: "file-c",
+					episodeId: "ep-2",
+					position: 300,
+					duration: 1200,
+					completed: false,
+					updatedAt: new Date("2026-01-04T00:00:00Z"),
+				},
+			],
+			episodes: [{ id: "ep-1" }, { id: "ep-2" }, { id: "ep-3" }],
+		});
+
+		expect(result).toEqual({
+			status: "in_progress",
+			progress: null,
+			completedEpisodes: 1,
+			totalEpisodes: 2,
+			episodes: {
+				"ep-1": {
+					status: "watched",
+					progress: expect.objectContaining({
+						mediaFileId: "file-a",
+						position: 1200,
+						duration: 1200,
+						completed: true,
+						updatedAt: "2026-01-03T00:00:00.000Z",
+					}),
+				},
+				"ep-2": {
+					status: "in_progress",
+					progress: expect.objectContaining({
+						mediaFileId: "file-c",
+						position: 300,
+						duration: 1200,
+						completed: false,
+						updatedAt: "2026-01-04T00:00:00.000Z",
+					}),
+				},
+				"ep-3": { status: "unwatched", progress: null },
+			},
+		});
+	});
+
+	test("tv: unwatched with no progress rows and no fileProgress fragment", () => {
+		const result = computeCoreProgress({
+			metadata: { type: "tv_show" },
+			mediaFiles: [{ id: "file-1", movieId: null, episodeId: "ep-1" }],
+			progressRows: [],
+			episodes: [{ id: "ep-1" }],
+		});
+
+		expect(result).toEqual({
+			status: "unwatched",
+			progress: null,
+			completedEpisodes: 0,
+			totalEpisodes: 1,
+			episodes: { "ep-1": { status: "unwatched", progress: null } },
+		});
 	});
 });
 

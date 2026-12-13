@@ -84,10 +84,9 @@ function seriesProgress(
 	};
 }
 
-export function computePlaybackProgress(data: PlaybackProgressComputeData): MetadataPlaybackProgress {
-	const { metadata, mediaFiles, progressRows, episodes } = data;
-
-	const progressByMediaFileId: ProgressByMediaFile = new Map<string, PlaybackProgressItem>(
+/** Saved progress keyed by media file, with the row's timestamp as an ISO string. */
+function progressByMediaFileIdOf(progressRows: PlaybackProgressComputeData["progressRows"]): ProgressByMediaFile {
+	return new Map<string, PlaybackProgressItem>(
 		progressRows.map((progress) => [
 			progress.mediaFileId,
 			{
@@ -97,12 +96,20 @@ export function computePlaybackProgress(data: PlaybackProgressComputeData): Meta
 			},
 		]),
 	);
+}
 
-	// Per-file playback status keyed by mediaFileId — clients index into it
-	// instead of re-deriving "which saved progress belongs to which file".
-	const fileProgress: MetadataPlaybackProgress["fileProgress"] = Object.fromEntries(
-		[...progressByMediaFileId].map(([fileId, item]) => [fileId, getPlaybackItemStatus([item])]),
-	);
+/**
+ * Per-file playback status keyed by mediaFileId — clients index into it
+ * instead of re-deriving "which saved progress belongs to which file".
+ */
+function buildFileProgress(progressByMediaFileId: ProgressByMediaFile): MetadataPlaybackProgress["fileProgress"] {
+	return Object.fromEntries([...progressByMediaFileId].map(([fileId, item]) => [fileId, getPlaybackItemStatus([item])]));
+}
+
+export function computePlaybackProgress(data: PlaybackProgressComputeData): MetadataPlaybackProgress {
+	const { metadata, mediaFiles, episodes } = data;
+	const progressByMediaFileId = progressByMediaFileIdOf(data.progressRows);
+	const fileProgress = buildFileProgress(progressByMediaFileId);
 
 	if (metadata.type === "movie") {
 		const movieFileIds = mediaFiles.filter((mf) => mf.movieId !== null).map((mf) => mf.id);
@@ -117,6 +124,30 @@ export function computePlaybackProgress(data: PlaybackProgressComputeData): Meta
 	}
 
 	return { ...seriesProgress(mediaFiles, episodes, progressByMediaFileId), fileProgress };
+}
+
+/**
+ * The core aggregate without the `fileProgress` fragment: the playback-progress
+ * route prunes that fragment unless `include=fileProgress` was asked for, so
+ * its default read builds only the title status and counts the response
+ * carries. Every other value is the full aggregate's, computed the same way.
+ */
+export function computeCoreProgress(data: PlaybackProgressComputeData): Omit<MetadataPlaybackProgress, "fileProgress"> {
+	const { metadata, mediaFiles, episodes } = data;
+	const progressByMediaFileId = progressByMediaFileIdOf(data.progressRows);
+
+	if (metadata.type === "movie") {
+		const movieFileIds = mediaFiles.filter((mf) => mf.movieId !== null).map((mf) => mf.id);
+
+		return {
+			...getPlaybackItemStatus(collectProgressItems(movieFileIds, progressByMediaFileId)),
+			completedEpisodes: 0,
+			totalEpisodes: 0,
+			episodes: {},
+		};
+	}
+
+	return seriesProgress(mediaFiles, episodes, progressByMediaFileId);
 }
 
 /** Specials and other non-regular episodes are left out of progress totals and the smart-play order. */

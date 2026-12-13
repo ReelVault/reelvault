@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **Playback progress skips the per-file DTO when the response does not include it** – dense 300-row aggregation **−36%** (0.206 → 0.132 ms), with byte-identical responses across 16 scenarios.
 - **Downloads load display data and pins only when returned** – route list **−14%**, detail **−11%**, one statement and ~48 PK probes fewer per page, with 29 identical response scenarios.
 - **Relation-field selection is memoized by field set, not array identity** – **−47…−71%** on derived field configs (wide shapes stay at parity), with byte-identical segments on 20,000 fuzz trials.
 - **Discover top-10 strips unrequested ride-along fields instead of re-projecting** – **213 → 39 ns** per card (−81%), ~1.8 µs per request, with identical key order across 27 unit and 30 service scenarios.

@@ -191,7 +191,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"/playback-progress",
 		async ({ query, profile }) => {
 			const includes = parseMetadataIncludes(query.include, PLAYBACK_PROGRESS_INCLUDE_NAMES);
-			const progress = await playbackProgressService.getPlaybackProgress(query.metadataId, requireProfileId(profile), query);
+			const progress = await playbackProgressService.getPlaybackProgress(query.metadataId, requireProfileId(profile), query, includes);
 
 			return prunePlaybackProgress(progress, includes);
 		},

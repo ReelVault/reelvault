@@ -503,6 +503,53 @@ test("GET /me/playback-progress answers only the core keys by default and adds t
 	});
 });
 
+test("GET /me/playback-progress answers no fileProgress for fields naming it without the include and the fragment with it", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/progress-fields-include.mkv", "meta-progress-fields-include");
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+		updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+	});
+	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
+	const read = async (query: string) => {
+		const response = await app.handle(
+			new Request(`http://localhost/me/playback-progress?metadataId=meta-progress-fields-include${query}`, { headers }),
+		);
+
+		return { status: response.status, body: (await response.json()) as unknown };
+	};
+
+	const fieldsOnly = await read("&fields=fileProgress");
+	const fieldsStatus = await read("&fields=status,fileProgress");
+	const fieldsIncluded = await read("&fields=fileProgress&include=fileProgress");
+
+	expect(fieldsOnly.status).toBe(200);
+	expect(fieldsOnly.body).toEqual({});
+	expect(fieldsStatus.status).toBe(200);
+	expect(fieldsStatus.body).toEqual({ status: "in_progress" });
+	expect(fieldsIncluded.status).toBe(200);
+	expect(fieldsIncluded.body).toEqual({
+		fileProgress: {
+			[fileId]: {
+				status: "in_progress",
+				progress: expect.objectContaining({
+					mediaFileId: fileId,
+					position: 400,
+					duration: 1000,
+					completed: false,
+					updatedAt: "2026-01-02T00:00:00.000Z",
+				}),
+			},
+		},
+	});
+});
+
 test("GET /me/playback-progress refuses an unknown include name with validation.invalid_include", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 
