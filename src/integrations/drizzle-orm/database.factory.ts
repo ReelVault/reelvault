@@ -269,7 +269,11 @@ export class DatabaseFactory {
 	 * would otherwise keep a stale plan (observed as worker-claim cost growing
 	 * with backlog). The mmap window is refreshed too: it is otherwise sized
 	 * only at open/migrate, so a first scan growing a fresh database would
-	 * keep the 64 MiB floor until restart.
+	 * keep the 64 MiB floor until restart. Finally both page caches are
+	 * shrunk: a scan burst leaves them holding clean pages nobody needs
+	 * until the next burst, and `shrink_memory` releases only unused
+	 * cache cells on its own connection, so no database content changes
+	 * and an open transaction on the other connection is undisturbed.
 	 */
 	optimize(): void {
 		this.sqlite.run("PRAGMA optimize");
@@ -279,6 +283,8 @@ export class DatabaseFactory {
 		// optimize runs above may themselves add sqlite_stat1 pages — sizing
 		// afterwards maps the final file on both connections.
 		this.refreshMmapSize();
+		this.sqlite.run("PRAGMA shrink_memory");
+		this.txSqlite?.run("PRAGMA shrink_memory");
 	}
 
 	/**

@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **The SQLite page cache is released after a scan** – `shrink_memory` on both connections at the end of `optimize()`: **−19.2 MiB** RSS for 0.13 ms, with unchanged query results and warm re-scan time.
 - **XML parse workers stop after two idle minutes** – **~37 MiB** released after a parse burst (RSS ~118 → ~81 MiB), at the cost of one ~31 ms respawn on the next large NFO.
 - **Plugin integrity checks walk each package once** – the symlink check and the content hash share one traversal: **−7.4%** per verify (9.05 → 8.41 ms), with identical hashes and rejection codes.
 - **Replay recording skips dead buffer slots instead of shifting the array** – **206.8 → 165.4 ns** per event at the 500-entry cap (−20%), with a bounded array and identical replay frames elsewhere.

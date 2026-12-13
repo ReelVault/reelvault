@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -148,6 +148,50 @@ describe("database mmap refresh via optimize", () => {
 		factory.optimize();
 
 		expect(pragmaValue(factory, "mmap_size")).toBe(67_108_864);
+	});
+
+	test("shrinks the page cache on both connections when optimize runs and keeps the scanned rows readable", async () => {
+		const factory = new DatabaseFactory(join(root, "shrink.sqlite"), { totalMemoryKiB: 1 * 1024 * 1024 });
+		created.push(factory);
+		factory.sqlite.run("CREATE TABLE shrink_probe (id INTEGER PRIMARY KEY, payload TEXT)");
+		factory.sqlite.run("INSERT INTO shrink_probe VALUES (1, 'alpha'), (2, 'beta')");
+
+		let txClient: Database | undefined;
+		await factory.transaction((tx) => {
+			txClient = tx.$client;
+
+			return Promise.resolve();
+		});
+
+		// The shrink issuance is the invariant: the RSS it releases depends on
+		// the host allocator, so the statements per connection are pinned here
+		// and the rows it must not disturb are asserted as the outcome.
+		const originalRun = Database.prototype.run;
+		let mainShrinks = 0;
+		let txShrinks = 0;
+		const runSpy = spyOn(Database.prototype, "run").mockImplementation(function (
+			this: Database,
+			...args: Parameters<typeof originalRun>
+		): ReturnType<typeof originalRun> {
+			if (args[0] === "PRAGMA shrink_memory") {
+				if (this === factory.sqlite) mainShrinks++;
+				if (this === txClient) txShrinks++;
+			}
+
+			return originalRun.apply(this, args);
+		});
+		try {
+			factory.optimize();
+		} finally {
+			runSpy.mockRestore();
+		}
+
+		expect(mainShrinks).toBe(1);
+		expect(txShrinks).toBe(1);
+		expect(factory.sqlite.query("SELECT id, payload FROM shrink_probe ORDER BY id").all()).toEqual([
+			{ id: 1, payload: "alpha" },
+			{ id: 2, payload: "beta" },
+		]);
 	});
 
 	test("keeps the 64 MiB mmap floor after optimize on a low-memory host", () => {
