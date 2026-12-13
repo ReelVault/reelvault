@@ -128,6 +128,56 @@ describe("TranscodeProgressMonitor progress", () => {
 		expect(await progressInDb()).toBe(100);
 	});
 
+	test("reports the parsed position and percent for the first progress line", () => {
+		const store = createStore(600_000);
+		const monitor = startMonitor(store);
+
+		expect(monitor.shouldWriteProgress("s1", ffmpegProgress("00:05:00.000", "4.2x"))).toEqual({ positionMs: 300_000, percent: 50 });
+		expect(store.get("s1")?.transcodePositionMs).toBe(300_000);
+		expect(store.get("s1")?.transcodePercent).toBe(50);
+		expect(store.get("s1")?.transcodeSpeed).toBe("4.2x");
+	});
+
+	test("refuses same-percent and throttled percent changes at the gate until one second passes", async () => {
+		const monitor = startMonitor(createStore(600_000));
+
+		await monitor.onFfmpegProgress("s1", ffmpegProgress("00:05:00.000"));
+
+		clockMs += 500;
+		expect(monitor.shouldWriteProgress("s1", ffmpegProgress("00:05:00.000"))).toBe(false);
+		expect(monitor.shouldWriteProgress("s1", ffmpegProgress("00:06:00.000"))).toBe(false);
+
+		clockMs += 500;
+		expect(monitor.shouldWriteProgress("s1", ffmpegProgress("00:06:00.000"))).toEqual({ positionMs: 360_000, percent: 60 });
+	});
+
+	test("writes the gate's percent to the operation when the callback consumes the threaded values", async () => {
+		const store = createStore(600_000);
+		const monitor = startMonitor(store);
+		const progress = ffmpegProgress("00:05:00.000");
+
+		const gated = monitor.shouldWriteProgress("s1", progress);
+		if (!gated) throw new Error("first progress line must be due for a write");
+		await monitor.onFfmpegProgress("s1", progress, gated);
+
+		expect(await progressInDb()).toBe(50);
+		expect(store.get("s1")?.transcodePositionMs).toBe(300_000);
+		expect(store.get("s1")?.transcodePercent).toBe(50);
+	});
+
+	test("refuses a malformed time at the gate without moving the session position", async () => {
+		const store = createStore(600_000);
+		const monitor = startMonitor(store);
+
+		await monitor.onFfmpegProgress("s1", ffmpegProgress("00:05:00.000"));
+		clockMs += 2_000;
+
+		expect(monitor.shouldWriteProgress("s1", ffmpegProgress("N/A", "9.9x"))).toBe(false);
+		expect(store.get("s1")?.transcodePositionMs).toBe(300_000);
+		expect(store.get("s1")?.transcodePercent).toBe(50);
+		expect(store.get("s1")?.transcodeSpeed).toBe("4.0x");
+	});
+
 	test("ignores events for a session the monitor does not track", async () => {
 		const monitor = startMonitor(createStore(600_000));
 

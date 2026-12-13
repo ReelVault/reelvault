@@ -13,11 +13,16 @@ import { workerOperationRepository } from "@/repositories/workers/worker-operati
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp } from "@/utils/math/math.utils";
-import { parseColonSeparatedSeconds } from "@/utils/time/time.utils";
 import { isNullish } from "@/utils/types/type.utils";
 import type { SessionStore } from "./session-state/session.store";
 
 const logger = createLogger("TranscodeProgressMonitor");
+
+/** Stats-line values parsed once by the synchronous gate and consumed by the async write. */
+export interface ParsedTranscodeProgress {
+	positionMs: number;
+	percent: number;
+}
 
 /** Mirrors the worker pool's progress-write throttle: one DB write per second per stream. */
 const PROGRESS_WRITE_MIN_INTERVAL_MS = 1_000;
@@ -99,12 +104,13 @@ export class TranscodeProgressMonitor {
 	}
 
 	/**
-	 * Synchronous side of a stats line: records the session's live position and
-	 * reports whether its percent is due for an operation write. Reading the same
-	 * last-write map here lets a caller skip the detached promise on throttled
-	 * lines; `writeOperationProgress` still re-checks before writing.
+	 * Synchronous side of a stats line: records the session's live position and,
+	 * when its percent is due for an operation write, returns the parsed values
+	 * for the async write to consume (the line is parsed once, here). Reading the
+	 * same last-write map here lets a caller skip the detached promise on
+	 * throttled lines; `writeOperationProgress` still re-checks before writing.
 	 */
-	shouldWriteProgress(sessionId: string, progress: FFmpegProgress): boolean {
+	shouldWriteProgress(sessionId: string, progress: FFmpegProgress): ParsedTranscodeProgress | false {
 		const store = this.store;
 		const session = store?.get(sessionId);
 		if (!(store && session) || session.state === "ending") return false;
@@ -116,18 +122,20 @@ export class TranscodeProgressMonitor {
 		store.setTranscodeProgress(sessionId, { positionMs, percent, speed: progress.speed });
 		if (percent === null || !session.operationId) return false;
 
-		return this.isWriteDue(sessionId, percent);
+		if (!this.isWriteDue(sessionId, percent)) return false;
+
+		return { positionMs, percent };
 	}
 
-	/** ffmpeg stats line — updates the session entity and (throttled) the operation percent. */
-	async onFfmpegProgress(sessionId: string, progress: FFmpegProgress): Promise<void> {
-		if (!this.shouldWriteProgress(sessionId, progress)) return;
+	/** ffmpeg stats line — updates the session entity and (throttled) the operation percent. `parsed` carries the gate's values when the caller already ran it. */
+	async onFfmpegProgress(sessionId: string, progress: FFmpegProgress, parsed?: ParsedTranscodeProgress): Promise<void> {
+		const gated = parsed ?? this.shouldWriteProgress(sessionId, progress);
+		if (!gated) return;
 
 		const session = this.store?.get(sessionId);
-		const positionMs = parseTimeToMs(progress.time);
-		if (!(session && positionMs !== null)) return;
+		if (!session || session.state === "ending") return;
 
-		await this.writeOperationProgress(session, this.percentFor(session, positionMs));
+		await this.writeOperationProgress(session, gated.percent);
 	}
 
 	/**
@@ -256,16 +264,22 @@ export class TranscodeProgressMonitor {
 	}
 }
 
-/** Parses ffmpeg's `time=HH:MM:SS.micro` (also bare `MM:SS.micro`) into milliseconds. */
+/** Parses ffmpeg's `time=HH:MM:SS.micro` (also bare `MM:SS.micro`) into milliseconds, splitting the stamp once. */
 export function parseTimeToMs(time: string): number | null {
-	const trimmed = time.trim();
-	const parts = trimmed.split(":");
+	const parts = time.trim().split(":");
 	if (parts.length < 2 || parts.length > 3) return null;
 
-	const seconds = parseColonSeparatedSeconds(trimmed);
-	if (Number.isNaN(seconds)) return null;
+	let total = 0;
+	for (const partStr of parts) {
+		if (!partStr) return null;
 
-	return Math.round(seconds * 1000);
+		const part = Number.parseFloat(partStr);
+		if (Number.isNaN(part)) return null;
+
+		total = total * 60 + part;
+	}
+
+	return Math.round(total * 1000);
 }
 
 export const transcodeProgressMonitor = new TranscodeProgressMonitor();

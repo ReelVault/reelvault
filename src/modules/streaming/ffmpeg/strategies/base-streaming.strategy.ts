@@ -94,10 +94,12 @@ export abstract class BaseStreamingStrategy implements StreamingStrategy {
 		} else {
 			builder.onProgress((progress) => {
 				// The synchronous check records the session position and avoids a
-				// detached promise for lines the throttle would drop anyway.
-				if (!transcodeProgressMonitor.shouldWriteProgress(sessionId, progress)) return;
+				// detached promise for lines the throttle would drop anyway; its
+				// parsed values are threaded into the write so the line parses once.
+				const due = transcodeProgressMonitor.shouldWriteProgress(sessionId, progress);
+				if (!due) return;
 
-				detach(transcodeProgressMonitor.onFfmpegProgress(sessionId, progress));
+				detach(transcodeProgressMonitor.onFfmpegProgress(sessionId, progress, due));
 			});
 		}
 
