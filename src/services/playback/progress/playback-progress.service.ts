@@ -2,6 +2,9 @@ import type {
 	BatchSmartPlayResponse,
 	ContinueWatchingItem,
 	ContinueWatchingQuery,
+	FieldsQuery,
+	MetadataPlaybackProgress,
+	SelectFields,
 	StreamPrefs,
 	UpdatePlaybackProgress,
 	WatchStateBulk,
@@ -9,6 +12,7 @@ import type {
 	WatchStateScope,
 	WatchStatus,
 } from "@reelvault/sdk/common";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay, SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { type PlaybackEventKind, playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
@@ -459,8 +463,16 @@ async function getPlaybackOverview(
 	});
 }
 
-async function getPlaybackProgress(metadataId: string, profileId?: string) {
-	return await runSafely(serviceContext, "getPlaybackProgress", async () => await loadProgressState(metadataId, profileId));
+async function getPlaybackProgress<F extends string = string>(
+	metadataId: string,
+	profileId?: string,
+	query?: FieldsQuery<F>,
+): Promise<SelectFields<MetadataPlaybackProgress, F>> {
+	return await runSafely(serviceContext, "getPlaybackProgress", async () => {
+		const progress = await loadProgressState(metadataId, profileId);
+
+		return applyFields(progress, parseFields({ fields: query?.fields }));
+	});
 }
 
 async function getContinueWatching(

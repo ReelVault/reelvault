@@ -286,6 +286,29 @@ test("GET /me/playback-progress answers the title progress and no rating value f
 	expect(body).not.toHaveProperty("ratingValue");
 });
 
+test("GET /me/playback-progress projects the requested progress keys and answers the full aggregate without fields", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/progress-fields.mkv", "meta-progress-fields");
+	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
+
+	const projected = await app.handle(
+		new Request("http://localhost/me/playback-progress?metadataId=meta-progress-fields&fields=status,completedEpisodes", { headers }),
+	);
+	const full = await app.handle(new Request("http://localhost/me/playback-progress?metadataId=meta-progress-fields", { headers }));
+
+	expect(projected.status).toBe(200);
+	expect(await projected.json()).toEqual({ status: "unwatched", completedEpisodes: 0 });
+	expect(full.status).toBe(200);
+	expect(await full.json()).toEqual({
+		status: "unwatched",
+		progress: null,
+		fileProgress: {},
+		completedEpisodes: 0,
+		totalEpisodes: 0,
+		episodes: {},
+	});
+});
+
 test("PUT /me/ratings/:metadataId stores the loved bucket and returns it on the DTO", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMovieMediaFile(client(), "/media/rated-exact.mkv", "meta-exact");

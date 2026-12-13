@@ -169,10 +169,13 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	)
 	.get(
 		"/playback-progress",
-		async ({ query, profile }) => await playbackProgressService.getPlaybackProgress(query.metadataId, requireProfileId(profile)),
+		async ({ query, profile }) => await playbackProgressService.getPlaybackProgress(query.metadataId, requireProfileId(profile), query),
 		{
-			query: t.Object({ metadataId: t.String({ minLength: 1, maxLength: 128, description: "Title to read the progress of." }) }),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: MetadataPlaybackProgressSchema },
+			query: t.Composite([
+				FieldsSchema,
+				t.Object({ metadataId: t.String({ minLength: 1, maxLength: 128, description: "Title to read the progress of." }) }),
+			]),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: ProjectedResponseSchema(MetadataPlaybackProgressSchema) },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				description:
