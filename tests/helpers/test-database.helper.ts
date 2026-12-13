@@ -63,6 +63,9 @@ export function useTestDatabase(): {
 
 	afterEach(() => {
 		for (const spy of spies.splice(0)) spy.mockRestore();
+		// Close the factory before removing its directory, or its open connections
+		// (main always, tx lazily) keep handles on files that are about to vanish.
+		factory?.shutdown();
 		factory = undefined;
 		removeTreeSync(tempDir);
 	});
