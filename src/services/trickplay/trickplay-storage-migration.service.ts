@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
+import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { isCoreTrickplayArtifact } from "@/modules/trickplay/trickplay-artifacts.utils";
 import {
@@ -23,10 +24,16 @@ import {
 	removeTrickplayManifest,
 	writeTrickplayManifest,
 } from "@/services/trickplay/trickplay-adoption.service";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { fileExists, getFileStats } from "@/utils/filesystem/file.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
+
+/** Artifact rows read per page when collecting the directories artifacts still reference. */
+const ARTIFACT_REFERENCE_PAGE_SIZE = 500;
+/** Time slice between event-loop hand-backs while collecting referenced artifact directories. */
+const ARTIFACT_REFERENCE_SLICE_MS = 2;
 
 type ArtifactRow = Awaited<ReturnType<typeof mediaArtifactsRepository.findByPluginId>>[number];
 export type StorageMode = "global" | "sidecar";
@@ -152,7 +159,19 @@ async function directorySize(directory: string): Promise<number> {
 
 /** Directories that look like old generations but are not reachable from any row or manifest. */
 export async function findOrphanTrickplayDirectories(): Promise<Array<{ path: string; bytes: number }>> {
-	const referenced = new Set((await mediaArtifactsRepository.findMany()).map((row) => dirname(resolveArtifactPath(row.storageKey))));
+	const referenced = new Set<string>();
+	const yieldLoop = createLoopYielder(ARTIFACT_REFERENCE_SLICE_MS);
+	await collectKeysetPages({
+		pageSize: ARTIFACT_REFERENCE_PAGE_SIZE,
+		fetchPage: (cursor) => mediaArtifactsRepository.findStorageKeyPageAfterId(cursor, ARTIFACT_REFERENCE_PAGE_SIZE),
+		onPage: (rows) => {
+			for (const row of rows) referenced.add(dirname(resolveArtifactPath(row.storageKey)));
+		},
+		betweenPages: async () => {
+			const handedBack = yieldLoop();
+			if (handedBack) await handedBack;
+		},
+	});
 	const orphans: Array<{ path: string; bytes: number }> = [];
 	for (const directory of await artifactDirectories()) {
 		if (referenced.has(directory) || (await directoryHasTrickplayManifest(directory))) continue;

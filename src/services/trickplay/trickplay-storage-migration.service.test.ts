@@ -18,6 +18,7 @@ import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.serv
 import { writeTrickplayManifest } from "@/services/trickplay/trickplay-adoption.service";
 import {
 	deleteOrphanTrickplayDirectories,
+	findOrphanTrickplayDirectories,
 	migrateTrickplayStorage,
 	reportTrickplayStorage,
 } from "@/services/trickplay/trickplay-storage-migration.service";
@@ -195,6 +196,50 @@ describe("migrateTrickplayStorage", () => {
 describe("reportTrickplayStorage and orphan cleanup", () => {
 	test("counts generations, including the missing manifest", async () => {
 		expect(await reportTrickplayStorage()).toMatchObject({ generations: 1, sidecar: 1, global: 0, withManifest: 1 });
+	});
+
+	test("orphan scan references directories whose artifacts sit past the first storage-key page", async () => {
+		const pageRows = Array.from({ length: 505 }, (_, index) => {
+			const suffix = String(index).padStart(4, "0");
+			const pagePathKey = `${"0".repeat(60)}${suffix}`;
+
+			return { id: `zz-page-${suffix}`, storageKey: `trickplay/global/00/${pagePathKey}/sprite` };
+		});
+		const insertValues = pageRows.map((row) => ({
+			...row,
+			stableKey: `stable-${row.id}`,
+			mediaFileId,
+			pluginId: CORE_ARTIFACTS_OWNER,
+			kind: "trickplay" as const,
+			contentType: "image/webp",
+		}));
+		for (let start = 0; start < insertValues.length; start += 100) {
+			await db
+				.client()
+				.insert(schema.mediaArtifacts)
+				.values(insertValues.slice(start, start + 100));
+		}
+
+		const referencedDirs = pageRows
+			.slice(-5)
+			.map((row) => join(serverConfig.paths.artifacts, "trickplay", "00", `${"0".repeat(60)}${row.id.slice("zz-page-".length)}`));
+		const orphanDir = join(serverConfig.paths.artifacts, "zz-orphan-page-test");
+		try {
+			for (const directory of referencedDirs) {
+				await mkdir(directory, { recursive: true });
+				await writeFile(join(directory, "sprite.webp"), "referenced");
+			}
+			await mkdir(orphanDir, { recursive: true });
+			await writeFile(join(orphanDir, "old.webp"), "orphan");
+
+			const orphanPaths = (await findOrphanTrickplayDirectories()).map((orphan) => orphan.path);
+
+			expect(orphanPaths).toContain(orphanDir);
+			for (const directory of referencedDirs) expect(orphanPaths).not.toContain(directory);
+		} finally {
+			await rm(orphanDir, { recursive: true, force: true });
+			for (const directory of referencedDirs) await rm(directory, { recursive: true, force: true });
+		}
 	});
 
 	test("orphan cleanup needs confirm and reports the paths first", async () => {

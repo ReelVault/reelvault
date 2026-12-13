@@ -1,5 +1,5 @@
 import type { PlaybackArtifactKind } from "@reelvault/sdk/common";
-import { and, asc, count, desc, eq, inArray, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, type SQL } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
@@ -48,6 +48,17 @@ const overrides = {
 			orderBy: desc(mediaArtifacts.table.createdAt),
 			tx,
 		});
+	},
+
+	/** One keyset page of artifact storage keys after `cursor`, ascending id — whole-table scans stay bounded. */
+	async findStorageKeyPageAfterId(cursor: string | undefined, limit: number) {
+		return await databaseFactory
+			.getClient()
+			.select({ id: mediaArtifacts.table.id, storageKey: mediaArtifacts.table.storageKey })
+			.from(mediaArtifacts.table)
+			.where(cursor ? gt(mediaArtifacts.table.id, cursor) : undefined)
+			.orderBy(asc(mediaArtifacts.table.id))
+			.limit(limit);
 	},
 
 	async findByPluginId(pluginId: string, tx?: DatabaseTransaction) {
