@@ -64,6 +64,9 @@ function buildMessage(event: PushNotificationEvent, token: string): ExpoPushMess
 	};
 }
 
+/** A preloaded delivery row as loaded for the fan-out: downstream reads only `id` and `token`; the extra fields stay internal and are never serialized or logged. */
+type PreloadedPushDeliveryTarget = Awaited<ReturnType<typeof pushDevicesRepository.listDeliveryTargetsForUsers>>[number];
+
 /**
  * Loads the devices of every recipient of one fan-out in a single batched query, aligned with the recipient list:
  * a profile-scoped recipient gets only that profile's devices, an account recipient every device of the account,
@@ -74,7 +77,7 @@ function buildMessage(event: PushNotificationEvent, token: string): ExpoPushMess
  */
 export async function preloadPushDeliveryTargets(
 	recipients: ReadonlyArray<{ userId: string; profileId?: string | undefined }>,
-): Promise<Array<readonly PushDeliveryTarget[]> | undefined> {
+): Promise<Array<readonly PreloadedPushDeliveryTarget[]> | undefined> {
 	if (!systemSettingsStore.get("notifications.pushEnabled")) return undefined;
 	if (recipients.length === 0) return [];
 
@@ -97,7 +100,7 @@ export async function preloadPushDeliveryTargets(
 		const owned = byUserId.get(recipient.userId) ?? [];
 		const scoped = recipient.profileId ? owned.filter((row) => row.profileId === recipient.profileId) : owned;
 
-		return scoped.map((row) => ({ id: row.id, token: row.token }));
+		return scoped;
 	});
 }
 

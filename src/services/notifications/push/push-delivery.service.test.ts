@@ -315,7 +315,8 @@ test("preloaded targets align with the recipients: profile recipients keep only 
 		{ userId: "user-2" },
 	]);
 
-	expect(targets).toEqual([
+	// Preloaded rows carry their account and profile internally; the alignment asserted here is the delivered id/token pairs.
+	expect(targets?.map((list) => list.map(({ id, token }) => ({ id, token })))).toEqual([
 		[{ id: "device-a", token: "ExponentPushToken[device-a]" }],
 		[
 			{ id: "device-a", token: "ExponentPushToken[device-a]" },
