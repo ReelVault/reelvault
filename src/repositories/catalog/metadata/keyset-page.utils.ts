@@ -105,11 +105,11 @@ export function keysetPageResponse<F extends string>({
 	total: number;
 	pagination: PaginationConfig;
 	groups: CatalogGroup[] | undefined;
-	keysetResult: { data: Array<SelectFields<MetadataWithRelation, F>>; cursor?: KeysetCursor };
+	keysetResult: { data: Array<SelectFields<MetadataWithRelation, F>>; cursor?: KeysetCursor; hasMore: boolean };
 	mode: KeysetMode;
 }): MetadataPage<SelectFields<MetadataWithRelation, F>> {
-	const hasMore = keysetResult.data.length > pagination.limit;
-	const data = hasMore ? keysetResult.data.slice(0, pagination.limit) : keysetResult.data;
+	const { hasMore } = keysetResult;
+	const data = keysetResult.data;
 	const response: MetadataPage<SelectFields<MetadataWithRelation, F>> = {
 		...createPageResponse({
 			total,

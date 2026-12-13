@@ -168,6 +168,112 @@ describe("metadata keyset title pagination", () => {
 	});
 });
 
+describe("metadata keyset lookahead page boundaries", () => {
+	test("returns the literal cursor of the last row on a full title page", async () => {
+		await seedTitles();
+
+		const page = await findPage({ limit: 2, sortBy: "title", sortOrder: "asc" });
+
+		expect(page.data.map((row) => row.id)).toEqual(["m-3", "m-1"]);
+		expect(page.hasMore).toBe(true);
+		expect(page.total).toBe(6);
+		expect(page.nextCursor).toBe("eyJ2IjoxLCJzb3J0IjoidGl0bGUiLCJvcmRlciI6ImFzYyIsInNvcnRWYWx1ZSI6ImFscGhhIiwiaWQiOiJtLTEifQ");
+	});
+
+	test("returns no next cursor on a short title page", async () => {
+		await seedTitles();
+
+		const page = await findPage({ limit: 10, sortBy: "title", sortOrder: "asc" });
+
+		expect(page.data.map((row) => row.id)).toEqual(["m-3", "m-1", "m-2", "m-4", "m-5", "m-6"]);
+		expect(page.hasMore).toBe(false);
+		expect(page.total).toBe(6);
+		expect(page.nextCursor).toBeUndefined();
+	});
+
+	test("returns no next cursor when a title page ends exactly at the limit", async () => {
+		await seedTitles();
+
+		const page = await findPage({ limit: 6, sortBy: "title", sortOrder: "asc" });
+
+		expect(page.data.map((row) => row.id)).toEqual(["m-3", "m-1", "m-2", "m-4", "m-5", "m-6"]);
+		expect(page.hasMore).toBe(false);
+		expect(page.total).toBe(6);
+		expect(page.nextCursor).toBeUndefined();
+	});
+
+	test("returns a short last title page after a cursor with no next cursor", async () => {
+		await seedTitles();
+
+		const first = await findPage({ limit: 4, sortBy: "title", sortOrder: "asc" });
+		const cursor = first.nextCursor;
+		if (!cursor) throw new Error("first title page did not return nextCursor");
+		const page = await findPage({ limit: 4, sortBy: "title", sortOrder: "asc", cursor });
+
+		expect(first.data.map((row) => row.id)).toEqual(["m-3", "m-1", "m-2", "m-4"]);
+		expect(first.nextCursor).toBe("eyJ2IjoxLCJzb3J0IjoidGl0bGUiLCJvcmRlciI6ImFzYyIsInNvcnRWYWx1ZSI6ImJldGEiLCJpZCI6Im0tNCJ9");
+		expect(page.data.map((row) => row.id)).toEqual(["m-5", "m-6"]);
+		expect(page.hasMore).toBe(false);
+		expect(page.total).toBe(6);
+		expect(page.nextCursor).toBeUndefined();
+	});
+
+	test("returns an empty title page when the type filter matches nothing", async () => {
+		await seedTitles();
+
+		const page = await findPage({ limit: 2, sortBy: "title", sortOrder: "asc", type: "tv_show" });
+
+		expect(page.data.map((row) => row.id)).toEqual([]);
+		expect(page.hasMore).toBe(false);
+		expect(page.total).toBe(0);
+		expect(page.nextCursor).toBeUndefined();
+	});
+
+	test("advances one title at a time from a limit of one", async () => {
+		await seedTitles();
+
+		const first = await findPage({ limit: 1, sortBy: "title", sortOrder: "asc" });
+		const cursor = first.nextCursor;
+		if (!cursor) throw new Error("first title page did not return nextCursor");
+		const page = await findPage({ limit: 1, sortBy: "title", sortOrder: "asc", cursor });
+
+		expect(first.data.map((row) => row.id)).toEqual(["m-3"]);
+		expect(first.hasMore).toBe(true);
+		expect(first.nextCursor).toBe("eyJ2IjoxLCJzb3J0IjoidGl0bGUiLCJvcmRlciI6ImFzYyIsInNvcnRWYWx1ZSI6ImFsYXR3eSIsImlkIjoibS0zIn0");
+		expect(page.data.map((row) => row.id)).toEqual(["m-1"]);
+		expect(page.hasMore).toBe(true);
+		expect(page.total).toBe(6);
+	});
+
+	test("returns a filtered title page that ends exactly at the limit with no next cursor", async () => {
+		await seedTitles();
+
+		const page = await findPage({ limit: 2, sortBy: "title", sortOrder: "asc", title: "Beta" });
+
+		expect(page.data.map((row) => row.id)).toEqual(["m-4", "m-5"]);
+		expect(page.hasMore).toBe(false);
+		expect(page.total).toBe(2);
+		expect(page.nextCursor).toBeUndefined();
+	});
+
+	test("advances a filtered title page one row at a time", async () => {
+		await seedTitles();
+
+		const first = await findPage({ limit: 1, sortBy: "title", sortOrder: "asc", title: "Beta" });
+		const cursor = first.nextCursor;
+		if (!cursor) throw new Error("first filtered title page did not return nextCursor");
+		const page = await findPage({ limit: 1, sortBy: "title", sortOrder: "asc", title: "Beta", cursor });
+
+		expect(first.data.map((row) => row.id)).toEqual(["m-4"]);
+		expect(first.hasMore).toBe(true);
+		expect(first.nextCursor).toBe("eyJ2IjoxLCJzb3J0IjoidGl0bGUiLCJvcmRlciI6ImFzYyIsInNvcnRWYWx1ZSI6ImJldGEiLCJpZCI6Im0tNCJ9");
+		expect(page.data.map((row) => row.id)).toEqual(["m-5"]);
+		expect(page.hasMore).toBe(false);
+		expect(page.total).toBe(2);
+		expect(page.nextCursor).toBeUndefined();
+	});
+});
+
 /** Fifty titles with one title prefix: the id tiebreaker is the only visible difference. */
 const SHARED_PREFIX_IDS = [
 	"sp-00",

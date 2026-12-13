@@ -142,12 +142,16 @@ export async function findManyWithCursor<F extends string>(
 	makeCursor: (row: typeof schema.metadata.$inferSelect) => KeysetCursor = (row) => ({ createdAt: row.createdAt.getTime(), id: row.id }),
 	/** Rows returned to the caller; the extra lookahead row must not become the cursor. */
 	pageLimit?: number,
-): Promise<{ data: Array<SelectFields<MetadataWithRelation, F>>; cursor?: KeysetCursor }> {
+): Promise<{ data: Array<SelectFields<MetadataWithRelation, F>>; cursor?: KeysetCursor; hasMore: boolean }> {
 	const data = await selectMetadata(args);
-	const cursorRow = data[Math.min(pageLimit ?? args.limit ?? data.length, data.length) - 1];
+	const pageSize = pageLimit ?? args.limit;
+	const cursorRow = data[Math.min(pageSize ?? data.length, data.length) - 1];
+	// Slice before hydration: the lookahead row only proves another page exists.
+	const pageRows = pageSize === undefined ? data : data.slice(0, pageSize);
 
 	return {
-		data: await hydrateRows(data, args.fields, args.tx),
+		data: await hydrateRows(pageRows, args.fields, args.tx),
+		hasMore: data.length > pageRows.length,
 		...(cursorRow ? { cursor: makeCursor(cursorRow) } : {}),
 	};
 }
