@@ -7,10 +7,8 @@ import {
 } from "@reelvault/sdk/common";
 import { createRefreshableCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
 import { EpisodeIdParams } from "@/api/schemas/common/route-params.schema";
-import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
 import { metadataActions, type PlayableFile } from "@/services/auth/permissions/resource-actions.service";
 import { episodesService } from "@/services/catalog/episodes.service";
-import { seasonsService } from "@/services/catalog/seasons.service";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { isRecord } from "@/utils/types/type.utils";
 
@@ -37,10 +35,10 @@ function playableFilesOf(entity: unknown): PlayableFile[] {
 }
 
 /**
- * The active profile's watch state of the episode: the per-episode status the
- * playback progress read already computes from the episode's media files
- * (`getPlaybackItemStatus` inside), with the percent only an in-progress
- * episode carries, like a title's state.
+ * The active profile's watch state of the episode, from the one-episode
+ * progress read: the per-episode status the whole-title read computes from
+ * the episode's media files, with the percent only an in-progress episode
+ * carries, like a title's state.
  */
 async function episodeState(entity: unknown, profileId: string | undefined): Promise<EpisodeState> {
 	const unwatched: EpisodeState = { status: "unwatched", progressPercent: null };
@@ -50,17 +48,7 @@ async function episodeState(entity: unknown, profileId: string | undefined): Pro
 	const seasonId = stringField(entity, "seasonId");
 	if (episodeId === undefined || seasonId === undefined) return unwatched;
 
-	// awaits: sequential — the season gives the metadata id the progress read needs
-	const season = await seasonsService.getById(seasonId);
-	const progress = await playbackProgressService.getPlaybackProgress(season.metadataId, profileId);
-	const item = progress.episodes[episodeId];
-	if (item?.status !== "in_progress" || item.progress === null) {
-		return { status: item?.status ?? "unwatched", progressPercent: null };
-	}
-
-	const progressPercent = item.progress.duration > 0 ? computeProgressPercent(item.progress.position, item.progress.duration) : null;
-
-	return { status: item.status, progressPercent };
+	return await playbackProgressService.getEpisodeState(episodeId, seasonId, profileId);
 }
 
 export const episodesRoutes = createRefreshableCatalogResourceRoutes({

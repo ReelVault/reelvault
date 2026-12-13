@@ -4,6 +4,7 @@ import {
 	deleteProgress,
 	deleteProgressForFiles,
 	dismissContinueWatching,
+	findEpisodeProgressData,
 	findExistingMediaFileIds,
 	findMediaFileWithMetadata,
 	findProgressUpdateData,
@@ -26,6 +27,8 @@ export const playbackRepository = {
 	/** Distinct profiles that have watched any file of this metadata row. */
 	findViewerProfilesByMetadataId,
 	findProgressRows,
+	/** One episode's season title probe and progress rows, for the episode state fragment. */
+	findEpisodeProgressData,
 	findPlaybackProgressAndSmartPlayData,
 	findSmartPlayData,
 	/** Details-view bundle: full files/seasons/episodes, progress and watched flag in one statement. */

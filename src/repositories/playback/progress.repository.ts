@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -138,6 +138,59 @@ export async function findMediaFileWithMetadata(fileId: string) {
 	const [row] = await preparedFindMediaFileWithMetadata(databaseFactory.getClient()).execute({ fileId });
 
 	return row;
+}
+
+/** One progress row of {@link findEpisodeProgressData}: the columns `getPlaybackItemStatus` decides from. */
+export type EpisodeProgressRow = Pick<
+	typeof schema.playbackProgress.$inferSelect,
+	"mediaFileId" | "position" | "duration" | "completed" | "updatedAt"
+>;
+
+/**
+ * The lean inputs of one episode's watch state: its season's title probe
+ * (`metadataId` plus the title type, `undefined` when the season is missing,
+ * a null type when the title row is) and the profile's progress rows on this
+ * episode's files of that title, in media-file creation order — the order
+ * the whole-title read's media-file scan feeds the latest-wins pick. The
+ * episode must belong to the title through its season, and a file of another
+ * title never counts, exactly as the whole-title read scopes both.
+ */
+export async function findEpisodeProgressData(
+	episodeId: string,
+	seasonId: string,
+	profileId: string,
+): Promise<{ season: { metadataId: string; metadataType: string | null } | undefined; rows: EpisodeProgressRow[] }> {
+	const client = databaseFactory.getClient();
+	const [season] = await client
+		.select({ metadataId: schema.seasons.metadataId, metadataType: schema.metadata.type })
+		.from(schema.seasons)
+		.leftJoin(schema.metadata, eq(schema.metadata.id, schema.seasons.metadataId))
+		.where(eq(schema.seasons.id, seasonId))
+		.limit(1);
+	if (!season) return { season: undefined, rows: [] };
+
+	const rows = await client
+		.select({
+			mediaFileId: schema.playbackProgress.mediaFileId,
+			position: schema.playbackProgress.position,
+			duration: schema.playbackProgress.duration,
+			completed: schema.playbackProgress.completed,
+			updatedAt: schema.playbackProgress.updatedAt,
+		})
+		.from(schema.episodes)
+		.innerJoin(schema.seasons, and(eq(schema.seasons.id, schema.episodes.seasonId), eq(schema.seasons.metadataId, season.metadataId)))
+		.innerJoin(
+			schema.mediaFiles,
+			and(eq(schema.mediaFiles.episodeId, schema.episodes.id), eq(schema.mediaFiles.metadataId, season.metadataId)),
+		)
+		.innerJoin(
+			schema.playbackProgress,
+			and(eq(schema.playbackProgress.mediaFileId, schema.mediaFiles.id), eq(schema.playbackProgress.profileId, profileId)),
+		)
+		.where(eq(schema.episodes.id, episodeId))
+		.orderBy(asc(schema.mediaFiles.createdAt), sql`${schema.mediaFiles}.rowid ASC`);
+
+	return { season, rows };
 }
 
 /** The ids among `fileIds` that exist as media files. */

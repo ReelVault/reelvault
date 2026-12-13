@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **Episode state reads only that episode's progress** – **0.83 → 0.091 ms** at 300 episodes (~9×; route ~4×), with 22 parity scenarios byte-identical.
 - **The ffmpeg capability probe overlaps database preparation** – time to listen **752.5 → 729 ms** (−3.1% median on a warm DB; the window grows with the database work, up to the ~120 ms probe on an upgrade boot), with identical capabilities and failure ordering.
 - **A plugin blob put reuses the entry row it already read** – **−17…−21 µs** per put (~8–10%), with identical stored rows and quota decisions.
 - **A playlist page reads only the visible page** – **−52%** for a restricted profile at 500 items and **−82%** unrestricted, with identical totals, hidden counts and items.

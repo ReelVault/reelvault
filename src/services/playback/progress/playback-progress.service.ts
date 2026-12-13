@@ -2,8 +2,10 @@ import type {
 	BatchSmartPlayResponse,
 	ContinueWatchingItem,
 	ContinueWatchingQuery,
+	EpisodeState,
 	FieldsQuery,
 	MetadataPlaybackProgress,
+	PlaybackItemStatus,
 	SelectFields,
 	UpdatePlaybackProgress,
 	WatchStateBulk,
@@ -13,6 +15,7 @@ import type {
 } from "@reelvault/sdk/common";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay, SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
+import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { type PlaybackEventKind, playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
 import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
@@ -33,7 +36,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
 import { computePlaybackOverview, computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
-import { watchStatusProgress } from "./playback-status.utils";
+import { getPlaybackItemStatus, watchStatusProgress } from "./playback-status.utils";
 import { normalizeStreamPrefLanguage, resolveProgressState, resolveTracks, toWatchStatus } from "./progress.utils";
 
 /** Most ids one batch call (smart play or watch status) accepts; a longer list is refused, never cut. */
@@ -463,6 +466,66 @@ async function getPlaybackProgress<F extends string = string>(
 	});
 }
 
+/** The episode fragment from one episode's status: only an in-progress episode carries a percent. */
+function episodeStateFromItem(item: PlaybackItemStatus | undefined): EpisodeState {
+	if (item?.status !== "in_progress" || item.progress === null) {
+		return { status: item?.status ?? "unwatched", progressPercent: null };
+	}
+
+	const progressPercent = item.progress.duration > 0 ? computeProgressPercent(item.progress.position, item.progress.duration) : null;
+
+	return { status: item.status, progressPercent };
+}
+
+/** Whether two rows share the newest `updatedAt`, where the latest-wins pick depends on file scan order. */
+function sharesLatestUpdatedAt(rows: ReadonlyArray<{ updatedAt: Date }>): boolean {
+	let latest = Number.NEGATIVE_INFINITY;
+	let tied = false;
+	for (const row of rows) {
+		const time = row.updatedAt.getTime();
+		if (time > latest) {
+			latest = time;
+			tied = false;
+		} else if (time === latest) tied = true;
+	}
+
+	return tied;
+}
+
+/**
+ * One episode's watch state from only its own files' progress rows — the
+ * per-episode slice of {@link getPlaybackProgress} without loading the whole
+ * title. A movie-typed title has no episode statuses, as in the whole-title
+ * read, and an exact `updatedAt` tie for the newest row keeps the whole-title
+ * read, whose file scan order decides that tie.
+ */
+async function getEpisodeState(episodeId: string, seasonId: string, profileId?: string): Promise<EpisodeState> {
+	return await runSafely(serviceContext, "getEpisodeState", async () => {
+		assertProfileId(profileId);
+		const { season, rows } = await playbackRepository.findEpisodeProgressData(episodeId, seasonId, profileId);
+		assertFound(season, "Season", seasonId);
+		const metadataType = season.metadataType;
+		assertFound(metadataType, "Metadata", season.metadataId);
+		if (metadataType === "movie") return { status: "unwatched", progressPercent: null };
+
+		if (sharesLatestUpdatedAt(rows)) {
+			const progress = await loadProgressState(season.metadataId, profileId);
+
+			return episodeStateFromItem(progress.episodes[episodeId]);
+		}
+
+		const items = rows.map((row) => ({
+			mediaFileId: row.mediaFileId,
+			position: row.position,
+			duration: row.duration,
+			completed: row.completed,
+			updatedAt: row.updatedAt.toISOString(),
+		}));
+
+		return episodeStateFromItem(getPlaybackItemStatus(items));
+	});
+}
+
 async function getContinueWatching(
 	profileId?: string,
 	limit = 12,
@@ -584,6 +647,7 @@ export function createPlaybackProgressService(deps: PlaybackProgressDependencies
 		resetPlaybackProgress,
 		getPlaybackOverview,
 		getPlaybackProgress,
+		getEpisodeState,
 		getContinueWatching,
 		setContinueWatchingPin,
 		getSmartPlay,

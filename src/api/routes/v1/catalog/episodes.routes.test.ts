@@ -11,6 +11,7 @@ import {
 	insertMediaFiles,
 	insertMetadata,
 	insertPlaybackProgress,
+	insertProfilePolicies,
 	insertProfiles,
 	insertSeasons,
 	insertUsers,
@@ -47,9 +48,9 @@ beforeEach(async () => {
 	});
 });
 
-function episodeRequest(query = ""): Request {
-	return new Request(`http://localhost/episodes/e-1${query}`, {
-		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+function episodeRequest(query = "", id = "e-1", profileId = "profile-1"): Request {
+	return new Request(`http://localhost/episodes/${id}${query}`, {
+		headers: { authorization: "Bearer test", "x-profile-id": profileId },
 	});
 }
 
@@ -119,6 +120,285 @@ test("include=state reports an unwatched episode with no percent when the profil
 	const body = (await response.json()) as EpisodeBody;
 
 	expect(response.status).toBe(200);
+	expect(body.state).toEqual({ status: "unwatched", progressPercent: null });
+});
+
+test("include=state reports a completed episode as watched with no percent", async () => {
+	stubSignedInSession("user-1");
+	await insertPlaybackProgress(client(), { profileId: "profile-1", mediaFileId: "mf-1", position: 1000, duration: 1000, completed: true });
+
+	const response = await app.handle(episodeRequest("?include=state"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(response.status).toBe(200);
+	expect(body.state).toEqual({ status: "watched", progressPercent: null });
+});
+
+test("include=state treats a position past the completion threshold as watched", async () => {
+	stubSignedInSession("user-1");
+	await insertPlaybackProgress(client(), { profileId: "profile-1", mediaFileId: "mf-1", position: 950, duration: 1000, completed: false });
+
+	const response = await app.handle(episodeRequest("?include=state"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(body.state).toEqual({ status: "watched", progressPercent: null });
+});
+
+test("include=state keeps an in-progress episode with a zero duration at a null percent", async () => {
+	stubSignedInSession("user-1");
+	await insertPlaybackProgress(client(), { profileId: "profile-1", mediaFileId: "mf-1", position: 500, duration: 0, completed: false });
+
+	const response = await app.handle(episodeRequest("?include=state"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(body.state).toEqual({ status: "in_progress", progressPercent: null });
+});
+
+test("include=state follows the newest progress row across an episode's files when it is in progress", async () => {
+	stubSignedInSession("user-1");
+	await insertMediaFiles(client(), {
+		id: "mf-1b",
+		libraryId: "lib-tv",
+		metadataId: "show-1",
+		episodeId: "e-1",
+		filePath: "/tv/e1b.mkv",
+		fileName: "e1b.mkv",
+	});
+	await insertPlaybackProgress(client(), [
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-1",
+			position: 1000,
+			duration: 1000,
+			completed: true,
+			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+		},
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-1b",
+			position: 250,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-01-03T00:00:00.000Z"),
+		},
+	]);
+
+	const response = await app.handle(episodeRequest("?include=state"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(body.state).toEqual({ status: "in_progress", progressPercent: 25 });
+});
+
+test("include=state follows the newest progress row across an episode's files when it is completed", async () => {
+	stubSignedInSession("user-1");
+	await insertMediaFiles(client(), {
+		id: "mf-1b",
+		libraryId: "lib-tv",
+		metadataId: "show-1",
+		episodeId: "e-1",
+		filePath: "/tv/e1b.mkv",
+		fileName: "e1b.mkv",
+	});
+	await insertPlaybackProgress(client(), [
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-1",
+			position: 250,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+		},
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-1b",
+			position: 1000,
+			duration: 1000,
+			completed: true,
+			updatedAt: new Date("2026-01-03T00:00:00.000Z"),
+		},
+	]);
+
+	const response = await app.handle(episodeRequest("?include=state"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(body.state).toEqual({ status: "watched", progressPercent: null });
+});
+
+test("include=state breaks an exact progress-time tie by the earlier-created file", async () => {
+	stubSignedInSession("user-1");
+	await insertMediaFiles(client(), [
+		{
+			id: "mf-a",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-1",
+			filePath: "/tv/a.mkv",
+			fileName: "a.mkv",
+			createdAt: new Date("2026-01-02T00:00:00.000Z"),
+			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+		},
+		{
+			id: "mf-b",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-1",
+			filePath: "/tv/b.mkv",
+			fileName: "b.mkv",
+			createdAt: new Date("2026-01-01T00:00:00.000Z"),
+			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+		},
+	]);
+	await insertPlaybackProgress(client(), [
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-a",
+			position: 250,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+		},
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-b",
+			position: 750,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+		},
+	]);
+
+	const response = await app.handle(episodeRequest("?include=state"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(body.state).toEqual({ status: "in_progress", progressPercent: 75 });
+});
+
+test("include=state reports a special's progress in season zero", async () => {
+	stubSignedInSession("user-1");
+	await insertSeasons(client(), { id: "season-0", stableKey: "season-0", metadataId: "show-1", seasonNumber: 0 });
+	await insertEpisodes(client(), {
+		id: "e-special",
+		stableKey: "e-special",
+		seasonId: "season-0",
+		episodeType: "special",
+		episodeNumber: 1,
+		title: "Special",
+	});
+	await insertMediaFiles(client(), {
+		id: "mf-special",
+		libraryId: "lib-tv",
+		metadataId: "show-1",
+		episodeId: "e-special",
+		filePath: "/tv/special.mkv",
+		fileName: "special.mkv",
+	});
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: "mf-special",
+		position: 500,
+		duration: 1000,
+		completed: false,
+	});
+
+	const response = await app.handle(episodeRequest("?include=state", "e-special"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(body.state).toEqual({ status: "in_progress", progressPercent: 50 });
+});
+
+test("include=state reports unwatched for an episode with no media file", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), { id: "e-nofile", stableKey: "e-nofile", seasonId: "season-1", episodeNumber: 2, title: "NoFile" });
+
+	const response = await app.handle(episodeRequest("?include=state", "e-nofile"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(body.state).toEqual({ status: "unwatched", progressPercent: null });
+});
+
+test("include=state reads the kids profile's own progress", async () => {
+	stubSignedInSession("user-1");
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await insertPlaybackProgress(client(), [
+		{
+			profileId: "profile-kids",
+			mediaFileId: "mf-1",
+			position: 300,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+		},
+		{
+			profileId: "profile-1",
+			mediaFileId: "mf-1",
+			position: 800,
+			duration: 1000,
+			completed: false,
+			updatedAt: new Date("2026-01-03T00:00:00.000Z"),
+		},
+	]);
+
+	const response = await app.handle(episodeRequest("?include=state", "e-1", "profile-kids"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(response.status).toBe(200);
+	expect(body.state).toEqual({ status: "in_progress", progressPercent: 30 });
+});
+
+test("include=state ignores progress on a file catalogued under another title", async () => {
+	stubSignedInSession("user-1");
+	await insertMetadata(client(), { id: "show-2", stableKey: "show-2", title: "Other", type: "tv_show", releaseDate: "2026-01-01" });
+	await insertMediaFiles(client(), {
+		id: "mf-other",
+		libraryId: "lib-tv",
+		metadataId: "show-2",
+		episodeId: "e-1",
+		filePath: "/tv/other.mkv",
+		fileName: "other.mkv",
+	});
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: "mf-other",
+		position: 500,
+		duration: 1000,
+		completed: false,
+	});
+
+	const response = await app.handle(episodeRequest("?include=state"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(body.state).toEqual({ status: "unwatched", progressPercent: null });
+});
+
+test("include=state reads unwatched for an episode under a movie title", async () => {
+	stubSignedInSession("user-1");
+	await insertMetadata(client(), { id: "movie-1", stableKey: "movie-1", title: "Movie", type: "movie", releaseDate: "2026-01-01" });
+	await insertSeasons(client(), { id: "season-movie", stableKey: "season-movie", metadataId: "movie-1", seasonNumber: 1 });
+	await insertEpisodes(client(), { id: "e-movie", stableKey: "e-movie", seasonId: "season-movie", episodeNumber: 1, title: "MovEp" });
+	await insertMediaFiles(client(), {
+		id: "mf-movie",
+		libraryId: "lib-tv",
+		metadataId: "movie-1",
+		episodeId: "e-movie",
+		filePath: "/tv/movie.mkv",
+		fileName: "movie.mkv",
+	});
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: "mf-movie",
+		position: 500,
+		duration: 1000,
+		completed: false,
+	});
+
+	const response = await app.handle(episodeRequest("?include=state", "e-movie"));
+	const body = (await response.json()) as EpisodeBody;
+
 	expect(body.state).toEqual({ status: "unwatched", progressPercent: null });
 });
 
