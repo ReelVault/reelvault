@@ -1,3 +1,5 @@
+import type { AdaptedRequestCookies } from "@/utils/http/cookie-scheme.utils";
+
 const CURRENT_PROFILE_ID_COOKIE = "current_profile_id";
 const PROFILE_UNLOCK_COOKIE = "profile_unlock";
 const SESSION_TOKEN_COOKIE = "better-auth.session_token";
@@ -96,52 +98,45 @@ interface AuthCookieScanState {
 	sessionDone: boolean;
 }
 
-interface CookieSegment {
-	start: number;
-	end: number;
-	eq: number;
-	keyStart: number;
-}
-
-function readProfileCookie(state: AuthCookieScanState, cookieHeader: string, segment: CookieSegment): void {
+function readProfileCookie(state: AuthCookieScanState, cookieHeader: string, keyStart: number, eq: number, end: number): void {
 	if (state.profileFound && state.unlockFound) return;
 
-	const keyEnd = trimmedEnd(cookieHeader, segment.keyStart, segment.eq);
-	const keyLength = keyEnd - segment.keyStart;
+	const keyEnd = trimmedEnd(cookieHeader, keyStart, eq);
+	const keyLength = keyEnd - keyStart;
 	if (
 		!state.profileFound &&
 		keyLength === CURRENT_PROFILE_ID_COOKIE.length &&
-		cookieHeader.startsWith(CURRENT_PROFILE_ID_COOKIE, segment.keyStart)
+		cookieHeader.startsWith(CURRENT_PROFILE_ID_COOKIE, keyStart)
 	) {
 		state.profileFound = true;
-		state.cookies.currentProfileId = decodeCookieValue(sliceTrimmedValue(cookieHeader, segment.eq + 1, segment.end));
+		state.cookies.currentProfileId = decodeCookieValue(sliceTrimmedValue(cookieHeader, eq + 1, end));
 		return;
 	}
-	if (
-		!state.unlockFound &&
-		keyLength === PROFILE_UNLOCK_COOKIE.length &&
-		cookieHeader.startsWith(PROFILE_UNLOCK_COOKIE, segment.keyStart)
-	) {
+	if (!state.unlockFound && keyLength === PROFILE_UNLOCK_COOKIE.length && cookieHeader.startsWith(PROFILE_UNLOCK_COOKIE, keyStart)) {
 		state.unlockFound = true;
-		state.cookies.profileUnlock = decodeCookieValue(sliceTrimmedValue(cookieHeader, segment.eq + 1, segment.end));
+		state.cookies.profileUnlock = decodeCookieValue(sliceTrimmedValue(cookieHeader, eq + 1, end));
 	}
 }
 
-function readSessionCookie(state: AuthCookieScanState, cookieHeader: string, segment: CookieSegment): void {
+/** Decodes one raw session token once; a malformed escape reads as no token. A token without `%` decodes to itself. */
+function decodeSessionToken(raw: string): string | undefined {
+	try {
+		return raw.includes("%") ? decodeURIComponent(raw) : raw;
+	} catch {
+		return undefined;
+	}
+}
+
+function readSessionCookie(state: AuthCookieScanState, cookieHeader: string, sessionKeyStart: number, eq: number, end: number): void {
 	if (state.sessionDone) return;
 
-	const sessionKeyStart = segment.start === 0 ? segment.start : segment.keyStart;
-	if (!isSessionTokenKey(cookieHeader, sessionKeyStart, segment.eq)) return;
+	if (!isSessionTokenKey(cookieHeader, sessionKeyStart, eq)) return;
 
-	const rawSessionToken = cookieHeader.slice(segment.eq + 1, segment.end);
+	const rawSessionToken = cookieHeader.slice(eq + 1, end);
 	if (rawSessionToken === "") return;
 
 	state.sessionDone = true;
-	try {
-		state.cookies.sessionToken = decodeURIComponent(rawSessionToken);
-	} catch {
-		state.cookies.sessionToken = undefined;
-	}
+	state.cookies.sessionToken = decodeSessionToken(rawSessionToken);
 }
 
 /**
@@ -152,13 +147,17 @@ function readSessionCookie(state: AuthCookieScanState, cookieHeader: string, seg
  * used to regex out of the same header. Runs only on credentialed,
  * non-public requests, so public traffic never pays for it.
  */
-export function extractAuthCookies(cookieHeader: string | null): AuthCookies {
-	const state: AuthCookieScanState = {
+function createScanState(): AuthCookieScanState {
+	return {
 		cookies: { currentProfileId: undefined, profileUnlock: undefined, sessionToken: undefined },
 		profileFound: false,
 		unlockFound: false,
 		sessionDone: false,
 	};
+}
+
+export function extractAuthCookies(cookieHeader: string | null): AuthCookies {
+	const state = createScanState();
 	if (!cookieHeader) return state.cookies;
 
 	let segmentStart = 0;
@@ -172,12 +171,71 @@ export function extractAuthCookies(cookieHeader: string | null): AuthCookies {
 			continue;
 		}
 
-		const segment: CookieSegment = { start: segmentStart, end: segmentEnd, eq, keyStart: trimmedStart(cookieHeader, segmentStart, eq) };
-		readProfileCookie(state, cookieHeader, segment);
-		readSessionCookie(state, cookieHeader, segment);
+		const keyStart = trimmedStart(cookieHeader, segmentStart, eq);
+		readProfileCookie(state, cookieHeader, keyStart, eq, segmentEnd);
+		readSessionCookie(state, cookieHeader, segmentStart === 0 ? segmentStart : keyStart, eq, segmentEnd);
 		if (state.profileFound && state.unlockFound && state.sessionDone) break;
 		segmentStart = segmentEnd + 1;
 	}
 
 	return state.cookies;
+}
+
+/**
+ * The auth cookies from pieces the adaptation scan collected off the adapted segments: the raw
+ * profile values are trimmed and decoded exactly as `extractAuthCookies` decodes the adapted
+ * header's, and the session token is the first non-empty candidate in adapted order, decoded
+ * once — a malformed escape reads as no token, as the header scan does.
+ */
+/**
+ * One raw profile piece, trimmed and decoded as the header scan decodes it. A piece needing no
+ * trim, carrying no `%` and not opening a JSON value decodes to itself, so it skips the slice.
+ */
+function decodeProfilePiece(raw: string | undefined): unknown {
+	if (raw === undefined) return undefined;
+
+	const first = raw.charCodeAt(0);
+	const last = raw.charCodeAt(raw.length - 1);
+	if (first !== 32 && first !== 9 && last !== 32 && last !== 9 && first !== 123 && first !== 91 && !raw.includes("%")) return raw;
+
+	return decodeCookieValue(sliceTrimmedValue(raw, 0, raw.length));
+}
+
+export function extractAuthCookiesFromPieces(pieces: AdaptedRequestCookies): AuthCookies {
+	let sessionToken: string | undefined;
+	for (const candidate of pieces.sessionCandidates) {
+		if (candidate.rawValue === "") continue;
+		sessionToken = decodeSessionToken(candidate.rawValue);
+		break;
+	}
+
+	return {
+		currentProfileId: decodeProfilePiece(pieces.profileValue),
+		profileUnlock: decodeProfilePiece(pieces.unlockValue),
+		sessionToken,
+	};
+}
+
+/**
+ * Auth pieces stashed by the cookie-scheme middleware, which runs first and rewrites the
+ * request's header from the same scan that collected them. Keyed by the Request object, so an
+ * entry dies with the request and can never be read by another request.
+ */
+const authPiecesByRequest = new WeakMap<Request, AdaptedRequestCookies>();
+
+/** Stashes one request's adapted auth pieces for `extractAuthCookiesForRequest`. */
+export function stashAdaptedAuthPieces(request: Request, pieces: AdaptedRequestCookies): void {
+	authPiecesByRequest.set(request, pieces);
+}
+
+/**
+ * The auth cookies of one request: from the pieces the cookie-scheme middleware stashed when
+ * adaptation scanned the header, or — on a scheme match, or when that middleware is not in the
+ * stack — by extracting from the request's (unchanged) header, as before.
+ */
+export function extractAuthCookiesForRequest(request: Request): AuthCookies {
+	const pieces = authPiecesByRequest.get(request);
+	if (pieces) return extractAuthCookiesFromPieces(pieces);
+
+	return extractAuthCookies(request.headers.get("cookie"));
 }

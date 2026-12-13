@@ -1,5 +1,6 @@
 import Elysia from "elysia";
-import { adaptRequestCookies, adaptSetCookie, type CookieScheme, cookieSchemeFor } from "@/utils/http/cookie-scheme.utils";
+import { stashAdaptedAuthPieces } from "@/api/middleware/auth/auth-cookies.utils";
+import { adaptRequestCookiesDetailed, adaptSetCookie, type CookieScheme, cookieSchemeFor } from "@/utils/http/cookie-scheme.utils";
 
 /** A copy of the response whose `Set-Cookie` values are rewritten for the request's scheme. */
 function withSchemeSetCookies(response: Response, scheme: CookieScheme): Response {
@@ -25,7 +26,12 @@ export const cookieSchemeMiddleware = new Elysia({ name: "CookieScheme" })
 		const cookie = request.headers.get("cookie");
 		if (!cookie) return;
 
-		const adapted = adaptRequestCookies(cookie, cookieSchemeFor(request));
+		const adaptedCookies = adaptRequestCookiesDetailed(cookie, cookieSchemeFor(request));
+		// The scan already collected the auth pieces; stash them keyed by this request so the
+		// auth derive decodes them instead of scanning the rewritten header again. Decoding
+		// itself still happens only in the derive, past its public-GET skip.
+		if (adaptedCookies.scanned) stashAdaptedAuthPieces(request, adaptedCookies);
+		const adapted = adaptedCookies.adapted;
 		if (adapted === cookie) return;
 
 		if (adapted) request.headers.set("cookie", adapted);

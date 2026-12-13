@@ -4,6 +4,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import {
 	adaptRequestCookies,
+	adaptRequestCookiesDetailed,
 	adaptSetCookie,
 	isSecureRequest,
 	resolveSecureRequest,
@@ -297,6 +298,131 @@ describe("adaptRequestCookies segment handling", () => {
 		],
 	])("%s", (_name, header, scheme, expected) => {
 		expect(adaptRequestCookies(header, scheme)).toBe(expected);
+	});
+});
+
+describe("adaptRequestCookiesDetailed auth pieces", () => {
+	test.each([
+		[
+			"collects the session candidate and profile values on a scheme mismatch over HTTP",
+			"theme=dark; better-auth.session_token=tok-1; current_profile_id=profile-1",
+			overHttp,
+			{
+				adapted: "theme=dark; __Secure-better-auth.session_token=tok-1; current_profile_id=profile-1",
+				scanned: true,
+				profileValue: "profile-1",
+				unlockValue: undefined,
+				sessionCandidates: [{ outputIndex: 1, rawValue: "tok-1" }],
+			},
+		],
+		[
+			"collects nothing on a scheme match and leaves the header untouched",
+			"__Secure-better-auth.session_token=tok-1; current_profile_id=profile-1",
+			{ internalSecure: true, requestSecure: true },
+			{
+				adapted: "__Secure-better-auth.session_token=tok-1; current_profile_id=profile-1",
+				scanned: false,
+				profileValue: undefined,
+				unlockValue: undefined,
+				sessionCandidates: [],
+			},
+		],
+		[
+			"drops the plain session candidate over HTTPS and keeps the profile value",
+			"better-auth.session_token=injected; current_profile_id=p1",
+			overHttps,
+			{
+				adapted: "current_profile_id=p1",
+				scanned: true,
+				profileValue: "p1",
+				unlockValue: undefined,
+				sessionCandidates: [],
+			},
+		],
+		[
+			"orders a __Host- candidate before the chosen auth slot over HTTP",
+			"__Host-better-auth.session_token=hosttok; better-auth.session_token=plaintok",
+			overHttp,
+			{
+				adapted: "__Host-better-auth.session_token=hosttok; __Secure-better-auth.session_token=plaintok",
+				scanned: true,
+				profileValue: undefined,
+				unlockValue: undefined,
+				sessionCandidates: [
+					{ outputIndex: 0, rawValue: "hosttok" },
+					{ outputIndex: 1, rawValue: "plaintok" },
+				],
+			},
+		],
+		[
+			"keeps only the chosen plain value when both session forms were sent over HTTP",
+			"__Secure-better-auth.session_token=old; better-auth.session_token=new",
+			overHttp,
+			{
+				adapted: "__Secure-better-auth.session_token=new",
+				scanned: true,
+				profileValue: undefined,
+				unlockValue: undefined,
+				sessionCandidates: [{ outputIndex: 0, rawValue: "new" }],
+			},
+		],
+		[
+			"collects the unlock value beside renamed session-data chunks over HTTP",
+			"better-auth.session_data.0=a; better-auth.session_data.1=b; better-auth.session_token=tok; profile_unlock=unlock-1",
+			overHttp,
+			{
+				adapted:
+					"__Secure-better-auth.session_data.0=a; __Secure-better-auth.session_data.1=b; __Secure-better-auth.session_token=tok; profile_unlock=unlock-1",
+				scanned: true,
+				profileValue: undefined,
+				unlockValue: "unlock-1",
+				sessionCandidates: [{ outputIndex: 2, rawValue: "tok" }],
+			},
+		],
+		[
+			"keeps a present empty profile cookie distinct from an absent one over HTTP",
+			"current_profile_id=; better-auth.session_token=t",
+			overHttp,
+			{
+				adapted: "current_profile_id=; __Secure-better-auth.session_token=t",
+				scanned: true,
+				profileValue: "",
+				unlockValue: undefined,
+				sessionCandidates: [{ outputIndex: 1, rawValue: "t" }],
+			},
+		],
+		[
+			"keeps the raw spaced profile value for the derive to trim over HTTP",
+			"current_profile_id = p1 ; theme=dark",
+			overHttp,
+			{
+				adapted: "current_profile_id = p1; theme=dark",
+				scanned: true,
+				profileValue: " p1",
+				unlockValue: undefined,
+				sessionCandidates: [],
+			},
+		],
+		[
+			"scans a separators-only header over HTTP and collects no pieces",
+			" ; ; ",
+			overHttp,
+			{
+				adapted: "",
+				scanned: true,
+				profileValue: undefined,
+				unlockValue: undefined,
+				sessionCandidates: [],
+			},
+		],
+	])("%s", (_name, header, scheme, expected) => {
+		const result = adaptRequestCookiesDetailed(header, scheme);
+
+		expect(result.adapted).toBe(expected.adapted);
+		expect(result.scanned).toBe(expected.scanned);
+		expect(result.profileValue).toEqual(expected.profileValue);
+		expect(result.unlockValue).toEqual(expected.unlockValue);
+		expect(result.sessionCandidates).toEqual(expected.sessionCandidates);
 	});
 });
 

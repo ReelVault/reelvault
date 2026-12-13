@@ -2,6 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Profile } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.middleware";
+import { env } from "@/config/env.config";
+import { serverConfig } from "@/config/server/server.config";
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
@@ -277,6 +280,54 @@ class CookieCountingRequest extends Request {
 		Object.defineProperty(this, "headers", { value: proxy });
 	}
 }
+
+test("a cookie-selected profile resolves when scheme adaptation rewrites the session cookie", async () => {
+	mockSession();
+	stubs.push(spyOnFindCached(createMockProfile({ id: "profile-1", userId: "user-1" })));
+	const originalAppSecure = env.APP_SECURE;
+	const originalSecureCookies = serverConfig.auth.secureCookies;
+	env.APP_SECURE = "false";
+	serverConfig.auth.secureCookies = true;
+	try {
+		const app = new Elysia()
+			.use(cookieSchemeMiddleware)
+			.use(domainErrorsMiddleware)
+			.use(authMiddleware)
+			.get("/probe", ({ user, profile }) => ({ userId: user?.id ?? null, profileId: profile?.id ?? null }));
+
+		const response = await app.handle(
+			new Request("http://localhost/probe", { headers: { cookie: "better-auth.session_token=abc; current_profile_id=profile-1" } }),
+		);
+
+		expect(await response.json()).toEqual({ userId: "user-1", profileId: "profile-1" });
+	} finally {
+		env.APP_SECURE = originalAppSecure;
+		serverConfig.auth.secureCookies = originalSecureCookies;
+	}
+});
+
+test("a public GET image request with scheme adaptation skips session verification", async () => {
+	let getSessionCalled = false;
+	auth.api.getSession = (() => {
+		getSessionCalled = true;
+
+		return Promise.resolve({ user: SESSION_USER, session: { id: "session-1" } });
+	}) as typeof auth.api.getSession;
+	const app = new Elysia()
+		.use(cookieSchemeMiddleware)
+		.use(domainErrorsMiddleware)
+		.use(authMiddleware)
+		.get("/v1/images/*", () => ({ ok: true }));
+
+	const response = await app.handle(
+		new Request("http://localhost/v1/images/cache/poster.webp", {
+			headers: { cookie: "better-auth.session_token=abc; current_profile_id=profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(getSessionCalled).toBe(false);
+});
 
 test("a public GET image request never reads the cookie header", async () => {
 	const request = new CookieCountingRequest("http://localhost/v1/images/cache/poster.webp", {

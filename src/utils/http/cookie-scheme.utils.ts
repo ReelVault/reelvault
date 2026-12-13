@@ -168,6 +168,10 @@ interface AdaptRequestCookiesState {
 	plainValues: Array<string | undefined>;
 	prefixedValues: Array<string | undefined>;
 	outputIndexes: number[];
+	/** Raw profile-cookie values collected from passthrough segments; `undefined` until found. */
+	profileValue: string | undefined;
+	unlockValue: string | undefined;
+	hostCandidates: AdaptedSessionCandidate[] | undefined;
 }
 
 /**
@@ -200,8 +204,56 @@ function recordAuthCookie(state: AdaptRequestCookiesState, base: string, prefixe
 	else state.plainValues[candidate] ??= value;
 }
 
-/** Fills each reserved slot with its scheme's value, splicing out slots with none (reverse order keeps pending indexes valid). */
-function finishAdaptedCookies(state: AdaptRequestCookiesState, scheme: CookieScheme): string {
+/** The cookies the auth derive reads from the adapted header, as raw slices of its segments. */
+const CURRENT_PROFILE_ID_COOKIE = "current_profile_id";
+const PROFILE_UNLOCK_COOKIE = "profile_unlock";
+const SESSION_TOKEN_BASE = "better-auth.session_token";
+const HOST_SESSION_TOKEN_COOKIE = "__Host-better-auth.session_token";
+
+/** Collects the auth pieces of one passthrough segment (already pushed to `state.out`) into the scan state. */
+function collectPassthroughPieces(state: AdaptRequestCookiesState, cookieHeader: string, start: number, equals: number, end: number): void {
+	if (equals - start === HOST_SESSION_TOKEN_COOKIE.length && cookieHeader.startsWith(HOST_SESSION_TOKEN_COOKIE, start)) {
+		state.hostCandidates ??= [];
+		state.hostCandidates.push({ outputIndex: state.out.length - 1, rawValue: cookieHeader.slice(equals + 1, end) });
+	}
+	if ((state.profileValue === undefined || state.unlockValue === undefined) && equals - start >= PROFILE_UNLOCK_COOKIE.length) {
+		let keyEnd = equals;
+		while (keyEnd > start) {
+			const code = cookieHeader.charCodeAt(keyEnd - 1);
+			if (code !== 32 && code !== 9) break;
+			keyEnd--;
+		}
+		const keyLength = keyEnd - start;
+		if (
+			state.profileValue === undefined &&
+			keyLength === CURRENT_PROFILE_ID_COOKIE.length &&
+			cookieHeader.startsWith(CURRENT_PROFILE_ID_COOKIE, start)
+		) {
+			state.profileValue = cookieHeader.slice(equals + 1, end);
+		} else if (
+			state.unlockValue === undefined &&
+			keyLength === PROFILE_UNLOCK_COOKIE.length &&
+			cookieHeader.startsWith(PROFILE_UNLOCK_COOKIE, start)
+		) {
+			state.unlockValue = cookieHeader.slice(equals + 1, end);
+		}
+	}
+}
+
+/** One session-token cookie in adapted order: where its segment sits, and its raw (untrimmed) value. */
+export interface AdaptedSessionCandidate {
+	outputIndex: number;
+	rawValue: string;
+}
+
+const NO_SESSION_CANDIDATES: readonly AdaptedSessionCandidate[] = [];
+
+/** Fills each reserved slot with its scheme's value, splicing out slots with none (reverse order keeps pending indexes valid). Returns the joined header and the session candidates in adapted order. */
+function finishAdaptedCookies(
+	state: AdaptRequestCookiesState,
+	scheme: CookieScheme,
+): { adapted: string; sessionCandidates: readonly AdaptedSessionCandidate[] } {
+	let sessionCandidate: AdaptedSessionCandidate | undefined;
 	for (let index = state.bases.length - 1; index >= 0; index--) {
 		const outputIndex = state.outputIndexes[index];
 		const base = state.bases[index];
@@ -209,10 +261,38 @@ function finishAdaptedCookies(state: AdaptRequestCookiesState, scheme: CookieSch
 
 		const value = scheme.requestSecure ? state.prefixedValues[index] : (state.plainValues[index] ?? state.prefixedValues[index]);
 		if (value === undefined) state.out.splice(outputIndex, 1);
-		else state.out[outputIndex] = `${withInternalName(base, scheme.internalSecure)}=${value}`;
+		else {
+			state.out[outputIndex] = `${withInternalName(base, scheme.internalSecure)}=${value}`;
+			if (base === SESSION_TOKEN_BASE) sessionCandidate = { outputIndex, rawValue: value };
+		}
 	}
 
-	return state.out.join("; ");
+	let sessionCandidates: readonly AdaptedSessionCandidate[];
+	if (sessionCandidate === undefined) sessionCandidates = state.hostCandidates ?? NO_SESSION_CANDIDATES;
+	else if (state.hostCandidates === undefined) sessionCandidates = [sessionCandidate];
+	else {
+		const merged = [...state.hostCandidates, sessionCandidate];
+		merged.sort((a, b) => a.outputIndex - b.outputIndex);
+		sessionCandidates = merged;
+	}
+
+	return { adapted: state.out.join("; "), sessionCandidates };
+}
+
+/**
+ * The adapted header plus the raw values the auth derive reads from it, collected during the
+ * adaptation scan so the derive never scans the header a second time. `scanned` is false on a
+ * scheme match, when the header was left untouched and nothing was collected. Values are the
+ * adapted segments' value slices, still to be trimmed and decoded by the derive's extractor;
+ * `undefined` means the cookie is absent from the adapted header (an empty slice is present).
+ */
+export interface AdaptedRequestCookies {
+	adapted: string;
+	scanned: boolean;
+	profileValue: string | undefined;
+	unlockValue: string | undefined;
+	/** Session-token candidates in adapted order, empty ones included; the consumer skips empties. */
+	sessionCandidates: readonly AdaptedSessionCandidate[];
 }
 
 /**
@@ -220,9 +300,22 @@ function finishAdaptedCookies(state: AdaptRequestCookiesState, scheme: CookieSch
  * cookie the browser cannot have sent from this scheme is never used: over HTTPS only the prefixed
  * name counts, so a plain cookie injected over HTTP cannot stand in for the session. Over HTTP the
  * plain name wins, and the prefixed one is used only when no plain one was sent.
+ *
+ * On a mismatch the same scan also collects the raw cookie values the auth derive reads from the
+ * adapted header (the profile cookies from their passthrough segments, the session-token
+ * candidates from the chosen auth slot and any `__Host-` passthrough), in adapted order, so the
+ * derive never scans the rewritten header a second time. A dropped slot contributes no candidate.
  */
-export function adaptRequestCookies(cookieHeader: string, scheme: CookieScheme): string {
-	if (scheme.internalSecure === scheme.requestSecure) return cookieHeader;
+export function adaptRequestCookiesDetailed(cookieHeader: string, scheme: CookieScheme): AdaptedRequestCookies {
+	if (scheme.internalSecure === scheme.requestSecure) {
+		return {
+			adapted: cookieHeader,
+			scanned: false,
+			profileValue: undefined,
+			unlockValue: undefined,
+			sessionCandidates: NO_SESSION_CANDIDATES,
+		};
+	}
 
 	// One scan over the `;` segments (every `;` separates, exactly as the old
 	// `split(";")` did). Non-auth segments go to the output verbatim; for each
@@ -230,7 +323,16 @@ export function adaptRequestCookies(cookieHeader: string, scheme: CookieScheme):
 	// small parallel arrays, and its output slot is filled after the scan,
 	// when both forms have been seen. A slot whose chosen value is undefined
 	// (a plain-only cookie over HTTPS) is spliced out again.
-	const state: AdaptRequestCookiesState = { out: [], bases: [], plainValues: [], prefixedValues: [], outputIndexes: [] };
+	const state: AdaptRequestCookiesState = {
+		out: [],
+		bases: [],
+		plainValues: [],
+		prefixedValues: [],
+		outputIndexes: [],
+		profileValue: undefined,
+		unlockValue: undefined,
+		hostCandidates: undefined,
+	};
 
 	let position = 0;
 	while (position < cookieHeader.length) {
@@ -247,6 +349,7 @@ export function adaptRequestCookies(cookieHeader: string, scheme: CookieScheme):
 		const authStart = authBaseStart(cookieHeader, start, nameEnd);
 		if (authStart === -1) {
 			state.out.push(cookieHeader.slice(start, end));
+			if (hasEquals) collectPassthroughPieces(state, cookieHeader, start, equals, end);
 			continue;
 		}
 
@@ -254,7 +357,14 @@ export function adaptRequestCookies(cookieHeader: string, scheme: CookieScheme):
 		recordAuthCookie(state, cookieHeader.slice(authStart, nameEnd), authStart > start, value);
 	}
 
-	return finishAdaptedCookies(state, scheme);
+	const { adapted, sessionCandidates } = finishAdaptedCookies(state, scheme);
+
+	return { adapted, scanned: true, profileValue: state.profileValue, unlockValue: state.unlockValue, sessionCandidates };
+}
+
+/** Rewrites a request's `Cookie` header for the scheme; see {@link adaptRequestCookiesDetailed}. */
+export function adaptRequestCookies(cookieHeader: string, scheme: CookieScheme): string {
+	return adaptRequestCookiesDetailed(cookieHeader, scheme).adapted;
 }
 
 /**

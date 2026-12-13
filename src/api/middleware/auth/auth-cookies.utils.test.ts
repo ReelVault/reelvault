@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { extractAuthCookies } from "./auth-cookies.utils";
+import { adaptRequestCookiesDetailed } from "@/utils/http/cookie-scheme.utils";
+import {
+	extractAuthCookies,
+	extractAuthCookiesForRequest,
+	extractAuthCookiesFromPieces,
+	stashAdaptedAuthPieces,
+} from "./auth-cookies.utils";
 
 // Expected values are pinned from Elysia's own cookie jar (`parseCookie` in
 // elysia/dist/cookies.mjs on top of the `cookie` package): first occurrence
@@ -72,4 +78,149 @@ test.each([
 	["other=1", undefined],
 ])("reads the session token from %s exactly as the resolver regex did", (header, sessionToken) => {
 	expect(extractAuthCookies(header).sessionToken).toBe(sessionToken);
+});
+
+const overHttp = { internalSecure: true, requestSecure: false };
+const overHttps = { internalSecure: false, requestSecure: true };
+
+// Fused rows: pieces collected by the adaptation scan, decoded by the derive's extractor.
+// Expectations are the values extracting from the adapted header produced before the fusion.
+test.each([
+	[
+		"plain session, profile and unlock cookies over HTTP",
+		"better-auth.session_token=tok; current_profile_id=profile-1; profile_unlock=unlock-1",
+		overHttp,
+		{ currentProfileId: "profile-1", profileUnlock: "unlock-1", sessionToken: "tok" },
+	],
+	[
+		"a plain-only session cookie dropped over HTTPS",
+		"better-auth.session_token=injected; current_profile_id=p1",
+		overHttps,
+		{ currentProfileId: "p1", profileUnlock: undefined, sessionToken: undefined },
+	],
+	[
+		"a __Host- session cookie ahead of the plain one over HTTP",
+		"__Host-better-auth.session_token=hosttok; better-auth.session_token=plaintok; current_profile_id=p1",
+		overHttp,
+		{ currentProfileId: "p1", profileUnlock: undefined, sessionToken: "hosttok" },
+	],
+	[
+		"a __Host- session cookie behind a dropped plain one over HTTPS",
+		"better-auth.session_token=plaintok; __Host-better-auth.session_token=hosttok",
+		overHttps,
+		{ currentProfileId: undefined, profileUnlock: undefined, sessionToken: "hosttok" },
+	],
+	[
+		"both session forms over HTTP, the plain value chosen",
+		"__Secure-better-auth.session_token=old; better-auth.session_token=new; current_profile_id=p1",
+		overHttp,
+		{ currentProfileId: "p1", profileUnlock: undefined, sessionToken: "new" },
+	],
+	[
+		"a malformed session escape over HTTP blocks the later __Host- cookie",
+		"better-auth.session_token=%ZZ; __Host-better-auth.session_token=hosttok; current_profile_id=p1",
+		overHttp,
+		{ currentProfileId: "p1", profileUnlock: undefined, sessionToken: undefined },
+	],
+	[
+		"an empty session value over HTTP falls through to the __Host- cookie",
+		"better-auth.session_token=; __Host-better-auth.session_token=hosttok",
+		overHttp,
+		{ currentProfileId: undefined, profileUnlock: undefined, sessionToken: "hosttok" },
+	],
+	[
+		"malformed profile escapes over HTTP",
+		"current_profile_id=%ZZ; profile_unlock=%25; better-auth.session_token=t",
+		overHttp,
+		{ currentProfileId: null, profileUnlock: null, sessionToken: "t" },
+	],
+	[
+		"a JSON profile value over HTTP",
+		'current_profile_id={"a":1}; better-auth.session_token=t',
+		overHttp,
+		{ currentProfileId: { a: 1 }, profileUnlock: undefined, sessionToken: "t" },
+	],
+	[
+		"a quoted profile value over HTTP",
+		'current_profile_id="p1"; better-auth.session_token=t',
+		overHttp,
+		{ currentProfileId: '"p1"', profileUnlock: undefined, sessionToken: "t" },
+	],
+	[
+		"a spaced profile name and value over HTTP",
+		"current_profile_id = p1 ; better-auth.session_token=t",
+		overHttp,
+		{ currentProfileId: "p1", profileUnlock: undefined, sessionToken: "t" },
+	],
+	[
+		"an escaped session token over HTTP",
+		"better-auth.session_token=a%20b.sig; current_profile_id=p1",
+		overHttp,
+		{ currentProfileId: "p1", profileUnlock: undefined, sessionToken: "a b.sig" },
+	],
+	[
+		"a session value with edge spaces over HTTP",
+		"better-auth.session_token= abc.sig ; current_profile_id=p1",
+		overHttp,
+		{ currentProfileId: "p1", profileUnlock: undefined, sessionToken: " abc.sig" },
+	],
+	[
+		"chunked session-data cookies beside the session token over HTTP",
+		"better-auth.session_data.0=a; better-auth.session_data.1=b; better-auth.session_token=tok; current_profile_id=p1",
+		overHttp,
+		{ currentProfileId: "p1", profileUnlock: undefined, sessionToken: "tok" },
+	],
+])("decodes the fused pieces for %s exactly as the adapted header did", (_name, header, scheme, expected) => {
+	const adapted = adaptRequestCookiesDetailed(header, scheme);
+
+	expect(adapted.scanned).toBe(true);
+	expect(extractAuthCookiesFromPieces(adapted)).toEqual(expected);
+});
+
+test("repeated extraction from stashed pieces on the same request yields the same cookie values", () => {
+	const header = "better-auth.session_token=tok; current_profile_id=profile-1; profile_unlock=unlock-1";
+	const request = new Request("http://localhost/v1/me", { headers: { cookie: header } });
+	stashAdaptedAuthPieces(request, adaptRequestCookiesDetailed(header, overHttp));
+
+	expect(extractAuthCookiesForRequest(request)).toEqual({
+		currentProfileId: "profile-1",
+		profileUnlock: "unlock-1",
+		sessionToken: "tok",
+	});
+	expect(extractAuthCookiesForRequest(request)).toEqual({
+		currentProfileId: "profile-1",
+		profileUnlock: "unlock-1",
+		sessionToken: "tok",
+	});
+});
+
+test("a request with no stashed pieces falls back to extracting its header", () => {
+	const request = new Request("http://localhost/v1/me", {
+		headers: { cookie: "current_profile_id=profile-1; better-auth.session_token=tok" },
+	});
+
+	expect(extractAuthCookiesForRequest(request)).toEqual({
+		currentProfileId: "profile-1",
+		profileUnlock: undefined,
+		sessionToken: "tok",
+	});
+});
+
+test("a request without a cookie header yields no cookie values", () => {
+	expect(extractAuthCookiesForRequest(new Request("http://localhost/v1/me"))).toEqual({
+		currentProfileId: undefined,
+		profileUnlock: undefined,
+		sessionToken: undefined,
+	});
+});
+
+test("stashed pieces with no session cookie yield no token even when the raw header carries one", () => {
+	const request = new Request("http://localhost/v1/me", { headers: { cookie: "better-auth.session_token=plaintok" } });
+	stashAdaptedAuthPieces(request, adaptRequestCookiesDetailed("better-auth.session_token=plaintok", overHttps));
+
+	expect(extractAuthCookiesForRequest(request)).toEqual({
+		currentProfileId: undefined,
+		profileUnlock: undefined,
+		sessionToken: undefined,
+	});
 });
