@@ -99,25 +99,30 @@ class PluginBlobsService {
 	async get(pluginId: string, key: string): Promise<PluginBlob | undefined> {
 		assertStorageKey(key);
 
+		const entry = await pluginBlobData.findEntry(pluginId, key);
+		if (!entry) return undefined;
+
+		// Outside the queue so a hit never waits behind a put copying a multi-MB
+		// file. The returned BunFile is lazy, so a concurrent put for the same
+		// key may replace and delete this file after exists() passes; that race
+		// pre-existed (the locked get released the queue before the caller read
+		// the file) — this widens it only by the exists() window.
+		const hit = await this.readLiveBlob(entry);
+		if (hit) return hit;
+
+		// Expired or its file is gone: clean up under the same queue the
+		// mutators hold, re-reading the entry because a put may have replaced
+		// it while the unlocked read was missing.
 		return await this.operationQueue.runExclusive(pluginId, async (): Promise<PluginBlob | undefined> => {
-			const entry = await pluginBlobData.findEntry(pluginId, key);
-			if (!entry) return undefined;
+			const current = await pluginBlobData.findEntry(pluginId, key);
+			if (!current) return undefined;
 
-			if (isExpired(entry.expiresAt)) {
-				await this.deleteEntry(entry);
+			const currentHit = await this.readLiveBlob(current);
+			if (currentHit) return currentHit;
 
-				return undefined;
-			}
+			await this.deleteEntry(current);
 
-			const content = file(this.storagePath(entry.storageKey));
-			if (!(await content.exists())) {
-				await pluginBlobData.delete(pluginId, key);
-				invalidatePluginStorageBytes(pluginId);
-
-				return undefined;
-			}
-
-			return { ...this.toMetadata(entry), content };
+			return undefined;
 		});
 	}
 
@@ -176,6 +181,16 @@ class PluginBlobsService {
 
 			signal?.throwIfAborted();
 		}
+	}
+
+	/** The blob for a live entry whose file is present; undefined when it is expired or the file is gone, so the caller cleans up under the queue. */
+	private async readLiveBlob(entry: PluginBlobRow): Promise<PluginBlob | undefined> {
+		if (isExpired(entry.expiresAt)) return undefined;
+
+		const content = file(this.storagePath(entry.storageKey));
+		if (!(await content.exists())) return undefined;
+
+		return { ...this.toMetadata(entry), content };
 	}
 
 	private async assertWithinPluginQuota(

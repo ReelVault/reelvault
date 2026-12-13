@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { file, write } from "bun";
 import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { withPluginStorageQuota } from "@/services/plugins/plugin-storage-quota.service";
 import { isNullish } from "@/utils/types/type.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pluginBlobsService } from "./plugin.blobs";
@@ -80,6 +82,46 @@ async function seedQuotaUse(size: number): Promise<void> {
 			size,
 			expiresAt: new Date(Date.now() + 60_000),
 		});
+}
+
+function deferredGate(): { promise: Promise<void>; release: () => void } {
+	let release!: () => void;
+	const promise = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+
+	return { promise, release };
+}
+
+function trackSettlement<T>(promise: Promise<T>) {
+	let settled = false;
+	let value: T | undefined;
+	const done = promise.then(
+		(resolved) => {
+			settled = true;
+			value = resolved;
+		},
+		() => {
+			settled = true;
+		},
+	);
+
+	return {
+		get settled() {
+			return settled;
+		},
+		get value() {
+			return value;
+		},
+		done,
+	};
+}
+
+/** Polls until the tracked promise settles; the attempt bound is the test's own, so a regression fails instead of hanging on the gate. */
+async function waitForSettlement(tracked: { settled: boolean }): Promise<boolean> {
+	for (let attempt = 0; attempt < 5_000 && !tracked.settled; attempt++) await Bun.sleep(1);
+
+	return tracked.settled;
 }
 
 describe("pluginBlobsService.put", () => {
@@ -314,6 +356,87 @@ describe("pluginBlobsService.get", () => {
 
 	test("returns undefined for an unknown key", async () => {
 		await expect(pluginBlobsService.get(PLUGIN, "missing.json")).resolves.toBeUndefined();
+	});
+
+	test("returns the previous entry while a replacement put is blocked in its transaction", async () => {
+		await pluginBlobsService.put(PLUGIN, "settings.json", bytes("old-value"), { contentType: "text/plain", expiresInMs: 60_000 });
+		// An open transaction holds the database write lock, so the replacement
+		// put below blocks in its transaction while holding the plugin queue.
+		const gate = deferredGate();
+		const transaction = databaseFactory.transaction(
+			async () => {
+				await gate.promise;
+			},
+			{ immediate: true },
+		);
+		const putPromise = pluginBlobsService.put(PLUGIN, "settings.json", bytes("new-value-longer"), {
+			contentType: "text/plain",
+			expiresInMs: 60_000,
+		});
+		const putTrack = trackSettlement(putPromise);
+		const getPromise = pluginBlobsService.get(PLUGIN, "settings.json");
+		const getTrack = trackSettlement(getPromise);
+
+		let settledBeforeRelease = false;
+		let putSettledBeforeRelease = false;
+		let duringText: string | undefined;
+		try {
+			settledBeforeRelease = await waitForSettlement(getTrack);
+			putSettledBeforeRelease = putTrack.settled;
+			const during = getTrack.value;
+			duringText = during ? await during.content.text() : undefined;
+		} finally {
+			gate.release();
+		}
+		await transaction;
+		await getTrack.done;
+		const during = getTrack.value;
+
+		expect(settledBeforeRelease).toBe(true);
+		expect(putSettledBeforeRelease).toBe(false);
+		expect(during).toMatchObject({ key: "settings.json", contentType: "text/plain", size: 9 });
+		expect(duringText).toBe("old-value");
+		await expect(putPromise).resolves.toMatchObject({ key: "settings.json", size: 16 });
+		await putTrack.done;
+
+		const after = await pluginBlobsService.get(PLUGIN, "settings.json");
+		expect(after).toMatchObject({ key: "settings.json", contentType: "text/plain", size: 16 });
+		expect(await after?.content.text()).toBe("new-value-longer");
+	});
+
+	test("deletes an expired entry only after a blocked put releases the queue", async () => {
+		await pluginBlobsService.put(PLUGIN, "expired-gated.txt", bytes("stale"), { contentType: "text/plain", expiresInMs: 60_000 });
+		const row = await onlyStoredBlob();
+		await expireBlob("expired-gated.txt");
+		// Holding the storage quota lock stops the put below inside the plugin
+		// queue, while leaving the database free for a cleanup that ignored the queue.
+		const gate = deferredGate();
+		const holder = withPluginStorageQuota(PLUGIN, async () => {
+			await gate.promise;
+		});
+		const putPromise = pluginBlobsService.put(PLUGIN, "other.txt", bytes("other"), { contentType: "text/plain", expiresInMs: 60_000 });
+		const getPromise = pluginBlobsService.get(PLUGIN, "expired-gated.txt");
+		const getTrack = trackSettlement(getPromise);
+
+		let settledBeforeRelease = false;
+		let keysBeforeRelease: string[] = [];
+		try {
+			// Give the get its chance to reach cleanup; a locked cleanup cannot settle or delete before the release, however long this takes.
+			await Bun.sleep(25);
+			settledBeforeRelease = getTrack.settled;
+			keysBeforeRelease = (await storedBlobs()).map((entry) => entry.key);
+		} finally {
+			gate.release();
+		}
+		await holder;
+		await putPromise;
+
+		await expect(getPromise).resolves.toBeUndefined();
+		await getTrack.done;
+		expect(settledBeforeRelease).toBe(false);
+		expect(keysBeforeRelease).toEqual(["expired-gated.txt"]);
+		expect((await storedBlobs()).map((entry) => entry.key)).toEqual(["other.txt"]);
+		expect(await file(blobPath(row.storageKey)).exists()).toBe(false);
 	});
 });
 
