@@ -63,6 +63,44 @@ describe("blocking-calls lint", () => {
 		expect(findingsOf("fixture.ts", source)).toEqual([]);
 	});
 
+	test("reports a call through a const alias of a blocking call", () => {
+		const source = ["const rf = readFileSync;", "rf(path);"].join("\n");
+
+		expect(findingsOf("fixture.ts", source)).toEqual([{ file: "fixture.ts", line: 2, text: "rf(path);" }]);
+	});
+
+	test("reports calls through import and destructure renames of blocking calls", () => {
+		const source = [
+			'import { readFileSync as readWhole } from "node:fs";',
+			"const { writeFileSync: persist } = nodeFs;",
+			"readWhole(path);",
+			'persist(path, "data");',
+		].join("\n");
+
+		expect(findingsOf("fixture.ts", source)).toEqual([
+			{ file: "fixture.ts", line: 3, text: "readWhole(path);" },
+			{ file: "fixture.ts", line: 4, text: 'persist(path, "data");' },
+		]);
+	});
+
+	test("reports a call through an alias of an alias", () => {
+		const source = ["const readWhole = readFileSync;", "const rf = readWhole;", "rf(path);"].join("\n");
+
+		expect(findingsOf("fixture.ts", source)).toEqual([{ file: "fixture.ts", line: 3, text: "rf(path);" }]);
+	});
+
+	test("a per-call marker above an aliased call explains it", () => {
+		const source = ["const rf = readFileSync;", "// blocks: ok — the marker file is a few bytes", "rf(path);"].join("\n");
+
+		expect(findingsOf("fixture.ts", source)).toEqual([]);
+	});
+
+	test("an alias that is never called reports nothing", () => {
+		const source = ["const rf = readFileSync;", "const other = unwrap(rf);"].join("\n");
+
+		expect(findingsOf("fixture.ts", source)).toEqual([]);
+	});
+
 	test("a file header marker explains every justified call in the file", () => {
 		const source = [
 			"// blocks: ok-file — reads and writes marker files of a few bytes during an update",

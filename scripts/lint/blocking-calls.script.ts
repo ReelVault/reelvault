@@ -13,6 +13,12 @@
  *   // blocks: ok-file — <why>
  *
  * A marker without a reason explains nothing.
+ *
+ * Aliases of the listed calls are reported too: an import renamed with `as`, a
+ * destructured rename, or a plain assignment (`const rf = readFileSync`) makes
+ * calls through the alias findings like calls through the name. Detection is
+ * per line and direct — an alias routed through a parameter or a function
+ * return is not seen.
  */
 
 import { readFile } from "node:fs/promises";
@@ -21,8 +27,34 @@ import { collectTypeScriptFiles } from "./source-files.script";
 
 const ROOT = join(import.meta.dir, "..", "..");
 const SOURCE_ROOT = join(ROOT, "src");
-const BLOCKING_CALL =
-	/\b(?:readFileSync|writeFileSync|appendFileSync|copyFileSync|cpSync|readdirSync|execSync|execFileSync|spawnSync|gzipSync|gunzipSync|deflateSync|inflateSync|brotliCompressSync|brotliDecompressSync|zstdCompressSync|zstdDecompressSync|zipSync|unzipSync|rmSync|removeTreeSync)\s*\(/;
+const BLOCKING_NAMES = [
+	"readFileSync",
+	"writeFileSync",
+	"appendFileSync",
+	"copyFileSync",
+	"cpSync",
+	"readdirSync",
+	"execSync",
+	"execFileSync",
+	"spawnSync",
+	"gzipSync",
+	"gunzipSync",
+	"deflateSync",
+	"inflateSync",
+	"brotliCompressSync",
+	"brotliDecompressSync",
+	"zstdCompressSync",
+	"zstdDecompressSync",
+	"zipSync",
+	"unzipSync",
+	"rmSync",
+	"removeTreeSync",
+] as const;
+const IDENTIFIER = "[A-Za-z_$][A-Za-z0-9_$]*";
+const IMPORT_ALIAS = new RegExp(`\\b(${BLOCKING_NAMES.join("|")})\\s+as\\s+(${IDENTIFIER})\\b`, "g");
+const DESTRUCTURE_DECLARATION = /\b(?:const|let|var)\s*\{([^}]*)\}/;
+const DESTRUCTURE_ENTRY = new RegExp(`^(${BLOCKING_NAMES.join("|")})\\s*:\\s*(${IDENTIFIER})$`);
+const ASSIGNMENT = new RegExp(`(?<![\\w$.])(${IDENTIFIER})\\s*=(?![=>])\\s*(${IDENTIFIER})\\b`, "g");
 const MARKER = /\/\/\s*blocks:\s*(ok-file|ok)\b\s*[—–-]\s*(\S.*)$/;
 const COMMENT_LINE = /^\s*(?:\/\/|\*|\/\*)/;
 
@@ -43,13 +75,60 @@ function hasFileHeaderMarker(lines: string[]): boolean {
 	return false;
 }
 
+/**
+ * Every local name bound to a blocking call in this file: the names themselves
+ * plus import renames, destructured renames and plain assignments (including
+ * alias-of-alias chains, resolved by repeating the assignment pass).
+ */
+function collectRenamedImports(lines: string[], known: Set<string>): void {
+	for (const line of lines) {
+		for (const match of line.matchAll(IMPORT_ALIAS)) {
+			const alias = match[2];
+			if (alias) known.add(alias);
+		}
+		const destructure = DESTRUCTURE_DECLARATION.exec(line)?.[1];
+		if (destructure) {
+			for (const entry of destructure.split(",")) {
+				const renamed = DESTRUCTURE_ENTRY.exec(entry.trim())?.[2];
+				if (renamed) known.add(renamed);
+			}
+		}
+	}
+}
+
+function collectAssignmentAliases(lines: string[], known: Set<string>): void {
+	let grew = true;
+	while (grew) {
+		grew = false;
+		for (const line of lines) {
+			for (const match of line.matchAll(ASSIGNMENT)) {
+				const alias = match[1];
+				const sourceName = match[2];
+				if (alias && sourceName && known.has(sourceName) && !known.has(alias)) {
+					known.add(alias);
+					grew = true;
+				}
+			}
+		}
+	}
+}
+
+function collectBlockingNames(lines: string[]): Set<string> {
+	const known = new Set<string>(BLOCKING_NAMES);
+	collectRenamedImports(lines, known);
+	collectAssignmentAliases(lines, known);
+
+	return known;
+}
+
 export function findingsOf(file: string, source: string): Finding[] {
 	const lines = source.split("\n");
 	if (hasFileHeaderMarker(lines)) return [];
 
+	const blockingCall = new RegExp(`\\b(?:${[...collectBlockingNames(lines)].join("|")})\\s*\\(`);
 	const findings: Finding[] = [];
 	for (const [index, line] of lines.entries()) {
-		if (COMMENT_LINE.test(line) || !BLOCKING_CALL.test(line)) continue;
+		if (COMMENT_LINE.test(line) || !blockingCall.test(line)) continue;
 		const explained = MARKER.test(line) || MARKER.test(lines[index - 1] ?? "");
 		if (!explained) findings.push({ file, line: index + 1, text: line.trim() });
 	}
