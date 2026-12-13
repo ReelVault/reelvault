@@ -137,6 +137,8 @@
 
 ### Fixes
 
+- **Shared in-flight responses keep the leader's cache headers** — a request that joins an identical concurrent request now receives the same Cache-Control, ETag and Vary headers instead of a bare 200.
+- **Cache keys no longer store raw credentials** — session cookie, Authorization and API key segments are kept only as SHA-256 hashes, so identical requests still share a key without the secrets lingering in cache keys.
 - **An event emitted during a replay at the buffer cap is delivered once** – it could arrive twice while one snapshot frame was skipped; it now comes after the completion marker, as documented.
 - **A repeated shutdown signal no longer hangs on a stuck log sink** – the flush before the forced exit is bounded by its budget (5 s in production): a never-settling sink now exits at the budget instead of waiting for the global deadline (~96 s), while a healthy sink still flushes first (measured: exit at 250 ms vs no exit within 2 s).
 - **Image variants and artifact files no longer hang on a dead mount** — both serving probes are bounded by the storage-health deadline: a never-settling filesystem now answers absent at the deadline, while a degraded root reports `storage.unavailable`. Healthy-path cost is +0.6 µs per probe against encodes measured in tens of milliseconds.
