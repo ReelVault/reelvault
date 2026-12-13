@@ -2,6 +2,7 @@
 
 ### Features
 
+- **An episode is core by default** - `GET /episodes/:id` returns the episode row and adds its media files, watch state or actions only when `include` asks for them.
 - **A title is core by default** - `GET /metadata/:id` returns the core row and each relation only when its `include` value asks for it.
 - **A library scan reports from start to finish** - `library:scan:started` and `library:scan:progress` join the completion event, so the libraries page updates instead of polling. Administrators also see playback sessions start and end over the socket.
 - **Operations and failed jobs report over the socket** - `worker:operation:created` and `worker:job:failed` let the admin pages update instead of polling.

@@ -6,20 +6,16 @@ import {
 	ProjectedResponseSchema,
 } from "@reelvault/sdk/common";
 import type { Static, TObject, TSchema, TString } from "@sinclair/typebox";
-import { Elysia } from "elysia";
+import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import {
-	commonModel,
-	cursorListQuerySchema,
-	type FieldsSchema,
-	type PaginationSchema,
-	ROUTE_ERRORS,
-} from "@/api/schemas/common/common.schema";
+import { commonModel, cursorListQuerySchema, FieldsSchema, type PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
+import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { assertPresent } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 
 /**
  * Shared route shape for the single-id catalog resources (genres, keywords,
@@ -51,6 +47,29 @@ export interface CatalogResourceRefresh {
 	descriptions: { refresh: string; refreshImage: string; refreshMany: string };
 }
 
+/** The caller facts a detail-include augmentation may read. */
+export interface DetailIncludeContext {
+	profileId: string | undefined;
+	actionContext: ResourceActionContext;
+}
+
+/**
+ * Opt-in fragments for the by-id route: the route accepts `include`, an unknown
+ * name answers 400 `validation.invalid_include`, and `augment` supplies the
+ * fragments that were asked for. Resources that do not declare this keep the
+ * plain fields query and full-row response.
+ */
+export interface DetailIncludes {
+	/** The `include` names the detail route accepts. */
+	names: readonly string[];
+	/** Entity keys removed from the answer unless the matching include was asked for. */
+	prune?: readonly string[] | undefined;
+	/** Detail response schema (core plus the optional fragments) replacing `entity` for the by-id read. */
+	response?: TSchema | undefined;
+	/** The fragments to merge into the pruned entity for the includes that were asked for. */
+	augment: (entity: unknown, included: ReadonlySet<string>, context: DetailIncludeContext) => Promise<Record<string, unknown>>;
+}
+
 export interface CatalogResourceRoutesOptions<TFilters extends TSchema, TSorting extends TSchema> {
 	prefix: string;
 	tag: string;
@@ -63,6 +82,43 @@ export interface CatalogResourceRoutesOptions<TFilters extends TSchema, TSorting
 	params: TObject<Record<string, TString>>;
 	cacheMaxAge: { list: number; detail: number };
 	descriptions: { list: string; detail: string };
+	detailIncludes?: DetailIncludes | undefined;
+}
+
+const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+
+/**
+ * The by-id query of a resource with detail includes: `fields` plus `include`
+ * with at most as many names as the resource declares. The names themselves are
+ * checked by the handler, so an unknown one answers `validation.invalid_include`
+ * instead of a schema error.
+ */
+function detailIncludeQuerySchema(names: readonly string[]) {
+	const maxNames = Math.max(1, names.length);
+	const maxLength = maxNames * 64 + (maxNames - 1);
+
+	return t.Composite([
+		FieldsSchema,
+		t.Object({
+			include: t.Optional(
+				t.Union([
+					t.String({ minLength: 1, maxLength, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${maxNames - 1}}$` }),
+					t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), { maxItems: maxNames }),
+				]),
+			),
+		}),
+	]);
+}
+
+/** The raw `include` value of a detail query, narrowed without assuming the route's inferred query type. */
+function includeNamesOf(query: unknown): string | string[] | undefined {
+	if (!isRecord(query)) return undefined;
+
+	const include = query.include;
+	if (typeof include === "string") return include;
+	if (Array.isArray(include)) return include.filter((name): name is string => typeof name === "string");
+
+	return undefined;
 }
 
 function paramKeyFor(params: TObject<Record<string, TString>>): string {
@@ -77,12 +133,15 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 	const paramKey = paramKeyFor(options.params);
 	const detailModel = `${options.name}.schema`;
 	const paginatedModel = `${options.prefix.slice(1)}.paginated.schema`;
+	const detailIncludes = options.detailIncludes;
+	const detailIncludeNames = detailIncludes ? new Set(detailIncludes.names) : undefined;
+	const detailIncludeQuery = detailIncludes ? detailIncludeQuerySchema(detailIncludes.names) : undefined;
 
 	return new Elysia({ prefix: options.prefix, tags: [options.tag] })
 		.use(commonModel)
 		.use(authMiddleware)
 		.model({
-			[detailModel]: ProjectedResponseSchema(options.entity),
+			[detailModel]: ProjectedResponseSchema(detailIncludes?.response ?? options.entity),
 			[paginatedModel]: PaginatedResponseSchema(ProjectedResponseSchema(options.entity)),
 		})
 		.guard({ auth: true })
@@ -98,13 +157,23 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 				const id = params[paramKey];
 				assertPresent(id, "Catalog resource route id is missing");
 				const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
+				const included = detailIncludes ? parseMetadataIncludes(includeNamesOf(query), detailIncludeNames) : undefined;
+				const entity = await options.service.getById(id, query, actionContext);
 
-				return await options.service.getById(id, query, actionContext);
+				if (!detailIncludes || included === undefined || !isRecord(entity)) return entity;
+
+				const base: Record<string, unknown> = { ...entity };
+				for (const key of detailIncludes.prune ?? []) {
+					if (!included.has(key)) Reflect.deleteProperty(base, key);
+				}
+				const fragments = await detailIncludes.augment(entity, included, { profileId: profile?.id, actionContext });
+
+				return { ...base, ...fragments };
 			},
 			{
 				params: options.params,
-				query: "fields.schema",
-				response: { ...ROUTE_ERRORS.NOT_FOUND, 200: detailModel },
+				query: detailIncludeQuery ?? "fields.schema",
+				response: { ...(detailIncludes ? ROUTE_ERRORS.VALIDATED_NOT_FOUND : ROUTE_ERRORS.NOT_FOUND), 200: detailModel },
 				...cached({ maxAge: options.cacheMaxAge.detail, private: true }),
 				detail: { description: options.descriptions.detail },
 			},
