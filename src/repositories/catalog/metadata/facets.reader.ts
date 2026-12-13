@@ -1,4 +1,4 @@
-import type { FacetBucket, FacetResult, FacetResults } from "@reelvault/sdk/common";
+import { FACET_NAMES, type FacetBucket, type FacetName, type FacetResult, type FacetResults } from "@reelvault/sdk/common";
 import { and, eq, isNotNull, ne, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -19,22 +19,9 @@ import { applyGenreMode } from "./queries.reader";
 import { metadataReleaseYear } from "./release-year.utils";
 
 /** Facets the metadata catalog can count. The first six are the defaults of `GET /v1/metadata/facets`. */
-export const METADATA_FACET_NAMES = [
-	"genre",
-	"decade",
-	"library",
-	"watched",
-	"rating",
-	"hasPoster",
-	"year",
-	"type",
-	"status",
-	"resolution",
-	"subtitleLanguage",
-	"audioLanguage",
-] as const;
+export const METADATA_FACET_NAMES = FACET_NAMES;
 
-export type MetadataFacetName = (typeof METADATA_FACET_NAMES)[number];
+export type MetadataFacetName = FacetName;
 
 /** Filters a facet must drop so its own selection cannot zero the other buckets. */
 const FACET_OWN_FILTERS: Record<MetadataFacetName, ReadonlyArray<keyof MetadataRepositoryFilters>> = {
