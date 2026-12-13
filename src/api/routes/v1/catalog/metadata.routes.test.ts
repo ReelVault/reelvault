@@ -337,7 +337,9 @@ test("a single title answers with only its core fields by default", async () => 
 		"createdAt",
 		"hasMissingTranslation",
 		"id",
+		"latestMediaCreatedAt",
 		"matchScore",
+		"newContent",
 		"numberingMode",
 		"originCountry",
 		"originalTitle",
@@ -593,7 +595,7 @@ test("a single title projects its core with fields and still carries the request
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as { id: string; title: string; genres?: Array<{ name: string }> };
 	expect({ id: body.id, title: body.title }).toEqual({ id: "show-1", title: "Show" });
-	expect(Object.keys(body).toSorted()).toEqual(["genres", "id", "title"]);
+	expect(Object.keys(body).toSorted()).toEqual(["genres", "id", "latestMediaCreatedAt", "newContent", "title"]);
 	expect(body.genres?.map((genre) => genre.name)).toEqual(["Drama"]);
 });
 

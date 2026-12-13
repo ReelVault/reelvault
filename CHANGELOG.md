@@ -55,6 +55,7 @@
 - **The playback view's episode carries its media files** - the `episode` section answers `EpisodeWithRelations` instead of the core row.
 - **The episode list takes includes** - `GET /episodes` accepts `images`, `state`, `mediaFiles` and `actions` like the by-id read, resolving a whole page's artwork and watch state in one batch each, and its rows are core by default.
 - **A collection detail can carry its providers and member count** - `include=providers` and `include=metadataCount` add them to `GET /collections/:id`, and the list keeps answering them as before.
+- **A title by id carries its new-content call-outs** - `newContent` and `latestMediaCreatedAt` ride the by-id row as they do the list.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
