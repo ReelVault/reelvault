@@ -149,6 +149,13 @@ export interface GuardedFetchOptions extends RequestInit {
 	/** Redirect hops followed after re-validating each target. Defaults to 4. */
 	maxRedirects?: number | undefined;
 	/**
+	 * Extra header names replayed on cross-origin redirect hops, on top of the
+	 * safe defaults (`accept`, `accept-language`, `content-type`). Every other
+	 * header — credentials and custom auth headers alike — stays on the first
+	 * origin. Name a header here only when the redirect target must receive it.
+	 */
+	crossOriginHeaders?: readonly string[] | undefined;
+	/**
 	 * Extra per-host check (e.g. an allowlist) applied to the normalized
 	 * hostname before DNS resolution. Receives the parsed URL too, so a caller
 	 * can constrain its scheme and port. Throw to reject the host.
@@ -250,11 +257,12 @@ export function pinUrlToAddress(url: URL, address: string): string {
  * Fetch with the SSRF guard applied to every hop: manual redirect handling so
  * a public first hop cannot bounce fetch() into a private address. The
  * connection is pinned to the validated IP (no second DNS resolution), and
- * credentials supplied via `headers` are dropped on cross-origin hops so a
- * redirect cannot exfiltrate a bearer token.
+ * only an allowlist of headers is replayed on cross-origin hops, so a redirect
+ * cannot exfiltrate a credential — including a custom auth header no denylist
+ * would know about.
  */
 export async function guardedFetch(url: string, options: GuardedFetchOptions = {}): Promise<Response> {
-	const { allowedProtocols, maxRedirects, assertHostAllowed, dnsCache, ...init } = options;
+	const { allowedProtocols, maxRedirects, assertHostAllowed, dnsCache, crossOriginHeaders, ...init } = options;
 	const guardOptions: GuardedFetchOptions = { allowedProtocols, maxRedirects, assertHostAllowed, dnsCache };
 	const redirectLimit = maxRedirects ?? DEFAULT_MAX_REDIRECTS;
 
@@ -263,7 +271,7 @@ export async function guardedFetch(url: string, options: GuardedFetchOptions = {
 	let currentInit = init;
 	for (let hop = 0; ; hop++) {
 		const sameOrigin = current.url.origin === initial.url.origin;
-		const headers = headersForHop(currentInit.headers, sameOrigin);
+		const headers = headersForHop(currentInit.headers, sameOrigin, crossOriginHeaders);
 		// `Host` must match the real hostname while we dial the vetted IP; TLS SNI
 		// is set to the same name so certificate validation is unchanged.
 		const pinnedHeaders = new Headers(headers ?? undefined);
@@ -345,16 +353,30 @@ export function sharedDnsCache(): MemoryCache<string[]> {
 	return sharedDns;
 }
 
-/** Headers that must never be replayed to a different origin on redirect. */
-const CROSS_ORIGIN_STRIPPED_HEADERS = ["authorization", "cookie", "proxy-authorization", "x-api-key", "x-auth-token", "x-goog-api-key"];
+/**
+ * The only headers replayed to a different origin on redirect, plus any names
+ * the caller explicitly opted in via {@link GuardedFetchOptions.crossOriginHeaders}.
+ * An allowlist, not a denylist: a custom credential header (a webhook
+ * signature, a provider API key) is unknown to any fixed strip list and would
+ * otherwise leak to whatever origin the first hop redirects to.
+ */
+const CROSS_ORIGIN_ALLOWED_HEADERS = ["accept", "accept-language", "content-type"] as const;
 
-function headersForHop(headers: HeadersInit | undefined, sameOrigin: boolean): Headers | undefined {
+function headersForHop(
+	headers: HeadersInit | undefined,
+	sameOrigin: boolean,
+	crossOriginHeaders: readonly string[] | undefined,
+): Headers | undefined {
 	if (!headers) return undefined;
 
 	const merged = new Headers(headers);
-	if (!sameOrigin) {
-		for (const name of CROSS_ORIGIN_STRIPPED_HEADERS) merged.delete(name);
+	if (sameOrigin) return merged;
+
+	const allowed = new Set<string>([...CROSS_ORIGIN_ALLOWED_HEADERS, ...(crossOriginHeaders ?? []).map((name) => name.toLowerCase())]);
+	const filtered = new Headers();
+	for (const [name, value] of merged) {
+		if (allowed.has(name)) filtered.append(name, value);
 	}
 
-	return merged;
+	return filtered;
 }

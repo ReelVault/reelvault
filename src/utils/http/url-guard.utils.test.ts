@@ -208,11 +208,13 @@ describe("guardedFetch", () => {
 	test("rejects hosts that resolve to non-public addresses", async () => {
 		await expect(guardedFetch("https://127.0.0.1/")).rejects.toMatchObject({ category: "validation", code: "download.host_blocked" });
 	});
+});
 
-	test("strips every credential header on cross-origin redirects", async () => {
+describe("guardedFetch cross-origin redirects", () => {
+	test("strips every non-allowlisted header on cross-origin redirects", async () => {
 		const calls = stubFetch((url) =>
 			url.startsWith("https://1.1.1.1/")
-				? new Response(null, { status: 302, headers: { location: "https://8.8.8.8/next" } })
+				? new Response(null, { status: 307, headers: { location: "https://8.8.8.8/next" } })
 				: new Response("ok"),
 		);
 		const credentials = {
@@ -222,16 +224,49 @@ describe("guardedFetch", () => {
 			"x-api-key": "api-secret",
 			"x-auth-token": "auth-secret",
 			"x-goog-api-key": "google-secret",
-			"x-custom": "keep",
+			"x-custom": "custom-value",
+			"x-reelvault-signature": "sha256=webhook-secret",
+			"x-reelvault-timestamp": "1700000000",
+			"content-type": "application/json",
+			accept: "application/json",
 		};
 
-		await guardedFetch("https://1.1.1.1/start", { headers: credentials });
+		await guardedFetch("https://1.1.1.1/start", { method: "POST", body: "{}", headers: credentials });
 
 		expect(calls.map((call) => call.url)).toEqual(["https://1.1.1.1/start", "https://8.8.8.8/next"]);
-		for (const name of ["authorization", "cookie", "proxy-authorization", "x-api-key", "x-auth-token", "x-goog-api-key"]) {
+		for (const name of [
+			"authorization",
+			"cookie",
+			"proxy-authorization",
+			"x-api-key",
+			"x-auth-token",
+			"x-goog-api-key",
+			"x-custom",
+			"x-reelvault-signature",
+			"x-reelvault-timestamp",
+		]) {
 			expect(calls[1]?.headers.get(name)).toBeNull();
 		}
-		expect(calls[1]?.headers.get("x-custom")).toBe("keep");
+		expect(calls[1]?.headers.get("content-type")).toBe("application/json");
+		expect(calls[1]?.headers.get("accept")).toBe("application/json");
+	});
+
+	test("replays a caller-named header on cross-origin redirects and still strips credentials", async () => {
+		const calls = stubFetch((url) =>
+			url.startsWith("https://1.1.1.1/")
+				? new Response(null, { status: 307, headers: { location: "https://8.8.8.8/next" } })
+				: new Response("ok"),
+		);
+
+		await guardedFetch("https://1.1.1.1/start", {
+			method: "POST",
+			body: "{}",
+			headers: { authorization: "Bearer secret", "X-Custom": "custom-value" },
+			crossOriginHeaders: ["x-custom"],
+		});
+
+		expect(calls[1]?.headers.get("x-custom")).toBe("custom-value");
+		expect(calls[1]?.headers.get("authorization")).toBeNull();
 	});
 
 	test("keeps credentials on a same-origin redirect", async () => {
@@ -239,9 +274,12 @@ describe("guardedFetch", () => {
 			url.endsWith("/start") ? new Response(null, { status: 302, headers: { location: "/next" } }) : new Response("ok"),
 		);
 
-		await guardedFetch("https://1.1.1.1/start", { headers: { authorization: "Bearer secret" } });
+		await guardedFetch("https://1.1.1.1/start", {
+			headers: { authorization: "Bearer secret", "x-reelvault-signature": "sha256=webhook-secret" },
+		});
 
 		expect(calls[1]?.headers.get("authorization")).toBe("Bearer secret");
+		expect(calls[1]?.headers.get("x-reelvault-signature")).toBe("sha256=webhook-secret");
 	});
 });
 
