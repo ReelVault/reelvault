@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Cards are projected once, not twice** – the redundant second pass drops from **515 → 129 ns** per row (−75%), with identical key order and bytes.
 - **Watched history loads only the relations it includes** – default page **0.26 → 0.085 ms** (−68%), all includes still −24…32%, with byte-identical responses.
 - **People pages load images only when asked** – list default **−17.6%**, detail default **−21.4%**, with byte-identical responses.
 - **The playlist cushion is detected on a 50 ms tick instead of 250 ms** – **143.6 → 30.4 ms** mean detection (−113 ms), at ~+2.8 ms CPU per worst-case cushion.

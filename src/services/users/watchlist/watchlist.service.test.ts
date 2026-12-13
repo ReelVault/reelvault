@@ -290,6 +290,65 @@ describe("WatchlistService hydrated card fields", () => {
 			],
 		});
 	});
+
+	test("a hydrated card requested with both badges at the end returns them after the other fields", async () => {
+		await seedRichWatchlist();
+
+		const result = await watchlistService.getAll({ hydrate: true, fields: "id,title,latestMediaCreatedAt,newContent" }, "profile-1");
+		const [item] = result.data;
+		const metadata = item && "metadata" in item ? item.metadata : undefined;
+
+		expect<unknown>(metadata).toEqual({
+			id: "movie-a",
+			title: "Alpha Movie",
+			latestMediaCreatedAt: "2020-06-01T00:00:00.000Z",
+			newContent: null,
+		});
+		expect(Object.keys(metadata ?? {})).toEqual(["id", "title", "latestMediaCreatedAt", "newContent"]);
+	});
+
+	test("a hydrated card requested with only the media timestamp returns it in the requested position and no badge", async () => {
+		await seedRichWatchlist();
+
+		const result = await watchlistService.getAll({ hydrate: true, fields: "id,latestMediaCreatedAt,title" }, "profile-1");
+		const [item] = result.data;
+		const metadata = item && "metadata" in item ? item.metadata : undefined;
+
+		expect<unknown>(metadata).toEqual({
+			id: "movie-a",
+			latestMediaCreatedAt: "2020-06-01T00:00:00.000Z",
+			title: "Alpha Movie",
+		});
+		expect(Object.keys(metadata ?? {})).toEqual(["id", "latestMediaCreatedAt", "title"]);
+	});
+
+	test("a hydrated card requested with only the new-content badge in the middle returns it in the requested position and no timestamp", async () => {
+		await seedRichWatchlist();
+
+		const result = await watchlistService.getAll({ hydrate: true, fields: "id,newContent,title" }, "profile-1");
+		const [item] = result.data;
+		const metadata = item && "metadata" in item ? item.metadata : undefined;
+
+		expect<unknown>(metadata).toEqual({
+			id: "movie-a",
+			newContent: null,
+			title: "Alpha Movie",
+		});
+		expect(Object.keys(metadata ?? {})).toEqual(["id", "newContent", "title"]);
+	});
+
+	test("a hydrated card requested with a nested badge path returns the badge value at the requested position", async () => {
+		await seedRichWatchlist();
+
+		const result = await watchlistService.getAll({ hydrate: true, fields: "newContent.foo,id" }, "profile-1");
+		const [item] = result.data;
+		const metadata = item && "metadata" in item ? item.metadata : undefined;
+
+		expect<unknown>(Object.entries(metadata ?? {})).toEqual([
+			["newContent", null],
+			["id", "movie-a"],
+		]);
+	});
 });
 
 describe("WatchlistService hydrated card relation fields", () => {

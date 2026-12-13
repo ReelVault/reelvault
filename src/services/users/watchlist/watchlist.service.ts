@@ -11,6 +11,7 @@ import type {
 } from "@reelvault/sdk/common";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { projectedCardsById } from "@/repositories/catalog/new-content.mapper";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalidation.cache";
 import { assertMetadataExists } from "@/services/users/profiles/metadata-existence.utils";
@@ -20,7 +21,7 @@ import {
 	contentRatingPolicyForProfile,
 } from "@/services/users/ratings/content-rating.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { toMap, unique } from "@/utils/array/array.utils";
+import { unique } from "@/utils/array/array.utils";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -93,14 +94,19 @@ class WatchlistService {
 		// from the catalog) drop out, matching what the hydration used to return.
 		// `fields` projects the card only; an absent `fields` returns the full card.
 		const cardFields = parseFields({ fields });
-		const cards = await metadataRepository.findManyByIdsWithRelations(unique(page.data.map((item) => item.metadataId)), undefined, {
+		const metadataIds = unique(page.data.map((item) => item.metadataId));
+		const cards = await metadataRepository.findManyByIdsWithRelations(metadataIds, undefined, {
 			fields: cardFields,
 		});
-		const cardsById = toMap(cards, (card) => card.id);
+		const cardsById = projectedCardsById(cards, cardFields);
+		// A repeated id would share one stripped card object across rows; copy
+		// it per row so rows never alias-mutate each other.
+		const hasDuplicateIds = metadataIds.length !== page.data.length;
 		const data = page.data
 			.map((item) => {
 				const metadata = cardsById.get(item.metadataId);
-				return metadata ? { ...item, metadata: applyFields(metadata, cardFields) } : undefined;
+
+				return metadata ? { ...item, metadata: hasDuplicateIds ? { ...metadata } : metadata } : undefined;
 			})
 			.filter((item) => isNotNullish(item));
 

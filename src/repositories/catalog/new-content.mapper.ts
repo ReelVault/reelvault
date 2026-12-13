@@ -1,3 +1,6 @@
+import type { MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
+import { applyFields, includesField, type ParsedFieldsConfig } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+
 export type NewContentBadge = "title" | "episodes";
 
 /**
@@ -43,6 +46,108 @@ export function newContentBadge(source: NewContentSource, windowDays: number, no
 	if (source.type !== "tv_show") return "title";
 
 	return latestMediaMs - source.createdAt.getTime() > NEW_CONTENT_CREATED_AT_TOLERANCE_MS ? "episodes" : "title";
+}
+
+/**
+ * Badge selection for a card already projected by `hydrateRows`: the card
+ * carries both badge keys appended after the projected fields, so a caller
+ * that requested a narrower list only has to drop the unselected badges
+ * instead of running `applyFields` over the whole card a second time.
+ */
+interface ProjectedNewContentSelection {
+	keepLatestMediaCreatedAt: boolean;
+	keepNewContent: boolean;
+	/**
+	 * `newContent` was requested before a later top-level field. The card
+	 * carries it appended last, but the mask orders it by its requested
+	 * position, so `applyFields` must still order it for byte-identical keys.
+	 */
+	newContentNeedsMaskOrder: boolean;
+}
+
+/** Resolves the badge selection for one parsed fields config; an absent selection keeps both badges. */
+function projectedNewContentSelection(config: ParsedFieldsConfig | undefined): ProjectedNewContentSelection {
+	if (!config?.fields.length) {
+		return { keepLatestMediaCreatedAt: true, keepNewContent: true, newContentNeedsMaskOrder: false };
+	}
+
+	const keepLatestMediaCreatedAt = includesField(config, "latestMediaCreatedAt");
+	const keepNewContent = includesField(config, "newContent");
+
+	// The mask orders keys by first occurrence, so a top-level field after
+	// `newContent` (by any path) puts the appended-last badge out of order.
+	const seen = new Set<string>();
+	let sawNewContent = false;
+	let sawTopLevelAfterNewContent = false;
+	for (const field of config.fields) {
+		const dotIndex = field.indexOf(".");
+		const topLevel = dotIndex === -1 ? field : field.slice(0, dotIndex);
+		if (seen.has(topLevel)) continue;
+		seen.add(topLevel);
+		if (sawNewContent) sawTopLevelAfterNewContent = true;
+		if (topLevel === "newContent") sawNewContent = true;
+	}
+
+	return {
+		keepLatestMediaCreatedAt,
+		keepNewContent,
+		newContentNeedsMaskOrder: keepNewContent && (!sawNewContent || sawTopLevelAfterNewContent),
+	};
+}
+
+/**
+ * Returns the card without the badge keys the selection does not keep. The
+ * card was already projected by the same fields config that `F` names
+ * (`hydrateRows` applies it before appending the badges), so the returned
+ * card satisfies that projection.
+ */
+function stripUnselectedNewContentFields<F extends string>(
+	card: MetadataWithRelation & Partial<MetadataNewContentFields>,
+	selection: ProjectedNewContentSelection,
+): SelectFields<MetadataWithRelation, F>;
+function stripUnselectedNewContentFields(
+	card: MetadataWithRelation & Partial<MetadataNewContentFields>,
+	selection: ProjectedNewContentSelection,
+): unknown {
+	if (!(selection.keepLatestMediaCreatedAt || selection.keepNewContent)) {
+		const { latestMediaCreatedAt: _latestMediaCreatedAt, newContent: _newContent, ...rest } = card;
+
+		return rest;
+	}
+	if (!selection.keepLatestMediaCreatedAt) {
+		const { latestMediaCreatedAt: _latestMediaCreatedAt, ...rest } = card;
+
+		return rest;
+	}
+	if (!selection.keepNewContent) {
+		const { newContent: _newContent, ...rest } = card;
+
+		return rest;
+	}
+
+	return card;
+}
+
+/**
+ * Maps already-projected cards by id for one page. Cards arrive projected by
+ * `config` except the appended badges: unselected badges are stripped once
+ * per unique card instead of running `applyFields` over the whole card a
+ * second time, and when `newContent` was requested before a later top-level
+ * field the mask order is applied instead so key order stays identical.
+ */
+export function projectedCardsById<F extends string>(
+	cards: readonly MetadataWithRelation[],
+	config: ParsedFieldsConfig<F>,
+): Map<string, SelectFields<MetadataWithRelation, F>> {
+	const selection = projectedNewContentSelection(config);
+	const byId = new Map<string, SelectFields<MetadataWithRelation, F>>();
+
+	for (const card of cards) {
+		const projected = selection.newContentNeedsMaskOrder ? applyFields(card, config) : stripUnselectedNewContentFields<F>(card, selection);
+		byId.set(card.id, projected);
+	}
+
+	return byId;
 }
 
 /** Decorates one projected row from its source columns without another query. */

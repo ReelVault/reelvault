@@ -12,12 +12,13 @@ import type {
 } from "@reelvault/sdk/common";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { projectedCardsById } from "@/repositories/catalog/new-content.mapper";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalidation.cache";
 import { assertMetadataExists } from "@/services/users/profiles/metadata-existence.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { toMap, unique } from "@/utils/array/array.utils";
+import { unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -48,10 +49,14 @@ export const userRatingsService = {
 			if (page.data.length === 0) return page;
 
 			const cardFields = parseFields({ fields: pageQuery.fields });
-			const cards = await metadataRepository.findManyByIdsWithRelations(unique(page.data.map((row) => row.metadataId)), undefined, {
+			const metadataIds = unique(page.data.map((row) => row.metadataId));
+			const cards = await metadataRepository.findManyByIdsWithRelations(metadataIds, undefined, {
 				fields: cardFields,
 			});
-			const cardsById = toMap(cards, (card) => card.id);
+			const cardsById = projectedCardsById(cards, cardFields);
+			// A repeated id would share one stripped card object across rows; copy
+			// it per row so rows never alias-mutate each other.
+			const hasDuplicateIds = metadataIds.length !== page.data.length;
 
 			return {
 				...page,
@@ -60,7 +65,7 @@ export const userRatingsService = {
 					const metadata = cardsById.get(row.metadataId);
 					if (!metadata) return projected;
 
-					return { ...projected, metadata: applyFields(metadata, cardFields) };
+					return { ...projected, metadata: hasDuplicateIds ? { ...metadata } : metadata };
 				}),
 			};
 		});

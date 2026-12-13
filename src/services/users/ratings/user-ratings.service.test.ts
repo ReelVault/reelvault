@@ -203,6 +203,55 @@ test("a rated card with nested genre fields returns genre names in genre id orde
 	expect(row && "metadata" in row ? row.metadata : undefined).toEqual({ id: "movie-a", genres: [{ name: "Action" }, { name: "Zebra" }] });
 });
 
+test("a rated card requested with both badges at the end returns them after the other fields", async () => {
+	await seedRatedTitles();
+
+	const result = await userRatingsService.getRatings(
+		{ include: "metadata", fields: "id,title,latestMediaCreatedAt,newContent" },
+		"profile-1",
+	);
+	const [row] = result.data;
+	const card = row && "metadata" in row ? row.metadata : undefined;
+
+	expect<unknown>(card).toEqual({
+		id: "movie-a",
+		title: "Alpha Movie",
+		latestMediaCreatedAt: "2020-06-01T00:00:00.000Z",
+		newContent: null,
+	});
+	expect(Object.keys(card ?? {})).toEqual(["id", "title", "latestMediaCreatedAt", "newContent"]);
+});
+
+test("a rated card requested with only the media timestamp returns it in the requested position and no badge", async () => {
+	await seedRatedTitles();
+
+	const result = await userRatingsService.getRatings({ include: "metadata", fields: "id,latestMediaCreatedAt,title" }, "profile-1");
+	const [row] = result.data;
+	const card = row && "metadata" in row ? row.metadata : undefined;
+
+	expect<unknown>(card).toEqual({
+		id: "movie-a",
+		latestMediaCreatedAt: "2020-06-01T00:00:00.000Z",
+		title: "Alpha Movie",
+	});
+	expect(Object.keys(card ?? {})).toEqual(["id", "latestMediaCreatedAt", "title"]);
+});
+
+test("a rated card requested with only the new-content badge in the middle returns it in the requested position and no timestamp", async () => {
+	await seedRatedTitles();
+
+	const result = await userRatingsService.getRatings({ include: "metadata", fields: "id,newContent,title" }, "profile-1");
+	const [row] = result.data;
+	const card = row && "metadata" in row ? row.metadata : undefined;
+
+	expect<unknown>(card).toEqual({
+		id: "movie-a",
+		newContent: null,
+		title: "Alpha Movie",
+	});
+	expect(Object.keys(card ?? {})).toEqual(["id", "newContent", "title"]);
+});
+
 test("a rated card with nested image fields returns image types and widths in image type order", async () => {
 	await seedRatedTitles();
 
