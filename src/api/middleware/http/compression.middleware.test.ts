@@ -299,3 +299,192 @@ test("compresses a byte body carrying a compressible content type", async () => 
 	expect(res.headers.get("content-encoding")).toBe("gzip");
 	expect(JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8"))).toEqual(payload);
 });
+
+test("serves a small JSON body unencoded with the exact core content type for every Accept-Encoding", async () => {
+	const app = new Elysia().use(compressionMiddleware).get("/small", () => ({ status: "ok" }));
+
+	for (const acceptEncoding of ["gzip", "br", "zstd", "deflate", "*", "gzip, deflate, br, zstd", "identity"]) {
+		const res = await app.handle(new Request("http://localhost/small", { headers: { "accept-encoding": acceptEncoding } }));
+
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toBe("application/json;charset=utf-8");
+		expect(res.headers.get("content-encoding")).toBeNull();
+		expect(res.headers.get("vary")).toBeNull();
+		expect(await res.text()).toBe('{"status":"ok"}');
+	}
+
+	const noEncodingOffered = await app.handle(new Request("http://localhost/small"));
+	expect(noEncodingOffered.headers.get("content-type")).toBe("application/json;charset=utf-8");
+	expect(noEncodingOffered.headers.get("content-encoding")).toBeNull();
+	expect(await noEncodingOffered.text()).toBe('{"status":"ok"}');
+});
+
+test("serves a small JSON body carrying the route-set content type verbatim", async () => {
+	const app = new Elysia().use(compressionMiddleware).get("/small", ({ set }) => {
+		set.headers["content-type"] = "application/json; charset=utf-8";
+
+		return { status: "ok" };
+	});
+
+	const res = await app.handle(new Request("http://localhost/small", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
+	expect(res.headers.get("content-encoding")).toBeNull();
+	expect(await res.text()).toBe('{"status":"ok"}');
+});
+
+test("serves the error-envelope body with its problem content type and status unencoded", async () => {
+	const app = new Elysia().use(compressionMiddleware).get("/missing", ({ set }) => {
+		set.status = 404;
+		set.headers["content-type"] = "application/problem+json";
+
+		return {
+			type: "about:blank",
+			title: "Not Found",
+			status: 404,
+			detail: "gone",
+			instance: "/missing",
+			statusCode: 404,
+			code: "not_found",
+		};
+	});
+
+	const res = await app.handle(new Request("http://localhost/missing", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.status).toBe(404);
+	expect(res.headers.get("content-type")).toBe("application/problem+json");
+	expect(res.headers.get("content-encoding")).toBeNull();
+	const body = await res.json();
+	expect(body.code).toBe("not_found");
+	expect(body.status).toBe(404);
+	expect(body.statusCode).toBe(404);
+	expect(body.title).toBe("Not Found");
+});
+
+test("leaves a large JSON body for an excluded type unencoded with that type verbatim", async () => {
+	const data = "x".repeat(2048);
+	const app = new Elysia().use(compressionMiddleware).get("/large", ({ set }) => {
+		set.headers["content-type"] = "image/png";
+
+		return { data };
+	});
+
+	const res = await app.handle(new Request("http://localhost/large", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-type")).toBe("image/png");
+	expect(res.headers.get("content-encoding")).toBeNull();
+	const body = await res.json();
+	expect(body.data).toBe(data);
+});
+
+test("leaves a large JSON body unencoded with the exact core content type when no encoding is offered", async () => {
+	const data = "x".repeat(2048);
+	const app = new Elysia().use(compressionMiddleware).get("/large", () => ({ data }));
+
+	const res = await app.handle(new Request("http://localhost/large"));
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-type")).toBe("application/json;charset=utf-8");
+	expect(res.headers.get("content-encoding")).toBeNull();
+	const body = await res.json();
+	expect(body.data).toBe(data);
+});
+
+test("serves small string bodies with no content type and no encoding", async () => {
+	const helloBody = "hello";
+	const longBody = "x".repeat(861);
+	const app = new Elysia()
+		.use(compressionMiddleware)
+		.get("/hello", () => helloBody)
+		.get("/long", () => longBody);
+
+	for (const path of ["/hello", "/long"]) {
+		const res = await app.handle(new Request(`http://localhost${path}`, { headers: { "accept-encoding": "gzip" } }));
+
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toBeNull();
+		expect(res.headers.get("content-encoding")).toBeNull();
+	}
+
+	const hello = await app.handle(new Request("http://localhost/hello", { headers: { "accept-encoding": "gzip" } }));
+	expect(await hello.text()).toBe(helloBody);
+	const long = await app.handle(new Request("http://localhost/long", { headers: { "accept-encoding": "gzip" } }));
+	expect(await long.text()).toBe(longBody);
+});
+
+test("leaves a large string body for an excluded type unencoded with that type verbatim", async () => {
+	const body = "y".repeat(2048);
+	const app = new Elysia().use(compressionMiddleware).get("/large", ({ set }) => {
+		set.headers["content-type"] = "image/png";
+
+		return body;
+	});
+
+	const res = await app.handle(new Request("http://localhost/large", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-type")).toBe("image/png");
+	expect(res.headers.get("content-encoding")).toBeNull();
+	expect(await res.text()).toBe(body);
+});
+
+test("serves byte bodies with no added content type unless the route set one", async () => {
+	const small = new TextEncoder().encode("hi!");
+	const large = new TextEncoder().encode("z".repeat(2048));
+	const app = new Elysia()
+		.use(compressionMiddleware)
+		.get("/small", () => small)
+		.get("/small-ct", ({ set }) => {
+			set.headers["content-type"] = "application/json";
+
+			return small;
+		})
+		.get("/large", () => large);
+
+	const smallRes = await app.handle(new Request("http://localhost/small", { headers: { "accept-encoding": "gzip" } }));
+	expect(smallRes.headers.get("content-type")).toBeNull();
+	expect(smallRes.headers.get("content-encoding")).toBeNull();
+	expect(await smallRes.text()).toBe("hi!");
+
+	const typedRes = await app.handle(new Request("http://localhost/small-ct", { headers: { "accept-encoding": "gzip" } }));
+	expect(typedRes.headers.get("content-type")).toBe("application/json");
+	expect(typedRes.headers.get("content-encoding")).toBeNull();
+	expect(await typedRes.text()).toBe("hi!");
+
+	const largeRes = await app.handle(new Request("http://localhost/large", { headers: { "accept-encoding": "gzip" } }));
+	expect(largeRes.headers.get("content-type")).toBeNull();
+	expect(largeRes.headers.get("content-encoding")).toBeNull();
+	expect(await largeRes.text()).toBe("z".repeat(2048));
+});
+
+test("answers status-wrapper small bodies with the wrapper status and the core content type per origin", async () => {
+	const app = new Elysia()
+		.use(compressionMiddleware)
+		.post("/created", ({ status }) => status(202, { ok: true }))
+		.get("/text", ({ status }) => status(201, "created-text"));
+
+	const created = await app.handle(new Request("http://localhost/created", { method: "POST", headers: { "accept-encoding": "gzip" } }));
+	expect(created.status).toBe(202);
+	expect(created.headers.get("content-type")).toBe("application/json;charset=utf-8");
+	expect(created.headers.get("content-encoding")).toBeNull();
+	expect(await created.text()).toBe('{"ok":true}');
+
+	const text = await app.handle(new Request("http://localhost/text", { headers: { "accept-encoding": "gzip" } }));
+	expect(text.status).toBe(201);
+	expect(text.headers.get("content-type")).toBeNull();
+	expect(text.headers.get("content-encoding")).toBeNull();
+	expect(await text.text()).toBe("created-text");
+});
+
+test("answers a 204 status-wrapper object body with no content type and no body", async () => {
+	const app = new Elysia().use(compressionMiddleware).get("/empty", ({ status }) => status(204, { ok: true }));
+
+	const res = await app.handle(new Request("http://localhost/empty", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.status).toBe(204);
+	expect(res.headers.get("content-type")).toBeNull();
+	expect(res.headers.get("content-encoding")).toBeNull();
+	expect(await res.text()).toBe("");
+});
