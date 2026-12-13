@@ -7,7 +7,14 @@ import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-st
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import { insertProfiles, insertPushDevices, insertUsers, selectPushDevices, type TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { deliverPushNotification, type PushNotificationEvent, preloadPushDeliveryTargets } from "./push-delivery.service";
+import {
+	createPushDeliveryBatch,
+	deliverPushNotification,
+	flushPushDeliveryBatch,
+	type PushNotificationEvent,
+	preloadPushDeliveryTargets,
+	queuePushDelivery,
+} from "./push-delivery.service";
 
 const { client } = useTestDatabase();
 
@@ -304,6 +311,89 @@ test("a preloaded device deleted while its batch is in flight still receives the
 
 	expect(batches).toEqual([["ExponentPushToken[device-a]", "ExponentPushToken[device-b]"]]);
 	expect((await selectPushDevices(client())).map((row) => [row.id, row.failureCount])).toEqual([["device-b", 0]]);
+});
+
+/** Seeds `count` account devices `device-<first>` … with tokens naming the same number. */
+function deviceRange(first: number, count: number): Array<{ id: string; token: string }> {
+	return Array.from({ length: count }, (_, index) => {
+		const n = first + index;
+
+		return { id: `device-${n}`, token: `ExponentPushToken[device-${n}]` };
+	});
+}
+
+test("a collected batch packs several events into full batches in queue order", async () => {
+	const devices = deviceRange(0, 205);
+	await insertPushDevices(
+		client(),
+		devices.map((device) => pushDeviceSeed(device.id, "user-1", device.token)),
+	);
+	const batches = stubExpo(answerEvery(OK_TICKET));
+	const batch = createPushDeliveryBatch();
+	queuePushDelivery(batch, { ...PROFILE_EVENT, id: "notification-a" }, devices.slice(0, 100));
+	queuePushDelivery(batch, { ...ACCOUNT_EVENT, id: "notification-b" }, devices.slice(100, 150));
+	queuePushDelivery(batch, { ...ACCOUNT_EVENT, id: "notification-c" }, devices.slice(150));
+	queuePushDelivery(batch, { ...ACCOUNT_EVENT, id: "notification-empty" }, []);
+
+	await flushPushDeliveryBatch(batch);
+
+	expect(batches.map((messages) => messages.length)).toEqual([100, 100, 5]);
+	expect(batches[0]?.[0]).toBe("ExponentPushToken[device-0]");
+	expect(batches[0]?.[99]).toBe("ExponentPushToken[device-99]");
+	expect(batches[1]?.[0]).toBe("ExponentPushToken[device-100]");
+	expect(batches[1]?.[49]).toBe("ExponentPushToken[device-149]");
+	expect(batches[1]?.[99]).toBe("ExponentPushToken[device-199]");
+	expect(batches[2]?.[0]).toBe("ExponentPushToken[device-200]");
+	expect(batches[2]?.[4]).toBe("ExponentPushToken[device-204]");
+});
+
+test("tickets after a batch boundary apply to the device at their own position", async () => {
+	const devices = deviceRange(0, 105);
+	const seeds = devices.map((device) => pushDeviceSeed(device.id, "user-1", device.token));
+	seeds[100] = pushDeviceSeed("device-100", "user-1", "ExponentPushToken[device-100]", null, 0);
+	seeds[101] = pushDeviceSeed("device-101", "user-1", "ExponentPushToken[device-101]", null, 4);
+	seeds[102] = pushDeviceSeed("device-102", "user-1", "ExponentPushToken[device-102]", null, 2);
+	seeds[103] = pushDeviceSeed("device-103", "user-1", "ExponentPushToken[device-103]", null, 3);
+	seeds[104] = pushDeviceSeed("device-104", "user-1", "ExponentPushToken[device-104]", null, 1);
+	await insertPushDevices(client(), seeds);
+	const batches = stubExpo((messages) =>
+		Promise.resolve(
+			messages.map((message) => {
+				if (message.to === "ExponentPushToken[device-100]") return DEVICE_NOT_REGISTERED_TICKET;
+				if (message.to === "ExponentPushToken[device-101]") return INVALID_CREDENTIALS_TICKET;
+				if (message.to === "ExponentPushToken[device-102]") return MESSAGE_TOO_BIG_TICKET;
+				if (message.to === "ExponentPushToken[device-104]") return INVALID_CREDENTIALS_TICKET;
+
+				return OK_TICKET;
+			}),
+		),
+	);
+	const batch = createPushDeliveryBatch();
+	queuePushDelivery(batch, { ...ACCOUNT_EVENT, id: "notification-a" }, devices.slice(0, 100));
+	queuePushDelivery(batch, { ...ACCOUNT_EVENT, id: "notification-b" }, devices.slice(100));
+
+	await flushPushDeliveryBatch(batch);
+
+	expect(batches.map((messages) => messages.length)).toEqual([100, 5]);
+	const boundaryRows = (await selectPushDevices(client()))
+		.filter((row) => ["device-100", "device-101", "device-102", "device-103", "device-104"].includes(row.id))
+		.toSorted((a, b) => a.id.localeCompare(b.id));
+	expect(boundaryRows.map((row) => [row.id, row.failureCount])).toEqual([
+		["device-102", 2],
+		["device-103", 0],
+		["device-104", 2],
+	]);
+});
+
+test("a queued event without preloaded targets reaches the same devices as the per-event lookup", async () => {
+	await seedThreeDevices(client());
+	const batches = stubExpo(answerEvery(OK_TICKET));
+	const batch = createPushDeliveryBatch();
+	queuePushDelivery(batch, PROFILE_EVENT);
+
+	await flushPushDeliveryBatch(batch);
+
+	expect(batches).toEqual([["ExponentPushToken[device-a]"]]);
 });
 
 test("a failed Expo request leaves every device registered", async () => {

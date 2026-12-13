@@ -924,6 +924,30 @@ describe("notificationsService fan-out push delivery", () => {
 		});
 		expect(await storedNotifications()).toHaveLength(2);
 	});
+
+	test("an account fan-out packs two recipients into full batches of at most one hundred messages", async () => {
+		systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", true);
+		const padded = (index: number): string => String(index).padStart(2, "0");
+		await insertPushDevices(db.client(), [
+			...Array.from({ length: 60 }, (_, index) =>
+				pushDeviceSeed(`user-device-${padded(index)}`, "user-1", `ExponentPushToken[user-${padded(index)}]`),
+			),
+			...Array.from({ length: 60 }, (_, index) =>
+				pushDeviceSeed(`admin-device-${padded(index)}`, "admin-1", `ExponentPushToken[admin-${padded(index)}]`),
+			),
+		]);
+		const batches = stubExpoPush();
+
+		await notificationsService.createForUsers(["user-1", "admin-1"], { type: "update_available", title: "Update", data: {} });
+		await waitForPushMessages(batches, 120);
+
+		expect(batches.map((messages) => messages.length)).toEqual([100, 20]);
+		const tokens = batches.flat().map((message) => message.to);
+		expect(tokens[59]).toBe("ExponentPushToken[user-59]");
+		expect(tokens[60]).toBe("ExponentPushToken[admin-00]");
+		expect(tokens[99]).toBe("ExponentPushToken[admin-39]");
+		expect(tokens[119]).toBe("ExponentPushToken[admin-59]");
+	});
 });
 
 describe("notificationsService fan-out push guards", () => {

@@ -29,6 +29,31 @@ const PUSH_BODY = "You have a new notification.";
 
 export type PushNotificationEvent = Pick<NotificationEvent, "id" | "userId" | "profileId" | "type" | "link">;
 
+/** One queued message with the event it belongs to, so tickets map back to their device positionally. */
+interface QueuedPushMessage {
+	event: PushNotificationEvent;
+	device: PushDeliveryTarget;
+}
+
+/**
+ * Push messages collected across one fan-out dispatch and sent afterwards in batches of at most
+ * `EXPO_PUSH_MAX_MESSAGES`. An entry without targets resolves its devices at flush time, exactly as
+ * the per-event lookup did when no targets were preloaded.
+ */
+export interface PushDeliveryBatch {
+	entries: Array<{ event: PushNotificationEvent; targets?: readonly PushDeliveryTarget[] | undefined }>;
+}
+
+export function createPushDeliveryBatch(): PushDeliveryBatch {
+	return { entries: [] };
+}
+
+/** Queues one event's devices for the next batch flush. A known-empty target list queues nothing. */
+export function queuePushDelivery(batch: PushDeliveryBatch, event: PushNotificationEvent, targets?: readonly PushDeliveryTarget[]): void {
+	if (targets?.length === 0) return;
+	batch.entries.push({ event, targets });
+}
+
 function buildMessage(event: PushNotificationEvent, token: string): ExpoPushMessage {
 	return {
 		to: token,
@@ -89,35 +114,136 @@ export async function deliverPushNotification(
 
 	const targets =
 		preloadedTargets ?? (await pushDevicesRepository.listDeliveryTargets({ userId: event.userId, profileId: event.profileId }));
-	for (let offset = 0; offset < targets.length; offset += EXPO_PUSH_MAX_MESSAGES) {
-		await sendBatch(event, targets.slice(offset, offset + EXPO_PUSH_MAX_MESSAGES));
+	const messages = targets.map((device) => ({ event, device }));
+	for (let offset = 0; offset < messages.length; offset += EXPO_PUSH_MAX_MESSAGES) {
+		const failures = await sendChunk(messages.slice(offset, offset + EXPO_PUSH_MAX_MESSAGES));
+		const failure = failures[0];
+		if (failure) throw failure.error;
 	}
 }
 
-async function sendBatch(event: PushNotificationEvent, batch: readonly PushDeliveryTarget[]): Promise<void> {
+/**
+ * Sends every queued message in batches of at most `EXPO_PUSH_MAX_MESSAGES`, in queue order. A database
+ * failure stops only its own event (its later messages are skipped, as the per-event path skipped its
+ * remaining batches); the failure is logged once for that event and never thrown.
+ */
+export async function flushPushDeliveryBatch(batch: PushDeliveryBatch): Promise<void> {
+	if (batch.entries.length === 0) return;
+	if (!systemSettingsStore.get("notifications.pushEnabled")) return;
+
+	const messages: QueuedPushMessage[] = [];
+	for (const entry of batch.entries) {
+		const targets = await resolveEntryTargets(entry);
+		if (!targets) continue;
+		for (const device of targets) messages.push({ event: entry.event, device });
+	}
+
+	const failedEvents = new Set<PushNotificationEvent>();
+	for (let offset = 0; offset < messages.length; offset += EXPO_PUSH_MAX_MESSAGES) {
+		const chunk = messages.slice(offset, offset + EXPO_PUSH_MAX_MESSAGES).filter((message) => !failedEvents.has(message.event));
+		if (chunk.length === 0) continue;
+		const failures = await sendChunk(chunk);
+		for (const failure of failures) {
+			failedEvents.add(failure.event);
+			logger.warn("Push delivery failed", { error: sanitizeLogValue(failure.error), type: failure.event.type });
+		}
+	}
+}
+
+async function resolveEntryTargets(entry: PushDeliveryBatch["entries"][number]): Promise<readonly PushDeliveryTarget[] | undefined> {
+	if (entry.targets !== undefined) return entry.targets;
+
+	try {
+		return await pushDevicesRepository.listDeliveryTargets({ userId: entry.event.userId, profileId: entry.event.profileId });
+	} catch (error) {
+		logger.warn("Push delivery failed", { error: sanitizeLogValue(error), type: entry.event.type });
+
+		return undefined;
+	}
+}
+
+interface ChunkFailure {
+	event: PushNotificationEvent;
+	error: unknown;
+}
+
+/**
+ * Sends one batch of at most `EXPO_PUSH_MAX_MESSAGES` and applies its tickets positionally. A rejected
+ * request warns once per event run inside the batch and fails no device. A database failure while
+ * applying one event's tickets is returned for that event; later runs still apply.
+ */
+async function sendChunk(messages: readonly QueuedPushMessage[]): Promise<ChunkFailure[]> {
 	let tickets: ExpoPushTicket[];
 	try {
 		tickets = await expoPushTransport.send(
-			batch.map((device) => buildMessage(event, device.token)),
+			messages.map((message) => buildMessage(message.event, message.device.token)),
 			AbortSignal.timeout(PUSH_REQUEST_TIMEOUT_MS),
 		);
 	} catch (error) {
-		logger.warn("Push batch was not accepted by Expo", { error: sanitizeLogValue(error), count: batch.length, type: event.type });
+		warnBatchFailure(messages, error);
 
-		return;
+		return [];
 	}
+
+	const failures: ChunkFailure[] = [];
+	for (let index = 0; index < messages.length; ) {
+		const runEnd = runEndIndex(messages, index);
+		const failure = await applyRunTickets(messages, index, runEnd, tickets);
+		if (failure) failures.push(failure);
+		index = runEnd;
+	}
+
+	return failures;
+}
+
+/** The end of the consecutive run of one event starting at `start`. */
+function runEndIndex(messages: readonly QueuedPushMessage[], start: number): number {
+	const event = messages[start]?.event;
+	let end = start + 1;
+	while (end < messages.length && messages[end]?.event === event) end++;
+
+	return end;
+}
+
+/** Warns once per event run in a rejected batch, with that run's message count, as the per-event path did. */
+function warnBatchFailure(messages: readonly QueuedPushMessage[], error: unknown): void {
+	const sanitized = sanitizeLogValue(error);
+	for (let index = 0; index < messages.length; ) {
+		const runEnd = runEndIndex(messages, index);
+		const message = messages[index];
+		if (message) logger.warn("Push batch was not accepted by Expo", { error: sanitized, count: runEnd - index, type: message.event.type });
+		index = runEnd;
+	}
+}
+
+/** Applies the tickets of one event run; accepted devices are cleared in one statement after the run. */
+async function applyRunTickets(
+	messages: readonly QueuedPushMessage[],
+	start: number,
+	end: number,
+	tickets: readonly ExpoPushTicket[],
+): Promise<ChunkFailure | undefined> {
+	const first = messages[start];
+	if (!first) return undefined;
 
 	const okIds: string[] = [];
-	for (const [index, device] of batch.entries()) {
-		const ticket = tickets[index];
-		if (!ticket) continue;
-		if (ticket.status === "ok") {
-			okIds.push(device.id);
-			continue;
+	try {
+		for (let index = start; index < end; index++) {
+			const message = messages[index];
+			const ticket = tickets[index];
+			if (!(message && ticket)) continue;
+			if (ticket.status === "ok") {
+				okIds.push(message.device.id);
+				continue;
+			}
+			await applyErrorTicket(message.device.id, ticket, message.event.type);
 		}
-		await applyErrorTicket(device.id, ticket, event.type);
+		if (okIds.length > 0) await pushDevicesRepository.clearFailures(okIds);
+	} catch (error) {
+		return { event: first.event, error };
 	}
-	if (okIds.length > 0) await pushDevicesRepository.clearFailures(okIds);
+
+	return undefined;
 }
 
 /** Updates the device from one error ticket. Only token-level answers from Expo change the device row. */
@@ -143,5 +269,12 @@ async function applyErrorTicket(deviceId: string, ticket: Extract<ExpoPushTicket
 export function dispatchPushCatching(event: PushNotificationEvent, preloadedTargets?: readonly PushDeliveryTarget[]): void {
 	detachCatching(deliverPushNotification(event, preloadedTargets), (error) => {
 		logger.warn("Push delivery failed", { error: sanitizeLogValue(error), type: event.type });
+	});
+}
+
+/** Best-effort flush of one collected fan-out batch, detached exactly as the per-event dispatch was. */
+export function dispatchPushBatchCatching(batch: PushDeliveryBatch): void {
+	detachCatching(flushPushDeliveryBatch(batch), (error) => {
+		logger.warn("Push delivery failed", { error: sanitizeLogValue(error) });
 	});
 }
