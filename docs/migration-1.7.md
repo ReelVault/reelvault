@@ -171,7 +171,7 @@ A coverage test compares the left column with the old route table and the right 
 | `POST /libraries/scan`                                                           | `POST /libraries/bulk-scan` `{ ids \| all }`                             |
 | `POST /libraries/:id/scan`                                                       | `POST /libraries/:id/scan` (`202`)                                       |
 | `POST /libraries/:id/scan/cancel`                                                | `DELETE /libraries/:id/scan`                                             |
-| **NEW**                                                                          | `GET /libraries/:id/scan` (progress of the current scan)                 |
+| **NEW**                                                                          | `GET /libraries/:id?include=scan` (progress of the current scan)         |
 | `POST /libraries/:id/paths/:pathId/scan`                                         | =                                                                        |
 | `POST/DELETE /libraries/:id/image`                                               | `PUT/DELETE /libraries/:id/image`                                        |
 | `GET/PUT/DELETE /libraries/:id/icon`                                             | =                                                                        |
@@ -197,7 +197,7 @@ A coverage test compares the left column with the old route table and the right 
 | `GET /playback-sessions/mine`                                                                                    | `GET /me/playback-sessions`                                                                                   |
 | `DELETE /playback-sessions/mine`                                                                                 | `POST /me/playback-sessions/bulk-delete` `{ all: true }`                                                      |
 | **NEW**                                                                                                          | `GET /playback-sessions/:id` (`include=transcode,diagnostics`), `GET /me/playback-limits`                     |
-| `POST /playback-sessions/:id/switch`                                                                             | `PATCH /playback-sessions/:id` (track or quality change; confirm in code whether it is a state change)        |
+| `POST /playback-sessions/:id/switch`                                                                             | = `POST /playback-sessions/:id/switch` (a replacement session, not a state change)                            |
 | `POST /playback-sessions/:id/seek`, `/heartbeat`                                                                 | =                                                                                                             |
 | `GET /playback-sessions/:id/transcode-progress`, `/diagnostics`                                                  | = (parity with `include`)                                                                                     |
 | `GET /playback-sessions/:id/playlist`, `/segments/:segment`                                                      | = (HLS data plane)                                                                                            |
