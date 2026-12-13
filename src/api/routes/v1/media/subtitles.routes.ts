@@ -18,7 +18,6 @@ import { IdParams, ProviderIdParams } from "@/api/schemas/common/route-params.sc
 import { SubtitleWithFlagsSchema } from "@/api/schemas/media/media-file-technical.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
-import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { SUBTITLE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { subtitlesService } from "@/modules/subtitles/core/subtitles.service";
 import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
@@ -99,7 +98,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			const content = await subtitlesService.getContent(params.id, request.signal);
 
 			return binaryFileResponse(content.file, content.contentType, SUBTITLE_CACHE_CONTROL, headers["if-none-match"], {
-				headers: headersFromRecord(set.headers),
+				headers: set.headers,
 			});
 		},
 		{

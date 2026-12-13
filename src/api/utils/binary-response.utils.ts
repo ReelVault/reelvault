@@ -24,11 +24,26 @@ interface BinaryHeadersInit {
 	contentType: string;
 	etag: string | undefined;
 	cacheControl: string;
-	extraHeaders?: HeadersInit | undefined;
+	extraHeaders?: HeadersInit | Record<string, unknown> | undefined;
 }
 
 function binaryHeaders({ contentType, etag, cacheControl, extraHeaders }: BinaryHeadersInit): Headers {
-	const headers = new Headers(extraHeaders);
+	// A Headers instance or tuple list is copied natively; a plain record
+	// (Elysia's `set.headers`) is set field by field in the same pass, keeping
+	// only its string values — the filter `headersFromRecord` applied before
+	// the copy this replaces.
+	let headers: Headers;
+	if (extraHeaders instanceof Headers || Array.isArray(extraHeaders)) {
+		headers = new Headers(extraHeaders);
+	} else {
+		headers = new Headers();
+		if (extraHeaders) {
+			for (const key of Object.keys(extraHeaders)) {
+				const value = extraHeaders[key];
+				if (typeof value === "string") headers.set(key, value);
+			}
+		}
+	}
 	headers.set("Content-Type", contentType);
 	headers.set("Cache-Control", cacheControl);
 	// Preserve a Vary the caller already carried (CORS writes `Origin`); the
@@ -45,7 +60,7 @@ export interface BinaryResponseOptions {
 	 * from `set.headers`). The helper's own ETag/Cache-Control/Vary/Content-Type
 	 * always win on conflict.
 	 */
-	headers?: HeadersInit | undefined;
+	headers?: HeadersInit | Record<string, unknown> | undefined;
 	/** Strong validator supplied by a content-addressed cache, in quotes. */
 	etag?: string | undefined;
 	/**

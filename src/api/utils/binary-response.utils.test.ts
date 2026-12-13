@@ -128,6 +128,29 @@ describe("binaryFileResponse", () => {
 	});
 });
 
+test("a headers record drops its non-string values and keeps its string extras", () => {
+	const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, null, {
+		headers: { "access-control-allow-origin": "*", vary: "Origin", "x-missing": undefined, "x-count": 42 },
+	});
+
+	expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+	expect(response.headers.get("Vary")).toBe("Origin, Accept-Encoding");
+	expect(response.headers.get("x-missing")).toBeNull();
+	expect(response.headers.get("x-count")).toBeNull();
+	expect(response.headers.get("Cache-Control")).toBe(CACHE_CONTROL);
+	expect(response.headers.get("ETag")).toBe(ETAG);
+});
+
+test("extras supplied as a Headers instance do not override the binary headers", () => {
+	const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, null, {
+		headers: new Headers({ "access-control-allow-origin": "*", "cache-control": "public, max-age=1" }),
+	});
+
+	expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+	expect(response.headers.get("Cache-Control")).toBe(CACHE_CONTROL);
+	expect(response.headers.get("ETag")).toBe(ETAG);
+});
+
 test("a quote, a backslash and a line break in a filename cannot break out of the Content-Disposition value", () => {
 	const response = attachmentResponse("body", { filename: 'a"b\\c\r\nSet-Cookie: x=1.zip', contentType: "application/zip" });
 

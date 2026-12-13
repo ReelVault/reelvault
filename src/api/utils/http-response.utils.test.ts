@@ -1,5 +1,33 @@
 import { describe, expect, test } from "bun:test";
-import { mergeVary } from "./http-response.utils";
+import { headersFromRecord, mergeVary } from "./http-response.utils";
+
+describe("headersFromRecord", () => {
+	test("carries only the string-valued entries of a headers record", () => {
+		const headers = headersFromRecord({
+			"access-control-allow-origin": "*",
+			vary: "Origin",
+			"x-empty": "",
+			"x-missing": undefined,
+			status: 200,
+			"x-flag": true,
+			"x-list": ["a"],
+			"x-null": null,
+		});
+
+		expect(headers.get("access-control-allow-origin")).toBe("*");
+		expect(headers.get("vary")).toBe("Origin");
+		expect(headers.get("x-empty")).toBe("");
+		expect(headers.get("x-missing")).toBeNull();
+		expect(headers.get("status")).toBeNull();
+		expect(headers.get("x-flag")).toBeNull();
+		expect(headers.get("x-list")).toBeNull();
+		expect(headers.get("x-null")).toBeNull();
+	});
+
+	test("returns no headers for an empty record", () => {
+		expect([...headersFromRecord({}).keys()]).toEqual([]);
+	});
+});
 
 describe("mergeVary", () => {
 	test("returns the required fields when no Vary is set", () => {

@@ -7,7 +7,6 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limi
 import { BinaryNotModifiedSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { ImageIdParams } from "@/api/schemas/common/route-params.schema";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
-import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { imagesService } from "@/modules/images/images.service";
 
 // Variants are content-addressed by image id, requested options and source
@@ -37,7 +36,7 @@ export const imagesRoutes = new Elysia({
 			const image = await imagesService.getOptimizedById(params.imageId, imageQuery, request.signal);
 
 			return binaryFileResponse(image.file, image.contentType, IMAGE_CACHE_CONTROL, headers["if-none-match"], {
-				headers: headersFromRecord(set.headers),
+				headers: set.headers,
 				etag: image.etag,
 				lastModifiedMs: image.lastModifiedMs,
 				ifModifiedSince: headers["if-modified-since"],
