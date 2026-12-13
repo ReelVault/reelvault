@@ -25,13 +25,11 @@ export function isVideoFile(path: string): boolean {
 }
 
 export function normalizePath(path: string): string {
-	// Most catalog paths are already forward-slashed with single separators; one
-	// scan decides, and only a path that needs rewriting pays for the regex passes.
-	for (let index = 0; index < path.length; index++) {
-		const code = path.charCodeAt(index);
-		if (code === 92 /* \ */ || (code === 47 /* / */ && path.charCodeAt(index + 1) === 47)) {
-			return path.replaceAll(BACKSLASH_REGEX, "/").replaceAll(MULTI_SLASH_REGEX, "/");
-		}
+	// Most catalog paths are already forward-slashed with single separators; the
+	// native searches decide (any backslash, or two consecutive slashes), and
+	// only a path that needs rewriting pays for the regex passes.
+	if (path.includes("\\") || path.includes("//")) {
+		return path.replaceAll(BACKSLASH_REGEX, "/").replaceAll(MULTI_SLASH_REGEX, "/");
 	}
 
 	return path;

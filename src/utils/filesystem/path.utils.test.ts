@@ -281,6 +281,40 @@ describe("normalizePath", () => {
 		expect(normalizePath("/var///log////app.log")).toBe("/var/log/app.log");
 		expect(normalizePath("path/to//something")).toBe("path/to/something");
 	});
+
+	test("leaves paths with single separators and no backslashes untouched", () => {
+		const cases: Array<readonly [string, string]> = [
+			["/media/movies/file.mkv", "/media/movies/file.mkv"],
+			["/", "/"],
+			["", ""],
+			["movies/file.mkv", "movies/file.mkv"],
+			["/media/movies/", "/media/movies/"],
+			["../movies/file.mkv", "../movies/file.mkv"],
+			["/a/b/../c/file.mkv", "/a/b/../c/file.mkv"],
+			["./movies/file.mkv", "./movies/file.mkv"],
+			["/média/película/ファイル.mkv", "/média/película/ファイル.mkv"],
+			["/media/🎬 movie/film.mkv", "/media/🎬 movie/film.mkv"],
+		];
+
+		for (const [path, expected] of cases) expect(normalizePath(path)).toBe(expected);
+	});
+
+	test("rewrites backslashes and repeated separators in mixed paths", () => {
+		const cases: Array<readonly [string, string]> = [
+			["/var//log/app.log", "/var/log/app.log"],
+			["/var///log/app.log", "/var/log/app.log"],
+			["path/to//", "path/to/"],
+			["//", "/"],
+			[String.raw`C:\x`, "C:/x"],
+			[String.raw`a\b\c.mkv`, "a/b/c.mkv"],
+			[String.raw`C:\media//movies\\file.mkv`, "C:/media/movies/file.mkv"],
+			[String.raw`..\movies\file.mkv`, "../movies/file.mkv"],
+			["/media/🎬 movie//film.mkv", "/media/🎬 movie/film.mkv"],
+			["a\\", "a/"],
+		];
+
+		for (const [path, expected] of cases) expect(normalizePath(path)).toBe(expected);
+	});
 });
 
 describe("path confinement", () => {
