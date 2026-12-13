@@ -93,6 +93,22 @@ test("an auto library keeps refreshing on a scheduled trigger", async () => {
 	});
 });
 
+test("a scheduled refresh follows the policy of the title's first file, not its lowest path", async () => {
+	await seedPolicy("never", "path");
+	const client = db.client();
+	const [base] = await client.select().from(schema.mediaFiles).where(eq(schema.mediaFiles.metadataId, "movie-1"));
+	if (!base) throw new Error("Expected the seeded media file");
+	await client.insert(schema.mediaFiles).values({
+		libraryId: base.libraryId,
+		metadataId: "movie-1",
+		movieId: base.movieId,
+		filePath: "/aaa/movie.mkv",
+		fileName: "movie.mkv",
+	});
+
+	await expect(refresh("scheduled")).resolves.toEqual({ result: { metadataId: "movie-1", providerId: "tmdb" }, calls: [] });
+});
+
 test("an explicit single-id refresh still refreshes a never library", async () => {
 	await seedPolicy("never", "path");
 

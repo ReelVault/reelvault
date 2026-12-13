@@ -250,6 +250,83 @@ describe("metadata refresh service: child image operation", () => {
 	});
 });
 
+describe("metadata refresh service: language threading", () => {
+	test("resolves the library language once for every provider fetch and the season sync in one refresh", async () => {
+		let resolveCount = 0;
+		const fetchLanguages: Array<string | undefined> = [];
+		const seasonLanguages: Array<string | undefined> = [];
+		const dependencies = createDependencies();
+		dependencies.findMetadata = async () => ({
+			id: "tv-lang-1",
+			type: "tv_show",
+			primaryProviderId: "active-provider",
+			providers: [
+				{ name: "offline-provider", externalId: "offline-1" },
+				{ name: "active-provider", externalId: "external-1" },
+			],
+		});
+		dependencies.resolveLanguage = () => {
+			resolveCount++;
+
+			return Promise.resolve("pl");
+		};
+		dependencies.fetchProviderDetails = (_providerId, _type, externalId, _metadataId, language) => {
+			fetchLanguages.push(language);
+
+			return Promise.resolve({ externalId, title: "Show", releaseDate: "2024-01-01" });
+		};
+		dependencies.syncSeasonsAndEpisodes = (_metadataId, _providerName, _metadata, _providers, language) => {
+			seasonLanguages.push(language);
+
+			return Promise.resolve([]);
+		};
+		dependencies.enqueueImages = () => Promise.resolve();
+
+		await new MetadataRefreshService(dependencies).refresh("tv-lang-1");
+
+		expect(resolveCount).toBe(1);
+		expect(fetchLanguages).toEqual(["pl", "pl"]);
+		expect(seasonLanguages).toEqual(["pl"]);
+	});
+
+	test("does not resolve the language when every provider result is prefetched", async () => {
+		let resolveCount = 0;
+		let fetched = false;
+		let persistedTitle: unknown;
+		const dependencies = createDependencies();
+		dependencies.findMetadata = async () => ({
+			id: "metadata-1",
+			type: "movie",
+			providers: [{ name: "active-provider", externalId: "external-1" }],
+		});
+		dependencies.resolveLanguage = () => {
+			resolveCount++;
+
+			return Promise.resolve("pl");
+		};
+		dependencies.fetchProviderDetails = (_providerId, _type, externalId) => {
+			fetched = true;
+
+			return Promise.resolve({ externalId, title: "Fetched", releaseDate: "2024-01-01" });
+		};
+		dependencies.transformMetadata = async (candidate) => candidate;
+		dependencies.updateMetadata = (_metadataId, values) => {
+			persistedTitle = values.title;
+
+			return Promise.resolve();
+		};
+
+		const result = await new MetadataRefreshService(dependencies).refresh("metadata-1", {
+			prefetchedProviders: { "active-provider": { externalId: "external-1", title: "Prefetched", releaseDate: "2024-01-01" } },
+		});
+
+		expect(resolveCount).toBe(0);
+		expect(fetched).toBe(false);
+		expect(persistedTitle).toBe("Prefetched");
+		expect(result).toEqual({ metadataId: "metadata-1", providerId: "active-provider" });
+	});
+});
+
 describe("metadata refresh service: locked fields", () => {
 	test("keeps locked fields out of the metadata update and hands the lock list to relation and credit sync", async () => {
 		const dependencies = createDependencies();

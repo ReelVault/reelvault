@@ -17,8 +17,9 @@ export async function updateRefreshedMetadata(metadataId: string, values: Partia
 export const metadataRefreshService = new MetadataRefreshService({
 	findMetadata: async (metadataId) => await metadataRepository.findProviderDetails(metadataId),
 	getLockedFields: async (metadataId) => await metadataRepository.getLockedFields(metadataId),
-	fetchProviderDetails: async (providerId, type, externalId, metadataId) =>
-		await providerService.fetchDetailsByProvider(providerId, type, externalId, { language: await resolveMetadataLanguage(metadataId) }),
+	resolveLanguage: async (metadataId) => await resolveMetadataLanguage(metadataId),
+	fetchProviderDetails: async (providerId, type, externalId, _metadataId, language) =>
+		await providerService.fetchDetailsByProvider(providerId, type, externalId, { language }),
 	transformMetadata: async (candidate) => await pluginHookBus.run(PLUGIN_HOOK_NAMES.metadataSave, candidate),
 	updateMetadata: updateRefreshedMetadata,
 	syncCredits: (metadataId, providerName, metadata, lockedFields) => {
@@ -28,12 +29,8 @@ export const metadataRefreshService = new MetadataRefreshService({
 		await metadataPersistenceRepository.syncMetadataRelations(metadataId, providerName, metadata, lockedFields);
 	},
 	// Seasons and episodes in the same library language as the series details above.
-	syncSeasonsAndEpisodes: async (metadataId, _providerName, metadata, providers) =>
-		await syncSeasonsAndEpisodes(
-			metadataId,
-			metadata.seasons,
-			seasonEpisodesFetcher(mapProviderLinks(providers), await resolveMetadataLanguage(metadataId)),
-		),
+	syncSeasonsAndEpisodes: async (metadataId, _providerName, metadata, providers, language) =>
+		await syncSeasonsAndEpisodes(metadataId, metadata.seasons, seasonEpisodesFetcher(mapProviderLinks(providers), language)),
 	publishRefreshed: (metadataId, correlationId) => pluginEventBus.publish("metadata.refreshed", { metadataId, correlationId }),
 	enqueueImages: async (data, scheduling) => {
 		await enqueueImageProcessing(data, scheduling);

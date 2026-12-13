@@ -73,11 +73,7 @@ const defaultDependencies: ServiceDependencies = {
 	getLibraryTarget: (libraryId) => imageRepository.getLibraryTarget(libraryId),
 	replaceLibraryImage: (libraryId, image) => imageRepository.replaceLibraryImage(libraryId, image),
 	fileExists: (path) => fileExists(path),
-	findMediaPathForMetadata: async (metadataId) => {
-		const files = await mediaRepository.findRootsByMetadataId(metadataId);
-
-		return files.find((file) => file.filePath)?.filePath;
-	},
+	findMediaPathForMetadata: async (metadataId) => await mediaRepository.findFirstFilePathByMetadataId(metadataId),
 	getIoConcurrency: () => systemResourcesService.getIoConcurrency(),
 	downloadAndPrepare: (url, target, variant, imageType, options) =>
 		imageDownloadPipeline.downloadAndPrepare(url, target, variant, imageType, options),

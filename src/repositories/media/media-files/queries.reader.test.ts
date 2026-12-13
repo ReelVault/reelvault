@@ -6,6 +6,7 @@ import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import type { TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { findMediaFileActionCounts } from "./action-counts.reader";
+import { findFirstFilePathByMetadataId, findPathsAndLibrariesByMetadataId } from "./metadata-paths.reader";
 import { findDownloadSourceById, findIdByFilePath, findIdentityWithLibrary, findMany } from "./queries.reader";
 
 const db = useTestDatabase();
@@ -156,6 +157,77 @@ describe("projected stream counts", () => {
 		for (const row of rows) {
 			expect(Object.keys(row).toSorted()).toEqual(["audioStreamCount", "id", "subtitleCount"]);
 		}
+	});
+});
+
+describe("findPathsAndLibrariesByMetadataId", () => {
+	test("returns only the path and library of every file of the title in one narrow statement", async () => {
+		const client = db.client();
+		const firstId = await insertMovieMediaFile(client, "/media/proj-first.mkv", "proj-meta");
+		const [base] = await client.select().from(schema.mediaFiles).where(eq(schema.mediaFiles.id, firstId));
+		if (!base) throw new Error("The fixture did not insert a media file");
+		await client.insert(schema.mediaFiles).values({
+			libraryId: base.libraryId,
+			metadataId: "proj-meta",
+			movieId: base.movieId,
+			filePath: "/media/proj-second.mkv",
+			fileName: "proj-second.mkv",
+		});
+		statements = [];
+
+		const rows = await findPathsAndLibrariesByMetadataId("proj-meta");
+
+		expect(rows).toEqual([
+			{ filePath: "/media/proj-first.mkv", libraryId: base.libraryId },
+			{ filePath: "/media/proj-second.mkv", libraryId: base.libraryId },
+		]);
+		expect(statements).toHaveLength(1);
+		expect(statements[0]).toContain("file_path");
+		expect(statements[0]).toContain("library_id");
+		expect(statements[0]).not.toContain("format_name");
+		expect(statements[0]).not.toContain("file_name");
+	});
+
+	test("returns an empty list for a title without files", async () => {
+		expect(await findPathsAndLibrariesByMetadataId("proj-empty-meta")).toEqual([]);
+	});
+});
+
+describe("findFirstFilePathByMetadataId", () => {
+	test("returns the first inserted file's path for a title with many files", async () => {
+		const client = db.client();
+		const firstId = await insertMovieMediaFile(client, "/media/first-file.mkv", "first-meta");
+		const [base] = await client.select().from(schema.mediaFiles).where(eq(schema.mediaFiles.id, firstId));
+		if (!base) throw new Error("The fixture did not insert a media file");
+		await client.insert(schema.mediaFiles).values({
+			libraryId: base.libraryId,
+			metadataId: "first-meta",
+			movieId: base.movieId,
+			filePath: "/aaa/second-file.mkv",
+			fileName: "second-file.mkv",
+		});
+
+		expect(await findFirstFilePathByMetadataId("first-meta")).toBe("/media/first-file.mkv");
+	});
+
+	test("returns undefined for a title without files", async () => {
+		expect(await findFirstFilePathByMetadataId("first-empty-meta")).toBeUndefined();
+	});
+
+	test("skips an empty path and returns the next file's path", async () => {
+		const client = db.client();
+		const firstId = await insertMovieMediaFile(client, "", "first-empty-path-meta");
+		const [base] = await client.select().from(schema.mediaFiles).where(eq(schema.mediaFiles.id, firstId));
+		if (!base) throw new Error("The fixture did not insert a media file");
+		await client.insert(schema.mediaFiles).values({
+			libraryId: base.libraryId,
+			metadataId: "first-empty-path-meta",
+			movieId: base.movieId,
+			filePath: "/media/real-file.mkv",
+			fileName: "real-file.mkv",
+		});
+
+		expect(await findFirstFilePathByMetadataId("first-empty-path-meta")).toBe("/media/real-file.mkv");
 	});
 });
 

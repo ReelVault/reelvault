@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { ImageOwnerTarget, PersistedImageInput } from "@/repositories/images/images.repository";
 import { readImageManifest } from "@/services/images/image-manifest.utils";
 import { createSemaphore } from "@/utils/async/promise.utils";
 import type { CatalogImageType } from "@/utils/images/image-storage.utils";
+import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { ImageProcessingService } from "./image-processing.service";
+import { ImageProcessingService, imageProcessingService } from "./image-processing.service";
 import type { UploadedImage } from "./image-upload.service";
 
 const PERSISTED: PersistedImageInput = {
@@ -703,5 +705,27 @@ describe("ImageProcessingService threaded artwork policy", () => {
 		expect(spies.mediaPathLookups).toEqual([]);
 		expect(spies.downloads).toEqual([]);
 		expect(spies.replaced).toEqual([]);
+	});
+});
+
+describe("ImageProcessingService default media path lookup", () => {
+	test("a title without files takes the download artwork policy", async () => {
+		expect(await imageProcessingService.resolveArtworkPolicyForMetadata("title-without-files")).toBe("download");
+	});
+
+	test("a title whose first file sits under a none path takes the none policy even when a lower path sits elsewhere", async () => {
+		await seedArtworkPolicy("none", "path");
+		const firstId = await insertMovieMediaFile(db.client(), "/media/first.mkv", "artwork-first-title");
+		const [base] = await db.client().select().from(schema.mediaFiles).where(eq(schema.mediaFiles.id, firstId));
+		if (!base) throw new Error("Expected the fixture to insert a media file");
+		await db.client().insert(schema.mediaFiles).values({
+			libraryId: base.libraryId,
+			metadataId: "artwork-first-title",
+			movieId: base.movieId,
+			filePath: "/aaa/second.mkv",
+			fileName: "second.mkv",
+		});
+
+		expect(await imageProcessingService.resolveArtworkPolicyForMetadata("artwork-first-title")).toBe("none");
 	});
 });

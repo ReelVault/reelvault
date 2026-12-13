@@ -40,10 +40,15 @@ export async function resolveLibraryLanguage(libraryId: string | undefined): Pro
  * can have files in several libraries; the file with the lowest path decides.
  */
 export async function resolveMetadataLanguage(metadataId: string): Promise<string | undefined> {
-	// The repository returns the files in no fixed order, so the lowest path decides.
-	const [root] = (await mediaRepository.findRootsByMetadataId(metadataId)).toSorted((a, b) =>
-		a.filePath < b.filePath ? -1 : Number(a.filePath > b.filePath),
-	);
+	// The repository returns the files in no fixed order, so the lowest path decides. The
+	// comparison stays in JS (code-unit order): SQL ORDER BY file_path uses byte order, which
+	// puts astral paths after BMP ones where JS puts them before. A strict `<` scan keeps the
+	// first of equal lowest paths, exactly as the stable sort did.
+	const files = await mediaRepository.findPathsAndLibrariesByMetadataId(metadataId);
+	let root: { filePath: string; libraryId: string } | undefined;
+	for (const file of files) {
+		if (!root || file.filePath < root.filePath) root = file;
+	}
 
 	return await resolveLibraryLanguage(root?.libraryId);
 }

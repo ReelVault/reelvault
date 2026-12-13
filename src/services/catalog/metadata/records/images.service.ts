@@ -154,8 +154,9 @@ export async function refreshImages(
 			});
 		}
 
+		const language = await resolveMetadataLanguage(metadataId);
 		const providerMetadata = await providerService.fetchDetailsByProvider(primaryProvider.name, metadata.type, primaryProvider.externalId, {
-			language: await resolveMetadataLanguage(metadataId),
+			language,
 		});
 		if (!providerMetadata) {
 			throw new DomainError("not_found", "Could not fetch details from provider", {
@@ -182,7 +183,7 @@ export async function refreshImages(
 			imagePhases.push(imageProcessingService.processMetadata(metadataId, imagesToProcess, isForce, signal));
 		}
 		if (metadata.type === "tv_show") {
-			imagePhases.push(syncSeasonEpisodeImages(metadataId, metadata, providerMetadata, isForce, signal));
+			imagePhases.push(syncSeasonEpisodeImages({ metadataId, metadata, providerMetadata, isForce, signal, language }));
 		}
 		await settleImagePhases(imagePhases);
 
@@ -210,20 +211,24 @@ async function settleImagePhases(phases: Array<Promise<unknown>>): Promise<void>
 	}
 }
 
-async function syncSeasonEpisodeImages(
-	metadataId: string,
-	metadata: { providers?: Array<{ name: string; externalId: string }> | undefined; type: string },
-	providerMetadata: ProviderMetadataResult,
-	isForce: boolean,
-	signal?: AbortSignal,
-): Promise<void> {
+async function syncSeasonEpisodeImages({
+	metadataId,
+	metadata,
+	providerMetadata,
+	isForce,
+	signal,
+	language,
+}: {
+	metadataId: string;
+	metadata: { providers?: Array<{ name: string; externalId: string }> | undefined; type: string };
+	providerMetadata: ProviderMetadataResult;
+	isForce: boolean;
+	signal: AbortSignal | undefined;
+	language: string | undefined;
+}): Promise<void> {
 	throwIfAborted(signal);
 	const providerLinks = mapProviderLinks(metadata.providers ?? []);
-	const seasonImages = await syncSeasonsAndEpisodes(
-		metadataId,
-		providerMetadata.seasons,
-		seasonEpisodesFetcher(providerLinks, await resolveMetadataLanguage(metadataId)),
-	);
+	const seasonImages = await syncSeasonsAndEpisodes(metadataId, providerMetadata.seasons, seasonEpisodesFetcher(providerLinks, language));
 
 	// One policy resolution for the whole sync (every task carries this
 	// metadataId): a snapshot taken before the tasks start, so a library

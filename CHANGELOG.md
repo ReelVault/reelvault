@@ -156,6 +156,7 @@
 
 ### Performance
 
+- **A metadata refresh reads only the media-file paths it needs and resolves the library language once** – min-path lookup **253.5 → 58 µs** (4.4×), first-path **253.7 → 9.9 µs** (25×), instead of loading every full row per provider fetch and season sync.
 - **A sidecar tv import returns a stored episode without refetching its season or re-queueing artwork** – **234.5 → 97 µs** per call (−59%); a special with the same number still follows the old full path.
 - **Recognition reuses the library policy entries a scan already loaded** – **25.4 → 0.57 µs** per file (~45×) instead of re-querying every active library path; the unthreaded callers keep the query fallback.
 - **The claim pass counts running jobs in its candidate query** – one statement fewer per pass (**6 → 5**), realistic-shape pass **~350 → ~325 µs** (~4%).

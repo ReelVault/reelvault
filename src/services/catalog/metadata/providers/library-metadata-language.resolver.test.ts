@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
-import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
+import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import {
+	insertEpisodes,
 	insertLibraries,
 	insertMediaFiles,
 	selectLibraries,
@@ -63,6 +64,75 @@ describe("resolveLibraryLanguage", () => {
 });
 
 describe("resolveMetadataLanguage", () => {
+	test("a title with no files takes no library language", async () => {
+		expect(await resolveMetadataLanguage("title-without-files")).toBeUndefined();
+	});
+
+	test("a title in a library without an override takes no language", async () => {
+		await insertMovieMediaFile(db.client(), "/movies/no-override.mkv", "no-override-title");
+
+		expect(await resolveMetadataLanguage("no-override-title")).toBeUndefined();
+	});
+
+	test("an astral path sorts before a BMP path, so its library decides the language", async () => {
+		// JS compares UTF-16 code units: U+1F600 (lead surrogate D83D) is below U+E000, while
+		// UTF-8 byte order (SQL ORDER BY) puts the BMP path first. The astral library must win.
+		await insertMovieMediaFile(db.client(), "/\uE000/movie.mkv", "astral-title");
+		await setLibraryLanguage(await libraryIdNamed("Movies"), "de");
+		const movie = (await selectMovies(db.client())).find((row) => row.metadataId === "astral-title");
+		const astral = await insertLibrary("Astral", "fr");
+		await insertMediaFiles(db.client(), {
+			libraryId: astral,
+			metadataId: "astral-title",
+			movieId: movie?.id,
+			filePath: "/\u{1F600}/movie.mkv",
+			fileName: "movie.mkv",
+		});
+
+		expect(await resolveMetadataLanguage("astral-title")).toBe("fr");
+	});
+
+	test("a title with many files takes the language of the library holding the lowest path", async () => {
+		await insertMovieMediaFile(db.client(), "/cover/m.mkv", "many-title");
+		await setLibraryLanguage(await libraryIdNamed("Movies"), "pl");
+		const movie = (await selectMovies(db.client())).find((row) => row.metadataId === "many-title");
+		const german = await insertLibrary("German many", "de");
+		const english = await insertLibrary("English many", "en");
+		const french = await insertLibrary("French many", "fr");
+		await insertMediaFiles(db.client(), [
+			{ libraryId: german, metadataId: "many-title", movieId: movie?.id, filePath: "/cover/b.mkv", fileName: "b.mkv" },
+			{ libraryId: english, metadataId: "many-title", movieId: movie?.id, filePath: "/cover/a.mkv", fileName: "a.mkv" },
+			{ libraryId: french, metadataId: "many-title", movieId: movie?.id, filePath: "/cover/z.mkv", fileName: "z.mkv" },
+		]);
+
+		expect(await resolveMetadataLanguage("many-title")).toBe("en");
+	});
+
+	test("a multi-episode file at the lowest path takes its library's language", async () => {
+		const series = await insertSeriesEpisode(db.client(), "pl");
+		const seriesLibrary = await libraryIdNamed("Series");
+		const [episode2] = await insertEpisodes(db.client(), {
+			stableKey: "show-1-s1e2",
+			seasonId: series.seasonId,
+			episodeNumber: 2,
+			title: "Episode 2",
+		});
+		if (!episode2) throw new Error("Expected the episode insert to return a row");
+		const english = await insertLibrary("English tie", "en");
+		await insertMediaFiles(db.client(), [
+			{
+				libraryId: seriesLibrary,
+				metadataId: series.metadataId,
+				episodeId: episode2.id,
+				filePath: "/tv/show/s01e01.mkv",
+				fileName: "s01e01.mkv",
+			},
+			{ libraryId: english, metadataId: series.metadataId, episodeId: episode2.id, filePath: "/tv/show/zzzz.mkv", fileName: "zzzz.mkv" },
+		]);
+
+		expect(await resolveMetadataLanguage(series.metadataId)).toBe("pl");
+	});
+
 	test("a title takes the metadata language of the library that holds its file", async () => {
 		await insertMovieMediaFile(db.client(), "/movies/lang-a.mkv", "lang-title-a");
 		await setLibraryLanguage(await libraryIdNamed("Movies"), "pl");

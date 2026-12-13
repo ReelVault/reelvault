@@ -2,10 +2,18 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { CancellationError, delay } from "@/utils/async/cancellation.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
-import { insertEpisodes, insertMetadata, insertSeasons } from "../../../../../tests/helpers/rows.fixture";
+import {
+	insertEpisodes,
+	insertLibraries,
+	insertMediaFiles,
+	insertMetadata,
+	insertSeasons,
+	selectEpisodes,
+} from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { refreshImages } from "./images.service";
 
@@ -131,6 +139,75 @@ describe("refreshImages artwork phases", () => {
 
 		await expect(refreshImages(metadataId, { force: true })).resolves.toEqual({ success: true });
 		expect(world.completed.toSorted()).toEqual(["episode:https://img/e1.jpg", "metadata:poster,backdrop", "season:https://img/s1.jpg"]);
+	});
+
+	test("resolves the language once and fetches the title and its episodes in Polish", async () => {
+		const metadataId = await seedShow();
+		const [library] = await insertLibraries(db.client(), { name: "Polish refresh", type: "tv_shows", metadataLanguage: "pl" });
+		const [episode] = await selectEpisodes(db.client());
+		if (!(library && episode)) throw new Error("Expected the seeded library and episode");
+		await insertMediaFiles(db.client(), {
+			libraryId: library.id,
+			metadataId,
+			episodeId: episode.id,
+			filePath: "/tv/refresh/e1.mkv",
+			fileName: "e1.mkv",
+		});
+
+		const languages: Array<string | undefined> = [];
+		const completed: string[] = [];
+		let probeCount = 0;
+		const originalProbe = mediaRepository.findPathsAndLibrariesByMetadataId.bind(mediaRepository);
+		stubs.push(
+			stubMethod(metadataRepository, "findProviderDetails", () => ({
+				type: "tv_show",
+				primaryProviderId: "stub-provider",
+				providers: [{ name: "stub-provider", entityType: "tv_show", externalId: "show-ext" }],
+			})),
+			stubMethod(mediaRepository, "findPathsAndLibrariesByMetadataId", (id: string) => {
+				probeCount++;
+
+				return originalProbe(id);
+			}),
+			stubMethod(
+				providerService,
+				"fetchDetailsByProvider",
+				(_providerId: string, _type: string, _externalId: string, options?: { language?: string }) => {
+					languages.push(options?.language);
+
+					return Promise.resolve({
+						posterPath: "https://img/poster.jpg",
+						seasons: [{ seasonNumber: 1, name: "Season 1", overview: "", posterPath: "https://img/s1.jpg", episodes: [] }],
+					});
+				},
+			),
+			stubMethod(providerService, "fetchSeasonFromLinks", (_links: unknown, seasonNumber: number, language?: string) => {
+				languages.push(language);
+
+				return Promise.resolve([
+					{
+						provider: "stub-provider",
+						metadata: { seasonNumber, episodes: [{ episodeNumber: 1, name: "Episode 1", thumbnailPath: "https://img/e1.jpg" }] },
+					},
+				]);
+			}),
+			stubMethod(imageProcessingService, "resolveArtworkPolicyForMetadata", () => "download"),
+			stubMethod(imageProcessingService, "processMetadata", () => {
+				completed.push("metadata:poster");
+			}),
+			stubMethod(imageProcessingService, "processSeason", (input: { imagesUrl: string }) => {
+				completed.push(`season:${input.imagesUrl}`);
+			}),
+			stubMethod(imageProcessingService, "processEpisode", (input: { imagesUrl: string }) => {
+				completed.push(`episode:${input.imagesUrl}`);
+			}),
+		);
+
+		await expect(refreshImages(metadataId, { force: true })).resolves.toEqual({ success: true });
+
+		expect(probeCount).toBe(1);
+		expect(languages).toEqual(["pl", "pl"]);
+		expect(completed.toSorted()).toEqual(["episode:https://img/e1.jpg", "metadata:poster", "season:https://img/s1.jpg"]);
 	});
 
 	test("starts the season sync while the title artwork is still processing", async () => {

@@ -45,11 +45,14 @@ export interface MetadataRefreshDependencies {
 	/** One bounded lookup per refresh; a title without media files keeps the default policy. */
 	findMediaFilePath?(metadataId: string): Promise<string | undefined>;
 	getLockedFields?(metadataId: string): Promise<string[]>;
+	/** Resolved once per refresh and passed to every provider fetch and the season sync; absent means no language is passed. */
+	resolveLanguage?(metadataId: string): Promise<string | undefined>;
 	fetchProviderDetails(
 		providerId: string,
 		type: RefreshableMetadata["type"],
 		externalId: string,
 		metadataId: string,
+		language?: string,
 	): Promise<ProviderMetadataResult | undefined>;
 	transformMetadata(candidate: MetadataCandidate): Promise<MetadataCandidate>;
 	updateMetadata(metadataId: string, values: Partial<RefreshedMetadataValues>): Promise<void>;
@@ -64,6 +67,7 @@ export interface MetadataRefreshDependencies {
 		providerName: string,
 		metadata: ProviderMetadataResult,
 		providers: ReadonlyArray<{ name: string; externalId: string }>,
+		language?: string,
 	): Promise<
 		Array<
 			| { kind: "season"; metadataId: string; seasonId: string; seasonNumber: string; urls: string }
@@ -87,6 +91,7 @@ interface RefreshImageScope {
 	lockedFields: string[];
 	lockedSet: Set<string>;
 	operationId: string | undefined;
+	resolveLanguageOnce: () => Promise<string | undefined>;
 }
 
 /** Refreshes persisted provider metadata without performing a new title search. */
@@ -138,7 +143,16 @@ export class MetadataRefreshService {
 				const lockedSet = new Set(lockedFields);
 
 				options.signal?.throwIfAborted();
-				const source = await this.fetchFromLinkedProviders(existing, options.prefetchedProviders);
+				// One language resolution for the whole refresh, taken lazily: a fully
+				// prefetched refresh never resolves, and prefetched providers never use it.
+				let languagePromise: Promise<string | undefined> | undefined;
+				const resolveLanguageOnce = async (): Promise<string | undefined> => {
+					languagePromise ??= this.dependencies.resolveLanguage?.(metadataId);
+					if (!languagePromise) return undefined;
+
+					return await languagePromise;
+				};
+				const source = await this.fetchFromLinkedProviders(existing, options.prefetchedProviders, resolveLanguageOnce);
 				if (!source) {
 					return { metadataId: existing.id, providerId: existing.primaryProviderId ?? "" };
 				}
@@ -166,6 +180,7 @@ export class MetadataRefreshService {
 						lockedFields,
 						lockedSet,
 						operationId: options.operationId ?? options.correlationId,
+						resolveLanguageOnce,
 					});
 				}
 
@@ -192,7 +207,7 @@ export class MetadataRefreshService {
 		enqueueImages: NonNullable<MetadataRefreshDependencies["enqueueImages"]>,
 		scope: RefreshImageScope,
 	): Promise<void> {
-		const { existing, providerId, metadata, lockedFields, lockedSet, operationId } = scope;
+		const { existing, providerId, metadata, lockedFields, lockedSet, operationId, resolveLanguageOnce } = scope;
 		const urls: Array<{ type: CatalogImageType; url?: string }> = [];
 		const isImagesLocked = lockedSet.has("images");
 		const isPostersLocked = isImagesLocked || lockedSet.has("posters") || lockedSet.has("poster");
@@ -216,14 +231,16 @@ export class MetadataRefreshService {
 		}
 
 		if (existing.type === "tv_show" && this.dependencies.syncSeasonsAndEpisodes) {
-			const tvTasks = await this.dependencies.syncSeasonsAndEpisodes(existing.id, providerId, metadata, existing.providers);
+			const language = await resolveLanguageOnce();
+			const tvTasks = await this.dependencies.syncSeasonsAndEpisodes(existing.id, providerId, metadata, existing.providers, language);
 			await mapConcurrent(tvTasks, systemResourcesService.getIoConcurrency(), (task) => enqueueImages(task, { operationId }));
 		}
 	}
 
 	private async fetchFromLinkedProviders(
 		metadata: RefreshableMetadata,
-		prefetchedProviders?: Readonly<Record<string, ProviderMetadataResult>>,
+		prefetchedProviders: Readonly<Record<string, ProviderMetadataResult>> | undefined,
+		resolveLanguageOnce: () => Promise<string | undefined>,
 	): Promise<{ providerId: string; metadata: ProviderMetadataResult } | null> {
 		const providers = metadata.providers.toSorted((left, right) => {
 			if (left.name === metadata.primaryProviderId) return -1;
@@ -243,7 +260,8 @@ export class MetadataRefreshService {
 					if (prefetched && prefetched.externalId === provider.externalId) {
 						result = prefetched;
 					} else {
-						result = await this.dependencies.fetchProviderDetails(provider.name, metadata.type, provider.externalId, metadata.id);
+						const language = await resolveLanguageOnce();
+						result = await this.dependencies.fetchProviderDetails(provider.name, metadata.type, provider.externalId, metadata.id, language);
 					}
 					if (!result) return null;
 
@@ -293,9 +311,7 @@ function isAutomaticRefresh(trigger: MetadataRefreshTrigger | undefined): boolea
 
 /** The first file of a title locates its library path; an empty title keeps the default policy. */
 async function findMediaFilePath(metadataId: string): Promise<string | undefined> {
-	const files = await mediaRepository.findRootsByMetadataId(metadataId);
-
-	return files.find((file) => file.filePath)?.filePath;
+	return await mediaRepository.findFirstFilePathByMetadataId(metadataId);
 }
 
 function toRefreshedMetadataValues(metadata: ProviderMetadataResult, lockedSet: Set<string>): Partial<RefreshedMetadataValues> {
