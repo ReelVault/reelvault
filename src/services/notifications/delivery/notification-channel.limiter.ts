@@ -47,16 +47,22 @@ export class NotificationChannelLimiter {
 			this.buckets.set(key, bucket);
 		}
 
-		const cutoff = now.getTime() - HOUR;
-		bucket.timestamps = bucket.timestamps.filter((timestamp) => timestamp > cutoff);
-		if (bucket.timestamps.length >= limitPerHour) {
+		const nowMs = now.getTime();
+		const cutoff = nowMs - HOUR;
+		const timestamps = bucket.timestamps;
+		let retained = 0;
+		for (const timestamp of timestamps) {
+			if (timestamp > cutoff) timestamps[retained++] = timestamp;
+		}
+		timestamps.length = retained;
+		if (timestamps.length >= limitPerHour) {
 			bucket.suppressed++;
 			if (bucket.sample.length < MAX_CHANNEL_DIGEST_SAMPLE) bucket.sample.push(label);
 
 			return { allowed: false, digest: null };
 		}
 
-		bucket.timestamps.push(now.getTime());
+		timestamps.push(nowMs);
 		const digest = bucket.suppressed > 0 ? { count: bucket.suppressed, sample: bucket.sample } : null;
 		bucket.suppressed = 0;
 		bucket.sample = [];
