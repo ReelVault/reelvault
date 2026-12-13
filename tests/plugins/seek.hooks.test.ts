@@ -19,7 +19,7 @@ function createService() {
 	const service = new SeekService({
 		requireSession: () => ({ mediaFileId: "file-1", profileId: "profile-1" }),
 		findForStreamingDuration: () => Promise.resolve({ duration: 600 }),
-		getSessionDecision: () => createMockPlaybackDecision({ mode: "direct-stream" }),
+		getSession: () => ({ state: "active", decision: createMockPlaybackDecision({ mode: "direct-stream" }) }),
 		seekTo: (_sessionId, position) => {
 			seekTargets.push(position);
 

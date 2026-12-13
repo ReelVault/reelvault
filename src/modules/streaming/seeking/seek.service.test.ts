@@ -3,7 +3,9 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { CancellationError } from "@/utils/async/cancellation.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { SeekService } from "./seek.service";
@@ -19,28 +21,83 @@ async function seedMediaFile(duration: number | null): Promise<string> {
 	return mediaFileId;
 }
 
+/**
+ * Virtual poll clock: a timer fires on a real 0 ms timer after advancing
+ * virtual time by its requested delay, so decision times below are exact
+ * poll-grid literals, never wall-clock readings.
+ */
+function installFakePollClock() {
+	const realSetTimeout = globalThis.setTimeout;
+	let virtualNow = 0;
+	const stub = stubMethod(globalThis, "setTimeout", (...args: Parameters<typeof realSetTimeout>) => {
+		const callback = args[0];
+		const delayMs = args[1] ?? 0;
+		const timer = realSetTimeout(() => {
+			virtualNow += delayMs;
+			if (typeof callback === "function") callback();
+		}, 0);
+
+		return timer;
+	});
+
+	return { now: () => virtualNow, restore: () => stub.restore() };
+}
+
 async function createService(
 	options: {
 		duration?: number | null;
 		hasDecision?: boolean;
-		decisionAfterCalls?: number;
+		activeAfterCalls?: number;
+		readyAtMs?: number;
+		clock?: { now: () => number };
+		goneAfterCalls?: number;
+		endingAfterCalls?: number;
 		decisionWaitMs?: number;
-		onDecisionCall?: (decisionCall: number) => void;
+		onSessionCall?: (sessionCall: number) => void;
 	} = {},
 ) {
 	const mediaFileId = await seedMediaFile(options.duration === undefined ? 600 : options.duration);
 	const seekCalls: Array<{ sessionId: string; position: number }> = [];
-	let decisionCalls = 0;
+	let sessionCalls = 0;
+	let activeAt: number | undefined;
+	let gone = false;
 	const service = new SeekService(
 		{
-			requireSession: () => ({ mediaFileId, profileId: "profile-1" }),
-			findForStreamingDuration: (fileId) => mediaRepository.findForStreamingDuration(fileId),
-			getSessionDecision: () => {
-				decisionCalls++;
-				options.onDecisionCall?.(decisionCalls);
-				if (options.hasDecision === false || decisionCalls <= (options.decisionAfterCalls ?? 0)) return undefined;
+			requireSession: () => {
+				if (gone) throw new DomainError("not_found", "Playback session not found: s1", { code: "stream.session_not_found" });
 
-				return createMockPlaybackDecision({ mode: "transcode" });
+				return { mediaFileId, profileId: "profile-1" };
+			},
+			findForStreamingDuration: (fileId) => mediaRepository.findForStreamingDuration(fileId),
+			getSession: () => {
+				sessionCalls++;
+				options.onSessionCall?.(sessionCalls);
+				const decision = createMockPlaybackDecision({ mode: "transcode" });
+				if (options.endingAfterCalls !== undefined && sessionCalls > options.endingAfterCalls) {
+					gone = true;
+
+					return { state: "ending", decision };
+				}
+				if (options.goneAfterCalls !== undefined && sessionCalls > options.goneAfterCalls) {
+					gone = true;
+
+					return undefined;
+				}
+				if (options.readyAtMs !== undefined) {
+					const now = options.clock?.now() ?? 0;
+					if (now >= options.readyAtMs) {
+						activeAt ??= now;
+
+						return { state: "active", decision };
+					}
+
+					return { state: "creating", decision };
+				}
+				if (options.hasDecision === false || sessionCalls <= (options.activeAfterCalls ?? 0)) return { state: "creating", decision };
+
+				if (options.clock) activeAt ??= options.clock.now();
+
+				return { state: "active", decision };
 			},
 			seekTo: (sessionId: string, position: number) => {
 				seekCalls.push({ sessionId, position });
@@ -51,7 +108,7 @@ async function createService(
 		options.decisionWaitMs ?? (options.hasDecision === false ? 0 : undefined),
 	);
 
-	return { service, seekCalls, getDecisionCalls: () => decisionCalls };
+	return { service, seekCalls, getSessionCalls: () => sessionCalls, getActiveAt: () => activeAt };
 }
 
 describe("seek service", () => {
@@ -99,7 +156,7 @@ describe("seek service", () => {
 	});
 
 	test("waits for a decision that is stored just after the session was created", async () => {
-		const { service, seekCalls } = await createService({ decisionAfterCalls: 2 });
+		const { service, seekCalls } = await createService({ activeAfterCalls: 2 });
 
 		await expect(service.seek("s1", 10)).resolves.toMatchObject({ position: 10 });
 		expect(seekCalls).toHaveLength(1);
@@ -113,18 +170,82 @@ describe("seek service", () => {
 
 	test("stops polling for a decision when the client disconnects", async () => {
 		const controller = new AbortController();
-		const { service, seekCalls, getDecisionCalls } = await createService({
+		const { service, seekCalls, getSessionCalls } = await createService({
 			hasDecision: false,
 			decisionWaitMs: 2_000,
-			onDecisionCall: (decisionCall) => {
-				if (decisionCall === 3) controller.abort();
+			onSessionCall: (sessionCall) => {
+				if (sessionCall === 3) controller.abort();
 			},
 		});
 
 		await expect(service.seek("s1", 10, controller.signal)).rejects.toBeInstanceOf(CancellationError);
 
-		// The third read is the one that aborts; no further decision reads follow it.
-		expect(getDecisionCalls()).toBe(3);
+		// The third read is the one that aborts; no further session reads follow it.
+		expect(getSessionCalls()).toBe(3);
+		expect(seekCalls).toEqual([]);
+	});
+});
+
+describe("seek service decision wait", () => {
+	test.each([
+		[0, 0, 1],
+		[1, 25, 2],
+		[10, 25, 2],
+		[25, 25, 2],
+		[26, 50, 3],
+		[99, 100, 5],
+		[101, 125, 6],
+	] as const)(
+		"decides a seek whose process is ready at %i ms at %i ms after %i session reads",
+		async (readyAtMs, decisionAtMs, sessionReads) => {
+			const clockRef = { now: () => 0 };
+			const { service, seekCalls, getSessionCalls, getActiveAt } = await createService({ readyAtMs, clock: clockRef });
+			const clock = installFakePollClock();
+			clockRef.now = clock.now;
+
+			try {
+				await expect(service.seek("s1", 10)).resolves.toEqual({ position: 10, startTime: 10, reusedBuffer: false });
+				expect(getActiveAt()).toBe(decisionAtMs);
+				expect(getSessionCalls()).toBe(sessionReads);
+				expect(seekCalls).toEqual([{ sessionId: "s1", position: 10 }]);
+			} finally {
+				clock.restore();
+			}
+		},
+	);
+
+	test("times out at the full wait when the session never becomes active", async () => {
+		const clockRef = { now: () => 0 };
+		const { service, seekCalls, getSessionCalls } = await createService({ readyAtMs: Number.POSITIVE_INFINITY, clock: clockRef });
+		const clock = installFakePollClock();
+		clockRef.now = clock.now;
+
+		try {
+			await expect(service.seek("s1", 10)).rejects.toMatchObject({ category: "timeout", code: "stream.not_ready" });
+			expect(clock.now()).toBe(2_000);
+			// Initial read plus one read per 25 ms poll across the 2 s wait.
+			expect(getSessionCalls()).toBe(81);
+			expect(seekCalls).toEqual([]);
+		} finally {
+			clock.restore();
+		}
+	});
+
+	test("answers not-found when the session is released while waiting for its decision", async () => {
+		const { service, seekCalls, getSessionCalls } = await createService({ hasDecision: false, goneAfterCalls: 2, decisionWaitMs: 2_000 });
+
+		await expect(service.seek("s1", 10)).rejects.toMatchObject({ category: "not_found", code: "stream.session_not_found" });
+
+		expect(getSessionCalls()).toBe(3);
+		expect(seekCalls).toEqual([]);
+	});
+
+	test("answers not-found when the session starts ending while waiting for its decision", async () => {
+		const { service, seekCalls, getSessionCalls } = await createService({ hasDecision: false, endingAfterCalls: 2, decisionWaitMs: 2_000 });
+
+		await expect(service.seek("s1", 10)).rejects.toMatchObject({ category: "not_found", code: "stream.session_not_found" });
+
+		expect(getSessionCalls()).toBe(3);
 		expect(seekCalls).toEqual([]);
 	});
 });
