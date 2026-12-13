@@ -1,5 +1,6 @@
 import type { Permission, ResourceActions } from "@reelvault/sdk/common";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { DownloadProfilePageRow, DownloadRow } from "@/repositories/downloads/downloads.repository";
 import { downloadActions } from "@/services/auth/permissions/admin-actions.service";
 import { toErrorCode } from "@/utils/errors/domain.errors";
@@ -74,4 +75,9 @@ export function toDownloadView(
 	if (!permissions) return view;
 
 	return { ...view, actions: downloadActions({ permissions, status: view.status }) };
+}
+
+/** Projects one job view to the requested `fields`; without them the view is returned unchanged. */
+export function projectDownloadView(view: DownloadJobView, fields?: string): DownloadJobView {
+	return applyFields(view, parseFields({ fields }));
 }

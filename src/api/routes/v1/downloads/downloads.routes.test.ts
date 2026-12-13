@@ -259,6 +259,33 @@ test("GET /v1/me/downloads/:jobId/status answers 404 for a missing or not-owned 
 	expect(await foreign.json()).toMatchObject({ code: "downloads.not_found" });
 });
 
+test("GET /v1/me/downloads/:jobId returns only the fields asked for and the full job without them", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-1", mediaFileId });
+
+	const projected = await app.handle(new Request("http://localhost/v1/me/downloads/dl-1?fields=id,status", { headers: HEADERS }));
+	const full = await app.handle(new Request("http://localhost/v1/me/downloads/dl-1", { headers: HEADERS }));
+
+	expect(projected.status).toBe(200);
+	expect(await projected.json()).toEqual({ id: "dl-1", status: "completed" });
+	expect(full.status).toBe(200);
+	expect(Object.keys(await full.json()).toSorted()).toEqual([
+		"actions",
+		"createdAt",
+		"downloadUrl",
+		"errorCode",
+		"fileName",
+		"id",
+		"mediaFileId",
+		"metadataId",
+		"progressPercent",
+		"quality",
+		"sizeBytes",
+		"status",
+		"updatedAt",
+	]);
+});
+
 test("GET /v1/me/downloads/:jobId answers 401 in the standard error envelope without a session", async () => {
 	const response = await app.handle(new Request("http://localhost/v1/me/downloads/dl-1"));
 	const body = (await response.json()) as ProblemEnvelope;

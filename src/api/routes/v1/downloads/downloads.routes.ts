@@ -23,6 +23,7 @@ import { BinaryResponseSchema, commonModel, FieldsSchema, ROUTE_ERRORS } from "@
 import { JobIdParams } from "@/api/schemas/common/route-params.schema";
 import { assertRouteMediaAccess, createRouteMediaAccessChecker, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
+import { projectDownloadView } from "@/modules/downloads/download-view.mapper";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permissions/permission.service";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -166,21 +167,23 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 	)
 	.get(
 		"/:jobId",
-		async ({ params, profile, user }) => {
+		async ({ params, query, profile, user }) => {
 			const view = await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile), getPermissions(user));
 			if (view === null) {
 				throw new DomainError("not_found", "Download was not found", { code: "downloads.not_found", params: { jobId: params.jobId } });
 			}
 
-			return view;
+			return projectDownloadView(view, query.fields);
 		},
 		{
 			params: JobIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: DownloadJobSchema },
+			query: FieldsSchema,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: ProjectedResponseSchema(DownloadJobSchema) },
 			detail: {
 				operationId: "getMeDownload",
 				summary: "Read one download",
-				description: "Poll a single download job owned by the calling profile. A missing or not-owned job answers 404.",
+				description:
+					"Poll a single download job owned by the calling profile. `fields` projects the job; without it the full job is returned. A missing or not-owned job answers 404.",
 			},
 		},
 	)
