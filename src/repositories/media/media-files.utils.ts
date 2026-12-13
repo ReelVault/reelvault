@@ -9,6 +9,7 @@ import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsi
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import { buildRelationProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import {
 	aliasedColumns,
 	booleanKeysOf,
@@ -299,9 +300,72 @@ export function canUseRelationBundle<F extends string>(fields?: FieldsConfig<F>)
 	);
 }
 
+/**
+ * Whether the stream rows may load under the route's stream gate: an unset or
+ * on gate keeps today's `fields`-driven reads; a gate off still loads a
+ * relation the field list itself names (the empty default projection names
+ * none, so the gated default page skips all three stream reads). The counts
+ * and the library are not gated — counts follow `fields` alone and the
+ * library anchors the missing-library completeness contract.
+ */
+export function streamsGateAllows<F extends string>(fields: FieldsConfig<F> | undefined, includeStreams: boolean | undefined): boolean {
+	return includeStreams !== false || (fields?.fields.length ?? 0) > 0;
+}
+
+/**
+ * Grouped counts over the same id list — loading the stream rows instead would
+ * hydrate and serialize every track just to show a total. Never run when the
+ * field projection did not ask for that count.
+ */
+export async function loadStreamCounts<F extends string>(
+	client: MediaRelationClient,
+	ids: string,
+	fields: FieldsConfig<F> | undefined,
+): Promise<{ audioCounts: StreamCountRow[] | undefined; subtitleCounts: StreamCountRow[] | undefined }> {
+	let audioCounts: StreamCountRow[] | undefined;
+	let subtitleCounts: StreamCountRow[] | undefined;
+	if (isFieldRequested(fields, "audioStreamCount")) {
+		audioCounts = await preparedAudioStreamCounts(client).execute({ ids });
+	}
+	if (isFieldRequested(fields, "subtitleCount")) {
+		subtitleCounts = await preparedSubtitleCounts(client).execute({ ids });
+	}
+
+	return { audioCounts, subtitleCounts };
+}
+
 /** Unlike `includesField`, an omitted field list does not implicitly request a projected count. */
 export function isFieldRequested<F extends string>(fields: FieldsConfig<F> | undefined, field: string): boolean {
 	return fields?.fields.includes(field) === true;
+}
+
+/** The per-relation projections the field config asks for. */
+export function relationProjections<F extends string>(fields?: FieldsConfig<F>) {
+	let videoProjection: typeof videoStreamColumns | undefined;
+	if (fields?.relations.videoStreams?.length) {
+		videoProjection = buildRelationProjection(fields.relations.videoStreams, videoStreamColumns, ["mediaFileId"]);
+	}
+	let audioProjection: typeof audioStreamColumns | undefined;
+	if (fields?.relations.audioStreams?.length) {
+		audioProjection = buildRelationProjection(fields.relations.audioStreams, audioStreamColumns, ["mediaFileId"]);
+	}
+	let libraryProjection: typeof libraryColumns | undefined;
+	if (fields?.relations.library?.length) {
+		libraryProjection = buildRelationProjection(fields.relations.library, libraryColumns, ["id"]);
+	}
+	let subtitleProjection: typeof subtitleColumns | undefined;
+	if (fields?.relations.subtitles?.length) {
+		subtitleProjection = buildRelationProjection(fields.relations.subtitles, subtitleColumns, ["mediaFileId"]);
+	}
+
+	return { videoProjection, audioProjection, libraryProjection, subtitleProjection };
+}
+
+/** Local videos are movies in the SDK media-file contract. */
+export function toSdkLibraryRelation<T extends { id: string; type?: string }>(
+	library: T,
+): Omit<T, "type"> & { type: "movies" | "tv_shows" } {
+	return { ...library, type: library.type === "tv_shows" ? "tv_shows" : "movies" };
 }
 
 export interface MediaFileRelationsRow {

@@ -1,5 +1,14 @@
 import { resolve } from "node:path";
-import type { FieldsConfig, MediaFileWithRelation, SelectFields } from "@reelvault/sdk/common";
+import type {
+	CursorQuery as CursorPaginationQuery,
+	FieldsConfig,
+	FieldsQuery,
+	MediaFileSorting,
+	MediaFileWithRelation,
+	PaginatedResponse,
+	PaginationQuery,
+	SelectFields,
+} from "@reelvault/sdk/common";
 import { and, asc, eq, gt, gte, inArray, isNull, lt, type SQL } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -9,44 +18,51 @@ import { applyFields, includesField } from "@/integrations/drizzle-orm/query/par
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
-import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
+import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { findCleanupDataForMediaFileIds } from "@/integrations/drizzle-orm/utils/media-cleanup.reader";
-import { buildRelationProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import {
 	AUDIT_ROW_PAGE_SIZE,
 	assembleRelations,
-	audioStreamColumns,
 	canUseRelationBundle,
-	isFieldRequested,
 	type LoadedMediaFileRelations,
-	libraryColumns,
+	loadStreamCounts,
+	type MediaFileQueryFilters,
 	type MediaRelationClient,
 	mediaFileQueryMap,
 	mediaFiles,
 	parseMediaFileRelations,
 	parseMediaFileWithRelations,
-	preparedAudioStreamCounts,
 	preparedAudioStreams,
 	preparedLibraries,
 	preparedMediaFileRelations,
 	preparedMediaFileWithRelations,
-	preparedSubtitleCounts,
 	preparedSubtitles,
 	preparedVideoStreams,
-	type StreamCountRow,
-	subtitleColumns,
-	videoStreamColumns,
+	relationProjections,
+	streamsGateAllows,
+	toSdkLibraryRelation,
 } from "@/repositories/media/media-files.utils";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
 import { unique } from "@/utils/array/array.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 
-export const findPage = definePagedFind({
-	access: mediaFiles,
-	queryMap: mediaFileQueryMap,
-	findMany: (params) => findMany(params),
-});
+/**
+ * The stream gate from the route's parsed `include` set: with `streams` absent
+ * the stream rows (not the counts, not the library) skip their reads unless
+ * `fields` names them. Internal callers pass no option and keep the default.
+ */
+export async function findPage<F extends string>(
+	query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & MediaFileQueryFilters & MediaFileSorting,
+	options?: { includeStreams?: boolean | undefined },
+): Promise<PaginatedResponse<SelectFields<MediaFileWithRelation, F>>> {
+	return await findPageWithQueryMap({
+		access: mediaFiles,
+		queryMap: mediaFileQueryMap,
+		query,
+		findMany: (params) => findMany({ ...params, includeStreams: options?.includeStreams }),
+	});
+}
 
 export const findByIdForRead = defineFindByIdForRead<MediaFileWithRelation>((params) => findByPrimaryId(params));
 
@@ -74,7 +90,8 @@ export async function findMany<F extends string>({
 	limit,
 	offset,
 	tx,
-}: ProjectedSelectParams<F>): Promise<Array<SelectFields<MediaFileWithRelation, F>>> {
+	includeStreams,
+}: ProjectedSelectParams<F> & { includeStreams?: boolean | undefined }): Promise<Array<SelectFields<MediaFileWithRelation, F>>> {
 	// Field-projected root rows skip the widest columns (filePath, formatName,
 	// …) right in SQL; id+libraryId are required so loadRelations can anchor.
 	const projectionParams = { fields, required: ["id", "libraryId"], where, orderBy, limit, offset, tx };
@@ -84,7 +101,7 @@ export async function findMany<F extends string>({
 	} else {
 		data = await mediaFiles.selectMany({ where, orderBy, limit, offset, tx });
 	}
-	const related = await loadRelations(data, tx, fields);
+	const related = await loadRelations(data, tx, fields, includeStreams);
 
 	const results: Array<SelectFields<MediaFileWithRelation, F>> = [];
 	for (const item of data) {
@@ -307,10 +324,13 @@ export async function findByPrimaryId<F extends string>({
 	primaryId,
 	fields,
 	tx,
-}: PrimaryIdReadParams<F>): Promise<SelectFields<MediaFileWithRelation, F> | undefined> {
+	includeStreams,
+}: PrimaryIdReadParams<F> & { includeStreams?: boolean | undefined }): Promise<SelectFields<MediaFileWithRelation, F> | undefined> {
 	// Single-row bundle: the row and its relations in one statement, so the
-	// default read costs one query instead of row read + relation read.
-	if (canUseRelationBundle(fields)) {
+	// default read costs one query instead of row read + relation read. The
+	// gated route read (no `streams` include, no field naming them) takes the
+	// flat row + library path below instead of parsing stream JSON it deletes.
+	if (canUseRelationBundle(fields) && streamsGateAllows(fields, includeStreams)) {
 		const [row] = await preparedMediaFileWithRelations(databaseFactory.getClient({ tx })).execute({ id: primaryId });
 		const merged = row ? parseMediaFileWithRelations(row) : undefined;
 		if (!merged) return undefined;
@@ -321,7 +341,7 @@ export async function findByPrimaryId<F extends string>({
 	const media = await mediaFiles.selectFirstById({ primaryId, tx });
 	if (!media) return undefined;
 
-	return await applyRelations(media, fields, tx);
+	return await applyRelations(media, fields, tx, includeStreams);
 }
 
 /** The row with its relation bundle applied, projected to the requested fields. */
@@ -329,8 +349,9 @@ async function applyRelations<F extends string>(
 	media: typeof schema.mediaFiles.$inferSelect,
 	fields: FieldsConfig<F> | undefined,
 	tx: DatabaseTransaction | undefined,
+	includeStreams?: boolean,
 ): Promise<SelectFields<MediaFileWithRelation, F> | undefined> {
-	const relations = (await loadRelations([media], tx, fields)).get(media.id);
+	const relations = (await loadRelations([media], tx, fields, includeStreams)).get(media.id);
 	if (!relations) return undefined;
 
 	return applyFields<MediaFileWithRelation, F>({ ...media, ...relations }, fields);
@@ -456,33 +477,6 @@ export async function findCleanupData(mediaFileId: string, tx?: DatabaseTransact
 	return await findCleanupDataForMediaFileIds([mediaFileId], tx);
 }
 
-/** The per-relation projections the field config asks for. */
-function relationProjections<F extends string>(fields?: FieldsConfig<F>) {
-	let videoProjection: typeof videoStreamColumns | undefined;
-	if (fields?.relations.videoStreams?.length) {
-		videoProjection = buildRelationProjection(fields.relations.videoStreams, videoStreamColumns, ["mediaFileId"]);
-	}
-	let audioProjection: typeof audioStreamColumns | undefined;
-	if (fields?.relations.audioStreams?.length) {
-		audioProjection = buildRelationProjection(fields.relations.audioStreams, audioStreamColumns, ["mediaFileId"]);
-	}
-	let libraryProjection: typeof libraryColumns | undefined;
-	if (fields?.relations.library?.length) {
-		libraryProjection = buildRelationProjection(fields.relations.library, libraryColumns, ["id"]);
-	}
-	let subtitleProjection: typeof subtitleColumns | undefined;
-	if (fields?.relations.subtitles?.length) {
-		subtitleProjection = buildRelationProjection(fields.relations.subtitles, subtitleColumns, ["mediaFileId"]);
-	}
-
-	return { videoProjection, audioProjection, libraryProjection, subtitleProjection };
-}
-
-/** Local videos are movies in the SDK media-file contract. */
-function toSdkLibraryRelation<T extends { id: string; type?: string }>(library: T): Omit<T, "type"> & { type: "movies" | "tv_shows" } {
-	return { ...library, type: library.type === "tv_shows" ? "tv_shows" : "movies" };
-}
-
 /**
  * Loads video/audio streams and the parent library for a set of media files.
  *
@@ -494,16 +488,17 @@ export async function loadRelations<F extends string>(
 	mediaFileRows: Array<{ id: string; libraryId: string }>,
 	tx?: DatabaseTransaction,
 	fields?: FieldsConfig<F>,
+	includeStreams?: boolean,
 ): Promise<Map<string, LoadedMediaFileRelations>> {
 	if (mediaFileRows.length === 0) return new Map();
 
 	const mediaFileIds = mediaFileRows.map((mediaFile) => mediaFile.id);
 	const client = databaseFactory.getClient({ tx });
-	const { videoProjection, audioProjection, libraryProjection, subtitleProjection } = relationProjections(fields);
 	// Single-row bundle: one statement replaces the four batched reads when the
 	// anchor is a single file and every relation is on the default projection.
 	const onlyRow = mediaFileRows.length === 1 ? mediaFileRows[0] : undefined;
-	if (onlyRow && canUseRelationBundle(fields)) {
+	const streamsAllowed = streamsGateAllows(fields, includeStreams);
+	if (onlyRow && canUseRelationBundle(fields) && streamsAllowed) {
 		const [row] = await preparedMediaFileRelations(client).execute({ id: onlyRow.id });
 		const relations = row ? parseMediaFileRelations(onlyRow, row) : undefined;
 
@@ -516,6 +511,29 @@ export async function loadRelations<F extends string>(
 	// projected read (e.g. mediaFileFields without `library`) return "not found".
 	const libraryIds = unique(mediaFileRows, (mediaFile) => mediaFile.libraryId);
 	const mediaFileIdsJson = JSON.stringify(mediaFileIds);
+	const { videoStreams, audioStreams, subtitles, libraries } = await loadBatchedRelations(
+		client,
+		fields,
+		mediaFileIds,
+		libraryIds,
+		streamsAllowed,
+	);
+
+	const { audioCounts, subtitleCounts } = await loadStreamCounts(client, mediaFileIdsJson, fields);
+
+	return assembleRelations(mediaFileRows, { videoStreams, audioStreams, subtitles, libraries, audioCounts, subtitleCounts });
+}
+
+/** The four batched relation reads behind one page (or the non-bundle single-row path). */
+async function loadBatchedRelations<F extends string>(
+	client: MediaRelationClient,
+	fields: FieldsConfig<F> | undefined,
+	mediaFileIds: string[],
+	libraryIds: string[],
+	streamsAllowed: boolean,
+) {
+	const { videoProjection, audioProjection, libraryProjection, subtitleProjection } = relationProjections(fields);
+	const mediaFileIdsJson = JSON.stringify(mediaFileIds);
 	const libraryIdsJson = JSON.stringify(libraryIds);
 
 	let videoStreamsQuery: PromiseLike<Array<typeof schema.mediaFileVideoStreams.$inferSelect>>;
@@ -524,7 +542,7 @@ export async function loadRelations<F extends string>(
 			.select(videoProjection)
 			.from(schema.mediaFileVideoStreams)
 			.where(inArray(schema.mediaFileVideoStreams.mediaFileId, mediaFileIds));
-	} else if (includesField(fields, "videoStreams")) {
+	} else if (includesField(fields, "videoStreams") && streamsAllowed) {
 		videoStreamsQuery = preparedVideoStreams(client).execute({ ids: mediaFileIdsJson });
 	} else {
 		videoStreamsQuery = Promise.resolve([]);
@@ -536,7 +554,7 @@ export async function loadRelations<F extends string>(
 			.select(audioProjection)
 			.from(schema.mediaFileAudioStreams)
 			.where(inArray(schema.mediaFileAudioStreams.mediaFileId, mediaFileIds));
-	} else if (includesField(fields, "audioStreams")) {
+	} else if (includesField(fields, "audioStreams") && streamsAllowed) {
 		audioStreamsQuery = preparedAudioStreams(client).execute({ ids: mediaFileIdsJson });
 	} else {
 		audioStreamsQuery = Promise.resolve([]);
@@ -564,7 +582,7 @@ export async function loadRelations<F extends string>(
 	let subtitlesQuery: PromiseLike<Array<typeof schema.subtitles.$inferSelect>>;
 	if (subtitleProjection) {
 		subtitlesQuery = client.select(subtitleProjection).from(schema.subtitles).where(inArray(schema.subtitles.mediaFileId, mediaFileIds));
-	} else if (includesField(fields, "subtitles")) {
+	} else if (includesField(fields, "subtitles") && streamsAllowed) {
 		subtitlesQuery = preparedSubtitles(client).execute({ ids: mediaFileIdsJson });
 	} else {
 		subtitlesQuery = Promise.resolve([]);
@@ -575,31 +593,7 @@ export async function loadRelations<F extends string>(
 	const subtitles = await subtitlesQuery;
 	const libraries = await librariesQuery;
 
-	const { audioCounts, subtitleCounts } = await loadStreamCounts(client, mediaFileIdsJson, fields);
-
-	return assembleRelations(mediaFileRows, { videoStreams, audioStreams, subtitles, libraries, audioCounts, subtitleCounts });
-}
-
-/**
- * Grouped counts over the same id list — loading the stream rows instead would
- * hydrate and serialize every track just to show a total. Never run when the
- * field projection did not ask for that count.
- */
-async function loadStreamCounts<F extends string>(
-	client: MediaRelationClient,
-	ids: string,
-	fields: FieldsConfig<F> | undefined,
-): Promise<{ audioCounts: StreamCountRow[] | undefined; subtitleCounts: StreamCountRow[] | undefined }> {
-	let audioCounts: StreamCountRow[] | undefined;
-	let subtitleCounts: StreamCountRow[] | undefined;
-	if (isFieldRequested(fields, "audioStreamCount")) {
-		audioCounts = await preparedAudioStreamCounts(client).execute({ ids });
-	}
-	if (isFieldRequested(fields, "subtitleCount")) {
-		subtitleCounts = await preparedSubtitleCounts(client).execute({ ids });
-	}
-
-	return { audioCounts, subtitleCounts };
+	return { videoStreams, audioStreams, subtitles, libraries };
 }
 
 /**

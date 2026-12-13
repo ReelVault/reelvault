@@ -43,15 +43,24 @@ async function assertFileForEmptyResult(
 	await assertMediaFileExists(mediaFileId);
 }
 
+/**
+ * The route passes the include set it parsed: without `streams` in it the
+ * repository skips the stream reads it would only prune. Internal callers
+ * pass no set and keep the default (streams loaded per `fields`).
+ */
 export async function getAll<F extends string>(
 	query?: PaginationQuery & FieldsQuery<F> & MediaFileFilters & MediaFileSorting,
 	viewerProfileId?: string,
+	included?: ReadonlySet<string>,
 ): Promise<PaginatedResponse<SelectFields<MediaFileWithRelation, F>>> {
 	return await runSafely(mediaFilesLog, "getAll", async () => {
 		// Set after the client's query is spread in, so a `contentRatingPolicy` key sent by a client is replaced, never read.
 		const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
 
-		return await mediaRepository.findPage({ ...query, contentRatingPolicy });
+		return await mediaRepository.findPage(
+			{ ...query, contentRatingPolicy },
+			included === undefined ? undefined : { includeStreams: included.has("streams") },
+		);
 	});
 }
 
@@ -89,9 +98,14 @@ export async function getById<F extends string>(
 	mediaFileId: string,
 	query?: FieldsQuery<F>,
 	actionContext?: ResourceActionContext,
+	included?: ReadonlySet<string>,
 ): Promise<SelectFields<MediaFileWithRelation, F>> {
 	return await runSafely(mediaFilesLog, "getById", async () => {
-		const media = await mediaRepository.findByIdForRead(mediaFileId, query);
+		const media = await mediaRepository.findByIdForRead(
+			mediaFileId,
+			query,
+			included === undefined ? undefined : { includeStreams: included.has("streams") },
+		);
 
 		assertFound(media, "MediaFile", mediaFileId);
 

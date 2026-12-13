@@ -150,9 +150,10 @@ test("a three-row media files list loads its fragments in one batched statement 
 
 	expect(response.status).toBe(200);
 	expect(body.total).toBe(3);
-	// Page + counts + one batched read per fragment kind — a per-row read would add
-	// at least four statements for each of the two extra rows.
-	expect(statements).toBe(9);
+	// Page + library + one batched read per fragment kind (no stream reads without
+	// include=streams) — a per-row read would add at least four statements for
+	// each of the two extra rows.
+	expect(statements).toBe(6);
 
 	const byId = new Map(body.data.map((row) => [row.id, row]));
 	expect(byId.get("mf-a")?.state).toEqual({ inWatchlist: false, status: "in_progress", progressPercent: 50 });

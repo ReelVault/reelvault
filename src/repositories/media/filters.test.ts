@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { MediaFileFilters, MediaFileSorting } from "@reelvault/sdk/common";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { refreshDefaultVideoHeight } from "@/repositories/media/media-files/default-video-height.writer";
-import { findPage } from "@/repositories/media/media-files/queries.reader";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 
 const db = useTestDatabase();
@@ -97,7 +97,7 @@ async function seedFiles(): Promise<void> {
 async function matchingIds(query: MediaFileFilters & MediaFileSorting): Promise<string[]> {
 	// A stable order keeps filter assertions about membership, not about the
 	// repository's default newest-first sort. A sort test overrides it.
-	const page = await findPage({ sortBy: "fileName", sortOrder: "asc", ...query, limit: 50 });
+	const page = await mediaRepository.findPage({ sortBy: "fileName", sortOrder: "asc", ...query, limit: 50 });
 
 	return page.data.map((file) => file.id);
 }

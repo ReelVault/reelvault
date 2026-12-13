@@ -256,7 +256,7 @@ export const mediaFilesRoutes = new Elysia({
 		"/",
 		async ({ query, profile, user }) => {
 			const included = parseMetadataIncludes(query.include, MEDIA_FILE_INCLUDE_NAMES);
-			const page = await mediaService.getAll(query, profile?.id);
+			const page = await mediaService.getAll(query, profile?.id, included);
 			const actionContext = included.has("actions") ? toResourceActionContext(user, profile, serverCapabilitiesService.get()) : undefined;
 
 			const fragments = await mediaFileListFragments(page.data, included, profile?.id);
@@ -463,6 +463,7 @@ export const mediaFilesRoutes = new Elysia({
 				params.mediaFileId,
 				query,
 				toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+				included,
 			);
 
 			if (!isRecord(entity)) return entity;

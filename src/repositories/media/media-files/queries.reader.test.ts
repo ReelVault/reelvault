@@ -5,10 +5,11 @@ import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.par
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import type { TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { findMediaFileActionCounts } from "./action-counts.reader";
+import { findMediaFileActionCounts, findMediaFileActionCountsByMetadataIds } from "./action-counts.reader";
 import { findIdentitiesWithLibraryByIds } from "./identities.reader";
+import { mediaRepository } from "./media-files.repository";
 import { findFirstFilePathByMetadataId, findPathsAndLibrariesByMetadataId } from "./metadata-paths.reader";
-import { findDownloadSourceById, findIdByFilePath, findIdentityWithLibrary, findMany } from "./queries.reader";
+import { findByPrimaryId, findDownloadSourceById, findIdByFilePath, findIdentityWithLibrary, findMany } from "./queries.reader";
 import { findStatsByLibraryIdPathPage } from "./stats.reader";
 
 const db = useTestDatabase();
@@ -379,6 +380,80 @@ describe("findMediaFileActionCounts", () => {
 	});
 });
 
+describe("findMediaFileActionCountsByMetadataIds", () => {
+	test("counts each requested title in one grouped statement and leaves a title without files out of the map", async () => {
+		const client = db.client();
+		await insertMovieMediaFile(client, "/media/counts-group-a-0.mkv", "counts-group-a");
+		const [base] = await client.select().from(schema.mediaFiles).where(eq(schema.mediaFiles.metadataId, "counts-group-a"));
+		if (!base) throw new Error("The fixture did not insert a media file");
+		await client.insert(schema.mediaFiles).values([
+			{
+				libraryId: base.libraryId,
+				metadataId: "counts-group-a",
+				movieId: base.movieId,
+				filePath: "/media/counts-group-a-1.mkv",
+				fileName: "counts-group-a-1.mkv",
+				isEnabled: false,
+			},
+			{
+				libraryId: base.libraryId,
+				metadataId: "counts-group-a",
+				movieId: base.movieId,
+				filePath: "/media/counts-group-a-2.mkv",
+				fileName: "counts-group-a-2.mkv",
+				isEnabled: true,
+			},
+			{
+				libraryId: base.libraryId,
+				metadataId: "counts-group-a",
+				movieId: base.movieId,
+				filePath: "/media/counts-group-a-3.mkv",
+				fileName: "counts-group-a-3.mkv",
+				isEnabled: false,
+			},
+		]);
+		await insertMovieMediaFile(client, "/media/counts-group-b-0.mkv", "counts-group-b");
+		const [baseB] = await client.select().from(schema.mediaFiles).where(eq(schema.mediaFiles.metadataId, "counts-group-b"));
+		if (!baseB) throw new Error("The fixture did not insert a media file");
+		await client.insert(schema.mediaFiles).values({
+			libraryId: baseB.libraryId,
+			metadataId: "counts-group-b",
+			movieId: baseB.movieId,
+			filePath: "/media/counts-group-b-1.mkv",
+			fileName: "counts-group-b-1.mkv",
+			isEnabled: false,
+		});
+		statements = [];
+
+		const counts = await findMediaFileActionCountsByMetadataIds(["counts-group-a", "counts-group-missing", "counts-group-b"]);
+
+		expect(counts.get("counts-group-a")).toEqual({ fileCount: 4, enabledCount: 2 });
+		expect(counts.get("counts-group-b")).toEqual({ fileCount: 2, enabledCount: 1 });
+		expect([...counts.keys()].toSorted()).toEqual(["counts-group-a", "counts-group-b"]);
+		expect(statements).toHaveLength(1);
+		expect(statements[0]).toContain("group by");
+		expect(statements[0]).toContain("count(*)");
+	});
+
+	test("returns an empty map without running a statement for an empty title list", async () => {
+		statements = [];
+
+		const counts = await findMediaFileActionCountsByMetadataIds([]);
+
+		expect(counts.size).toBe(0);
+		expect(statements).toHaveLength(0);
+	});
+
+	test("runs one chunked statement per chunk for a title list longer than one chunk", async () => {
+		statements = [];
+
+		const counts = await findMediaFileActionCountsByMetadataIds(Array.from({ length: 2001 }, (_, index) => `counts-chunk-absent-${index}`));
+
+		expect(counts.size).toBe(0);
+		expect(statements).toHaveLength(2);
+	});
+});
+
 describe("narrow reads of a file whose library is gone", () => {
 	test("read as absent from both narrow reads", async () => {
 		const client = db.client();
@@ -526,3 +601,154 @@ async function seedCountsFixture(client: TestClient) {
 
 	return [empty, audioOnly, both] as const;
 }
+
+function statementsFor(table: string): string[] {
+	return statements.filter((statement) => statement.includes(table));
+}
+
+async function seedGateFiles(client: TestClient) {
+	const ids = await seedFiles(client, 2, 1, 1);
+	await client.insert(schema.mediaFileVideoStreams).values([
+		{ mediaFileId: ids[0] ?? "", index: 0, codecName: "h264", width: 1920, height: 1080 },
+		{ mediaFileId: ids[1] ?? "", index: 0, codecName: "h264", width: 1920, height: 1080 },
+	]);
+	const [base] = await client
+		.select({ libraryId: schema.mediaFiles.libraryId })
+		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.id, ids[0] ?? ""));
+	if (!base) throw new Error("The fixture did not insert a media file");
+
+	return { ids, libraryId: base.libraryId };
+}
+
+describe("stream gate on media file reads", () => {
+	test("a gated page reads no stream rows and keeps its library anchor", async () => {
+		const { libraryId } = await seedGateFiles(db.client());
+		statements = [];
+
+		const page = await mediaRepository.findPage({ limit: 10, sortBy: "fileName", sortOrder: "asc" }, { includeStreams: false });
+
+		expect(page.total).toBe(2);
+		expect(page.data).toHaveLength(2);
+		expect(page.data[0]?.videoStreams).toEqual([]);
+		expect(page.data[0]?.audioStreams).toEqual([]);
+		expect(page.data[0]?.subtitles).toEqual([]);
+		expect(page.data[0]?.library.id).toBe(libraryId);
+		expect(statementsFor('"media_file_video_streams"')).toHaveLength(0);
+		expect(statementsFor('"media_file_audio_streams"')).toHaveLength(0);
+		expect(statementsFor('"subtitles"')).toHaveLength(0);
+		expect(statementsFor('"libraries"')).toHaveLength(1);
+	});
+
+	test("a page with the stream gate on loads the stream rows", async () => {
+		await seedGateFiles(db.client());
+		statements = [];
+
+		const page = await mediaRepository.findPage({ limit: 10, sortBy: "fileName", sortOrder: "asc" }, { includeStreams: true });
+
+		expect(page.data[0]?.videoStreams[0]?.codecName).toBe("h264");
+		expect(page.data[0]?.audioStreams[0]?.codecName).toBe("aac");
+		expect(page.data[0]?.subtitles[0]?.language).toBe("en");
+		expect(statementsFor('"media_file_video_streams"')).toHaveLength(1);
+		expect(statementsFor('"media_file_audio_streams"')).toHaveLength(1);
+		expect(statementsFor('"subtitles"')).toHaveLength(1);
+	});
+
+	test("a page without the stream gate keeps loading the stream rows by default", async () => {
+		await seedGateFiles(db.client());
+		statements = [];
+
+		const page = await mediaRepository.findPage({ limit: 10, sortBy: "fileName", sortOrder: "asc" });
+
+		expect(page.data[0]?.audioStreams[0]?.codecName).toBe("aac");
+		expect(page.data[0]?.subtitles[0]?.language).toBe("en");
+		expect(statementsFor('"media_file_audio_streams"')).toHaveLength(1);
+		expect(statementsFor('"subtitles"')).toHaveLength(1);
+	});
+
+	test("fields naming an audio relation load only that relation with the gate off", async () => {
+		await seedGateFiles(db.client());
+		statements = [];
+
+		const page = await mediaRepository.findPage<"id,fileName,audioStreams">(
+			{ limit: 10, sortBy: "fileName", sortOrder: "asc", fields: "id,fileName,audioStreams" },
+			{ includeStreams: false },
+		);
+
+		expect(Object.keys(page.data[0] ?? {}).toSorted()).toEqual(["audioStreams", "fileName", "id"]);
+		expect(page.data[0]?.audioStreams[0]?.codecName).toBe("aac");
+		expect(statementsFor('"media_file_audio_streams"')).toHaveLength(1);
+		expect(statementsFor('"media_file_video_streams"')).toHaveLength(0);
+		expect(statementsFor('"subtitles"')).toHaveLength(0);
+	});
+
+	test("stream counts still load with the gate off while the stream rows do not", async () => {
+		const { ids } = await seedGateFiles(db.client());
+		const [firstId, secondId] = ids;
+		if (!(firstId && secondId)) throw new Error("The fixture did not insert two media files");
+		statements = [];
+
+		const page = await mediaRepository.findPage<"id,audioStreamCount,subtitleCount">(
+			{ limit: 10, sortBy: "fileName", sortOrder: "asc", fields: "id,audioStreamCount,subtitleCount" },
+			{ includeStreams: false },
+		);
+
+		expect(page.data).toEqual([
+			{ id: firstId, audioStreamCount: 1, subtitleCount: 1 },
+			{ id: secondId, audioStreamCount: 1, subtitleCount: 1 },
+		]);
+		const audioStatements = statementsFor('"media_file_audio_streams"');
+		expect(audioStatements).toHaveLength(1);
+		expect(audioStatements[0]).toContain("count(*)");
+		expect(audioStatements[0]).not.toContain("codec_name");
+		const subtitleStatements = statementsFor('"subtitles"');
+		expect(subtitleStatements).toHaveLength(1);
+		expect(subtitleStatements[0]).toContain("count(*)");
+		expect(subtitleStatements[0]).not.toContain("file_path");
+	});
+});
+
+describe("stream gate on single media file reads", () => {
+	test("a gated single file read answers empty streams over the library in two statements", async () => {
+		const { ids, libraryId } = await seedGateFiles(db.client());
+		statements = [];
+
+		const row = await findByPrimaryId({ primaryId: ids[0] ?? "", fields: parseFields({}), includeStreams: false });
+
+		expect(row?.videoStreams).toEqual([]);
+		expect(row?.audioStreams).toEqual([]);
+		expect(row?.subtitles).toEqual([]);
+		expect(row?.library.id).toBe(libraryId);
+		expect(statements).toHaveLength(2);
+		expect(statementsFor('"media_file_video_streams"')).toHaveLength(0);
+		expect(statementsFor('"media_file_audio_streams"')).toHaveLength(0);
+		expect(statementsFor('"subtitles"')).toHaveLength(0);
+	});
+
+	test("an ungated single file read keeps the one-statement relation bundle", async () => {
+		const { ids } = await seedGateFiles(db.client());
+		statements = [];
+
+		const row = await findByPrimaryId({ primaryId: ids[0] ?? "", fields: parseFields({}) });
+
+		expect(row?.videoStreams[0]?.codecName).toBe("h264");
+		expect(row?.audioStreams[0]?.codecName).toBe("aac");
+		expect(row?.subtitles[0]?.language).toBe("en");
+		expect(statements).toHaveLength(1);
+	});
+
+	test("fields naming every stream relation keep the bundle with the gate off", async () => {
+		const { ids } = await seedGateFiles(db.client());
+		statements = [];
+
+		const row = await findByPrimaryId({
+			primaryId: ids[0] ?? "",
+			fields: parseFields<"id,videoStreams,audioStreams,subtitles">({ fields: "id,videoStreams,audioStreams,subtitles" }),
+			includeStreams: false,
+		});
+
+		expect(Object.keys(row ?? {}).toSorted()).toEqual(["audioStreams", "id", "subtitles", "videoStreams"]);
+		expect(row?.audioStreams[0]?.codecName).toBe("aac");
+		expect(statements).toHaveLength(1);
+	});
+});
