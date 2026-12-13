@@ -32,11 +32,18 @@ export interface SystemdWatchdogDependencies {
 	runNotify?: ((command: string, args: readonly string[]) => Promise<void>) | undefined;
 }
 
-/** Interval after `failures` consecutive failed heartbeats: doubling, capped at the maximum interval. */
-export function watchdogBackoffMs(baseIntervalMs: number, failures: number): number {
+/**
+ * Interval after `failures` consecutive failed heartbeats: doubling, capped at the maximum
+ * interval and at the configured watchdog window when one is given, so a backoff never
+ * outlasts the window systemd would restart the unit in.
+ */
+export function watchdogBackoffMs(baseIntervalMs: number, failures: number, windowMs?: number): number {
 	if (failures <= 0) return baseIntervalMs;
 
-	return Math.min(MAX_WATCHDOG_INTERVAL_MS, baseIntervalMs * 2 ** failures);
+	let capMs = MAX_WATCHDOG_INTERVAL_MS;
+	if (windowMs !== undefined && Number.isFinite(windowMs) && windowMs > 0) capMs = Math.min(capMs, windowMs);
+
+	return Math.min(capMs, baseIntervalMs * 2 ** failures);
 }
 
 export async function runSystemdNotify(command: string, args: readonly string[]): Promise<void> {
@@ -90,7 +97,7 @@ export class SystemdWatchdogService {
 		this.runNotify = dependencies.runNotify ?? runSystemdNotify;
 		this.heartbeat = new RecurringTimer(
 			() => this.send(["--watchdog"]),
-			() => watchdogBackoffMs(this.baseIntervalMs, this.consecutiveFailures),
+			() => watchdogBackoffMs(this.baseIntervalMs, this.consecutiveFailures, this.watchdogUsec / 1_000),
 		);
 	}
 

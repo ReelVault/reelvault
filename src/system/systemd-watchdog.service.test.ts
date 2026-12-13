@@ -159,4 +159,15 @@ describe("watchdogBackoffMs", () => {
 		expect(watchdogBackoffMs(1_000, 2)).toBe(4_000);
 		expect(watchdogBackoffMs(1_000, 10)).toBe(30_000);
 	});
+
+	test("caps the backoff at the configured watchdog window so heartbeats never outlast it", () => {
+		expect(watchdogBackoffMs(10_000, 2, 20_000)).toBe(20_000);
+		expect(watchdogBackoffMs(10_000, 1, 20_000)).toBe(20_000);
+	});
+
+	test("keeps the maximum cap when the configured window is wider or absent", () => {
+		expect(watchdogBackoffMs(1_000, 10, 300_000)).toBe(30_000);
+		expect(watchdogBackoffMs(10_000, 2)).toBe(30_000);
+		expect(watchdogBackoffMs(10_000, 2, Number.NaN)).toBe(30_000);
+	});
 });
