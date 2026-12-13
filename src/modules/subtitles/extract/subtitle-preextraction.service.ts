@@ -9,7 +9,8 @@ const CANDIDATE_LIMIT = 200;
 /** How far one pass may look for uncached tracks before yielding to the next scheduled pass. */
 const CANDIDATE_SCAN_LIMIT = 2_000;
 const EXTRACTION_LIMIT = 8;
-const VTT_BUDGET_BYTES = 128 * MIB;
+/** Disk budget for extracted VTTs; a pass whose scan reaches it extracts nothing. */
+export const VTT_BUDGET_BYTES = 128 * MIB;
 
 export interface PreExtractCandidate {
 	id: string;
@@ -28,19 +29,41 @@ export interface CachedVttIndex {
 	bytes: number;
 }
 
+/** One place an extracted rendition may live, and the directory it must stay inside. */
+export interface VttLocation {
+	readonly path: string;
+	readonly root: string;
+}
+
+/** Every cache location of one rendition, plus the sidecar-folder location the scan may miss. */
+export interface ResolvedVttLocations {
+	readonly locations: readonly VttLocation[];
+	readonly sidecar: VttLocation | undefined;
+}
+
+/** Per-video location resolver; resolving one video's directories is paid once per pass, not per track. */
+export interface VttLocationsResolver {
+	locationsFor: (subtitleId: string) => ResolvedVttLocations;
+}
+
 export interface SubtitlePreExtractionDependencies {
 	findCandidates: (limit: number, offset?: number) => Promise<PreExtractCandidate[]>;
 	/** Scans every cache root once per pass, replacing the per-candidate probes and the separate byte tally. */
 	scanCachedVtt: () => Promise<CachedVttIndex>;
-	/** Every cache location of one rendition, in probe order (legacy flat file, central tree, sidecar folder). */
-	vttLocations: (subtitleId: string, mediaFilePath: string) => readonly string[];
 	/**
-	 * Probe for the sidecar location only. The scan roots cover the legacy and
-	 * central locations (and sidecars at a library root) exactly, but not a
-	 * sidecar folder beside a video in a subfolder, so a scan miss still needs
-	 * this one stat.
+	 * Resolves a video's cache directories once. The pass memoizes the
+	 * resolver per media file, so tracks of one file (candidates arrive
+	 * ordered by media file) share the path-key hash and directory joins.
 	 */
-	hasSidecarCachedVtt: (subtitleId: string, mediaFilePath: string) => Promise<boolean>;
+	vttLocationsFor: (mediaFilePath: string) => VttLocationsResolver;
+	/**
+	 * Probe for the sidecar location only, handed the location the resolver
+	 * already computed. The scan roots cover the legacy and central
+	 * locations (and sidecars at a library root) exactly, but not a sidecar
+	 * folder beside a video in a subfolder, so a scan miss still needs this
+	 * one bounded exists probe.
+	 */
+	hasSidecarCachedVtt: (sidecarLocation: VttLocation) => Promise<boolean>;
 	extract: (subtitleId: string, mediaFilePath: string, streamIndex: number, signal?: AbortSignal) => Promise<unknown>;
 	/** Extracts all text tracks of one file in a single FFmpeg spawn when the caller supports it. */
 	extractBatch?: (
@@ -65,17 +88,33 @@ function isExtractable(candidate: PreExtractCandidate): boolean {
 	return candidate.streamIndex !== null && candidate.streamIndex >= 0 && !isBitmapSubtitleFormat(candidate.format);
 }
 
+/** The memoized resolver for one media file, resolving its directories on first use in the pass. */
+function resolverFor(
+	resolvers: Map<string, VttLocationsResolver>,
+	dependencies: SubtitlePreExtractionDependencies,
+	mediaFilePath: string,
+): VttLocationsResolver {
+	const existing = resolvers.get(mediaFilePath);
+	if (existing) return existing;
+
+	const resolver = dependencies.vttLocationsFor(mediaFilePath);
+	resolvers.set(mediaFilePath, resolver);
+
+	return resolver;
+}
+
 /** Whether any scanned location holds the rendition, or the sidecar probe still finds it. */
 async function isCachedVtt(
 	dependencies: SubtitlePreExtractionDependencies,
 	index: CachedVttIndex,
+	resolver: VttLocationsResolver,
 	subtitleId: string,
-	mediaFilePath: string,
 ): Promise<boolean> {
-	const locations = dependencies.vttLocations(subtitleId, mediaFilePath);
-	if (locations.some((location) => index.paths.has(location))) return true;
+	const resolved = resolver.locationsFor(subtitleId);
+	if (resolved.locations.some((location) => index.paths.has(location.path))) return true;
+	if (!resolved.sidecar) return false;
 
-	return await dependencies.hasSidecarCachedVtt(subtitleId, mediaFilePath);
+	return await dependencies.hasSidecarCachedVtt(resolved.sidecar);
 }
 
 /**
@@ -91,6 +130,9 @@ async function collectTargets(
 	signal?: AbortSignal,
 ): Promise<{ targets: PreparedTarget[]; fetched: number }> {
 	const targets: PreparedTarget[] = [];
+	// One resolver per distinct media file in this pass: candidates are
+	// ordered by media file, so most tracks reuse the previous file's entry.
+	const resolvers = new Map<string, VttLocationsResolver>();
 	let fetched = 0;
 	let offset = 0;
 
@@ -108,7 +150,9 @@ async function collectTargets(
 			const mediaFilePath = candidate.mediaFilePath;
 			if (!mediaFilePath) continue;
 
-			if (await isCachedVtt(dependencies, index, candidate.id, mediaFilePath)) continue;
+			const resolver = resolverFor(resolvers, dependencies, mediaFilePath);
+
+			if (await isCachedVtt(dependencies, index, resolver, candidate.id)) continue;
 
 			targets.push({ candidate, mediaFilePath });
 		}

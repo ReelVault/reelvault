@@ -133,6 +133,19 @@ describe("DirUtils", () => {
 		}
 	});
 
+	test("scanFilesWithStats stops returning entries once the byte cap is reached", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-cap-"));
+		for (const name of ["a.mp4", "b.mp4", "c.mp4", "d.mp4", "e.mp4", "f.mp4"]) await writeFile(join(root, name), "x".repeat(100));
+
+		try {
+			const entries = await scanFilesWithStats(root, ["mp4"], 10, undefined, { maxBytes: 250 });
+			expect(entries).toHaveLength(3);
+			expect(entries.map((entry) => entry.size)).toEqual([100, 100, 100]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
 	test("rethrows the abort reason when a scan is cancelled", async () => {
 		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-abort-"));
 		await writeFile(join(root, "movie.mp4"), "x");

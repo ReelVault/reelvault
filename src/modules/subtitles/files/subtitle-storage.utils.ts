@@ -13,10 +13,21 @@ export const SUBTITLE_GLOBAL_DIR = "by-path";
 const GLOBAL_PREFIX = SUBTITLE_GLOBAL_DIR;
 const MANIFEST_VERSION = 1;
 
-interface SubtitleVttLocation {
+export interface SubtitleVttLocation {
 	readonly path: string;
 	/** The directory the path must stay inside before it can be deleted. */
 	readonly root: string;
+}
+
+/** Every cache location of one rendition, plus the sidecar-folder one the scans cannot always cover. */
+export interface ResolvedSubtitleVttLocations {
+	readonly locations: SubtitleVttLocation[];
+	readonly sidecar: SubtitleVttLocation | undefined;
+}
+
+/** Per-video location resolver: the path-key hash and directories are resolved once, not per rendition. */
+export interface SubtitleVttLocationResolver {
+	locationsFor: (subtitleId: string) => ResolvedSubtitleVttLocations;
 }
 
 export interface SubtitleManifestRendition {
@@ -67,6 +78,33 @@ export function subtitleVttPathFor(
 }
 
 /**
+ * Resolves every cache location of one video's renditions. The legacy flat
+ * file, the central path-keyed tree and the sidecar folder are derived from
+ * directories resolved once here, so a pass over many tracks of one file
+ * hashes its path once instead of per track.
+ */
+export function createSubtitleVttLocationResolver(subtitlesRoot: string, mediaFilePath: string): SubtitleVttLocationResolver {
+	const pathKey = computeSubtitlePathKey(mediaFilePath);
+	const globalDirectory = join(subtitlesRoot, GLOBAL_PREFIX, pathKey.slice(0, 2), pathKey);
+	const globalRoot = join(subtitlesRoot, GLOBAL_PREFIX);
+	const sidecarDirectory = subtitleSidecarDirectory(mediaFilePath);
+
+	return {
+		locationsFor: (subtitleId) => {
+			const fileName = `${subtitleId}.vtt`;
+			const sidecar: SubtitleVttLocation = { path: join(sidecarDirectory, fileName), root: sidecarDirectory };
+			const locations: SubtitleVttLocation[] = [
+				{ path: subtitleVttPath(subtitlesRoot, subtitleId), root: subtitlesRoot },
+				{ path: join(globalDirectory, fileName), root: globalRoot },
+				sidecar,
+			];
+
+			return { locations, sidecar };
+		},
+	};
+}
+
+/**
  * Every place a subtitle's extracted rendition may live: the legacy flat file,
  * the central path-keyed tree and the sidecar folder of its video. A storage
  * mode change leaves the older copies behind, so cleanup must know all three.
@@ -79,16 +117,7 @@ export function subtitleVttLocations(
 	const locations: SubtitleVttLocation[] = [{ path: subtitleVttPath(subtitlesRoot, subtitleId), root: subtitlesRoot }];
 	if (!mediaFilePath) return locations;
 
-	locations.push({
-		path: subtitleVttPathFor("global", mediaFilePath, subtitleId, subtitlesRoot),
-		root: join(subtitlesRoot, GLOBAL_PREFIX),
-	});
-	locations.push({
-		path: subtitleVttPathFor("sidecar", mediaFilePath, subtitleId),
-		root: subtitleSidecarDirectory(mediaFilePath),
-	});
-
-	return locations;
+	return createSubtitleVttLocationResolver(subtitlesRoot, mediaFilePath).locationsFor(subtitleId).locations;
 }
 
 export function serializeSubtitleManifest(manifest: SubtitleManifest): string {

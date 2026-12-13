@@ -148,6 +148,7 @@
 
 ### Performance
 
+- **The subtitle pre-extraction pass resolves each file's locations once** – one path-key hash and directory pair per distinct media file, the sidecar probe reuses the known location and is bounded, and the artifact scan stops at the byte budget: pass **10,787 → 4,056 µs** (−62%), budgeted scan **43,285 → 8,721 µs** (−80%); 13 golden rows identical.
 - **Artwork export looks up poster and backdrop in one prepared query** – instead of two identical joins per title save: **22.6 → 10.6 µs per title** (−53%). The smallest-image-id-per-type rule is preserved exactly; 8 golden rows identical.
 - **A subtitle extraction batch asks the database once, not once per track** – storage mode, adoption context and cache paths are resolved once per file and threaded through the batch, with output stats run in parallel: 8-track batch statements **17 → 1**, cache-hit serving **52 → 24.5 µs per track** (−53%); 15 golden scenarios deep-identical.
 - **NFO lookup stops re-reading library policy for every file** – the scanner and ingest worker pass the already-loaded path-policy entries down, and candidate names resolve against one directory listing: movie-with-NFO **63 → 5.0 µs (−92%)**, TV episode **65 → 6.7 µs (−90%)**. Real ingest now pays zero policy queries per file; 17 golden rows identical.

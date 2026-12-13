@@ -14,7 +14,13 @@ function harness(
 	const dependencies: SubtitlePreExtractionDependencies = {
 		findCandidates: async () => candidates,
 		scanCachedVtt: async () => ({ paths: new Set<string>(), bytes: 0 }),
-		vttLocations: (id) => [`${id}.vtt`],
+		vttLocationsFor: () => ({
+			locationsFor: (id) => {
+				const location = { path: `${id}.vtt`, root: "" };
+
+				return { locations: [location], sidecar: location };
+			},
+		}),
 		hasSidecarCachedVtt: async () => false,
 		extract: (id) => {
 			extractedIds.push(id);
@@ -54,7 +60,7 @@ describe("bounded embedded subtitle pre-extraction", () => {
 
 	test("skips a track whose rendition only the sidecar probe finds", async () => {
 		const { dependencies, extractedIds } = harness([embedded("text-1"), embedded("sidecar-1")], {
-			hasSidecarCachedVtt: async (id) => id === "sidecar-1",
+			hasSidecarCachedVtt: async (location) => location.path === "sidecar-1.vtt",
 		});
 
 		const result = await preExtractTextSubtitles(dependencies);
@@ -128,6 +134,94 @@ describe("bounded embedded subtitle pre-extraction", () => {
 
 		await expect(preExtractTextSubtitles(dependencies, controller.signal)).rejects.toMatchObject({ name: "CancellationError" });
 		expect(extractedIds).toEqual([]);
+	});
+});
+
+describe("bounded embedded subtitle pre-extraction budgets and repeated files", () => {
+	test("extracts all three tracks of one file when the cache is empty", async () => {
+		const { dependencies, extractedIds } = harness([embedded("text-1"), embedded("text-2"), embedded("text-3")]);
+
+		const result = await preExtractTextSubtitles(dependencies);
+
+		expect(extractedIds).toEqual(["text-1", "text-2", "text-3"]);
+		expect(result).toEqual({ extracted: 3, skipped: 0 });
+	});
+
+	test("resolves each media file's locations once per pass however many of its tracks are candidates", async () => {
+		const resolvedFiles: string[] = [];
+		const { dependencies, extractedIds } = harness(
+			[
+				embedded("a1"),
+				embedded("a2"),
+				embedded("a3"),
+				embedded("b1", "subrip", "file-2"),
+				embedded("b2", "subrip", "file-2"),
+				embedded("b3", "subrip", "file-2"),
+			],
+			{
+				vttLocationsFor: (mediaFilePath) => {
+					resolvedFiles.push(mediaFilePath);
+
+					return {
+						locationsFor: (id) => {
+							const location = { path: `${id}.vtt`, root: "" };
+
+							return { locations: [location], sidecar: location };
+						},
+					};
+				},
+			},
+		);
+
+		const result = await preExtractTextSubtitles(dependencies);
+
+		expect(resolvedFiles).toEqual(["/media/file-1.mkv", "/media/file-2.mkv"]);
+		expect(extractedIds.toSorted()).toEqual(["a1", "a2", "a3", "b1", "b2", "b3"]);
+		expect(result).toEqual({ extracted: 6, skipped: 0 });
+	});
+
+	test("skips one index-hit and one sidecar-hit track per repeated media file", async () => {
+		const { dependencies, extractedIds } = harness(
+			[
+				embedded("a1"),
+				embedded("a2"),
+				embedded("a3"),
+				embedded("b1", "subrip", "file-2"),
+				embedded("b2", "subrip", "file-2"),
+				embedded("b3", "subrip", "file-2"),
+			],
+			{
+				scanCachedVtt: async () => ({ paths: new Set(["a2.vtt", "b2.vtt"]), bytes: 0 }),
+				hasSidecarCachedVtt: async (location) => location.path === "a3.vtt" || location.path === "b3.vtt",
+			},
+		);
+
+		const result = await preExtractTextSubtitles(dependencies);
+
+		expect(extractedIds.toSorted()).toEqual(["a1", "b1"]);
+		expect(result).toEqual({ extracted: 2, skipped: 4 });
+	});
+
+	test("skips the whole pass when the VTT disk budget is one byte over", async () => {
+		const { dependencies, extractedIds } = harness([embedded("text-1")], {
+			scanCachedVtt: async () => ({ paths: new Set<string>(), bytes: 128 * MIB + 1 }),
+		});
+
+		const result = await preExtractTextSubtitles(dependencies);
+
+		expect(extractedIds).toEqual([]);
+		expect(result).toEqual({ extracted: 0, skipped: 200 });
+	});
+
+	test("extracts a track when the VTT disk budget is one byte under", async () => {
+		const { dependencies, extractedIds } = harness([embedded("text-1")], {
+			scanCachedVtt: async () => ({ paths: new Set<string>(), bytes: 128 * MIB - 1 }),
+		});
+
+		const result = await preExtractTextSubtitles(dependencies);
+
+		expect(extractedIds).toEqual(["text-1"]);
+		expect(result).toEqual({ extracted: 1, skipped: 0 });
 	});
 });
 

@@ -231,12 +231,13 @@ export async function scanFilesWithStats(
 	extensions: readonly string[],
 	maxDepth = 10,
 	signal?: AbortSignal,
-	options?: { dot?: boolean | undefined },
+	options?: { dot?: boolean | undefined; maxBytes?: number | undefined },
 ): Promise<ScannedFileEntry[]> {
 	return await withScanErrorHandling(basePath, extensions, maxDepth, signal, async () => {
 		const ioConcurrency = systemResourcesService.getIoConcurrency();
 		const results: ScannedFileEntry[] = [];
 		let batch: string[] = [];
+		let totalBytes = 0;
 
 		const flush = async (): Promise<void> => {
 			if (batch.length === 0) return;
@@ -263,15 +264,26 @@ export async function scanFilesWithStats(
 				signal,
 			);
 			for (const entry of entries) {
-				if (entry) results.push(entry);
+				if (entry) {
+					results.push(entry);
+					totalBytes += entry.size;
+					// A capped caller reads only the crossing, so the rest of
+					// this batch's entries are not returned either.
+					if (options?.maxBytes !== undefined && totalBytes >= options.maxBytes) break;
+				}
 			}
 		};
 
 		for await (const fullPath of iterateGlob(basePath, extensions, maxDepth, signal, options)) {
 			batch.push(fullPath);
-			if (batch.length >= STAT_BATCH_SIZE) await flush();
+			if (batch.length >= STAT_BATCH_SIZE) {
+				await flush();
+				// Early stop for budget-only callers: the walk ends once the
+				// stat'd bytes reach the cap instead of stat-ing every file.
+				if (options?.maxBytes !== undefined && totalBytes >= options.maxBytes) break;
+			}
 		}
-		await flush();
+		if (options?.maxBytes === undefined || totalBytes < options.maxBytes) await flush();
 
 		return results;
 	});

@@ -330,7 +330,12 @@ function similarTitlesCases(): OperationCase[] {
 const PRE_EXTRACTION_DEPENDENCIES = {
 	findCandidates: async (limit: number, offset?: number) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
 	scanCachedVtt: () => Promise.resolve({ paths: new Set<string>(), bytes: 0 }),
-	vttLocations: (subtitleId: string) => [subtitleId],
+	vttLocationsFor: () => ({
+		locationsFor: (subtitleId: string) => ({
+			locations: [{ path: subtitleId, root: "" }],
+			sidecar: { path: subtitleId, root: "" },
+		}),
+	}),
 	hasSidecarCachedVtt: () => Promise.resolve(true),
 	extract: () => Promise.resolve(null),
 	getConcurrency: () => 1,

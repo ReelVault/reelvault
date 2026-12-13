@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import {
 	computeSubtitlePathKey,
+	createSubtitleVttLocationResolver,
 	parseSubtitleManifest,
 	resolveSubtitleDirectory,
 	serializeSubtitleManifest,
@@ -36,6 +37,22 @@ describe("subtitle storage paths", () => {
 			join("/data/subtitles", "by-path", PATH_KEY.slice(0, 2), PATH_KEY, "sub-1.vtt"),
 			join("/media/Movies", ".reelvault-subtitles", "sub-1.vtt"),
 		]);
+	});
+
+	test("resolves every rendition of one video to the same three locations", () => {
+		const resolver = createSubtitleVttLocationResolver("/data/subtitles", FILE_PATH);
+
+		expect(resolver.locationsFor("sub-2")).toEqual({
+			locations: [
+				{ path: "/data/subtitles/sub-2.vtt", root: "/data/subtitles" },
+				{
+					path: join("/data/subtitles", "by-path", PATH_KEY.slice(0, 2), PATH_KEY, "sub-2.vtt"),
+					root: join("/data/subtitles", "by-path"),
+				},
+				{ path: join("/media/Movies", ".reelvault-subtitles", "sub-2.vtt"), root: join("/media/Movies", ".reelvault-subtitles") },
+			],
+			sidecar: { path: join("/media/Movies", ".reelvault-subtitles", "sub-2.vtt"), root: join("/media/Movies", ".reelvault-subtitles") },
+		});
 	});
 });
 

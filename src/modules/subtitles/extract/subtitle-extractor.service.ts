@@ -23,7 +23,7 @@ import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { createInFlightCache } from "@/utils/cache/memory.cache";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
-import { createTempPath, deleteFile, fileExists, getFileStats } from "@/utils/filesystem/file.utils";
+import { boundedFileExists, createTempPath, deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { buildWebVttBatchExtractionArgs } from "./ffmpeg-args.builder";
 
@@ -53,7 +53,9 @@ const defaultDependencies: ServiceDependencies = {
 	// discarded instead of piped and buffered for the whole run.
 	runFfmpeg: (args, signal) =>
 		ffMpegService.runToCompletion(args, { timeoutMs: systemResourcesService.scaledTimeoutMs(FFMPEG_TIMEOUT_MS), signal, stdout: "ignore" }),
-	mediaFileExists: (path) => fileExists(path),
+	// The media path is a regular file when present, so a bounded exists
+	// probe answers the only question asked here without a miss-side stat.
+	mediaFileExists: (path) => boundedFileExists(path),
 	subtitlesPath: () => serverConfig.paths.subtitles,
 	getConcurrency: () => systemResourcesService.getHeavySubprocessConcurrency(),
 	resolveStorageMode: resolveSubtitleStorageMode,
@@ -247,7 +249,7 @@ export class SubtitleExtractorService {
 
 			const adoptedPath = await batch.adopt(track.streamIndex, track.subtitleId);
 			const cacheFilePath = adoptedPath ?? (await batch.cachePathFor(track.subtitleId));
-			if (adoptedPath || (await fileExists(cacheFilePath))) {
+			if (adoptedPath || (await boundedFileExists(cacheFilePath))) {
 				cachedResults.set(track.subtitleId, {
 					subtitleId: track.subtitleId,
 					status: "extracted",

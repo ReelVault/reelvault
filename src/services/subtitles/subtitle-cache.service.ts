@@ -13,7 +13,7 @@ import {
 } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
-import { fileExists, getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
+import { boundedFileExists, getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 
@@ -112,7 +112,7 @@ export async function adoptCachedSubtitleVttFromContext(
 		if (realCachedPath.status !== "confined") continue;
 
 		const destination = join(directory, `${params.subtitleId}.vtt`);
-		if (await fileExists(destination)) return destination;
+		if (await boundedFileExists(destination)) return destination;
 		await createDirectory(dirname(destination));
 		if (mode === "sidecar") {
 			suppressWatcherPath(cachedPath);
