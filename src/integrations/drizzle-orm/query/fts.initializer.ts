@@ -6,7 +6,11 @@ import { isRecord } from "@/utils/types/type.utils";
  * FTS5 objects (virtual tables and triggers) cannot be expressed by Drizzle,
  * and a migration that rebuilds a source table drops its triggers with it.
  * The identifiers below are fixed constants mirroring the frozen FTS
- * migrations, so the raw statements they build carry no caller input.
+ * migrations, so the raw statements they build carry no caller input. The
+ * one deliberate exception is `people_fts`: it is created as an external-
+ * content table over `people`, so its duplicate content shadow table never
+ * exists; the conversion from the frozen content-carrying form happens here,
+ * at boot, not in a migration.
  */
 interface FtsIndexDefinition {
 	readonly table: string;
@@ -17,6 +21,8 @@ interface FtsIndexDefinition {
 	readonly sourceColumns: readonly string[];
 	readonly updateColumns: readonly string[];
 	readonly createTableSql: string;
+	/** Content table for an external-content index, or `null` for a content-carrying one. */
+	readonly externalContentTable: string | null;
 }
 
 const FTS_INDEXES: readonly FtsIndexDefinition[] = [
@@ -28,15 +34,21 @@ const FTS_INDEXES: readonly FtsIndexDefinition[] = [
 		updateColumns: ["title", "original_title"],
 		createTableSql:
 			"CREATE VIRTUAL TABLE IF NOT EXISTS metadata_fts USING fts5(title, original_title, metadata_id UNINDEXED, tokenize = 'unicode61 remove_diacritics 2')",
+		externalContentTable: null,
 	},
 	{
+		// External content over `people`: no `content_rowid` (the TEXT primary
+		// key is not a rowid, so FTS5 would synthesize colliding integer rowids
+		// and later throw "missing row"), and the UNINDEXED column is `id`
+		// because FTS column names must exist in the content table.
 		table: "people_fts",
 		sourceTable: "people",
-		indexedColumns: ["name", "person_id"],
+		indexedColumns: ["name", "id"],
 		sourceColumns: ["name", "id"],
 		updateColumns: ["name"],
 		createTableSql:
-			"CREATE VIRTUAL TABLE IF NOT EXISTS people_fts USING fts5(name, person_id UNINDEXED, tokenize = 'unicode61 remove_diacritics 2')",
+			"CREATE VIRTUAL TABLE IF NOT EXISTS people_fts USING fts5(name, id UNINDEXED, content = 'people', tokenize = 'unicode61 remove_diacritics 2')",
+		externalContentTable: "people",
 	},
 	{
 		table: "metadata_title_trigram",
@@ -46,6 +58,7 @@ const FTS_INDEXES: readonly FtsIndexDefinition[] = [
 		updateColumns: ["title", "original_title"],
 		createTableSql:
 			"CREATE VIRTUAL TABLE IF NOT EXISTS metadata_title_trigram USING fts5(title, original_title, metadata_id UNINDEXED, tokenize = 'trigram')",
+		externalContentTable: null,
 	},
 ];
 
@@ -86,11 +99,61 @@ function indexesNeedingRepair(existing: ReadonlySet<string>): FtsIndexDefinition
 	return repairs;
 }
 
-/** DROP + CREATE for the three triggers, with the bodies the frozen migrations define. */
+function normalizedSql(sql: string): string {
+	return sql.toLowerCase().replaceAll(/["`\s]/g, "");
+}
+
+/**
+ * Whether an external-content index already has the current definition: the
+ * stored table SQL points `content` at the source table with no
+ * `content_rowid`, every FTS column name exists in the source table (the
+ * legacy `person_id` column does not), the insert trigger inserts by rowid,
+ * and the delete/update triggers use the canonical `'delete'` command. A
+ * non-external definition or a legacy `DELETE FROM` trigger leaves orphaned
+ * terms in an external index, and a MATCH over them throws; both must be
+ * rebuilt here rather than trusted.
+ */
+function externalIndexIsCurrent(db: Database, index: FtsIndexDefinition): boolean {
+	const names = [index.table, ...triggerNames(index)];
+	const placeholders = names.map(() => "?").join(", ");
+	const rows = db.query(`SELECT name, sql FROM sqlite_master WHERE name IN (${placeholders})`).all(...names);
+
+	const definitions = new Map<string, string>();
+	for (const row of rows) {
+		if (isRecord(row) && typeof row.name === "string" && typeof row.sql === "string") {
+			definitions.set(row.name, normalizedSql(row.sql));
+		}
+	}
+
+	const tableSql = definitions.get(index.table);
+	if (tableSql === undefined) return false;
+	if (!tableSql.includes(`content='${index.sourceTable}'`)) return false;
+	if (tableSql.includes("content_rowid")) return false;
+	for (const column of index.indexedColumns) {
+		if (!(tableSql.includes(`(${column}`) || tableSql.includes(`,${column}`))) return false;
+	}
+
+	const insertSql = definitions.get(`${index.table}_insert`);
+	if (insertSql === undefined || !insertSql.includes(`insertinto${index.table}(rowid,${index.indexedColumns.join(",")})`)) {
+		return false;
+	}
+	for (const name of [`${index.table}_delete`, `${index.table}_update`]) {
+		const sql = definitions.get(name);
+		if (sql === undefined || !sql.includes("'delete'")) return false;
+	}
+
+	return true;
+}
+
+/** DROP + CREATE for the three triggers, with the bodies the frozen migrations define (canonical `'delete'` commands for external content). */
 function triggerStatements(index: FtsIndexDefinition): string[] {
 	const newValues = ["new.rowid", ...index.sourceColumns.map((column) => `new.${column}`)].join(", ");
 	const insert = `INSERT INTO ${index.table} (rowid, ${index.indexedColumns.join(", ")}) VALUES (${newValues})`;
-	const deleteByRowid = `DELETE FROM ${index.table} WHERE rowid = old.rowid`;
+	const oldValues = index.sourceColumns.map((column) => `old.${column}`).join(", ");
+	let deleteByRowid = `DELETE FROM ${index.table} WHERE rowid = old.rowid`;
+	if (index.externalContentTable !== null) {
+		deleteByRowid = `INSERT INTO ${index.table} (${index.table}, rowid, ${index.indexedColumns.join(", ")}) VALUES ('delete', old.rowid, ${oldValues})`;
+	}
 
 	return [
 		`DROP TRIGGER IF EXISTS ${index.table}_insert`,
@@ -103,16 +166,32 @@ function triggerStatements(index: FtsIndexDefinition): string[] {
 }
 
 function rebuildFtsIndex(db: Database, index: FtsIndexDefinition): void {
-	db.run(index.createTableSql);
-	db.run(`DELETE FROM ${index.table}`);
-	db.run(
-		`INSERT INTO ${index.table} (rowid, ${index.indexedColumns.join(", ")}) SELECT rowid, ${index.sourceColumns.join(", ")} FROM ${index.sourceTable}`,
-	);
+	if (index.externalContentTable === null) {
+		db.run(index.createTableSql);
+		db.run(`DELETE FROM ${index.table}`);
+		db.run(
+			`INSERT INTO ${index.table} (rowid, ${index.indexedColumns.join(", ")}) SELECT rowid, ${index.sourceColumns.join(", ")} FROM ${index.sourceTable}`,
+		);
+	} else {
+		// Drop first so a legacy content-carrying table (and its duplicate
+		// content shadow) is replaced wholesale, then let FTS5 rebuild its
+		// index from the content table itself.
+		db.run(`DROP TABLE IF EXISTS ${index.table}`);
+		db.run(index.createTableSql);
+		db.run(`INSERT INTO ${index.table} (${index.table}) VALUES ('rebuild')`);
+	}
 	for (const statement of triggerStatements(index)) db.run(statement);
 }
 
 function repairMissingFtsObjects(db: Database): void {
-	const repairs = indexesNeedingRepair(existingObjectNames(db));
+	const existing = existingObjectNames(db);
+	const repairs = indexesNeedingRepair(existing);
+	for (const index of FTS_INDEXES) {
+		if (index.externalContentTable === null) continue;
+		if (!existing.has(index.sourceTable)) continue;
+		if (repairs.includes(index)) continue;
+		if (!externalIndexIsCurrent(db, index)) repairs.push(index);
+	}
 	if (repairs.length === 0) return;
 
 	let ownTransaction = false;
@@ -139,8 +218,14 @@ function repairMissingFtsObjects(db: Database): void {
 /**
  * Ensures every FTS table and trigger exists, rebuilding index content from
  * its source table when a table-rebuild migration dropped the triggers (and
- * with them the rowid mapping). The happy path is one `sqlite_master` lookup
- * and no writes; repairs run in a single transaction.
+ * with them the rowid mapping). The external-content index is also converted
+ * here when it still has the legacy content-carrying definition or legacy
+ * triggers. Orphaned terms can only arise while a maintenance trigger is
+ * missing or those definitions mismatch — a row deleted in that window
+ * leaves terms a MATCH would throw on — and both cases force the rebuild
+ * above, so a MATCH after boot repair never sees an orphan. The happy path
+ * is read-only `sqlite_master` lookups and no writes; repairs run in a
+ * single transaction.
  */
 export function ensureFtsObjects(db: Database): void {
 	try {

@@ -2,8 +2,9 @@
 
 ### Features
 
+- **A season is core by default** - `GET /seasons/:id` returns the season row and adds each related part only when `include` asks for it.
+- **A title is core by default** - `GET /metadata/:id` returns the core row and each relation only when its `include` value asks for it, from watch state and actions to images, genres, companies, keywords, cast, collection, seasons, media files, similar titles and external ids.
 - **An episode is core by default** - `GET /episodes/:id` returns the episode row and adds its media files, watch state or actions only when `include` asks for them.
-- **A title is core by default** - `GET /metadata/:id` returns the core row and each relation only when its `include` value asks for it.
 - **A library scan reports from start to finish** - `library:scan:started` and `library:scan:progress` join the completion event, so the libraries page updates instead of polling. Administrators also see playback sessions start and end over the socket.
 - **Operations and failed jobs report over the socket** - `worker:operation:created` and `worker:job:failed` let the admin pages update instead of polling.
 - **Downloads report over the socket** - `download:progress` and `download:updated` carry the job id, whole percent and state, so a client stops polling the list.
@@ -141,6 +142,7 @@
 
 ### Performance
 
+- **The people search index stops storing a second copy of every name** — `people_fts` is now an external-content table over `people` with canonical maintenance triggers, and boot repair converts a legacy index and rebuilds it idempotently: **−14.1 MiB** (−71% of the index), rebuild **~3.8× faster**, person writes **−13…−28%**; 278-query search parity is bit-exact (bm25 included) before and after mutation cycles, and an orphaned index is rebuilt before it can be queried.
 - **A library scan frees each root's results before walking the next root** — roots are deduped and consumed as they complete instead of all arrays being retained until the end. Peak transient retention on 200k files: **200,000 → 60,000 entries**, peak RSS median **−18.6 MiB (−15%)**; admitted files and per-file stats are identical, and the only order change is proven unobservable for outcomes.
 - **Keyset pages hydrate only the rows they return** — the lookahead row still decides `hasMore` and the next cursor but is no longer hydrated; page contents and every cursor string are identical.
 - **Explicit-field detail reads stringify their id list once** — the relation plan and column signature are memoized per fields selection and the id JSON is built once instead of per relation; the watchlist parses its fields once per page. Projection component: **25.5 → 12.5 µs** (−51%) at 500 rows; end-to-end −2…−4% at 500 ids, noise at 24; 48+8 golden scenarios byte-identical.

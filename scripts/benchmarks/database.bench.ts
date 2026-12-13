@@ -80,7 +80,7 @@ const database = fixture("bench-db-prepared", async () => {
 		ftsPeopleQuery: db.prepare(`
 			SELECT p.id, p.name
 			FROM people_fts f
-			JOIN people p ON p.id = f.person_id
+			JOIN people p ON p.id = f.id
 			WHERE people_fts MATCH ?
 			ORDER BY rank
 			LIMIT 10

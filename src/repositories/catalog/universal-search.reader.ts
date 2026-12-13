@@ -23,7 +23,9 @@ const metadataFts = sqliteTable("metadata_fts", {
 	originalTitle: text("original_title"),
 });
 const peopleFts = sqliteTable("people_fts", {
-	personId: text("person_id"),
+	// External-content FTS5 over `people`: the UNINDEXED column carries the
+	// content table's own `id`, so there is no separate person_id column.
+	id: text("id"),
 	name: text("name"),
 });
 
@@ -411,7 +413,7 @@ function peopleSources(
 	const ftsPrefix = prefixCondition(patterns, [peopleFts.name]);
 
 	return [
-		sql`select ${personFields(peopleFts.personId, peopleFts.name, sql`3`, sql`bm25(${peopleFts}, 1.0)`, 1)}
+		sql`select ${personFields(peopleFts.id, peopleFts.name, sql`3`, sql`bm25(${peopleFts}, 1.0)`, 1)}
 			from ${peopleFts}
 			where ${peopleFts} match ${match} and not (${ftsPrefix})`,
 		sql`select ${personFields(schema.people.id, schema.people.name, tier, sql`length(${schema.people.name})`, 0)}
