@@ -15,6 +15,13 @@ export const XML_PARSE_WORKER_TIMEOUT_MS = 30_000;
  */
 export const XML_PARSE_POOL_SIZE = 1;
 
+/**
+ * An idle worker is terminated this long after its last parse, so a one-off
+ * large document does not retain a worker (~31 MiB) for the process life.
+ * Continuous scans keep the worker hot; a respawn costs ~33 ms warm.
+ */
+export const XML_PARSE_IDLE_TIMEOUT_MS = 120_000;
+
 /** Waiting parses beyond this many are rejected at once so the queue cannot pin large inputs in memory. */
 export const XML_PARSE_MAX_QUEUED_REQUESTS = 16;
 
@@ -42,6 +49,7 @@ export interface XmlParsePoolOptions {
 	readonly maxQueuedRequests?: number | undefined;
 	readonly maxQueuedBytes?: number | undefined;
 	readonly timeoutMs?: number | undefined;
+	readonly idleTimeoutMs?: number | undefined;
 }
 
 function workerFailure(message: string): DomainError {
@@ -111,10 +119,12 @@ interface WorkerSlot {
 	readonly worker: XmlParseWorkerHandle;
 	busyWith: PendingParseRequest | null;
 	terminated: boolean;
+	idleTimer: ReturnType<typeof setTimeout> | null;
 }
 
 /**
- * Lazily spawned, long-lived parse workers. One request runs per worker; the
+ * Lazily spawned parse workers, terminated after `idleTimeoutMs` without a
+ * parse so an idle pool retains no worker. One request runs per worker; the
  * rest wait in a queue bounded by both count and queued input bytes. A
  * request's deadline starts when it is dispatched to a worker, so queue
  * wait never consumes the parse budget (a caller abort still cancels a
@@ -129,6 +139,7 @@ export class XmlParsePool {
 	private readonly maxQueuedRequests: number;
 	private readonly maxQueuedBytes: number;
 	private readonly timeoutMs: number;
+	private readonly idleTimeoutMs: number;
 	private readonly slots: WorkerSlot[] = [];
 	private queue: PendingParseRequest[] = [];
 	private queuedBytes = 0;
@@ -140,6 +151,7 @@ export class XmlParsePool {
 		this.maxQueuedRequests = options.maxQueuedRequests ?? XML_PARSE_MAX_QUEUED_REQUESTS;
 		this.maxQueuedBytes = options.maxQueuedBytes ?? XML_PARSE_MAX_QUEUED_BYTES;
 		this.timeoutMs = options.timeoutMs ?? XML_PARSE_WORKER_TIMEOUT_MS;
+		this.idleTimeoutMs = options.idleTimeoutMs ?? XML_PARSE_IDLE_TIMEOUT_MS;
 	}
 
 	parse(input: string, signal?: AbortSignal, timeoutMs?: number): Promise<XmlParseWorkerResult> {
@@ -194,7 +206,7 @@ export class XmlParsePool {
 		const worker = this.createWorker();
 		// An idle worker must not hold the process open; dispatch re-refs it while busy.
 		worker.unref?.();
-		const slot: WorkerSlot = { worker, busyWith: null, terminated: false };
+		const slot: WorkerSlot = { worker, busyWith: null, terminated: false, idleTimer: null };
 		worker.addEventListener("message", (event) => this.onWorkerMessage(slot, event));
 		worker.addEventListener("error", (event) => this.onWorkerError(slot, event));
 		this.slots.push(slot);
@@ -228,6 +240,7 @@ export class XmlParsePool {
 
 			request.slot = slot;
 			slot.busyWith = request;
+			this.clearIdleTimer(slot);
 			slot.worker.ref?.();
 			try {
 				const message: XmlParseWorkerRequest = { id: request.id, input: request.input };
@@ -266,6 +279,36 @@ export class XmlParsePool {
 
 		if (this.finishRequest(request)) request.resolve(result);
 		this.dispatch();
+		this.scheduleIdleTermination(slot);
+	}
+
+	private scheduleIdleTermination(slot: WorkerSlot): void {
+		this.clearIdleTimer(slot);
+		if (slot.terminated || slot.busyWith !== null) return;
+
+		slot.idleTimer = setTimeout(() => this.terminateIdleSlot(slot), this.idleTimeoutMs);
+		slot.idleTimer.unref();
+	}
+
+	private terminateIdleSlot(slot: WorkerSlot): void {
+		slot.idleTimer = null;
+		if (slot.terminated) return;
+		if (slot.busyWith !== null) return;
+		if (this.queue.length > 0) {
+			this.dispatch();
+			this.scheduleIdleTermination(slot);
+
+			return;
+		}
+
+		this.terminateSlot(slot);
+	}
+
+	private clearIdleTimer(slot: WorkerSlot): void {
+		if (!slot.idleTimer) return;
+
+		clearTimeout(slot.idleTimer);
+		slot.idleTimer = null;
 	}
 
 	private onWorkerError(slot: WorkerSlot, event: ErrorEvent): void {
@@ -352,6 +395,7 @@ export class XmlParsePool {
 
 		slot.terminated = true;
 		slot.busyWith = null;
+		this.clearIdleTimer(slot);
 		this.removeFromSlot(slot);
 		slot.worker.terminate();
 	}

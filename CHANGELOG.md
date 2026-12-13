@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **XML parse workers stop after two idle minutes** – **~37 MiB** released after a parse burst (RSS ~118 → ~81 MiB), at the cost of one ~31 ms respawn on the next large NFO.
 - **Plugin integrity checks walk each package once** – the symlink check and the content hash share one traversal: **−7.4%** per verify (9.05 → 8.41 ms), with identical hashes and rejection codes.
 - **Replay recording skips dead buffer slots instead of shifting the array** – **206.8 → 165.4 ns** per event at the 500-entry cap (−20%), with a bounded array and identical replay frames elsewhere.
 - **The resync queue weighs events from their stored byte lengths** – per queued 4 KiB message **−88%** (32 KiB −98%), an 89% cheaper flush, with identical overflow points.

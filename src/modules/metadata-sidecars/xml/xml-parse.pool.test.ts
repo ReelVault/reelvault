@@ -292,6 +292,77 @@ describe("XmlParsePool JSON replies", () => {
 	});
 });
 
+describe("XmlParsePool idle termination", () => {
+	test("a worker idle past the idle timeout is terminated and the next parse spawns a fresh worker", async () => {
+		const { pool, workers } = createPool({ timeoutMs: 5_000, idleTimeoutMs: 20 });
+
+		const first = pool.parse("<movie><title>First</title></movie>");
+		workerAt(workers, 0).replyToLastRequest({ values: { movie: { title: "First" } } });
+		await expect(first).resolves.toEqual({ ok: true, document: { values: { movie: { title: "First" } } } });
+
+		await Bun.sleep(150);
+		expect(workers[0]?.terminated).toBe(true);
+
+		const next = pool.parse("<movie><title>Next</title></movie>");
+		workerAt(workers, 1).replyToLastRequest({ values: { movie: { title: "Next" } } });
+		await expect(next).resolves.toEqual({ ok: true, document: { values: { movie: { title: "Next" } } } });
+		expect(workers).toHaveLength(2);
+	});
+
+	test("a parse dispatched before the idle timeout completes on the same worker past the timeout", async () => {
+		const { pool, workers } = createPool({ timeoutMs: 5_000, idleTimeoutMs: 20 });
+
+		const first = pool.parse("<movie><title>First</title></movie>");
+		const worker = workerAt(workers, 0);
+		worker.replyToLastRequest({ values: { movie: { title: "First" } } });
+		await expect(first).resolves.toEqual({ ok: true, document: { values: { movie: { title: "First" } } } });
+
+		const second = pool.parse("<movie><title>Second</title></movie>");
+		await Bun.sleep(150);
+		expect(worker.terminated).toBe(false);
+
+		worker.replyToLastRequest({ values: { movie: { title: "Second" } } });
+		await expect(second).resolves.toEqual({ ok: true, document: { values: { movie: { title: "Second" } } } });
+		expect(workers).toHaveLength(1);
+	});
+
+	test("queued parses drain on the same worker past the idle timeout", async () => {
+		const { pool, workers } = createPool({ timeoutMs: 5_000, idleTimeoutMs: 20 });
+
+		const occupying = pool.parse("<movie><title>Occupying</title></movie>");
+		const queued = pool.parse("<movie><title>Queued</title></movie>");
+		const worker = workerAt(workers, 0);
+
+		await Bun.sleep(150);
+		expect(worker.terminated).toBe(false);
+
+		worker.replyToLastRequest({ values: { movie: { title: "Occupying" } } });
+		await expect(occupying).resolves.toEqual({ ok: true, document: { values: { movie: { title: "Occupying" } } } });
+
+		worker.replyToLastRequest({ values: { movie: { title: "Queued" } } });
+		await expect(queued).resolves.toEqual({ ok: true, document: { values: { movie: { title: "Queued" } } } });
+		expect(workers).toHaveLength(1);
+	});
+
+	test("terminate with the idle timer pending spawns no worker and the next parse respawns", async () => {
+		const { pool, workers } = createPool({ timeoutMs: 5_000, idleTimeoutMs: 20 });
+
+		const first = pool.parse("<movie><title>First</title></movie>");
+		workerAt(workers, 0).replyToLastRequest({ values: { movie: { title: "First" } } });
+		await expect(first).resolves.toEqual({ ok: true, document: { values: { movie: { title: "First" } } } });
+
+		pool.terminate();
+		expect(workers[0]?.terminated).toBe(true);
+
+		await Bun.sleep(150);
+		expect(workers).toHaveLength(1);
+
+		const next = pool.parse("<movie><title>Next</title></movie>");
+		workerAt(workers, 1).replyToLastRequest({ values: { movie: { title: "Next" } } });
+		await expect(next).resolves.toEqual({ ok: true, document: { values: { movie: { title: "Next" } } } });
+	});
+});
+
 describe("XmlParsePool worker failure replies", () => {
 	test("a worker failure reply resolves as a failed result and the worker serves the next parse", async () => {
 		const { pool, workers } = createPool({ timeoutMs: 5_000 });
