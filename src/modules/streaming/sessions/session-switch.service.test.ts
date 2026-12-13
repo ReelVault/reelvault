@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
+import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
 import type { SessionLifecycleRuntime } from "@/modules/streaming/sessions/session-lifecycle.service";
@@ -181,8 +182,8 @@ const createBody: CreatePlaybackSession = {
 	subtitleLanguage: "pol",
 };
 
-async function startSession(mediaFileId: string, service: SessionLifecycleService): Promise<string> {
-	const session = await service.createPlaybackSession({ ...createBody, mediaFileId }, "profile-1", "create-key", "user-1");
+async function startSession(mediaFileId: string, service: SessionLifecycleService, network?: NetworkQualityProfile): Promise<string> {
+	const session = await service.createPlaybackSession({ ...createBody, mediaFileId }, "profile-1", "create-key", "user-1", network);
 
 	return session.sessionId;
 }
@@ -215,6 +216,21 @@ describe("session switch service", () => {
 
 		await scheduledReleases.get(oldId)?.();
 		expect(calls.released).toEqual([{ sessionId: oldId, reason: "superseded-by-switch" }]);
+	});
+
+	test("a LAN hint on a WAN session switch does not lift the WAN bitrate cap", async () => {
+		const { mediaFileId } = await seed();
+		const { service } = createService(mediaFileId);
+		systemSettingsStore.setRuntimeValue("stream.wanQualityProfileKbps", 2500);
+		systemSettingsStore.setRuntimeValue("stream.lanQualityProfileKbps", 8000);
+		const oldId = await startSession(mediaFileId, service, "wan");
+
+		const result = await service.switchPlaybackSession(oldId, switchRequest({ qualityProfile: "lan", audioStreamIndex: 1 }), "profile-1");
+
+		expect(result.mode).toBe("transcode");
+		expect(result.reasons.video.code).toBe("video.quality_profile_downgrade");
+		expect(result.reasons.video.params?.profile).toBe("wan");
+		expect(result.reasons.video.params?.limitKbps).toBe(2500);
 	});
 
 	test("audio switch selects the requested track and its new decision", async () => {

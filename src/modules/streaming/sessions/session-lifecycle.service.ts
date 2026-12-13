@@ -167,7 +167,6 @@ export class SessionLifecycleService {
 		const idempotencyBody = {
 			sessionId,
 			maxBitrateKbps: request.maxBitrateKbps,
-			qualityProfile: request.qualityProfile,
 			audioStreamIndex: request.audioStreamIndex,
 			subtitleId: request.subtitleId === null ? "off" : request.subtitleId,
 		};

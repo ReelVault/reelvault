@@ -4,6 +4,11 @@ import type { PlaybackSessionInput } from "@/modules/streaming/streaming.types";
 
 /** The four things the player may change without restarting playback. */
 export interface PlaybackSwitchRequest {
+	/**
+	 * Ignored: the session's network was classified by the server when the
+	 * session was created, so a client hint must not lift the WAN cap. The
+	 * field stays so older clients that still send it stay accepted.
+	 */
 	qualityProfile?: NetworkQualityProfile | undefined;
 	maxBitrateKbps?: number | undefined;
 	audioStreamIndex?: number | undefined;
@@ -19,7 +24,6 @@ export interface PlaybackSwitchRequest {
 export function applySwitchOverrides(input: PlaybackSessionInput, request: PlaybackSwitchRequest): PlaybackSessionInput {
 	return {
 		...input,
-		network: request.qualityProfile ?? input.network,
 		maxBitrate: request.maxBitrateKbps ?? input.maxBitrate,
 		audioStreamIndex: request.audioStreamIndex ?? input.audioStreamIndex,
 		subtitleId: request.subtitleId === undefined ? input.subtitleId : request.subtitleId,
