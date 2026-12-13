@@ -89,3 +89,42 @@ test("findWithPaths with skipStats answers zero counts while the default read co
 	expect(byId.get(nestedPathId)).toMatchObject({ fileCount: 3, totalSize: 900 });
 	expect(byId.get(rootPathId)).toMatchObject({ fileCount: 2, totalSize: 700 });
 });
+
+test("a path that owns no files is cached at zero, so the next enrichment does not rescan the library", async () => {
+	const { libraryId, rootPathId, nestedPathId } = await seedMultiPathLibrary("stats-emptycache");
+	const client = db.client();
+	const emptyPathId = "path-stats-emptycache-empty";
+	await insertLibraryPaths(client, [{ id: emptyPathId, libraryId, stableKey: `${libraryId}:empty`, path: "/media/empty" }]);
+	const rawPaths = await client.select().from(schema.libraryPaths);
+	const caches = createLibraryStatsCaches();
+	const libraryStats = new Map([[libraryId, { totalMediaFiles: 6, totalSize: 2_100 }]]);
+
+	const first = await enrichPathsWithStats(caches, [libraryId], rawPaths, libraryStats);
+	const firstById = new Map((first.get(libraryId) ?? []).map((path) => [path.id, path]));
+	expect(firstById.get(emptyPathId)).toMatchObject({ fileCount: 0, totalSize: 0 });
+
+	await insertMetadata(client, {
+		id: "meta-emptycache-new",
+		stableKey: "meta-emptycache-new",
+		title: "new",
+		type: "movie",
+		releaseDate: "2001-01-01",
+	});
+	await insertMovies(client, { id: "mov-emptycache-new", stableKey: "mov-emptycache-new", metadataId: "meta-emptycache-new" });
+	await insertMediaFiles(client, {
+		id: "mf-emptycache-new",
+		libraryId,
+		metadataId: "meta-emptycache-new",
+		movieId: "mov-emptycache-new",
+		fileName: "new.mkv",
+		filePath: "/media/empty/new.mkv",
+		size: 700,
+	});
+
+	const second = await enrichPathsWithStats(caches, [libraryId], rawPaths, libraryStats);
+	const secondById = new Map((second.get(libraryId) ?? []).map((path) => [path.id, path]));
+
+	expect(secondById.get(emptyPathId)).toMatchObject({ fileCount: 0, totalSize: 0 });
+	expect(secondById.get(nestedPathId)).toMatchObject({ fileCount: 3, totalSize: 900 });
+	expect(secondById.get(rootPathId)).toMatchObject({ fileCount: 2, totalSize: 700 });
+});

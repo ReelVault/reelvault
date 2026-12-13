@@ -237,6 +237,15 @@ async function loadPathStats(
 		},
 	});
 
+	// A path that owns no files (or an empty-string path owning nothing) never
+	// enters `totals`; seed it at zero so its cache entry completes — otherwise
+	// the library is "uncached" forever and every caller rescans all its files.
+	for (const libraryId of uncachedMultiPathLibraryIds) {
+		for (const libPath of pathsByLibrary.get(libraryId) ?? []) {
+			if (!totals.has(libPath.id)) totals.set(libPath.id, { fileCount: 0, totalSize: 0 });
+		}
+	}
+
 	for (const [pathId, entry] of totals) {
 		pathStatsByPathId.set(pathId, entry);
 		if (!tx) {

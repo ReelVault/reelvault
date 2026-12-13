@@ -217,6 +217,7 @@
 
 ### Performance
 
+- **A library with an empty path no longer rescans its files on every read** – a path owning no files never entered the path-stats cache, so its library rescanned all files on every enrichment; it is now cached at zero and warm enrichment on the largest multi-path library in the real catalog drops **3.2 → 0.03 ms**, with identical counts.
 - **Trickplay jobs no longer load library statistics they discard** – resolving a file's storage mode loaded the library with its per-path file counts, rescanning a multi-path library's files whenever the cached counts had expired (and on every call for a library with an empty path); the counts are now skipped, so a cold start on the largest library in the real catalog drops **12.6 → 0.02 ms** (longest synchronous span **3.9 → 0.06 ms**), with identical storage decisions.
 - **The recommendation census snapshot is parsed at startup instead of on the first Discover request** – the first request after a restart no longer waits on the snapshot parse; a missing or unusable snapshot still counts as a miss and startup continues.
 - **URL parsing no longer shares cached mutable objects** – a warm hit costs ~60 ns more but distinct-URL churn is **−96 ns** faster, and a caller can no longer pollute another's parsed URL; 40 input classes unchanged.
