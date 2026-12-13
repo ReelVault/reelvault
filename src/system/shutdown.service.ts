@@ -19,7 +19,8 @@ export interface ShutdownOptions {
  * The global deadline is the last resort, so it must outlast every step's own
  * budget (and its forceful fallback), the final log flush and a small margin.
  * A fixed value shorter than the sum can kill the process before the FFmpeg,
- * plugin and database steps have had their turn.
+ * plugin and database steps have had their turn. Budgets stay summed even for
+ * concurrent steps, so grouping never shrinks the global timer.
  */
 export function shutdownDeadlineMs(steps: readonly ShutdownStep[], options: ShutdownOptions = {}): number {
 	const stepBudgets = steps.reduce(
@@ -62,7 +63,12 @@ export function isShutdownInProgress(): boolean {
 	return activeShutdownHandler?.inProgress ?? false;
 }
 
-/** One stop step. Steps run in array order, so the array the composition root passes is the shutdown order. */
+/**
+ * One stop step. Steps run in array order, so the array the composition root
+ * passes is the shutdown order. A run of consecutive `concurrent` steps forms
+ * one group whose members start together and must all settle before the next
+ * step begins, so group boundaries keep the order the array declares.
+ */
 export interface ShutdownStep {
 	readonly name: string;
 	readonly message: string;
@@ -71,11 +77,23 @@ export interface ShutdownStep {
 	readonly timeoutMs?: number | undefined;
 	/** Best-effort forceful fallback when the step misses its budget (e.g. abrupt HTTP stop). */
 	readonly onTimeout?: (() => unknown) | undefined;
+	/** Run together with neighbouring concurrent steps. Only for steps that stop their own timers/watchers and observe nothing about each other. */
+	readonly concurrent?: boolean | undefined;
+}
+
+/** One executed step's outcome; the caller reports a failure so a concurrent group logs them in step order. */
+interface StepOutcome {
+	readonly step: ShutdownStep;
+	readonly timeoutMs: number;
+	readonly failed: boolean;
+	readonly error: unknown;
 }
 
 /**
- * Graceful shutdown: runs the stop steps in order on SIGTERM/SIGINT, a fatal
- * error or a self-update restart, and exits once they are done or the timeout hits.
+ * Graceful shutdown: runs the stop steps in array order on SIGTERM/SIGINT, a
+ * fatal error or a self-update restart (consecutive concurrent steps start
+ * together and settle before the next step), and exits once they are done or
+ * the timeout hits.
  */
 export class Shutdown {
 	private readonly steps: readonly ShutdownStep[];
@@ -134,20 +152,41 @@ export class Shutdown {
 		});
 	}
 
-	/** One step with its own deadline; returns false when it failed or timed out. */
-	private async runStep(step: ShutdownStep): Promise<boolean> {
+	/** One step with its own deadline, executed but not yet reported. */
+	private async executeStep(step: ShutdownStep): Promise<StepOutcome> {
 		logger.info(step.message);
 		const timeoutMs = step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
 
 		try {
 			await withTimeout(Promise.resolve(step.run()), timeoutMs, `shutdown step ${step.name}`);
 
-			return true;
+			return { step, timeoutMs, failed: false, error: undefined };
 		} catch (error) {
-			await this.reportStepFailure(step, error, timeoutMs);
-
-			return false;
+			return { step, timeoutMs, failed: true, error };
 		}
+	}
+
+	/** One step with its own deadline; returns false when it failed or timed out. */
+	private async runStep(step: ShutdownStep): Promise<boolean> {
+		const outcome = await this.executeStep(step);
+		if (outcome.failed) await this.reportStepFailure(step, outcome.error, outcome.timeoutMs);
+
+		return !outcome.failed;
+	}
+
+	/** Starts every step in the group together, then reports failures in step order. Returns the failure count. */
+	private async runConcurrentGroup(group: readonly ShutdownStep[]): Promise<number> {
+		const outcomes = await Promise.all(group.map((step) => this.executeStep(step)));
+
+		let failedSteps = 0;
+		for (const outcome of outcomes) {
+			if (!outcome.failed) continue;
+
+			failedSteps++;
+			await this.reportStepFailure(outcome.step, outcome.error, outcome.timeoutMs);
+		}
+
+		return failedSteps;
 	}
 
 	private async reportStepFailure(step: ShutdownStep, error: unknown, timeoutMs: number): Promise<void> {
@@ -187,9 +226,20 @@ export class Shutdown {
 		// HTTP drain must not consume the whole shutdown window and skip FFmpeg,
 		// plugins and the database close.
 		let failedSteps = 0;
+		let concurrentGroup: ShutdownStep[] = [];
 		for (const step of this.steps) {
+			if (step.concurrent) {
+				concurrentGroup.push(step);
+				continue;
+			}
+
+			if (concurrentGroup.length > 0) {
+				failedSteps += await this.runConcurrentGroup(concurrentGroup);
+				concurrentGroup = [];
+			}
 			if (!(await this.runStep(step))) failedSteps++;
 		}
+		if (concurrentGroup.length > 0) failedSteps += await this.runConcurrentGroup(concurrentGroup);
 
 		if (failedSteps === 0) logger.info("✅ Graceful shutdown completed");
 		else logger.error("Graceful shutdown finished with failed steps", undefined, { failedSteps });

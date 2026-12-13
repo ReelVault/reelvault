@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { logger } from "@/utils/logging/logger.utils";
 import { type MethodStub, stubMethod } from "../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../tests/helpers/module-mock.helper";
 import { Shutdown, type ShutdownStep, shutdownDeadlineMs } from "./shutdown.service";
@@ -94,6 +95,22 @@ function startCapturedSignalShutdown(events: string[], flush: () => Promise<void
 	};
 }
 
+/** A stop step that records its start, waits on the shared gate, then records its end. */
+function gatedStop(events: string[], gate: Promise<void>, name: string): () => Promise<void> {
+	return async () => {
+		events.push(`start:${name}`);
+		await gate;
+		events.push(`end:${name}`);
+	};
+}
+
+function instantStop(events: string[], name: string): () => void {
+	return () => {
+		events.push(`start:${name}`);
+		events.push(`end:${name}`);
+	};
+}
+
 describe("Shutdown global deadline", () => {
 	test("outlasts the sum of every step budget, the log flush and the margin", () => {
 		const steps: ShutdownStep[] = [
@@ -102,6 +119,16 @@ describe("Shutdown global deadline", () => {
 		];
 
 		// 30 s of step budgets + 5 s log flush + 5 s margin.
+		expect(shutdownDeadlineMs(steps)).toBe(40_000);
+	});
+
+	test("sums the budgets of concurrent steps instead of overlapping them", () => {
+		const steps: ShutdownStep[] = [
+			{ name: "first", message: "first step", timeoutMs: 10_000, concurrent: true, run: () => undefined },
+			{ name: "second", message: "second step", timeoutMs: 20_000, concurrent: true, run: () => undefined },
+		];
+
+		// 30 s of step budgets + 5 s log flush + 5 s margin, exactly as without the group.
 		expect(shutdownDeadlineMs(steps)).toBe(40_000);
 	});
 
@@ -177,6 +204,166 @@ describe("Shutdown per-step budget", () => {
 
 		expect(fallbackRan).toBeTrue();
 		expect(exit.calls).toEqual([[1]]);
+	});
+});
+
+describe("Shutdown concurrent step group", () => {
+	test("starts independent timer stops together while the steps around the group stay in order", async () => {
+		const events: string[] = [];
+		let releaseGroup: () => void = () => undefined;
+		const groupGate = new Promise<void>((resolve) => {
+			releaseGroup = resolve;
+		});
+		const steps: ShutdownStep[] = [
+			{ name: "http", message: "http step", run: instantStop(events, "http") },
+			{
+				name: "library-watchers",
+				message: "watchers step",
+				timeoutMs: 60_000,
+				concurrent: true,
+				run: gatedStop(events, groupGate, "library-watchers"),
+			},
+			{
+				name: "resource-allocator",
+				message: "allocator step",
+				timeoutMs: 60_000,
+				concurrent: true,
+				run: gatedStop(events, groupGate, "resource-allocator"),
+			},
+			{
+				name: "server-rescue",
+				message: "rescue step",
+				timeoutMs: 60_000,
+				concurrent: true,
+				run: gatedStop(events, groupGate, "server-rescue"),
+			},
+			{ name: "event-loop-blocker", message: "blocker step", run: instantStop(events, "event-loop-blocker") },
+		];
+		const exit = stubExit();
+
+		const stopping = new Shutdown(steps).shutdown("test");
+		try {
+			const allGroupStarted = await waitUntil(() => events.filter((event) => event.startsWith("start:")).length === 4);
+
+			expect(allGroupStarted).toBeTrue();
+			expect(events).toEqual(["start:http", "end:http", "start:library-watchers", "start:resource-allocator", "start:server-rescue"]);
+		} finally {
+			releaseGroup();
+			await stopping;
+		}
+
+		expect(events).toEqual([
+			"start:http",
+			"end:http",
+			"start:library-watchers",
+			"start:resource-allocator",
+			"start:server-rescue",
+			"end:library-watchers",
+			"end:resource-allocator",
+			"end:server-rescue",
+			"start:event-loop-blocker",
+			"end:event-loop-blocker",
+		]);
+		expect(exit.calls).toEqual([[0]]);
+	});
+});
+
+describe("Shutdown concurrent step failures", () => {
+	test("reports concurrent step failures in step order after every concurrent step ran", async () => {
+		const errors = stubMethod(logger, "error", () => undefined);
+		activeStubs.push(errors);
+		let middleRan = false;
+		let afterRan = false;
+		const steps: ShutdownStep[] = [
+			{
+				name: "first",
+				message: "first step",
+				concurrent: true,
+				run: async () => {
+					await new Promise((resolve) => {
+						setTimeout(resolve, 30);
+					});
+					throw new Error("boom-first");
+				},
+			},
+			{
+				name: "second",
+				message: "second step",
+				concurrent: true,
+				run: () => {
+					middleRan = true;
+				},
+			},
+			{
+				name: "third",
+				message: "third step",
+				concurrent: true,
+				run: () => {
+					throw new Error("boom-third");
+				},
+			},
+			{
+				name: "after",
+				message: "after step",
+				run: () => {
+					afterRan = true;
+				},
+			},
+		];
+		const exit = stubExit();
+
+		await new Shutdown(steps).shutdown("test");
+
+		expect(middleRan).toBeTrue();
+		expect(afterRan).toBeTrue();
+		expect(exit.calls).toEqual([[1]]);
+		const stepFailureSteps = errors.calls.filter((call) => call[0] === "Shutdown step failed").map((call) => call[2]);
+		expect(stepFailureSteps).toEqual([{ step: "first" }, { step: "third" }]);
+		const summaries = errors.calls.filter((call) => call[0] === "Graceful shutdown finished with failed steps");
+		expect(summaries).toEqual([["Graceful shutdown finished with failed steps", undefined, { failedSteps: 2 }]]);
+	});
+
+	test("runs the steps after a concurrent step misses its budget", async () => {
+		const errors = stubMethod(logger, "error", () => undefined);
+		activeStubs.push(errors);
+		let siblingRan = false;
+		let afterRan = false;
+		const steps: ShutdownStep[] = [
+			{
+				name: "slow",
+				message: "slow step",
+				timeoutMs: 30,
+				concurrent: true,
+				run: async () =>
+					await new Promise<never>(() => {
+						// Intentionally never settles: the per-step deadline is the behavior under test.
+					}),
+			},
+			{
+				name: "sibling",
+				message: "sibling step",
+				concurrent: true,
+				run: () => {
+					siblingRan = true;
+				},
+			},
+			{
+				name: "after",
+				message: "after step",
+				run: () => {
+					afterRan = true;
+				},
+			},
+		];
+		const exit = stubExit();
+
+		await new Shutdown(steps).shutdown("test");
+
+		expect(siblingRan).toBeTrue();
+		expect(afterRan).toBeTrue();
+		expect(exit.calls).toEqual([[1]]);
+		const summaries = errors.calls.filter((call) => call[0] === "Graceful shutdown finished with failed steps");
+		expect(summaries).toEqual([["Graceful shutdown finished with failed steps", undefined, { failedSteps: 1 }]]);
 	});
 });
 

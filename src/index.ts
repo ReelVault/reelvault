@@ -433,34 +433,43 @@ const shutdownSteps: ShutdownStep[] = [
 		// remaining sockets abruptly instead of skipping every later step.
 		onTimeout: () => app.stop(true),
 	},
+	// These four only stop their own timers and watchers — the allocator also
+	// flushes one metrics row from its stored snapshot, still before the
+	// database closes — and none of them observes another, so they run
+	// together. The block detector stays sequential after them so it still
+	// observes this group before it stops.
 	{
 		name: "library-watchers",
 		message: "Stopping library watchers...",
 		run: () => libraryWatcherService.shutdown(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+		concurrent: true,
 	},
 	{
 		name: "resource-allocator",
 		message: "Shutting down resource allocator...",
 		run: () => resourceAllocator.shutdown(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+		concurrent: true,
 	},
 	{
 		name: "system-resources",
 		message: "Stopping the event-loop probe...",
 		run: () => systemResourcesService.shutdown(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
-	},
-	{
-		name: "event-loop-blocker",
-		message: "Stopping the event-loop block detector...",
-		run: () => eventLoopBlockerService.shutdown(),
-		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+		concurrent: true,
 	},
 	{
 		name: "server-rescue",
 		message: "Stopping server rescue monitor...",
 		run: () => serverRescueService.shutdown(),
+		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+		concurrent: true,
+	},
+	{
+		name: "event-loop-blocker",
+		message: "Stopping the event-loop block detector...",
+		run: () => eventLoopBlockerService.shutdown(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
 	},
 	{
