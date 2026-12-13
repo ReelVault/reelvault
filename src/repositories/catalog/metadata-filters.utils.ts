@@ -38,7 +38,7 @@ import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.p
 import { resolutionBucketExpression } from "@/repositories/media/filters.utils";
 import { unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { ftsMatchQuery } from "@/utils/media/media-match/fts-query.utils";
+import { ftsMatchQuery, trigramPhraseQuery } from "@/utils/media/media-match/fts-query.utils";
 import { REVIEW_MATCH_SCORE } from "@/utils/media/media-match/score.matcher";
 import { parseDateRangeBound } from "@/utils/time/time.utils";
 import { coerceBoolean, isFiniteNumber } from "@/utils/types/type.utils";
@@ -65,11 +65,39 @@ export function titleMatchFilter(term: string, mode: "contains" | "exact" | "con
 	return anyOf(filterLike(title, term), filterLike(originalTitle, term));
 }
 
+/** Shortest term the trigram tokenizer can match: one character triple. */
+const TITLE_TRIGRAM_MIN_TERM_LENGTH = 3;
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** User-perceived characters: at least three graphemes means at least three codepoints for the trigram tokenizer. */
+function characterCount(term: string) {
+	let count = 0;
+	for (const segment of graphemeSegmenter.segment(term)) {
+		count += segment.segment.length === 0 ? 0 : 1;
+	}
+
+	return count;
+}
+
 function buildTitleSearchFilter(term: string): SQL {
 	const searchTerm = term.trim();
 	if (!searchTerm) return sql`1 = 0`;
 
-	return titleMatchFilter(searchTerm, "contains-or-id");
+	// Title search is FTS with a candidate cap, never `LIKE '%...%'` over the
+	// whole table (docs/query-contract.md). The trigram index matches the term
+	// as a literal substring — the semantics this filter always had — where the
+	// token-prefix `q` filter cannot. Terms shorter than one trigram have no
+	// index entry to match, so they keep the LIKE path as a deliberate,
+	// documented exception. The id branch is exact, like `q`: ids are lookup
+	// keys, not searchable text. The virtual table name stays literal here for
+	// the same reason as in `buildQFilter`.
+	if (characterCount(searchTerm) < TITLE_TRIGRAM_MIN_TERM_LENGTH) return titleMatchFilter(searchTerm, "contains-or-id");
+
+	const trigramMatches = sql`${schema.metadata.id} IN (
+		SELECT metadata_id FROM metadata_title_trigram WHERE metadata_title_trigram MATCH ${trigramPhraseQuery(searchTerm)}
+	)`;
+
+	return anyOf(trigramMatches, eq(schema.metadata.id, searchTerm));
 }
 
 /**

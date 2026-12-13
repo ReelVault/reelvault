@@ -16,3 +16,12 @@ export function ftsMatchQuery(term: string): string {
 
 	return tokens.join(" ");
 }
+
+/**
+ * Quoted phrase for the trigram index: the tokenizer sees every character
+ * triple, so the phrase matches the term as one literal substring (never a
+ * token prefix). Quotes inside the term are doubled, FTS5-style.
+ */
+export function trigramPhraseQuery(term: string): string {
+	return `"${term.replaceAll('"', '""')}"`;
+}

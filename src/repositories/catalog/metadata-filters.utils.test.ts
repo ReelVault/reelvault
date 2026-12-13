@@ -21,6 +21,9 @@ import {
 
 const db = useTestDatabase();
 
+/** A whole-table scan of `metadata` itself (the trigram virtual table's own scan carries its name as a suffix). */
+const METADATA_SCAN_PLAN = /\bSCAN metadata\b/;
+
 /** Heights 360/700/2160 and mixed-case codes exercise the bucket edges and the lower-case comparison. */
 async function seedCatalog(): Promise<void> {
 	const client = db.client();
@@ -375,5 +378,113 @@ describe("content rating policy filter", () => {
 		await seedRatedTitles();
 
 		expect(await ratedTitleIds({ allowedRatings: [], includeUnrated: true })).toEqual(["r-blank", "r-unrated"]);
+	});
+});
+
+describe("title search filter", () => {
+	async function seedTitles(): Promise<void> {
+		await insertMetadata(db.client(), [
+			{
+				id: "m-adventurer",
+				stableKey: "m-adventurer",
+				title: "The Adventurer Returns",
+				originalTitle: "Eight Tales",
+				type: "movie",
+				releaseDate: "2020-01-01",
+			},
+			{
+				id: "m-lowca",
+				stableKey: "m-lowca",
+				title: "Łowca jeleni",
+				type: "movie",
+				releaseDate: "2020-01-01",
+			},
+			{
+				id: "m-percent",
+				stableKey: "m-percent",
+				title: '50% Off_sale "quoted"',
+				type: "movie",
+				releaseDate: "2020-01-01",
+			},
+			{
+				id: "m-seven",
+				stableKey: "m-seven",
+				title: "Seven Hundred",
+				type: "movie",
+				releaseDate: "2020-01-01",
+			},
+		]);
+	}
+
+	test("matches a substring inside a word, across a word boundary, and in the original title", async () => {
+		await seedTitles();
+		const cases: Array<[string, string[]]> = [
+			["vent", ["m-adventurer"]],
+			["ight", ["m-adventurer"]],
+			["en hu", ["m-seven"]],
+			["SEVEN", ["m-seven"]],
+		];
+
+		for (const [title, expected] of cases) {
+			expect(await titleIdsFor({ title })).toEqual(expected);
+		}
+	});
+
+	test("matches Polish titles with their diacritics intact", async () => {
+		await seedTitles();
+		const cases: Array<[string, string[]]> = [
+			["łow", ["m-lowca"]],
+			["ŁOW", ["m-lowca"]],
+			["owca j", ["m-lowca"]],
+		];
+
+		for (const [title, expected] of cases) {
+			expect(await titleIdsFor({ title })).toEqual(expected);
+		}
+	});
+
+	test("treats percent signs, underscores and quotes in the term literally", async () => {
+		await seedTitles();
+		const cases: Array<[string, string[]]> = [
+			["50%", ["m-percent"]],
+			["ff_sal", ["m-percent"]],
+			['"quoted"', ["m-percent"]],
+		];
+
+		for (const [title, expected] of cases) {
+			expect(await titleIdsFor({ title })).toEqual(expected);
+		}
+	});
+
+	test("a two-character term still matches as a substring", async () => {
+		await seedTitles();
+
+		expect(await titleIdsFor({ title: "Ło" })).toEqual(["m-lowca"]);
+		expect(await titleIdsFor({ title: "%" })).toEqual(["m-percent"]);
+	});
+
+	test("an exact metadata id matches", async () => {
+		await seedTitles();
+
+		expect(await titleIdsFor({ title: "m-seven" })).toEqual(["m-seven"]);
+	});
+
+	test("a term of three characters or more seeks the trigram index instead of scanning metadata", async () => {
+		await seedTitles();
+		const query = db
+			.client()
+			.select({ id: schema.metadata.id })
+			.from(schema.metadata)
+			.where(buildWhereConditions({ title: "vent" }, metadataQueryMap.filters))
+			.toSQL();
+		const plan = db
+			.sqlite()
+			.query(`EXPLAIN QUERY PLAN ${query.sql}`)
+			.all(...query.params.map(String))
+			.map((row) => String((row as { detail: unknown }).detail))
+			.join(" ");
+
+		expect(plan).toContain("metadata_title_trigram");
+		expect(plan).not.toMatch(METADATA_SCAN_PLAN);
 	});
 });
