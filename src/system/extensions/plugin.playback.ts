@@ -1,8 +1,18 @@
-import type { PluginPlaybackAuthorization, PluginPlaybackAuthorizationContext } from "@reelvault/sdk/plugin";
+import type { PluginPlaybackAuthorizationContext, PluginPlaybackAuthorizationResult } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
+
+/**
+ * The bus-facing erased shape: a host delegate may settle synchronously with a
+ * plain result instead of a promise, so `withTimeoutIfThenable` can skip the
+ * timer race for it. Every SDK-typed authorizer is assignable to this shape.
+ */
+export interface ErasedPluginPlaybackAuthorization {
+	authorize(context: PluginPlaybackAuthorizationContext): PluginPlaybackAuthorizationResult | Promise<PluginPlaybackAuthorizationResult>;
+	terminate(sessionId: string, reason?: string): Promise<boolean>;
+}
 
 /**
  * Runs the `playbackAuthorize` capability of every plugin that declared it,
@@ -18,9 +28,9 @@ class PluginPlaybackBus {
 	readonly serviceName = "PluginPlaybackBus";
 	readonly logger = createLogger("PluginPlaybackBus");
 
-	private readonly authorizers = new Map<string, PluginPlaybackAuthorization>();
+	private readonly authorizers = new Map<string, ErasedPluginPlaybackAuthorization>();
 
-	register(pluginId: string, authorization: PluginPlaybackAuthorization): () => void {
+	register(pluginId: string, authorization: ErasedPluginPlaybackAuthorization): () => void {
 		this.authorizers.set(pluginId, authorization);
 
 		return () => this.offPlugin(pluginId);
@@ -46,7 +56,7 @@ class PluginPlaybackBus {
 
 	private async run(
 		pluginId: string,
-		authorization: PluginPlaybackAuthorization,
+		authorization: ErasedPluginPlaybackAuthorization,
 		context: PluginPlaybackAuthorizationContext,
 	): Promise<{ allowed: boolean; code?: string | undefined }> {
 		try {

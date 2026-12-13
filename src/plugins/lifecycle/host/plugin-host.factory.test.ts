@@ -14,7 +14,6 @@ import type {
 	PluginNotificationChannel,
 	PluginOperationId,
 	PluginOperationPhase,
-	PluginPlaybackAuthorization,
 	PluginScheduledTaskDefinition,
 	SubtitleProvider,
 } from "@reelvault/sdk/plugin";
@@ -26,7 +25,7 @@ import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import type { PluginHookName } from "@/system/extensions/plugin.hooks";
 import { type PluginOperationRegistration, pluginOperationBus } from "@/system/extensions/plugin.operations";
-import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
+import { type ErasedPluginPlaybackAuthorization, pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
@@ -46,7 +45,7 @@ const db = useTestDatabase();
 class ScopeSpy implements PluginScopeApi {
 	private readonly channelUnregisters: Array<() => void> = [];
 	private readonly capabilities = new Set<PluginCapabilityName>();
-	readonly playbackAuthorizations: Array<{ pluginId: string; authorization: PluginPlaybackAuthorization }> = [];
+	readonly playbackAuthorizations: Array<{ pluginId: string; authorization: ErasedPluginPlaybackAuthorization }> = [];
 	readonly roomScopes: string[] = [];
 
 	declarePlaybackCapability(): void {
@@ -61,7 +60,7 @@ class ScopeSpy implements PluginScopeApi {
 		return this.capabilities.has(name);
 	}
 
-	registerPlaybackAuthorization(pluginId: string, authorization: PluginPlaybackAuthorization): void {
+	registerPlaybackAuthorization(pluginId: string, authorization: ErasedPluginPlaybackAuthorization): void {
 		this.playbackAuthorizations.push({ pluginId, authorization });
 		// The real scope keeps the slot in the bus; the spy does the same so tests
 		// observe what playback runs, not just what the host registered.
@@ -609,7 +608,7 @@ describe("plugin playback host capability", () => {
 		const registration = scope.playbackAuthorizations[0];
 		if (!registration) throw new Error("playback authorization was not registered");
 		expect(registration.pluginId).toBe("org.reelvault.hosted");
-		await expect(registration.authorization.authorize(context)).resolves.toEqual({ allowed: true });
+		expect(await registration.authorization.authorize(context)).toEqual({ allowed: true });
 	});
 
 	test("a plugin that replaces authorize after setup decides the next session", async () => {
@@ -641,6 +640,32 @@ describe("plugin playback host capability", () => {
 		await expect(
 			pluginPlaybackBus.authorize({ sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" }),
 		).resolves.toBeUndefined();
+		expect(scope.used).toEqual(["playbackAuthorize"]);
+	});
+
+	test("the untouched default delegate returns one shared frozen allow", () => {
+		scope.declarePlaybackCapability();
+		makeHost(scope);
+		const registration = scope.playbackAuthorizations[0];
+		if (!registration) throw new Error("playback authorization was not registered");
+		const context = { sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" };
+
+		const first = registration.authorization.authorize(context);
+		const second = registration.authorization.authorize(context);
+
+		expect(first).toEqual({ allowed: true });
+		expect(second).toBe(first);
+		expect(first instanceof Promise).toBe(false);
+		expect(Object.isFrozen(first)).toBe(true);
+		expect(scope.used).toEqual(["playbackAuthorize", "playbackAuthorize"]);
+	});
+
+	test("the untouched default authorizer allows a session with a single capability check", async () => {
+		scope.declarePlaybackCapability();
+		makeHost(scope);
+		const context = { sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" };
+
+		await expect(pluginPlaybackBus.authorize(context)).resolves.toBeUndefined();
 		expect(scope.used).toEqual(["playbackAuthorize"]);
 	});
 

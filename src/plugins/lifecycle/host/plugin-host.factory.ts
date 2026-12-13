@@ -3,6 +3,7 @@ import {
 	type PluginCapabilityName,
 	type PluginHost,
 	type PluginPlaybackAuthorization,
+	type PluginPlaybackAuthorizationResult,
 } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
@@ -23,6 +24,7 @@ import { createPluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { notificationsService } from "@/services/notifications/core/notifications.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { PLUGIN_HOOK_NAMES } from "@/system/extensions/plugin.hooks";
+import type { ErasedPluginPlaybackAuthorization } from "@/system/extensions/plugin.playback";
 import { buildServicesCapability } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { pickDefined } from "@/utils/types/type.utils";
@@ -328,6 +330,9 @@ function buildAuthProvidersCapability(pluginId: string, scope: PluginScopeApi): 
 	};
 }
 
+/** Shared frozen allow for the untouched-default delegate path: one object, never mutated by the bus. */
+const DEFAULT_PLAYBACK_ALLOW: PluginPlaybackAuthorizationResult = Object.freeze({ allowed: true });
+
 /**
  * The optional `playbackAuthorize` slot. A plugin replaces `authorize` on this
  * object during setup to decide whether a session may start; `terminate` stays
@@ -341,8 +346,11 @@ function buildAuthProvidersCapability(pluginId: string, scope: PluginScopeApi): 
 function buildPlaybackCapability(pluginId: string, scope: PluginScopeApi): PluginHost["playback"] {
 	if (!scope.hasCapability("playbackAuthorize")) return undefined;
 
+	const defaultAuthorize: PluginPlaybackAuthorization["authorize"] = () =>
+		withCapability(scope, "playbackAuthorize", () => Promise.resolve({ allowed: true }));
+
 	const playback: PluginPlaybackAuthorization = {
-		authorize: () => withCapability(scope, "playbackAuthorize", () => Promise.resolve({ allowed: true })),
+		authorize: defaultAuthorize,
 		terminate: (sessionId, reason) =>
 			withCapability(scope, "playbackAuthorize", async () => {
 				const outcome = await streamingManager.releaseSession(sessionId, reason ?? "plugin-terminate");
@@ -351,8 +359,16 @@ function buildPlaybackCapability(pluginId: string, scope: PluginScopeApi): Plugi
 			}),
 	};
 
-	const delegate: PluginPlaybackAuthorization = {
-		authorize: (context) => withCapability(scope, "playbackAuthorize", () => playback.authorize(context)),
+	const delegate: ErasedPluginPlaybackAuthorization = {
+		authorize: (context) =>
+			withCapability(scope, "playbackAuthorize", () => {
+				// Untouched default: skip the slot gate and the promise; the delegate gate
+				// above has already run, and the plain frozen result lets the bus skip
+				// its timer race. A replaced authorizer keeps the full path below.
+				if (playback.authorize === defaultAuthorize) return DEFAULT_PLAYBACK_ALLOW;
+
+				return playback.authorize(context);
+			}),
 		terminate: (sessionId, reason) => playback.terminate(sessionId, reason),
 	};
 	scope.registerPlaybackAuthorization(pluginId, delegate);

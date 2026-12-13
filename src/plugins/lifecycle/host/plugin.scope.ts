@@ -12,7 +12,6 @@ import type {
 	PluginManifest,
 	PluginNotificationChannel,
 	PluginOperationId,
-	PluginPlaybackAuthorization,
 	PluginScheduledTaskDefinition,
 	PluginUiManifest,
 	SubtitleProvider,
@@ -29,7 +28,7 @@ import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { type ErasedPluginHandler, pluginEventBus } from "@/system/extensions/plugin.events";
 import { type PluginCandidateHook, type PluginHookName, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { type PluginOperationRegistration, pluginOperationBus } from "@/system/extensions/plugin.operations";
-import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
+import { type ErasedPluginPlaybackAuthorization, pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { mapConcurrent } from "@/utils/async/promise.utils";
@@ -172,7 +171,7 @@ export class PluginScope {
 	}
 
 	/** Keeps the host's playback slot in the bus for the lifetime of this scope. */
-	registerPlaybackAuthorization(pluginId: string, authorization: PluginPlaybackAuthorization): void {
+	registerPlaybackAuthorization(pluginId: string, authorization: ErasedPluginPlaybackAuthorization): void {
 		this.track(pluginPlaybackBus.register(pluginId, authorization));
 	}
 

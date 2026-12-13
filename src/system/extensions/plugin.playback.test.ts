@@ -39,6 +39,32 @@ describe("plugin playback authorization", () => {
 		expect(received).toEqual([context]);
 	});
 
+	test("a synchronously allowing authorizer lets session creation continue", async () => {
+		registered.push("org.example.guard");
+		pluginPlaybackBus.register("org.example.guard", {
+			authorize: () => ({ allowed: true }),
+			terminate: async () => true,
+		});
+
+		await expect(pluginPlaybackBus.authorize(context)).resolves.toBeUndefined();
+	});
+
+	test("an authorizer that throws synchronously is treated as a denial", async () => {
+		registered.push("org.example.guard");
+		pluginPlaybackBus.register("org.example.guard", {
+			authorize: () => {
+				throw new Error("authorizer crashed");
+			},
+			terminate: async () => true,
+		});
+
+		await expect(pluginPlaybackBus.authorize(context)).rejects.toMatchObject({
+			category: "forbidden",
+			code: "stream.plugin_denied",
+			params: { pluginId: "org.example.guard", reason: "PLUGIN_AUTHORIZE_UNAVAILABLE" },
+		});
+	});
+
 	test("an authorizer cannot change the context the next authorizer or the caller sees", async () => {
 		registered.push("org.example.first", "org.example.second");
 		const seenSessions: string[] = [];
