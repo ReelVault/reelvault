@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { gunzipSync } from "node:zlib";
 import Elysia from "elysia";
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
@@ -401,6 +401,96 @@ test("does not hand a compressed leader body to a follower that asked for identi
 	expect(JSON.parse(gunzipSync(Buffer.from(await leaderRes.arrayBuffer())).toString("utf-8"))).toEqual({ items });
 	expect(followerRes.headers.get("content-encoding")).toBeNull();
 	expect(await followerRes.json()).toEqual({ items });
+});
+
+// The factory order (response cache registered before dedup): a primed cache
+// serves each concurrent request itself, so no follower ever joins a
+// hit-serving leader — the representation is still negotiated per request.
+describe("cache hits ahead of dedup", () => {
+	test("serves concurrent identical requests from the primed cache without running the handler again", async () => {
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.use(requestDedupMiddleware)
+			.get("/hit-identical", () => ({ data: "hit-order", run: ++runs }), { cache: { maxAge: 60 }, deduplicate: {} });
+
+		await app.handle(new Request("http://localhost/hit-identical"));
+		const [a, b] = await Promise.all([
+			app.handle(new Request("http://localhost/hit-identical")),
+			app.handle(new Request("http://localhost/hit-identical")),
+		]);
+
+		expect(await a.text()).toBe('{"data":"hit-order","run":1}');
+		expect(await b.text()).toBe('{"data":"hit-order","run":1}');
+		expect(runs).toBe(1);
+	});
+
+	test("negotiates gzip and identity per request for concurrent cache hits", async () => {
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.use(requestDedupMiddleware)
+			.get("/hit-encoded", () => ({ data: "x".repeat(2048), run: ++runs }), { cache: { maxAge: 60 }, deduplicate: {} });
+		const expectedBody = `{"data":"${"x".repeat(2048)}","run":1}`;
+		const expectedEtag = '"5295cb4887b60002"';
+
+		const prime = await app.handle(new Request("http://localhost/hit-encoded"));
+		expect(prime.headers.get("ETag")).toBe(expectedEtag);
+		expect(await prime.text()).toBe(expectedBody);
+
+		const [gzip, identity] = await Promise.all([
+			app.handle(new Request("http://localhost/hit-encoded", { headers: { "accept-encoding": "gzip" } })),
+			app.handle(new Request("http://localhost/hit-encoded", { headers: { "accept-encoding": "identity" } })),
+		]);
+
+		expect(gzip.headers.get("content-encoding")).toBe("gzip");
+		expect(gzip.headers.get("ETag")).toBe(expectedEtag);
+		expect(gunzipSync(Buffer.from(await gzip.arrayBuffer())).toString("utf-8")).toBe(expectedBody);
+		expect(identity.headers.get("content-encoding")).toBeNull();
+		expect(identity.headers.get("ETag")).toBe(expectedEtag);
+		expect(await identity.text()).toBe(expectedBody);
+		expect(runs).toBe(1);
+	});
+
+	test("answers a matching validator with 304 while a concurrent request without one receives the cached body", async () => {
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.use(requestDedupMiddleware)
+			.get("/hit-revalidated", () => ({ data: "hit-order", run: ++runs }), { cache: { maxAge: 60 }, deduplicate: {} });
+
+		await app.handle(new Request("http://localhost/hit-revalidated"));
+		const [revalidated, plain] = await Promise.all([
+			app.handle(new Request("http://localhost/hit-revalidated", { headers: { "if-none-match": '"6e316244a4ec090b"' } })),
+			app.handle(new Request("http://localhost/hit-revalidated")),
+		]);
+
+		expect(revalidated.status).toBe(304);
+		expect(revalidated.headers.get("ETag")).toBe('"6e316244a4ec090b"');
+		expect(await revalidated.text()).toBe("");
+		expect(plain.status).toBe(200);
+		expect(plain.headers.get("ETag")).toBe('"6e316244a4ec090b"');
+		expect(await plain.text()).toBe('{"data":"hit-order","run":1}');
+		expect(runs).toBe(1);
+	});
+
+	test("runs the handler for a revoked-session request instead of serving the primed private cache", async () => {
+		let revoked = false;
+		let runs = 0;
+		const app = new Elysia()
+			.derive({ as: "global" }, () => ({ user: revoked ? null : { id: "user-1" } }))
+			.use(responseCacheMiddleware)
+			.use(requestDedupMiddleware)
+			.get("/hit-private", () => ({ run: ++runs }), { cache: { maxAge: 60, private: true }, deduplicate: {} });
+		const request = () => new Request("http://localhost/hit-private", { headers: { cookie: "session=abc" } });
+
+		expect(await (await app.handle(request())).text()).toBe('{"run":1}');
+		revoked = true;
+		expect(await (await app.handle(request())).text()).toBe('{"run":2}');
+		revoked = false;
+		expect(await (await app.handle(request())).text()).toBe('{"run":2}');
+		expect(runs).toBe(2);
+	});
 });
 
 test("does not hand the leader's 304 to a follower that sent no validator", async () => {

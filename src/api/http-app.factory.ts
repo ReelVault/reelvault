@@ -59,8 +59,10 @@ export function createHttpApp(): HttpApp {
 		.use(hostAllowListMiddleware)
 		.use(securityHeadersMiddleware)
 		.use(requestLoggerMiddleware)
-		.use(requestDedupMiddleware)
+		// Response cache before dedup, so a hit never builds dedup keys or a leader
+		// entry; misses fall through to dedup and still coalesce.
 		.use(responseCacheMiddleware)
+		.use(requestDedupMiddleware)
 		.use(compressionMiddleware)
 		// Before CORS, so its preflight answer carries the per-path credentials decision:
 		// trusted origins get them, cast-stream paths (any receiver origin) never do.

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import cors from "@elysiajs/cors";
 import Elysia from "elysia";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -130,6 +131,17 @@ describe("cast receiver access", () => {
 
 		expect(response.status).toBe(204);
 		expect(response.headers.get("access-control-allow-origin")).toBe("https://receiver.example");
+	});
+});
+
+describe("response cache registration ahead of dedup", () => {
+	test("registers the response cache before request dedup in the fixed middleware order", () => {
+		const source = readFileSync(new URL("./http-app.factory.ts", import.meta.url), "utf8");
+		const registrations = [...source.matchAll(/\.use\((\w+Middleware)\)/g)]
+			.map((match) => match[1])
+			.filter((name) => name === "responseCacheMiddleware" || name === "requestDedupMiddleware");
+
+		expect(registrations).toEqual(["responseCacheMiddleware", "requestDedupMiddleware"]);
 	});
 });
 

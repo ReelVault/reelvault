@@ -304,7 +304,7 @@ renames are refactors: no CHANGELOG entry.
 
 ## Runtime invariants
 
-- `createHttpApp()` middleware order is fixed from `src/index.ts`: `cookieSchemeMiddleware` (first — every later hook reads cookies as Better Auth expects), `domainErrorsMiddleware`, host allow-list, security headers, request logger, dedup, response cache, compression, CORS, body limit, OpenAPI, client IP, rate limit, API router, metrics, web UI wildcard.
+- `createHttpApp()` middleware order is fixed from `src/index.ts`: `cookieSchemeMiddleware` (first — every later hook reads cookies as Better Auth expects), `domainErrorsMiddleware`, host allow-list, security headers, request logger, response cache, dedup, compression, CORS, body limit, OpenAPI, client IP, rate limit, API router, metrics, web UI wildcard.
 - Keep the polling fallback in `waitForFile` (`fs.watch` alone misses events on some filesystems). Serve media as lazy `BunFile`; thread `request.signal`; `throwIfAborted` before acquiring a semaphore.
 - Caches bounded (TTL/LRU, named constants); a write invalidates **after** its transaction commits, never before (a pre-commit drop is refilled with the old row by a concurrent read). Timers `.unref()` + cleared at shutdown.
 - Never `stat`/`exists` a library/user path unbounded: `getFileStats`, `statWithTimeout`, `fileExists`, `isRegularFile` (`src/utils/filesystem/file.utils.ts`). Deadline+cancellation = `timeoutSignal(ms, signal)` (`src/utils/async/cancellation.utils.ts`), not hand-built `AbortSignal.any`.
