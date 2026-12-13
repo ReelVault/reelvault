@@ -48,7 +48,7 @@ export class ClientConnection {
 		this.lastActiveAt = Date.now();
 	}
 
-	safeSend(serializedMessage: string): SendOutcome {
+	safeSend(serializedMessage: string, at?: number): SendOutcome {
 		try {
 			if (typeof this.socket.readyState === "number" && this.socket.readyState > 1) {
 				return "closed";
@@ -70,7 +70,7 @@ export class ClientConnection {
 			}
 
 			this.consecutiveDrops = 0;
-			this.lastActiveAt = Date.now();
+			this.lastActiveAt = at ?? Date.now();
 
 			return "delivered";
 		} catch {

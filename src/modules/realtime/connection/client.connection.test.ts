@@ -33,6 +33,54 @@ describe("ClientConnection resync queue bounds", () => {
 		expect(conn.pendingLiveBytes).toBe(0);
 	});
 
+	test("stores the threaded timestamp as liveness on a delivered send", () => {
+		const conn = connection();
+
+		expect(conn.safeSend("frame", 1_700_000_000_000)).toBe("delivered");
+
+		expect(conn.lastActiveAt).toBe(1_700_000_000_000);
+	});
+
+	test("leaves liveness unchanged when a threaded send is dropped", () => {
+		const conn = new ClientConnection({
+			connectionId: "conn-drop",
+			userId: "user-1",
+			socket: { send: () => -1 },
+		});
+		conn.lastActiveAt = 1_600_000_000_000;
+
+		expect(conn.safeSend("frame", 1_700_000_000_000)).toBe("dropped");
+
+		expect(conn.lastActiveAt).toBe(1_600_000_000_000);
+	});
+
+	test("leaves liveness unchanged when a threaded send finds a closed socket", () => {
+		const conn = new ClientConnection({
+			connectionId: "conn-closed",
+			userId: "user-1",
+			socket: { send: () => 1, readyState: 2 },
+		});
+		conn.lastActiveAt = 1_600_000_000_000;
+
+		expect(conn.safeSend("frame", 1_700_000_000_000)).toBe("closed");
+
+		expect(conn.lastActiveAt).toBe(1_600_000_000_000);
+	});
+
+	test("defaults liveness to the wall clock when no timestamp is threaded through", () => {
+		const conn = connection();
+		conn.lastActiveAt = 1_600_000_000_000;
+		const originalNow = Date.now;
+		Date.now = () => 1_700_000_000_123;
+
+		try {
+			expect(conn.safeSend("frame")).toBe("delivered");
+			expect(conn.lastActiveAt).toBe(1_700_000_000_123);
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
 	test("keeps queued frames in order below both bounds", () => {
 		const conn = connection();
 		conn.queueWhileResyncing("first");

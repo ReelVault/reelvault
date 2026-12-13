@@ -73,8 +73,8 @@ describe("RealtimeService delivery", () => {
 			});
 			const beforeSweep = clockReads;
 			service.runStaleSweep();
-			// One read builds the heartbeat, the delivered send refreshes liveness.
-			expect(clockReads - beforeSweep).toBe(2);
+			// One read builds the heartbeat and is threaded to the delivered send.
+			expect(clockReads - beforeSweep).toBe(1);
 			expect(messageTypes(client.messages)).toEqual(["ping"]);
 		} finally {
 			Date.now = originalNow;
@@ -656,22 +656,26 @@ describe("RealtimeService legacy envelope builds", () => {
 		}
 	});
 
-	test("reads the clock once per event for its timestamp and replay trim", () => {
+	test("reads the clock once per fan-out for liveness however many sockets receive it", () => {
 		let reads = 0;
 		service = new RealtimeService(() => {
 			reads++;
 
 			return FIXED_NOW;
 		});
-		const legacy = recordingSocket();
-		service.register({ connectionId: "conn-clock", userId: "user-1", socket: legacy.socket });
+		const sockets = [recordingSocket(), recordingSocket(), recordingSocket()];
+		for (const [index, client] of sockets.entries()) {
+			service.register({ connectionId: `conn-clock-${index}`, userId: `user-clock-${index}`, socket: client.socket });
+		}
 		const before = reads;
 
 		service.broadcast("notification:created", { id: "n1" });
 		service.broadcast("system:ping", {});
 
-		expect(reads - before).toBe(2);
-		expect(legacy.messages.map((message) => (JSON.parse(message) as { timestamp: string }).timestamp)).toEqual([
+		// Per event: one read stamps the wire, one stamps fan-out liveness.
+		expect(reads - before).toBe(4);
+		expect(service.getStats().totalMessagesSent).toBe(6);
+		expect((sockets[0]?.messages ?? []).map((message) => (JSON.parse(message) as { timestamp: string }).timestamp)).toEqual([
 			FIXED_TIMESTAMP,
 			FIXED_TIMESTAMP,
 		]);
@@ -1002,6 +1006,116 @@ describe("RealtimeService replay boundary", () => {
 		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
 			{ type: "resync.complete", version: 1, seq: 1, occurredAt: FIXED_TIMESTAMP },
 		]);
+	});
+});
+
+describe("RealtimeService shared liveness timestamp", () => {
+	test("stamps every socket in one fan-out with the dispatch time at the stale boundary", () => {
+		let clock = FIXED_NOW;
+		service = new RealtimeService(() => {
+			const value = clock;
+			clock++;
+
+			return value;
+		});
+		let sendResult = 1;
+		const sockets = [0, 1, 2].map((index) => {
+			const client = recordingSocket(() => sendResult);
+			service.register({ connectionId: `conn-shared-${index}`, userId: `user-shared-${index}`, socket: client.socket });
+
+			return client;
+		});
+
+		service.broadcast("notification:created", { id: "shared" });
+
+		// The incrementing clock gives the wire FIXED_NOW and the dispatch FIXED_NOW + 1.
+		const frame = `{"version":1,"type":"notification:created","seq":1,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"shared"},"payload":{"id":"shared"},"occurredAt":"${FIXED_TIMESTAMP}"}`;
+		expect(sockets.map((client) => client.messages)).toEqual([[frame], [frame], [frame]]);
+
+		sendResult = -1;
+		let sweepNow = FIXED_NOW + 1 + 60_000;
+		const originalNow = Date.now;
+		Date.now = () => sweepNow;
+		try {
+			service.runStaleSweep();
+			expect(sockets.map((client) => client.closes)).toEqual([[], [], []]);
+			expect(service.getConnectedCount()).toBe(3);
+
+			sweepNow = FIXED_NOW + 1 + 60_001;
+			service.runStaleSweep();
+			expect(sockets.map((client) => client.closes)).toEqual([
+				[{ code: 1000, reason: "Stale heartbeat" }],
+				[{ code: 1000, reason: "Stale heartbeat" }],
+				[{ code: 1000, reason: "Stale heartbeat" }],
+			]);
+			expect(service.getConnectedCount()).toBe(0);
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
+	test("gives a replayed socket the resync start time as its liveness at the stale boundary", () => {
+		let now = FIXED_NOW;
+		let increment = false;
+		service = new RealtimeService(() => {
+			const value = now;
+			if (increment) now++;
+
+			return value;
+		});
+		service.sendToProfile("profile-1", "notification:created", { id: "n1" });
+		service.sendToProfile("profile-1", "notification:created", { id: "n2" });
+
+		let sendResult = 1;
+		const replay = recordingSocket(() => sendResult);
+		now = FIXED_NOW + 5_000;
+		increment = true;
+		service.register({
+			connectionId: "conn-resync-shared",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 1,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "n1" },
+				payload: { id: "n1" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 2,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "n2" },
+				payload: { id: "n2" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{ type: "resync.complete", version: 1, seq: 2, occurredAt: "2023-11-14T22:13:25.001Z" },
+		]);
+
+		sendResult = -1;
+		let sweepNow = FIXED_NOW + 5_000 + 60_000;
+		const originalNow = Date.now;
+		Date.now = () => sweepNow;
+		try {
+			service.runStaleSweep();
+			expect(replay.closes).toEqual([]);
+			expect(service.getConnectedCount()).toBe(1);
+
+			sweepNow = FIXED_NOW + 5_000 + 60_001;
+			service.runStaleSweep();
+			expect(replay.closes).toEqual([{ code: 1000, reason: "Stale heartbeat" }]);
+			expect(service.getConnectedCount()).toBe(0);
+		} finally {
+			Date.now = originalNow;
+		}
 	});
 });
 
