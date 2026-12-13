@@ -61,8 +61,16 @@ export function createCatalogFilterOptionsCache(options: CatalogFilterOptionsCac
 	let generation = 0;
 
 	async function loadAndStore(loader: () => Promise<CatalogFilterValues>): Promise<CatalogFilterOptionsCacheEntry> {
-		const loadGeneration = generation;
-		const values = await loader();
+		let loadGeneration = generation;
+		let values = await loader();
+		// A write landed while this load was in flight (the generation moved): the values just
+		// computed may predate it, so a blocking reader must not be handed them. Load once more —
+		// the retry reads the database after the invalidation it raced, and its result is returned
+		// even if writes keep racing it, rather than chasing them without bound.
+		if (loadGeneration !== generation) {
+			loadGeneration = generation;
+			values = await loader();
+		}
 		const freshEntry: CatalogFilterOptionsCacheEntry = { values, computedAt: now(), forcedStale: false };
 		if (enabled && loadGeneration === generation) entry = freshEntry;
 

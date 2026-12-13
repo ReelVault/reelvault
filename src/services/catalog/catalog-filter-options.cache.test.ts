@@ -181,6 +181,41 @@ describe("catalog filter options cache stale refresh", () => {
 		expect(served.updatedAt).toBe("2023-11-14T22:15:20.001Z");
 		expect(calls()).toBe(2);
 	});
+});
+
+describe("catalog filter options cache write races", () => {
+	test("a blocking reader gets values computed after a write that landed during its load", async () => {
+		let calls = 0;
+		let releaseFirstLoad: ((values: CatalogFilterValues) => void) | undefined;
+		const loader = (): Promise<CatalogFilterValues> => {
+			calls++;
+			if (calls === 1) {
+				return new Promise<CatalogFilterValues>((resolve) => {
+					releaseFirstLoad = resolve;
+				});
+			}
+
+			return Promise.resolve(SECOND_VALUES);
+		};
+
+		const reading = cache.getCatalogFilterOptions(loader);
+		await flushBackgroundRefresh();
+		expect(calls).toBe(1);
+
+		// The write lands while the first computation is still in flight.
+		cache.markStale();
+		if (!releaseFirstLoad) throw new Error("the first load never started");
+		releaseFirstLoad(FIRST_VALUES);
+		const served = await reading;
+
+		// The retry reads after the invalidation, so the reader sees the post-write values.
+		expect(served.genres).toEqual([{ value: "drama", label: "Drama", count: 7 }]);
+		expect(calls).toBe(2);
+
+		const again = await cache.getCatalogFilterOptions(loader);
+		expect(again.genres).toEqual([{ value: "drama", label: "Drama", count: 7 }]);
+		expect(calls).toBe(2);
+	});
 
 	test("keeps serving the stale values when the background refresh fails", async () => {
 		const failure = new Error("catalog reader exploded");
