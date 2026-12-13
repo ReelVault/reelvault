@@ -73,10 +73,14 @@ function toTitleFields(document: SidecarSnapshotDocument): Record<string, unknow
 		}));
 	}
 
-	const directors = document.crew.filter((member) => member.job.toLowerCase() === "director").map((member) => member.name);
+	const directors: string[] = [];
+	const credits: string[] = [];
+	for (const member of document.crew) {
+		const job = member.job.toLowerCase();
+		if (job === "director") directors.push(member.name);
+		if (CREDITS_JOBS.has(job)) credits.push(member.name);
+	}
 	if (directors.length > 0) values.director = directors;
-
-	const credits = document.crew.filter((member) => CREDITS_JOBS.has(member.job.toLowerCase())).map((member) => member.name);
 	if (credits.length > 0) values.credits = credits;
 
 	if (document.ratings.length > 0) values.ratings = { rating: document.ratings.map(toRatingValues) };

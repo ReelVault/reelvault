@@ -78,6 +78,61 @@ describe("buildKodiDocument", () => {
 		expect(episodeDocument.values).not.toHaveProperty("premiered");
 	});
 
+	test("keeps interleaved crew order and duplicate members across mixed-case director and writing jobs", () => {
+		const { values } = buildKodiDocument(
+			"/media/Movie/movie.nfo",
+			snapshot({
+				crew: [
+					{ name: "W1", job: "Writer" },
+					{ name: "D1", job: "DIRECTOR" },
+					{ name: "S1", job: "Story" },
+					{ name: "D2", job: "director" },
+					{ name: "W2", job: "SCREENPLAY" },
+					{ name: "P1", job: "Producer" },
+					{ name: "D3", job: "DiReCtOr" },
+					{ name: "D1", job: "Director" },
+				],
+			}),
+		);
+
+		expect(values.director).toEqual(["D1", "D2", "D3", "D1"]);
+		expect(values.credits).toEqual(["W1", "S1", "W2"]);
+	});
+
+	test("excludes lookalike jobs that lowercasing does not fold into director or a writing job", () => {
+		const { values } = buildKodiDocument(
+			"/media/Movie/movie.nfo",
+			snapshot({
+				crew: [
+					{ name: "Turkish I", job: "DİRECTOR" },
+					{ name: "Long S", job: "ſcreenplay" },
+					{ name: "Space Director", job: " Director" },
+					{ name: "Plural", job: "Directors" },
+					{ name: "Real Dir", job: "DIRECTOR" },
+					{ name: "Real Writer", job: "WRITER" },
+				],
+			}),
+		);
+
+		expect(values.director).toEqual(["Real Dir"]);
+		expect(values.credits).toEqual(["Real Writer"]);
+	});
+
+	test("omits director and credits when no crew member holds those jobs", () => {
+		const { values } = buildKodiDocument(
+			"/media/Movie/movie.nfo",
+			snapshot({
+				crew: [
+					{ name: "Producer One", job: "Producer" },
+					{ name: "Editor One", job: "Editor" },
+				],
+			}),
+		);
+
+		expect(values).not.toHaveProperty("director");
+		expect(values).not.toHaveProperty("credits");
+	});
+
 	test("marks the tmdb unique id as default regardless of map order", () => {
 		const { values } = buildKodiDocument(
 			"/media/Movie/movie.nfo",
