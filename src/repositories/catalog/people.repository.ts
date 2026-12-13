@@ -179,77 +179,62 @@ const overrides = {
 		crewLocked?: boolean | undefined;
 		tx?: DatabaseTransaction | undefined;
 	}) {
-		let validCast = (cast ?? []).filter((credit) => isNonEmptyString(credit.id) && isNonEmptyString(credit.name));
-		if (castLocked) validCast = [];
-		let validCrew = (crew ?? []).filter((credit) => isNonEmptyString(credit.id) && isNonEmptyString(credit.name));
-		if (crewLocked) validCrew = [];
-		const credits = [...validCast, ...validCrew];
-
 		// The person id and stable key depend only on (provider, external id): resolve them once per distinct
 		// person here and thread them through the people upsert, the cast/crew rows and the image list below.
-		const creditsByExternalId = new Map<string, { credit: (typeof credits)[number]; personId: string; stableKey: string }>();
-		for (const credit of credits) {
-			const externalId = credit.id.trim();
-			const current = creditsByExternalId.get(externalId);
-			if (!current) {
-				creditsByExternalId.set(externalId, {
-					credit,
-					personId: createProviderPersonId(providerName, externalId),
-					stableKey: createProviderStableKey({ providerName, entityType: "person", externalId }),
+		// Cast is walked before crew, so map insertion order matches the old cast+crew concatenation; a
+		// duplicate (person, role) / (person, job) later in its list overwrites the row in place (last wins).
+		const creditsByExternalId = new Map<string, { credit: ProviderResultCast | ProviderResultCrew; personId: string; stableKey: string }>();
+		const castValuesByKey = new Map<string, { metadataId: string; personId: string; role: string; character: string; sortOrder: number }>();
+		const crewValuesByKey = new Map<string, { metadataId: string; personId: string; job: string; department: string }>();
+
+		if (!castLocked) {
+			for (const credit of cast ?? []) {
+				const resolved = resolveCreditPerson(creditsByExternalId, providerName, credit);
+				if (!resolved) continue;
+				castValuesByKey.set(`${resolved.personId}:${credit.role}`, {
+					metadataId,
+					personId: resolved.personId,
+					role: credit.role,
+					character: credit.character,
+					sortOrder: credit.order,
 				});
-			} else if (!current.credit.profilePath && credit.profilePath) {
-				creditsByExternalId.set(externalId, { ...current, credit });
+			}
+		}
+		if (!crewLocked) {
+			for (const credit of crew ?? []) {
+				const resolved = resolveCreditPerson(creditsByExternalId, providerName, credit);
+				if (!resolved) continue;
+				crewValuesByKey.set(`${resolved.personId}:${credit.job}`, {
+					metadataId,
+					personId: resolved.personId,
+					job: credit.job,
+					department: credit.department,
+				});
 			}
 		}
 
-		const peopleValues = [...creditsByExternalId].map(([externalId, { credit, personId, stableKey }]) => ({
-			id: personId,
-			stableKey,
-			name: credit.name.trim(),
-			popularity: credit.popularity,
-			gender: credit.gender,
-			providerName,
-			providerExternalId: externalId,
-		}));
+		const peopleValues: PersonUpsertValue[] = [];
+		const personImages: Array<{ personId: string; url: string }> = [];
+		for (const [externalId, { credit, personId, stableKey }] of creditsByExternalId) {
+			peopleValues.push({
+				id: personId,
+				stableKey,
+				name: credit.name.trim(),
+				popularity: credit.popularity,
+				gender: credit.gender,
+				providerName,
+				providerExternalId: externalId,
+			});
+			if (credit.profilePath) personImages.push({ personId, url: credit.profilePath });
+		}
 		await upsertChangedPeople(peopleValues, tx);
 
-		const resolvedCast = validCast.map((credit) => {
-			const externalId = credit.id.trim();
-
-			return { credit, personId: creditsByExternalId.get(externalId)?.personId ?? createProviderPersonId(providerName, externalId) };
-		});
-		const uniqueCast = [...toMap(resolvedCast, ({ credit, personId }) => `${personId}:${credit.role}`).values()];
-		const castValues = uniqueCast.map(({ credit, personId }) => ({
-			metadataId,
-			personId,
-			role: credit.role,
-			character: credit.character,
-			sortOrder: credit.order,
-		}));
-		const castChanged = await syncCastRows(metadataId, castValues, castLocked, tx);
-
-		const resolvedCrew = validCrew.map((credit) => {
-			const externalId = credit.id.trim();
-
-			return { credit, personId: creditsByExternalId.get(externalId)?.personId ?? createProviderPersonId(providerName, externalId) };
-		});
-		const uniqueCrew = [...toMap(resolvedCrew, ({ credit, personId }) => `${personId}:${credit.job}`).values()];
-		const crewValues = uniqueCrew.map(({ credit, personId }) => ({
-			metadataId,
-			personId,
-			job: credit.job,
-			department: credit.department,
-		}));
-		await syncCrewRows(metadataId, crewValues, crewLocked, tx);
+		const castChanged = await syncCastRows(metadataId, [...castValuesByKey.values()], castLocked, tx);
+		await syncCrewRows(metadataId, [...crewValuesByKey.values()], crewLocked, tx);
 
 		// `castChanged` lets the caller refresh the derived cast order only
 		// when the cast rows themselves changed (crew rows never feed it).
-		return {
-			castChanged,
-			personImages: [...creditsByExternalId].flatMap(([, { credit, personId }]) =>
-				credit.profilePath ? [{ personId, url: credit.profilePath }] : [],
-			),
-		};
+		return { castChanged, personImages };
 	},
 };
 
@@ -258,6 +243,34 @@ export const peopleRepository = defineRepository(people, overrides);
 /** Methods dispatch through the singleton: the lint rule forbids referencing the const before its definition. */
 function getPeopleRepository() {
 	return peopleRepository;
+}
+
+/**
+ * Resolves a credit to its per-external-id entry, creating it on first sight; `undefined` for a credit
+ * with a blank id or name. A later credit carrying a profile path upgrades the entry in place when the
+ * stored credit has none, so the people row and image list take the upgraded credit's fields.
+ */
+function resolveCreditPerson(
+	creditsByExternalId: Map<string, { credit: ProviderResultCast | ProviderResultCrew; personId: string; stableKey: string }>,
+	providerName: string,
+	credit: ProviderResultCast | ProviderResultCrew,
+) {
+	if (!(isNonEmptyString(credit.id) && isNonEmptyString(credit.name))) return;
+	const externalId = credit.id.trim();
+	const current = creditsByExternalId.get(externalId);
+	if (!current) {
+		const entry = {
+			credit,
+			personId: createProviderPersonId(providerName, externalId),
+			stableKey: createProviderStableKey({ providerName, entityType: "person", externalId }),
+		};
+		creditsByExternalId.set(externalId, entry);
+		return entry;
+	}
+	if (!current.credit.profilePath && credit.profilePath) {
+		current.credit = credit;
+	}
+	return current;
 }
 
 /**
@@ -282,6 +295,17 @@ async function attachImage<F extends string>(
 	return applyFields<PersonWithRelations, F>({ ...person, image: person.imageId ? (images.get(person.imageId) ?? null) : null }, fields);
 }
 
+/** One provider person row as built from a credit and handed to the changed-only upsert below. */
+interface PersonUpsertValue {
+	id: string;
+	stableKey: string;
+	name: string;
+	popularity: number | undefined;
+	gender: ProviderPersonGender | null | undefined;
+	providerName: string;
+	providerExternalId: string;
+}
+
 /**
  * Upserts only the person rows that are new or changed. Re-upserting an
  * unchanged row would still fire the people FTS update trigger (`name` is in
@@ -291,18 +315,7 @@ async function attachImage<F extends string>(
  * the full SET; popularity-only rows take a SET without `name`/`gender`, so
  * the FTS update trigger does not fire for them.
  */
-async function upsertChangedPeople(
-	peopleValues: Array<{
-		id: string;
-		stableKey: string;
-		name: string;
-		popularity: number | undefined;
-		gender: ProviderPersonGender | null | undefined;
-		providerName: string;
-		providerExternalId: string;
-	}>,
-	tx: DatabaseTransaction | undefined,
-): Promise<void> {
+async function upsertChangedPeople(peopleValues: PersonUpsertValue[], tx: DatabaseTransaction | undefined): Promise<void> {
 	if (peopleValues.length === 0) return;
 
 	const client = databaseFactory.getClient({ tx });

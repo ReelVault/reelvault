@@ -365,7 +365,99 @@ describe("peopleRepository.processMetadataCredits cast and crew rows", () => {
 		]);
 		expect(images).toEqual([{ personId: "db9698c8-a421-5794-b31f-714c83f286bf", url: "/ann2.jpg" }]);
 	});
+});
 
+describe("peopleRepository.processMetadataCredits blank and upgraded credits", () => {
+	test("credits with blank ids or names store no people, rows or images", async () => {
+		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+
+		const { castChanged, personImages: images } = await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [
+				{ ...CAST_CREDIT, id: "   " },
+				{ ...CAST_CREDIT, name: "   " },
+			],
+			crew: [{ ...CREW_CREDIT, id: "" }],
+		});
+
+		expect(await selectPeople(client())).toHaveLength(0);
+		expect(await storedCastRows()).toEqual([]);
+		expect(await storedCrewRows()).toEqual([]);
+		expect(images).toEqual([]);
+		expect(castChanged).toBe(false);
+	});
+
+	test("a title with empty cast and crew stores no people, rows or images", async () => {
+		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+
+		const { castChanged, personImages: images } = await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [],
+			crew: [],
+		});
+
+		expect(await selectPeople(client())).toHaveLength(0);
+		expect(await storedCastRows()).toEqual([]);
+		expect(await storedCrewRows()).toEqual([]);
+		expect(images).toEqual([]);
+		expect(castChanged).toBe(false);
+	});
+
+	test("a crew profile path upgrades the cast person to the crew credit's fields and image", async () => {
+		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+
+		const { personImages: images } = await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [CAST_CREDIT],
+			crew: [
+				{
+					id: "42",
+					name: "Ann Crew",
+					job: "Director",
+					department: "Directing",
+					popularity: 7.5,
+					gender: "other",
+					profilePath: "/ann-crew.jpg",
+				},
+			],
+		});
+
+		const ann = await storedPerson("42");
+		expect(ann.name).toBe("Ann Crew");
+		expect(ann.popularity).toBe(7.5);
+		expect(ann.gender).toBe("other");
+		expect(await storedCastRows()).toEqual([
+			{ metadataId: "title-1", personId: "db9698c8-a421-5794-b31f-714c83f286bf", role: "Actor", character: "Hero", sortOrder: 0 },
+		]);
+		expect(await storedCrewRows()).toEqual([
+			{ metadataId: "title-1", personId: "db9698c8-a421-5794-b31f-714c83f286bf", job: "Director", department: "Directing" },
+		]);
+		expect(images).toEqual([{ personId: "db9698c8-a421-5794-b31f-714c83f286bf", url: "/ann-crew.jpg" }]);
+	});
+
+	test("an upgraded profile image keeps the person's first-seen position in the image list", async () => {
+		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+		const benCast = { id: "77", name: "Ben Example", role: "Actor", character: "Sidekick", order: 1, profilePath: "/ben.jpg" };
+
+		const { personImages: images } = await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [CAST_CREDIT, benCast, { ...CAST_CREDIT, name: "Ann Other", character: "Villain", order: 3, profilePath: "/ann2.jpg" }],
+		});
+
+		const ann = await storedPerson("42");
+		expect(ann.name).toBe("Ann Other");
+		expect(images).toEqual([
+			{ personId: "db9698c8-a421-5794-b31f-714c83f286bf", url: "/ann2.jpg" },
+			{ personId: "d4a006d1-8031-5bb3-a4f5-6fc21121f929", url: "/ben.jpg" },
+		]);
+	});
+});
+
+describe("peopleRepository.processMetadataCredits provider identity", () => {
 	test("the same external id under two providers stores two literal provider persons", async () => {
 		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
 		await insertMetadata(client(), { id: "title-2", stableKey: "title-2", title: "Other Title", type: "movie", releaseDate: "2021-01-01" });
