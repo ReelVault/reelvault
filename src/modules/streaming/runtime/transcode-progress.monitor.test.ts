@@ -1,17 +1,27 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { eq } from "drizzle-orm";
+import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { realtimeService } from "@/modules/realtime/realtime.service";
+import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
+import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
+import { PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { SessionStore } from "./session-state/session.store";
-import { parseTimeToMs, TranscodeProgressMonitor } from "./transcode-progress.monitor";
+import { streamingManager } from "./streaming.manager";
+import { parseTimeToMs, TranscodeProgressMonitor, transcodeProgressMonitor } from "./transcode-progress.monitor";
 
 const db = useTestDatabase();
 const START_MS = 1_000_000;
 let clockMs = START_MS;
 let clock: MethodStub;
+const realtimeStubs: MethodStub[] = [];
 
 beforeEach(async () => {
 	clockMs = START_MS;
@@ -21,7 +31,15 @@ beforeEach(async () => {
 
 afterEach(() => {
 	clock.restore();
+	for (const stub of realtimeStubs.splice(0).toReversed()) stub.restore();
 });
+
+function stubRealtime(method: string): MethodStub {
+	const stub = stubMethod(realtimeService, method, () => undefined);
+	realtimeStubs.push(stub);
+
+	return stub;
+}
 
 function createStore(durationMs: number | null = 600_000): SessionStore {
 	const store = new SessionStore();
@@ -180,5 +198,78 @@ describe("TranscodeProgressMonitor streaming slot", () => {
 		clockMs += 100;
 		await monitor.onFfmpegProgress("s1", ffmpegProgress("00:06:00.000"));
 		expect(await progressInDb()).toBe(60);
+	});
+});
+
+describe("TranscodeProgressMonitor transcode frames", () => {
+	test("sends one transcode frame identical to the transcode-progress route body for the session", async () => {
+		const sessionFrames = stubRealtime("sendToSession");
+		const sessionId = "session-frame-identical";
+		const client = db.client();
+		const mediaFileId = await insertMovieMediaFile(client, "/media/frame-identical.mkv", "frame-identical");
+		await client.update(schema.mediaFiles).set({ duration: 600 }).where(eq(schema.mediaFiles.id, mediaFileId));
+		streamingManager.registerSession(sessionId, {
+			mediaFileId,
+			profileId: "p1",
+			decision: createMockPlaybackDecision(),
+			inputPath: "/media/input.mkv",
+			durationMs: 600_000,
+		});
+		streamingManager.setSessionOperation(sessionId, "op-1");
+
+		const segmentDuration = serverConfig.stream.hlsSegmentDurationSeconds;
+		const playlistPath = streamingManager.getFilePath(sessionId, PLAYLIST_FILE_NAME);
+		try {
+			await mkdir(dirname(playlistPath), { recursive: true });
+			await writeFile(
+				playlistPath,
+				`#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:${segmentDuration}.0,\nseg_0.m4s\n#EXTINF:${segmentDuration}.0,\nseg_1.m4s\n`,
+			);
+			playlistFileCache.invalidate(sessionId);
+
+			await transcodeProgressMonitor.onFfmpegProgress(sessionId, ffmpegProgress("00:05:00.000", "4.2x"));
+			const routeBody = await diagnosticsService.getTranscodeProgress(sessionId);
+
+			expect(sessionFrames.calls).toHaveLength(1);
+			expect(sessionFrames.calls[0]?.[0]).toBe(sessionId);
+			expect(sessionFrames.calls[0]?.[1]).toBe("playback:transcode:progress");
+			expect(sessionFrames.calls[0]?.[2]).toEqual(routeBody);
+			// Literal pins on the route body itself, so identical-but-empty cannot pass.
+			expect(routeBody.segments).toBe(2);
+			expect(routeBody.transcodedSeconds).toBe(segmentDuration * 2);
+			expect(routeBody.duration).toBe(600);
+			expect(routeBody.ranges).toEqual([{ startTime: 0, endTime: segmentDuration * 2, startSegment: 0, endSegment: 1, segmentCount: 2 }]);
+		} finally {
+			await transcodeProgressMonitor.onSessionReleased(sessionId);
+			playlistFileCache.invalidate(sessionId);
+			await streamingManager.discardSession(sessionId);
+		}
+	});
+
+	test("sends no second transcode frame while the percent stays the same", async () => {
+		const sessionFrames = stubRealtime("sendToSession");
+		const monitor = startMonitor(createStore(600_000));
+
+		await monitor.onFfmpegProgress("s1", ffmpegProgress("00:05:00.000"));
+		clockMs += 1_100;
+		await monitor.onFfmpegProgress("s1", ffmpegProgress("00:05:00.000", "9.9x"));
+
+		expect(sessionFrames.calls).toHaveLength(1);
+	});
+
+	test("routes the transcode frame to the playback session room only", async () => {
+		const sessionFrames = stubRealtime("sendToSession");
+		const profileFrames = stubRealtime("sendToProfile");
+		const adminFrames = stubRealtime("broadcastToAdmins");
+		const broadcastFrames = stubRealtime("broadcast");
+		const monitor = startMonitor(createStore(600_000));
+
+		await monitor.onFfmpegProgress("s1", ffmpegProgress("00:05:00.000"));
+
+		expect(sessionFrames.calls).toHaveLength(1);
+		expect(sessionFrames.calls[0]?.[0]).toBe("s1");
+		expect(profileFrames.calls).toHaveLength(0);
+		expect(adminFrames.calls).toHaveLength(0);
+		expect(broadcastFrames.calls).toHaveLength(0);
 	});
 });

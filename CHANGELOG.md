@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **A library scan reports from start to finish** - `library:scan:started` and `library:scan:progress` join the completion event, so the libraries page updates instead of polling. Administrators also see playback sessions start and end over the socket.
 - **Operations and failed jobs report over the socket** - `worker:operation:created` and `worker:job:failed` let the admin pages update instead of polling.
 - **Downloads report over the socket** - `download:progress` and `download:updated` carry the job id, whole percent and state, so a client stops polling the list.

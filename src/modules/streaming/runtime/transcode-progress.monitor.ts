@@ -1,6 +1,14 @@
-import type { StreamingSession } from "@reelvault/sdk/common";
+import { join } from "node:path";
+import type { StreamingSession, TranscodeProgressResponse } from "@reelvault/sdk/common";
 import type { Subprocess } from "bun";
+import { serverConfig } from "@/config/server/server.config";
 import type { FFmpegProgress } from "@/integrations/ffmpeg/args/ffmpeg.builder";
+import { realtimeService } from "@/modules/realtime/realtime.service";
+import { buildTranscodeProgressResponse } from "@/modules/streaming/buffer/hls-buffer.utils";
+import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
+import type { HlsBufferAnalysis } from "@/modules/streaming/streaming.types";
+import { PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -19,6 +27,7 @@ export interface TranscodeProgressMonitorDependencies {
 	updateOperationProgress(operationId: string, percent: number): Promise<void>;
 	completeStreamOperation(operationId: string): Promise<void>;
 	releaseStreamOperation(operationId: string): Promise<void>;
+	sendTranscodeProgress(sessionId: string, payload: TranscodeProgressResponse): void;
 }
 
 const defaultDependencies: TranscodeProgressMonitorDependencies = {
@@ -26,6 +35,7 @@ const defaultDependencies: TranscodeProgressMonitorDependencies = {
 	updateOperationProgress: (operationId, percent) => workerOperationRepository.updateProgress(operationId, percent),
 	completeStreamOperation: (operationId) => workerOperationRepository.completeStreamSlot(operationId),
 	releaseStreamOperation: (operationId) => workerOperationRepository.releaseStreamSlot(operationId),
+	sendTranscodeProgress: (sessionId, payload) => realtimeService.sendToSession(sessionId, "playback:transcode:progress", payload),
 };
 
 /**
@@ -197,6 +207,51 @@ export class TranscodeProgressMonitor {
 			await this.dependencies.updateOperationProgress(session.operationId, percent);
 		} catch {
 			// Progress reporting is best-effort; playback must never depend on it.
+		}
+
+		// Same whole-percent boundary as the operation write above: at most one
+		// frame per percent change, sent to the playback session's own room.
+		// The payload is built from the same buffer analysis, media duration and
+		// builder as the REST transcode-progress read, so it matches that body.
+		try {
+			const payload = await this.buildTranscodeProgress(session);
+			this.dependencies.sendTranscodeProgress(session.id, payload);
+		} catch (error) {
+			logger.warn("Could not send the transcode progress frame", { sessionId: session.id, error });
+		}
+	}
+
+	/** Mirrors `DiagnosticsService.getTranscodeProgress`: same playlist cache read (path, segment duration, generation) and duration lookup the REST route uses. */
+	private async buildTranscodeProgress(session: StreamingSession): Promise<TranscodeProgressResponse> {
+		const segmentDurationSeconds = serverConfig.stream.hlsSegmentDurationSeconds;
+		const playlistPath = join(serverConfig.paths.transcodes, session.id, PLAYLIST_FILE_NAME);
+		const [file, analysis] = await Promise.all([
+			mediaRepository.findForStreamingDuration(session.mediaFileId),
+			this.readBufferAnalysis(session, playlistPath, segmentDurationSeconds),
+		]);
+
+		return buildTranscodeProgressResponse({
+			sessionId: session.id,
+			mediaFileId: session.mediaFileId,
+			analysis,
+			active: this.store?.isSessionActive(session.id) ?? false,
+			duration: file?.duration ?? null,
+			segmentDurationSeconds,
+		});
+	}
+
+	private async readBufferAnalysis(
+		session: StreamingSession,
+		playlistPath: string,
+		segmentDurationSeconds: number,
+	): Promise<HlsBufferAnalysis> {
+		try {
+			const result = await playlistFileCache.read(session.id, playlistPath, segmentDurationSeconds, session.generation);
+
+			return result.analysis;
+		} catch {
+			// No playlist means no progress (the same zeros as analyzing a missing playlist).
+			return { complete: false, segments: [], ranges: [], bufferedSeconds: 0, bufferedUntil: 0 };
 		}
 	}
 }

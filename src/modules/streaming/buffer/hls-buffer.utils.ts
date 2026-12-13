@@ -1,3 +1,4 @@
+import type { TranscodeProgressResponse } from "@reelvault/sdk/common";
 import type { HlsBufferAnalysis, HlsBufferedSegment, HlsBufferRange } from "@/modules/streaming/streaming.types";
 import { clamp } from "@/utils/math/math.utils";
 import { isFiniteNumber } from "@/utils/types/type.utils";
@@ -289,6 +290,68 @@ export function calculateBufferProgress(bufferedUntil: number, duration: number 
 	if (!duration || duration <= 0) return null;
 
 	return clamp(Number(((bufferedUntil / duration) * 100).toFixed(2)), 0, 100);
+}
+
+export type BufferState = "completed" | "transcoding" | "pending";
+
+export interface BufferProgress {
+	state: BufferState;
+	active: boolean;
+	transcodedSeconds: number;
+	transcodedUntil: number;
+	remainingSeconds: number | null;
+	progressPercent: number | null;
+}
+
+function resolveBufferState(complete: boolean, active: boolean): BufferState {
+	if (complete) return "completed";
+
+	return active ? "transcoding" : "pending";
+}
+
+function round2(value: number): number {
+	return Number(value.toFixed(2));
+}
+
+/** Shared state + progress projection for the diagnostics and transcode-progress responses. */
+export function toBufferProgress(analysis: HlsBufferAnalysis, active: boolean, duration: number | null): BufferProgress {
+	const transcodedUntil = round2(analysis.bufferedUntil);
+
+	return {
+		state: resolveBufferState(analysis.complete, active),
+		active,
+		transcodedSeconds: round2(analysis.bufferedSeconds),
+		transcodedUntil,
+		remainingSeconds: duration === null ? null : Math.max(0, round2(duration - transcodedUntil)),
+		progressPercent: calculateBufferProgress(transcodedUntil, duration),
+	};
+}
+
+/** The transcode-progress response body, shared by the REST read and the realtime frame so both carry identical payloads. */
+export function buildTranscodeProgressResponse(input: {
+	sessionId: string;
+	mediaFileId: string;
+	analysis: HlsBufferAnalysis;
+	active: boolean;
+	duration: number | null;
+	segmentDurationSeconds: number;
+}): TranscodeProgressResponse {
+	const progress = toBufferProgress(input.analysis, input.active, input.duration);
+
+	return {
+		sessionId: input.sessionId,
+		mediaFileId: input.mediaFileId,
+		state: progress.state,
+		active: progress.active,
+		segmentDuration: input.segmentDurationSeconds,
+		segments: input.analysis.segments.length,
+		transcodedSeconds: progress.transcodedSeconds,
+		transcodedUntil: progress.transcodedUntil,
+		duration: input.duration,
+		remainingSeconds: progress.remainingSeconds,
+		progressPercent: progress.progressPercent,
+		ranges: input.analysis.ranges,
+	};
 }
 
 // The ECMAScript trim set, as char codes: the index scan trims line edges
