@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { RESYNC_BUFFER_MAX_BYTES } from "./realtime.constants";
-import { legacyByteLength, RealtimeService } from "./realtime.service";
+import { RealtimeService } from "./realtime.service";
+import { legacyByteLength } from "./realtime-legacy.utils";
 
 /**
  * A socket that records what the server wrote and closed. `sendResult` scripts the
@@ -1893,6 +1894,23 @@ describe("RealtimeService revalidation", () => {
 		expect(await service.revalidateConnections()).toBe(2);
 		expect(banned.closes.map((close) => close.code)).toEqual([4001]);
 		expect(lapsed.closes.map((close) => close.code)).toEqual([1013]);
+		expect(healthy.closes).toEqual([]);
+	});
+
+	test("closes only the failing credential for reauthentication when the authorizer throws, and revalidates the rest", async () => {
+		const failing = connect("conn-failing", "user-failing");
+		const banned = connect("conn-banned-again", "user-banned-again");
+		const healthy = connect("conn-healthy-again", "user-healthy-again");
+		service.registerConnectionAuthorizer(({ userId }) => {
+			if (userId === "user-failing") return Promise.reject(new Error("credential store unavailable"));
+			if (userId === "user-banned-again") return Promise.resolve("revoked");
+
+			return Promise.resolve("ok");
+		});
+
+		expect(await service.revalidateConnections()).toBe(2);
+		expect(failing.closes.map((close) => close.code)).toEqual([1013]);
+		expect(banned.closes.map((close) => close.code)).toEqual([4001]);
 		expect(healthy.closes).toEqual([]);
 	});
 });
