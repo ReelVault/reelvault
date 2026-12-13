@@ -106,3 +106,179 @@ describe("keyed mutex", () => {
 		expect(order).toEqual(["first:start", "first:end", "second:start", "third:start"]);
 	});
 });
+
+describe("keyed mutex uncontended sections", () => {
+	test("starts an uncontended section before runExclusive returns", async () => {
+		const mutex = new KeyedMutex();
+		const order: string[] = [];
+
+		const run = mutex.runExclusive("global", () => {
+			order.push("fn:start");
+			return Promise.resolve(42);
+		});
+		order.push("after-call");
+
+		await expect(run).resolves.toBe(42);
+		expect(order).toEqual(["fn:start", "after-call"]);
+	});
+
+	test("returns each sequential section its own value in order", async () => {
+		const mutex = new KeyedMutex();
+		const order: string[] = [];
+
+		const first = await mutex.runExclusive("global", () => {
+			order.push("a");
+			return Promise.resolve("A");
+		});
+		const second = await mutex.runExclusive("global", () => {
+			order.push("b");
+			return Promise.resolve("B");
+		});
+
+		expect(first).toBe("A");
+		expect(second).toBe("B");
+		expect(order).toEqual(["a", "b"]);
+	});
+
+	test("releases a throwing gated section so the queued section runs", async () => {
+		const mutex = new KeyedMutex();
+		const order: string[] = [];
+		const gate = deferred<void>();
+		const boom = new Error("boom");
+		const first = mutex.runExclusive("library-1", async () => {
+			order.push("first:start");
+			await gate.promise;
+			throw boom;
+		});
+		const firstOutcome = first.then(
+			() => "resolved",
+			(error: unknown) => error,
+		);
+		const second = mutex.runExclusive("library-1", () => {
+			order.push("second:start");
+			return Promise.resolve("second-ok");
+		});
+		await Bun.sleep(10);
+
+		expect(order).toEqual(["first:start"]);
+		gate.resolve(undefined);
+
+		expect(await firstOutcome).toBe(boom);
+		await expect(second).resolves.toBe("second-ok");
+		await expect(
+			mutex.runExclusive("library-1", () => {
+				order.push("third:start");
+				return Promise.resolve("third-ok");
+			}),
+		).resolves.toBe("third-ok");
+		expect(order).toEqual(["first:start", "second:start", "third:start"]);
+	});
+});
+
+describe("keyed mutex nested sections", () => {
+	test("runs a nested section for a different key inside the outer section", async () => {
+		const mutex = new KeyedMutex();
+		const order: string[] = [];
+
+		const value = await mutex.runExclusive("outer", async () => {
+			order.push("outer:start");
+			const inner = await mutex.runExclusive("inner", () => {
+				order.push("inner:start");
+				order.push("inner:end");
+				return Promise.resolve("inner-val");
+			});
+			order.push("outer:end");
+			return inner;
+		});
+
+		expect(value).toBe("inner-val");
+		expect(order).toEqual(["outer:start", "inner:start", "inner:end", "outer:end"]);
+	});
+
+	// Non-reentrant by design: reacquiring the held key waits for itself. The
+	// timeout only proves the nested section never runs; it cannot complete.
+	test("never runs a nested section that reacquires the same key", async () => {
+		const mutex = new KeyedMutex();
+		const order: string[] = [];
+
+		const attempt = mutex.runExclusive("global", async () => {
+			order.push("outer:start");
+			const inner = await mutex.runExclusive("global", () => {
+				order.push("inner:start");
+				return Promise.resolve("inner");
+			});
+			order.push("outer:end");
+			return inner;
+		});
+		const verdict = await Promise.race([
+			attempt.then(
+				() => "completed",
+				() => "rejected",
+			),
+			Bun.sleep(100).then(() => "timeout"),
+		]);
+
+		expect(verdict).toBe("timeout");
+		expect(order).toEqual(["outer:start"]);
+	});
+});
+
+describe("keyed mutex queued sections", () => {
+	test("runs many queued sections in arrival order after the holder finishes", async () => {
+		const mutex = new KeyedMutex();
+		const order: string[] = [];
+		const gate = deferred<void>();
+		const first = mutex.runExclusive("global", async () => {
+			order.push("w0:start");
+			await gate.promise;
+			order.push("w0:end");
+		});
+		const waiters = [1, 2, 3, 4].map((n) =>
+			mutex.runExclusive("global", () => {
+				order.push(`w${n}:start`);
+				order.push(`w${n}:end`);
+				return Promise.resolve(n);
+			}),
+		);
+		await Bun.sleep(10);
+
+		expect(order).toEqual(["w0:start"]);
+		gate.resolve(undefined);
+
+		await expect(Promise.all(waiters)).resolves.toEqual([1, 2, 3, 4]);
+		await first;
+		expect(order).toEqual(["w0:start", "w0:end", "w1:start", "w1:end", "w2:start", "w2:end", "w3:start", "w3:end", "w4:start", "w4:end"]);
+	});
+
+	test("runs the next section after forget while a queued section still waits for the holder", async () => {
+		const mutex = new KeyedMutex();
+		const order: string[] = [];
+		const gate = deferred<void>();
+		const first = mutex.runExclusive("library-1", async () => {
+			order.push("first:start");
+			await gate.promise;
+			order.push("first:end");
+		});
+		const queued = mutex.runExclusive("library-1", () => {
+			order.push("queued:start");
+			order.push("queued:end");
+			return Promise.resolve("queued");
+		});
+		await Bun.sleep(10);
+
+		mutex.forget("library-1");
+		const jumper = mutex.runExclusive("library-1", () => {
+			order.push("jumper:start");
+			order.push("jumper:end");
+			return Promise.resolve("jumper");
+		});
+		await Bun.sleep(10);
+
+		expect(order).toEqual(["first:start", "jumper:start", "jumper:end"]);
+		gate.resolve(undefined);
+
+		await expect(Promise.all([queued, jumper])).resolves.toEqual(["queued", "jumper"]);
+		await first;
+		expect(order).toEqual(["first:start", "jumper:start", "jumper:end", "first:end", "queued:start", "queued:end"]);
+	});
+});

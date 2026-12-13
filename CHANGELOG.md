@@ -165,6 +165,7 @@
 
 ### Performance
 
+- **An uncontended keyed lock allocates only its own gate** – **~325 → ~130 ns** per acquire (−61%), FIFO order and release-on-throw unchanged.
 - **A manual collection order updates in 100-row CASE statements** – 500 rows **−43.5%**, 2,000 rows **44.9 → 5.0 ms** (−88.8%), with identical orders and transaction behavior.
 - **Forwarded-proto resolution reads the last hop without splitting the header** – **20.5 → ~13.5–14.5 ns** per call (−28…−34%) in proxied setups, with identical results on 300k fuzzed headers.
 - **Response-body invalidation walks the cache without collecting its keys** – prefix matching on the key itself: no-match flush **−18…−38%**, all-match **−17…−39%** at 500–8,192 entries, with identical remaining entries and order.

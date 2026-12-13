@@ -7,15 +7,17 @@ export class KeyedMutex {
 	private readonly tails = new Map<string, Promise<void>>();
 
 	async runExclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
-		const previous = this.tails.get(key) ?? Promise.resolve();
+		const previous = this.tails.get(key);
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		const tail = this.chain(previous, gate);
+		// No queued tail: the gate itself is the tail, so the run starts without
+		// waiting on (or allocating) a resolved placeholder and swallow chain.
+		const tail = previous === undefined ? gate : this.chain(previous, gate);
 		this.tails.set(key, tail);
 
-		await swallow(previous);
+		if (previous !== undefined) await swallow(previous);
 		try {
 			return await fn();
 		} finally {
