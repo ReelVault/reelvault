@@ -191,3 +191,105 @@ describe("most-played titles", () => {
 		expect(top.map((row) => row.totalDurationWatched)).toEqual([300, 200]);
 	});
 });
+
+describe("global analytics distribution", () => {
+	// Plays are built from local date fields, so the weekday, hour and day literals below hold in any runner time zone.
+	function distributionPlay(id: string, watchedAt: Date, durationWatched: number) {
+		return { id, profileId: "profile-1", mediaFileId: "mf-1", durationWatched, isFullWatch: false, watchedAt };
+	}
+
+	test("returns no distribution rows when the window has no plays", async () => {
+		await seedTitle(factory.getClient());
+
+		const result = await watchedHistoryRepository.findGlobalAnalytics({ since: new Date(2026, 0, 1), minInterruptedSeconds: 60 });
+
+		expect(result.hourlyRows).toEqual([]);
+		expect(result.dailyRows).toEqual([]);
+	});
+
+	test("orders hourly rows by weekday then hour and daily rows by day across weeks", async () => {
+		await seedTitle(factory.getClient());
+		await factory
+			.getClient()
+			.insert(schema.watchedHistory)
+			.values([
+				distributionPlay("wh-mon-12", new Date(2026, 0, 12, 9, 5), 3_600),
+				distributionPlay("wh-sat-late", new Date(2026, 0, 10, 23, 10), 59),
+				distributionPlay("wh-sun-4", new Date(2026, 0, 4, 9, 30), 1_800),
+				distributionPlay("wh-wed-14", new Date(2026, 0, 14, 12), 30),
+				distributionPlay("wh-mon-5-morning", new Date(2026, 0, 5, 9, 15), 3_600),
+				distributionPlay("wh-sun-11", new Date(2026, 0, 11, 9, 55), 3_660),
+				distributionPlay("wh-mon-5-night", new Date(2026, 0, 5, 3, 45), 900),
+				distributionPlay("wh-wed-7", new Date(2026, 0, 7, 12), 0),
+				distributionPlay("wh-sat-early", new Date(2026, 0, 10, 0, 5), 61),
+			]);
+
+		const result = await watchedHistoryRepository.findGlobalAnalytics({ since: new Date(2025, 11, 1), minInterruptedSeconds: 60 });
+
+		expect(result.hourlyRows).toEqual([
+			{ dayOfWeek: 0, hour: 9, minutes: 91 },
+			{ dayOfWeek: 1, hour: 3, minutes: 15 },
+			{ dayOfWeek: 1, hour: 9, minutes: 120 },
+			{ dayOfWeek: 3, hour: 12, minutes: 1 },
+			{ dayOfWeek: 6, hour: 0, minutes: 1 },
+			{ dayOfWeek: 6, hour: 23, minutes: 1 },
+		]);
+		expect(result.dailyRows).toEqual([
+			{ day: "2026-01-04", minutes: 30, playCount: 1 },
+			{ day: "2026-01-05", minutes: 75, playCount: 2 },
+			{ day: "2026-01-07", minutes: 0, playCount: 1 },
+			{ day: "2026-01-10", minutes: 2, playCount: 2 },
+			{ day: "2026-01-11", minutes: 61, playCount: 1 },
+			{ day: "2026-01-12", minutes: 60, playCount: 1 },
+			{ day: "2026-01-14", minutes: 1, playCount: 1 },
+		]);
+	});
+
+	test("rounds a half minute up in the hourly and daily buckets", async () => {
+		await seedTitle(factory.getClient());
+		await factory
+			.getClient()
+			.insert(schema.watchedHistory)
+			.values([
+				distributionPlay("wh-tue-11", new Date(2026, 0, 6, 11), 60),
+				distributionPlay("wh-mon-12", new Date(2026, 0, 12, 9), 45),
+				distributionPlay("wh-tue-10", new Date(2026, 0, 6, 10), 30),
+				distributionPlay("wh-mon-5", new Date(2026, 0, 5, 9), 45),
+			]);
+
+		const result = await watchedHistoryRepository.findGlobalAnalytics({ since: new Date(2025, 11, 1), minInterruptedSeconds: 60 });
+
+		expect(result.hourlyRows).toEqual([
+			{ dayOfWeek: 1, hour: 9, minutes: 2 },
+			{ dayOfWeek: 2, hour: 10, minutes: 1 },
+			{ dayOfWeek: 2, hour: 11, minutes: 1 },
+		]);
+		expect(result.dailyRows).toEqual([
+			{ day: "2026-01-05", minutes: 1, playCount: 1 },
+			{ day: "2026-01-06", minutes: 2, playCount: 2 },
+			{ day: "2026-01-12", minutes: 1, playCount: 1 },
+		]);
+	});
+
+	test("covers each day of a 365-day window in calendar order", async () => {
+		await seedTitle(factory.getClient());
+		const plays = Array.from({ length: 365 }, (_, index) => distributionPlay(`wh-day-${index}`, new Date(2026, 0, 1 + index, 10), 60));
+		await factory.getClient().insert(schema.watchedHistory).values(plays);
+
+		const result = await watchedHistoryRepository.findGlobalAnalytics({ since: new Date(2025, 11, 1), minInterruptedSeconds: 60 });
+
+		expect(result.hourlyRows).toEqual([
+			{ dayOfWeek: 0, hour: 10, minutes: 52 },
+			{ dayOfWeek: 1, hour: 10, minutes: 52 },
+			{ dayOfWeek: 2, hour: 10, minutes: 52 },
+			{ dayOfWeek: 3, hour: 10, minutes: 52 },
+			{ dayOfWeek: 4, hour: 10, minutes: 53 },
+			{ dayOfWeek: 5, hour: 10, minutes: 52 },
+			{ dayOfWeek: 6, hour: 10, minutes: 52 },
+		]);
+		expect(result.dailyRows).toHaveLength(365);
+		expect(result.dailyRows[0]).toEqual({ day: "2026-01-01", minutes: 1, playCount: 1 });
+		expect(result.dailyRows[31]).toEqual({ day: "2026-02-01", minutes: 1, playCount: 1 });
+		expect(result.dailyRows[364]).toEqual({ day: "2026-12-31", minutes: 1, playCount: 1 });
+	});
+});

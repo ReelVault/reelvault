@@ -424,11 +424,12 @@ async function buildRecentPlays(plays: AnalyticsPlay[], profileById: Map<string,
 function buildDistribution(groups: Map<string, DistributionGroup>) {
 	const hourlyBySlot = new Map<string, { dayOfWeek: number; hour: number; minutes: number }>();
 	const dailyByDay = new Map<string, { day: string; minutes: number; playCount: number }>();
-	const ordered = [...groups.values()].toSorted((left, right) =>
-		`${left.dayOfWeek}:${String(left.hour).padStart(2, "0")}:${left.day}`.localeCompare(
-			`${right.dayOfWeek}:${String(right.hour).padStart(2, "0")}:${right.day}`,
-		),
-	);
+	const ordered = [...groups.values()].toSorted((left, right) => {
+		if (left.dayOfWeek !== right.dayOfWeek) return left.dayOfWeek - right.dayOfWeek;
+		if (left.hour !== right.hour) return left.hour - right.hour;
+		if (left.day === right.day) return 0;
+		return left.day < right.day ? -1 : 1;
+	});
 	for (const group of ordered) {
 		const minutes = group.seconds / 60;
 		const slotKey = `${group.dayOfWeek}:${group.hour}`;
