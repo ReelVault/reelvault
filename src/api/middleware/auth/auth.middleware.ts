@@ -176,3 +176,20 @@ export function requireAdmin(user: User | null, apiKey?: ResolvedSession["apiKey
 		throw new DomainError("forbidden", "Admin access required", { code: "auth.admin_required" });
 	}
 }
+
+/**
+ * Whether the verdict already resolved for `request` passes exactly the admin shell's checks
+ * (`requireAdmin`, then the unlocked-profile rule), without dispatching `/admin/system` to ask.
+ * Fail-closed: a missing verdict, a refusal, or a check that throws all answer `false`, so the
+ * caller keeps the dispatch and its byte-exact refusal envelope.
+ */
+export async function peekAllowsAdminAccess(request: Request): Promise<boolean> {
+	const resolved = peekResolvedSession(request);
+	if (!resolved) return false;
+	try {
+		requireAdmin(resolved.user, resolved.apiKey);
+		return await isUnlockedAdminProfile(resolved.profile);
+	} catch {
+		return false;
+	}
+}

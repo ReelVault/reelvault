@@ -11,7 +11,21 @@ import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metad
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
 import { isRecord } from "@/utils/types/type.utils";
-import { type Dispatch, enc, jsonOf, lazyRequestParts, NO_BYTES, reportUse, targetRequest, withDeprecation } from "./api-1-6.utils";
+import { OuterBodyRequiredError } from "./api-1-6.errors";
+import {
+	type Composed,
+	type Dispatch,
+	enc,
+	jsonOf,
+	type LazyRequestParts,
+	lazyRequestParts,
+	NO_BYTES,
+	type Rewrite,
+	reportUse,
+	type Target,
+	targetRequest,
+	withDeprecation,
+} from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
 import { ADMIN_REWRITES } from "./api-1-6-admin.definitions";
 import { composeBootstrap } from "./api-1-6-bootstrap.utils";
@@ -81,6 +95,55 @@ function detailsViewCaller(
 	);
 
 	return { profileId, userId, actionContext };
+}
+
+interface OuterParts {
+	source: LazyRequestParts;
+	bytes: ArrayBuffer;
+}
+
+/**
+ * The caller's parts and bytes for one rewrite. A GET target never reads the caller's body, and a composed run
+ * that reads the body from the request itself (the artwork upload's formData) must not have it read first —
+ * Bun throws on a second body read — so those skip the outer read and build parts without bytes. Every other
+ * rewrite keeps the eager read its target (or raw forwarding) needs.
+ */
+async function outerParts(rewrite: Rewrite | Composed, request: Request, params: Record<string, string>): Promise<OuterParts> {
+	const cookie = () => request.headers.get("cookie") ?? "";
+	const skipOuterBody = rewrite.method === "GET" || ("run" in rewrite && rewrite.readsBodyFromRequest === true);
+	let bytes = NO_BYTES;
+	if (!skipOuterBody) bytes = await request.arrayBuffer();
+
+	return { source: lazyRequestParts(params, request.url, cookie, skipOuterBody ? undefined : bytes), bytes };
+}
+
+interface RewriteTarget {
+	target: Target;
+	outer: OuterParts;
+}
+
+/**
+ * The target of one rewrite, building it again with the caller's bytes loaded when its first build read the
+ * body from byte-less parts (a `to` is pure target construction, so building it twice changes nothing), and
+ * loading the bytes a raw target forwards untouched.
+ */
+async function rewriteTarget(rewrite: Rewrite, request: Request, params: Record<string, string>): Promise<RewriteTarget> {
+	let outer = await outerParts(rewrite, request, params);
+	let target: Target;
+	try {
+		target = rewrite.to(outer.source.parts);
+	} catch (error) {
+		if (!(error instanceof OuterBodyRequiredError)) throw error;
+		const bytes = await request.arrayBuffer();
+		outer = { source: lazyRequestParts(params, request.url, () => request.headers.get("cookie") ?? "", bytes), bytes };
+		target = rewrite.to(outer.source.parts);
+	}
+	if (outer.bytes === NO_BYTES && target.raw === true) {
+		const bytes = await request.arrayBuffer();
+		outer = { source: lazyRequestParts(params, request.url, () => request.headers.get("cookie") ?? "", bytes), bytes };
+	}
+
+	return { target, outer };
 }
 
 /**
@@ -174,16 +237,19 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 			rewrite.from,
 			async ({ request, params }) => {
 				reportUse(`${rewrite.method} /v1${rewrite.from}`);
-				const bytes = await request.arrayBuffer();
-				const source = lazyRequestParts(params, request.url, () => request.headers.get("cookie") ?? "", bytes);
-				if ("run" in rewrite) return withDeprecation(await rewrite.run(request, source.parts, innerDispatchFor(request)));
-				const target = rewrite.to(source.parts);
-				const answer = await innerDispatchFor(request)(
-					targetRequest(request, target, bytes, { parseAnswer: rewrite.reply !== undefined, callerBody: source.parsedBody }),
+				const dispatchInner = innerDispatchFor(request);
+				if ("run" in rewrite) {
+					const outer = await outerParts(rewrite, request, params);
+
+					return withDeprecation(await rewrite.run(request, outer.source.parts, dispatchInner));
+				}
+				const { target, outer } = await rewriteTarget(rewrite, request, params);
+				const answer = await dispatchInner(
+					targetRequest(request, target, outer.bytes, { parseAnswer: rewrite.reply !== undefined, callerBody: outer.source.parsedBody }),
 				);
 				if (!rewrite.reply) return withDeprecation(answer);
 
-				return withDeprecation(await rewrite.reply(answer, source.parts));
+				return withDeprecation(await rewrite.reply(answer, outer.source.parts));
 			},
 			hidden,
 		);

@@ -2,11 +2,13 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
+import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
+import { adminService } from "@/services/admin/admin.service";
 import { authService } from "@/services/auth/auth.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
@@ -898,6 +900,41 @@ async function signInLegacyAdmin(userId: string, profileId: string, token: strin
 	return `better-auth.session_token=${token}; current_profile_id=${profileId}`;
 }
 
+/** A signed-in administrator whose account is blocked; the session resolver treats the session as anonymous. */
+function stubBlockedAdminSession(userId: string): MethodStub {
+	const signedInAt = new Date(Date.now() - 60_000);
+
+	return stubMethod(auth.api, "getSession", async () => ({
+		user: {
+			id: userId,
+			name: "Admin",
+			email: `${userId}@example.com`,
+			emailVerified: true,
+			image: null,
+			createdAt: signedInAt,
+			updatedAt: signedInAt,
+			role: "admin",
+			twoFactorEnabled: false,
+			banned: true,
+			banExpires: null,
+		},
+		session: {
+			id: `${userId}-session`,
+			userId,
+			expiresAt: new Date("2099-01-02T03:04:05.000Z"),
+			createdAt: signedInAt,
+			updatedAt: signedInAt,
+		},
+	}));
+}
+
+/** Admin stats are the body the legacy guard used to read and discard; answering must never need them. */
+function stubAdminStatsMustNotBeRead(): MethodStub {
+	return stubMethod(adminService, "statsWithFreshness", () => {
+		throw new Error("legacy admin refresh must not read admin stats");
+	});
+}
+
 test("the 1.6 scan-progress route answers the running scan as { data } from the 1.7 list include", async () => {
 	const cookie = await signInLegacyAdmin("admin-scan", "profile-admin-scan", "admin-scan-test");
 	await insertLibraries(client(), { id: "lib-compat-scan", name: "Compat scan", type: "movies" });
@@ -1044,6 +1081,261 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(response.status).toBe(200);
 	expect(response.headers.get("deprecation")).toBe("true");
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
+});
+
+test("the 1.6 refresh-images route answers an administrator without reading admin stats", async () => {
+	const cookie = await signInLegacyAdmin("admin-images-peek", "profile-admin-images-peek", "admin-images-peek-test");
+	stubs.push(stubAdminStatsMustNotBeRead());
+	await seedProviderMovie();
+
+	const response = await legacy("POST", `/metadata/${MOVIE_ID}/refresh-images`, {}, cookie);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({ success: true });
+});
+
+test("the 1.6 bulk-refresh-images route answers an administrator without reading admin stats", async () => {
+	const cookie = await signInLegacyAdmin("admin-bulk-peek", "profile-admin-bulk-peek", "admin-bulk-peek-test");
+	stubs.push(stubAdminStatsMustNotBeRead());
+	await seedProviderMovie();
+
+	const response = await legacy("POST", "/metadata/bulk-refresh-images", { ids: [MOVIE_ID] }, cookie);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
+});
+
+test("the 1.6 refresh-images route answers an administrator with no selected profile without reading admin stats", async () => {
+	await insertUsers(client(), {
+		id: "admin-noprofile-peek",
+		name: "Admin",
+		email: "admin-noprofile-peek@example.com",
+		emailVerified: true,
+		role: "admin",
+	});
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession("admin-noprofile-peek", "admin"), stubAdminStatsMustNotBeRead());
+	await seedProviderMovie();
+
+	const response = await legacy("POST", `/metadata/${MOVIE_ID}/refresh-images`, {}, "better-auth.session_token=admin-noprofile-peek-test");
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ success: true });
+});
+
+test("the 1.6 refresh-images route answers an administrator whose PIN profile resolves to no profile without reading admin stats", async () => {
+	await insertUsers(client(), {
+		id: "admin-pin-peek",
+		name: "Admin",
+		email: "admin-pin-peek@example.com",
+		emailVerified: true,
+		role: "admin",
+	});
+	await insertProfiles(client(), { id: "profile-admin-pin-peek", userId: "admin-pin-peek", name: "Admin", pin: "hashed-pin" });
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession("admin-pin-peek", "admin"), stubAdminStatsMustNotBeRead());
+	await seedProviderMovie();
+
+	const response = await legacy(
+		"POST",
+		`/metadata/${MOVIE_ID}/refresh-images`,
+		{},
+		"better-auth.session_token=admin-pin-peek-test; current_profile_id=profile-admin-pin-peek",
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ success: true });
+});
+
+test("the 1.6 refresh-images route refuses a viewer with the admin system refusal envelope", async () => {
+	await seedProviderMovie();
+
+	const response = await legacy("POST", `/metadata/${MOVIE_ID}/refresh-images`, {});
+
+	expect(response.status).toBe(403);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({
+		type: "https://reelvault.org/problems/auth.admin_required",
+		title: "Forbidden",
+		status: 403,
+		detail: "You do not have permission to perform this request.",
+		instance: "/v1/admin/system",
+		statusCode: 403,
+		code: "auth.admin_required",
+	});
+});
+
+test("the 1.6 admin refresh-metadata route refuses a viewer with the admin system refusal envelope", async () => {
+	const response = await legacy("POST", "/admin/refresh-metadata", { metadataId: MOVIE_ID });
+
+	expect(response.status).toBe(403);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({
+		type: "https://reelvault.org/problems/auth.admin_required",
+		title: "Forbidden",
+		status: 403,
+		detail: "You do not have permission to perform this request.",
+		instance: "/v1/admin/system",
+		statusCode: 403,
+		code: "auth.admin_required",
+	});
+});
+
+test("the 1.6 refresh-images route refuses an anonymous caller with the admin system refusal envelope", async () => {
+	await seedProviderMovie();
+
+	const response = await legacy("POST", `/metadata/${MOVIE_ID}/refresh-images`, {}, null);
+
+	expect(response.status).toBe(401);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({
+		type: "https://reelvault.org/problems/auth.session_invalid",
+		title: "Unauthorized",
+		status: 401,
+		detail: "Authentication is required.",
+		instance: "/v1/admin/system",
+		statusCode: 401,
+		code: "auth.session_invalid",
+	});
+});
+
+test("the 1.6 refresh-images route refuses a read-only API key before the refresh runs", async () => {
+	await seedProviderMovie();
+	stubs.push(
+		stubMethod(apiKeysService, "authenticate", async () => ({
+			id: "key-readonly-refresh",
+			scope: "read_only",
+			expiresAt: null,
+			user: {
+				id: "admin-key-refresh",
+				name: "Admin",
+				email: "admin-key-refresh@example.com",
+				emailVerified: true,
+				image: null,
+				role: "admin",
+				banned: false,
+				banReason: null,
+				banExpires: null,
+				twoFactorEnabled: false,
+				sessionLifetimeSeconds: null,
+				sessionIdleSeconds: null,
+				createdAt: new Date("2026-01-01T00:00:00.000Z"),
+				updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+			},
+		})),
+	);
+
+	const response = await app.handle(
+		new Request(`http://localhost/v1/metadata/${MOVIE_ID}/refresh-images`, {
+			method: "POST",
+			headers: { "x-api-key": "rv_readonly_refresh", "content-type": "application/json" },
+			body: "{}",
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(response.headers.get("deprecation")).toBeNull();
+	expect(await response.json()).toEqual({
+		type: "about:blank",
+		title: "Forbidden",
+		status: 403,
+		detail: "You do not have permission to perform this request.",
+		instance: `/v1/metadata/${MOVIE_ID}/refresh-images`,
+		statusCode: 403,
+		code: "api_key.read_only",
+	});
+});
+
+test("the 1.6 refresh-images route refuses a blocked administrator with the admin system refusal envelope", async () => {
+	await insertUsers(client(), {
+		id: "admin-blocked-refresh",
+		name: "Admin",
+		email: "admin-blocked-refresh@example.com",
+		emailVerified: true,
+		role: "admin",
+		banned: true,
+	});
+	await insertProfiles(client(), { id: "profile-admin-blocked-refresh", userId: "admin-blocked-refresh", name: "Admin" });
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubBlockedAdminSession("admin-blocked-refresh"));
+	await seedProviderMovie();
+
+	const response = await legacy(
+		"POST",
+		`/metadata/${MOVIE_ID}/refresh-images`,
+		{},
+		"better-auth.session_token=admin-blocked-refresh-test; current_profile_id=profile-admin-blocked-refresh",
+	);
+
+	expect(response.status).toBe(401);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({
+		type: "https://reelvault.org/problems/auth.session_invalid",
+		title: "Unauthorized",
+		status: 401,
+		detail: "Authentication is required.",
+		instance: "/v1/admin/system",
+		statusCode: 401,
+		code: "auth.session_invalid",
+	});
+});
+
+test("the 1.6 refresh-images route refuses an administrator acting from a switch-locked profile with the admin system refusal envelope", async () => {
+	await insertProfilePolicies(client(), { id: "policy-lock-refresh", name: "Locked", rules: { "profiles.lockSwitching": true } });
+	await insertUsers(client(), {
+		id: "admin-locked-refresh",
+		name: "Admin",
+		email: "admin-locked-refresh@example.com",
+		emailVerified: true,
+		role: "admin",
+	});
+	await insertProfiles(client(), {
+		id: "profile-admin-locked-refresh",
+		userId: "admin-locked-refresh",
+		name: "Admin",
+		policyId: "policy-lock-refresh",
+	});
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession("admin-locked-refresh", "admin"));
+	await seedProviderMovie();
+
+	const response = await legacy(
+		"POST",
+		`/metadata/${MOVIE_ID}/refresh-images`,
+		{},
+		"better-auth.session_token=admin-locked-refresh-test; current_profile_id=profile-admin-locked-refresh",
+	);
+
+	expect(response.status).toBe(403);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({
+		type: "https://reelvault.org/problems/auth.admin_profile_restricted",
+		title: "Forbidden",
+		status: 403,
+		detail: "You do not have permission to perform this request.",
+		instance: "/v1/admin/system",
+		statusCode: 403,
+		code: "auth.admin_profile_restricted",
+	});
+});
+
+test("the 1.6 admin refresh-metadata route queues the title for an administrator without reading admin stats", async () => {
+	const cookie = await signInLegacyAdmin("admin-refresh-peek", "profile-admin-refresh-peek", "admin-refresh-peek-test");
+	stubs.push(stubAdminStatsMustNotBeRead());
+	await seedMovie();
+	workerService.registry.register(metadataRefreshWorker);
+	try {
+		const response = await legacy("POST", "/admin/refresh-metadata", { metadataId: MOVIE_ID }, cookie);
+		const operations = await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+
+		expect(response.status).toBe(202);
+		expect(response.headers.get("deprecation")).toBe("true");
+		expect(await response.json()).toEqual({ success: true, operationId: operations[0]?.id, status: "pending" });
+	} finally {
+		workerService.registry.unregister(metadataRefreshWorker.id);
+	}
 });
 
 test("the 1.6 artwork routes answer from the image candidates read and the artwork PUT", async () => {

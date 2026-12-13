@@ -1,3 +1,4 @@
+import { peekAllowsAdminAccess } from "@/api/middleware/auth/auth.middleware";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { isRecord } from "@/utils/types/type.utils";
 import {
@@ -142,8 +143,13 @@ function smartTarget(p: RequestParts, dryRun: boolean): Target {
 	return { method: "POST", path: "/me/downloads/bulk-create", body: { ...body, scope: "next-episodes", dryRun } };
 }
 
-/** The admin system read answers only an administrator, so a legacy refresh checks it before running synchronously. */
+/**
+ * The admin system read answers only an administrator, so a legacy refresh checks it before running synchronously.
+ * A verdict the outer derive already resolved that passes the shell's own checks exactly skips that dispatch;
+ * every other caller keeps the dispatch, so its refusal envelope stays byte-exact.
+ */
 async function adminGuard(request: Request, dispatch: Dispatch): Promise<Response | undefined> {
+	if (await peekAllowsAdminAccess(request)) return undefined;
 	const guard = await dispatch(targetRequest(request, { method: "GET", path: "/admin/system" }, NO_BYTES, { parseAnswer: true }));
 
 	return guard.ok ? undefined : guard;
@@ -192,7 +198,7 @@ async function metadataImageUploadLegacy(request: Request, parts: RequestParts, 
 	// The rebuilt form gets its own multipart boundary and length.
 	headers.delete("content-type");
 	headers.delete("content-length");
-	const url = new URL(`/metadata/${enc(param(parts, "metadataId"))}/images/${enc(typeof type === "string" ? type : "")}`, request.url);
+	const url = new URL(`/v1/metadata/${enc(param(parts, "metadataId"))}/images/${enc(typeof type === "string" ? type : "")}`, request.url);
 
 	return await dispatch(new Request(url, { method: "PUT", headers, body }));
 }
@@ -244,7 +250,7 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 			body: { providerId: bodyField(p.body, "providerId"), url: bodyField(p.body, "url") },
 		}),
 	},
-	{ method: "POST", from: "/metadata/:metadataId/images/upload", run: metadataImageUploadLegacy },
+	{ method: "POST", from: "/metadata/:metadataId/images/upload", run: metadataImageUploadLegacy, readsBodyFromRequest: true },
 	// Linking a provider is a provider link on the title.
 	{
 		method: "POST",

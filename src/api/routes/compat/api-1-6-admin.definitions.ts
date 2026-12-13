@@ -1,3 +1,4 @@
+import { peekAllowsAdminAccess } from "@/api/middleware/auth/auth.middleware";
 import {
 	type MetadataRefreshQueueInput,
 	metadataRefreshQueueService,
@@ -33,8 +34,11 @@ async function userFullReply(response: Response): Promise<Response> {
 
 /** 1.6 queued a title, batch or full-catalog refresh at `/admin/refresh-metadata`; 1.7 queues one title at its own route. */
 async function refreshMetadataLegacy(request: Request, parts: RequestParts, dispatch: Dispatch): Promise<Response> {
-	const guard = await dispatch(targetRequest(request, { method: "GET", path: "/admin/system" }, NO_BYTES, { parseAnswer: true }));
-	if (!guard.ok) return guard;
+	// Same fail-closed peek as the title refreshes: only a verdict passing the shell's checks exactly skips the dispatch.
+	if (!(await peekAllowsAdminAccess(request))) {
+		const guard = await dispatch(targetRequest(request, { method: "GET", path: "/admin/system" }, NO_BYTES, { parseAnswer: true }));
+		if (!guard.ok) return guard;
+	}
 
 	const input: MetadataRefreshQueueInput = {};
 	const metadataId = bodyField(parts.body, "metadataId");

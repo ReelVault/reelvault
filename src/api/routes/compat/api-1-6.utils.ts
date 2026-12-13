@@ -1,6 +1,7 @@
 import { getSearchParams } from "@/utils/http/http.utils";
 import { logger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
+import { OuterBodyRequiredError } from "./api-1-6.errors";
 import type { BodyTransform } from "./api-1-6-body.utils";
 
 /**
@@ -55,6 +56,12 @@ export interface Composed {
 	method: LegacyMethod;
 	/** The 1.6 path, relative to `/v1`. */
 	from: string;
+	/**
+	 * The run reads the caller's body from the request itself (`request.formData()`) and never `parts.body`,
+	 * so the routes skip their outer body read for it: in Bun a second body read throws, so reading first
+	 * would break the run (and copy the upload for nothing).
+	 */
+	readsBodyFromRequest?: boolean | undefined;
 	run: (request: Request, parts: RequestParts, dispatch: Dispatch) => Promise<Response>;
 }
 
@@ -440,13 +447,14 @@ function sliceRawQuery(url: string): string {
  * a route that reads the body several times parses it once, an identity-query rewrite never pays to parse the
  * query at all (it forwards `rawQuery`, sliced once from the URL), and only the two-factor route, the one
  * that reads `parts.cookie`, ever pays for the header read. A plain string still works for callers that
- * already hold the cookie.
+ * already hold the cookie. Without bytes (`undefined`) a body read throws `OuterBodyRequiredError` instead,
+ * so a caller that builds its target first can load the body only when the target actually reads it.
  */
 export function lazyRequestParts(
 	params: Record<string, string>,
 	url: string,
 	cookie: string | (() => string),
-	bytes: ArrayBuffer,
+	bytes: ArrayBuffer | undefined,
 ): LazyRequestParts {
 	let parsedBody: unknown;
 	let bodyParsed = false;
@@ -454,6 +462,7 @@ export function lazyRequestParts(
 	let parsedQuery: URLSearchParams | undefined;
 	let parsedCookie: string | undefined;
 	const decodeBody = (): string => {
+		if (bytes === undefined) throw new OuterBodyRequiredError("The caller's body has not been read yet");
 		decodedText ??= bodyDecoder.decode(bytes);
 
 		return decodedText;

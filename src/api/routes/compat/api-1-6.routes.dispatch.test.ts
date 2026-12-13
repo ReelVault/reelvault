@@ -8,6 +8,7 @@ import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.s
 import { sessionResolver } from "@/services/auth/sessions/session-resolver.service";
 import { stubNoProfileSessionLocks, stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { OuterBodyRequiredError } from "./api-1-6.errors";
 import { createLegacyApiRoutes } from "./api-1-6.routes";
 import { lazyRequestParts, verifyTotpTarget } from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
@@ -51,12 +52,26 @@ function canned(pathname: string): { status: number; body: unknown } {
 
 /** The 1.7 router stand-in: answers exactly as `buildJsonResponse` does, compressed bytes included. */
 async function fakeDispatch(request: Request): Promise<Response> {
-	const body = new Uint8Array(await request.arrayBuffer());
+	const contentType = request.headers.get("content-type");
+	let body: Uint8Array;
+	if (contentType?.includes("multipart/form-data")) {
+		// The boundary is minted per request; record the parsed entries instead of the raw multipart bytes.
+		const form = await request.formData();
+		const entries: unknown[] = [];
+		for (const key of form.keys()) {
+			const value = form.get(key);
+			if (value instanceof File) entries.push([key, value.name, value.type, value.size, await value.text()]);
+			else entries.push([key, value]);
+		}
+		body = new TextEncoder().encode(`FORM:${JSON.stringify(entries)}`);
+	} else {
+		body = new Uint8Array(await request.arrayBuffer());
+	}
 	innerRequests.push({
 		method: request.method,
 		url: request.url,
 		acceptEncoding: request.headers.get("accept-encoding"),
-		contentType: request.headers.get("content-type"),
+		contentType,
 		body,
 	});
 	const { status, body: payload } = canned(new URL(request.url).pathname);
@@ -159,6 +174,19 @@ test("an upload through a 1.6 route reaches its 1.7 route byte for byte", async 
 	expect(firstInner().body).toEqual(bytes);
 });
 
+test("the artwork upload rebuilds the form from the caller's formData and dispatches the file alone", async () => {
+	const form = new FormData();
+	form.set("type", "poster");
+	form.set("file", new File(["hello-file-bytes"], "pic.jpg", { type: "image/jpeg" }));
+	const response = await app.handle(new Request("http://localhost/v1/metadata/m1/images/upload", { method: "POST", body: form }));
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(firstInner().method).toBe("PUT");
+	expect(firstInner().url).toBe("http://localhost/v1/metadata/m1/images/poster");
+	expect(new TextDecoder().decode(firstInner().body)).toBe('FORM:[["file","pic.jpg","image/jpeg",16,"hello-file-bytes"]]');
+});
+
 test("a JSON body a 1.6 route forwards unchanged reaches its 1.7 route with its original bytes", async () => {
 	const sent = '{ "type": "web-push",  "token": "t" }';
 
@@ -257,6 +285,30 @@ test("a bodyless 1.6 route leaves the caller's body unread", () => {
 
 	expect(target.method).toBe("GET");
 	expect(target.path).toBe("/me/profiles/p1");
+	expect(source.parsedBody).toBeUndefined();
+});
+
+test("a GET 1.6 request's outer body is never read, so its bytes survive the answer", async () => {
+	// Bun's Request carries a body on a GET, as a raw client can send one; fetch's init typing does not,
+	// so the request is built as a POST and re-wrapped as a GET.
+	const posted = new Request("http://localhost/v1/profiles/p1", { method: "POST", body: '{"ignored":true}' });
+	const request = new Request(posted, { method: "GET" });
+	const response = await app.handle(request);
+
+	expect(response.status).toBe(200);
+	expect(firstInner().method).toBe("GET");
+	expect(firstInner().url).toBe("http://localhost/v1/me/profiles/p1");
+	expect(firstInner().body).toEqual(new Uint8Array([]));
+	// The non-read itself is the invariant: the caller's bytes were never consumed to build this answer.
+	expect(request.bodyUsed).toBe(false);
+	expect(await request.text()).toBe('{"ignored":true}');
+});
+
+test("parts built without the caller's bytes refuse a body read instead of inventing one", () => {
+	const source = lazyRequestParts({ profileId: "p1" }, "http://localhost/v1/profiles/p1", "", undefined);
+
+	expect(() => source.parts.body).toThrow(OuterBodyRequiredError);
+	expect(() => source.parts.bodyText).toThrow(OuterBodyRequiredError);
 	expect(source.parsedBody).toBeUndefined();
 });
 

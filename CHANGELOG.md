@@ -239,6 +239,8 @@
 - **Update installs fetch the checksum listing while the archive downloads** – **−33%** of the component install in the simulated 200/100 ms case, with identical error precedence and cleanup.
 - **Concurrent catalog reads share one manifest fetch** – 20 cold callers drop from 20 fetches to 1 (wall unchanged when fetches overlap), with identical data and retry after failure.
 - **Merge and split previews look up files and episodes through maps** – **−50%** for a 750-item split preview and −26% for a merge, with byte-identical plans.
+- **Compat GET rewrites no longer materialize the outer body** – **−173…−367 ns** per bodyless GET, and legacy image uploads now parse the form once (they previously failed with "Body already used" and never reached the inner route; 8 MiB uploads use one copy less).
+- **Legacy admin refresh routes decide access from the resolved session** – **236 → 142 µs** per refresh call (−40%), with identical refusal envelopes.
 - **Image source versions are read fresh instead of cached** – an in-place rewrite is now detected immediately (previously invisible for 5 minutes); the warm descriptor path pays one bounded stat (+12.4 µs, stated), with pinned variant etags.
 - **Compat preview bodies get `dryRun` inserted as text** – **−42%** at 34 KB (82 → 49 µs) and −11…−14% at 225 B, falling back to the old parse path whenever the shape is not provable, with 32 identical inner values.
 - **New-content badges are hoisted per page and skipped where they would be stripped** – the by-ids card pipeline drops **80.6 → 37.8 µs** per 500-row page (−43 µs), list pages −5 µs, with identical badge output.
