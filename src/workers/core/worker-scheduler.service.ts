@@ -109,7 +109,7 @@ export class WorkerSchedulerService {
 
 		const definitions = getWorkerRuntime().registry.getAll();
 		// One snapshot per pass. A paused worker (isEnabled = false) fires nothing, startup included.
-		const scheduleRows = await workerSchedulesRepository.getAllSchedules();
+		const scheduleRows = await workerSchedulesRepository.getAllScheduleDeadlines();
 		const isPaused = (workerId: string) => scheduleRows.get(workerId)?.isEnabled === false;
 
 		if (isStartup || isRetryingStartup) {

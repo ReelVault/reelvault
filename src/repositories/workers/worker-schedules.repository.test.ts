@@ -31,6 +31,42 @@ describe("workerSchedulesRepository.getAllTriggers", () => {
 	});
 });
 
+describe("workerSchedulesRepository.getAllScheduleDeadlines", () => {
+	test("returns exactly the tick inputs (workerId, nextRunAt, isEnabled) for every enabled and paused row", async () => {
+		const due = new Date("2026-01-01T00:00:00Z");
+		const future = new Date("2026-02-01T00:00:00Z");
+		await client()
+			.insert(schema.workerSchedules)
+			.values([
+				{
+					id: "sched-due",
+					workerId: "w-due",
+					triggers: [{ id: "t1", type: "interval", intervalMinutes: 30 }],
+					hasTriggerOverride: true,
+					isEnabled: true,
+					nextRunAt: due,
+					lastError: "boom",
+				},
+				{ id: "sched-future", workerId: "w-future", triggers: [], hasTriggerOverride: false, isEnabled: true, nextRunAt: future },
+				{ id: "sched-null", workerId: "w-null", triggers: [], hasTriggerOverride: false, isEnabled: true, nextRunAt: null },
+				{ id: "sched-paused-due", workerId: "w-paused-due", triggers: [], hasTriggerOverride: false, isEnabled: false, nextRunAt: due },
+				{ id: "sched-paused-null", workerId: "w-paused-null", triggers: [], hasTriggerOverride: false, isEnabled: false, nextRunAt: null },
+			]);
+
+		const deadlines = await workerSchedulesRepository.getAllScheduleDeadlines();
+
+		expect(deadlines.size).toBe(5);
+		expect(deadlines.get("w-due")).toEqual({ workerId: "w-due", nextRunAt: due, isEnabled: true });
+		expect(deadlines.get("w-future")).toEqual({ workerId: "w-future", nextRunAt: future, isEnabled: true });
+		expect(deadlines.get("w-null")).toEqual({ workerId: "w-null", nextRunAt: null, isEnabled: true });
+		expect(deadlines.get("w-paused-due")).toEqual({ workerId: "w-paused-due", nextRunAt: due, isEnabled: false });
+		expect(deadlines.get("w-paused-null")).toEqual({ workerId: "w-paused-null", nextRunAt: null, isEnabled: false });
+		expect(deadlines.get("w-missing")).toBeUndefined();
+		// The projection carries no trigger or telemetry columns.
+		expect(Object.keys(deadlines.get("w-due") ?? {}).toSorted()).toEqual(["isEnabled", "nextRunAt", "workerId"]);
+	});
+});
+
 describe("workerSchedulesRepository.setNextRunAtMany", () => {
 	test("upserts armed deadlines, clears an existing deadline, and creates no row for a null one", async () => {
 		await workerSchedulesRepository.setNextRunAt("w-1", new Date("2026-01-01T00:00:00Z"));

@@ -14,6 +14,13 @@ export interface WorkerTriggerOverride {
 	hasTriggerOverride: boolean;
 }
 
+/** The tick's inputs for one worker: its deadline and pause flag, nothing else. */
+export interface WorkerScheduleDeadline {
+	workerId: string;
+	nextRunAt: Date | null;
+	isEnabled: boolean;
+}
+
 /** The outcome of one scheduled run, stored on its schedule row. */
 export interface WorkerExecutionRecord {
 	status: "completed" | "failed" | "cancelled";
@@ -45,6 +52,20 @@ class WorkerSchedulesRepository {
 
 	async getAllSchedules(): Promise<Map<string, typeof schedules.$inferSelect>> {
 		const rows = await this.readAllRows();
+
+		return toMap(rows, (row) => row.workerId);
+	}
+
+	/**
+	 * Deadline projection for the scheduler minute tick, which reads only
+	 * `workerId`/`nextRunAt`/`isEnabled` — selecting the full row would also
+	 * JSON-parse `triggers` and hydrate the telemetry columns every minute.
+	 */
+	async getAllScheduleDeadlines(): Promise<Map<string, WorkerScheduleDeadline>> {
+		const rows = await databaseFactory
+			.getClient()
+			.select({ workerId: schedules.workerId, nextRunAt: schedules.nextRunAt, isEnabled: schedules.isEnabled })
+			.from(schedules);
 
 		return toMap(rows, (row) => row.workerId);
 	}
