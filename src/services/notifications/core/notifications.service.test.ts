@@ -2,21 +2,26 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { type ExpoPushMessage, type ExpoPushTicket, expoPushTransport } from "@/integrations/expo-push/expo-push.adapter";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
+import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
 import { getCachedResponseBody, responseBodyEpoch, responseCacheKey, setCachedResponseBody } from "@/utils/cache/response-body.cache";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import {
 	insertMetadata,
 	insertNotifications,
 	insertProfilePreferenceOverrides,
 	insertProfiles,
+	insertPushDevices,
 	insertUsers,
 	insertWatchlist,
 	selectNotifications,
+	selectPushDevices,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { notificationsService, reportChannelFailureToAdministrators } from "./notifications.service";
@@ -55,6 +60,73 @@ function trackFanoutSql(): { counts: { inserts: number; preferenceSelects: numbe
 	} as typeof originalQuery);
 
 	return { counts, restore: () => querySpy.mockRestore() };
+}
+
+const OK_PUSH_TICKET: ExpoPushTicket = { status: "ok", id: "ticket-1" };
+
+/** Replaces the Expo transport, records every batch and answers ok unless `onSend` intervenes. */
+function stubExpoPush(onSend?: (messages: readonly ExpoPushMessage[]) => Promise<void>): ExpoPushMessage[][] {
+	const batches: ExpoPushMessage[][] = [];
+	stubs.push(
+		stubMethod(expoPushTransport, "send", async (messages: readonly ExpoPushMessage[]) => {
+			batches.push(messages.map((message) => ({ ...message })));
+			if (onSend) await onSend(messages);
+
+			return messages.map(() => OK_PUSH_TICKET);
+		}),
+	);
+
+	return batches;
+}
+
+/** Push delivery is detached, so waits until the recorded batches hold `expected` messages. */
+async function waitForPushMessages(batches: ExpoPushMessage[][], expected: number): Promise<void> {
+	for (let attempt = 0; attempt < 1000; attempt++) {
+		if (batches.flat().length >= expected) return;
+		await Bun.sleep(1);
+	}
+}
+
+/** Groups the recorded tokens by the stored notification each message carries. */
+async function tokensByRecipient(batches: ExpoPushMessage[][]): Promise<Record<string, string[]>> {
+	const rows = await storedNotifications();
+	const recipientById = new Map(rows.map((row) => [row.id, `${row.userId}|${row.profileId ?? ""}`]));
+	const grouped: Record<string, string[]> = {};
+	for (const batch of batches) {
+		for (const message of batch) {
+			const key = recipientById.get(String(message.data?.notificationId)) ?? "unknown";
+			const tokens = grouped[key];
+			if (tokens) tokens.push(message.to);
+			else grouped[key] = [message.to];
+		}
+	}
+
+	return grouped;
+}
+
+/** Counts the SELECTs against push_devices issued while the spy is installed. */
+function trackPushDeviceSelects(): { selects: () => number; restore: () => void } {
+	const originalQuery = Database.prototype.query;
+	let selects = 0;
+	const querySpy = spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+		if (sql.includes('from "push_devices"') && sql.trimStart().toLowerCase().startsWith("select")) selects++;
+
+		return originalQuery.call(this, sql);
+	} as typeof originalQuery);
+
+	return { selects: () => selects, restore: () => querySpy.mockRestore() };
+}
+
+/** Runs one fan-out under the push-device SELECT counter and returns how many SELECTs it issued. */
+async function countPushDeviceSelectsDuring(run: () => Promise<void>): Promise<number> {
+	const sql = trackPushDeviceSelects();
+	try {
+		await run();
+	} finally {
+		sql.restore();
+	}
+
+	return sql.selects();
 }
 
 async function insertFiveAdmins(): Promise<string[]> {
@@ -542,6 +614,147 @@ describe("notificationsService new episode fan-out at scale", () => {
 		expect(sql.counts).toEqual({ inserts: 0, preferenceSelects: 0 });
 		expect(await storedNotifications()).toEqual([]);
 		expect(sendToProfile.calls).toEqual([]);
+	});
+});
+
+describe("notificationsService fan-out push delivery", () => {
+	test("an account fan-out sends each recipient to every device of their account with one push-device read", async () => {
+		systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", true);
+		await insertPushDevices(db.client(), [
+			pushDeviceSeed("device-a", "user-1", "ExponentPushToken[a]"),
+			pushDeviceSeed("device-b", "user-1", "ExponentPushToken[b]"),
+			pushDeviceSeed("device-c", "admin-1", "ExponentPushToken[c]"),
+		]);
+		const batches = stubExpoPush();
+		const selects = await countPushDeviceSelectsDuring(async () => {
+			await notificationsService.createForUsers(["user-1", "admin-1", "admin-2"], { type: "update_available", title: "Update", data: {} });
+		});
+		await waitForPushMessages(batches, 3);
+
+		expect(selects).toBe(1);
+		expect(await tokensByRecipient(batches)).toEqual({
+			"admin-1|": ["ExponentPushToken[c]"],
+			"user-1|": ["ExponentPushToken[a]", "ExponentPushToken[b]"],
+		});
+		const rows = await storedNotifications();
+		expect(rows.map((row) => row.userId).toSorted()).toEqual(["admin-1", "admin-2", "user-1"]);
+		const userOneNotification = rows.find((row) => row.userId === "user-1");
+		expect(batches.flat().find((message) => message.to === "ExponentPushToken[a]")).toEqual({
+			to: "ExponentPushToken[a]",
+			title: "ReelVault",
+			body: "You have a new notification.",
+			data: { notificationId: userOneNotification?.id, type: "update_available", link: null },
+			sound: "default",
+		});
+	});
+
+	test("a new-episode fan-out sends each profile only its own devices with one push-device read", async () => {
+		systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", true);
+		await seedShow("meta-push-profile");
+		await seedWatchingProfile("fanout-push-user-1", "fanout-push-profile-1", "meta-push-profile");
+		await seedWatchingProfile("fanout-push-user-2", "fanout-push-profile-2", "meta-push-profile");
+		await insertProfiles(db.client(), { id: "fanout-push-profile-other", userId: "fanout-push-user-1", name: "Other" });
+		await insertPushDevices(db.client(), [
+			pushDeviceSeed("device-a", "fanout-push-user-1", "ExponentPushToken[a]", "fanout-push-profile-1"),
+			pushDeviceSeed("device-b", "fanout-push-user-1", "ExponentPushToken[b]", "fanout-push-profile-other"),
+			pushDeviceSeed("device-c", "fanout-push-user-1", "ExponentPushToken[c]"),
+			pushDeviceSeed("device-d", "fanout-push-user-2", "ExponentPushToken[d]", "fanout-push-profile-2"),
+			pushDeviceSeed("device-e", "fanout-push-user-2", "ExponentPushToken[e]"),
+		]);
+		const batches = stubExpoPush();
+		const selects = await countPushDeviceSelectsDuring(async () => {
+			await notificationsService.notifyNewEpisode({
+				metadataId: "meta-push-profile",
+				showTitle: "Push Show",
+				seasonNumber: 1,
+				episodeNumber: 2,
+			});
+		});
+		await waitForPushMessages(batches, 2);
+
+		expect(selects).toBe(1);
+		expect(await tokensByRecipient(batches)).toEqual({
+			"fanout-push-user-1|fanout-push-profile-1": ["ExponentPushToken[a]"],
+			"fanout-push-user-2|fanout-push-profile-2": ["ExponentPushToken[d]"],
+		});
+	});
+
+	test("a fan-out naming an account twice stores and pushes to it once", async () => {
+		systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", true);
+		await insertPushDevices(db.client(), [
+			pushDeviceSeed("device-a", "user-1", "ExponentPushToken[a]"),
+			pushDeviceSeed("device-b", "admin-1", "ExponentPushToken[b]"),
+		]);
+		const batches = stubExpoPush();
+		const selects = await countPushDeviceSelectsDuring(async () => {
+			await notificationsService.createForUsers(["user-1", "user-1", "admin-1", "user-1"], {
+				type: "update_available",
+				title: "Update",
+				data: {},
+			});
+		});
+		await waitForPushMessages(batches, 2);
+
+		expect(selects).toBe(1);
+		expect(await tokensByRecipient(batches)).toEqual({
+			"admin-1|": ["ExponentPushToken[b]"],
+			"user-1|": ["ExponentPushToken[a]"],
+		});
+		expect(await storedNotifications()).toHaveLength(2);
+	});
+});
+
+describe("notificationsService fan-out push guards", () => {
+	test("a fan-out while push is off sends nothing and reads no push devices", async () => {
+		systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", false);
+		await insertPushDevices(db.client(), [
+			pushDeviceSeed("device-a", "user-1", "ExponentPushToken[a]"),
+			pushDeviceSeed("device-b", "admin-1", "ExponentPushToken[b]"),
+		]);
+		const batches = stubExpoPush();
+		const selects = await countPushDeviceSelectsDuring(async () => {
+			await notificationsService.createForUsers(["user-1", "admin-1"], { type: "update_available", title: "Update", data: {} });
+			await Bun.sleep(0);
+		});
+
+		expect(selects).toBe(0);
+		expect(batches).toEqual([]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-a", "device-b"]);
+	});
+
+	test("a device deleted during the first push of a fan-out still receives its recipient's batch and stays deleted", async () => {
+		systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", true);
+		await insertPushDevices(db.client(), [
+			pushDeviceSeed("device-a", "user-1", "ExponentPushToken[a]", null, 2),
+			pushDeviceSeed("device-b", "user-1", "ExponentPushToken[b]", null, 2),
+			pushDeviceSeed("device-c", "admin-1", "ExponentPushToken[c]", null, 2),
+		]);
+		let deleted = false;
+		const batches = stubExpoPush(async () => {
+			if (!deleted) {
+				deleted = true;
+				await pushDevicesRepository.deleteById("device-c");
+			}
+		});
+
+		await notificationsService.createForUsers(["user-1", "admin-1"], { type: "update_available", title: "Update", data: {} });
+		await waitForPushMessages(batches, 3);
+
+		let rows: Awaited<ReturnType<typeof selectPushDevices>> = [];
+		for (let attempt = 0; attempt < 1000; attempt++) {
+			rows = await selectPushDevices(db.client());
+			if (rows.length === 2 && rows.every((row) => row.failureCount === 0)) break;
+			await Bun.sleep(1);
+		}
+
+		expect(await tokensByRecipient(batches)).toEqual({
+			"admin-1|": ["ExponentPushToken[c]"],
+			"user-1|": ["ExponentPushToken[a]", "ExponentPushToken[b]"],
+		});
+		expect(rows.map((row) => [row.id, row.failureCount])).toEqual([
+			["device-a", 0],
+			["device-b", 0],
+		]);
 	});
 });
 

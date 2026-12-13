@@ -10,6 +10,7 @@ import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-or
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { dispatchNotificationToChannels, type NotificationChannelFailure } from "@/plugins/runtime/notification-channel.registry";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
+import type { PushDeliveryTarget } from "@/repositories/notifications/push-devices.repository";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
@@ -172,10 +173,10 @@ class NotificationsService {
 	 * Immediate delivery: plugins, external channels and the realtime socket all see the same event. Push follows the
 	 * realtime rule: a type the profile muted reaches neither.
 	 */
-	private deliverNow(event: NotificationEvent, mutedTypes: readonly string[]): void {
+	private deliverNow(event: NotificationEvent, mutedTypes: readonly string[], pushTargets?: readonly PushDeliveryTarget[]): void {
 		this.emitNotificationCreated(event);
 		this.sendRealtimeCreated(event, toRealtimePayload(event), mutedTypes);
-		if (!mutedTypes.includes(event.type)) dispatchPushCatching(event);
+		if (!mutedTypes.includes(event.type)) dispatchPushCatching(event, pushTargets);
 	}
 
 	/** Creates the coalesced digest row and publishes it without re-entering the policy. */
@@ -492,7 +493,7 @@ class NotificationsService {
 	): Promise<void> {
 		await createForRecipientsFanout(
 			{
-				deliverNow: (event, mutedTypes) => this.deliverNow(event, mutedTypes),
+				deliverNow: (event, mutedTypes, pushTargets) => this.deliverNow(event, mutedTypes, pushTargets),
 				enqueueDelayed: (event, sourcePluginId, decision) => this.enqueueDelayed(event, sourcePluginId, decision),
 				invalidateFor: (userId, profileId) => this.invalidateFor(userId, profileId),
 			},
@@ -562,7 +563,7 @@ class NotificationsService {
 				assertProfileBelongsToUser: (userId, profileId) => this.assertProfileBelongsToUser(userId, profileId),
 				beforeCreate: (candidate) => runBeforeNotificationCreate(candidate),
 				pluginNotificationSlots: (pluginId) => this.pluginNotificationSlots(pluginId),
-				deliverNow: (event, mutedTypes) => this.deliverNow(event, mutedTypes),
+				deliverNow: (event, mutedTypes, pushTargets) => this.deliverNow(event, mutedTypes, pushTargets),
 				enqueueDelayed: (event, sourcePluginId, decision) => this.enqueueDelayed(event, sourcePluginId, decision),
 				invalidateForBatch: (recipients) => this.invalidateForBatch(recipients),
 			},

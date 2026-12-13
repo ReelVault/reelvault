@@ -2,8 +2,10 @@ import type { CreateNotification } from "@reelvault/sdk/common";
 import type { NotificationCreationCandidate } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
+import type { PushDeliveryTarget } from "@/repositories/notifications/push-devices.repository";
 import type { NotificationDraft } from "@/services/notifications/core/notification-create.hooks";
 import { parseMutedNotificationTypes } from "@/services/notifications/preferences/notification-mute.utils";
+import { preloadPushDeliveryTargets } from "@/services/notifications/push/push-delivery.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
 
@@ -22,7 +24,7 @@ export interface FanoutHooks {
 	/** Runs `beforeNotificationCreate` for one recipient's notification; null when a plugin muted it. */
 	beforeCreate(draft: NotificationDraft): Promise<NotificationCreationCandidate | null>;
 	pluginNotificationSlots(pluginId: string): Promise<number>;
-	deliverNow(event: FanoutEvent, mutedTypes: readonly string[]): void;
+	deliverNow(event: FanoutEvent, mutedTypes: readonly string[], pushTargets?: readonly PushDeliveryTarget[]): void;
 	enqueueDelayed(event: FanoutEvent, sourcePluginId: string | null | undefined, decision: DeliveryDecision): void;
 	invalidateForBatch(recipients: readonly FanoutRecipient[]): void;
 }
@@ -181,16 +183,18 @@ async function insertFanout(rows: readonly NotificationRow[], recipients: readon
 }
 
 /** Applies the delivery policy to every stored notification with its recipient's preferences. */
-function dispatchFanout(
+async function dispatchFanout(
 	hooks: FanoutHooks,
 	created: InsertedFanout["created"],
 	notification: Omit<CreateNotification, "userId">,
 	options: FanoutOptions | undefined,
-): Error | undefined {
+): Promise<Error | undefined> {
 	let firstFailure: Error | undefined;
 	const settings = readNotificationDeliverySettings();
+	// Push devices for the whole fan-out in one batched query, not one SELECT per recipient.
+	const pushTargets = await preloadPushDeliveryTargets(created.map(({ recipient }) => recipient));
 
-	for (const { id, recipient } of created) {
+	for (const [index, { id, recipient }] of created.entries()) {
 		try {
 			const event: FanoutEvent = {
 				id,
@@ -210,7 +214,7 @@ function dispatchFanout(
 			});
 			if (decision.action === "drop") continue;
 			if (decision.action === "deliver") {
-				hooks.deliverNow(event, recipient.mutedTypes);
+				hooks.deliverNow(event, recipient.mutedTypes, pushTargets?.[index]);
 				continue;
 			}
 
@@ -225,7 +229,7 @@ function dispatchFanout(
 
 /** Collaborators the new-episode fan-out reuses from the notification service. */
 export interface RecipientFanoutHooks {
-	deliverNow(event: FanoutEvent, mutedTypes: readonly string[]): void;
+	deliverNow(event: FanoutEvent, mutedTypes: readonly string[], pushTargets?: readonly PushDeliveryTarget[]): void;
 	enqueueDelayed(event: FanoutEvent, sourcePluginId: string | null | undefined, decision: DeliveryDecision): void;
 	invalidateFor(userId: string, profileId?: string): void;
 }
@@ -259,6 +263,8 @@ export async function createForRecipientsFanout(
 		recipients.map((recipient) => recipient.profileId),
 	);
 	const settings = readNotificationDeliverySettings();
+	// Push devices for the whole fan-out in one batched query, not one SELECT per recipient.
+	const pushTargets = await preloadPushDeliveryTargets(recipients);
 
 	for (let i = 0; i < ids.length; i++) {
 		const recipient = recipients[i];
@@ -285,7 +291,7 @@ export async function createForRecipientsFanout(
 		});
 		if (decision.action === "drop") continue;
 		if (decision.action === "deliver") {
-			hooks.deliverNow(event, muted);
+			hooks.deliverNow(event, muted, pushTargets?.[i]);
 			continue;
 		}
 
@@ -321,7 +327,7 @@ export async function createUserNotificationFanout(
 	const prepared = await prepareFanout(hooks, ids, notification, options, pluginSlots);
 	const inserted = await insertFanout(prepared.rows, prepared.recipients);
 	hooks.invalidateForBatch(prepared.recipients);
-	const dispatchFailure = dispatchFanout(hooks, inserted.created, notification, options);
+	const dispatchFailure = await dispatchFanout(hooks, inserted.created, notification, options);
 
 	const firstFailure = prepared.firstFailure ?? inserted.firstFailure ?? dispatchFailure;
 	if (firstFailure) throw firstFailure;

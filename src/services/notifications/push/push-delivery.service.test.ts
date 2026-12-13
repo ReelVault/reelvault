@@ -7,7 +7,7 @@ import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-st
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import { insertProfiles, insertPushDevices, insertUsers, selectPushDevices, type TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { deliverPushNotification, type PushNotificationEvent } from "./push-delivery.service";
+import { deliverPushNotification, type PushNotificationEvent, preloadPushDeliveryTargets } from "./push-delivery.service";
 
 const { client } = useTestDatabase();
 
@@ -250,6 +250,60 @@ test("nothing is sent while push notifications are off", async () => {
 	await deliverPushNotification(ACCOUNT_EVENT);
 
 	expect(batches).toEqual([]);
+});
+
+test("preloaded targets align with the recipients: profile recipients keep only their profile's devices, account recipients keep every device", async () => {
+	await seedThreeDevices(client());
+
+	const targets = await preloadPushDeliveryTargets([
+		{ userId: "user-1", profileId: "profile-1" },
+		{ userId: "user-1" },
+		{ userId: "user-1", profileId: "profile-1" },
+		{ userId: "user-2" },
+	]);
+
+	expect(targets).toEqual([
+		[{ id: "device-a", token: "ExponentPushToken[device-a]" }],
+		[
+			{ id: "device-a", token: "ExponentPushToken[device-a]" },
+			{ id: "device-b", token: "ExponentPushToken[device-b]" },
+			{ id: "device-c", token: "ExponentPushToken[device-c]" },
+		],
+		[{ id: "device-a", token: "ExponentPushToken[device-a]" }],
+		[],
+	]);
+});
+
+test("preloading while push is off yields no targets, so the per-event path stays in charge", async () => {
+	await seedThreeDevices(client());
+	systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", false);
+
+	await expect(preloadPushDeliveryTargets([{ userId: "user-1" }])).resolves.toBeUndefined();
+});
+
+test("preloading yields no targets when the batch read fails, leaving the per-event path in charge", async () => {
+	await seedThreeDevices(client());
+	stubs.push(stubMethod(pushDevicesRepository, "listDeliveryTargetsForUsers", () => Promise.reject(new Error("devices unavailable"))));
+
+	await expect(preloadPushDeliveryTargets([{ userId: "user-1" }])).resolves.toBeUndefined();
+});
+
+test("a preloaded device deleted while its batch is in flight still receives the batch and stays deleted", async () => {
+	await insertPushDevices(client(), [
+		pushDeviceSeed("device-a", "user-1", "ExponentPushToken[device-a]", null, 2),
+		pushDeviceSeed("device-b", "user-1", "ExponentPushToken[device-b]", null, 2),
+	]);
+	const batches = stubExpo(async (messages) => {
+		await pushDevicesRepository.deleteById("device-a");
+
+		return messages.map(() => OK_TICKET);
+	});
+	const targets = await preloadPushDeliveryTargets([{ userId: "user-1" }]);
+
+	await deliverPushNotification(ACCOUNT_EVENT, targets?.[0]);
+
+	expect(batches).toEqual([["ExponentPushToken[device-a]", "ExponentPushToken[device-b]"]]);
+	expect((await selectPushDevices(client())).map((row) => [row.id, row.failureCount])).toEqual([["device-b", 0]]);
 });
 
 test("a failed Expo request leaves every device registered", async () => {

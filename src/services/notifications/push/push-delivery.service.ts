@@ -40,13 +40,55 @@ function buildMessage(event: PushNotificationEvent, token: string): ExpoPushMess
 }
 
 /**
+ * Loads the devices of every recipient of one fan-out in a single batched query, aligned with the recipient list:
+ * a profile-scoped recipient gets only that profile's devices, an account recipient every device of the account,
+ * exactly as the per-event lookup resolves them. Returns `undefined` while push is disabled, so the caller falls
+ * back to the per-event path, which then sends nothing. This is a snapshot taken at fan-out dispatch: a device
+ * registered or deleted afterwards does not change this fan-out's targets. A failed batch read also falls back
+ * to the per-event path, whose failures stay caught per recipient, so a push lookup cannot fail the fan-out.
+ */
+export async function preloadPushDeliveryTargets(
+	recipients: ReadonlyArray<{ userId: string; profileId?: string | undefined }>,
+): Promise<Array<readonly PushDeliveryTarget[]> | undefined> {
+	if (!systemSettingsStore.get("notifications.pushEnabled")) return undefined;
+	if (recipients.length === 0) return [];
+
+	let rows: Awaited<ReturnType<typeof pushDevicesRepository.listDeliveryTargetsForUsers>>;
+	try {
+		rows = await pushDevicesRepository.listDeliveryTargetsForUsers([...new Set(recipients.map((recipient) => recipient.userId))]);
+	} catch (error) {
+		logger.warn("Push devices could not be loaded for a fan-out", { error: sanitizeLogValue(error) });
+
+		return undefined;
+	}
+	const byUserId = new Map<string, typeof rows>();
+	for (const row of rows) {
+		const owned = byUserId.get(row.userId);
+		if (owned) owned.push(row);
+		else byUserId.set(row.userId, [row]);
+	}
+
+	return recipients.map((recipient) => {
+		const owned = byUserId.get(recipient.userId) ?? [];
+		const scoped = recipient.profileId ? owned.filter((row) => row.profileId === recipient.profileId) : owned;
+
+		return scoped.map((row) => ({ id: row.id, token: row.token }));
+	});
+}
+
+/**
  * Sends one notification to the devices it reaches. Does nothing while the administrator has push disabled; a
  * failed request is logged and leaves every device registered, because a failed request says nothing about a device.
+ * `preloadedTargets`, when given, replaces the per-event lookup (see `preloadPushDeliveryTargets`).
  */
-export async function deliverPushNotification(event: PushNotificationEvent): Promise<void> {
+export async function deliverPushNotification(
+	event: PushNotificationEvent,
+	preloadedTargets?: readonly PushDeliveryTarget[],
+): Promise<void> {
 	if (!systemSettingsStore.get("notifications.pushEnabled")) return;
 
-	const targets = await pushDevicesRepository.listDeliveryTargets({ userId: event.userId, profileId: event.profileId });
+	const targets =
+		preloadedTargets ?? (await pushDevicesRepository.listDeliveryTargets({ userId: event.userId, profileId: event.profileId }));
 	for (let offset = 0; offset < targets.length; offset += EXPO_PUSH_MAX_MESSAGES) {
 		await sendBatch(event, targets.slice(offset, offset + EXPO_PUSH_MAX_MESSAGES));
 	}
@@ -98,8 +140,8 @@ async function applyErrorTicket(deviceId: string, ticket: Extract<ExpoPushTicket
  * Best-effort delivery, started after a notification is stored and the delivery policy has let it through. Errors are
  * logged and never raised, so a push failure cannot fail the action that created the notification.
  */
-export function dispatchPushCatching(event: PushNotificationEvent): void {
-	detachCatching(deliverPushNotification(event), (error) => {
+export function dispatchPushCatching(event: PushNotificationEvent, preloadedTargets?: readonly PushDeliveryTarget[]): void {
+	detachCatching(deliverPushNotification(event, preloadedTargets), (error) => {
 		logger.warn("Push delivery failed", { error: sanitizeLogValue(error), type: event.type });
 	});
 }

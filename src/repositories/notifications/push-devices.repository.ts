@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, inArray, lt, notExists, or, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { sessions } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
 import { pushDevices } from "@/integrations/drizzle-orm/schemas/notifications/push-devices.schema";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -98,6 +99,28 @@ export const pushDevicesRepository = {
 			.from(pushDevices)
 			.where(and(eq(pushDevices.userId, userId), profileId ? eq(pushDevices.profileId, profileId) : undefined))
 			.orderBy(asc(pushDevices.id));
+	},
+
+	/**
+	 * The delivery devices of many accounts for one fan-out: one `IN` query per chunk instead of one
+	 * SELECT per recipient. Rows keep their account and profile so the caller can group them; each
+	 * account's rows stay in device-id order because an account's ids fall in a single chunk.
+	 */
+	async listDeliveryTargetsForUsers(
+		userIds: readonly string[],
+	): Promise<Array<PushDeliveryTarget & { userId: string; profileId: string | null }>> {
+		if (userIds.length === 0) return [];
+
+		return await mapChunked(
+			[...userIds],
+			async (idChunk) =>
+				await databaseFactory
+					.getClient()
+					.select({ id: pushDevices.id, token: pushDevices.token, userId: pushDevices.userId, profileId: pushDevices.profileId })
+					.from(pushDevices)
+					.where(inArray(pushDevices.userId, idChunk))
+					.orderBy(asc(pushDevices.id)),
+		);
 	},
 
 	/** Counts one more failure and stamps it. Returns the count after the update, or undefined when the device no longer exists. */
