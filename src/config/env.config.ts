@@ -1,7 +1,7 @@
 // blocks: ok-file — reads and writes the small env file once, while the config loads
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { type SchemaOptions, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { errorMessage } from "@/utils/errors/domain.errors";
@@ -60,16 +60,50 @@ function readSecretsFile(path: string): SecretValues {
 	return parsed;
 }
 
-function writeSecretsFile(path: string, values: SecretValues): void {
+/**
+ * Atomically replaces the secrets file: the new body goes to a temporary file
+ * in the same directory (created `0600` — it holds authentication secrets),
+ * is fsynced, then renamed over the target. A crash or failure mid-write can
+ * never truncate the live file, which would make the next boot generate fresh
+ * secrets and invalidate every session. Exported for `env.test.ts`.
+ */
+export function writeSecretsFile(path: string, values: SecretValues): void {
 	const body = PERSISTED_SECRET_KEYS.map((key) => {
 		const value = values[key];
 
 		return typeof value === "string" && value.length > 0 ? `${key}=${value}` : `#${key}=`;
 	});
+	const tmpPath = `${path}.tmp`;
 
-	// 0600 — the file holds authentication secrets.
-	writeFileSync(path, `${body.join("\n")}\n`, { mode: 0o600 });
-	chmodSync(path, 0o600);
+	try {
+		// `fchmodSync` also covers a stale temp file left by a crashed boot: it
+		// may carry looser permissions than the create mode applies.
+		const fd = openSync(tmpPath, "w", 0o600);
+		try {
+			fchmodSync(fd, 0o600);
+			writeSync(fd, `${body.join("\n")}\n`);
+			fsyncSync(fd);
+		} finally {
+			closeSync(fd);
+		}
+		renameSync(tmpPath, path);
+	} catch (error) {
+		rmSync(tmpPath, { force: true, recursive: true });
+		throw error;
+	}
+
+	// Best effort: persist the rename itself. Directory fsync is unavailable on Windows.
+	if (process.platform !== "win32") {
+		let dirFd: number | undefined;
+		try {
+			dirFd = openSync(dirname(path), "r");
+			fsyncSync(dirFd);
+		} catch {
+			// intentionally empty — the rename already landed; only crash durability is best-effort
+		} finally {
+			if (dirFd !== undefined) closeSync(dirFd);
+		}
+	}
 }
 
 /**
