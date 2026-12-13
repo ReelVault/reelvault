@@ -1,4 +1,3 @@
-import { sleep } from "bun";
 import { and, asc, gt, inArray, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -6,12 +5,13 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
 import { getLibraryMediaStats, hasCatalogMediaStats } from "@/repositories/media/media-stats.repository";
 import { groupBy } from "@/utils/array/array.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import type { EnrichedLibraryPath, LibraryPathStats, LibraryStats, LibraryStatsCaches } from "./libraries.types";
 
 /** Rows per keyset page when aggregating per-path stats on a cold cache. */
 const PATH_STATS_PAGE_SIZE = 5_000;
-/** Pages between event-loop yields — bounded memory without a sleep per page. */
-const PATH_STATS_YIELD_EVERY = 4;
+/** Time slice between event-loop hand-backs while aggregating path stats. */
+const PATH_STATS_SLICE_MS = 2;
 /** Same normalization the path stats historically applied in SQL: win32 separators and trailing slashes are dropped. */
 const TRAILING_SLASHES_REGEX = /\/+$/;
 
@@ -179,11 +179,15 @@ async function loadPathStats(
 	// per-library path lists are tiny and static, so one flat file scan plus
 	// in-memory prefix matching keeps identical semantics at ~1/50th cost.
 	const uncachedIds = new Set(uncachedMultiPathLibraryIds);
-	const ownersByLibrary = new Map<string, Array<{ normalized: string; pathId: string }>>();
+	const ownersByLibrary = new Map<string, Array<{ normalized: string; normalizedWithSlash: string; pathId: string }>>();
 	for (const [libraryId, libPaths] of pathsByLibrary) {
 		if (!uncachedIds.has(libraryId)) continue;
 		const owners = libPaths
-			.map((p) => ({ normalized: normalizePathPrefix(p.path), pathId: p.id }))
+			.map((p) => {
+				const normalized = normalizePathPrefix(p.path);
+
+				return { normalized, normalizedWithSlash: `${normalized}/`, pathId: p.id };
+			})
 			.toSorted((left, right) => right.normalized.length - left.normalized.length);
 		ownersByLibrary.set(libraryId, owners);
 	}
@@ -193,7 +197,7 @@ async function loadPathStats(
 		const owners = ownersByLibrary.get(row.libraryId);
 		if (!owners) return;
 		const fileKey = normalizePathPrefix(row.filePath);
-		const owner = owners.find((candidate) => fileKey === candidate.normalized || fileKey.startsWith(`${candidate.normalized}/`));
+		const owner = owners.find((candidate) => fileKey === candidate.normalized || fileKey.startsWith(candidate.normalizedWithSlash));
 		if (!owner) return;
 		const entry = totals.get(owner.pathId) ?? { fileCount: 0, totalSize: 0 };
 		entry.fileCount += 1;
@@ -202,9 +206,10 @@ async function loadPathStats(
 	};
 
 	// Keyset-paginate the flat scan: a huge multi-path library is aggregated
-	// page by page (bounded peak memory) and the event loop gets a turn every
-	// few pages instead of one long synchronous SELECT materializing every file.
-	let pagesSinceYield = 0;
+	// page by page (bounded peak memory) and the event loop gets a turn once
+	// a time slice of accumulation is spent, instead of one long synchronous
+	// SELECT materializing every file.
+	const yieldLoop = createLoopYielder(PATH_STATS_SLICE_MS, { checkEvery: 100, primitive: "turn" });
 	await collectKeysetPages({
 		pageSize: PATH_STATS_PAGE_SIZE,
 		fetchPage: (cursor) =>
@@ -221,16 +226,12 @@ async function loadPathStats(
 				)
 				.orderBy(asc(schema.mediaFiles.id))
 				.limit(PATH_STATS_PAGE_SIZE),
-		onPage: (rows) => {
-			for (const row of rows) accumulate(row);
-		},
-		betweenPages: async () => {
-			pagesSinceYield += 1;
-			if (pagesSinceYield < PATH_STATS_YIELD_EVERY) return;
-
-			pagesSinceYield = 0;
-
-			await sleep(1);
+		onPage: async (rows) => {
+			for (const row of rows) {
+				accumulate(row);
+				const handedBack = yieldLoop();
+				if (handedBack) await handedBack;
+			}
 		},
 	});
 
