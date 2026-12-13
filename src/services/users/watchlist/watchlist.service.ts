@@ -93,7 +93,9 @@ class WatchlistService {
 		// from the catalog) drop out, matching what the hydration used to return.
 		// `fields` projects the card only; an absent `fields` returns the full card.
 		const cardFields = parseFields({ fields });
-		const cards = await metadataRepository.findManyByIdsWithRelations(unique(page.data.map((item) => item.metadataId)));
+		const cards = await metadataRepository.findManyByIdsWithRelations(unique(page.data.map((item) => item.metadataId)), undefined, {
+			fields: cardFields,
+		});
 		const cardsById = toMap(cards, (card) => card.id);
 		const data = page.data
 			.map((item) => {

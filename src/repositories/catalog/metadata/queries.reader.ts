@@ -348,15 +348,25 @@ export async function findExistingIds(metadataIds: readonly string[]): Promise<S
 	return await metadataTable.findExistingIds(metadataIds);
 }
 
-/** Full metadata rows with default relations (images, genres, rating) for a set of ids. */
+/**
+ * Metadata rows for a set of ids. Without `fields` the default relations load
+ * (images, genres, rating); with `fields` only the requested projection loads
+ * and the rows come back already projected, so callers that pass fields must
+ * not expect unrequested columns or relations.
+ */
 export async function findManyByIdsWithRelations(
 	metadataIds: readonly string[],
 	tx?: DatabaseTransaction,
-	options?: { imageTypes?: readonly MetadataImageKind[] | undefined },
+	options?: { imageTypes?: readonly MetadataImageKind[] | undefined; fields?: FieldsConfig | undefined },
 ): Promise<MetadataWithRelation[]> {
 	if (metadataIds.length === 0) return [];
 
-	const fields: FieldsConfig | undefined = options?.imageTypes ? { fields: [], relations: {}, imageTypes: options.imageTypes } : undefined;
+	let fields: FieldsConfig | undefined;
+	if (options?.fields) {
+		fields = options.imageTypes ? { ...options.fields, imageTypes: options.imageTypes } : options.fields;
+	} else if (options?.imageTypes) {
+		fields = { fields: [], relations: {}, imageTypes: options.imageTypes };
+	}
 
 	return await mapChunked([...metadataIds], (idChunk) => findMany({ where: inArray(schema.metadata.id, idChunk), tx, fields }));
 }

@@ -2,7 +2,10 @@ import type {
 	CreateUserRatingRequest,
 	FieldsQuery,
 	IncludeQuery,
+	MetadataWithRelation,
+	PaginatedResponse,
 	PaginationQuery,
+	SelectFields,
 	UserRating,
 	UserRatingFilters,
 	UserRatingSorting,
@@ -38,7 +41,9 @@ export const userRatingsService = {
 	async getRatings<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & UserRatingFilters & UserRatingSorting & IncludeQuery,
 		profileId?: string,
-	) {
+	): Promise<
+		PaginatedResponse<UserRating> | PaginatedResponse<SelectFields<UserRating, F> & { metadata?: SelectFields<MetadataWithRelation, F> }>
+	> {
 		return await runSafely(userRatingsService, "getRatings", async () => {
 			assertProfileId(profileId);
 			const { include, ...pageQuery } = query ?? {};
@@ -52,7 +57,9 @@ export const userRatingsService = {
 			if (page.data.length === 0) return page;
 
 			const cardFields = parseFields({ fields: pageQuery.fields });
-			const cards = await metadataRepository.findManyByIdsWithRelations(unique(page.data.map((row) => row.metadataId)));
+			const cards = await metadataRepository.findManyByIdsWithRelations(unique(page.data.map((row) => row.metadataId)), undefined, {
+				fields: cardFields,
+			});
 			const cardsById = toMap(cards, (card) => card.id);
 
 			return {
