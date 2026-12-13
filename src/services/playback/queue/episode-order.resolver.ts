@@ -30,6 +30,27 @@ export function compareEpisodes(left: OrderableEpisode, right: OrderableEpisode,
 	return compareWithSeasonNumbers(left, right, left.seasonNumber ?? 0, right.seasonNumber ?? 0, useAbsolute);
 }
 
+/** Manual rank per episode index, resolved once so comparisons read array entries instead of hashing ids. */
+function manualRanksByIndex(episodes: readonly OrderableEpisode[], episodeIds: readonly string[]): Int32Array {
+	const rankById = new Map<string, number>();
+	for (let index = 0; index < episodeIds.length; index++) {
+		const episodeId = episodeIds[index];
+		if (episodeId !== undefined) rankById.set(episodeId, index);
+	}
+	const ranks = new Int32Array(episodes.length).fill(episodeIds.length);
+	for (let index = 0; index < episodes.length; index++) {
+		const episode = episodes[index];
+		const rank = episode ? rankById.get(episode.id) : undefined;
+		if (rank !== undefined) ranks[index] = rank;
+	}
+	return ranks;
+}
+
+function seasonNumberFor(episode: OrderableEpisode, alignedSeasons: readonly number[] | undefined, index: number): number {
+	if (alignedSeasons) return alignedSeasons[index] ?? 0;
+	return episode.seasonNumber ?? 0;
+}
+
 /**
  * Episodes in the chosen order. A manual list puts its ids first, with the rest following in airing order.
  * `seasonNumbers`, when aligned by index with `episodes`, supplies the season for rows that carry none.
@@ -39,30 +60,30 @@ export function orderEpisodes<E extends OrderableEpisode>(
 	ordering: EpisodeOrdering,
 	seasonNumbers?: readonly number[],
 ): E[] {
-	let manualRank: Map<string, number> | undefined;
-	if (ordering.mode === "manual") {
-		manualRank = new Map();
-		for (let index = 0; index < ordering.episodeIds.length; index++) {
-			const episodeId = ordering.episodeIds[index];
-			if (episodeId !== undefined) manualRank.set(episodeId, index);
-		}
-	}
 	const useAbsolute = ordering.mode === "absolute";
+	const alignedSeasons = seasonNumbers !== undefined && seasonNumbers.length === episodes.length ? seasonNumbers : undefined;
 
-	if (seasonNumbers && seasonNumbers.length === episodes.length) {
+	const manualRanks = ordering.mode === "manual" ? manualRanksByIndex(episodes, ordering.episodeIds) : undefined;
+
+	if (manualRanks || alignedSeasons) {
 		const indexes = episodes.map((_episode, index) => index);
 
 		indexes.sort((leftIndex, rightIndex) => {
 			const left = episodes[leftIndex];
 			const right = episodes[rightIndex];
 			if (!(left && right)) return 0;
-			if (manualRank) {
-				const leftRank = manualRank.get(left.id) ?? Number.MAX_SAFE_INTEGER;
-				const rightRank = manualRank.get(right.id) ?? Number.MAX_SAFE_INTEGER;
-				if (leftRank !== rightRank) return leftRank - rightRank;
+			if (manualRanks) {
+				const rankDiff = (manualRanks[leftIndex] ?? 0) - (manualRanks[rightIndex] ?? 0);
+				if (rankDiff !== 0) return rankDiff;
 			}
 
-			return compareWithSeasonNumbers(left, right, seasonNumbers[leftIndex] ?? 0, seasonNumbers[rightIndex] ?? 0, useAbsolute);
+			return compareWithSeasonNumbers(
+				left,
+				right,
+				seasonNumberFor(left, alignedSeasons, leftIndex),
+				seasonNumberFor(right, alignedSeasons, rightIndex),
+				useAbsolute,
+			);
 		});
 
 		const ordered: E[] = [];
@@ -74,15 +95,7 @@ export function orderEpisodes<E extends OrderableEpisode>(
 		return ordered;
 	}
 
-	return episodes.toSorted((left, right) => {
-		if (manualRank) {
-			const leftRank = manualRank.get(left.id) ?? Number.MAX_SAFE_INTEGER;
-			const rightRank = manualRank.get(right.id) ?? Number.MAX_SAFE_INTEGER;
-			if (leftRank !== rightRank) return leftRank - rightRank;
-		}
-
-		return compareEpisodes(left, right, useAbsolute);
-	});
+	return episodes.toSorted((left, right) => compareEpisodes(left, right, useAbsolute));
 }
 
 /** Normalized order per stored object; a replaced stored object misses and recomputes. */

@@ -73,7 +73,91 @@ describe("episode order policy", () => {
 
 		expect(effectiveEpisodeOrder(numbered, { mode: "manual", episodeIds: ["ep-b", "ep-a", "ep-b"] })).toEqual(["ep-a", "ep-b", "ep-c"]);
 	});
+});
 
+describe("episode order ties and missing numbers", () => {
+	test("an empty episode list stays empty in manual order", () => {
+		expect(effectiveEpisodeOrder([], { mode: "manual", episodeIds: ["ep-a"] })).toEqual([]);
+	});
+
+	test("a single episode keeps its place in absolute order", () => {
+		const only = [{ id: "ep-only", seasonNumber: 2, episodeNumber: 1, absoluteNumber: null }];
+
+		expect(effectiveEpisodeOrder(only, { mode: "absolute", episodeIds: [] })).toEqual(["ep-only"]);
+	});
+
+	test("episodes with duplicate numbers keep their stored order", () => {
+		const dubbed = [
+			{ id: "ep-dub-first", seasonNumber: 1, episodeNumber: 1 },
+			{ id: "ep-dub-second", seasonNumber: 1, episodeNumber: 1 },
+			{ id: "ep-dub-third", seasonNumber: 1, episodeNumber: 1 },
+		];
+
+		expect(effectiveEpisodeOrder(dubbed, { mode: "airing", episodeIds: [] })).toEqual(["ep-dub-first", "ep-dub-second", "ep-dub-third"]);
+	});
+
+	test("episodes without a season number sort before season one", () => {
+		const unnumbered = [
+			{ id: "ep-season-one", seasonNumber: 1, episodeNumber: 1 },
+			{ id: "ep-no-season-e2", episodeNumber: 2 },
+			{ id: "ep-no-season-e1", episodeNumber: 1 },
+		];
+
+		expect(effectiveEpisodeOrder(unnumbered, { mode: "airing", episodeIds: [] })).toEqual([
+			"ep-no-season-e1",
+			"ep-no-season-e2",
+			"ep-season-one",
+		]);
+	});
+
+	test("season zero specials sort before season one in airing order", () => {
+		const withSpecial = [
+			{ id: "ep-s1e1", seasonNumber: 1, episodeNumber: 1 },
+			{ id: "ep-special", seasonNumber: 0, episodeNumber: 1 },
+		];
+
+		expect(effectiveEpisodeOrder(withSpecial, { mode: "airing", episodeIds: [] })).toEqual(["ep-special", "ep-s1e1"]);
+	});
+
+	test("absolute order falls back to season and episode number when absolute numbers tie", () => {
+		const tied = [
+			{ id: "ep-s2", seasonNumber: 2, episodeNumber: 1, absoluteNumber: 5 },
+			{ id: "ep-s1", seasonNumber: 1, episodeNumber: 9, absoluteNumber: 5 },
+		];
+
+		expect(effectiveEpisodeOrder(tied, { mode: "absolute", episodeIds: [] })).toEqual(["ep-s1", "ep-s2"]);
+	});
+
+	test("unlisted episodes with tied numbers keep their stored order after manual titles", () => {
+		const pool = [
+			{ id: "ep-unlisted-first", seasonNumber: 1, episodeNumber: 1 },
+			{ id: "ep-listed", seasonNumber: 1, episodeNumber: 3 },
+			{ id: "ep-unlisted-second", seasonNumber: 1, episodeNumber: 1 },
+		];
+
+		expect(effectiveEpisodeOrder(pool, { mode: "manual", episodeIds: ["ep-listed"] })).toEqual([
+			"ep-listed",
+			"ep-unlisted-first",
+			"ep-unlisted-second",
+		]);
+	});
+
+	test("manual order with supplied seasons keeps tied unlisted episodes in stored order", () => {
+		const pool = [
+			{ id: "ep-first", episodeNumber: 1 },
+			{ id: "ep-second", episodeNumber: 1 },
+			{ id: "ep-listed", episodeNumber: 2 },
+		];
+
+		expect(orderEpisodes(pool, { mode: "manual", episodeIds: ["ep-listed"] }, [1, 1, 1]).map((episode) => episode.id)).toEqual([
+			"ep-listed",
+			"ep-first",
+			"ep-second",
+		]);
+	});
+});
+
+describe("episode order supplied seasons and stored preferences", () => {
 	test("orders by caller-provided season numbers when episodes carry none", () => {
 		const unnumbered = [
 			{ id: "ep-s2e1", episodeNumber: 1 },
