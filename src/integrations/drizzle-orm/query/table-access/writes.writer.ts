@@ -1,12 +1,12 @@
 import type { FieldsConfig, SelectFields } from "@reelvault/sdk/common";
 import { and, eq, getTableColumns, inArray, type SQL, sql } from "drizzle-orm";
 import type { AnySQLiteInsert, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { applyFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { hasEntry } from "@/utils/array/array.utils";
+import { chunk, hasEntry } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { forEachChunked } from "./chunking.utils";
 import { selectFirst } from "./select.builder";
 import type {
 	TableAccessBase,
@@ -352,6 +352,39 @@ export async function updateManyFields<TTable extends DatabaseTables>(
 }
 
 /**
+ * Rows per `CASE` statement in {@link updateManyFieldsById}. SQLite evaluates
+ * the `WHEN` chain for every row, so a statement's cost grows with rows ×
+ * branches: measured per-row cost scales with the chunk cap (a 2000-row update
+ * at the generic cap took ~12× the per-row time of the ≤100-row shape, with no
+ * difference at or below 100 rows).
+ */
+const CASE_UPDATE_CHUNK_SIZE = 100;
+
+/**
+ * Collapses duplicate ids the way one `CASE` statement resolved them: the
+ * first provided value per field wins, and a field a later entry provides for
+ * the first time still applies.
+ */
+function mergeDuplicateUpdates(
+	updates: ReadonlyArray<{ id: string; values: Record<string, string | number | null | undefined> }>,
+): Array<{ id: string; values: Record<string, string | number | null | undefined> }> {
+	const byId = new Map<string, { id: string; values: Record<string, string | number | null | undefined> }>();
+	for (const update of updates) {
+		let merged = byId.get(update.id);
+		if (!merged) {
+			merged = { id: update.id, values: {} };
+			byId.set(update.id, merged);
+		}
+		for (const [field, value] of Object.entries(update.values)) {
+			if (value === undefined || Object.hasOwn(merged.values, field)) continue;
+			merged.values[field] = value;
+		}
+	}
+
+	return [...byId.values()];
+}
+
+/**
  * Chunked `CASE ... WHEN id THEN value ... ELSE column END` update for provider
  * syncs: one statement per chunk assigns per-row values, and rows that omit a
  * field keep their stored value. Replaces one autocommit UPDATE per changed row.
@@ -368,25 +401,33 @@ export async function updateManyFieldsById(options: {
 	if (rows.length === 0) return;
 
 	const client = databaseFactory.getClient({ tx: options.tx });
-	await forEachChunked(rows, async (chunk) => {
-		const set: Record<string, SQL | Date> = {};
-		if (options.touchUpdatedAt === true) set.updatedAt = new Date();
-		for (const [field, column] of Object.entries(options.columns)) {
-			const provided = chunk.filter((row) => row.values[field] !== undefined);
-			if (provided.length === 0) continue;
+	// Duplicate resolution stays per `queryChunkSize` block, so a duplicate in
+	// a later block still overwrites an earlier one exactly as the sequential
+	// statements did; only the execution chunk shrinks. Merging first makes the
+	// result independent of that smaller chunk. Inside a caller's transaction
+	// every statement stays in it; otherwise each execution chunk autocommits.
+	for (const block of chunk(rows, serverConstants.database.queryChunkSize)) {
+		const touchedAt = options.touchUpdatedAt === true ? new Date() : undefined;
+		for (const rowsChunk of chunk(mergeDuplicateUpdates(block), CASE_UPDATE_CHUNK_SIZE)) {
+			const set: Record<string, SQL | Date> = {};
+			if (touchedAt) set.updatedAt = touchedAt;
+			for (const [field, column] of Object.entries(options.columns)) {
+				const provided = rowsChunk.filter((row) => row.values[field] !== undefined);
+				if (provided.length === 0) continue;
 
-			const cases = provided.map((row) => sql`WHEN ${row.id} THEN ${row.values[field]}`);
-			set[field] = sql`CASE ${options.primaryKeyColumn} ${sql.join(cases, sql` `)} ELSE ${column} END`;
+				const cases = provided.map((row) => sql`WHEN ${row.id} THEN ${row.values[field]}`);
+				set[field] = sql`CASE ${options.primaryKeyColumn} ${sql.join(cases, sql` `)} ELSE ${column} END`;
+			}
+
+			await client
+				.update(options.table)
+				.set(set)
+				.where(
+					inArray(
+						options.primaryKeyColumn,
+						rowsChunk.map((row) => row.id),
+					),
+				);
 		}
-
-		await client
-			.update(options.table)
-			.set(set)
-			.where(
-				inArray(
-					options.primaryKeyColumn,
-					chunk.map((row) => row.id),
-				),
-			);
-	});
+	}
 }

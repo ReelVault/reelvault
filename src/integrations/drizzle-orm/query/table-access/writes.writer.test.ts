@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { assertPresent } from "@/utils/errors/domain.errors";
@@ -8,6 +9,22 @@ import { useTestDatabase } from "../../../../../tests/helpers/test-database.help
 const { client } = useTestDatabase();
 
 const genres = defineTableAccess("genres", { primaryKeyColumn: "id" });
+
+const genreId = (index: number) => `g${index}`;
+
+const seedGenreRows = async (count: number) =>
+	await client()
+		.insert(schema.genres)
+		.values(
+			Array.from({ length: count }, (_, index) => ({
+				id: genreId(index),
+				stableKey: `s${index}`,
+				name: `old-${index}`,
+			})),
+		);
+
+const genreUpdates = (count: number) =>
+	Array.from({ length: count }, (_, index) => ({ id: genreId(index), values: { name: `new-${index}` } }));
 
 const createdAt = new Date(1_700_000_000_000);
 
@@ -100,6 +117,113 @@ describe("updateManyFields", () => {
 
 		const rows = await genres.selectMany({ orderBy: asc(genres.table.id) });
 		expect(rows.map((row) => row.name)).toEqual(["Thriller", "Comedy"]);
+	});
+
+	test("updates every row in a 102-row update", async () => {
+		await seedGenreRows(103);
+
+		await genres.updateManyFields({ columns: { name: genres.table.name }, updates: genreUpdates(102) });
+
+		expect((await genres.selectFirstById({ primaryId: "g99" }))?.name).toBe("new-99");
+		expect((await genres.selectFirstById({ primaryId: "g100" }))?.name).toBe("new-100");
+		expect((await genres.selectFirstById({ primaryId: "g101" }))?.name).toBe("new-101");
+		expect((await genres.selectFirstById({ primaryId: "g102" }))?.name).toBe("old-102");
+	});
+
+	test("updates every row in a 2000-row update", async () => {
+		await seedGenreRows(2000);
+
+		await genres.updateManyFields({ columns: { name: genres.table.name }, updates: genreUpdates(2000) });
+
+		expect((await genres.selectFirstById({ primaryId: "g0" }))?.name).toBe("new-0");
+		expect((await genres.selectFirstById({ primaryId: "g99" }))?.name).toBe("new-99");
+		expect((await genres.selectFirstById({ primaryId: "g100" }))?.name).toBe("new-100");
+		expect((await genres.selectFirstById({ primaryId: "g1999" }))?.name).toBe("new-1999");
+	});
+});
+
+describe("updateManyFields with repeated row ids", () => {
+	test("keeps the first value for a repeated row id", async () => {
+		await seedGenreRows(2);
+
+		await genres.updateManyFields({
+			columns: { name: genres.table.name },
+			updates: [
+				{ id: "g0", values: { name: "first" } },
+				{ id: "g0", values: { name: "second" } },
+				{ id: "g1", values: { name: "new-1" } },
+			],
+		});
+
+		expect((await genres.selectFirstById({ primaryId: "g0" }))?.name).toBe("first");
+		expect((await genres.selectFirstById({ primaryId: "g1" }))?.name).toBe("new-1");
+	});
+
+	test("merges disjoint fields for a repeated row id", async () => {
+		await seedGenreRows(1);
+
+		await genres.updateManyFields({
+			columns: { name: genres.table.name, stableKey: genres.table.stableKey },
+			updates: [
+				{ id: "g0", values: { name: "first-name" } },
+				{ id: "g0", values: { stableKey: "second-key" } },
+			],
+		});
+
+		const row = await genres.selectFirstById({ primaryId: "g0" });
+		expect(row?.name).toBe("first-name");
+		expect(row?.stableKey).toBe("second-key");
+	});
+
+	test("keeps the first value for a repeated id past the first 100 updates", async () => {
+		await seedGenreRows(102);
+		const updates = genreUpdates(101);
+		updates.push({ id: "g0", values: { name: "dup-late" } });
+
+		await genres.updateManyFields({ columns: { name: genres.table.name }, updates });
+
+		expect((await genres.selectFirstById({ primaryId: "g0" }))?.name).toBe("new-0");
+		expect((await genres.selectFirstById({ primaryId: "g100" }))?.name).toBe("new-100");
+	});
+
+	test("lets a repeated id in a later 2000-row block overwrite the earlier value", async () => {
+		await seedGenreRows(2000);
+		const updates = genreUpdates(2000);
+		updates.push({ id: "g0", values: { name: "dup-late" } });
+
+		await genres.updateManyFields({ columns: { name: genres.table.name }, updates });
+
+		expect((await genres.selectFirstById({ primaryId: "g0" }))?.name).toBe("dup-late");
+		expect((await genres.selectFirstById({ primaryId: "g1999" }))?.name).toBe("new-1999");
+	});
+});
+
+describe("updateManyFields in a caller's transaction", () => {
+	test("applies a 102-row update committed by the caller's transaction", async () => {
+		await seedGenreRows(102);
+
+		await databaseFactory.transaction(async (tx) => {
+			await genres.updateManyFields({ columns: { name: genres.table.name }, updates: genreUpdates(102), tx });
+		});
+
+		expect((await genres.selectFirstById({ primaryId: "g99" }))?.name).toBe("new-99");
+		expect((await genres.selectFirstById({ primaryId: "g100" }))?.name).toBe("new-100");
+		expect((await genres.selectFirstById({ primaryId: "g101" }))?.name).toBe("new-101");
+	});
+
+	test("rolls back a 102-row update when the caller's transaction fails", async () => {
+		await seedGenreRows(102);
+		const boom = new Error("boom");
+
+		await expect(
+			databaseFactory.transaction(async (tx) => {
+				await genres.updateManyFields({ columns: { name: genres.table.name }, updates: genreUpdates(102), tx });
+				throw boom;
+			}),
+		).rejects.toBe(boom);
+
+		expect((await genres.selectFirstById({ primaryId: "g0" }))?.name).toBe("old-0");
+		expect((await genres.selectFirstById({ primaryId: "g100" }))?.name).toBe("old-100");
 	});
 });
 
