@@ -27,9 +27,14 @@ class PluginAccessBus {
 		return () => this.unregister(pluginId, policy.id);
 	}
 
+	/** Whether any policy is registered; callers can skip building contexts that only feed the bus. */
+	hasPolicies(): boolean {
+		return this.policiesByPlugin.size > 0;
+	}
+
 	/** Runs every registered policy against `context` and returns the first denial, if any. */
 	async check(context: PluginAccessContext): Promise<PluginAccessDenial | undefined> {
-		if (this.policiesByPlugin.size === 0) return undefined;
+		if (!this.hasPolicies()) return undefined;
 
 		const frozenContext = Object.freeze({ ...context });
 

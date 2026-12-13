@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { assertActiveStreamAccess, resolveSessionAccess } from "./stream-access.guard";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { pluginAccessBus } from "@/system/extensions/plugin.access";
+import { assertActiveStreamAccess, assertActiveStreamAccessMany, resolveSessionAccess } from "./stream-access.guard";
 
 describe("stream access guard", () => {
 	const allowed = () => Promise.resolve({ blockPlayback: false, blockDownloads: false, allowedRatings: null, includeUnrated: true });
@@ -120,6 +121,131 @@ describe("stream access profile policy", () => {
 				check: () => Promise.resolve({ code: "stream.region_blocked", message: "Not available in your region" }),
 			}),
 		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
+	});
+});
+
+describe("assertActiveStreamAccessMany plugin policy", () => {
+	const allowed = () => Promise.resolve({ blockPlayback: false, blockDownloads: false, allowedRatings: null, includeUnrated: true });
+	const PLUGIN_ID = "org.example.stream-access";
+
+	afterEach(() => {
+		pluginAccessBus.offPlugin(PLUGIN_ID);
+	});
+
+	test("allows every file without running the plugin bus when no policy is registered", async () => {
+		// The bus must not run at all: skipping the per-file loop is the invariant.
+		const check = spyOn(pluginAccessBus, "check").mockImplementation(() => {
+			throw new Error("plugin bus ran without a policy");
+		});
+		const realHasPolicies = pluginAccessBus.hasPolicies.bind(pluginAccessBus);
+		const hasPolicies = spyOn(pluginAccessBus, "hasPolicies").mockImplementation(() => realHasPolicies());
+		try {
+			await expect(
+				assertActiveStreamAccessMany({
+					userId: "user",
+					profileId: "profile",
+					mediaFileIds: ["file-1", "file-2", "file-3"],
+					resolvePolicy: allowed,
+				}),
+			).resolves.toBeUndefined();
+
+			expect(check).not.toHaveBeenCalled();
+			// One gate for the whole batch, not one per file: the loop never started.
+			expect(hasPolicies).toHaveBeenCalledTimes(1);
+		} finally {
+			check.mockRestore();
+			hasPolicies.mockRestore();
+		}
+	});
+
+	test("allows a file without running the plugin bus when no policy is registered", async () => {
+		// The bus must not run at all: skipping the context build is the invariant.
+		const check = spyOn(pluginAccessBus, "check").mockImplementation(() => {
+			throw new Error("plugin bus ran without a policy");
+		});
+		try {
+			await expect(
+				assertActiveStreamAccess({ userId: "user", profileId: "profile", mediaFileId: "file-1", resolvePolicy: allowed }),
+			).resolves.toBeUndefined();
+
+			expect(check).not.toHaveBeenCalled();
+		} finally {
+			check.mockRestore();
+		}
+	});
+
+	test("refuses the denied file when a registered policy denies it", async () => {
+		const seen: string[] = [];
+		pluginAccessBus.register(PLUGIN_ID, {
+			id: "region-gate",
+			beforeAccess: (context) => {
+				seen.push(context.mediaFileId ?? "");
+				return context.mediaFileId === "file-2"
+					? { allowed: false, code: "stream.region_blocked", message: "Not available in your region" }
+					: undefined;
+			},
+		});
+
+		await expect(
+			assertActiveStreamAccessMany({
+				userId: "user",
+				profileId: "profile",
+				mediaFileIds: ["file-1", "file-2", "file-1"],
+				resolvePolicy: allowed,
+			}),
+		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
+		expect(seen).toEqual(["file-1", "file-2"]);
+	});
+
+	test("still runs an injected checker for every distinct file when no policy is registered", async () => {
+		const seen: string[] = [];
+
+		await expect(
+			assertActiveStreamAccessMany({
+				userId: "user",
+				profileId: "profile",
+				mediaFileIds: ["file-1", "file-2", "file-1"],
+				resolvePolicy: allowed,
+				check: (input) => {
+					seen.push(input.mediaFileId);
+					return Promise.resolve(
+						input.mediaFileId === "file-2" ? { code: "stream.region_blocked", message: "Not available in your region" } : null,
+					);
+				},
+			}),
+		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
+		expect(seen).toEqual(["file-1", "file-2"]);
+	});
+
+	test("refuses a file when a policy registers while the profile policy resolves", async () => {
+		const seen: string[] = [];
+		const resolvePolicy = () => {
+			pluginAccessBus.register(PLUGIN_ID, {
+				id: "late-gate",
+				beforeAccess: (context) => {
+					seen.push(context.mediaFileId ?? "");
+					return context.mediaFileId === "file-2"
+						? { allowed: false, code: "stream.region_blocked", message: "Not available in your region" }
+						: undefined;
+				},
+			});
+			return allowed();
+		};
+
+		await expect(
+			assertActiveStreamAccessMany({ userId: "user", profileId: "profile", mediaFileIds: ["file-1", "file-2"], resolvePolicy }),
+		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
+		expect(seen).toEqual(["file-1", "file-2"]);
+	});
+
+	test("allows an empty file list without asking the checker", async () => {
+		await expect(
+			assertActiveStreamAccessMany({
+				mediaFileIds: [],
+				resolvePolicy: allowed,
+				check: () => Promise.resolve({ code: "stream.region_blocked", message: "Not available in your region" }),
+			}),
+		).resolves.toBeUndefined();
 	});
 });
 

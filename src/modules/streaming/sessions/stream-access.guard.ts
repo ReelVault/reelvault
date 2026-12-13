@@ -36,6 +36,9 @@ function defaultStreamAccessCheck(input: {
 	mediaFileId: string;
 	resource: MediaAccessResource;
 }): Promise<{ code: string; message: string } | null | undefined> {
+	// No policy registered: the bus can only allow, so skip building its context.
+	if (!pluginAccessBus.hasPolicies()) return Promise.resolve(null);
+
 	return pluginAccessBus.check({
 		userId: input.userId,
 		profileId: input.profileId,
@@ -136,18 +139,23 @@ export async function assertActiveStreamAccessMany({
 	const refusals = await mediaFileAccessRefusals(ids, policy);
 	const failures = new Map<string, unknown>(refusals);
 
-	await mapConcurrent(
-		ids.filter((mediaFileId) => !refusals.has(mediaFileId)),
-		ACCESS_CHECK_CONCURRENCY,
-		async (mediaFileId) => {
-			try {
-				const decision = await check({ userId, profileId, mediaFileId, resource });
-				if (decision) throw new DomainError("forbidden", decision.message, { code: decision.code });
-			} catch (error) {
-				failures.set(mediaFileId, error);
-			}
-		},
-	);
+	// With the default checker and no policy registered the bus can only allow every
+	// file, so the per-file loop is skipped. An injected checker always runs. The
+	// gate sits after the awaits above, so a policy registered while they ran is seen.
+	if (check !== defaultStreamAccessCheck || pluginAccessBus.hasPolicies()) {
+		await mapConcurrent(
+			ids.filter((mediaFileId) => !refusals.has(mediaFileId)),
+			ACCESS_CHECK_CONCURRENCY,
+			async (mediaFileId) => {
+				try {
+					const decision = await check({ userId, profileId, mediaFileId, resource });
+					if (decision) throw new DomainError("forbidden", decision.message, { code: decision.code });
+				} catch (error) {
+					failures.set(mediaFileId, error);
+				}
+			},
+		);
+	}
 
 	for (const mediaFileId of ids) {
 		const failure = failures.get(mediaFileId);

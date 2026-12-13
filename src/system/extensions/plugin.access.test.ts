@@ -131,3 +131,23 @@ describe("plugin access bus", () => {
 		expect(seen).toEqual({ userId: "user-1", resource: "stream", action: "play" });
 	});
 });
+
+describe("plugin access bus policy presence", () => {
+	test("reports policies only while a plugin has one registered", () => {
+		expect(pluginAccessBus.hasPolicies()).toBeFalse();
+
+		pluginAccessBus.register("org.example.access", { id: "gate", beforeAccess: () => undefined });
+		expect(pluginAccessBus.hasPolicies()).toBeTrue();
+
+		pluginAccessBus.offPlugin("org.example.access");
+		expect(pluginAccessBus.hasPolicies()).toBeFalse();
+	});
+
+	test("stops reporting policies once the registration is unsubscribed", () => {
+		const stop = pluginAccessBus.register("org.example.access", { id: "gate", beforeAccess: () => undefined });
+		expect(pluginAccessBus.hasPolicies()).toBeTrue();
+
+		stop();
+		expect(pluginAccessBus.hasPolicies()).toBeFalse();
+	});
+});
