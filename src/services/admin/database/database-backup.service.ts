@@ -12,7 +12,7 @@ import { backupTargetsService } from "@/services/admin/database/backup-targets/b
 import { resolveConfinedPath } from "@/services/admin/filesystem/admin-files.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
-import { createDirectory, readDirectoryEntries } from "@/utils/filesystem/directory.utils";
+import { createDirectory, type DirectoryEntry, readDirectoryEntries } from "@/utils/filesystem/directory.utils";
 import { deleteFile, isRegularFile, restrictToOwnerSync, statWithTimeout } from "@/utils/filesystem/file.utils";
 import { resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -33,6 +33,11 @@ import {
 
 /** The first 16 bytes of every SQLite 3 database file. */
 const SQLITE_HEADER = new TextEncoder().encode("SQLite format 3\0");
+
+/** Upload staging lives for seconds (the received file is already in memory); anything far older was abandoned by a dead process. */
+const ABANDONED_UPLOAD_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const UPLOAD_STAGING_PREFIX = ".upload-";
+const UPLOAD_STAGING_SUFFIX = ".tmp";
 
 /** Backup file names keep their own format (`2026-11-19_11-37-00-000`); existing backups are named this way. */
 function backupTimestamp(now: Date): string {
@@ -308,11 +313,47 @@ class DatabaseBackupService {
 		});
 	}
 
+	/**
+	 * Removes upload staging files a dead process left behind. Best-effort: a
+	 * staging file that cannot be statted or removed is logged and skipped, and
+	 * a fresh one (a live upload) is never touched.
+	 */
+	private async sweepAbandonedUploadStaging(entries: readonly DirectoryEntry[]): Promise<void> {
+		const stagingEntries = entries.filter(
+			(entry) => entry.isFile && entry.name.startsWith(UPLOAD_STAGING_PREFIX) && entry.name.endsWith(UPLOAD_STAGING_SUFFIX),
+		);
+		if (stagingEntries.length === 0) return;
+
+		try {
+			await mapConcurrent(stagingEntries, systemResourcesService.getIoConcurrency(), async (entry) => {
+				const path = join(serverConfig.paths.backups, entry.name);
+				try {
+					const stats = await statWithTimeout(path);
+					if (Date.now() - stats.mtimeMs <= ABANDONED_UPLOAD_STAGING_MAX_AGE_MS) return;
+
+					const deleted = await deleteFile(path);
+					if (deleted) {
+						this.logger.info("Removed abandoned backup upload staging file", { fileName: entry.name });
+					} else {
+						this.logger.warn("Could not remove abandoned backup upload staging file", { fileName: entry.name });
+					}
+				} catch (error) {
+					if (isMissingFile(error)) return;
+
+					this.logger.warn("Failed to sweep abandoned backup upload staging file", { fileName: entry.name, error });
+				}
+			});
+		} catch (error) {
+			this.logger.warn("Failed to sweep abandoned backup upload staging files", { error });
+		}
+	}
+
 	/** Backup files by age without touching their contents; a file removed mid-listing is skipped. */
 	private async listBackupFilesNewestFirst(): Promise<Array<{ fileName: string }>> {
 		// awaits: sequential — the backups directory exists before it is read
 		await createDirectory(serverConfig.paths.backups);
 		const entries = await readDirectoryEntries(serverConfig.paths.backups);
+		await this.sweepAbandonedUploadStaging(entries);
 		const sqliteEntries = entries.filter((entry) => entry.isFile && entry.name.endsWith(".sqlite"));
 		const files = await mapConcurrent(sqliteEntries, systemResourcesService.getIoConcurrency(), async (entry) => {
 			try {

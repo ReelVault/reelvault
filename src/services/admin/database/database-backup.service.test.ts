@@ -147,6 +147,32 @@ describe("DatabaseBackupService", () => {
 	});
 });
 
+describe("DatabaseBackupService abandoned upload staging", () => {
+	it("sweeps staging files older than a day during rotation and leaves fresh staging untouched", async () => {
+		const backupsDir = serverConfig.paths.backups;
+		await mkdir(backupsDir, { recursive: true });
+		const oldStagingPath = join(backupsDir, ".upload-abandoned-old.tmp");
+		const freshStagingPath = join(backupsDir, ".upload-abandoned-fresh.tmp");
+		await writeFile(oldStagingPath, "abandoned staging");
+		const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+		await utimes(oldStagingPath, twoDaysAgo, twoDaysAgo);
+		await writeFile(freshStagingPath, "live staging");
+
+		let backup: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
+		try {
+			backup = await databaseBackupService.createBackup();
+
+			expect(backup.fileName).toMatch(BACKUP_NAME_PATTERN);
+			expect(existsSync(oldStagingPath)).toBe(false);
+			expect(existsSync(freshStagingPath)).toBe(true);
+		} finally {
+			await rm(freshStagingPath, { force: true });
+			await rm(oldStagingPath, { force: true });
+			if (backup) await databaseBackupService.deleteBackup(backup.fileName);
+		}
+	});
+});
+
 describe("DatabaseBackupService manifest checks", () => {
 	it("hashes a changed backup once for concurrent listings", async () => {
 		const backup = await databaseBackupService.createBackup();
