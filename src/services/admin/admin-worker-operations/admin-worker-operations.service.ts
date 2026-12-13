@@ -22,6 +22,7 @@ import {
 	getStats,
 	getWatchdogState,
 	getWorkerSummaries,
+	getWorkerSummary,
 	previewCancelAllOperations,
 	previewCancelPendingItems,
 } from "./reads.service";
@@ -31,6 +32,7 @@ export const adminWorkerOperationsService = {
 	logger: adminWorkerOperationsLog.logger,
 
 	getWorkerSummaries,
+	getWorkerSummary,
 	getWatchdogState,
 
 	runWorker,

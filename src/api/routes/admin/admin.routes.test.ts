@@ -13,6 +13,8 @@ import { workerOperationRepository } from "@/repositories/workers/worker-operati
 import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
 import { consentFromManifest } from "@/services/plugins/plugin-grants.service";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+import { mediaFilesRefreshAllWorker } from "@/workers/definitions/media/media-files-refresh-all.worker";
+import { workerService } from "@/workers/worker.service";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -186,6 +188,25 @@ test("retrying a job that has not failed is refused with 409", async () => {
 
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "worker.item_not_retryable" });
+});
+
+test("a worker read by id answers its summary and an unknown id answers 404", async () => {
+	await signInAs("admin");
+	workerService.registry.register(mediaFilesRefreshAllWorker);
+	try {
+		const found = await app.handle(
+			new Request(`http://localhost/admin/workers/${mediaFilesRefreshAllWorker.id}`, { headers: { authorization: "Bearer admin" } }),
+		);
+		const missing = await app.handle(
+			new Request("http://localhost/admin/workers/no-such-worker", { headers: { authorization: "Bearer admin" } }),
+		);
+
+		expect(found.status).toBe(200);
+		expect(await found.json()).toMatchObject({ id: mediaFilesRefreshAllWorker.id });
+		expect(missing.status).toBe(404);
+	} finally {
+		workerService.registry.unregister(mediaFilesRefreshAllWorker.id);
+	}
 });
 
 test("the watchdog endpoint reports a worker runtime that has not started", async () => {

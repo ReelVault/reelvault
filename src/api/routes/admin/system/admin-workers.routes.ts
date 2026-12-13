@@ -52,6 +52,7 @@ const CancelAllResponseSchema = t.Object({
 export const adminWorkersRoutes = adminShell()
 	.model({
 		"admin.workerSummaries": t.Array(WorkerSummarySchema),
+		"admin.workerSummary": WorkerSummarySchema,
 		"admin.workerJobs": PaginatedResponseSchema(ProjectedResponseSchema(AdminWorkerJobSchema)),
 		"admin.workerJob": AdminWorkerJobSchema,
 		"admin.workerOperation": AdminWorkerOperationSchema,
@@ -74,6 +75,12 @@ export const adminWorkersRoutes = adminShell()
 		rateLimit: routeLimit("admin-workers-list", 120),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.workerSummaries" },
 		detail: { description: "List registered workers with queue statistics, schedules/triggers, and last execution state." },
+	})
+	.get("/workers/:workerId", async ({ params }) => await adminWorkerOperationsService.getWorkerSummary(params.workerId), {
+		rateLimit: routeLimit("admin-workers-get", 120),
+		params: WorkerIdParams,
+		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.workerSummary" },
+		detail: { description: "Read one registered worker's queue statistics, schedule and last execution state." },
 	})
 	.get("/workers/watchdog", () => adminWorkerOperationsService.getWatchdogState(), {
 		rateLimit: routeLimit("admin-workers-watchdog", 120),

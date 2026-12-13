@@ -35,6 +35,7 @@
 - **The provider list is one read** - `GET /providers` carries each provider's priority and enabled flag, replacing `GET /providers/configurations`, and the `/admin/providers` read folds into it too.
 - **A backup upload is one backups call** - `POST /admin/database/backups` takes the multipart `file`, replacing `/admin/database/backups/upload`, which stays served for 1.6 clients.
 - **Trickplay routes live on the media file** - `POST/DELETE /media-files/:id/trickplay` replace `/admin/trickplay/generate/:id` and `/admin/trickplay/media/:id`, which stay served for 1.6 clients.
+- **A worker can be read by id** - `GET /admin/workers/:id` answers one registered worker's queue statistics, schedule and last execution state, and an unknown id is a 404.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.

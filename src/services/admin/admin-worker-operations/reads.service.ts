@@ -18,6 +18,14 @@ export function getWorkerSummaries(): Promise<WorkerSummary[]> {
 	return workerService.scheduler.listWorkerSummaries();
 }
 
+/** One registered worker's summary; an unknown id is a 404 like any other missing resource. */
+export async function getWorkerSummary(workerId: string): Promise<WorkerSummary> {
+	const summary = (await getWorkerSummaries()).find((item) => item.id === workerId);
+	assertFound(summary, "Worker", workerId);
+
+	return summary;
+}
+
 export function getWatchdogState() {
 	return workerService.watchdog.getState();
 }
