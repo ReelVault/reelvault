@@ -201,13 +201,21 @@ export class SubtitlesService {
 			await subtitleInfoCache.invalidateAndWait(id);
 			subtitleContentCache.invalidate(id);
 
-			// The extracted VTT is keyed only by the subtitle id, but its content
-			// depends on the stream/source/media file — drop it so the next content
-			// request re-extracts from the updated row instead of serving stale cues.
-			if (previous && (previous.filePath !== updatedEntity.filePath || previous.type !== updatedEntity.type)) {
+			// The extracted VTT is keyed only by the subtitle id, but its cues depend
+			// only on the media file, stream, type and source path — drop it when one
+			// of those changed so the next content request re-extracts instead of
+			// serving stale cues. A format edit needs no drop: the next serve reads
+			// fresh info and refuses bitmap formats before extraction.
+			const contentKeyChanged =
+				previous === undefined ||
+				previous.mediaFileId !== updatedEntity.mediaFileId ||
+				previous.streamIndex !== updatedEntity.streamIndex ||
+				previous.type !== updatedEntity.type ||
+				previous.filePath !== updatedEntity.filePath;
+			if (contentKeyChanged && previous && (previous.filePath !== updatedEntity.filePath || previous.type !== updatedEntity.type)) {
 				// A replaced external file would otherwise leak on disk.
 				await subtitleFileCleaner.deleteArtifacts(id, previous, previousMediaFilePath);
-			} else {
+			} else if (contentKeyChanged) {
 				await subtitleFileCleaner.deleteExtractedVtt(id, previousMediaFilePath);
 			}
 

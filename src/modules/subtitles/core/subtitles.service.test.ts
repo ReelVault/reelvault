@@ -31,6 +31,7 @@ afterEach(async () => {
 	await subtitleInfoCache.invalidateAndWait("sub-1");
 	subtitleContentCache.invalidate("sub-1");
 	await deleteFile(subtitleVttPathFor("global", "/media/movie.mkv", "sub-1"));
+	await deleteFile(subtitleVttPathFor("global", "/media/other.mkv", "sub-1"));
 });
 
 async function seedMovie(): Promise<string> {
@@ -47,6 +48,20 @@ function stubExtraction(): void {
 			}),
 		),
 	);
+}
+
+/** One embedded subtitle of /media/movie.mkv with its extracted VTT already cached. */
+async function seedEmbeddedWithCachedVtt(): Promise<string> {
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", label: "Old label", format: "subrip", type: "embedded", streamIndex: 2 });
+	const cachePath = subtitleVttPathFor("global", "/media/movie.mkv", "sub-1");
+	await createDirectory(dirname(cachePath));
+	await Bun.write(cachePath, "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nkept cues\n");
+
+	return cachePath;
 }
 
 test("getAll returns the stored subtitles as the public contract", async () => {
@@ -258,6 +273,94 @@ test("updating a stream index drops the path-keyed VTT so the next extraction re
 
 	expect(await content.file.text()).toBe("WEBVTT\nfresh:3\n");
 	expect(extractedStreamIndex).toBe(3);
+});
+
+test("a label-only update keeps the extracted VTT", async () => {
+	const cachePath = await seedEmbeddedWithCachedVtt();
+
+	const updated = await subtitlesService.update("sub-1", { label: "New label" });
+
+	expect(updated.label).toBe("New label");
+	expect(await Bun.file(cachePath).exists()).toBeTrue();
+	expect(await Bun.file(cachePath).text()).toBe("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nkept cues\n");
+});
+
+test("a language-only update keeps the extracted VTT", async () => {
+	const cachePath = await seedEmbeddedWithCachedVtt();
+
+	const updated = await subtitlesService.update("sub-1", { language: "deu" });
+
+	expect(updated.language).toBe("deu");
+	expect(await Bun.file(cachePath).exists()).toBeTrue();
+});
+
+test("a flags-only update keeps the extracted VTT", async () => {
+	const cachePath = await seedEmbeddedWithCachedVtt();
+
+	const updated = await subtitlesService.update("sub-1", { isDefault: true, isForced: true, isHearingImpaired: true });
+
+	expect(updated.isDefault).toBeTrue();
+	expect(updated.isForced).toBeTrue();
+	expect(updated.isHearingImpaired).toBeTrue();
+	expect(await Bun.file(cachePath).exists()).toBeTrue();
+});
+
+test("a format-only update keeps the extracted VTT", async () => {
+	const cachePath = await seedEmbeddedWithCachedVtt();
+
+	const updated = await subtitlesService.update("sub-1", { format: "ass" });
+
+	expect(updated.format).toBe("ass");
+	expect(await Bun.file(cachePath).exists()).toBeTrue();
+});
+
+test("a bitmap format update refuses the next serve instead of serving the kept VTT", async () => {
+	const cachePath = await seedEmbeddedWithCachedVtt();
+	await subtitlesService.update("sub-1", { format: "pgs" });
+
+	await expect(subtitlesService.getContent("sub-1")).rejects.toMatchObject({ category: "validation", code: "subtitle.bitmap_unsupported" });
+	expect(await Bun.file(cachePath).exists()).toBeTrue();
+});
+
+test("a media-file change drops the extracted VTT of the previous file", async () => {
+	const cachePath = await seedEmbeddedWithCachedVtt();
+	const otherMediaFileId = await insertMovieMediaFile(db.client(), "/media/other.mkv", "meta-other");
+
+	const updated = await subtitlesService.update("sub-1", { mediaFileId: otherMediaFileId });
+
+	expect(updated.mediaFileId).toBe(otherMediaFileId);
+	expect(await Bun.file(cachePath).exists()).toBeFalse();
+});
+
+test("a source-path change drops the VTT and deletes the replaced external file", async () => {
+	const mediaFileId = await seedMovie();
+	await createDirectory(serverConfig.paths.subtitles);
+	const oldPath = join(serverConfig.paths.subtitles, "kept-old.vtt");
+	await Bun.write(oldPath, "WEBVTT\nold\n");
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "vtt", type: "external", filePath: oldPath });
+	const cachePath = subtitleVttPathFor("global", "/media/movie.mkv", "sub-1");
+	await createDirectory(dirname(cachePath));
+	await Bun.write(cachePath, "WEBVTT\nstale\n");
+
+	await subtitlesService.update("sub-1", { sourcePath: join(serverConfig.paths.subtitles, "kept-new.vtt") });
+
+	expect(await Bun.file(cachePath).exists()).toBeFalse();
+	expect(await Bun.file(oldPath).exists()).toBeFalse();
+});
+
+test("updating a missing subtitle refuses and leaves its VTT untouched", async () => {
+	const cachePath = await seedEmbeddedWithCachedVtt();
+	await db.client().delete(schema.subtitles).where(eq(schema.subtitles.id, "sub-1"));
+
+	await expect(subtitlesService.update("sub-1", { label: "New label" })).rejects.toMatchObject({
+		category: "not_found",
+		code: "entity.not_found",
+		params: { entityType: "Subtitle", entityId: "sub-1" },
+	});
+	expect(await Bun.file(cachePath).exists()).toBeTrue();
 });
 
 test("deleting an embedded subtitle removes its path-keyed VTT", async () => {

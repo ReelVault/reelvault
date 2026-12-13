@@ -2,7 +2,6 @@
 
 ### Features
 
-- **The full admin user read is the user with profiles** - `GET /admin/users/:id/full` is gone and `GET /admin/users/:id?include=profiles` replaces it; 1.6 clients keep the old path through the compatibility layer.
 - **A profile is core by default** - `GET /me/profiles/:id` returns the profile row and adds each related part only when `include` asks for it.
 - **A user is core by default** - `GET /admin/users/:id` returns the user row and adds its profiles only when `include` asks for them.
 - **A plugin is core by default** - `GET /plugins/:id` returns the plugin row and adds each related part only when `include` asks for it.
@@ -33,6 +32,7 @@
 - **Every catalog list can be read past 10,000 rows** — genres, keywords, companies, collections, people, seasons and episodes answer `nextCursor` and accept `cursor`, so a large catalog no longer stops at the offset ceiling.
 - **1.6 clients keep working** — the server still answers the 1.6 paths the released mobile and TV app calls, so that app works until its update is installed. The answers carry `Deprecation: true`, and the routes are hidden from the API description and the SDK.
 - **The details view is a 1.6 compatibility route** — `GET /metadata/:id/details-view` leaves the 1.7 router and the SDK, and the compatibility layer keeps answering it for 1.6 clients with a `Deprecation` header.
+- **The full admin user read is the user with profiles** - `GET /admin/users/:id/full` is gone and `GET /admin/users/:id?include=profiles` replaces it; 1.6 clients keep the old path through the compatibility layer.
 - **Filter options moved and statuses folded in** — `GET /metadata/filter-options` replaces `GET /catalog/filter-options`, and `GET /metadata/statuses` is gone: the distinct statuses are the `statuses` values of the filter options.
 - **External searches live under `/lookup`** — `GET /lookup/metadata?type=&q=&year=&providerId=&externalId=` replaces `POST /providers/search`, and `GET /lookup/subtitles?mediaFileId=&language=` replaces `POST /subtitles/search` (`language` is one code or a comma-separated list).
 - **Series progress and episode neighbors moved** — `GET /me/series/:metadataId/progress` replaces `GET /metadata/:id/progress`, and `GET /episodes/:episodeId/neighbors` replaces `GET /metadata/:id/episodes/:episodeId/neighbors`; the responses are unchanged.
@@ -149,6 +149,7 @@
 
 ### Performance
 
+- **Editing a subtitle's label or language no longer throws away its extracted cues** – artifacts are dropped only when the content key changes: the next serve after a label edit is a cache hit, **~30.6 → 0.4–0.8 ms**; 11 golden rows identical, bitmap formats still refuse to serve.
 - **The subtitle pre-extraction pass resolves each file's locations once** – one path-key hash and directory pair per distinct media file, the sidecar probe reuses the known location and is bounded, and the artifact scan stops at the byte budget: pass **10,787 → 4,056 µs** (−62%), budgeted scan **43,285 → 8,721 µs** (−80%); 13 golden rows identical.
 - **Artwork export looks up poster and backdrop in one prepared query** – instead of two identical joins per title save: **22.6 → 10.6 µs per title** (−53%). The smallest-image-id-per-type rule is preserved exactly; 8 golden rows identical.
 - **A subtitle extraction batch asks the database once, not once per track** – storage mode, adoption context and cache paths are resolved once per file and threaded through the batch, with output stats run in parallel: 8-track batch statements **17 → 1**, cache-hit serving **52 → 24.5 µs per track** (−53%); 15 golden scenarios deep-identical.
