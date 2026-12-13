@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **Library health reads only the requested library** – **2.59 → 0.39 ms** per detail request (~6.8×; 401 → 3 path stats), with identical payloads and 404 precedence.
 - **Download file and retry read their owned job once** – retry **−13%**, a 50-job bulk retry **−39%** (−6.8 µs per job), with identical responses.
 - **A metadata page reads its action counts in one grouped query** – **−17%** at 24 rows and **−32%** at 100 rows, with identical responses.
 - **Subtitle content reads its row once on a cold request** – **61.7 → 46.0 µs** (−25%), with the access check still answering before the content error.

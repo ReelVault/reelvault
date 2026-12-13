@@ -4,6 +4,7 @@ import { librariesRepository } from "@/repositories/libraries/libraries.reposito
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { librariesLog } from "@/services/libraries/libraries.logger";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
+import type { WatcherFailureInfo } from "@/services/libraries/watching/state.types";
 import { toMap } from "@/utils/array/array.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -25,6 +26,30 @@ function unwatchableCodeOf(reason: string): UnwatchableCode {
 	return "library.watch_failed";
 }
 
+/** One path's health entry: existence from its stat, watch coverage from the watcher's failure record. */
+function toPathHealth(
+	libraryPath: { id: string; path: string },
+	stat: { exists: boolean; isDirectory: boolean } | undefined,
+	failure: WatcherFailureInfo | undefined,
+): LibraryPathHealth {
+	let failureMeta: { unwatchableCode?: UnwatchableCode; unwatchableSince?: string } = {};
+	if (failure) {
+		failureMeta = {
+			unwatchableCode: unwatchableCodeOf(failure.reason),
+			unwatchableSince: new Date(failure.since).toISOString(),
+		};
+	}
+
+	return {
+		pathId: libraryPath.id,
+		path: libraryPath.path,
+		exists: stat?.exists ?? false,
+		isDirectory: stat?.isDirectory ?? false,
+		watchStatus: failure ? "unwatchable" : "watching",
+		...failureMeta,
+	};
+}
+
 /** Every library's paths as they are now: whether each exists, whether the watcher covers it, and when the library was last scanned. */
 export async function getLibraryHealth(): Promise<LibraryHealthResponse> {
 	return await runSafely(librariesLog, "getHealth", async () => {
@@ -44,30 +69,43 @@ export async function getLibraryHealth(): Promise<LibraryHealthResponse> {
 
 		const data: LibraryHealth[] = [];
 		for (const library of libraries) {
-			const paths: LibraryPathHealth[] = [];
-			for (const libraryPath of library.paths) {
-				const stat = statsByPathId.get(libraryPath.id);
-				const failure = unwatchable.get(libraryPath.id);
-				let failureMeta: { unwatchableCode?: UnwatchableCode; unwatchableSince?: string } = {};
-				if (failure) {
-					failureMeta = {
-						unwatchableCode: unwatchableCodeOf(failure.reason),
-						unwatchableSince: new Date(failure.since).toISOString(),
-					};
-				}
-				paths.push({
-					pathId: libraryPath.id,
-					path: libraryPath.path,
-					exists: stat?.exists ?? false,
-					isDirectory: stat?.isDirectory ?? false,
-					watchStatus: failure ? "unwatchable" : "watching",
-					...failureMeta,
-				});
-			}
+			const paths = library.paths.map((libraryPath) =>
+				toPathHealth(libraryPath, statsByPathId.get(libraryPath.id), unwatchable.get(libraryPath.id)),
+			);
 
 			data.push({ libraryId: library.id, lastScanAt: lastScans.get(library.id)?.toISOString() ?? null, paths });
 		}
 
 		return { data };
+	});
+}
+
+/**
+ * One library's path health, for a detail read that keeps only its own entry: its own paths get
+ * stat-ed and its own last scan is read — no other library's paths are touched.
+ * Undefined when the library does not exist.
+ */
+export async function getLibraryHealthForLibrary(libraryId: string): Promise<LibraryHealth | undefined> {
+	return await runSafely(librariesLog, "getHealthForLibrary", async () => {
+		const libraryPaths = await librariesRepository.findHealthPaths(libraryId);
+		if (!libraryPaths) return;
+
+		const unwatchable = toMap(libraryWatcherService.getUnwatchablePaths(), (failure) => failure.pathId);
+		const [lastScans, pathStats] = await Promise.all([
+			workerOperationRepository.findLatestLibraryScanTimes([libraryId]),
+			mapConcurrent(libraryPaths, systemResourcesService.getIoConcurrency(), async (libraryPath) => ({
+				libraryPath,
+				...(await describePath(libraryPath.path)),
+			})),
+		]);
+		const statsByPathId = toMap(pathStats, (entry) => entry.libraryPath.id);
+
+		return {
+			libraryId,
+			lastScanAt: lastScans.get(libraryId)?.toISOString() ?? null,
+			paths: libraryPaths.map((libraryPath) =>
+				toPathHealth(libraryPath, statsByPathId.get(libraryPath.id), unwatchable.get(libraryPath.id)),
+			),
+		};
 	});
 }

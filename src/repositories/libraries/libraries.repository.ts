@@ -18,6 +18,7 @@ import {
 	findActiveLibraryPaths,
 	findAllIds,
 	findById,
+	findHealthPaths,
 	findMany,
 	findPage,
 	findSidecarStorageLibrary,
@@ -57,6 +58,11 @@ const overrides = {
 	/** Storage mode, flavor and per-path modes only — the facts a sidecar write reads. */
 	async findSidecarStorageLibrary(libraryId: string) {
 		return await findSidecarStorageLibrary(libraryId);
+	},
+
+	/** One library's own paths (id and root) for its health fragment; undefined when the library is gone. */
+	async findHealthPaths(libraryId: string) {
+		return await findHealthPaths(libraryId);
 	},
 
 	async findPage<F extends string>(

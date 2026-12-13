@@ -150,6 +150,32 @@ export async function findSidecarStorageLibrary(libraryId: string): Promise<Libr
 	};
 }
 
+/** One library path as the health report reads it: the stable id and the configured root. */
+export interface LibraryHealthPath {
+	readonly id: string;
+	readonly path: string;
+}
+
+/**
+ * One library's paths for its health fragment: undefined when the library does not exist, an empty
+ * list when it has no paths. One narrow join, so a detail request never hydrates (or stats) the
+ * other libraries' paths.
+ */
+export async function findHealthPaths(libraryId: string): Promise<LibraryHealthPath[] | undefined> {
+	const rows = await databaseFactory
+		.getClient()
+		.select({
+			pathId: schema.libraryPaths.id,
+			path: schema.libraryPaths.path,
+		})
+		.from(schema.libraries)
+		.leftJoin(schema.libraryPaths, eq(schema.libraryPaths.libraryId, schema.libraries.id))
+		.where(eq(schema.libraries.id, libraryId));
+	if (rows.length === 0) return undefined;
+
+	return rows.flatMap((row) => (row.pathId === null || row.path === null ? [] : [{ id: row.pathId, path: row.path }]));
+}
+
 export async function findWithPaths(
 	caches: LibraryStatsCaches,
 	libraryId: string,

@@ -9,6 +9,7 @@ import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middlewa
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { imageRepository } from "@/repositories/images/images.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
@@ -337,6 +338,20 @@ test("include=health adds the library's path health", async () => {
 	expect(body).not.toHaveProperty("actions");
 	expect(body).not.toHaveProperty("paths");
 	expect(body).not.toHaveProperty("scan");
+});
+
+test("a missing library answers 404 with include=health even when the health read fails", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId } = await insertLibraryWithPath("Precedence movies");
+	stubs.push(stubMethod(librariesRepository, "findHealthPaths", () => Promise.reject(new Error("database is locked"))));
+
+	const missing = await app.handle(libraryRequest("lib-absent", "?include=health"));
+	const present = await app.handle(libraryRequest(libraryId, "?include=health"));
+
+	expect(missing.status).toBe(404);
+	expect(((await missing.json()) as { code: string }).code).toBe("entity.not_found");
+	expect(present.status).toBe(500);
+	expect(((await present.json()) as { code: string }).code).toBe("internal");
 });
 
 test("include=scan answers null when no scan is queued or running for the library", async () => {

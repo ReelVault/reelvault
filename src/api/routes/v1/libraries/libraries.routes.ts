@@ -129,19 +129,18 @@ async function libraryFragmentMaps(included: ReadonlySet<string>): Promise<{
 	};
 }
 
-/** The fragments the by-id read does not already carry: the current scan and the path health, each only when asked for. */
-async function libraryFragments(libraryId: string, included: ReadonlySet<string>): Promise<Record<string, unknown>> {
-	const { scanByLibraryId, healthByLibraryId } = await libraryFragmentMaps(included);
-	const fragment: Record<string, unknown> = {};
+/**
+ * A fragment read's outcome carried as a value. The detail route starts its fragments beside the
+ * core read, whose error keeps precedence: a missing library answers 404 even when a fragment read
+ * fails, so the core read is awaited first and only a started outcome is inspected afterwards.
+ */
+type FragmentOutcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
-	if (included.has("scan")) fragment.scan = scanByLibraryId.get(libraryId) ?? null;
-	if (included.has("health")) {
-		const entry = healthByLibraryId.get(libraryId);
-
-		if (entry) fragment.health = entry;
-	}
-
-	return fragment;
+function settled<T>(promise: Promise<T>): Promise<FragmentOutcome<T>> {
+	return promise.then(
+		(value): FragmentOutcome<T> => ({ ok: true, value }),
+		(error: unknown): FragmentOutcome<T> => ({ ok: false, error }),
+	);
 }
 
 /**
@@ -258,6 +257,11 @@ export const librariesRoutes = new Elysia({
 		async ({ params, query, user, profile }) => {
 			const included = parseMetadataIncludes(query.include, LIBRARY_INCLUDE_NAMES);
 			const withSiblings = query.siblings === true;
+			// The scan and health fragments need only the library id, so they start beside the core
+			// read instead of after it; their outcomes are inspected only once the core read has
+			// answered, which keeps a missing library's 404 ahead of any fragment failure.
+			const scanOutcomePromise = included.has("scan") ? settled(librariesService.getScanProgress()) : undefined;
+			const healthOutcomePromise = included.has("health") ? settled(librariesService.getHealthForLibrary(params.libraryId)) : undefined;
 			const entity = await librariesService.getById(
 				params.libraryId,
 				query,
@@ -267,7 +271,18 @@ export const librariesRoutes = new Elysia({
 
 			if (!isRecord(entity)) return entity;
 
-			const fragments = await libraryFragments(params.libraryId, included);
+			const fragments: Record<string, unknown> = {};
+
+			if (scanOutcomePromise) {
+				const scanOutcome = await scanOutcomePromise;
+				if (!scanOutcome.ok) throw scanOutcome.error;
+				fragments.scan = scanOutcome.value.data.find((scan) => scan.libraryId === params.libraryId) ?? null;
+			}
+			if (healthOutcomePromise) {
+				const healthOutcome = await healthOutcomePromise;
+				if (!healthOutcome.ok) throw healthOutcome.error;
+				if (healthOutcome.value) fragments.health = healthOutcome.value;
+			}
 
 			// An explicit `siblings=true` keeps the full detail answer it always had;
 			// otherwise this route alone answers the core row, restoring each fragment

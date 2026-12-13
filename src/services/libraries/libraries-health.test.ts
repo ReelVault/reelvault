@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { insertLibraries, insertLibraryPaths, insertWorkerOperations } from "../../../tests/helpers/rows.fixture";
@@ -77,5 +79,68 @@ describe("library health", () => {
 			],
 		});
 		expect(health.data).toContainEqual({ libraryId: "lib-2", lastScanAt: null, paths: [] });
+	});
+
+	test("one library's health is read from its own paths without the global library page", async () => {
+		const root = mkdtempSync(join(tmpdir(), "reelvault-health-one-"));
+		tempDirs.push(root);
+		const existing = join(root, "movies");
+		mkdirSync(existing);
+		const otherExisting = join(root, "shows");
+		mkdirSync(otherExisting);
+		const missing = join(root, "unmounted");
+
+		await insertLibraries(client(), [
+			{ id: "lib-1", name: "Movies", type: "movies" },
+			{ id: "lib-2", name: "Archive", type: "movies" },
+		]);
+		await insertLibraryPaths(client(), [
+			{ id: "p-existing", libraryId: "lib-1", stableKey: "lib-1:existing", path: existing },
+			{ id: "p-missing", libraryId: "lib-1", stableKey: "lib-1:missing", path: missing },
+			{ id: "p-other", libraryId: "lib-2", stableKey: "lib-2:existing", path: otherExisting },
+		]);
+		await insertWorkerOperations(client(), [
+			{
+				id: "scan-own",
+				type: "library-scanning",
+				referenceType: "library",
+				referenceId: "lib-1",
+				status: "completed",
+				createdAt: new Date("2026-10-01T10:00:00.000Z"),
+			},
+			{
+				id: "scan-other",
+				type: "library-scanning",
+				referenceType: "library",
+				referenceId: "lib-2",
+				status: "completed",
+				createdAt: new Date("2026-10-09T10:00:00.000Z"),
+			},
+		]);
+
+		// The global health read starts from the library page; the one-library read must not need it,
+		// and its last-scan lookup names only the requested library.
+		stubs.push(stubMethod(librariesRepository, "findPage", () => Promise.reject(new Error("global page must not be read"))));
+		const requestedScanIds: string[][] = [];
+		const realFindLatestScanTimes = workerOperationRepository.findLatestLibraryScanTimes.bind(workerOperationRepository);
+		stubs.push(
+			stubMethod(workerOperationRepository, "findLatestLibraryScanTimes", (libraryIds: readonly string[]) => {
+				requestedScanIds.push([...libraryIds]);
+
+				return realFindLatestScanTimes(libraryIds);
+			}),
+		);
+
+		const health = await librariesService.getHealthForLibrary("lib-1");
+
+		expect(health).toEqual({
+			libraryId: "lib-1",
+			lastScanAt: "2026-10-01T10:00:00.000Z",
+			paths: [
+				{ pathId: "p-existing", path: existing, exists: true, isDirectory: true, watchStatus: "watching" },
+				{ pathId: "p-missing", path: missing, exists: false, isDirectory: false, watchStatus: "watching" },
+			],
+		});
+		expect(requestedScanIds).toEqual([["lib-1"]]);
 	});
 });
