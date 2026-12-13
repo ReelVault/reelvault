@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import type { SessionLifecycleRuntime } from "@/modules/streaming/sessions/session-lifecycle.service";
+import type { PlaybackSessionInput } from "@/modules/streaming/streaming.types";
 import { unrestrictedPolicy } from "@/services/users/profiles/profile-policy.service";
 import type { PluginCandidateHook } from "@/system/extensions/plugin.hooks";
 import { insertMovieMediaFile } from "../helpers/media.fixture";
@@ -17,6 +18,7 @@ mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/ffmpeg.capabilitie
 
 const { pluginHookBus } = await import("@/system/extensions/plugin.hooks");
 const { SessionLifecycleService } = await import("@/modules/streaming/sessions/session-lifecycle.service");
+const { applyBeforeStreamInit, runBeforeStreamInit } = await import("@/modules/streaming/sessions/stream-init.hooks");
 
 const db = useTestDatabase();
 
@@ -274,5 +276,89 @@ describe("beforeStreamInit hook on stream switch", () => {
 			service.switchPlaybackSession(started.sessionId, { audioStreamIndex: 2 }, "profile-1", undefined, "user-1"),
 		).rejects.toMatchObject({ category: "forbidden", code: "plugin.hook_rejected" });
 		expect(calls.reserved.slice(reservedBefore)).toEqual([]);
+	});
+});
+
+describe("beforeStreamInit gate", () => {
+	/** The selection and request a session starts from, plus a reselect that records each rebuild it is asked for. */
+	function createApplyFixture() {
+		const reselectCalls: Array<{ audioStreamIndex: number | undefined; subtitleId: string | null | undefined; forceTranscode: boolean }> =
+			[];
+		const initial = {
+			file: {
+				id: "file-1",
+				audioStreams: [{ index: 1 }, { index: 2 }],
+				subtitles: [{ id: "sub-pl" }, { id: "sub-eng" }],
+			},
+			decision: { mode: "direct-stream" as const, videoBitrateKbps: 5000 },
+			audioStream: { index: 1 },
+			subtitle: { id: "sub-pl" },
+		};
+		const reselect = (input: PlaybackSessionInput, options: { forceTranscode: boolean }) => {
+			reselectCalls.push({
+				audioStreamIndex: input.audioStreamIndex,
+				subtitleId: input.subtitleId,
+				forceTranscode: options.forceTranscode,
+			});
+
+			return Promise.resolve(initial);
+		};
+
+		return { initial, reselectCalls, reselect };
+	}
+
+	it("starts from the initial selection when no hook is registered", async () => {
+		const { initial, reselectCalls, reselect } = createApplyFixture();
+
+		const result = await applyBeforeStreamInit(
+			initial,
+			{ profileId: "profile-1", input: { maxBitrate: 8000, audioStreamIndex: 1, subtitleId: "sub-pl" } },
+			reselect,
+		);
+
+		expect(result.selected.file.id).toBe("file-1");
+		expect(result.selected.decision.mode).toBe("direct-stream");
+		expect(result.selected.audioStream?.index).toBe(1);
+		expect(result.selected.subtitle?.id).toBe("sub-pl");
+		expect(result.input.maxBitrate).toBe(8000);
+		expect(result.input.audioStreamIndex).toBe(1);
+		expect(result.input.subtitleId).toBe("sub-pl");
+		expect(reselectCalls).toEqual([]);
+	});
+
+	it("starts from the initial selection when a hook returns undefined", async () => {
+		registerHook(() => undefined);
+		const { initial, reselectCalls, reselect } = createApplyFixture();
+
+		const result = await applyBeforeStreamInit(
+			initial,
+			{ profileId: "profile-1", input: { maxBitrate: 8000, audioStreamIndex: 1, subtitleId: "sub-pl" } },
+			reselect,
+		);
+
+		expect(result.selected.file.id).toBe("file-1");
+		expect(result.selected.decision.mode).toBe("direct-stream");
+		expect(result.selected.audioStream?.index).toBe(1);
+		expect(result.selected.subtitle?.id).toBe("sub-pl");
+		expect(result.input.maxBitrate).toBe(8000);
+		expect(result.input.audioStreamIndex).toBe(1);
+		expect(result.input.subtitleId).toBe("sub-pl");
+		expect(reselectCalls).toEqual([]);
+	});
+
+	it("returns the original candidate when no hook is registered", async () => {
+		const candidate = await runBeforeStreamInit(
+			{ profileId: "profile-1", mediaFileId: "file-1", mode: "direct-stream", maxBitrate: 8000, audioStreamIndex: 1, subtitleId: "sub-pl" },
+			{ audioStreamIndexes: [1, 2], subtitleIds: ["sub-pl", "sub-eng"] },
+		);
+
+		expect(candidate).toEqual({
+			profileId: "profile-1",
+			mediaFileId: "file-1",
+			mode: "direct-stream",
+			maxBitrate: 8000,
+			audioStreamIndex: 1,
+			subtitleId: "sub-pl",
+		});
 	});
 });

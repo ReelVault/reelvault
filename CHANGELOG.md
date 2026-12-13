@@ -203,6 +203,7 @@
 
 ### Performance
 
+- **Stream init skips track-map preparation without a handler** – **273.5 → 43.6 ns** per session create/switch (−84%), 103.9 → 40.1 ns for the bare hook, with identical selections and rejections.
 - **Artifact creation skips the duplicate re-validation when the hook changed nothing** – **−41 ns** per write, down to the bare bus cost, with identical stored rows and rejections.
 - **Metadata saves skip the plugin chain when no handler exists** – **274 → 18 ns** per title (≈1.3 ms per full-catalog sweep) while keeping the title/artwork validation, with byte-identical saved values.
 - **The settings hook returns early when no handler exists or nothing changed** – **630 → 45 ns** per run at 12 keys (−93%), 2,178 → 49 ns at 50 (−98%).

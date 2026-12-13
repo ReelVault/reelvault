@@ -42,6 +42,8 @@ function isAllowedBitrateChange(original: number | null, candidate: number | nul
  * track must be one of the file's audio streams, and the subtitle must be one of its subtitles or off.
  */
 export async function runBeforeStreamInit(original: StreamInitCandidate, tracks: StreamInitTracks): Promise<StreamInitCandidate> {
+	// No handler can change the candidate, so the changed-track validation below cannot apply.
+	if (!pluginHookBus.hasHandlers(HOOK)) return original;
 	const candidate = await pluginHookBus.run(HOOK, original);
 	assertHookChangesAllowed(HOOK, original, candidate, MUTABLE_FIELDS);
 
@@ -96,6 +98,8 @@ export async function applyBeforeStreamInit<S extends StreamInitSelection>(
 	request: { profileId: string; input: PlaybackSessionInput },
 	reselect: (input: PlaybackSessionInput, options: { forceTranscode: boolean }) => Promise<S>,
 ): Promise<{ selected: S; input: PlaybackSessionInput }> {
+	// No handler can change the candidate: skip building the original and the track lists it is validated against.
+	if (!pluginHookBus.hasHandlers(HOOK)) return { selected: initial, input: request.input };
 	const requestedBitrate = request.input.maxBitrate;
 	const original: StreamInitCandidate = {
 		profileId: request.profileId,
