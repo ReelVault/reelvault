@@ -54,11 +54,38 @@ function identityRank<TInput extends RankInput>(input: TInput): Promise<TInput> 
 	return Promise.resolve(input);
 }
 
+/**
+ * The no-handler result of `applyRanking` without building its known-items
+ * map, the stripped copy or the bus round-trip: core order, and a repeated
+ * id keeps its first slot and score with the last entry's item, exactly as
+ * the map-plus-seen loop resolves it against the identity result.
+ */
+function rankDirectly<T>(entries: ReadonlyArray<RankCandidate<T>>): Array<RankedCandidate<T>> {
+	const byId = new Map<string, RankedCandidate<T>>();
+	const result: Array<RankedCandidate<T>> = [];
+
+	for (const entry of entries) {
+		const existing = byId.get(entry.metadataId);
+		if (existing) {
+			existing.item = entry.item;
+			continue;
+		}
+
+		const ranked: RankedCandidate<T> = { item: entry.item, score: entry.score };
+		byId.set(entry.metadataId, ranked);
+		result.push(ranked);
+	}
+
+	return result;
+}
+
 /** Runs the `recommendations.rank` seam on one profile's scored slate. */
 export async function rankRecommendations<T>(
 	entries: ReadonlyArray<RankCandidate<T>>,
 	profileId: string,
 ): Promise<Array<RankedCandidate<T>>> {
+	if (!pluginOperationBus.has("recommendations.rank")) return rankDirectly(entries);
+
 	const ranked = await applyRanking(entries, async (items) => {
 		const output = await pluginOperationBus.run("recommendations.rank", { profileId, items }, identityRank);
 
@@ -70,6 +97,8 @@ export async function rankRecommendations<T>(
 
 /** Runs the `trending.rank` seam on the server-wide scored list. */
 export async function rankTrending<T>(entries: ReadonlyArray<RankCandidate<T>>): Promise<Array<RankedCandidate<T>>> {
+	if (!pluginOperationBus.has("trending.rank")) return rankDirectly(entries);
+
 	return await applyRanking(entries, async (items) => {
 		const output = await pluginOperationBus.run("trending.rank", { items }, identityRank);
 

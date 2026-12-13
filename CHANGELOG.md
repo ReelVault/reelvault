@@ -196,6 +196,7 @@
 
 ### Performance
 
+- **Discover ranking skips the plugin staging when no handler exists** – **1,738 → 688 ns** per rank call (−60%), with identical results for duplicates, replacements and throwing handlers.
 - **Bulk stream access skips the plugin policy loop when no policy exists** – **74.6 → 14.3 µs** for 500 ids and 97 → 22.5 ns per single check, with identical decisions and error shapes.
 - **Seek, download-queue and profile hooks skip candidate work when no handler is registered** – **−42…−45%** per call, with 32 byte-identical behavior scenarios.
 - **Genre and library facets skip the metadata join when unfiltered** – genre facets **6.8×** faster, library facets **8.1×**, with identical buckets and counts.
