@@ -1,7 +1,7 @@
 import { type PlaybackCommand, REALTIME_SCHEMA_VERSION, type RealtimeEventName, type RealtimePayload } from "@reelvault/sdk/common";
 import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { ClientConnection } from "./connection/client.connection";
+import { ClientConnection, type SendOutcome } from "./connection/client.connection";
 import { ConnectionRegistry } from "./connection/connection.registry";
 import {
 	CLIENT_STALE_TIMEOUT_MS,
@@ -196,21 +196,51 @@ export class RealtimeService {
 				high = mid;
 			}
 		}
-		for (let index = low; index < snapshotLength; index++) {
-			// An overflow during replay already reset the client; nothing else in
-			// this replay may be sent or the client would see a partial stream.
-			if (!connection.isResyncPending) return;
-			const event = this.replayBuffer[snapshotHead + index - this.replayBase];
-			if (!(event && authorized.has(event.scope))) continue;
-			connection.lastReplayedSeq = event.seq;
-			this.sendOne(connection, connection.compact ? event.wire.compact : this.buildLegacyEnvelope(event.wire), at);
-		}
+		if (!this.replayBufferedEvents({ connection, authorized, low, snapshotHead, snapshotLength, at })) return;
 
 		if (!connection.isResyncPending) return;
 
-		this.sendOne(connection, this.resyncFrame("resync.complete", currentSeq), at);
+		const completeOutcome = this.sendOneOutcome(connection, this.resyncFrame("resync.complete", currentSeq), at);
+		if (completeOutcome === "dropped") this.resetResyncQueue(connection, at);
+		if (completeOutcome !== "delivered") return;
 		connection.lastReplayedSeq = currentSeq;
 		this.flushResyncQueue(connection, at);
+	}
+
+	/**
+	 * Sends the snapshot slice starting at `low`; false means the replay ended
+	 * without completing (reset re-entrantly, closed, or a frame dropped — a
+	 * drop resets from the last delivered seq, never a false complete).
+	 */
+	private replayBufferedEvents(input: {
+		connection: ClientConnection;
+		authorized: ReadonlySet<RealtimeScope>;
+		low: number;
+		snapshotHead: number;
+		snapshotLength: number;
+		at: number;
+	}): boolean {
+		const { connection, authorized, low, snapshotHead, snapshotLength, at } = input;
+		for (let index = low; index < snapshotLength; index++) {
+			// An overflow during replay already reset the client; nothing else in
+			// this replay may be sent or the client would see a partial stream.
+			if (!connection.isResyncPending) return false;
+			const event = this.replayBuffer[snapshotHead + index - this.replayBase];
+			if (!(event && authorized.has(event.scope))) continue;
+			// Tentatively advance before sending: a send handler that emits live
+			// events re-entrantly (and overflows the queue) must reset from this
+			// seq. A dropped frame never reached the client, so roll back first.
+			const previousSeq = connection.lastReplayedSeq;
+			connection.lastReplayedSeq = event.seq;
+			const outcome = this.sendOneOutcome(connection, connection.compact ? event.wire.compact : this.buildLegacyEnvelope(event.wire), at);
+			if (outcome === "dropped") {
+				connection.lastReplayedSeq = previousSeq;
+				this.resetResyncQueue(connection, at);
+			}
+			if (outcome !== "delivered") return false;
+		}
+
+		return connection.isResyncPending;
 	}
 
 	unregister(connectionId: string): void {
@@ -605,11 +635,16 @@ export class RealtimeService {
 	}
 
 	private sendOne(connection: ClientConnection, message: string, at?: number): boolean {
+		return this.sendOneOutcome(connection, message, at) === "delivered";
+	}
+
+	/** Like {@link sendOne}, but the caller decides what a drop means (the resync replay must not claim completeness after one). */
+	private sendOneOutcome(connection: ClientConnection, message: string, at?: number): SendOutcome {
 		const outcome = connection.safeSend(message, at);
 		if (outcome === "delivered") {
 			this.totalMessagesSent++;
 
-			return true;
+			return outcome;
 		}
 
 		// A dropped message stays registered: the buffer may drain. Only a closed
@@ -619,7 +654,7 @@ export class RealtimeService {
 			this.unregister(connection.connectionId);
 		}
 
-		return false;
+		return outcome;
 	}
 
 	registerConnectionAuthorizer(authorizer: ConnectionAuthorizer): void {

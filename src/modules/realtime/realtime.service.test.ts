@@ -444,6 +444,41 @@ describe("RealtimeService negotiated compact envelopes", () => {
 	});
 });
 
+describe("RealtimeService resync replay drops", () => {
+	test("resets instead of reporting complete when a replay frame is dropped for a slow client", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.sendToProfile("profile-1", "notification:created", { id: "n1" });
+		service.sendToProfile("profile-1", "notification:created", { id: "n2" });
+		// The first replay frame meets a full socket buffer; everything after drains.
+		let sends = 0;
+		const slow = recordingSocket(() => (++sends === 1 ? -1 : 1));
+
+		service.register({
+			connectionId: "conn-slow-replay",
+			userId: "user-1",
+			profileId: "profile-1",
+			compact: true,
+			socket: slow.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		// No resync.complete after a dropped frame: the client is reset from the
+		// last delivered seq (0 — nothing was delivered yet) and must resync again.
+		expect(slow.messages.map((message) => JSON.parse(message))).toEqual([
+			{ type: "resync.reset", version: 1, seq: 0, reason: "gap", occurredAt: FIXED_TIMESTAMP },
+		]);
+
+		service.resync("conn-slow-replay", { since: 0, scope: "profile:profile-1" });
+
+		expect(slow.messages.map((message) => JSON.parse(message))).toEqual([
+			{ type: "resync.reset", version: 1, seq: 0, reason: "gap", occurredAt: FIXED_TIMESTAMP },
+			{ version: 1, type: "notification:created", seq: 1, timestamp: FIXED_TIMESTAMP, data: { id: "n1" } },
+			{ version: 1, type: "notification:created", seq: 2, timestamp: FIXED_TIMESTAMP, data: { id: "n2" } },
+			{ type: "resync.complete", version: 1, seq: 2, occurredAt: FIXED_TIMESTAMP },
+		]);
+	});
+});
+
 describe("RealtimeService shared-sequence fan-out to users", () => {
 	test("stamps one shared sequence on a room message delivered to every member socket", () => {
 		service = new RealtimeService(() => FIXED_NOW);
