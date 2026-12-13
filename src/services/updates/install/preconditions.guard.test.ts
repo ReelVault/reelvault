@@ -1,6 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import { assertSameApiContract } from "@/services/updates/install/preconditions.guard";
+import { assertFreeSpaceFor, assertSameApiContract } from "@/services/updates/install/preconditions.guard";
+import type { UpdateInstallState } from "@/services/updates/install/update-install.types";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+
+/** Only `root` is read by the free-space check; the rest of the state stays inert. */
+function installState(root: string): UpdateInstallState {
+	return {
+		logger: createLogger("PreconditionsGuardTest"),
+		restartScheduler: { scheduleRestart: () => undefined },
+		archiveFetcher: undefined,
+		countActiveStreams: () => 0,
+		root,
+		installType: "archive",
+		flavor: "default",
+		job: null,
+		cancelController: null,
+		lastServerError: null,
+		lastWebError: null,
+	};
+}
 
 /** The refusal code of a combined install's contract check, or null when the two releases pass it. */
 function refusalCodeOf(serverRelease: string, webRelease: string): string | null {
@@ -32,5 +51,47 @@ describe("assertSameApiContract", () => {
 
 	test("refuses a server 1.5.2 release with a web 1.4.9 release, since the 1.4 web UI speaks another contract", () => {
 		expect(refusalCodeOf("1.5.2", "1.4.9")).toBe("update.contract_mismatch");
+	});
+});
+
+describe("assertFreeSpaceFor", () => {
+	test("lets the install proceed when the volume reading never settles within the deadline", async () => {
+		const state = installState("/install-root");
+
+		await expect(
+			assertFreeSpaceFor(
+				state,
+				1,
+				() =>
+					new Promise<never>(() => {
+						// Never settles: the deadline must cut the reading off.
+					}),
+				20,
+			),
+		).resolves.toBeUndefined();
+	});
+
+	test("lets the install proceed when the volume cannot be read", async () => {
+		const state = installState("/install-root");
+
+		await expect(assertFreeSpaceFor(state, 1, () => Promise.reject(new Error("mount gone")))).resolves.toBeUndefined();
+	});
+
+	test("refuses the install when the free bytes cannot hold the archives with headroom", async () => {
+		const state = installState("/install-root");
+
+		// One free byte against a 1-byte archive: the five-fold headroom needs five.
+		await expect(assertFreeSpaceFor(state, 1, () => Promise.resolve({ bsize: 1, bavail: 1 }))).rejects.toMatchObject({
+			category: "validation",
+			code: "update.insufficient_disk_space",
+			params: { requiredBytes: 5, freeBytes: 1 },
+		});
+	});
+
+	test("lets the install proceed when the free bytes hold the archives with headroom", async () => {
+		const state = installState("/install-root");
+
+		// 1024 blocks of 1024 bytes free against a 200-byte archive: the headroom needs 1000.
+		await expect(assertFreeSpaceFor(state, 200, () => Promise.resolve({ bsize: 1024, bavail: 1024 }))).resolves.toBeUndefined();
 	});
 });

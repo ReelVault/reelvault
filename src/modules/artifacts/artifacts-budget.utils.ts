@@ -1,10 +1,10 @@
-import { statfs } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { withTimeout } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { getFileStats } from "@/utils/filesystem/file.utils";
+import { getFileStats, statfsWithTimeout } from "@/utils/filesystem/file.utils";
 import { clamp } from "@/utils/math/math.utils";
 
 const GIBIBYTE = 1024 * MIB;
@@ -15,14 +15,33 @@ const AUTO_BUDGET_MAX_BYTES = 100 * GIBIBYTE;
 /** Hard floor: writes stop before artifacts can take the last gigabyte of the volume. */
 const MIN_FREE_BYTES = GIBIBYTE;
 const VOLUME_CACHE_TTL_MS = 30_000;
+/** One volume reading's deadline: far above a normal `statfs`, far below the cache TTL poisoning window. */
+const VOLUME_STATFS_TIMEOUT_MS = 2_000;
+/** The cache load deadline stays above the reading deadline it contains, so a hung loader is dropped, never wedged in `pending`. */
+const VOLUME_CACHE_LOAD_TIMEOUT_MS = 5_000;
 
 interface ArtifactsVolume {
 	totalBytes: number;
 	freeBytes: number;
 }
 
+interface VolumeStatfs {
+	blocks: number;
+	bsize: number;
+	bavail: number;
+}
+
+type VolumeStatfsReader = (path: string) => Promise<VolumeStatfs>;
+
+const defaultVolumeStatfsReader: VolumeStatfsReader = (target) => statfsWithTimeout(target, VOLUME_STATFS_TIMEOUT_MS);
+
 /** Keyed by volume root: sidecar previews can live on a library disk, not the central artifacts one. */
-const volumeCache = new MemoryCache<ArtifactsVolume>({ ttlMs: VOLUME_CACHE_TTL_MS, maxSize: 8, name: "artifacts-volume" });
+const volumeCache = new MemoryCache<ArtifactsVolume>({
+	ttlMs: VOLUME_CACHE_TTL_MS,
+	maxSize: 8,
+	name: "artifacts-volume",
+	loadTimeoutMs: VOLUME_CACHE_LOAD_TIMEOUT_MS,
+});
 
 function budgetError(message: string, details: Record<string, number>): DomainError {
 	return new DomainError("validation", message, { code: "artifact.storage_budget_exceeded", details });
@@ -57,17 +76,26 @@ async function existingAncestorFor(path: string): Promise<string> {
 	return current;
 }
 
-async function readVolume(root: string): Promise<ArtifactsVolume> {
+async function readVolume(
+	root: string,
+	readStatfs: VolumeStatfsReader = defaultVolumeStatfsReader,
+	timeoutMs: number = VOLUME_STATFS_TIMEOUT_MS,
+): Promise<ArtifactsVolume> {
 	const volumeRoot = await existingAncestorFor(root);
 	return await volumeCache.getOrSet(volumeRoot, async () => {
-		const stats = await statfs(volumeRoot);
+		// Bounded here as well as in the default reader, so an injected reader that
+		// never settles cannot wedge the write gate (mirrors `getDiskInfo`).
+		const stats = await withTimeout(readStatfs(volumeRoot), timeoutMs, `statfs ${volumeRoot}`);
 
 		return { totalBytes: stats.blocks * stats.bsize, freeBytes: stats.bavail * stats.bsize };
 	});
 }
 
-async function readArtifactsVolume(): Promise<ArtifactsVolume> {
-	return await readVolume(serverConfig.paths.artifacts);
+async function readArtifactsVolume(
+	readStatfs: VolumeStatfsReader = defaultVolumeStatfsReader,
+	timeoutMs: number = VOLUME_STATFS_TIMEOUT_MS,
+): Promise<ArtifactsVolume> {
+	return await readVolume(serverConfig.paths.artifacts, readStatfs, timeoutMs);
 }
 
 /** The volume root of a stored artifact — sidecar previews live on a library disk. */
@@ -79,21 +107,29 @@ export function artifactVolumeRoot(storagePath: string): string {
  * Reads the volume that holds a stored artifact; a directory path is accepted
  * too, including one the first write has not created yet.
  */
-export async function readArtifactsVolumeForPath(storagePath: string): Promise<ArtifactsVolume> {
-	return await readVolume(artifactVolumeRoot(storagePath));
+export async function readArtifactsVolumeForPath(
+	storagePath: string,
+	readStatfs: VolumeStatfsReader = defaultVolumeStatfsReader,
+	timeoutMs: number = VOLUME_STATFS_TIMEOUT_MS,
+): Promise<ArtifactsVolume> {
+	return await readVolume(artifactVolumeRoot(storagePath), readStatfs, timeoutMs);
 }
 
 /** Configured `system.artifacts.coreMaxStorageGb` in bytes, or the volume-derived auto budget when 0. */
-export async function resolveCoreArtifactsBudgetBytes(storagePath?: string): Promise<number> {
+export async function resolveCoreArtifactsBudgetBytes(
+	storagePath?: string,
+	readStatfs: VolumeStatfsReader = defaultVolumeStatfsReader,
+	timeoutMs: number = VOLUME_STATFS_TIMEOUT_MS,
+): Promise<number> {
 	const configuredGb = serverConfig.artifacts.coreMaxStorageGb;
 	if (configuredGb > 0) return configuredGb * GIBIBYTE;
 
 	try {
 		let volume: ArtifactsVolume;
 		if (storagePath) {
-			volume = await readArtifactsVolumeForPath(storagePath);
+			volume = await readArtifactsVolumeForPath(storagePath, readStatfs, timeoutMs);
 		} else {
-			volume = await readArtifactsVolume();
+			volume = await readArtifactsVolume(readStatfs, timeoutMs);
 		}
 		return computeAutoBudgetBytes(volume.totalBytes);
 	} catch {

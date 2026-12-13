@@ -89,6 +89,25 @@ describe("resolveCoreArtifactsBudgetBytes", () => {
 			await rm(root, { recursive: true, force: true });
 		}
 	});
+
+	test("falls back to the auto ceiling when the volume reading never settles", async () => {
+		systemSettingsStore.setRuntimeValue("system.artifacts.coreMaxStorageGb", 0);
+		const root = await mkdtemp(join(tmpdir(), "reelvault-artifacts-budget-hang-"));
+		try {
+			const budget = await resolveCoreArtifactsBudgetBytes(
+				join(root, "artifact"),
+				() =>
+					new Promise<never>(() => {
+						// Never settles: the deadline must cut the reading off.
+					}),
+				20,
+			);
+
+			expect(budget).toBe(100 * GIBIBYTE);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("readArtifactsVolumeForPath", () => {

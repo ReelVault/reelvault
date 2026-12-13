@@ -1,4 +1,3 @@
-import { statfs } from "node:fs/promises";
 import type { AdminUpdateAsset, AdminUpdateRelease } from "@reelvault/sdk/common";
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
 import { contractVersionOf, SERVER_VERSION } from "@/config/version.constants";
@@ -6,7 +5,9 @@ import { updateCheckService } from "@/services/updates/update-check.service";
 import { compareContracts } from "@/services/updates/update-contract.utils";
 import { isPreviousVersionPresent, readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { findReleaseAsset, releaseAssetName } from "@/services/updates/update-release.utils";
+import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { statfsWithTimeout } from "@/utils/filesystem/file.utils";
 import { isNewerVersion, minServerVersionError } from "@/utils/release/semver.utils";
 import type { UpdateInstallState } from "./update-install.types";
 
@@ -15,10 +16,28 @@ import type { UpdateInstallState } from "./update-install.types";
  * about four times, so an install needs this many times its archive's size free.
  */
 const DISK_HEADROOM_FACTOR = 5;
+/** One free-space reading's deadline: a dead install mount must not wedge the preconditions forever. */
+const DISK_STATFS_TIMEOUT_MS = 2_000;
+
+interface DiskStatfs {
+	bsize: number;
+	bavail: number;
+}
+
+type DiskStatfsReader = (path: string) => Promise<DiskStatfs>;
+
+const defaultDiskStatfsReader: DiskStatfsReader = (target) => statfsWithTimeout(target, DISK_STATFS_TIMEOUT_MS);
 
 /** Refuses an install whose archives, unpacked, the disk cannot hold. The bytes are the archives' sizes, before headroom. */
-export async function assertFreeSpaceFor(state: UpdateInstallState, archiveBytes: number): Promise<void> {
-	const stats = await statfs(state.root).catch(() => null);
+export async function assertFreeSpaceFor(
+	state: UpdateInstallState,
+	archiveBytes: number,
+	readStatfs: DiskStatfsReader = defaultDiskStatfsReader,
+	timeoutMs: number = DISK_STATFS_TIMEOUT_MS,
+): Promise<void> {
+	// Bounded here as well as in the default reader, so a reading that never
+	// settles reads as unavailable (the `catch` below), exactly like a failure.
+	const stats = await withTimeout(readStatfs(state.root), timeoutMs, `statfs ${state.root}`).catch(() => null);
 	if (!stats) return; // free space cannot be read here; a disk that fills up still fails the install loudly
 
 	const requiredBytes = archiveBytes * DISK_HEADROOM_FACTOR;
