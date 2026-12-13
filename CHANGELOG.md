@@ -18,6 +18,7 @@
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
 - **The watchlist reports its per-type totals** - `GET /me/watchlist` carries `counts` with the movie and show totals of the filtered list.
 - **A playback session reports its media duration** - `PlaybackSessionSummary` carries nullable `durationSeconds` next to the position.
+- **A playback session is read as a resource** - `GET /playback-sessions/:id` returns the stored session and adds transcode progress or diagnostics with `include`.
 - **The playback view is sectioned** - only the file, its title and the effective preferences are returned by default, and each other part (markers, subtitles, chapters, segments, progress, next episode, actions) is requested with `include`.
 - **Filter options can be read by group** - `GET /metadata/filter-options` accepts `groups` and returns only the requested blocks.
 - **Discover and similar feeds can return only some image kinds** - `imageTypes` keeps only the requested kinds in each poster's `images`, like the title list.
@@ -149,6 +150,7 @@
 
 ### Performance
 
+- **A 200-id subtitle bulk delete flushes the response cache once and unlinks in parallel** – **44.6 → 39.2 ms** (−12%, −14.6% in the interleaved block), with identical deleted rows, files and per-id codes.
 - **Subtitle upload inspection runs in bounded parallel instead of one by one** – manifest scanning is three concurrent phases and per-entry inspection keeps its error isolation: scan **4.6× faster**, full inspection **133.9 → 74.3 ms** (−45%) for 1,000 uploads; 8 golden scenarios byte-identical.
 - **Editing a subtitle's label or language no longer throws away its extracted cues** – artifacts are dropped only when the content key changes: the next serve after a label edit is a cache hit, **~30.6 → 0.4–0.8 ms**; 11 golden rows identical, bitmap formats still refuse to serve.
 - **The subtitle pre-extraction pass resolves each file's locations once** – one path-key hash and directory pair per distinct media file, the sidecar probe reuses the known location and is bounded, and the artifact scan stops at the byte budget: pass **10,787 → 4,056 µs** (−62%), budgeted scan **43,285 → 8,721 µs** (−80%); 13 golden rows identical.

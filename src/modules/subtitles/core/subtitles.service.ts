@@ -70,6 +70,20 @@ export class SubtitlesService {
 		return await runSafely(this, "getById", async () => await this.loadSubtitle(id, () => findSubtitle(id)));
 	}
 
+	/**
+	 * The media file a subtitle belongs to, for access checks before its content is read.
+	 * A cached info row already carries the id, so the check costs no database read;
+	 * on a cache miss the stored row is read (and asserted) exactly as `getById` reads it.
+	 */
+	async getSubtitleMediaFileId(id: string): Promise<string> {
+		return await runSafely(this, "getSubtitleMediaFileId", async () => {
+			const cached = subtitleInfoCache.getCached(id);
+			if (cached) return cached.mediaFileId;
+
+			return (await this.loadSubtitle(id, () => findSubtitle(id))).mediaFileId;
+		});
+	}
+
 	async getProviders(): Promise<SubtitleProviderInfo[]> {
 		return await runSafely(this, "getProviders", async () => {
 			const disabled = await subtitleProviderService.disabledProviderIds();
@@ -230,20 +244,30 @@ export class SubtitlesService {
 	async bulkDelete(ids: string[]): Promise<BulkSubtitleDeleteResult> {
 		return await runSafely(this, "bulkDelete", async () => {
 			const results: BulkRefreshItem[] = [];
+			let deletedAny = false;
 			for (const id of new Set(ids)) {
 				try {
-					await this.delete(id);
+					await this.deleteSubtitle(id, false);
+					deletedAny = true;
 					results.push({ id, ok: true });
 				} catch (error) {
 					results.push({ id, ok: false, code: errorCodeOf(error, "subtitle.delete_failed") });
 				}
 			}
+			// One flush for the whole bulk, not one per id: another request can
+			// read a stale body while the bulk runs, never after it returns.
+			if (deletedAny) invalidateResponseBodies();
 
 			return { results };
 		});
 	}
 
 	async delete(id: string): Promise<{ success: true }> {
+		return await this.deleteSubtitle(id, true);
+	}
+
+	/** Deletes one row and its artifacts; bulk callers pass `false` and flush the response cache once for the whole bulk. */
+	private async deleteSubtitle(id: string, invalidateResponses: boolean): Promise<{ success: true }> {
 		return await runSafely(this, "delete", async () => {
 			// awaits: sequential — the cache and the in-flight extraction settle before the row is deleted
 			await subtitleInfoCache.invalidateAndWait(id);
@@ -259,7 +283,7 @@ export class SubtitlesService {
 			// the delete; drop what that read cached after the row is gone.
 			await subtitleInfoCache.invalidateAndWait(id);
 			subtitleContentCache.invalidate(id);
-			invalidateResponseBodies();
+			if (invalidateResponses) invalidateResponseBodies();
 
 			return { success: true };
 		});

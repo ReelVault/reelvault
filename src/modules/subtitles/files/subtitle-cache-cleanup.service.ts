@@ -1,10 +1,12 @@
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { chunk } from "@/utils/array/array.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { deleteFile } from "@/utils/filesystem/file.utils";
 import { getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
 import { scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
@@ -76,16 +78,21 @@ export async function cleanupOrphanSubtitleCaches(options: SubtitleCacheCleanupO
 		aged.map((file) => getFileNameWithoutExt(file.filePath)),
 		signal,
 	);
-	const orphanCandidates: string[] = [];
+	const orphanFiles = aged.filter((file) => !referencedIds.has(getFileNameWithoutExt(file.filePath)));
+	const orphanCandidates = orphanFiles.map((file) => file.filePath);
+	if (dryRun) return { scannedCount: files.length, deletedCount: 0, freedBytes: 0, orphanCandidates };
+
+	throwIfAborted(signal);
+	const removed = await mapConcurrent(
+		orphanFiles,
+		systemResourcesService.getIoConcurrency(),
+		async (file) => ((await deleteFile(file.filePath)) ? file : null),
+		signal,
+	);
 	let deletedCount = 0;
 	let freedBytes = 0;
-	for (const file of aged) {
-		throwIfAborted(signal);
-		if (referencedIds.has(getFileNameWithoutExt(file.filePath))) continue;
-
-		orphanCandidates.push(file.filePath);
-		if (dryRun) continue;
-		if (await deleteFile(file.filePath)) {
+	for (const file of removed) {
+		if (file !== null) {
 			deletedCount++;
 			freedBytes += file.size;
 		}

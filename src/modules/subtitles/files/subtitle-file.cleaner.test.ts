@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { SubtitleFileCleaner } from "./subtitle-file.cleaner";
 
-function createCleaner({ subtitlesPath = "/data/subtitles" }: { subtitlesPath?: string } = {}) {
+function createCleaner({ subtitlesPath = "/data/subtitles", deleted = true }: { subtitlesPath?: string; deleted?: boolean } = {}) {
 	const deletedPaths: string[] = [];
 	const cleaner = new SubtitleFileCleaner({
 		deleteFile: (path) => {
 			deletedPaths.push(path);
 
-			return Promise.resolve(true);
+			return Promise.resolve(deleted);
 		},
+		getIoConcurrency: () => 4,
 		subtitlesPath: () => subtitlesPath,
 	});
 
@@ -82,5 +83,29 @@ describe("SubtitleFileCleaner", () => {
 		await cleaner.deleteExtractedVtt("../../etc/passwd");
 
 		expect(deletedPaths).toEqual([]);
+	});
+
+	test("attempts every location and resolves when no file exists on disk", async () => {
+		const { cleaner, deletedPaths } = createCleaner({ deleted: false });
+
+		await cleaner.deleteArtifacts("sub-missing", { type: "external", filePath: "/data/subtitles/movie.en.srt" }, "/media/Movies/movie.mkv");
+
+		expect(deletedPaths).toEqual([
+			"/data/subtitles/sub-missing.vtt",
+			"/data/subtitles/by-path/bf/bf6f1a2faebc629f714a91b7177ce4d848ef66bc03affd5ed7d06402c55b1d28/sub-missing.vtt",
+			"/media/Movies/.reelvault-subtitles/sub-missing.vtt",
+			"/data/subtitles/movie.en.srt",
+		]);
+	});
+
+	test("a failing rendition delete rejects with the underlying error", async () => {
+		const failure = new Error("disk gone");
+		const cleaner = new SubtitleFileCleaner({
+			deleteFile: (path) => (path.includes("by-path") ? Promise.reject(failure) : Promise.resolve(true)),
+			getIoConcurrency: () => 4,
+			subtitlesPath: () => "/data/subtitles",
+		});
+
+		await expect(cleaner.deleteArtifacts("sub-err", { type: "embedded", filePath: null }, "/media/Movies/movie.mkv")).rejects.toBe(failure);
 	});
 });
