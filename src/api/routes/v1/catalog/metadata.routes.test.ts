@@ -7,6 +7,8 @@ import { meSeriesRoutes } from "@/api/routes/v1/users/me-series.routes";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-summaries.writer";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
+import { workerService } from "@/workers/worker.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertCollections,
@@ -935,4 +937,53 @@ test("GET /v1/metadata accepts the exact offset ceiling and refuses one row past
 	} finally {
 		query.mockRestore();
 	}
+});
+
+function refreshRequest(scope: string): Request {
+	return new Request("http://localhost/metadata/show-1/refresh", {
+		method: "POST",
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1", "content-type": "application/json" },
+		body: JSON.stringify({ scope }),
+	});
+}
+
+test("a full title refresh queues one operation and answers 202 with its id", async () => {
+	stubSignedInSession("user-1", "admin");
+	workerService.registry.register(metadataRefreshWorker);
+	try {
+		const response = await app.handle(refreshRequest("all"));
+		const operations = await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+		const jobs = await client().select({ data: schema.workerJobs.data }).from(schema.workerJobs);
+
+		expect(response.status).toBe(202);
+		expect(await response.json()).toEqual({ success: true, operationId: operations[0]?.id, status: "pending" });
+		expect(jobs.map((job) => JSON.parse(job.data) as unknown)).toEqual([{ metadataId: "show-1", scope: "all" }]);
+	} finally {
+		workerService.registry.unregister(metadataRefreshWorker.id);
+	}
+});
+
+test("an artwork-only title refresh queues one operation and answers 202 with its id", async () => {
+	stubSignedInSession("user-1", "admin");
+	workerService.registry.register(metadataRefreshWorker);
+	try {
+		const response = await app.handle(refreshRequest("images"));
+		const operations = await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+		const jobs = await client().select({ data: schema.workerJobs.data }).from(schema.workerJobs);
+
+		expect(response.status).toBe(202);
+		expect(await response.json()).toEqual({ success: true, operationId: operations[0]?.id, status: "pending" });
+		expect(jobs.map((job) => JSON.parse(job.data) as unknown)).toEqual([{ metadataId: "show-1", scope: "images" }]);
+	} finally {
+		workerService.registry.unregister(metadataRefreshWorker.id);
+	}
+});
+
+test("a title refresh refuses an unknown scope", async () => {
+	stubSignedInSession("user-1", "admin");
+
+	const response = await app.handle(refreshRequest("everything"));
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
 });

@@ -1,4 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.runtime";
 import { invalidateCatalogListsInBackground } from "@/utils/cache/response-body.cache";
 import { withDomainError } from "@/utils/errors/domain.errors";
@@ -12,6 +14,8 @@ export type MetadataRefreshTrigger = "explicit" | "scan" | "scheduled" | "bulk";
 export interface MetadataRefreshData {
 	metadataId: string;
 	trigger?: MetadataRefreshTrigger | undefined;
+	/** `images` refreshes only the artwork; absent or `all` is the full title refresh. */
+	scope?: "all" | "images" | undefined;
 }
 
 export interface MetadataRefreshResult {
@@ -34,6 +38,14 @@ export async function refreshMetadataTask(data: MetadataRefreshData, context: Ap
 		`Metadata refresh failed: ${data.metadataId}`,
 		async () => {
 			context.signal?.throwIfAborted();
+
+			if (data.scope === "images") {
+				await metadataService.refreshImages(data.metadataId, { force: true }, context.signal);
+				invalidateCatalogListsInBackground();
+				const title = await metadataRepository.findProviderDetails(data.metadataId);
+
+				return { metadataId: data.metadataId, providerId: title?.primaryProviderId ?? title?.providers[0]?.name ?? "" };
+			}
 
 			const result = await metadataRefreshService.refresh(data.metadataId, {
 				trigger: data.trigger,

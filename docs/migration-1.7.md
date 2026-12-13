@@ -139,7 +139,7 @@ A coverage test compares the left column with the old route table and the right 
 | `GET /metadata/:id/details-view`                                                        | ✗                                                                                                                    |
 | `PATCH /metadata/:id`, `DELETE /metadata/:id`                                           | =                                                                                                                    |
 | `POST /metadata/bulk-delete`                                                            | =                                                                                                                    |
-| `POST /metadata/:id/refresh-images`, `POST /metadata/bulk-refresh-images`               | `POST /metadata/:id/refresh` `{ scope: "all" \| "images" }`, `POST /metadata/bulk-refresh`                           |
+| `POST /metadata/:id/refresh-images`, `POST /metadata/bulk-refresh-images`               | `POST /metadata/:id/refresh` `{ scope: "all" \| "images" }`                                                          |
 | `POST /admin/refresh-metadata`                                                          | ✗ (= `POST /metadata/:id/refresh`)                                                                                   |
 | `POST /metadata/:id/rematch`                                                            | =                                                                                                                    |
 | `POST /metadata/:id/providers`                                                          | `POST /metadata/:id/provider-links`                                                                                  |

@@ -24,6 +24,7 @@
 - **The people list is core by default** - `GET /people` returns each person row and adds the image only when `include` asks for it.
 - **The watched history is core by default** - `GET /me/watched-history` returns the history row and adds its metadata, episode, season or backdrop only when `include` asks for them.
 - **Playback commands are a session action** - `POST /playback-sessions/:id/commands` replaces `/events/playback-sessions/:id/command`, and the old path stays served for 1.6 clients.
+- **A title refresh is one queued action** - `POST /metadata/:id/refresh` takes `scope: all | images` and answers the queued operation, replacing the image-only and admin refresh routes.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
 - **The watchlist reports its per-type totals** - `GET /me/watchlist` carries `counts` with the movie and show totals of the filtered list.

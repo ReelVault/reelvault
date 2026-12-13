@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.runtime";
 import {
 	getCachedResponseBody,
@@ -29,4 +31,15 @@ test("a metadata refresh flushes cached catalog lists but leaves unrelated respo
 
 	expect(getCachedResponseBody(listKey)).toBeUndefined();
 	expect(getCachedResponseBody(unrelatedKey)).toEqual(body);
+});
+
+test("an images-scope refresh refreshes only the artwork and answers the title's primary provider", async () => {
+	stubs.push(
+		stubMethod(metadataService, "refreshImages", () => Promise.resolve({ success: true })),
+		stubMethod(metadataRepository, "findProviderDetails", () => ({ primaryProviderId: "tmdb", providers: [{ name: "tmdb" }] })),
+		stubMethod(metadataRefreshService, "refresh", () => Promise.reject(new Error("full refresh must not run"))),
+	);
+	const result = await refreshMetadataTask({ metadataId: "m1", scope: "images" });
+
+	expect(result).toEqual({ metadataId: "m1", providerId: "tmdb" });
 });

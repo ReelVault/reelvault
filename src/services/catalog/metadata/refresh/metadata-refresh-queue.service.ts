@@ -22,6 +22,8 @@ const METADATA_REFRESH_BATCH_LIMIT = 5000;
 export interface MetadataRefreshQueueInput {
 	metadataId?: string | undefined;
 	metadataIds?: string[] | undefined;
+	/** Single-title scope only; the batch and refresh-all paths always refresh in full. */
+	scope?: "all" | "images" | undefined;
 }
 
 class MetadataRefreshQueueService {
@@ -37,7 +39,7 @@ class MetadataRefreshQueueService {
 				type: "metadata-refresh",
 				reference: { type: "metadata", id: metadataId },
 				label: "metadata refresh",
-				enqueue: (operationId) => enqueueMetadataRefresh({ metadataId }, { operationId }),
+				enqueue: (operationId) => enqueueMetadataRefresh({ metadataId, scope: input.scope }, { operationId }),
 			});
 			recordAuditSafe(
 				{

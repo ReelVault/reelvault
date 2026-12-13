@@ -1,3 +1,4 @@
+import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { isRecord } from "@/utils/types/type.utils";
 import {
 	bodyField,
@@ -140,6 +141,42 @@ function smartTarget(p: RequestParts, dryRun: boolean): Target {
 	return { method: "POST", path: "/me/downloads/bulk-create", body: { ...body, scope: "next-episodes", dryRun } };
 }
 
+/** The admin system read answers only an administrator, so a legacy refresh checks it before running synchronously. */
+async function adminGuard(request: Request, dispatch: Dispatch): Promise<Response | undefined> {
+	const guard = await dispatch(targetRequest(request, { method: "GET", path: "/admin/system" }, NO_BYTES, { parseAnswer: true }));
+
+	return guard.ok ? undefined : guard;
+}
+
+/** 1.6 refreshed one title's artwork synchronously; 1.7 queues that refresh, so the legacy route runs it itself. */
+async function refreshImagesLegacy(request: Request, parts: RequestParts, dispatch: Dispatch): Promise<Response> {
+	const refused = await adminGuard(request, dispatch);
+	if (refused) return refused;
+
+	const force = bodyField(parts.body, "force");
+	const result = await metadataService.refreshImages(
+		param(parts, "metadataId"),
+		{ force: typeof force === "boolean" ? force : true },
+		request.signal,
+	);
+
+	return jsonResponse(result);
+}
+
+/** 1.6 refreshed several titles' artwork synchronously, reporting each id; 1.7 has no bulk artwork route, so this runs it itself. */
+async function bulkRefreshImagesLegacy(request: Request, parts: RequestParts, dispatch: Dispatch): Promise<Response> {
+	const refused = await adminGuard(request, dispatch);
+	if (refused) return refused;
+
+	const ids = bodyField(parts.body, "ids");
+	const result = await metadataService.refreshImagesMany(
+		Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [],
+		request.signal,
+	);
+
+	return jsonResponse(result);
+}
+
 /** The 1.6 routes of titles: statuses, search, subtitle delays, smart downloads and the watchlist toggle. */
 export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	{
@@ -214,4 +251,6 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 		reply: sidecarAssetsReply,
 	},
 	{ method: "POST", from: "/me/watchlist/toggle", run: toggleWatchlist },
+	{ method: "POST", from: "/metadata/:metadataId/refresh-images", run: refreshImagesLegacy },
+	{ method: "POST", from: "/metadata/bulk-refresh-images", run: bulkRefreshImagesLegacy },
 ];

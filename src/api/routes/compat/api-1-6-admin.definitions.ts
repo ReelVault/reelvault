@@ -1,5 +1,24 @@
+import {
+	type MetadataRefreshQueueInput,
+	metadataRefreshQueueService,
+} from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
-import { type Composed, enc, jsonOf, jsonResponse, moved, type Rewrite, successReply, withBody } from "./api-1-6.utils";
+import {
+	bodyField,
+	type Composed,
+	type Dispatch,
+	enc,
+	jsonOf,
+	jsonResponse,
+	moved,
+	NO_BYTES,
+	type RequestParts,
+	type Rewrite,
+	successReply,
+	targetRequest,
+	withBody,
+} from "./api-1-6.utils";
 import { composeDashboardView } from "./api-1-6-dashboard.utils";
 
 const DRY_RUN = withBody({ dryRun: true });
@@ -10,6 +29,23 @@ async function userFullReply(response: Response): Promise<Response> {
 	const { profiles, ...user } = await jsonOf(response);
 
 	return jsonResponse({ user, profiles: Array.isArray(profiles) ? profiles : [] });
+}
+
+/** 1.6 queued a title, batch or full-catalog refresh at `/admin/refresh-metadata`; 1.7 queues one title at its own route. */
+async function refreshMetadataLegacy(request: Request, parts: RequestParts, dispatch: Dispatch): Promise<Response> {
+	const guard = await dispatch(targetRequest(request, { method: "GET", path: "/admin/system" }, NO_BYTES, { parseAnswer: true }));
+	if (!guard.ok) return guard;
+
+	const input: MetadataRefreshQueueInput = {};
+	const metadataId = bodyField(parts.body, "metadataId");
+	if (typeof metadataId === "string") input.metadataId = metadataId;
+	const metadataIds = bodyField(parts.body, "metadataIds");
+	if (Array.isArray(metadataIds)) input.metadataIds = metadataIds.filter((id): id is string => typeof id === "string");
+	const task = await metadataRefreshQueueService.queue(input, { headers: request.headers });
+	if (!task)
+		throw new DomainError("internal", "Metadata refresh operation was not created", { code: "admin.metadata.refresh_not_created" });
+
+	return jsonResponse({ success: true, operationId: task.operationId, status: "pending" }, 202);
 }
 
 /** The 1.6 admin routes of accounts, jobs, system diagnostics, settings, updates and storage. */
@@ -47,6 +83,7 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("POST", "/admin/ffmpeg-capabilities/refresh", "/admin/system/ffmpeg/refresh"),
 	moved("GET", "/admin/network/remote-access", "/admin/system/remote-access"),
 	moved("GET", "/admin/filesystem/browse", "/admin/directories"),
+	{ method: "POST", from: "/admin/refresh-metadata", run: refreshMetadataLegacy },
 	moved("GET", "/admin/logs/files", "/admin/log-files"),
 	// Settings previews are dry runs of the real action.
 	moved("POST", "/admin/settings/import/preview", "/admin/settings/import", { body: DRY_RUN }),

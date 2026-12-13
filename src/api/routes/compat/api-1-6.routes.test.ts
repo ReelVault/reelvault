@@ -4,7 +4,10 @@ import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.mi
 import { apiRouter } from "@/api/routes/api.routes";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
+import { providerService } from "@/plugins/capabilities/provider.service";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
+import { workerService } from "@/workers/worker.service";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
@@ -12,8 +15,10 @@ import {
 	insertLibraryPaths,
 	insertMediaFiles,
 	insertMetadata,
+	insertMetadataProviders,
 	insertNotifications,
 	insertProfiles,
+	insertProviders,
 	insertUsers,
 	insertWorkerOperations,
 	selectNotifications,
@@ -526,4 +531,57 @@ test("the 1.6 scan-progress and health routes refuse a caller without a session"
 	const health = await legacy("GET", "/libraries/health", undefined, null);
 
 	expect([scanProgress.status, health.status]).toEqual([401, 401]);
+});
+
+/** The seeded movie linked to a provider whose details carry no artwork to download. */
+async function seedProviderMovie(): Promise<void> {
+	await seedMovie();
+	await insertProviders(client(), { id: "provider-tmdb", stableKey: "tmdb", name: "tmdb", entityType: "movie", externalId: "42" });
+	await insertMetadataProviders(client(), { metadataId: MOVIE_ID, providerId: "provider-tmdb" });
+	stubs.push(
+		stubMethod(providerService, "fetchDetailsByProvider", () => ({
+			posterPath: null,
+			backdropPath: null,
+			logoPath: null,
+			seasons: [],
+		})),
+	);
+}
+
+test("the 1.6 admin refresh-metadata queues the title and answers the queued operation with a deprecation flag", async () => {
+	const cookie = await signInLegacyAdmin("admin-refresh", "profile-admin-refresh", "admin-refresh-test");
+	await seedMovie();
+	workerService.registry.register(metadataRefreshWorker);
+	try {
+		const response = await legacy("POST", "/admin/refresh-metadata", { metadataId: MOVIE_ID }, cookie);
+		const operations = await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+
+		expect(response.status).toBe(202);
+		expect(response.headers.get("deprecation")).toBe("true");
+		expect(await response.json()).toEqual({ success: true, operationId: operations[0]?.id, status: "pending" });
+	} finally {
+		workerService.registry.unregister(metadataRefreshWorker.id);
+	}
+});
+
+test("the 1.6 refresh-images route refreshes the artwork synchronously and answers { success }", async () => {
+	const cookie = await signInLegacyAdmin("admin-images", "profile-admin-images", "admin-images-test");
+	await seedProviderMovie();
+
+	const response = await legacy("POST", `/metadata/${MOVIE_ID}/refresh-images`, {}, cookie);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({ success: true });
+});
+
+test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and reports each title", async () => {
+	const cookie = await signInLegacyAdmin("admin-bulk-images", "profile-admin-bulk-images", "admin-bulk-images-test");
+	await seedProviderMovie();
+
+	const response = await legacy("POST", "/metadata/bulk-refresh-images", { ids: [MOVIE_ID] }, cookie);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });

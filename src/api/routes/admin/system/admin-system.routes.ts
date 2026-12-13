@@ -18,7 +18,6 @@ import {
 import { t } from "elysia";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { RefreshMetadataSchema } from "@/api/routes/admin/admin.schema";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
 import { BinaryResponseSchema, ClampedNumeric, paginationQueryFields, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { OperationIdParams } from "@/api/schemas/common/route-params.schema";
@@ -30,7 +29,6 @@ import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
 import { getMaintenanceStatus } from "@/services/admin/database/maintenance-progress.publisher";
 import { browseFilesystem } from "@/services/admin/filesystem/filesystem.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
-import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { getWebhookConfig, setWebhookConfig } from "@/services/notifications/delivery/notification-webhook.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -72,7 +70,6 @@ const ImageCachePurgePreviewSchema = t.Object({
 
 export const adminSystemRoutes = adminShell()
 	.model({
-		"admin.refreshMetadata": RefreshMetadataSchema,
 		"admin.stats": AdminStatsSchema,
 		"admin.audit": PaginatedResponseSchema(ProjectedResponseSchema(AdminAuditEntrySchema)),
 		"admin.filesystemBrowse": AdminFilesystemBrowseSchema,
@@ -235,28 +232,6 @@ export const adminSystemRoutes = adminShell()
 			},
 			detail: {
 				description: "Queue a sweep that removes orphan metadata records without linked media files.",
-			},
-		},
-	)
-	.post(
-		"/refresh-metadata",
-		async ({ body, status, actor }) => {
-			const task = await metadataRefreshQueueService.queue(body, actor);
-			if (!task)
-				throw new DomainError("internal", "Metadata refresh operation was not created", { code: "admin.metadata.refresh_not_created" });
-
-			return status(202, {
-				success: true,
-				operationId: task.operationId,
-				status: "pending",
-			});
-		},
-		{
-			rateLimit: routeLimit("admin-metadata-refresh", 5),
-			body: "admin.refreshMetadata",
-			response: { ...ROUTE_ERRORS.ADMIN, 202: OperationQueuedResponseSchema },
-			detail: {
-				description: "Manually trigger a metadata refresh task for one metadata entry.",
 			},
 		},
 	)

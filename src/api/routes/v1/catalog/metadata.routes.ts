@@ -1,8 +1,6 @@
 import {
 	BulkDeleteBodySchema,
 	BulkDeleteResultSchema,
-	BulkRefreshBodySchema,
-	BulkRefreshResultSchema,
 	CreateMetadataSchema,
 	DiscoverMetadataSchema,
 	FacetResultsSchema,
@@ -19,9 +17,11 @@ import {
 	MetadataImageTypesQuerySchema,
 	MetadataListItemSchema,
 	MetadataPageFragmentSchema,
+	MetadataRefreshBodySchema,
 	MetadataSchema,
 	MetadataSortingSchema,
 	MetadataStateSchema,
+	OperationQueuedResponseSchema,
 	PageResponseSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
@@ -43,9 +43,11 @@ import { metadataActionsFromCounts, toResourceActionContext, withActions } from 
 import { collectionsService } from "@/services/catalog/collections.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
+import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { seasonsService } from "@/services/catalog/seasons.service";
 import { mediaService as mediaFilesService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 const TITLE_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_INCLUDES);
 
@@ -396,6 +398,34 @@ export const metadataRoutes = new Elysia({
 			},
 		},
 	)
+	.post(
+		"/:metadataId/refresh",
+		async ({ params, body, user, request, status }) => {
+			const task = await metadataRefreshQueueService.queue(
+				{ metadataId: params.metadataId, scope: body.scope },
+				actorContext({ user, request }),
+			);
+			if (!task)
+				throw new DomainError("internal", "Metadata refresh operation was not created", { code: "admin.metadata.refresh_not_created" });
+
+			return status(202, {
+				success: true,
+				operationId: task.operationId,
+				status: "pending",
+			});
+		},
+		{
+			rateLimit: routeLimit("metadata-refresh", 10),
+			adminOnly: true,
+			params: MetadataIdParams,
+			body: MetadataRefreshBodySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 202: OperationQueuedResponseSchema },
+			detail: {
+				description:
+					"Queue a refresh of one title: `scope: all` refreshes the title and its artwork, `scope: images` refreshes only the artwork. Both answer 202 with the queued operation.",
+			},
+		},
+	)
 	.delete(
 		"/:metadataId",
 		async ({ params, user, request, set }) => {
@@ -464,35 +494,6 @@ export const metadataRoutes = new Elysia({
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkDeleteResultSchema },
 			detail: {
 				description: "Remove up to 50 titles in turn. A title is held back while a stream plays one of its files, unless force is set.",
-			},
-		},
-	)
-	.post("/bulk-refresh-images", async ({ body, request }) => await metadataService.refreshImagesMany(body.ids, request.signal), {
-		adminOnly: true,
-		rateLimit: routeLimit("metadata-bulk-refresh-images", 30),
-		body: BulkRefreshBodySchema,
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkRefreshResultSchema },
-		detail: {
-			description:
-				"Force-refresh the posters, backdrops and logos of up to 50 titles in turn. Each id reports its own outcome, so one failure does not stop the others.",
-		},
-	})
-	.post(
-		"/:metadataId/refresh-images",
-		async ({ params, body, request }) =>
-			await metadataService.refreshImages(params.metadataId, { force: body?.force ?? true }, request.signal),
-		{
-			rateLimit: routeLimit("metadata-refresh-images", 10),
-			adminOnly: true,
-			params: MetadataIdParams,
-			body: t.Optional(
-				t.Object({
-					force: t.Optional(t.Boolean()),
-				}),
-			),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
-			detail: {
-				description: "Force download and refresh posters, backdrops, logos, and child images from linked provider.",
 			},
 		},
 	);
