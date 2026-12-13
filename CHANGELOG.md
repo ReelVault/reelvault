@@ -178,6 +178,7 @@
 
 ### Performance
 
+- **A large sidecar no longer delays the probe** – the probe starts in parallel with the sidecar read: **40.3 → 30.2 ms** per file with an 840 KB NFO and a 30 ms probe, with identical outcomes.
 - **Discovery skips four repeated steps** – canonical entries reused, the confinement root prepared once, one glob scan, and provider tags read only from bracketed parts: **8.3–8.8 → 5.0–5.5 ms** per 20,000 files (−38%), with identical results.
 - **The legacy details view computes actions once** – no second dispatch: **0.72 → 0.40 ms** per miss (−42%) and **0.31 → 0.064 ms** per cached hit (−79%), with byte-identical bodies.
 - **Unread notification pages reuse the unread count** – the page total comes from the existing count cache when the filter matches: **6.72 ms → 66 µs** at 100k notifications (171 → 85 µs at 1k), with exact counts everywhere else.

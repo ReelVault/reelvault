@@ -313,17 +313,32 @@ class MediaFileProcessor {
 					pathPolicyEntries: options.pathPolicyEntries,
 				});
 
-			const sidecar = await this.readSidecarHint(filePath, recognition.type, options.pathPolicyEntries);
-			const [probeResult, metadataResult] = await Promise.allSettled([
-				this.probeOrSkip(filePath, fileName, signal),
-				this.metadataMatcher.checkMetadata({
-					type: recognition.type,
-					parsed: recognition.identity,
-					sidecar,
-					signal,
-					scheduling,
-					libraryId: options.libraryId,
-				}),
+			// Start the probe beside the sidecar read so a large NFO parse does not
+			// serialize ahead of it; the metadata check still waits for the sidecar.
+			// The probe settlement is captured up front so it is collected even
+			// when the sidecar read fails below.
+			const probeSettledPromise = Promise.allSettled([this.probeOrSkip(filePath, fileName, signal)]);
+
+			let sidecar: SidecarMetadataHint | undefined;
+			try {
+				sidecar = await this.readSidecarHint(filePath, recognition.type, options.pathPolicyEntries);
+			} catch (error) {
+				await probeSettledPromise;
+				throw error;
+			}
+
+			const [[probeResult], [metadataResult]] = await Promise.all([
+				probeSettledPromise,
+				Promise.allSettled([
+					this.metadataMatcher.checkMetadata({
+						type: recognition.type,
+						parsed: recognition.identity,
+						sidecar,
+						signal,
+						scheduling,
+						libraryId: options.libraryId,
+					}),
+				]),
 			]);
 			throwIfAborted(signal);
 

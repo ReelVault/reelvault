@@ -1,6 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { sleep } from "bun";
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
+import {
+	readSidecarMetadataHint as actualReadSidecarMetadataHint,
+	type SidecarMetadataHint,
+} from "@/modules/metadata-sidecars/files/local-sidecar.reader";
 import { recognitionService } from "@/modules/recognition/recognition.service";
+import { extractPathProviderIds as actualExtractPathProviderIds } from "@/modules/recognition/utils/recognition.utils";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { getFileStats as actualGetFileStats } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
@@ -17,6 +23,22 @@ const realGetFileStats = actualGetFileStats;
 let getFileStatsImpl: (path: string) => Promise<unknown> = realGetFileStats;
 mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	getFileStats: (path: string) => getFileStatsImpl(path),
+});
+
+// The sidecar read and the path-identifier extraction are controllable so a
+// test can hold the sidecar open while asserting when the probe starts. Both
+// delegates run the real implementations unless a test replaces them.
+const realReadSidecarMetadataHint = actualReadSidecarMetadataHint;
+const realExtractPathProviderIds = actualExtractPathProviderIds;
+
+let readSidecarImpl: typeof actualReadSidecarMetadataHint = realReadSidecarMetadataHint;
+let extractPathIdsImpl: typeof actualExtractPathProviderIds = realExtractPathProviderIds;
+
+mockModuleWithRealExports("@/modules/metadata-sidecars/files/local-sidecar.reader", {
+	readSidecarMetadataHint: (...args: Parameters<typeof actualReadSidecarMetadataHint>) => readSidecarImpl(...args),
+});
+mockModuleWithRealExports("@/modules/recognition/utils/recognition.utils", {
+	extractPathProviderIds: (...args: Parameters<typeof actualExtractPathProviderIds>) => extractPathIdsImpl(...args),
 });
 
 // Recognition parses the real file names and the duplicate check reads the test database.
@@ -51,6 +73,8 @@ function stubPhysicalFile(): void {
 
 beforeEach(() => {
 	checkMetadataCalls = [];
+	readSidecarImpl = realReadSidecarMetadataHint;
+	extractPathIdsImpl = realExtractPathProviderIds;
 	stubMetadata(() => ({ metadataId: "meta-1", movieId: "mov-1", episodeId: null }));
 });
 
@@ -381,4 +405,161 @@ describe("mediaFileProcessor.process multi-episode files", () => {
 			expect(processed?.additionalTargets).toBeUndefined();
 		},
 	);
+});
+
+const threadedEntries = [{ id: "p1", libraryId: "l1", path: "/media", isActive: true }];
+const episodePath = "/media/Show/Season 1/Show.S01E01.mkv";
+
+describe("mediaFileProcessor.process sidecar and probe ordering", () => {
+	test("starts the probe before the sidecar read settles and passes the released sidecar to metadata resolution", async () => {
+		stubPhysicalFile();
+		let probeStarted = false;
+		stubs.push(
+			stubMethod(videoParser, "probe", () => {
+				probeStarted = true;
+
+				return Promise.resolve(validProbe);
+			}),
+		);
+		let releaseSidecar: ((hint: SidecarMetadataHint | undefined) => void) | undefined;
+		readSidecarImpl = () =>
+			new Promise<SidecarMetadataHint | undefined>((resolve) => {
+				releaseSidecar = resolve;
+			});
+
+		const pending = mediaFileProcessor.process("tv_show", episodePath, true, { pathPolicyEntries: threadedEntries });
+		await waitFor(() => probeStarted);
+		expect(checkMetadataCalls).toEqual([]);
+
+		releaseSidecar?.({ identifiers: { tmdb: "4242" }, title: "Sidecar Title" });
+		const result = await pending;
+
+		expect(result).toMatchObject({
+			metadataId: "meta-1",
+			movieId: "mov-1",
+			episodeId: null,
+			fileName: "Show.S01E01.mkv",
+			duration: 90,
+			size: 12_345,
+			sourceMtimeMs: 1234,
+		});
+		expect(checkMetadataCalls.map((call) => call.sidecar)).toEqual([{ identifiers: { tmdb: "4242" }, title: "Sidecar Title" }]);
+		expect(checkMetadataCalls.map((call) => call.parsed)).toEqual([
+			{ title: "Show", type: "episode", year: undefined, season: 1, episode: 1, episodeEnd: undefined },
+		]);
+	});
+
+	test("degrades a sidecar read failure to no hint and still imports the probed file", async () => {
+		stubPhysicalFile();
+		readSidecarImpl = () => Promise.reject(new Error("nfo unreadable"));
+
+		const result = await mediaFileProcessor.process("tv_show", episodePath, true, { pathPolicyEntries: threadedEntries });
+
+		expect(result).toMatchObject({ metadataId: "meta-1", movieId: "mov-1", episodeId: null, fileName: "Show.S01E01.mkv", duration: 90 });
+		expect(checkMetadataCalls.map((call) => call.sidecar)).toEqual([undefined]);
+	});
+
+	test("reports probe_failed when the probe, the sidecar and metadata resolution all fail", async () => {
+		stubPhysicalFile();
+		stubs.push(stubMethod(videoParser, "probe", () => Promise.resolve(null)));
+		readSidecarImpl = () => Promise.reject(new Error("nfo unreadable"));
+		resolveMetadata = () => Promise.reject(new Error("provider timeout"));
+
+		const result = await mediaFileProcessor.process("tv_show", episodePath, true, { pathPolicyEntries: threadedEntries });
+
+		expect(result).toEqual({ skipReason: "probe_failed", fileName: "Show.S01E01.mkv" });
+		expect(checkMetadataCalls.map((call) => call.sidecar)).toEqual([undefined]);
+	});
+});
+
+describe("mediaFileProcessor.process sidecar failure and cancellation", () => {
+	test("awaits the probe before propagating a sidecar failure that escapes the read fallback", async () => {
+		stubPhysicalFile();
+		let probeStarted = false;
+		let extractAttempted = false;
+		let releaseProbe: ((value: FFProbeResult | null) => void) | undefined;
+		stubs.push(
+			stubMethod(videoParser, "probe", () => {
+				probeStarted = true;
+
+				return new Promise<FFProbeResult | null>((resolve) => {
+					releaseProbe = resolve;
+				});
+			}),
+		);
+		extractPathIdsImpl = () => {
+			extractAttempted = true;
+			throw new Error("path identifiers exploded");
+		};
+
+		const pending = mediaFileProcessor.process("tv_show", episodePath, true, { pathPolicyEntries: threadedEntries });
+		let settled = false;
+		const tracked = pending.then(
+			() => {
+				settled = true;
+			},
+			() => {
+				settled = true;
+			},
+		);
+		await waitFor(() => probeStarted);
+		await waitFor(() => extractAttempted);
+		await sleep(25);
+		expect(settled).toBe(false);
+		expect(checkMetadataCalls).toEqual([]);
+
+		releaseProbe?.(validProbe);
+		await expect(pending).rejects.toMatchObject({ category: "internal", code: "media.processing_failed" });
+		await tracked;
+		expect(settled).toBe(true);
+		expect(checkMetadataCalls).toEqual([]);
+	});
+
+	test("propagates cancellation when the signal aborts during the sidecar read", async () => {
+		stubPhysicalFile();
+		let releaseSidecar: ((hint: SidecarMetadataHint | undefined) => void) | undefined;
+		readSidecarImpl = () =>
+			new Promise<SidecarMetadataHint | undefined>((resolve) => {
+				releaseSidecar = resolve;
+			});
+		const controller = new AbortController();
+
+		const pending = mediaFileProcessor.process("tv_show", episodePath, true, {
+			pathPolicyEntries: threadedEntries,
+			signal: controller.signal,
+		});
+		await waitFor(() => releaseSidecar !== undefined);
+		controller.abort();
+		releaseSidecar?.({ identifiers: { tmdb: "4242" } });
+
+		await expect(pending).rejects.toMatchObject({ name: "CancellationError" });
+		expect(checkMetadataCalls.map((call) => call.sidecar)).toEqual([{ identifiers: { tmdb: "4242" } }]);
+	});
+
+	test("propagates cancellation when the signal aborts during the probe", async () => {
+		stubPhysicalFile();
+		let probeStarted = false;
+		let releaseProbe: ((value: FFProbeResult | null) => void) | undefined;
+		stubs.push(
+			stubMethod(videoParser, "probe", () => {
+				probeStarted = true;
+
+				return new Promise<FFProbeResult | null>((resolve) => {
+					releaseProbe = resolve;
+				});
+			}),
+		);
+		const controller = new AbortController();
+
+		const pending = mediaFileProcessor.process("tv_show", episodePath, true, {
+			pathPolicyEntries: threadedEntries,
+			signal: controller.signal,
+		});
+		await waitFor(() => probeStarted);
+		controller.abort();
+		releaseProbe?.(validProbe);
+
+		await expect(pending).rejects.toMatchObject({ name: "CancellationError" });
+		expect(checkMetadataCalls).toHaveLength(1);
+	});
 });
