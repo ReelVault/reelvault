@@ -185,16 +185,26 @@ const overrides = {
 		if (crewLocked) validCrew = [];
 		const credits = [...validCast, ...validCrew];
 
-		const creditsByExternalId = new Map<string, (typeof credits)[number]>();
+		// The person id and stable key depend only on (provider, external id): resolve them once per distinct
+		// person here and thread them through the people upsert, the cast/crew rows and the image list below.
+		const creditsByExternalId = new Map<string, { credit: (typeof credits)[number]; personId: string; stableKey: string }>();
 		for (const credit of credits) {
 			const externalId = credit.id.trim();
 			const current = creditsByExternalId.get(externalId);
-			if (!current || (!current.profilePath && credit.profilePath)) creditsByExternalId.set(externalId, credit);
+			if (!current) {
+				creditsByExternalId.set(externalId, {
+					credit,
+					personId: createProviderPersonId(providerName, externalId),
+					stableKey: createProviderStableKey({ providerName, entityType: "person", externalId }),
+				});
+			} else if (!current.credit.profilePath && credit.profilePath) {
+				creditsByExternalId.set(externalId, { ...current, credit });
+			}
 		}
 
-		const peopleValues = [...creditsByExternalId].map(([externalId, credit]) => ({
-			id: createProviderPersonId(providerName, externalId),
-			stableKey: createProviderStableKey({ providerName, entityType: "person", externalId }),
+		const peopleValues = [...creditsByExternalId].map(([externalId, { credit, personId, stableKey }]) => ({
+			id: personId,
+			stableKey,
 			name: credit.name.trim(),
 			popularity: credit.popularity,
 			gender: credit.gender,
@@ -203,35 +213,38 @@ const overrides = {
 		}));
 		await upsertChangedPeople(peopleValues, tx);
 
-		const uniqueCast = [
-			...toMap(validCast, (credit) => `${createProviderPersonId(providerName, credit.id.trim())}:${credit.role}`).values(),
-		];
-		const uniqueCrew = [
-			...toMap(validCrew, (credit) => `${createProviderPersonId(providerName, credit.id.trim())}:${credit.job}`).values(),
-		];
+		const resolvedCast = validCast.map((credit) => {
+			const externalId = credit.id.trim();
 
-		const castValues = uniqueCast.map((credit) => ({
+			return { credit, personId: creditsByExternalId.get(externalId)?.personId ?? createProviderPersonId(providerName, externalId) };
+		});
+		const uniqueCast = [...toMap(resolvedCast, ({ credit, personId }) => `${personId}:${credit.role}`).values()];
+		const castValues = uniqueCast.map(({ credit, personId }) => ({
 			metadataId,
-			personId: createProviderPersonId(providerName, credit.id.trim()),
+			personId,
 			role: credit.role,
 			character: credit.character,
 			sortOrder: credit.order,
 		}));
 		await syncCastRows(metadataId, castValues, castLocked, tx);
 
-		const crewValues = uniqueCrew.map((credit) => ({
+		const resolvedCrew = validCrew.map((credit) => {
+			const externalId = credit.id.trim();
+
+			return { credit, personId: creditsByExternalId.get(externalId)?.personId ?? createProviderPersonId(providerName, externalId) };
+		});
+		const uniqueCrew = [...toMap(resolvedCrew, ({ credit, personId }) => `${personId}:${credit.job}`).values()];
+		const crewValues = uniqueCrew.map(({ credit, personId }) => ({
 			metadataId,
-			personId: createProviderPersonId(providerName, credit.id.trim()),
+			personId,
 			job: credit.job,
 			department: credit.department,
 		}));
 		await syncCrewRows(metadataId, crewValues, crewLocked, tx);
 
-		return [...creditsByExternalId].flatMap(([externalId, credit]) => {
-			const personId = createProviderPersonId(providerName, externalId);
-
-			return credit.profilePath ? [{ personId, url: credit.profilePath }] : [];
-		});
+		return [...creditsByExternalId].flatMap(([, { credit, personId }]) =>
+			credit.profilePath ? [{ personId, url: credit.profilePath }] : [],
+		);
 	},
 };
 
@@ -411,28 +424,54 @@ async function syncCrewRows(
 	await forEachChunked(crewValues, (values) => metadataRepository.insertCrew({ values, tx }));
 }
 
-/** Set equality over cast rows; same-key duplicates were already removed by the caller dedupe. */
+/**
+ * Set equality over cast rows. Stored rows are unique by (personId, role) — the metadata_cast primary
+ * key — so the nested map holds every stored row exactly once, and "the incoming row matches the stored
+ * row for its key" (with the same character/sortOrder normalization as the inserts) is the same
+ * predicate as tuple-set membership, in any order.
+ */
 function isSameCastRows(
 	existing: Array<{ personId: string; role: string; character: string | null; sortOrder: number }>,
 	incoming: Array<{ personId: string; role: string; character: string | undefined; sortOrder: number | undefined }>,
 ): boolean {
 	if (existing.length !== incoming.length) return false;
 
-	const existingKeys = new Set(existing.map((row) => JSON.stringify([row.personId, row.role, row.character, row.sortOrder])));
+	const existingByPerson = new Map<string, Map<string, (typeof existing)[number]>>();
+	for (const row of existing) {
+		let byRole = existingByPerson.get(row.personId);
+		if (!byRole) {
+			byRole = new Map<string, (typeof existing)[number]>();
+			existingByPerson.set(row.personId, byRole);
+		}
+		byRole.set(row.role, row);
+	}
 
-	return incoming.every((row) => existingKeys.has(JSON.stringify([row.personId, row.role, row.character ?? null, row.sortOrder ?? -1])));
+	return incoming.every((row) => {
+		const existingRow = existingByPerson.get(row.personId)?.get(row.role);
+		if (!existingRow) return false;
+
+		return existingRow.character === (row.character ?? null) && existingRow.sortOrder === (row.sortOrder ?? -1);
+	});
 }
 
-/** Set equality over crew rows; same-key duplicates were already removed by the caller dedupe. */
+/** Set equality over crew rows; stored rows are unique by (personId, job) — see isSameCastRows. */
 function isSameCrewRows(
 	existing: Array<{ personId: string; job: string; department: string }>,
 	incoming: Array<{ personId: string; job: string; department: string }>,
 ): boolean {
 	if (existing.length !== incoming.length) return false;
 
-	const existingKeys = new Set(existing.map((row) => JSON.stringify([row.personId, row.job, row.department])));
+	const existingByPerson = new Map<string, Map<string, string>>();
+	for (const row of existing) {
+		let byJob = existingByPerson.get(row.personId);
+		if (!byJob) {
+			byJob = new Map<string, string>();
+			existingByPerson.set(row.personId, byJob);
+		}
+		byJob.set(row.job, row.department);
+	}
 
-	return incoming.every((row) => existingKeys.has(JSON.stringify([row.personId, row.job, row.department])));
+	return incoming.every((row) => existingByPerson.get(row.personId)?.get(row.job) === row.department);
 }
 
 /**

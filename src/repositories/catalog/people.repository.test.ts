@@ -42,6 +42,47 @@ async function storedPerson(externalId: string) {
 	return person;
 }
 
+async function storedCastRows() {
+	const rows = await client()
+		.select({
+			metadataId: schema.metadataCast.metadataId,
+			personId: schema.metadataCast.personId,
+			role: schema.metadataCast.role,
+			character: schema.metadataCast.character,
+			sortOrder: schema.metadataCast.sortOrder,
+		})
+		.from(schema.metadataCast);
+
+	return rows.toSorted((a, b) => {
+		if (a.personId < b.personId) return -1;
+		if (a.personId > b.personId) return 1;
+		if (a.role < b.role) return -1;
+		if (a.role > b.role) return 1;
+
+		return 0;
+	});
+}
+
+async function storedCrewRows() {
+	const rows = await client()
+		.select({
+			metadataId: schema.metadataCrew.metadataId,
+			personId: schema.metadataCrew.personId,
+			job: schema.metadataCrew.job,
+			department: schema.metadataCrew.department,
+		})
+		.from(schema.metadataCrew);
+
+	return rows.toSorted((a, b) => {
+		if (a.personId < b.personId) return -1;
+		if (a.personId > b.personId) return 1;
+		if (a.job < b.job) return -1;
+		if (a.job > b.job) return 1;
+
+		return 0;
+	});
+}
+
 /** Counts rows an UPDATE naming `name` rewrites — the people_fts_update trigger fires on exactly those. */
 function trackNameUpdates(): void {
 	sqlite().run("CREATE TABLE people_name_updates (n INTEGER NOT NULL)");
@@ -222,6 +263,203 @@ describe("peopleRepository.processMetadataCredits upsert partitions", () => {
 		expect(person.popularity).toBe(2.5);
 		expect(person.updatedAt.getTime()).toBe(946_684_800_000);
 		expect(nameUpdateCount()).toBe(0);
+	});
+});
+
+describe("peopleRepository.processMetadataCredits cast and crew rows", () => {
+	test("the provider person id and stable key are the literals the cast, crew and image list share", async () => {
+		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+
+		const images = await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [{ ...CAST_CREDIT, profilePath: "/ann.jpg" }],
+			crew: [CREW_CREDIT],
+		});
+
+		const ann = await storedPerson("42");
+		expect(ann.id).toBe("db9698c8-a421-5794-b31f-714c83f286bf");
+		expect(ann.stableKey).toBe("v1:provider:person:746d6462:3432");
+		const ben = await storedPerson("77");
+		expect(ben.id).toBe("d4a006d1-8031-5bb3-a4f5-6fc21121f929");
+		expect(ben.stableKey).toBe("v1:provider:person:746d6462:3737");
+		expect(await storedCastRows()).toEqual([
+			{ metadataId: "title-1", personId: "db9698c8-a421-5794-b31f-714c83f286bf", role: "Actor", character: "Hero", sortOrder: 0 },
+		]);
+		expect(await storedCrewRows()).toEqual([
+			{ metadataId: "title-1", personId: "d4a006d1-8031-5bb3-a4f5-6fc21121f929", job: "Director", department: "Directing" },
+		]);
+		expect(images).toEqual([{ personId: "db9698c8-a421-5794-b31f-714c83f286bf", url: "/ann.jpg" }]);
+	});
+
+	test("a padded external id resolves to the same literal provider person as the unpadded id", async () => {
+		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [{ ...CAST_CREDIT, id: " 42 ", name: "  Ann Example  " }],
+		});
+
+		const ann = await storedPerson("42");
+		expect(ann.id).toBe("db9698c8-a421-5794-b31f-714c83f286bf");
+		expect(ann.name).toBe("Ann Example");
+		expect(ann.providerExternalId).toBe("42");
+		expect(await storedCastRows()).toEqual([
+			{ metadataId: "title-1", personId: "db9698c8-a421-5794-b31f-714c83f286bf", role: "Actor", character: "Hero", sortOrder: 0 },
+		]);
+	});
+
+	test("a new role for the same person replaces the stored cast row and keeps one person", async () => {
+		await processCredits();
+
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [{ ...CAST_CREDIT, role: "Cameo", character: "Old Man", order: 5 }],
+			crew: [CREW_CREDIT],
+		});
+
+		expect(await storedCastRows()).toEqual([
+			{ metadataId: "title-1", personId: "db9698c8-a421-5794-b31f-714c83f286bf", role: "Cameo", character: "Old Man", sortOrder: 5 },
+		]);
+		expect(await selectPeople(client())).toHaveLength(2);
+	});
+
+	test("a cast credit supplied after its role was removed stores the remaining roles only", async () => {
+		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+		const bobCast = { ...CAST_CREDIT, id: "43", name: "Bob Example", character: "Sidekick", order: 1 };
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [CAST_CREDIT, bobCast],
+			crew: [CREW_CREDIT],
+		});
+
+		await peopleRepository.processMetadataCredits({ metadataId: "title-1", providerName: "tmdb", cast: [CAST_CREDIT], crew: [] });
+
+		expect(await storedCastRows()).toEqual([
+			{ metadataId: "title-1", personId: "db9698c8-a421-5794-b31f-714c83f286bf", role: "Actor", character: "Hero", sortOrder: 0 },
+		]);
+		expect(await storedCrewRows()).toEqual([]);
+		expect(await selectPeople(client())).toHaveLength(3);
+	});
+
+	test("a duplicate cast credit leaves the last entry's row and the profiled entry's person", async () => {
+		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+
+		const images = await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [CAST_CREDIT, { ...CAST_CREDIT, name: "Ann Other", character: "Villain", order: 3, profilePath: "/ann2.jpg" }, CAST_CREDIT],
+			crew: [CREW_CREDIT, { ...CREW_CREDIT, department: "Production" }],
+		});
+
+		const ann = await storedPerson("42");
+		expect(ann.name).toBe("Ann Other");
+		expect(await storedCastRows()).toEqual([
+			{ metadataId: "title-1", personId: "db9698c8-a421-5794-b31f-714c83f286bf", role: "Actor", character: "Hero", sortOrder: 0 },
+		]);
+		expect(await storedCrewRows()).toEqual([
+			{ metadataId: "title-1", personId: "d4a006d1-8031-5bb3-a4f5-6fc21121f929", job: "Director", department: "Production" },
+		]);
+		expect(images).toEqual([{ personId: "db9698c8-a421-5794-b31f-714c83f286bf", url: "/ann2.jpg" }]);
+	});
+
+	test("the same external id under two providers stores two literal provider persons", async () => {
+		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+		await insertMetadata(client(), { id: "title-2", stableKey: "title-2", title: "Other Title", type: "movie", releaseDate: "2021-01-01" });
+
+		await peopleRepository.processMetadataCredits({ metadataId: "title-1", providerName: "tmdb", cast: [CAST_CREDIT] });
+		await peopleRepository.processMetadataCredits({ metadataId: "title-2", providerName: "imdb", cast: [CAST_CREDIT] });
+
+		const people = await selectPeople(client());
+		expect(people).toHaveLength(2);
+		expect(people.find((person) => person.providerName === "tmdb")?.id).toBe("db9698c8-a421-5794-b31f-714c83f286bf");
+		expect(people.find((person) => person.providerName === "tmdb")?.stableKey).toBe("v1:provider:person:746d6462:3432");
+		expect(people.find((person) => person.providerName === "imdb")?.id).toBe("8d1652c1-40fb-5b60-94ba-2281ad517d9c");
+		expect(people.find((person) => person.providerName === "imdb")?.stableKey).toBe("v1:provider:person:696d6462:3432");
+		expect(await storedCastRows()).toEqual([
+			{ metadataId: "title-2", personId: "8d1652c1-40fb-5b60-94ba-2281ad517d9c", role: "Actor", character: "Hero", sortOrder: 0 },
+			{ metadataId: "title-1", personId: "db9698c8-a421-5794-b31f-714c83f286bf", role: "Actor", character: "Hero", sortOrder: 0 },
+		]);
+	});
+});
+
+describe("peopleRepository.processMetadataCredits unchanged sets", () => {
+	test("an unchanged cast and crew set in a different order leaves the stored rows unrewritten", async () => {
+		await insertMetadata(client(), { id: "title-1", stableKey: "title-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+		const bobCast = { ...CAST_CREDIT, id: "43", name: "Bob Example", character: "Sidekick", order: 1 };
+		const wandaCrew = { ...CREW_CREDIT, id: "78", name: "Wanda Example", job: "Writer", department: "Writing" };
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [CAST_CREDIT, bobCast],
+			crew: [CREW_CREDIT, wandaCrew],
+		});
+		sqlite().run(
+			"CREATE TABLE cast_crew_rewrites (cast_dels INTEGER NOT NULL, cast_inss INTEGER NOT NULL, crew_dels INTEGER NOT NULL, crew_inss INTEGER NOT NULL)",
+		);
+		sqlite().run("INSERT INTO cast_crew_rewrites VALUES (0, 0, 0, 0)");
+		sqlite().run(
+			"CREATE TRIGGER cast_del_track AFTER DELETE ON metadata_cast BEGIN UPDATE cast_crew_rewrites SET cast_dels = cast_dels + 1; END",
+		);
+		sqlite().run(
+			"CREATE TRIGGER cast_ins_track AFTER INSERT ON metadata_cast BEGIN UPDATE cast_crew_rewrites SET cast_inss = cast_inss + 1; END",
+		);
+		sqlite().run(
+			"CREATE TRIGGER crew_del_track AFTER DELETE ON metadata_crew BEGIN UPDATE cast_crew_rewrites SET crew_dels = crew_dels + 1; END",
+		);
+		sqlite().run(
+			"CREATE TRIGGER crew_ins_track AFTER INSERT ON metadata_crew BEGIN UPDATE cast_crew_rewrites SET crew_inss = crew_inss + 1; END",
+		);
+
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [bobCast, CAST_CREDIT],
+			crew: [wandaCrew, CREW_CREDIT],
+		});
+
+		const counts = () => {
+			const [row] = sqlite()
+				.query<{ cast_dels: number; cast_inss: number; crew_dels: number; crew_inss: number }, []>(
+					"SELECT cast_dels, cast_inss, crew_dels, crew_inss FROM cast_crew_rewrites",
+				)
+				.all();
+			if (!row) throw new Error("Expected the cast/crew rewrite counter row");
+
+			return row;
+		};
+		expect(counts()).toEqual({ cast_dels: 0, cast_inss: 0, crew_dels: 0, crew_inss: 0 });
+
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [{ ...CAST_CREDIT, character: "Heroine" }, bobCast],
+			crew: [CREW_CREDIT, wandaCrew],
+		});
+
+		expect(counts()).toEqual({ cast_dels: 2, cast_inss: 2, crew_dels: 0, crew_inss: 0 });
+		expect(await storedCastRows()).toEqual([
+			{ metadataId: "title-1", personId: "1aff6064-f2f3-52de-89ae-37037ecb63f2", role: "Actor", character: "Sidekick", sortOrder: 1 },
+			{ metadataId: "title-1", personId: "db9698c8-a421-5794-b31f-714c83f286bf", role: "Actor", character: "Heroine", sortOrder: 0 },
+		]);
+	});
+
+	test("a crew job change replaces the stored crew row for the same person", async () => {
+		await processCredits();
+
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [CAST_CREDIT],
+			crew: [{ ...CREW_CREDIT, job: "Producer", department: "Production" }],
+		});
+
+		expect(await storedCrewRows()).toEqual([
+			{ metadataId: "title-1", personId: "d4a006d1-8031-5bb3-a4f5-6fc21121f929", job: "Producer", department: "Production" },
+		]);
 	});
 });
 
