@@ -48,6 +48,8 @@ export function toPublicSubtitle(subtitle: {
 	return {
 		id: subtitle.id,
 		mediaFileId: subtitle.mediaFileId,
+		// The content route serves the file to an allowed profile; clients link to it instead of building the path.
+		contentUrl: `/v1/subtitles/${subtitle.id}/content`,
 		language: subtitle.language,
 		label: subtitle.label,
 		format: subtitle.format,

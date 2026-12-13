@@ -1,4 +1,5 @@
 import type { PlaybackMode, PlaybackSession, SessionLifecycleState } from "@reelvault/sdk/common";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { type AudioFilterReason, isAudioFilterReason } from "@/integrations/ffmpeg/args/ffmpeg.transcode-args";
 import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
@@ -84,6 +85,7 @@ export function toPlaybackSession(session: StreamingSession, context: SessionCon
 	const row: PlaybackSession = {
 		operationId,
 		mode: session.mode,
+		heartbeatIntervalMs: systemSettingsStore.get("stream.heartbeatIntervalMs"),
 		sessionId: session.id,
 		reasons: session.decision.reasons ?? { video: { code: "unknown" }, audio: { code: "unknown" } },
 		audioStreamIndex: session.decision.audioStreamIndex ?? null,

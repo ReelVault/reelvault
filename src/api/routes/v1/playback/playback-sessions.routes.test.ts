@@ -701,6 +701,7 @@ function requestPlaybackSession(suffix: string): Promise<Response> {
 const CORE_KEYS = [
 	"audioStreamIndex",
 	"forcedSubtitlesOnly",
+	"heartbeatIntervalMs",
 	"mode",
 	"operationId",
 	"reasons",
@@ -733,6 +734,7 @@ test("a session read by its owner answers only the stored core fields", async ()
 		subtitleLanguage: "eng",
 		subtitlesEnabled: true,
 		forcedSubtitlesOnly: false,
+		heartbeatIntervalMs: 10_000,
 		subtitleId: "sub-1",
 		subtitleStreamIndex: 3,
 		subtitleType: "embedded",

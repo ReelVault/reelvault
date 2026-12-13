@@ -57,6 +57,9 @@
 - **A collection detail can carry its providers and member count** - `include=providers` and `include=metadataCount` add them to `GET /collections/:id`, and the list keeps answering them as before.
 - **A title by id carries its new-content call-outs** - `newContent` and `latestMediaCreatedAt` ride the by-id row as they do the list.
 - **A title answers its runtime** - the core row carries `runtimeSeconds`, the denormalized runtime the filters and sorting already use.
+- **Discover rows answer ratings on request** - `include=rating` is accepted by the discover lists, like the metadata list.
+- **A session read answers the heartbeat interval** - `GET /playback-sessions/:id` carries `heartbeatIntervalMs`, as creation does.
+- **Subtitles carry their content url** - each subtitle row links `GET /subtitles/:id/content`.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.

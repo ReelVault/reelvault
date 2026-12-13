@@ -230,6 +230,7 @@ const CORE_ROW_KEYS = [
 	"primaryProviderId",
 	"releaseDate",
 	"revenue",
+	"runtimeSeconds",
 	"sortTitle",
 	"stableKey",
 	"status",
@@ -722,7 +723,10 @@ test("adds exactly the images fragment with include=images and exactly the genre
 			const separator = path.includes("?") ? "&" : "?";
 			const withImages = await getDiscoverList(`${path}${separator}include=images`);
 			const withGenres = await getDiscoverList(`${path}${separator}include=genres`);
+			const withRating = await getDiscoverList(`${path}${separator}include=rating`);
 
+			expect(withRating.status).toBe(200);
+			expect(Object.keys(withRating.body.data[0] ?? {}).toSorted()).toEqual([...CORE_ROW_KEYS, "rating"].toSorted());
 			expect(withImages.status).toBe(200);
 			expect(Object.keys(withImages.body.data[0] ?? {}).toSorted()).toEqual([...CORE_ROW_KEYS, "images"].toSorted());
 			expect(withImages.body.data[0]?.images?.map((image) => image.imageType).toSorted()).toEqual(["backdrop", "poster"]);

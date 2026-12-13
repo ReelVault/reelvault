@@ -107,7 +107,9 @@ test("POST /subtitles answers 201 with the created subtitle", async () => {
 	);
 
 	expect(response.status).toBe(201);
-	expect(await response.json()).toMatchObject({ mediaFileId, language: "pl", format: "subrip", type: "embedded", streamIndex: 3 });
+	const body = (await response.json()) as { id: string; contentUrl?: string };
+	expect(body).toMatchObject({ mediaFileId, language: "pl", format: "subrip", type: "embedded", streamIndex: 3 });
+	expect(body.contentUrl).toBe(`/v1/subtitles/${body.id}/content`);
 });
 
 test("POST /subtitles stores a multipart upload", async () => {
