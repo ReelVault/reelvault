@@ -65,12 +65,14 @@ export function registerStreamingLifecycle(): void {
 				(error) => logger.error("Failed to record the terminal playback event", error, { sessionId }),
 			);
 			pluginEventBus.publish("playback.session.ended", { sessionId, mediaFileId, reason });
-			pluginEventBus.publish("playback.lifecycle.stopped", {
-				sessionId,
-				mediaFileId,
-				reason,
-				stoppedAt: new Date().toISOString(),
-			});
+			if (pluginEventBus.hasSubscribers("playback.lifecycle.stopped")) {
+				pluginEventBus.publish("playback.lifecycle.stopped", {
+					sessionId,
+					mediaFileId,
+					reason,
+					stoppedAt: new Date().toISOString(),
+				});
+			}
 			const endedPayload = { sessionId, mediaFileId, reason };
 			realtimeService.sendToProfile(profileId, "playback:session:ended", endedPayload);
 			realtimeService.broadcastToAdmins("playback:session:ended", endedPayload);

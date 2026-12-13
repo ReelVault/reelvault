@@ -107,6 +107,7 @@ function createService(liveMediaFileId?: string) {
 			scheduleGraceRelease: () => undefined,
 		},
 		publisher: (event) => calls.published.push(event as unknown as Record<string, unknown>),
+		hasSessionStartedSubscribers: () => true,
 		assertEnvironment: () => "/usr/bin/ffmpeg",
 		authorizePlayback: () => Promise.resolve(),
 		resolvePolicy: async () => unrestrictedPolicy(),

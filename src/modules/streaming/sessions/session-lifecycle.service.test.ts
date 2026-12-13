@@ -116,6 +116,7 @@ function createService(
 		profileSessions?: Array<{ sessionId: string; mediaFileId: string }>;
 		softwareTranscodeLimitReached?: boolean;
 		blockPlayback?: boolean;
+		sessionStartedSubscribers?: boolean;
 	} = {},
 ) {
 	const calls = {
@@ -179,6 +180,7 @@ function createService(
 			scheduleGraceRelease: () => undefined,
 		},
 		publisher: (event) => calls.published.push(event),
+		hasSessionStartedSubscribers: () => options.sessionStartedSubscribers ?? true,
 		assertEnvironment: () => "/usr/bin/ffmpeg",
 		// A blocked profile must be refused here; if the plugin runs first, its
 		// distinct code surfaces and the playback-block assertion fails.
@@ -304,6 +306,20 @@ describe("session lifecycle service", () => {
 			code: "auth.profile_required",
 			category: "unauthorized",
 		});
+	});
+});
+
+describe("session lifecycle started publishing", () => {
+	test("creates the session without publishing lifecycle started when no plugin subscribes", async () => {
+		await seedViewer();
+		const mediaFileId = await seedMovieFile();
+		const { service, calls } = createService({ sessionStartedSubscribers: false });
+
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-no-subscribers", "user-1");
+
+		expect(calls.published).toEqual([]);
+		expect(calls.registered).toEqual([session.sessionId]);
+		expect(session.mode).toBe("direct-stream");
 	});
 });
 

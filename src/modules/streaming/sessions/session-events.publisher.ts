@@ -14,9 +14,14 @@ export interface PlaybackSessionStartedEvent {
 	startedAt: string;
 }
 
-type SessionEventBus = Pick<typeof pluginEventBus, "publish">;
+type SessionEventBus = Pick<typeof pluginEventBus, "publish" | "hasSubscribers">;
+
+/** Whether any plugin subscribes to `playback.lifecycle.started`; callers gate payload building on this. */
+export function hasSessionStartedSubscribers(bus: Pick<typeof pluginEventBus, "hasSubscribers"> = pluginEventBus): boolean {
+	return bus.hasSubscribers("playback.lifecycle.started");
+}
 
 /** Publishes `playback.lifecycle.started` onto the plugin event bus; the bus is injectable for tests. */
 export function publishSessionStarted(event: PlaybackSessionStartedEvent, bus: SessionEventBus = pluginEventBus): void {
-	bus.publish("playback.lifecycle.started", event);
+	if (bus.hasSubscribers("playback.lifecycle.started")) bus.publish("playback.lifecycle.started", event);
 }

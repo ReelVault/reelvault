@@ -35,7 +35,7 @@ import { enqueueStreamInit } from "@/workers/definitions/streaming/stream-initia
 import { workerService } from "@/workers/worker.service";
 import { fingerprintPlaybackSession, PlaybackSessionIdempotencyRegistry } from "./playback-session.registry";
 import { SessionCreationGuard } from "./session-creation.guard";
-import { type PlaybackSessionStartedEvent, publishSessionStarted } from "./session-events.publisher";
+import { hasSessionStartedSubscribers, type PlaybackSessionStartedEvent, publishSessionStarted } from "./session-events.publisher";
 import { findSameTitleSession } from "./session-reclaim.resolver";
 import { assertSafeId, parseCapabilities, toPlaybackSessionInput } from "./session-request.mapper";
 import { applySwitchOverrides, type PlaybackSwitchRequest, switchSignature } from "./session-switch.resolver";
@@ -85,6 +85,7 @@ export interface ServiceDependencies {
 	enqueueStreamInit: (data: StreamInitData, options?: { operationId?: string | undefined }) => Promise<{ operationId?: string | null }>;
 	runtime: SessionLifecycleRuntime;
 	publisher: (event: PlaybackSessionStartedEvent) => void;
+	hasSessionStartedSubscribers: () => boolean;
 	assertEnvironment: typeof assertFFMpegAvailable;
 	authorizePlayback: typeof pluginPlaybackBus.authorize;
 	resolvePolicy: typeof resolveProfilePolicy;
@@ -94,6 +95,7 @@ const defaultDependencies: ServiceDependencies = {
 	enqueueStreamInit: (data, options) => enqueueStreamInit(data, options),
 	runtime: streamingRuntimeService,
 	publisher: publishSessionStarted,
+	hasSessionStartedSubscribers,
 	assertEnvironment: assertFFMpegAvailable,
 	authorizePlayback: (context) => pluginPlaybackBus.authorize(context),
 	resolvePolicy: (profileId) => resolveProfilePolicy(profileId),
@@ -448,7 +450,7 @@ export class SessionLifecycleService {
 		startTime?: number | undefined;
 		preserveSessionId?: string | undefined;
 	}): Promise<SessionWithSegmentModes> {
-		const { runtime, publisher } = this.dependencies;
+		const { runtime, publisher, hasSessionStartedSubscribers: hasStartedSubscribers } = this.dependencies;
 		const { file, decision, videoCodec, audioStream, subtitle, playbackPreferences, segmentModes } = selected;
 		const selection = subtitleFields(subtitle, playbackPreferences);
 		const signature = switchSignature(decision, audioStream?.index, subtitle?.id);
@@ -497,18 +499,20 @@ export class SessionLifecycleService {
 			runtime.setSessionOperation(sessionId, task.operationId);
 			runtime.setSessionContext(sessionId, { userId, input, signature, ...selection, operationId: task.operationId });
 
-			publisher({
-				sessionId,
-				userId,
-				profileId,
-				mediaFileId: file.id,
-				mode: decision.mode,
-				videoCodec,
-				audioCodec: audioStream?.codecName ?? null,
-				videoBitrateKbps: decision.videoBitrateKbps ?? (file.bitRate ? Math.round(file.bitRate / 1000) : null),
-				audioStreamIndex: audioStream?.index ?? null,
-				startedAt: new Date().toISOString(),
-			});
+			if (hasStartedSubscribers()) {
+				publisher({
+					sessionId,
+					userId,
+					profileId,
+					mediaFileId: file.id,
+					mode: decision.mode,
+					videoCodec,
+					audioCodec: audioStream?.codecName ?? null,
+					videoBitrateKbps: decision.videoBitrateKbps ?? (file.bitRate ? Math.round(file.bitRate / 1000) : null),
+					audioStreamIndex: audioStream?.index ?? null,
+					startedAt: new Date().toISOString(),
+				});
+			}
 
 			return {
 				operationId: task.operationId,

@@ -13,7 +13,7 @@ export interface PlaybackProgressUpdateEvent {
 }
 
 export interface PublisherDependencies {
-	pluginEventBus: Pick<typeof defaultPluginEventBus, "publish">;
+	pluginEventBus: Pick<typeof defaultPluginEventBus, "publish" | "hasSubscribers">;
 	realtimeService: Pick<typeof defaultRealtimeService, "sendToProfile">;
 }
 
@@ -30,26 +30,30 @@ export class PlaybackProgressPublisher {
 		const { pluginEventBus, realtimeService } = this.dependencies;
 		const { profileId, mediaFileId, position, duration, completed, audioStreamIndex, subtitleId } = event;
 
-		pluginEventBus.publish("playback.progress.updated", {
-			profileId,
-			mediaFileId,
-			position,
-			duration,
-			completed,
-			audioStreamIndex,
-			subtitleId,
-		});
+		if (pluginEventBus.hasSubscribers("playback.progress.updated")) {
+			pluginEventBus.publish("playback.progress.updated", {
+				profileId,
+				mediaFileId,
+				position,
+				duration,
+				completed,
+				audioStreamIndex,
+				subtitleId,
+			});
+		}
 
-		pluginEventBus.publish("playback.lifecycle.progress", {
-			profileId,
-			mediaFileId,
-			position,
-			duration,
-			progressPercent: computeProgressPercent(position, duration),
-			audioStreamIndex,
-			subtitleId,
-			updatedAt: new Date().toISOString(),
-		});
+		if (pluginEventBus.hasSubscribers("playback.lifecycle.progress")) {
+			pluginEventBus.publish("playback.lifecycle.progress", {
+				profileId,
+				mediaFileId,
+				position,
+				duration,
+				progressPercent: computeProgressPercent(position, duration),
+				audioStreamIndex,
+				subtitleId,
+				updatedAt: new Date().toISOString(),
+			});
+		}
 
 		realtimeService.sendToProfile(profileId, "playback:progress:updated", {
 			mediaFileId,

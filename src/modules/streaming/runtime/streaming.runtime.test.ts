@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { ProcessManager } from "@/modules/streaming/ffmpeg/process.manager";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { streamingManager } from "./streaming.manager";
@@ -122,5 +123,48 @@ describe("playback session admin mirror", () => {
 		expect(frameTypes(admin.messages)).toEqual(["playback:session:ended"]);
 		expect(frameData(admin.messages)).toEqual(payload);
 		expect(viewer.messages).toEqual([]);
+	});
+
+	test("publishes the lifecycle stopped event when a plugin subscribes to it", async () => {
+		const published: Array<{ event: string; payload: unknown }> = [];
+		activeStubs.push(
+			stubMethod(pluginEventBus, "hasSubscribers", () => true),
+			stubMethod(pluginEventBus, "publish", (event: string, payload: unknown) => {
+				published.push({ event, payload });
+			}),
+		);
+
+		await startSession("session-stopped-subscribed");
+
+		expect(await streamingManager.releaseSession("session-stopped-subscribed", "client-release")).toBe("released");
+		expect(published.map((item) => item.event)).toEqual([
+			"playback.session.started",
+			"playback.session.ended",
+			"playback.lifecycle.stopped",
+		]);
+		const { stoppedAt, ...stoppedPayload } = (published[2]?.payload ?? {}) as { stoppedAt: string } & Record<string, unknown>;
+		expect(stoppedPayload).toEqual({ sessionId: "session-stopped-subscribed", mediaFileId: "media-file-1", reason: "client-release" });
+		expect(Number.isNaN(Date.parse(stoppedAt))).toBeFalse();
+	});
+
+	test("withholds the lifecycle stopped event from the bus when no plugin subscribes to it", async () => {
+		const published: Array<{ event: string; payload: unknown }> = [];
+		activeStubs.push(
+			stubMethod(pluginEventBus, "hasSubscribers", (event: string) => event !== "playback.lifecycle.stopped"),
+			stubMethod(pluginEventBus, "publish", (event: string, payload: unknown) => {
+				published.push({ event, payload });
+			}),
+		);
+		const owner = connectClient("conn-owner-stopped", "user-owner-stopped", "profile-owner");
+
+		await startSession("session-stopped-unsubscribed");
+		owner.messages.length = 0;
+
+		expect(await streamingManager.releaseSession("session-stopped-unsubscribed", "client-release")).toBe("released");
+		expect(published.map((item) => item.event)).toEqual(["playback.session.started", "playback.session.ended"]);
+		expect(frameTypes(owner.messages)).toEqual(["playback:session:ended"]);
+		expect(frameData(owner.messages)).toEqual([
+			{ sessionId: "session-stopped-unsubscribed", mediaFileId: "media-file-1", reason: "client-release" },
+		]);
 	});
 });

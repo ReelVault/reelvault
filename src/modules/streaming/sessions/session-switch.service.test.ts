@@ -162,6 +162,7 @@ function createService(mediaFileId: string, options: SwitchOptions = {}) {
 		publisher: (event) => {
 			calls.published.push({ sessionId: event.sessionId, userId: event.userId });
 		},
+		hasSessionStartedSubscribers: () => true,
 		assertEnvironment: () => "/usr/bin/ffmpeg",
 		authorizePlayback: () => Promise.resolve(),
 		resolvePolicy: async () => unrestrictedPolicy(),
