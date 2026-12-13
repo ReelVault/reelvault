@@ -31,7 +31,7 @@ export const mediaFileTechnicalRefreshWorker = createWorkerDefinition<{ mediaFil
 export async function refreshMediaFileTechnicalData(mediaFileId: string, context: ApplicationContext = {}) {
 	try {
 		context.signal?.throwIfAborted();
-		const mediaFile = await mediaRepository.findForTechnicalRefresh(mediaFileId);
+		const mediaFile = await mediaRepository.findForTechnicalRefreshLean(mediaFileId);
 		assertFound(mediaFile, "MediaFile", mediaFileId);
 
 		// Stat before probing: an unchanged source needs neither ffprobe nor a
@@ -70,7 +70,10 @@ export async function refreshMediaFileTechnicalData(mediaFileId: string, context
 		if (data.videoStreams.length === 0 || isNullish(data.duration)) {
 			return skipUnreadable(true, true);
 		}
-		const previousAudioKeys = mediaFile.audioStreams.map((s) => `${s.index}:${s.codecName}:${s.language ?? ""}`).join("|");
+		// Audio keys are compared only on this changed path: hydrate the stored streams now, not for the unchanged skip above.
+		const storedMediaFile = await mediaRepository.findForTechnicalRefresh(mediaFileId);
+		assertFound(storedMediaFile, "MediaFile", mediaFileId);
+		const previousAudioKeys = storedMediaFile.audioStreams.map((s) => `${s.index}:${s.codecName}:${s.language ?? ""}`).join("|");
 		const newAudioKeys = data.audioStreams.map((s) => `${s.index}:${s.codecName}:${s.language ?? ""}`).join("|");
 		const audioChanged = previousAudioKeys !== newAudioKeys;
 

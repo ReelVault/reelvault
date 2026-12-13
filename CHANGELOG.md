@@ -171,6 +171,7 @@
 
 ### Performance
 
+- **Technical refresh reads only the fields its unchanged check needs** – **22.5 → 13.4 µs** per file (−40%), with the full row fetched only after a changed probe.
 - **NFO lookup shares the directory listing cache** – one listing instead of two: **32.5 → 19.3 µs** per directory (−41%) in the locate+subtitles pipeline, and a dead mount now fails within its deadline instead of holding an ingest slot.
 - **Analysis jobs skip the media read when no analyzer is registered** – **16.4 → 0.2 µs** per job (≥80×) and one query less per ingested file on a plugin-less server.
 - **Ingest resolves library policy paths once per entry set** – **65.8 → 18.4 µs** per file at 99 entries (−71%), and one policy load per scan instead of two per root, with identical decisions.

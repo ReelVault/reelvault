@@ -275,4 +275,94 @@ describe("technical refresh change detection", () => {
 			.where(eq(schema.mediaFiles.id, mediaFileId));
 		expect(row).toEqual({ size: 1000, sourceMtimeMs: 1234 });
 	});
+
+	test("fails with not_found for a media file that does not exist", async () => {
+		await expect(refreshMediaFileTechnicalData("mf-missing")).rejects.toMatchObject({ category: "not_found", code: "entity.not_found" });
+	});
+});
+
+describe("technical refresh audio detection", () => {
+	test("skips without probing when size and mtime match a file with stored audio streams", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/unchanged-audio.mkv");
+		await setStoredRevision(mediaFileId, 1000, 1234);
+		await db.client().insert(schema.mediaFileAudioStreams).values({
+			mediaFileId,
+			index: 1,
+			codecName: "aac",
+			channels: 2,
+			language: "en",
+		});
+		const probeStub = stubProbe(probeWithStreams());
+
+		const result = await refreshMediaFileTechnicalData(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, skipped: true, reason: "unchanged" });
+		expect(probeStub.calls).toEqual([]);
+		expect({ technicalWrites, markerWrites, chapterWrites }).toEqual({ technicalWrites: 0, markerWrites: 0, chapterWrites: 0 });
+		expect(published).toEqual([]);
+	});
+
+	test("publishes audioChanged false when the probed audio keys match the stored streams", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/audio-match.mkv");
+		await setStoredRevision(mediaFileId, 900, 1234);
+		await db.client().insert(schema.mediaFileAudioStreams).values({
+			mediaFileId,
+			index: 1,
+			codecName: "aac",
+			channels: 2,
+			language: "en",
+		});
+		stubProbe({
+			format: { format_name: "matroska", duration: "3600", size: "1000", bit_rate: "5000" },
+			streams: [
+				{ codec_type: "video", index: 0, codec_name: "h264", width: 1280, height: 720 },
+				{ codec_type: "audio", index: 1, codec_name: "aac", channels: 2, tags: { language: "en" } },
+			],
+		});
+
+		const result = await refreshMediaFileTechnicalData(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, videoStreams: 1, audioStreams: 1, subtitles: 0 });
+		expect(published).toEqual([
+			{
+				event: "media.file.technical-data-updated",
+				payload: { mediaFileId, size: 1000, sourceMtimeMs: 1234, audioChanged: false },
+			},
+		]);
+		const [row] = await db
+			.client()
+			.select({ size: schema.mediaFiles.size, sourceMtimeMs: schema.mediaFiles.sourceMtimeMs })
+			.from(schema.mediaFiles)
+			.where(eq(schema.mediaFiles.id, mediaFileId));
+		expect(row).toEqual({ size: 1000, sourceMtimeMs: 1234 });
+	});
+
+	test("publishes audioChanged true when only the stored audio language differs", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/audio-language.mkv");
+		await setStoredRevision(mediaFileId, 900, 1234);
+		await db.client().insert(schema.mediaFileAudioStreams).values({
+			mediaFileId,
+			index: 1,
+			codecName: "aac",
+			channels: 2,
+			language: "en",
+		});
+		stubProbe({
+			format: { format_name: "matroska", duration: "3600", size: "1000", bit_rate: "5000" },
+			streams: [
+				{ codec_type: "video", index: 0, codec_name: "h264", width: 1280, height: 720 },
+				{ codec_type: "audio", index: 1, codec_name: "aac", channels: 2, tags: { language: "de" } },
+			],
+		});
+
+		const result = await refreshMediaFileTechnicalData(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, videoStreams: 1, audioStreams: 1, subtitles: 0 });
+		expect(published).toEqual([
+			{
+				event: "media.file.technical-data-updated",
+				payload: { mediaFileId, size: 1000, sourceMtimeMs: 1234, audioChanged: true },
+			},
+		]);
+	});
 });

@@ -33,6 +33,38 @@ export async function findForTechnicalRefresh(mediaFileId: string) {
 	});
 }
 
+/** The lean fields the technical-refresh unchanged check reads — no relation hydration. */
+export interface TechnicalRefreshLeanRow {
+	id: string;
+	libraryId: string;
+	filePath: string;
+	size: number | null;
+	sourceMtimeMs: number | null;
+}
+
+/**
+ * The flat fields the unchanged check needs, in one narrow statement. The
+ * library join keeps the hydrating read's contract: a file whose library is
+ * gone reads as absent, exactly as {@link findForTechnicalRefresh} does.
+ */
+export async function findForTechnicalRefreshLean(mediaFileId: string): Promise<TechnicalRefreshLeanRow | undefined> {
+	const [row] = await databaseFactory
+		.getClient()
+		.select({
+			id: schema.mediaFiles.id,
+			libraryId: schema.mediaFiles.libraryId,
+			filePath: schema.mediaFiles.filePath,
+			size: schema.mediaFiles.size,
+			sourceMtimeMs: schema.mediaFiles.sourceMtimeMs,
+		})
+		.from(schema.mediaFiles)
+		.innerJoin(schema.libraries, eq(schema.mediaFiles.libraryId, schema.libraries.id))
+		.where(eq(schema.mediaFiles.id, mediaFileId))
+		.limit(1);
+
+	return row;
+}
+
 /** The projection a playback session is created from; the decision reads the container and its bitrate. */
 const playbackSessionFields = parseFields({
 	fields: "id,filePath,duration,size,bitRate,formatName,sourceMtimeMs,videoStreams,audioStreams,subtitles,isEnabled,metadataId,episodeId",

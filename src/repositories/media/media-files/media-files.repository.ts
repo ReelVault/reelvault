@@ -15,9 +15,11 @@ import {
 	findForStreamingDuration,
 	findForSubtitleExtraction,
 	findForTechnicalRefresh,
+	findForTechnicalRefreshLean,
 	findPlaybackSessionData,
 	getCatalogAuditRevision,
 	scanAuditRows,
+	type TechnicalRefreshLeanRow,
 } from "./playback.reader";
 import { findPlaybackContext } from "./playback-context.reader";
 import { findEpisodeFileRowsForPlugins, findFileRowsPageForPlugins } from "./plugin-media.reader";
@@ -67,7 +69,7 @@ import {
 } from "./writes.writer";
 
 export type { PlaybackContext } from "./playback-context.reader";
-export type { MediaFileAdoptionSource, MediaFileAuditRow };
+export type { MediaFileAdoptionSource, MediaFileAuditRow, TechnicalRefreshLeanRow };
 
 /**
  * Facade over the media file store. The behavior lives in `media-files/`, grouped
@@ -98,6 +100,7 @@ const overrides = {
 	findSizesByIds,
 	hasMediaFileInDirectory,
 	findForTechnicalRefresh,
+	findForTechnicalRefreshLean,
 	findForPlaybackSession,
 	findPlaybackSessionData,
 	findForStreamingDuration,
