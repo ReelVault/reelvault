@@ -92,11 +92,12 @@ function countFeature(feature: RecommendationFeatureRow, counts: Map<Recommendat
  * hides the few features that actually describe the title.
  */
 function selectStrongestFeatures(features: WeightedRecommendationFeature[]): WeightedRecommendationFeature[] {
-	const sorted = features.toSorted((left, right) => right.weight - left.weight);
+	// The sole caller passes a fresh [...unique.values()] array, so sorting in place is safe.
+	features.sort((left, right) => right.weight - left.weight);
 	const selected: WeightedRecommendationFeature[] = [];
 	const counts = new Map<RecommendationFeatureKind, number>();
 
-	for (const feature of sorted) {
+	for (const feature of features) {
 		if (isFeatureCapped(feature, counts)) continue;
 
 		selected.push(feature);
@@ -134,7 +135,10 @@ export function buildRecommendationItemVector(
 		const weight = normalized.weights.get(feature.key);
 		if (weight === undefined) continue;
 
-		weightedFeatures.set(feature.key, { ...feature, weight });
+		// featureWeight created these objects in this call and they have not escaped
+		// (normalize only saw key/weight numbers), so assign the weight in place.
+		feature.weight = weight;
+		weightedFeatures.set(feature.key, feature);
 	}
 
 	return {

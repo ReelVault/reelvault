@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **The recommendation vector builder weights fresh features in place** – **−4.3…−9.2%** per build in paired rounds (audit class ≈2.9%), with 10,204 byte-identical vectors.
 - **The Kodi sidecar writer fills crew in one pass** – **−22%** per document build (≈2.0 ms per 5,102-title rebuild), with 18 byte-identical documents including unicode and duplicate members.
 - **Metadata state mapping fills its maps in one loop and chunking stops copying the list** – **−10.5…−12.4 µs** per 500-row page, −2.1 µs per 2,000-id chunk, with byte-identical pages.
 - **Recommendation seeds, analytics and insights select their top K without sorting everything** – **−94%** for 5,000 seeds (324 µs), analytics top titles −95% (272 µs), ranked actors −93%, with identical order including ties.
