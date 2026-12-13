@@ -151,6 +151,7 @@
 
 ### Performance
 
+- **PIN-unlock token verification is memoized** – a verified token is keyed by the token and a tag of the secret, expiring with the token: **945 → 117 ns** per locked-profile check (−87.5%), with rotated secrets and PIN changes still re-locking.
 - **The notification channel limiter prunes its timestamps in place** – no filtered array per decision: **272.8 → 75.6 ns** per decision (−72%), with identical allow/deny verdicts and retained stamps.
 - **The digest flush summarizes buffered items directly** – no temporary objects per item: **13,325 → 5,139 ns** per 1,000-item flush (−61%), with byte-identical digest payloads.
 - **Notification inserts return only the id** – callers never used the other columns: a 500-row fan-out insert drops from ~3.6 to ~2.7 µs per row (−25–28%, ~0.5 ms per fan-out); stored rows are unchanged.
