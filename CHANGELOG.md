@@ -178,6 +178,7 @@
 
 ### Performance
 
+- **Plugin-UI assets are statted once from the loaded directory** – **−21%** per request (handle+body), −28% on the handler alone, with headers byte-identical outside the documented lockfile-edit window.
 - **A large sidecar no longer delays the probe** – the probe starts in parallel with the sidecar read: **40.3 → 30.2 ms** per file with an 840 KB NFO and a 30 ms probe, with identical outcomes.
 - **Discovery skips four repeated steps** – canonical entries reused, the confinement root prepared once, one glob scan, and provider tags read only from bracketed parts: **8.3–8.8 → 5.0–5.5 ms** per 20,000 files (−38%), with identical results.
 - **The legacy details view computes actions once** – no second dispatch: **0.72 → 0.40 ms** per miss (−42%) and **0.31 → 0.064 ms** per cached hit (−79%), with byte-identical bodies.

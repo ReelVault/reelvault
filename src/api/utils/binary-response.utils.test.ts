@@ -91,6 +91,34 @@ describe("binaryFileResponse", () => {
 		expect(response.status).toBe(200);
 	});
 
+	test("derives the etag from the supplied file stat instead of the Blob", async () => {
+		const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, null, {
+			fileStats: { size: 7, mtimeMs: 1700000000123.456 },
+		});
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("ETag")).toBe('"7-1700000000123"');
+		expect((await response.arrayBuffer()).byteLength).toBe(1_234);
+	});
+
+	test("answers 304 when If-None-Match matches the supplied-stat etag", () => {
+		const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, '"7-1700000000123"', {
+			fileStats: { size: 7, mtimeMs: 1700000000123.456 },
+		});
+
+		expect(response.status).toBe(304);
+		expect(response.headers.get("ETag")).toBe('"7-1700000000123"');
+	});
+
+	test("omits the etag for a zero-size supplied stat", () => {
+		const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, ETAG, {
+			fileStats: { size: 0, mtimeMs: 1700000000000 },
+		});
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("ETag")).toBeNull();
+	});
+
 	test("keeps Origin in Vary when the headers already carry it", () => {
 		const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, null, {
 			headers: { vary: "Origin" },

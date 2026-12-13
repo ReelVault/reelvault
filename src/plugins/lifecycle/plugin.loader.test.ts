@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
@@ -886,5 +886,97 @@ describe("plugin loader directory resolution", () => {
 		const loader = new PluginLoader(config as PluginConfig, new PluginRegistry(), pluginsDirectory);
 
 		expect(await loader.findDirectoryNameForPluginId("org.reelvault.dupe")).toBe("recorded-name");
+	});
+});
+
+describe("plugin loader loaded directory", () => {
+	const DUPE_MANIFEST = {
+		id: "org.reelvault.dupe",
+		name: "dupe",
+		version: "1.0.0",
+		entry: "./index.mjs",
+		capabilities: ["eventHandler"],
+	} satisfies PluginManifest;
+
+	async function writeDuplicatedPlugin(pluginsDirectory: string, name: string): Promise<void> {
+		const directory = join(pluginsDirectory, name);
+		await mkdir(directory, { recursive: true });
+		await write(join(directory, "plugin.json"), JSON.stringify({ ...DUPE_MANIFEST, name }));
+		await write(join(directory, "index.mjs"), "export default { setup() {} };\n");
+	}
+
+	async function writeDuplicatedLockfile(pluginsDirectory: string, directory: string): Promise<void> {
+		await write(
+			join(pluginsDirectory, "plugins.lock.json"),
+			JSON.stringify({
+				version: 1,
+				plugins: {
+					"org.reelvault.dupe": {
+						directory,
+						integrity: "sha256-x",
+						installedAt: "2026-09-20T00:00:00.000Z",
+						source: "test",
+						version: "1.0.0",
+					},
+				},
+			}),
+		);
+	}
+
+	async function createDuplicatedLoader(enabled: boolean): Promise<{ loader: PluginLoader; pluginsDirectory: string }> {
+		const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
+		temporaryDirectories.push(pluginsDirectory);
+		await writeDuplicatedPlugin(pluginsDirectory, "loaded-name");
+		await writeDuplicatedPlugin(pluginsDirectory, "recorded-name");
+		await writeDuplicatedLockfile(pluginsDirectory, "loaded-name");
+
+		const registry = new PluginRegistry();
+		if (enabled) {
+			registry.begin(DUPE_MANIFEST);
+			registry.enable("org.reelvault.dupe");
+		}
+		const config: Pick<PluginConfig, "load"> = { load: async () => ({}) };
+		const loader = new PluginLoader(config as PluginConfig, registry, pluginsDirectory);
+
+		return { loader, pluginsDirectory };
+	}
+
+	test("keeps answering the loaded directory after a hand-edited lockfile while loads keep preferring the lockfile", async () => {
+		const { loader, pluginsDirectory } = await createDuplicatedLoader(true);
+		expect(await loader.findDirectoryNameForPluginId("org.reelvault.dupe")).toBe("loaded-name");
+
+		await writeDuplicatedLockfile(pluginsDirectory, "recorded-name");
+
+		expect(await loader.getLoadedDirectoryName("org.reelvault.dupe")).toBe("loaded-name");
+		expect(await loader.findDirectoryNameForPluginId("org.reelvault.dupe")).toBe("recorded-name");
+	});
+
+	test("falls back to the lockfile lookup when the loaded directory is renamed away", async () => {
+		const { loader, pluginsDirectory } = await createDuplicatedLoader(true);
+		expect(await loader.findDirectoryNameForPluginId("org.reelvault.dupe")).toBe("loaded-name");
+
+		await rm(join(pluginsDirectory, "recorded-name"), { recursive: true, force: true });
+		await rename(join(pluginsDirectory, "loaded-name"), join(pluginsDirectory, "moved-name"));
+
+		expect(await loader.getLoadedDirectoryName("org.reelvault.dupe")).toBeUndefined();
+		expect(await loader.findDirectoryNameForPluginId("org.reelvault.dupe")).toBe("moved-name");
+	});
+
+	test("falls back to the lockfile lookup when the loaded directory is deleted", async () => {
+		const { loader, pluginsDirectory } = await createDuplicatedLoader(true);
+		expect(await loader.findDirectoryNameForPluginId("org.reelvault.dupe")).toBe("loaded-name");
+
+		await rm(join(pluginsDirectory, "loaded-name"), { recursive: true, force: true });
+		await rm(join(pluginsDirectory, "recorded-name"), { recursive: true, force: true });
+
+		expect(await loader.getLoadedDirectoryName("org.reelvault.dupe")).toBeUndefined();
+		expect(await loader.findDirectoryNameForPluginId("org.reelvault.dupe")).toBeUndefined();
+	});
+
+	test("does not answer from the index for a plugin that is not enabled", async () => {
+		const { loader } = await createDuplicatedLoader(false);
+		expect(await loader.findDirectoryNameForPluginId("org.reelvault.dupe")).toBe("loaded-name");
+
+		expect(await loader.getLoadedDirectoryName("org.reelvault.dupe")).toBeUndefined();
 	});
 });

@@ -13,6 +13,13 @@ function binaryFileEtag(file: Blob): string | undefined {
 	return `"${file.size}-${Math.floor(lastModified)}"`;
 }
 
+/** The same size/mtime validator, from a stat the caller already took instead of statting the Blob again. */
+function binaryFileEtagFromStats(stats: { size: number; mtimeMs: number }): string | undefined {
+	if (stats.size === 0) return undefined;
+
+	return `"${stats.size}-${Math.floor(stats.mtimeMs)}"`;
+}
+
 interface BinaryHeadersInit {
 	contentType: string;
 	etag: string | undefined;
@@ -41,6 +48,12 @@ export interface BinaryResponseOptions {
 	headers?: HeadersInit | undefined;
 	/** Strong validator supplied by a content-addressed cache, in quotes. */
 	etag?: string | undefined;
+	/**
+	 * Stat of the served file, when the caller already took one: the ETag is
+	 * derived from it instead of statting the Blob a second time. An explicit
+	 * `etag` still wins; `Last-Modified` is not implied.
+	 */
+	fileStats?: { size: number; mtimeMs: number } | undefined;
 	/** Last-Modified of the served representation, for conditional GETs without an ETag. */
 	lastModifiedMs?: number | undefined;
 	ifModifiedSince?: string | null | undefined;
@@ -67,7 +80,7 @@ export function binaryFileResponse(
 	ifNoneMatch: string | null | undefined,
 	options?: BinaryResponseOptions,
 ): Response {
-	const etag = options?.etag ?? binaryFileEtag(file);
+	const etag = options?.etag ?? (options?.fileStats ? binaryFileEtagFromStats(options.fileStats) : binaryFileEtag(file));
 	const headers = binaryHeaders({ contentType, etag, cacheControl, extraHeaders: options?.headers });
 	if (options?.lastModifiedMs !== undefined) headers.set("Last-Modified", new Date(options.lastModifiedMs).toUTCString());
 	if (etag && matchesIfNoneMatch(ifNoneMatch, etag)) return notModifiedResponse(headers);

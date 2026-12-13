@@ -56,9 +56,14 @@ export class PluginManager {
 		await reloadAllPlugins(this.state);
 	}
 
-	/** Resolves a plugin id to its on-disk directory name (used for serving plugin statics). */
+	/**
+	 * Resolves a plugin id to its on-disk directory name (used for serving plugin statics).
+	 * An enabled plugin answers from the loader's directory index (see
+	 * `getLoadedDirectoryName` for the hand-edited-lockfile window); anything
+	 * else resolves through the lockfile as before.
+	 */
 	async getPluginDirectoryName(pluginId: string): Promise<string | undefined> {
-		return await this.state.loader.findDirectoryNameForPluginId(pluginId);
+		return (await this.state.loader.getLoadedDirectoryName(pluginId)) ?? (await this.state.loader.findDirectoryNameForPluginId(pluginId));
 	}
 
 	/** What the admin view shows about a plugin's package, beyond its runtime status. */

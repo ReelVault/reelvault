@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Elysia } from "elysia";
@@ -8,20 +8,20 @@ import { serverConfig } from "@/config/server/server.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
-import { isRegularFile } from "@/utils/filesystem/file.utils";
+import { getFileStats } from "@/utils/filesystem/file.utils";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import { checkPropertyAsync, custom } from "../../../../../tests/helpers/property.helper";
 import { pluginsUiRoutes } from "./plugins-ui.routes";
 
-let regularFileCalls = 0;
-const realIsRegularFile = isRegularFile;
+let fileStatsCalls = 0;
+const realGetFileStats = getFileStats;
 
 mockModuleWithRealExports("@/utils/filesystem/file.utils", {
-	isRegularFile: async (path: string) => {
-		regularFileCalls += 1;
+	getFileStats: async (path: string) => {
+		fileStatsCalls += 1;
 
-		return await realIsRegularFile(path);
+		return await realGetFileStats(path);
 	},
 });
 
@@ -39,7 +39,7 @@ beforeEach(() => {
 	pluginDir = join(root, DIRECTORY);
 	mkdirSync(pluginDir);
 	pluginState = "enabled";
-	regularFileCalls = 0;
+	fileStatsCalls = 0;
 
 	originalPluginsPath = serverConfig.paths.plugins;
 	serverConfig.paths.plugins = root;
@@ -203,7 +203,41 @@ test("does not stat a missing plugin UI asset twice within the cache window", as
 
 	expect(first.status).toBe(404);
 	expect(second.status).toBe(404);
-	expect(regularFileCalls).toBe(1);
+	expect(fileStatsCalls).toBe(1);
+});
+
+test("stats a served asset once and answers its size and mtime as the ETag", async () => {
+	writeAsset("dist/ui/app.js", "console.log(1);");
+	const fixed = new Date(1700000000000);
+	utimesSync(join(pluginDir, "dist/ui/app.js"), fixed, fixed);
+
+	const response = await get("dist/ui/app.js");
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("etag")).toBe('"15-1700000000000"');
+	expect(await response.text()).toBe("console.log(1);");
+	expect(fileStatsCalls).toBe(1);
+
+	fileStatsCalls = 0;
+	const revalidated = await testApp().handle(
+		new Request(`http://localhost/plugins/ui/${PLUGIN_ID}/dist/ui/app.js`, { headers: { "if-none-match": '"15-1700000000000"' } }),
+	);
+
+	expect(revalidated.status).toBe(304);
+	expect(await revalidated.text()).toBe("");
+	expect(fileStatsCalls).toBe(1);
+});
+
+test("answers an empty asset without an ETag", async () => {
+	writeAsset("dist/ui/empty.js", "");
+	const fixed = new Date(1700000000000);
+	utimesSync(join(pluginDir, "dist/ui/empty.js"), fixed, fixed);
+
+	const response = await get("dist/ui/empty.js");
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("etag")).toBeNull();
+	expect(await response.text()).toBe("");
 });
 
 test("no requested path ever serves the server entry or an installed dependency", async () => {

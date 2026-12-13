@@ -11,7 +11,7 @@ import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { isRegularFile } from "@/utils/filesystem/file.utils";
+import { getFileStats } from "@/utils/filesystem/file.utils";
 import { getExtension, isSubpath } from "@/utils/filesystem/path.utils";
 import { contentTypeForPath, MIME_TYPES } from "@/utils/http/mime.utils";
 
@@ -97,15 +97,28 @@ function hasNodeModulesSegment(root: string, resolved: string): boolean {
 	return false;
 }
 
-/** Whether the path is a regular file on disk; directories and misses are remembered for one TTL window. */
-async function isServablePluginFile(path: string): Promise<boolean> {
-	if (missingAssetCache.has(path)) return false;
+type PluginFileStats = NonNullable<Awaited<ReturnType<typeof getFileStats>>>;
 
-	if (await isRegularFile(path)) return true;
+/** A servable asset and the stat that proved it, so serving reuses the one stat for its ETag. */
+interface ServablePluginAsset {
+	path: string;
+	stats: PluginFileStats;
+}
+
+/**
+ * The stat proving the path is a regular file on disk, or null; directories
+ * and misses are remembered for one TTL window. The stat is handed on to the
+ * response instead of being taken again there.
+ */
+async function statServablePluginFile(path: string): Promise<PluginFileStats | null> {
+	if (missingAssetCache.has(path)) return null;
+
+	const stats = await getFileStats(path);
+	if (stats?.isFile()) return stats;
 
 	missingAssetCache.set(path, true);
 
-	return false;
+	return null;
 }
 
 /** Whether a path inside a plugin directory is the plugin's own server entry or sits in `node_modules`. */
@@ -129,12 +142,13 @@ function safePath(base: string, relative: string): string | null {
  * came from `safePath`, so every ancestor down to `root` is inside it and the
  * walk needs no per-depth subpath re-check.
  */
-async function resolveSpaFallback(root: string, resolved: string): Promise<string | null> {
+async function resolveSpaFallback(root: string, resolved: string): Promise<ServablePluginAsset | null> {
 	let current = resolved;
 
 	for (let depth = 0; depth <= MAX_SPA_FALLBACK_DEPTH; depth++) {
 		const candidate = join(current, "index.html");
-		if (await isServablePluginFile(candidate)) return candidate;
+		const stats = await statServablePluginFile(candidate);
+		if (stats) return { path: candidate, stats };
 
 		if (current === root) return null;
 
@@ -208,15 +222,15 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 				throw new DomainError("forbidden", "Plugin UI asset type is not servable", { code: "plugin_ui.forbidden", params: { pluginId } });
 			}
 
-			let assetPath: string | null = resolved;
 			// A directory is not a file: Bun.file(dir) would answer 200 and abort
 			// the body, so only a regular file counts as a direct hit.
-			if (!(await isServablePluginFile(resolved))) {
-				// Extension-less request → SPA deep link, serve the nearest index.html.
-				assetPath = null;
-				if (!extension) assetPath = await resolveSpaFallback(resolvedDir.root, resolved);
-			}
-			if (!assetPath) {
+			let asset: ServablePluginAsset | null = null;
+			const directStats = await statServablePluginFile(resolved);
+			if (directStats) asset = { path: resolved, stats: directStats };
+			// Extension-less request → SPA deep link, serve the nearest index.html.
+			else if (!extension) asset = await resolveSpaFallback(resolvedDir.root, resolved);
+
+			if (!asset) {
 				throw new DomainError("not_found", `Plugin UI asset not found: ${filePath}`, {
 					code: "plugin_ui.asset_not_found",
 					params: { pluginId },
@@ -228,7 +242,7 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			// Response: plugin elements are imported cross-origin by the website, so
 			// CORS headers from the global cors middleware must be carried over exactly
 			// once (duplicate `Access-Control-Allow-Origin` is a CORS failure).
-			const pluginFile = file(assetPath);
+			const pluginFile = file(asset.path);
 			const extraHeaders = headersFromRecord(set.headers);
 
 			if (!extraHeaders.has("access-control-allow-origin")) extraHeaders.set("access-control-allow-origin", "*");
@@ -236,9 +250,11 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			// Plugins are replaced in place (same URL). `no-cache` + the cheap
 			// size/mtime ETag from binaryFileResponse makes the browser revalidate
 			// every import, so a rebuilt bundle is picked up immediately instead of
-			// after a 1 h max-age.
-			return binaryFileResponse(pluginFile, contentTypeForPath(assetPath), "no-cache", request.headers.get("if-none-match"), {
+			// after a 1 h max-age. The ETag comes from the stat above, so the
+			// asset is statted once per request.
+			return binaryFileResponse(pluginFile, contentTypeForPath(asset.path), "no-cache", request.headers.get("if-none-match"), {
 				headers: extraHeaders,
+				fileStats: asset.stats,
 			});
 		},
 		{

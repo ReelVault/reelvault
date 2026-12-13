@@ -87,6 +87,28 @@ export class PluginLoader {
 		return this.pluginScopes.get(pluginId)?.runtimeContributions();
 	}
 
+	/**
+	 * The directory an enabled plugin was loaded from, from the id→directory index.
+	 *
+	 * The index entry is set when the plugin loads and dropped when it unloads, so
+	 * while the plugin is enabled it names the directory the running code came
+	 * from. Serving plugin UI assets from it skips the per-request lockfile stat
+	 * {@link findDirectoryNameForPluginId} pays; the one existence check keeps a
+	 * renamed or deleted directory on the lockfile path instead of serving a
+	 * stale name. The window this opens is deliberate: a hand-edited lockfile
+	 * (redirecting the id to another existing directory, or corrupt) changes
+	 * what serving resolves only after the plugin reloads and re-indexes — loads
+	 * and reloads keep resolving through the lockfile first.
+	 */
+	async getLoadedDirectoryName(pluginId: string): Promise<string | undefined> {
+		if (this.registry.get(pluginId)?.state !== "enabled") return undefined;
+
+		const indexed = this.directoryIndex.get(pluginId);
+		if (!indexed) return undefined;
+
+		return (await directoryExists(join(this.pluginsDirectory, indexed))) ? indexed : undefined;
+	}
+
 	/** Resolves a plugin id to its directory name via the lockfile record, then the id→directory index. */
 	async findDirectoryNameForPluginId(pluginId: string): Promise<string | undefined> {
 		// The lockfile records where the installer actually put the plugin; a
