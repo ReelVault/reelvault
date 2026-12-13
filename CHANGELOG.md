@@ -17,6 +17,7 @@
 - **A library scan reports from start to finish** - `library:scan:started` and `library:scan:progress` join the completion event, so the libraries page updates instead of polling. Administrators also see playback sessions start and end over the socket.
 - **Operations and failed jobs report over the socket** - `worker:operation:created` and `worker:job:failed` let the admin pages update instead of polling.
 - **Downloads report over the socket** - `download:progress` and `download:updated` carry the job id, whole percent and state, so a client stops polling the list.
+- **The downloads list projects its rows** - `GET /me/downloads` accepts `fields`, so a client asks for just the columns it shows; without it the page is unchanged.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
 - **The watchlist reports its per-type totals** - `GET /me/watchlist` carries `counts` with the movie and show totals of the filtered list.

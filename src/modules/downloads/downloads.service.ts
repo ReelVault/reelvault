@@ -54,6 +54,7 @@ const DOWNLOADS_PAGE_MAX_LIMIT = 100;
 export interface DownloadsListQuery {
 	page?: number | undefined;
 	limit?: number | undefined;
+	fields?: string | undefined;
 	status?: DownloadStatus | undefined;
 	type?: "movie" | "series" | undefined;
 	sortBy?: "createdAt" | "title" | "size" | "status" | "fileName" | undefined;
@@ -333,13 +334,13 @@ class DownloadsService {
 		]);
 		const pinnedIds = await downloadsRepository.findPinnedIds(result.data.map((row) => row.id));
 		const meta = buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit });
+		const fields = parseFields({ fields: query.fields });
 
 		return {
 			...meta,
-			data: result.data.map((row) => ({
-				...toDownloadView(row, row.metadataId, permissions, pinnedIds.has(row.id)),
-				...displayOf(row),
-			})),
+			data: result.data.map((row) =>
+				applyFields({ ...toDownloadView(row, row.metadataId, permissions, pinnedIds.has(row.id)), ...displayOf(row) }, fields),
+			),
 			quota,
 		};
 	}

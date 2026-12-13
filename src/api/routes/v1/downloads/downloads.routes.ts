@@ -5,11 +5,13 @@ import {
 	BulkDownloadsResponseSchema,
 	DownloadJobSchema,
 	DownloadSeasonQueueResultSchema,
+	DownloadsListItemSchema,
 	DownloadsListQuerySchema,
 	DownloadsListResponseSchema,
 	PinDownloadBodySchema,
 	PinDownloadResultSchema,
 	PrepareDownloadSchema,
+	ProjectedResponseSchema,
 	SmartDownloadPlanSchema,
 	SmartDownloadQueueResponseSchema,
 	SuccessResponseSchema,
@@ -17,7 +19,7 @@ import {
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { BinaryResponseSchema, commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { JobIdParams } from "@/api/schemas/common/route-params.schema";
 import { assertRouteMediaAccess, createRouteMediaAccessChecker, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
@@ -25,16 +27,22 @@ import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permissions/permission.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 
+/** `GET /` response: the page envelope and quota, with each row projected by `fields` when asked. */
+const DownloadsListProjectedResponseSchema = t.Object({
+	...DownloadsListResponseSchema.properties,
+	data: t.Array(ProjectedResponseSchema(t.Object({ ...DownloadsListItemSchema.properties }))),
+});
+
 export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Downloads"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.guard({ auth: true, profileRequired: true })
 	.get("/", async ({ query, profile, user }) => await downloadsService.list(requireProfileId(profile), query, getPermissions(user)), {
-		query: DownloadsListQuerySchema,
-		response: { ...ROUTE_ERRORS.AUTH, 200: DownloadsListResponseSchema },
+		query: t.Composite([DownloadsListQuerySchema, FieldsSchema]),
+		response: { ...ROUTE_ERRORS.AUTH, 200: DownloadsListProjectedResponseSchema },
 		detail: {
 			description:
-				"Page through the calling profile's offline downloads, filtered by status/type/text and sorted server-side, with the storage quota and each job's pin and display state.",
+				"Page through the calling profile's offline downloads, filtered by status/type/text and sorted server-side, with the storage quota and each job's pin and display state. `fields` projects each row; without it the page carries the full rows.",
 		},
 	})
 	.get("/auto-delete/preview", async ({ profile }) => await downloadsService.previewAutoDeleteWatched(requireProfileId(profile)), {

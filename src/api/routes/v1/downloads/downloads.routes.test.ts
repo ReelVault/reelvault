@@ -319,6 +319,41 @@ test("GET /v1/me/downloads pages with the default limit and reports the page env
 	expect(body.quota).toEqual({ usedBytes: 0, maxBytes: 1000 });
 });
 
+test("GET /v1/me/downloads returns only the fields asked for and full rows without them", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-1", mediaFileId });
+
+	const projected = await get("/v1/me/downloads?fields=id");
+	const full = await get("/v1/me/downloads");
+
+	expect(projected.status).toBe(200);
+	expect(Object.keys(projected.body.data[0] ?? {})).toEqual(["id"]);
+	expect(projected.body.data[0]?.id).toBe("dl-1");
+	expect(full.status).toBe(200);
+	expect(Object.keys(full.body.data[0] ?? {}).toSorted()).toEqual([
+		"actions",
+		"createdAt",
+		"downloadUrl",
+		"episodeNumber",
+		"episodeTitle",
+		"errorCode",
+		"fileName",
+		"id",
+		"mediaFileId",
+		"mediaType",
+		"metadataId",
+		"pinned",
+		"progressPercent",
+		"quality",
+		"seasonNumber",
+		"sizeBytes",
+		"status",
+		"title",
+		"type",
+		"updatedAt",
+	]);
+});
+
 test("GET /v1/me/downloads slices a page from the server with literal page counters", async () => {
 	const mediaFileId = await seedMovieFile();
 	await seedDownload({ id: "dl-old", mediaFileId, createdAt: at(1) });
