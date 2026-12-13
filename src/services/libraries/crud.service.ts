@@ -164,12 +164,25 @@ export async function createLibrary<F extends string>(
 		const icon = normalizeLibraryIcon(body.icon);
 
 		// Runs before the library is created and outside any transaction, so a slow hook holds no lock.
-		const candidate = await pluginHookBus.run(PLUGIN_HOOK_NAMES.libraryCreate, {
-			name: body.name,
-			type: body.type,
-			paths: body.paths.map((item) => item.path),
-		});
-		const hooked = applyLibraryCreationCandidate(body, candidate);
+		const hook = PLUGIN_HOOK_NAMES.libraryCreate;
+		let hooked = body;
+		if (pluginHookBus.hasHandlers(hook)) {
+			const original: LibraryCreationCandidate = {
+				name: body.name,
+				type: body.type,
+				paths: body.paths.map((item) => item.path),
+			};
+			const candidate = await pluginHookBus.run(hook, original);
+			// Identity (every hook kept the candidate): the remap would only rebuild `body`.
+			if (candidate !== original) hooked = applyLibraryCreationCandidate(body, candidate);
+		}
+		if (hooked === body && (body.name.length === 0 || body.paths.some((item) => item.path.length === 0))) {
+			// Validation is not handler-only: service-direct callers reach here without the route schema
+			// (`name`/`path` minLength). The type check in apply is tautological on the unchanged body.
+			throw new DomainError("validation", "beforeLibraryCreate returned an invalid library candidate", {
+				code: "plugin.library_candidate_invalid",
+			});
+		}
 
 		await assertPathsExist(hooked.paths);
 		// Direct probe (not findPage) — the count cache would hide a library

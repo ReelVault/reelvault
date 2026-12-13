@@ -203,6 +203,8 @@
 
 ### Performance
 
+- **Library creation skips the hook remap when nothing changed** – **251.7 → 56.5 ns** per create (−78%), with identical rows, errors and duplicate-path handling.
+- **Registration and login hooks build their inputs only when a handler exists** – **647 → 119 ns** per registration (−81%), with identical validation errors and handler-visible inputs.
 - **Stream init skips track-map preparation without a handler** – **273.5 → 43.6 ns** per session create/switch (−84%), 103.9 → 40.1 ns for the bare hook, with identical selections and rejections.
 - **Artifact creation skips the duplicate re-validation when the hook changed nothing** – **−41 ns** per write, down to the bare bus cost, with identical stored rows and rejections.
 - **Metadata saves skip the plugin chain when no handler exists** – **274 → 18 ns** per title (≈1.3 ms per full-catalog sweep) while keeping the title/artwork validation, with byte-identical saved values.

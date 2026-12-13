@@ -241,6 +241,124 @@ describe("beforeLibraryCreate hook", () => {
 	});
 });
 
+describe("beforeLibraryCreate hook identity", () => {
+	test("creates a library with the client's name and per-path storage modes when no hook is registered", async () => {
+		const first = await makeRoot();
+		const second = await makeRoot();
+
+		const created = await createLibrary({
+			name: "Plain",
+			type: "movies",
+			paths: [
+				{ path: first, metadataStorageMode: "sidecar" },
+				{ path: second, metadataStorageMode: "database_and_sidecar" },
+			],
+		});
+
+		expect(created.name).toBe("Plain");
+		expect(created.paths.map((path) => path.path)).toEqual([first, second]);
+		expect(created.paths[0]?.metadataStorageMode).toBe("sidecar");
+		expect(created.paths[1]?.metadataStorageMode).toBe("database_and_sidecar");
+	});
+
+	test("stores the last listed root's storage mode when a path is listed twice", async () => {
+		const root = await makeRoot();
+
+		const created = await createLibrary({
+			name: "Duplicated",
+			type: "movies",
+			paths: [
+				{ path: root, metadataStorageMode: "sidecar" },
+				{ path: root, metadataStorageMode: "database_and_sidecar" },
+			],
+		});
+
+		expect(created.paths).toHaveLength(1);
+		expect(created.paths[0]?.path).toBe(root);
+		expect(created.paths[0]?.metadataStorageMode).toBe("database_and_sidecar");
+	});
+
+	test("creates the client's library when a hook returns the candidate unchanged", async () => {
+		const root = await makeRoot();
+		unregisters.push(pluginHookBus.register("echo-plugin", "beforeLibraryCreate", ({ candidate }) => candidate));
+
+		const created = await createLibrary({
+			name: "Echoed",
+			type: "movies",
+			paths: [{ path: root, metadataStorageMode: "sidecar" }],
+		});
+
+		expect(created.name).toBe("Echoed");
+		expect(created.paths[0]?.path).toBe(root);
+		expect(created.paths[0]?.metadataStorageMode).toBe("sidecar");
+	});
+
+	test("refuses an empty name when no hook is registered and creates nothing", async () => {
+		const root = await makeRoot();
+
+		await expect(createLibrary({ name: "", type: "movies", paths: [{ path: root }] })).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.library_candidate_invalid",
+		});
+
+		expect((await selectLibraries(db.client())).map((row) => row.name)).not.toContain("");
+	});
+});
+describe("beforeLibraryCreate hook validation", () => {
+	test("refuses an empty name when a hook keeps the candidate and creates nothing", async () => {
+		const root = await makeRoot();
+		unregisters.push(pluginHookBus.register("keep-plugin", "beforeLibraryCreate", () => undefined));
+
+		await expect(createLibrary({ name: "", type: "movies", paths: [{ path: root }] })).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.library_candidate_invalid",
+		});
+
+		expect((await selectLibraries(db.client())).map((row) => row.name)).not.toContain("");
+	});
+
+	test("creates the library under the hook's name when a hook fixes an empty name", async () => {
+		const root = await makeRoot();
+		unregisters.push(
+			pluginHookBus.register("fix-plugin", "beforeLibraryCreate", ({ candidate }) => ({ ...candidate, name: "Fixed by plugin" })),
+		);
+
+		const created = await createLibrary({
+			name: "",
+			type: "movies",
+			paths: [{ path: root, metadataStorageMode: "sidecar" }],
+		});
+
+		expect(created.name).toBe("Fixed by plugin");
+		expect(created.paths[0]?.path).toBe(root);
+		expect(created.paths[0]?.metadataStorageMode).toBe("sidecar");
+	});
+
+	test("refuses a hook that empties the library name and creates nothing", async () => {
+		const root = await makeRoot();
+		unregisters.push(pluginHookBus.register("blank-plugin", "beforeLibraryCreate", ({ candidate }) => ({ ...candidate, name: "" })));
+
+		await expect(createLibrary({ name: "Blanked", type: "movies", paths: [{ path: root }] })).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.library_candidate_invalid",
+		});
+
+		expect((await selectLibraries(db.client())).map((row) => row.name)).not.toContain("Blanked");
+	});
+
+	test("refuses a hook that empties a library path and creates nothing", async () => {
+		const root = await makeRoot();
+		unregisters.push(pluginHookBus.register("hole-plugin", "beforeLibraryCreate", ({ candidate }) => ({ ...candidate, paths: [""] })));
+
+		await expect(createLibrary({ name: "Holed", type: "movies", paths: [{ path: root }] })).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.library_candidate_invalid",
+		});
+
+		expect((await selectLibraries(db.client())).map((row) => row.name)).not.toContain("Holed");
+	});
+});
+
 describe("library events", () => {
 	test("publishes library.created with the new library's id once the library is stored", async () => {
 		const root = await makeRoot();
