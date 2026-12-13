@@ -128,14 +128,21 @@ describe("entity relations reach API payloads", () => {
 		expect(mediaFiles.map((file) => file.fileName)).toContain("library.mkv");
 	});
 
-	test("library detail omits siblings by default and includes them with ?siblings=true", async () => {
+	test("library detail answers its core row by default, its paths with include=paths, and its siblings with ?siblings=true", async () => {
 		const plain = await getJson("/libraries/lib-movies");
 		expect(plain.status).toBe(200);
-		expect(plain.body.paths).toHaveLength(1);
+		expect(plain.body.id).toBe("lib-movies");
+		expect("paths" in plain.body).toBe(false);
 		expect("siblings" in plain.body).toBe(false);
+
+		const withPaths = await getJson("/libraries/lib-movies?include=paths");
+		expect(withPaths.status).toBe(200);
+		const paths = withPaths.body.paths as Array<{ path: string }>;
+		expect(paths.map((entry) => entry.path)).toEqual(["/media/filmy"]);
 
 		const withSiblings = await getJson("/libraries/lib-movies?siblings=true");
 		expect(withSiblings.status).toBe(200);
+		expect(withSiblings.body.paths).toHaveLength(1);
 		const siblings = withSiblings.body.siblings as Array<{ id: string }>;
 		expect(siblings.map((sibling) => sibling.id)).toContain("lib-tv");
 		expect(siblings.map((sibling) => sibling.id)).not.toContain("lib-movies");

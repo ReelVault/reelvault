@@ -1,5 +1,6 @@
 import {
 	CreateLibrarySchema,
+	LibraryByIdResponseSchema,
 	LibraryDetailSchema,
 	LibraryFiltersSchema,
 	LibraryHealthResponseSchema,
@@ -20,21 +21,98 @@ import { cacheControlFor, cached } from "@/api/middleware/cache/response-cache.m
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryNotModifiedSchema, commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { LibraryIdParams, LibraryPathParams } from "@/api/schemas/common/route-params.schema";
-import { LibraryScanProgressWithCountersResponseSchema } from "@/api/schemas/libraries/library-scan.schema";
+import {
+	LibraryScanProgressWithCountersResponseSchema,
+	LibraryScanProgressWithCountersSchema,
+} from "@/api/schemas/libraries/library-scan.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { sidecarAssetsService } from "@/modules/metadata-sidecars/sidecar-assets.service";
 import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
+import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { librariesService } from "@/services/libraries/libraries.service";
 import { LIBRARY_ICON_MAX_BYTES } from "@/services/libraries/library-icon.utils";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { isRecord } from "@/utils/types/type.utils";
 
 // The icon is a user-supplied file: no script, and no content from outside the response.
 const LIBRARY_ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 // The icon has no version of its own in the URL, so a client reloads it on every view and a 304 answers when the ETag still matches.
 const LIBRARY_ICON_CACHE_CONTROL = cacheControlFor({ maxAge: 0, private: true });
+
+const LIBRARY_INCLUDES = ["actions", "scan", "health", "paths"] as const;
+const LIBRARY_INCLUDE_NAMES: ReadonlySet<string> = new Set(LIBRARY_INCLUDES);
+
+/** Relation and stats keys the service read carries that are not part of the core row or any include fragment. */
+const NON_CORE_LIBRARY_KEYS = [
+	"sortOrder",
+	"mediaFiles",
+	"totalMediaFiles",
+	"totalSize",
+	"mediaFileCount",
+	"providerPriorities",
+	"scanTimeoutMinutes",
+	"siblings",
+] as const;
+
+const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+
+/**
+ * `GET /:libraryId` query: `fields` plus `include` with at most four names. The
+ * names themselves are checked by the handler against `LIBRARY_INCLUDES`, so an
+ * unknown one answers `validation.invalid_include` instead of a schema error.
+ */
+const LibraryByIdQuerySchema = t.Composite([
+	FieldsSchema,
+	t.Object({ siblings: t.Optional(t.BooleanString()) }),
+	t.Object({
+		include: t.Optional(
+			t.Union([
+				t.String({
+					minLength: 1,
+					maxLength: LIBRARY_INCLUDES.length * 64 + (LIBRARY_INCLUDES.length - 1),
+					pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${LIBRARY_INCLUDES.length - 1}}$`,
+				}),
+				t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
+					maxItems: LIBRARY_INCLUDES.length,
+				}),
+			]),
+		),
+	}),
+]);
+
+/**
+ * The by-id response: the SDK core-plus-includes shape, with the scan in the
+ * dedicated route's with-counters form. An explicit `siblings=true` answers
+ * the full detail as before, so the relations shape and `siblings` ride along.
+ */
+const LibraryByIdResponseWithCountersSchema = ProjectedResponseSchema(
+	t.Object({
+		...LibraryByIdResponseSchema.properties,
+		...LibraryWithRelationsSchema.properties,
+		scan: t.Optional(t.Union([LibraryScanProgressWithCountersSchema, t.Null()])),
+		siblings: t.Optional(t.Array(LibraryWithRelationsSchema)),
+	}),
+);
+
+/** The fragments the by-id read does not already carry: the current scan and the path health, each only when asked for. */
+async function libraryFragments(libraryId: string, included: ReadonlySet<string>): Promise<Record<string, unknown>> {
+	const fragment: Record<string, unknown> = {};
+	const scanProgressPromise = included.has("scan") ? librariesService.getScanProgress() : undefined;
+	const healthPromise = included.has("health") ? librariesService.getHealth() : undefined;
+	const [scanProgress, health] = await Promise.all([scanProgressPromise, healthPromise]);
+
+	if (scanProgress) fragment.scan = scanProgress.data.find((scan) => scan.libraryId === libraryId) ?? null;
+	if (health) {
+		const entry = health.data.find((item) => item.libraryId === libraryId);
+
+		if (entry) fragment.health = entry;
+	}
+
+	return fragment;
+}
 
 export const librariesRoutes = new Elysia({
 	prefix: "/libraries",
@@ -45,6 +123,7 @@ export const librariesRoutes = new Elysia({
 	.use(rateLimitMiddleware)
 	.model({
 		"library.schema": ProjectedResponseSchema(LibraryDetailSchema),
+		"library.by-id.schema": LibraryByIdResponseWithCountersSchema,
 		"libraries.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(LibraryWithRelationsSchema)),
 		"libraries.create.body": CreateLibrarySchema,
 		"libraries.update.body": UpdateLibrarySchema,
@@ -115,20 +194,41 @@ export const librariesRoutes = new Elysia({
 	)
 	.get(
 		"/:libraryId",
-		async ({ params, query, user, profile }) =>
-			await librariesService.getById(
+		async ({ params, query, user, profile }) => {
+			const included = parseMetadataIncludes(query.include, LIBRARY_INCLUDE_NAMES);
+			const withSiblings = query.siblings === true;
+			const entity = await librariesService.getById(
 				params.libraryId,
 				query,
-				{ siblings: query.siblings === true },
+				withSiblings ? { siblings: true } : undefined,
 				toResourceActionContext(user, profile, serverCapabilitiesService.get()),
-			),
+			);
+
+			if (!isRecord(entity)) return entity;
+
+			const fragments = await libraryFragments(params.libraryId, included);
+
+			// An explicit `siblings=true` keeps the full detail answer it always had;
+			// otherwise this route alone answers the core row, restoring each fragment
+			// only on request (the service keeps its full shape for other callers).
+			if (withSiblings) return { ...entity, ...fragments };
+
+			const result: Record<string, unknown> = { ...entity };
+
+			for (const key of NON_CORE_LIBRARY_KEYS) Reflect.deleteProperty(result, key);
+			if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
+			if (!included.has("paths")) Reflect.deleteProperty(result, "paths");
+
+			return { ...result, ...fragments };
+		},
 		{
 			params: LibraryIdParams,
-			query: t.Composite([t.Object({ siblings: t.Optional(t.BooleanString()) }), FieldsSchema]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "library.schema" },
+			query: LibraryByIdQuerySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "library.by-id.schema" },
 			...cached({ maxAge: 15, private: true }),
 			detail: {
-				description: "Retrieve information about a specific library by its ID. Add ?siblings=true to include all libraries.",
+				description:
+					"Retrieve information about a specific library by its ID. The response is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`) or its paths (`paths`). An unknown include value answers 400 `validation.invalid_include`. An explicit `siblings=true` answers the full detail including every other library.",
 			},
 		},
 	)
