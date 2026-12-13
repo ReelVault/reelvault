@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **The compat layer marks deprecation on the response it already has** – **670 → 70 ns** per legacy answer (~91%), with byte-identical responses.
 - **Header records are converted in one pass** – **700 → 484 ns** per conversion (−32%), binary serving −15…22%, with identical emitted headers.
 - **Keyset pages hydrate only their page, not the lookahead row** – loader-level **−2.8…−7.5%** (page-level within noise, stated), with byte-identical pages and cursors.
 - **Discover top-10 cards load only the relations they return** – narrow fields **−42%**, the route's default **−38%** per build, with identical payloads.

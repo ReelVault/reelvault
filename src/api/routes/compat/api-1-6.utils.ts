@@ -371,10 +371,9 @@ export function reportUse(route: string): void {
 }
 
 export function withDeprecation(response: Response): Response {
-	const headers = new Headers(response.headers);
-	headers.set(DEPRECATION_HEADER, "true");
+	response.headers.set(DEPRECATION_HEADER, "true");
 
-	return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+	return response;
 }
 
 export type Dispatch = (request: Request) => Promise<Response>;
