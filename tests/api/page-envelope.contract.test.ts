@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { buildAdminPagination, buildPageResponse, createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 
 /**
- * One envelope contract for every paginated list: the three factories used by
- * the list routes must agree on `hasMore` for the same page counters. Expected
- * values are literals — the fixtures state what `page < totalPages` means for
- * each case rather than recomputing it from the response under test.
+ * One envelope contract for every paginated list: the single page factory
+ * emits the same counters with rows (list routes) and without them (admin
+ * meta). Expected values are literals — the fixtures state what
+ * `page < totalPages` means for each case rather than recomputing it from
+ * the response under test.
  */
 interface PageFixture {
 	total: number;
@@ -25,18 +26,24 @@ const PAGE_FIXTURES: ReadonlyArray<PageFixture & { name: string }> = [
 
 describe("page envelope contract", () => {
 	for (const fixture of PAGE_FIXTURES) {
-		test(`${fixture.name}: every page factory emits a boolean hasMore matching the page count`, () => {
+		test(`${fixture.name}: createPageResponse emits a boolean hasMore matching the page count, with and without rows`, () => {
 			const pagination = { page: fixture.page, limit: fixture.limit, offset: (fixture.page - 1) * fixture.limit };
-			const envelopes = [
-				createPageResponse({ total: fixture.total, pagination, data: ["row"] }),
-				buildPageResponse({ total: fixture.total, pagination, data: ["row"] }),
-				buildAdminPagination({ total: fixture.total, page: fixture.page, limit: fixture.limit }),
-			];
 
-			for (const envelope of envelopes) {
-				expect(envelope.totalPages).toBe(fixture.totalPages);
-				expect(envelope.hasMore).toBe(fixture.hasMore);
-			}
+			expect(createPageResponse({ total: fixture.total, pagination, data: ["row"] })).toEqual({
+				page: fixture.page,
+				limit: fixture.limit,
+				total: fixture.total,
+				totalPages: fixture.totalPages,
+				data: ["row"],
+				hasMore: fixture.hasMore,
+			});
+			expect(createPageResponse({ total: fixture.total, pagination })).toEqual({
+				page: fixture.page,
+				limit: fixture.limit,
+				total: fixture.total,
+				totalPages: fixture.totalPages,
+				hasMore: fixture.hasMore,
+			});
 		});
 	}
 });

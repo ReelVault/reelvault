@@ -7,7 +7,7 @@ import type {
 	Logger,
 	PaginationQuery,
 } from "@reelvault/sdk/common";
-import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import {
 	type AdminAuditFilters,
@@ -123,7 +123,7 @@ export const adminAuditService = {
 			const result = await adminAuditRepository.findMany({ ...query, page: pagination.page, limit: pagination.limit });
 			const fields = parseFields({ fields: query.fields });
 
-			const meta = buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit });
+			const meta = createPageResponse({ total: result.total, pagination });
 
 			return {
 				...meta,

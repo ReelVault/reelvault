@@ -1,5 +1,5 @@
 import type { AdminLogEntry, AdminLogsPage, AdminLogsQuery } from "@reelvault/sdk/common";
-import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { firstId, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { safeParseJson } from "@/utils/text/json.utils";
@@ -104,7 +104,8 @@ export async function getLogs(query?: AdminLogsQuery, tail?: LogTailEntry): Prom
 	const targetLevels = query?.level && query.level !== "all" ? new Set(query.level.split(",").map((l) => normalizeLower(l))) : undefined;
 	const hasErrorsFilter = targetLevels?.has("errors") ?? false;
 
-	const { page, limit } = resolvePageParams(query ?? {}, { defaultLimit: 100 });
+	const pagination = resolvePageParams(query ?? {}, { defaultLimit: 100 });
+	const { page, limit } = pagination;
 	const windowStart = (page - 1) * limit;
 	const windowEnd = windowStart + limit;
 	let totalMatching = 0;
@@ -124,7 +125,7 @@ export async function getLogs(query?: AdminLogsQuery, tail?: LogTailEntry): Prom
 		totalMatching++;
 	}
 
-	const meta = buildAdminPagination({ total: totalMatching, page, limit });
+	const meta = createPageResponse({ total: totalMatching, pagination });
 
 	return {
 		...meta,

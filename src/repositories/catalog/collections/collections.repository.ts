@@ -15,7 +15,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { buildPageResponse, type PageResponseWithHasMore } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, type PageResponseWithHasMore } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import {
@@ -127,14 +127,14 @@ const overrides = {
 			offset: pagination.offset,
 		});
 		const { rows: pageRows, total } = page;
-		if (total === 0) return buildPageResponse({ total: 0, pagination, data: [] });
-		if (pageRows.length === 0) return buildPageResponse({ total, pagination, data: [] });
+		if (total === 0) return createPageResponse({ total: 0, pagination, data: [] });
+		if (pageRows.length === 0) return createPageResponse({ total, pagination, data: [] });
 
 		// The page query already ordered/limited the rows, so they hydrate directly
 		// instead of being re-read by id through findMany (one statement less).
 		const data = await hydrateRelations(pageRows, fields);
 
-		return buildPageResponse({ total, pagination, data });
+		return createPageResponse({ total, pagination, data });
 	},
 
 	async findByIdForRead<F extends string>(id: string, query?: FieldsQuery<F>, relations?: CollectionReadRelations) {

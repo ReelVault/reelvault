@@ -23,14 +23,18 @@ export function resolvePageParams(
 /** Server-local page shape: the SDK still declares `PaginatedResponse` without `hasMore`. */
 export type PageResponseWithHasMore<T> = PaginatedResponse<T> & { hasMore: boolean };
 
-/** Admin pagination meta — zero pages for an empty result, like `createPageResponse`. */
-export function buildAdminPagination({ total, page, limit }: { total: number; page: number; limit: number }) {
-	const totalPages = total > 0 ? Math.ceil(total / limit) : 0;
-
-	return { page, limit, total, totalPages, hasMore: page < totalPages };
+/** Pagination meta without rows, for admin lists that assemble their own `data`. */
+export interface PageMetaWithHasMore {
+	page: number;
+	limit: number;
+	total: number;
+	totalPages: number;
+	hasMore: boolean;
 }
 
-/** Builds a paginated response. */
+/** Builds a paginated response; without `data` it returns just the pagination meta. Zero pages for an empty result. */
+export function createPageResponse<T>(args: { total: number; pagination: PaginationConfig; data: T[] }): PageResponseWithHasMore<T>;
+export function createPageResponse(args: { total: number; pagination: PaginationConfig }): PageMetaWithHasMore;
 export function createPageResponse<T>({
 	total,
 	pagination,
@@ -38,21 +42,12 @@ export function createPageResponse<T>({
 }: {
 	total: number;
 	pagination: PaginationConfig;
-	data: T[];
-}): PageResponseWithHasMore<T> {
+	data?: T[] | undefined;
+}): PageResponseWithHasMore<T> | PageMetaWithHasMore {
 	const totalPages = total > 0 ? Math.ceil(total / pagination.limit) : 0;
+	const meta = { page: pagination.page, limit: pagination.limit, total, totalPages };
 
-	return {
-		page: pagination.page,
-		limit: pagination.limit,
-		total,
-		totalPages,
-		data,
-		hasMore: pagination.page < totalPages,
-	};
-}
+	if (data === undefined) return { ...meta, hasMore: pagination.page < totalPages };
 
-/** Builds a paginated response with the offset `hasMore` flag. */
-export function buildPageResponse<T>(args: { total: number; pagination: PaginationConfig; data: T[] }): PageResponseWithHasMore<T> {
-	return createPageResponse(args);
+	return { ...meta, data, hasMore: pagination.page < totalPages };
 }

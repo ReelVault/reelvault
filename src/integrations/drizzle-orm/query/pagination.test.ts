@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { buildAdminPagination, buildPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
 
 describe("QueryPagination", () => {
 	// The default page size is process-wide settings state; other files may have overridden it.
@@ -57,7 +57,7 @@ describe("QueryPagination", () => {
 	});
 
 	test("reports zero pages and no successor for an empty admin result", () => {
-		expect(buildAdminPagination({ total: 0, page: 1, limit: 50 })).toEqual({
+		expect(createPageResponse({ total: 0, pagination: { page: 1, limit: 50, offset: 0 } })).toEqual({
 			page: 1,
 			limit: 50,
 			total: 0,
@@ -67,7 +67,7 @@ describe("QueryPagination", () => {
 	});
 
 	test("counts a partial last page as a page with a successor", () => {
-		expect(buildAdminPagination({ total: 101, page: 1, limit: 50 })).toEqual({
+		expect(createPageResponse({ total: 101, pagination: { page: 1, limit: 50, offset: 0 } })).toEqual({
 			page: 1,
 			limit: 50,
 			total: 101,
@@ -77,9 +77,9 @@ describe("QueryPagination", () => {
 	});
 });
 
-describe("buildPageResponse", () => {
+describe("createPageResponse", () => {
 	test("reports a successor page while the current page is before the last", () => {
-		expect(buildPageResponse({ total: 101, pagination: { page: 1, limit: 50, offset: 0 }, data: ["first"] })).toEqual({
+		expect(createPageResponse({ total: 101, pagination: { page: 1, limit: 50, offset: 0 }, data: ["first"] })).toEqual({
 			page: 1,
 			limit: 50,
 			total: 101,
@@ -90,7 +90,7 @@ describe("buildPageResponse", () => {
 	});
 
 	test("reports no successor on the last page", () => {
-		expect(buildPageResponse({ total: 101, pagination: { page: 3, limit: 50, offset: 100 }, data: ["last"] })).toEqual({
+		expect(createPageResponse({ total: 101, pagination: { page: 3, limit: 50, offset: 100 }, data: ["last"] })).toEqual({
 			page: 3,
 			limit: 50,
 			total: 101,
@@ -101,7 +101,7 @@ describe("buildPageResponse", () => {
 	});
 
 	test("reports no successor for an empty result", () => {
-		expect(buildPageResponse({ total: 0, pagination: { page: 1, limit: 20, offset: 0 }, data: [] })).toEqual({
+		expect(createPageResponse({ total: 0, pagination: { page: 1, limit: 20, offset: 0 }, data: [] })).toEqual({
 			page: 1,
 			limit: 20,
 			total: 0,

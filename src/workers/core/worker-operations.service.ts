@@ -1,5 +1,5 @@
 import { systemResourcesService } from "@/config/system-resources.service";
-import { buildAdminPagination, createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
@@ -201,7 +201,7 @@ export const workerOperationsService = {
 			}),
 		]);
 
-		const meta = buildAdminPagination({ total, page: pagination.page, limit: pagination.limit });
+		const meta = createPageResponse({ total, pagination });
 
 		return {
 			data: items.map((item) => toJobContract(item, item.dependsOnJobId ? [item.dependsOnJobId] : [])),

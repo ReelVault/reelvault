@@ -1,7 +1,7 @@
 import type { AdminDownloadJobsQuery, BulkRefreshItem, Permission } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
-import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { type DownloadRow, type DownloadSourcePath, downloadsRepository } from "@/repositories/downloads/downloads.repository";
@@ -333,7 +333,7 @@ class DownloadsService {
 			getStorageQuota(profileId),
 		]);
 		const pinnedIds = await downloadsRepository.findPinnedIds(result.data.map((row) => row.id));
-		const meta = buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit });
+		const meta = createPageResponse({ total: result.total, pagination });
 		const fields = parseFields({ fields: query.fields });
 
 		return {
@@ -360,7 +360,7 @@ class DownloadsService {
 		]);
 		const fields = parseFields({ fields: query.fields });
 
-		const meta = buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit });
+		const meta = createPageResponse({ total: result.total, pagination });
 
 		return {
 			...meta,

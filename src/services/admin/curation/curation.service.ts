@@ -1,6 +1,6 @@
 import { type CurationCandidatesResponse, type CurationFinding, type CurationSource, CurationSuspectSchema } from "@reelvault/sdk/common";
 import { Value } from "@sinclair/typebox/value";
-import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { isBlockedPath, scanBlockedPathsRepository } from "@/repositories/libraries/scan-blocked-paths.repository";
@@ -91,7 +91,7 @@ export async function listFindings(
 			limit: pagination.limit,
 		});
 
-		return { ...buildAdminPagination({ total, ...pagination }), data: data.map((row) => toCurationFinding(row)) };
+		return { ...createPageResponse({ total, pagination }), data: data.map((row) => toCurationFinding(row)) };
 	});
 }
 

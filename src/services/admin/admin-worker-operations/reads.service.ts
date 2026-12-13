@@ -1,5 +1,5 @@
 import type { AdminWorkerJobsQuery, WorkerJob as WorkerJobContract, WorkerSummary } from "@reelvault/sdk/common";
-import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { WorkerFailureDetails } from "@/repositories/workers/worker-jobs.types";
 import { assertFound } from "@/utils/errors/domain.errors";
@@ -37,7 +37,7 @@ export async function getItems(query: AdminWorkerJobsQuery = {}) {
 	const result = await workerService.listItems({ ...query, limit: pagination.limit, offset: pagination.offset });
 	const fields = parseFields({ fields: query.fields });
 
-	const meta = buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit });
+	const meta = createPageResponse({ total: result.total, pagination });
 
 	return {
 		...meta,

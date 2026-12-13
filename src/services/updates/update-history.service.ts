@@ -1,5 +1,5 @@
 import type { AdminUpdateHistoryEntry, AdminUpdateHistoryPage } from "@reelvault/sdk/common";
-import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import {
 	type UpdateHistoryOutcome,
 	type UpdateHistoryRepository,
@@ -89,7 +89,7 @@ export class UpdateHistoryService {
 			const result = await updateHistoryRepository.findPage({ limit: pagination.limit, offset: pagination.offset });
 
 			return {
-				...buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit }),
+				...createPageResponse({ total: result.total, pagination }),
 				data: result.data.map(toHistoryEntry),
 			};
 		});

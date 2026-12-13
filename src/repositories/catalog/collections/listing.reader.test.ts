@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { asc, like } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { buildPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { countQualifyingCollections, findQualifyingCollectionPage } from "./listing.reader";
 
@@ -31,7 +31,7 @@ describe("qualifying collection page", () => {
 		const page = await findQualifyingCollectionPage(scope);
 
 		expect(page.total).toBe(3);
-		const response = buildPageResponse({ total: page.total, pagination: { page: 1, limit: 2, offset: 0 }, data: page.rows });
+		const response = createPageResponse({ total: page.total, pagination: { page: 1, limit: 2, offset: 0 }, data: page.rows });
 		expect(response).toMatchObject({ page: 1, limit: 2, total: 3, totalPages: 2, hasMore: true });
 		expect(response.data.map((row) => row.id)).toEqual([`${prefix}-0`, `${prefix}-1`]);
 	});
@@ -45,7 +45,7 @@ describe("qualifying collection page", () => {
 		const page = await findQualifyingCollectionPage(scope);
 
 		expect(page.total).toBe(3);
-		const response = buildPageResponse({ total: page.total, pagination: { page: 2, limit: 2, offset: 2 }, data: page.rows });
+		const response = createPageResponse({ total: page.total, pagination: { page: 2, limit: 2, offset: 2 }, data: page.rows });
 		expect(response).toMatchObject({ page: 2, limit: 2, total: 3, totalPages: 2, hasMore: false });
 		expect(response.data.map((row) => row.id)).toEqual([`${prefix}-2`]);
 	});
@@ -73,7 +73,7 @@ describe("qualifying collection page", () => {
 
 		expect(page.rows).toEqual([]);
 		expect(page.total).toBe(0);
-		const response = buildPageResponse({ total: page.total, pagination: { page: 1, limit: 2, offset: 0 }, data: page.rows });
+		const response = createPageResponse({ total: page.total, pagination: { page: 1, limit: 2, offset: 0 }, data: page.rows });
 		expect(response).toMatchObject({ page: 1, limit: 2, total: 0, totalPages: 0, hasMore: false });
 	});
 });
