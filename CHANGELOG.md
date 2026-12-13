@@ -156,6 +156,7 @@
 
 ### Performance
 
+- **A sidecar tv import returns a stored episode without refetching its season or re-queueing artwork** – **234.5 → 97 µs** per call (−59%); a special with the same number still follows the old full path.
 - **Recognition reuses the library policy entries a scan already loaded** – **25.4 → 0.57 µs** per file (~45×) instead of re-querying every active library path; the unthreaded callers keep the query fallback.
 - **The claim pass counts running jobs in its candidate query** – one statement fewer per pass (**6 → 5**), realistic-shape pass **~350 → ~325 µs** (~4%).
 - **A push fan-out loads its device targets in one query** – instead of one per recipient: 20 recipients **20 → 1** SELECTs, wall **727 → 538 µs** (−26%); profile and account targeting are unchanged.

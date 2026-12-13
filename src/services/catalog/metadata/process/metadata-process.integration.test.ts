@@ -5,7 +5,17 @@ import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { isNullish } from "@/utils/types/type.utils";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
-import { selectEpisodes, selectMetadata, selectMovies, selectSeasons } from "../../../../../tests/helpers/rows.fixture";
+import {
+	insertEpisodes,
+	insertMetadata,
+	insertMetadataProviders,
+	insertProviders,
+	insertSeasons,
+	selectEpisodes,
+	selectMetadata,
+	selectMovies,
+	selectSeasons,
+} from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { MetadataProcess } from "./metadata-process.service";
 import type { MetadataProcessResult } from "./metadata-process.types";
@@ -90,6 +100,33 @@ async function storedRowIds(): Promise<MetadataProcessResult> {
 	if (isNullish(metadata)) throw new Error("The import stored no metadata row");
 
 	return { metadataId: metadata.id, movieId: movie?.id ?? null, episodeId: episode?.id ?? null };
+}
+
+const SHOW_ID = "show-sidecar";
+const SEASON_1_KEY = "v1:local:736561736f6e:73686f772d736964656361722d6b65793a31";
+const SEASON_2_KEY = "v1:local:736561736f6e:73686f772d736964656361722d6b65793a32";
+const EPISODE_S1E3_KEY =
+	"v1:local:657069736f6465:76313a6c6f63616c3a3733363536313733366636653a3733363836663737326437333639363436353633363137323264366236353739336133313a726567756c61723a33";
+const EPISODE_S2E1_KEY =
+	"v1:local:657069736f6465:76313a6c6f63616c3a3733363536313733366636653a3733363836663737326437333639363436353633363137323264366236353739336133323a726567756c61723a31";
+
+/** A stored show linked to tmdb 777, the id the sidecar cases below name. */
+async function seedStoredShow(): Promise<void> {
+	const [provider] = await insertProviders(db.client(), {
+		stableKey: "tmdb:777",
+		name: "tmdb",
+		entityType: "tv_show",
+		externalId: "777",
+	});
+	if (!provider) throw new Error("The provider fixture must insert a row");
+	await insertMetadata(db.client(), {
+		id: SHOW_ID,
+		stableKey: "show-sidecar-key",
+		title: "Stored Show",
+		type: "tv_show",
+		releaseDate: "2020-01-01",
+	});
+	await insertMetadataProviders(db.client(), { metadataId: SHOW_ID, providerId: provider.id });
 }
 
 describe("MetadataProcess provider lookup", () => {
@@ -303,5 +340,173 @@ describe("MetadataProcess tv imports", () => {
 		expect(episodeRequests).toEqual([3]);
 		const [episode] = await selectEpisodes(db.client());
 		expect(episode?.overview).toBe("The full overview from the single-episode endpoint");
+	});
+});
+
+describe("MetadataProcess sidecar tv imports", () => {
+	test("returns the stored episode for a sidecar id without queueing its artwork again", async () => {
+		await seedStoredShow();
+		await insertSeasons(db.client(), [
+			{ id: "season-sidecar-1", stableKey: SEASON_1_KEY, metadataId: SHOW_ID, seasonNumber: 1, name: "Stored Season" },
+		]);
+		await insertEpisodes(db.client(), [
+			{
+				id: "episode-sidecar-s1e3",
+				stableKey: EPISODE_S1E3_KEY,
+				seasonId: "season-sidecar-1",
+				episodeNumber: 3,
+				title: "Stored Pilot",
+				overview: "stored overview",
+			},
+		]);
+		const enqueued: ImageProcessingData[] = [];
+
+		const result = await importer(enqueued).checkMetadata({
+			type: "tv_show",
+			parsed: { type: "tv_show", title: "filename", season: 1, episode: 3 },
+			sidecar: {
+				identifiers: { tmdb: "777" },
+				seasonName: "Other Season",
+				seasonPosterPath: "/media/Show/other-season.jpg",
+				episodeName: "Other Episode",
+				episodeThumbnailPath: "/media/Show/other-thumb.jpg",
+			},
+		});
+
+		expect(result).toEqual({ metadataId: "show-sidecar", movieId: null, episodeId: "episode-sidecar-s1e3" });
+		expect(enqueued).toEqual([]);
+		expect(titleSearches).toEqual([]);
+		const [season] = await selectSeasons(db.client());
+		expect(season?.name).toBe("Stored Season");
+		const [episode] = await selectEpisodes(db.client());
+		expect(episode?.title).toBe("Stored Pilot");
+		expect(episode?.overview).toBe("stored overview");
+	});
+
+	test("returns the season 2 episode when season 1 was never stored", async () => {
+		await seedStoredShow();
+		await insertSeasons(db.client(), [
+			{ id: "season-sidecar-2", stableKey: SEASON_2_KEY, metadataId: SHOW_ID, seasonNumber: 2, name: "Stored Season Two" },
+		]);
+		await insertEpisodes(db.client(), [
+			{
+				id: "episode-sidecar-s2e1",
+				stableKey: EPISODE_S2E1_KEY,
+				seasonId: "season-sidecar-2",
+				episodeNumber: 1,
+				title: "Stored Return",
+			},
+		]);
+		const enqueued: ImageProcessingData[] = [];
+
+		const result = await importer(enqueued).checkMetadata({
+			type: "tv_show",
+			parsed: { type: "tv_show", title: "filename", season: 2, episode: 1 },
+			sidecar: {
+				identifiers: { tmdb: "777" },
+				seasonPosterPath: "/media/Show/season2-poster.jpg",
+				episodeThumbnailPath: "/media/Show/s02e01-thumb.jpg",
+			},
+		});
+
+		expect(result).toEqual({ metadataId: "show-sidecar", movieId: null, episodeId: "episode-sidecar-s2e1" });
+		expect(enqueued).toEqual([]);
+		const seasons = await selectSeasons(db.client());
+		expect(seasons.map((row) => row.name)).toEqual(["Stored Season Two"]);
+	});
+});
+
+describe("MetadataProcess sidecar tv episode creation", () => {
+	test("does not reuse a special episode carrying the same number", async () => {
+		await seedStoredShow();
+		await insertSeasons(db.client(), [
+			{ id: "season-sidecar-1", stableKey: SEASON_1_KEY, metadataId: SHOW_ID, seasonNumber: 1, name: "Stored Season" },
+		]);
+		await insertEpisodes(db.client(), [
+			{
+				id: "episode-sidecar-special",
+				stableKey: "v1:local:736561736f6e:7370656369616c2d6b65793a31",
+				seasonId: "season-sidecar-1",
+				episodeNumber: 4,
+				episodeType: "special",
+				title: "Stored Special",
+			},
+		]);
+		const enqueued: ImageProcessingData[] = [];
+
+		const result = await importer(enqueued).checkMetadata({
+			type: "tv_show",
+			parsed: { type: "tv_show", title: "filename", season: 1, episode: 4 },
+			sidecar: {
+				identifiers: { tmdb: "777" },
+				seasonPosterPath: "/media/Show/season1-poster.jpg",
+				episodeName: "The Regular Fourth",
+				episodeThumbnailPath: "/media/Show/e04-thumb.jpg",
+			},
+		});
+
+		const episodes = await selectEpisodes(db.client());
+		const created = episodes.find((row) => row.episodeType === "regular");
+		expect(created?.episodeNumber).toBe(4);
+		expect(created?.title).toBe("The Regular Fourth");
+		expect(result.episodeId).toBe(created?.id);
+		expect(result.episodeId).not.toBe("episode-sidecar-special");
+		expect(enqueued.find((image) => image.kind === "episode")?.urls).toBe("/media/Show/e04-thumb.jpg");
+	});
+
+	test("creates the missing episode when its season is stored", async () => {
+		await seedStoredShow();
+		await insertSeasons(db.client(), [
+			{ id: "season-sidecar-1", stableKey: SEASON_1_KEY, metadataId: SHOW_ID, seasonNumber: 1, name: "Stored Season" },
+		]);
+		const enqueued: ImageProcessingData[] = [];
+
+		const result = await importer(enqueued).checkMetadata({
+			type: "tv_show",
+			parsed: { type: "tv_show", title: "filename", season: 1, episode: 4 },
+			sidecar: {
+				identifiers: { tmdb: "777" },
+				seasonPosterPath: "/media/Show/season1-poster.jpg",
+				episodeName: "The Long Dark",
+				episodeThumbnailPath: "/media/Show/e04-thumb.jpg",
+			},
+		});
+
+		const [episode] = await selectEpisodes(db.client());
+		if (!episode) throw new Error("The import must store the new episode row");
+		expect(episode.title).toBe("The Long Dark");
+		expect(episode.episodeNumber).toBe(4);
+		expect(result).toEqual({ metadataId: "show-sidecar", movieId: null, episodeId: episode.id });
+		const [season] = await selectSeasons(db.client());
+		expect(season?.name).toBe("Stored Season");
+		expect(enqueued.find((image) => image.kind === "season")?.urls).toBe("/media/Show/season1-poster.jpg");
+		expect(enqueued.find((image) => image.kind === "episode")?.urls).toBe("/media/Show/e04-thumb.jpg");
+	});
+
+	test("creates the season and episode when the stored show has neither", async () => {
+		await seedStoredShow();
+		const enqueued: ImageProcessingData[] = [];
+
+		const result = await importer(enqueued).checkMetadata({
+			type: "tv_show",
+			parsed: { type: "tv_show", title: "filename", season: 1, episode: 3 },
+			sidecar: {
+				identifiers: { tmdb: "777" },
+				seasonName: "Season One",
+				seasonPosterPath: "/media/Show/season01-poster.jpg",
+				episodeName: "In Space, No One…",
+				episodeThumbnailPath: "/media/Show/e03-thumb.jpg",
+			},
+		});
+
+		expect(result).toEqual(await storedRowIds());
+		const [season] = await selectSeasons(db.client());
+		expect(season?.seasonNumber).toBe(1);
+		expect(season?.name).toBe("Season One");
+		const [episode] = await selectEpisodes(db.client());
+		expect(episode?.episodeNumber).toBe(3);
+		expect(episode?.title).toBe("In Space, No One…");
+		expect(enqueued.find((image) => image.kind === "season")?.urls).toBe("/media/Show/season01-poster.jpg");
+		expect(enqueued.find((image) => image.kind === "episode")?.urls).toBe("/media/Show/e03-thumb.jpg");
 	});
 });

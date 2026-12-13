@@ -2,6 +2,7 @@ import type { MediaIdentity } from "@reelvault/sdk/common";
 import type { SidecarMetadataHint } from "@/modules/metadata-sidecars/files/local-sidecar.reader";
 import type { MetadataCheckInput, MetadataMatcher } from "@/modules/scanner/processing/media-file.processor";
 import { providerService } from "@/plugins/capabilities/provider.service";
+import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { resolveLibraryLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import type { CreatedProviderMetadata } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
@@ -46,6 +47,20 @@ async function resolveFromSidecar({
 
 	if (type === "movie") {
 		return await processMovieMetadata(state, sidecarMatch.metadataId, sidecarMatch.stableKey);
+	}
+
+	// Same episode-exists probe as the local path (resolveLocalTVShow): a stored
+	// episode needs no season fetch, upsert transaction or artwork enqueue. Only a
+	// regular episode counts (the persistence layer's own probe): a special with
+	// the same number still goes through the full path, as it always did here.
+	if (parsed.season !== undefined && parsed.episode !== undefined) {
+		const episode = await episodesRepository.findIdByMetadataSeasonAndNumber(
+			sidecarMatch.metadataId,
+			parsed.season,
+			parsed.episode,
+			"regular",
+		);
+		if (episode) return { metadataId: sidecarMatch.metadataId, movieId: null, episodeId: episode.id };
 	}
 
 	// An undefined TV match falls through to the local-database lookup.
