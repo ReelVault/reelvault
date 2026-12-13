@@ -67,13 +67,15 @@ export async function waitForHealth(url: string, options: HealthOptions = {}): P
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		try {
-			const response = await fetch(url);
+			// Per-attempt deadline: an endpoint that accepts the connection but never
+			// answers must abort at the latest when the overall budget runs out.
+			const response = await fetch(url, { signal: AbortSignal.timeout(Math.max(deadline - Date.now(), 0)) });
 			if (response.ok) return;
 		} catch {
 			// not up yet
 		}
 
-		await sleep(pollMs);
+		await sleep(Math.min(pollMs, Math.max(deadline - Date.now(), 0)));
 	}
 
 	throw new Error(`Process did not become healthy within ${timeoutMs}ms (polled ${url})`);
