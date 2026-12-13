@@ -30,6 +30,39 @@ describe("blocking-calls lint", () => {
 		expect(findingsOf("fixture.ts", source)).toEqual([{ file: "fixture.ts", line: 2, text: "rmSync(path, { recursive: true });" }]);
 	});
 
+	test("an ok-file marker after the calls it would excuse explains nothing", () => {
+		const source = [
+			'readFileSync(marker, "utf8");',
+			"// blocks: ok-file — reads and writes marker files of a few bytes during an update",
+		].join("\n");
+
+		expect(findingsOf("fixture.ts", source)).toEqual([{ file: "fixture.ts", line: 1, text: 'readFileSync(marker, "utf8");' }]);
+	});
+
+	test("an ok-file marker below the first code line does not excuse later calls", () => {
+		const source = [
+			'readFileSync(marker, "utf8");',
+			"// blocks: ok-file — reads and writes marker files of a few bytes during an update",
+			"const other = 1;",
+			"writeFileSync(marker, version);",
+		].join("\n");
+
+		expect(findingsOf("fixture.ts", source)).toEqual([
+			{ file: "fixture.ts", line: 1, text: 'readFileSync(marker, "utf8");' },
+			{ file: "fixture.ts", line: 4, text: "writeFileSync(marker, version);" },
+		]);
+	});
+
+	test("a blank line before the header marker keeps it a header marker", () => {
+		const source = [
+			"",
+			"// blocks: ok-file — reads and writes marker files of a few bytes during an update",
+			'readFileSync(marker, "utf8");',
+		].join("\n");
+
+		expect(findingsOf("fixture.ts", source)).toEqual([]);
+	});
+
 	test("a file header marker explains every justified call in the file", () => {
 		const source = [
 			"// blocks: ok-file — reads and writes marker files of a few bytes during an update",

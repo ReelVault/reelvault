@@ -32,9 +32,20 @@ interface Finding {
 	text: string;
 }
 
+/** The `ok-file` marker counts only in the file header: the leading comment block, before the first code line. */
+function hasFileHeaderMarker(lines: string[]): boolean {
+	for (const line of lines) {
+		if (line.trim().length === 0) continue;
+		if (!COMMENT_LINE.test(line)) return false;
+		if (MARKER.exec(line)?.[1] === "ok-file") return true;
+	}
+
+	return false;
+}
+
 export function findingsOf(file: string, source: string): Finding[] {
 	const lines = source.split("\n");
-	if (lines.some((line) => MARKER.exec(line)?.[1] === "ok-file")) return [];
+	if (hasFileHeaderMarker(lines)) return [];
 
 	const findings: Finding[] = [];
 	for (const [index, line] of lines.entries()) {
