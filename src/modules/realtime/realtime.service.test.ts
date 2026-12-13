@@ -32,6 +32,8 @@ function messageTypes(messages: string[]): string[] {
 
 const FIXED_NOW = 1_700_000_000_000;
 const FIXED_TIMESTAMP = "2023-11-14T22:13:20.000Z";
+const FIXED_TIMESTAMP_PLUS_1_MS = "2023-11-14T22:13:20.001Z";
+const FIXED_TIMESTAMP_PLUS_1_S = "2023-11-14T22:13:21.000Z";
 const ROOM_PLAY = '{"roomId":"watch-1","type":"play","data":{"position":12}}';
 const ROOM_CHAT = '{"roomId":"watch-1","type":"chat","data":{"text":"hi"}}';
 
@@ -672,6 +674,69 @@ describe("RealtimeService legacy envelope builds", () => {
 		expect(legacy.messages.map((message) => (JSON.parse(message) as { timestamp: string }).timestamp)).toEqual([
 			FIXED_TIMESTAMP,
 			FIXED_TIMESTAMP,
+		]);
+	});
+});
+
+describe("RealtimeService serialization conversions", () => {
+	test("keeps one timestamp within a millisecond and advances it on the next millisecond", () => {
+		let now = FIXED_NOW;
+		service = new RealtimeService(() => now);
+		const compact = recordingSocket();
+		const legacy = recordingSocket();
+		service.register({ connectionId: "conn-memo-compact", userId: "user-1", compact: true, socket: compact.socket });
+		service.register({ connectionId: "conn-memo-legacy", userId: "user-2", socket: legacy.socket });
+
+		service.broadcast("notification:created", { id: "n1" });
+		service.broadcast("notification:created", { id: "n2" });
+		now = FIXED_NOW + 1;
+		service.broadcast("notification:created", { id: "n3" });
+		service.broadcast("notification:created", { id: "n4" });
+		now = FIXED_NOW + 1000;
+		service.broadcast("notification:created", { id: "n5" });
+
+		expect(compact.messages).toEqual([
+			`{"version":1,"type":"notification:created","seq":1,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n1"}}`,
+			`{"version":1,"type":"notification:created","seq":2,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n2"}}`,
+			`{"version":1,"type":"notification:created","seq":3,"timestamp":"${FIXED_TIMESTAMP_PLUS_1_MS}","data":{"id":"n3"}}`,
+			`{"version":1,"type":"notification:created","seq":4,"timestamp":"${FIXED_TIMESTAMP_PLUS_1_MS}","data":{"id":"n4"}}`,
+			`{"version":1,"type":"notification:created","seq":5,"timestamp":"${FIXED_TIMESTAMP_PLUS_1_S}","data":{"id":"n5"}}`,
+		]);
+		expect(legacy.messages).toEqual([
+			`{"version":1,"type":"notification:created","seq":1,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n1"},"payload":{"id":"n1"},"occurredAt":"${FIXED_TIMESTAMP}"}`,
+			`{"version":1,"type":"notification:created","seq":2,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n2"},"payload":{"id":"n2"},"occurredAt":"${FIXED_TIMESTAMP}"}`,
+			`{"version":1,"type":"notification:created","seq":3,"timestamp":"${FIXED_TIMESTAMP_PLUS_1_MS}","data":{"id":"n3"},"payload":{"id":"n3"},"occurredAt":"${FIXED_TIMESTAMP_PLUS_1_MS}"}`,
+			`{"version":1,"type":"notification:created","seq":4,"timestamp":"${FIXED_TIMESTAMP_PLUS_1_MS}","data":{"id":"n4"},"payload":{"id":"n4"},"occurredAt":"${FIXED_TIMESTAMP_PLUS_1_MS}"}`,
+			`{"version":1,"type":"notification:created","seq":5,"timestamp":"${FIXED_TIMESTAMP_PLUS_1_S}","data":{"id":"n5"},"payload":{"id":"n5"},"occurredAt":"${FIXED_TIMESTAMP_PLUS_1_S}"}`,
+		]);
+	});
+
+	test("quotes each type correctly when the type changes and changes back within one millisecond", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const compact = recordingSocket();
+		const legacy = recordingSocket();
+		service.register({ connectionId: "conn-type-compact", userId: "user-1", compact: true, socket: compact.socket });
+		service.register({ connectionId: "conn-type-legacy", userId: "user-2", socket: legacy.socket });
+
+		service.broadcast("notification:created", { id: "n1" });
+		service.broadcast("system:ping", {});
+		service.broadcast("notification:created", { id: "n2" });
+		service.broadcast("worker:progress", { jobId: "job-1", workerId: "library-scan", percent: 42 });
+		service.broadcast("system:ping", {});
+
+		expect(compact.messages).toEqual([
+			`{"version":1,"type":"notification:created","seq":1,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n1"}}`,
+			`{"version":1,"type":"system:ping","seq":2,"timestamp":"${FIXED_TIMESTAMP}","data":{}}`,
+			`{"version":1,"type":"notification:created","seq":3,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n2"}}`,
+			`{"version":1,"type":"worker:progress","seq":4,"timestamp":"${FIXED_TIMESTAMP}","data":{"jobId":"job-1","workerId":"library-scan","percent":42}}`,
+			`{"version":1,"type":"system:ping","seq":5,"timestamp":"${FIXED_TIMESTAMP}","data":{}}`,
+		]);
+		expect(legacy.messages).toEqual([
+			`{"version":1,"type":"notification:created","seq":1,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n1"},"payload":{"id":"n1"},"occurredAt":"${FIXED_TIMESTAMP}"}`,
+			`{"version":1,"type":"system:ping","seq":2,"timestamp":"${FIXED_TIMESTAMP}","data":{},"payload":{},"occurredAt":"${FIXED_TIMESTAMP}"}`,
+			`{"version":1,"type":"notification:created","seq":3,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n2"},"payload":{"id":"n2"},"occurredAt":"${FIXED_TIMESTAMP}"}`,
+			`{"version":1,"type":"worker:progress","seq":4,"timestamp":"${FIXED_TIMESTAMP}","data":{"jobId":"job-1","workerId":"library-scan","percent":42},"payload":{"jobId":"job-1","workerId":"library-scan","percent":42},"occurredAt":"${FIXED_TIMESTAMP}"}`,
+			`{"version":1,"type":"system:ping","seq":5,"timestamp":"${FIXED_TIMESTAMP}","data":{},"payload":{},"occurredAt":"${FIXED_TIMESTAMP}"}`,
 		]);
 	});
 });

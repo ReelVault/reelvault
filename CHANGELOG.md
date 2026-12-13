@@ -178,6 +178,7 @@
 
 ### Performance
 
+- **Realtime serialization reuses its last timestamp and type conversion** – same-millisecond bursts **450 → 287 ns** per event (−36%), legacy frames −35%, with byte-identical frames.
 - **Plugin-UI assets are statted once from the loaded directory** – **−21%** per request (handle+body), −28% on the handler alone, with headers byte-identical outside the documented lockfile-edit window.
 - **A large sidecar no longer delays the probe** – the probe starts in parallel with the sidecar read: **40.3 → 30.2 ms** per file with an 840 KB NFO and a 30 ms probe, with identical outcomes.
 - **Discovery skips four repeated steps** – canonical entries reused, the confinement root prepared once, one glob scan, and provider tags read only from bracketed parts: **8.3–8.8 → 5.0–5.5 ms** per 20,000 files (−38%), with identical results.

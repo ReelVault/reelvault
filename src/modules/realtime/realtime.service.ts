@@ -27,12 +27,15 @@ import type {
 /**
  * Rebuilds the pre-sequencing wire shape from the canonical compact frame. Only
  * the `data` value is duplicated; the fixed prefix and timestamp are reused
- * verbatim, so no second `JSON.stringify` of the payload is needed.
+ * verbatim, so no second `JSON.stringify` of the payload is needed. The sole
+ * producer of a wire (`buildWireEvent`) sets `timestamp` from
+ * `new Date(at).toISOString()`, whose characters never need JSON escaping, so
+ * quoting it verbatim here is byte-identical to `JSON.stringify(timestamp)`.
  */
 function legacyEnvelope(wire: RealtimeWireEvent): string {
 	const data = wire.compact.slice(wire.dataStart, wire.dataEnd);
 
-	return `${wire.compact.slice(0, wire.dataEnd)},"payload":${data},"occurredAt":${JSON.stringify(wire.timestamp)}}`;
+	return `${wire.compact.slice(0, wire.dataEnd)},"payload":${data},"occurredAt":"${wire.timestamp}"}`;
 }
 
 /** Fixed bytes around the duplicated data and quoted timestamp in the legacy frame: `,"payload":`, `,"occurredAt":` and the closing brace. */
@@ -73,6 +76,14 @@ export class RealtimeService {
 	private readonly now: () => number;
 	private readonly buildLegacyEnvelope: (wire: RealtimeWireEvent) => string;
 	private seq = 0;
+	// Single-entry memos for the two pure conversions in `buildWireEvent`:
+	// events bursting in the same millisecond (and often with the same type)
+	// reuse the last ISO timestamp / quoted type instead of recomputing them.
+	// A changed key replaces the entry, so each memo holds exactly one value.
+	private lastTimestampAt = Number.NaN;
+	private lastTimestamp = "";
+	private lastType: RealtimeEventName | null = null;
+	private lastTypeJson = "";
 	private totalMessagesSent = 0;
 	private sweepTimer: RecurringTimer | null = null;
 	private authorizer: ConnectionAuthorizer | null = null;
@@ -370,13 +381,28 @@ export class RealtimeService {
 	private buildWireEvent(type: RealtimeEventName, payloadJson: string | undefined, scopes: readonly RealtimeScope[]): RealtimeWireEvent {
 		const seq = ++this.seq;
 		const at = this.now();
-		const timestamp = new Date(at).toISOString();
+		let timestamp: string;
+		if (at === this.lastTimestampAt) {
+			timestamp = this.lastTimestamp;
+		} else {
+			timestamp = new Date(at).toISOString();
+			this.lastTimestampAt = at;
+			this.lastTimestamp = timestamp;
+		}
+		let quotedType: string;
+		if (type === this.lastType) {
+			quotedType = this.lastTypeJson;
+		} else {
+			quotedType = JSON.stringify(type);
+			this.lastType = type;
+			this.lastTypeJson = quotedType;
+		}
 		// JSON.stringify yields undefined at runtime for a function/symbol
 		// payload despite its lib types; keep the envelope parseable.
 		const body = payloadJson ?? "{}";
 		// ISO timestamps and integer seq/version need no JSON escaping; the
 		// event name goes through JSON.stringify like any string value.
-		const prefix = `{"version":${REALTIME_SCHEMA_VERSION},"type":${JSON.stringify(type)},"seq":${seq},"timestamp":"${timestamp}","data":`;
+		const prefix = `{"version":${REALTIME_SCHEMA_VERSION},"type":${quotedType},"seq":${seq},"timestamp":"${timestamp}","data":`;
 		const wire: RealtimeWireEvent = {
 			compact: `${prefix}${body}}`,
 			dataStart: prefix.length,
