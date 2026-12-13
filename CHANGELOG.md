@@ -165,6 +165,7 @@
 
 ### Performance
 
+- **Forwarded-proto resolution reads the last hop without splitting the header** – **20.5 → ~13.5–14.5 ns** per call (−28…−34%) in proxied setups, with identical results on 300k fuzzed headers.
 - **Response-body invalidation walks the cache without collecting its keys** – prefix matching on the key itself: no-match flush **−18…−38%**, all-match **−17…−39%** at 500–8,192 entries, with identical remaining entries and order.
 - **Image stable keys encode their constant component once** – **444 → 298 ns** per key (−33%; short keys −36%), byte-identical keys.
 - **Dotted request paths skip the dot-segment rebuild** – a path can only contain a dot segment (or an encoded dot) when it has `%` or `/.`: dotted paths **195–290 → 21–25 ns** (−88…−91%), dot-free paths unchanged.

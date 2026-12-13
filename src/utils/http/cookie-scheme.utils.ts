@@ -24,6 +24,25 @@ export interface RequestSchemeInput {
 	trustedProxyCount: number;
 }
 
+/** Whether the code units in `[start, end)` are exactly `https`, case-insensitively, by char code. */
+function isHttpsSegment(value: string, start: number, end: number): boolean {
+	if (end - start !== 5) return false;
+
+	const h = value.charCodeAt(start);
+	const firstT = value.charCodeAt(start + 1);
+	const secondT = value.charCodeAt(start + 2);
+	const p = value.charCodeAt(start + 3);
+	const s = value.charCodeAt(start + 4);
+
+	return (
+		(h === 104 || h === 72) &&
+		(firstT === 116 || firstT === 84) &&
+		(secondT === 116 || secondT === 84) &&
+		(p === 112 || p === 80) &&
+		(s === 115 || s === 83)
+	);
+}
+
 /**
  * Whether a URL string starts with the `https:` scheme, case-insensitively, by char code.
  * Request URLs are absolute (an origin-form URL has no scheme prefix and falls through),
@@ -32,20 +51,7 @@ export interface RequestSchemeInput {
 function hasHttpsScheme(url: string): boolean {
 	if (url.length < 6) return false;
 
-	const h = url.charCodeAt(0);
-	const firstT = url.charCodeAt(1);
-	const secondT = url.charCodeAt(2);
-	const p = url.charCodeAt(3);
-	const s = url.charCodeAt(4);
-
-	return (
-		(h === 104 || h === 72) &&
-		(firstT === 116 || firstT === 84) &&
-		(secondT === 116 || secondT === 84) &&
-		(p === 112 || p === 80) &&
-		(s === 115 || s === 83) &&
-		url.charCodeAt(5) === 58 /* : */
-	);
+	return url.charCodeAt(5) === 58 /* : */ && isHttpsSegment(url, 0, 5);
 }
 
 /**
@@ -59,9 +65,14 @@ export function resolveSecureRequest(input: RequestSchemeInput): boolean {
 	if (hasHttpsScheme(input.url)) return true;
 	if (input.trustedProxyCount <= 0 || !input.forwardedProto) return false;
 
-	const hops = input.forwardedProto.split(",");
+	// Only the last hop counts, so scan to the last comma instead of splitting
+	// the whole header; the segment edges are trimmed in place.
+	const forwardedProto = input.forwardedProto;
+	const hopStart = forwardedProto.lastIndexOf(",") + 1;
+	const start = trimmedStart(forwardedProto, hopStart, forwardedProto.length);
+	const end = trimmedEnd(forwardedProto, start, forwardedProto.length);
 
-	return hops.at(-1)?.trim().toLowerCase() === "https";
+	return isHttpsSegment(forwardedProto, start, end);
 }
 
 export interface SecureCookiesWarningInput {

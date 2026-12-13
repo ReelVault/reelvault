@@ -102,6 +102,93 @@ describe("resolveSecureRequest", () => {
 	});
 });
 
+describe("resolveSecureRequest forwarded hops", () => {
+	test.each([
+		[
+			"a forwarded plain HTTP scheme behind a trusted proxy is not Secure",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "http", trustedProxyCount: 1 },
+			false,
+		],
+		[
+			"the last forwarded hop decides when the comma has no following space",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https,http", trustedProxyCount: 1 },
+			false,
+		],
+		[
+			"a forwarded HTTPS hop after a comma and space is Secure behind a trusted proxy",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "http, https", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"a trailing comma leaves an empty last hop that is not Secure",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https,", trustedProxyCount: 1 },
+			false,
+		],
+		[
+			"a leading comma does not hide a forwarded HTTPS hop",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: ",https", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"spaces around the last forwarded hop are ignored",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: " , https ", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"an empty forwarded scheme behind a trusted proxy is not Secure",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "", trustedProxyCount: 1 },
+			false,
+		],
+		[
+			"a comma-only forwarded scheme behind a trusted proxy is not Secure",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: ",", trustedProxyCount: 1 },
+			false,
+		],
+		[
+			"the last of many forwarded hops decides the scheme when it is HTTPS",
+			{
+				appSecure: undefined,
+				url: "http://rv.lan/v1/me",
+				forwardedProto: "https,http,https,http,https",
+				trustedProxyCount: 1,
+			},
+			true,
+		],
+		[
+			"the last of many forwarded hops decides the scheme when it is HTTP",
+			{
+				appSecure: undefined,
+				url: "http://rv.lan/v1/me",
+				forwardedProto: "http,https,http,https,http",
+				trustedProxyCount: 1,
+			},
+			false,
+		],
+		[
+			"a tab before the last forwarded hop is ignored",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "http,\thttps", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"tabs around a single forwarded HTTPS value are ignored",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "\thttps\t", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"empty forwarded hops between commas do not change the last hop",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https,,https", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"a whitespace-only last forwarded hop is not Secure",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https, ", trustedProxyCount: 1 },
+			false,
+		],
+	])("%s", (_name, input, expected) => {
+		expect(resolveSecureRequest(input)).toBe(expected);
+	});
+});
+
 describe("secureCookiesWarningNeeded", () => {
 	test.each([
 		[
