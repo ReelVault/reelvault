@@ -209,6 +209,17 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	},
 	{ method: "PUT", from: "/me/media-files/:mediaFileId/subtitle-delay", to: (p) => fileDelayTarget(p, bodyField(p.body, "delayMs")) },
 	{ method: "DELETE", from: "/me/media-files/:mediaFileId/subtitle-delay", to: (p) => fileDelayTarget(p, null) },
+	// Linking a provider is a provider link on the title.
+	{
+		method: "POST",
+		from: "/metadata/:metadataId/providers",
+		to: (p) => ({
+			method: "POST",
+			path: `/metadata/${enc(param(p, "metadataId"))}/provider-links`,
+			query: queryRecord(p.query),
+			body: p.body,
+		}),
+	},
 	// Track selection is a read-only field of the media-file preferences.
 	{
 		method: "GET",

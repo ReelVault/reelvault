@@ -360,7 +360,7 @@ export const metadataRoutes = new Elysia({
 		},
 	)
 	.post(
-		"/:metadataId/providers",
+		"/:metadataId/provider-links",
 		async ({ params, body, query, user, request }) =>
 			await metadataService.linkProvider(params.metadataId, body, query, actorContext({ user, request })),
 		{

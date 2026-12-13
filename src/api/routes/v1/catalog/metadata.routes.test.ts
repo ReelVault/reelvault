@@ -1052,3 +1052,15 @@ test("a merge dry run previews from the top-level metadata route", async () => {
 	expect(response.status).toBe(200);
 	expect(await response.json()).toMatchObject({ dryRun: true, targetId: "dup-1", sourceIds: ["dup-2"] });
 });
+
+test("provider linking moved to /metadata/:id/provider-links", async () => {
+	// An explicit viewer session keeps this independent of the stubs earlier tests leave installed.
+	stubSignedInSession("user-1");
+	const headers = { authorization: "Bearer test", "content-type": "application/json" };
+	const body = JSON.stringify({ providerId: "tmdb", externalId: "1" });
+	const renamed = await app.handle(new Request("http://localhost/metadata/show-1/provider-links", { method: "POST", headers, body }));
+	const old = await app.handle(new Request("http://localhost/metadata/show-1/providers", { method: "POST", headers, body }));
+
+	// Registered but admin-only answers 403; the retired path is not routed at all.
+	expect([renamed.status, old.status]).toEqual([403, 404]);
+});
