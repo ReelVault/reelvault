@@ -1,6 +1,7 @@
 import { readdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { assertCoreArtifactsBudget, isStorageBudgetError } from "@/modules/artifacts/artifacts-budget.utils";
 import { TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
@@ -16,6 +17,7 @@ import {
 	trickplayManifestFileName,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { createConfinedRealPathResolver, isSubpath, normalizePath } from "@/utils/filesystem/path.utils";
@@ -54,20 +56,30 @@ function manifestMatches(manifest: TrickplayManifest, params: TrickplayAdoptionP
  * the directory it was read from, even after a symlink is followed.
  */
 async function resolveConfinedArtifactPaths(manifest: TrickplayManifest, directory: string): Promise<string[] | undefined> {
-	const paths: string[] = [];
 	const resolveConfined = createConfinedRealPathResolver([directory]);
-	for (const artifact of manifest.artifacts) {
+	const outcomes = await mapConcurrent(manifest.artifacts, systemResourcesService.getIoConcurrency(), async (artifact) => {
 		let artifactPath: string;
 		try {
 			artifactPath = resolveArtifactPath(artifact.storageKey);
 		} catch (error) {
-			if (error instanceof DomainError && error.code === "artifact.invalid_storage_key") return undefined;
-			throw error;
+			if (error instanceof DomainError && error.code === "artifact.invalid_storage_key") return { status: "rejected" } as const;
+
+			return { status: "error", error } as const;
 		}
-		if (!isSubpath(artifactPath, directory)) return undefined;
-		const real = await resolveConfined(artifactPath);
-		if (real.status !== "confined") return undefined;
-		paths.push(real.path);
+		if (!isSubpath(artifactPath, directory)) return { status: "rejected" } as const;
+		try {
+			const real = await resolveConfined(artifactPath);
+
+			return real.status === "confined" ? ({ status: "ok", path: real.path } as const) : ({ status: "rejected" } as const);
+		} catch (error) {
+			return { status: "error", error } as const;
+		}
+	});
+	const paths: string[] = [];
+	for (const outcome of outcomes) {
+		if (outcome.status === "error") throw outcome.error;
+		if (outcome.status === "rejected") return undefined;
+		paths.push(outcome.path);
 	}
 
 	return paths;
@@ -86,13 +98,22 @@ async function manifestBlobsExist(paths: readonly string[]): Promise<boolean> {
 
 /** Check each volume that holds the adopted blobs, not just the central artifacts disk. */
 async function assertAdoptionBudget(specs: ReadonlyArray<{ storageKey: string }>): Promise<void> {
+	// awaits: sequential — stored bytes are read before the artifact stats, so a profile failure surfaces before any stat failure, as before
 	const storedBytes = await mediaArtifactsService.getStoredBytes(CORE_ARTIFACTS_OWNER);
+	const outcomes = await mapConcurrent(specs, systemResourcesService.getIoConcurrency(), async (spec) => {
+		try {
+			const storagePath = resolveArtifactPath(spec.storageKey);
+			const stats = await getFileStats(storagePath);
+
+			return { root: resolve(dirname(storagePath)), size: stats?.size ?? 0 };
+		} catch (error) {
+			return { error } as const;
+		}
+	});
 	const bytesByVolume = new Map<string, number>();
-	for (const spec of specs) {
-		const storagePath = resolveArtifactPath(spec.storageKey);
-		const stats = await getFileStats(storagePath);
-		const root = resolve(dirname(storagePath));
-		bytesByVolume.set(root, (bytesByVolume.get(root) ?? 0) + (stats?.size ?? 0));
+	for (const outcome of outcomes) {
+		if ("error" in outcome) throw outcome.error;
+		bytesByVolume.set(outcome.root, (bytesByVolume.get(outcome.root) ?? 0) + outcome.size);
 	}
 
 	for (const [root, incomingBytes] of bytesByVolume) {

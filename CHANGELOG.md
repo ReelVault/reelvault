@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **Trickplay adoption probes its artifacts in parallel** – **0.756 → 0.177 ms** per check (~4.3×) with identical results and in-order error precedence.
 - **The discover background build yields while preparing candidates** – the longest synchronous span drops **20.35 → 8.29 ms** (−59%) with an unchanged total and identical recommendations.
 - **Episode lists load progress in one lean read instead of per title** – **21×** faster at 24 episodes (8.25 → 0.38 ms) and **30×** at 500 (41.4 → 1.36 ms), with identical states for ties, movies, wrong seasons and other profiles.
 - **Census snapshot loading stops rebuilding every feature id** – **90.3 → 40.4 ms** per process load (−50 ms) with a flat heap footprint and byte-identical keys.

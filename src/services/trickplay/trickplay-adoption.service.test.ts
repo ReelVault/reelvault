@@ -15,6 +15,7 @@ import {
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { getFileStats } from "@/utils/filesystem/file.utils";
+import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { adoptTrickplayPreviews } from "./trickplay-adoption.service";
@@ -73,6 +74,43 @@ function adoptPreviews() {
 
 async function storedArtifacts() {
 	return await db.client().select().from(schema.mediaArtifacts);
+}
+
+async function writeSpriteArtifact(id: string): Promise<TrickplayManifestArtifact> {
+	const storageKey = createTrickplayStorageKey("sidecar", mediaFilePath, pathKey, id);
+	await writeFile(resolveArtifactPath(storageKey), "sprite-bytes");
+
+	return { id, contentType: "image/webp", storageKey };
+}
+
+function missingSpriteArtifact(id: string): TrickplayManifestArtifact {
+	return { id, contentType: "image/webp", storageKey: createTrickplayStorageKey("sidecar", mediaFilePath, pathKey, id) };
+}
+
+/** A symlink whose target stays inside the manifest directory, so confinement passes but the lexical path differs from the real path. */
+async function writeConfinedSymlinkArtifact(id: string, targetName: string): Promise<TrickplayManifestArtifact> {
+	const storageKey = createTrickplayStorageKey("sidecar", mediaFilePath, pathKey, id);
+	await writeFile(join(manifestDirectory, targetName), "sprite-bytes");
+	await symlink(join(manifestDirectory, targetName), resolveArtifactPath(storageKey));
+
+	return { id, contentType: "image/webp", storageKey };
+}
+
+/** Adoption with the given lexical paths reading as degraded storage, so their budget stats fail with storage.unavailable. */
+async function adoptWithDegradedPaths(degradedPaths: readonly string[]) {
+	const previousPort = getStorageHealthPort();
+	const degraded = new Set(degradedPaths);
+	registerStorageHealthPort({
+		getRootForPath: (path) => (degraded.has(path) ? `${path}-missing-root` : path),
+		isRootDegraded: (path) => degraded.has(path),
+		recordFailure: () => undefined,
+		recordSuccess: () => undefined,
+	});
+	try {
+		return await adoptPreviews();
+	} finally {
+		registerStorageHealthPort(previousPort);
+	}
 }
 
 describe("trickplay manifest adoption", () => {
@@ -154,5 +192,105 @@ describe("trickplay manifest adoption", () => {
 		});
 		const served = await mediaArtifactsService.findFile(mediaFileId, "sprite-1");
 		expect(await served?.file.text()).toBe("sprite-bytes");
+	});
+});
+
+describe("trickplay manifest adoption with failing entries", () => {
+	test("does not adopt any artifact when the first manifest entry is missing beside a valid one", async () => {
+		await writeManifest([missingSpriteArtifact("sprite-1"), await writeSpriteArtifact("sprite-2")]);
+
+		expect(await adoptPreviews()).toBeUndefined();
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("does not adopt any artifact when a middle manifest entry is missing", async () => {
+		await writeManifest([await writeSpriteArtifact("sprite-1"), missingSpriteArtifact("sprite-2"), await writeSpriteArtifact("sprite-3")]);
+
+		expect(await adoptPreviews()).toBeUndefined();
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("does not adopt a manifest with no artifacts", async () => {
+		await writeManifest([]);
+
+		expect(await adoptPreviews()).toBeUndefined();
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("does not adopt any artifact when the first manifest entry has an invalid storage key beside a valid one", async () => {
+		const outsidePath = join(root, "outside", "secret.webp");
+		await mkdir(dirname(outsidePath), { recursive: true });
+		await writeFile(outsidePath, "outside-bytes");
+		await writeManifest([
+			{ id: "sprite-1", contentType: "image/webp", storageKey: relative(serverConfig.paths.artifacts, outsidePath) },
+			await writeSpriteArtifact("sprite-2"),
+		]);
+
+		expect(await adoptPreviews()).toBeUndefined();
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("does not adopt any artifact when a middle manifest entry has an invalid storage key", async () => {
+		const outsidePath = join(root, "outside", "secret.webp");
+		await mkdir(dirname(outsidePath), { recursive: true });
+		await writeFile(outsidePath, "outside-bytes");
+		await writeManifest([
+			await writeSpriteArtifact("sprite-1"),
+			{ id: "sprite-2", contentType: "image/webp", storageKey: relative(serverConfig.paths.artifacts, outsidePath) },
+			await writeSpriteArtifact("sprite-3"),
+		]);
+
+		expect(await adoptPreviews()).toBeUndefined();
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("adopts every artifact of a reordered manifest", async () => {
+		await writeManifest([
+			await writeSpriteArtifact("sprite-3"),
+			await writeSpriteArtifact("sprite-1"),
+			await writeSpriteArtifact("sprite-2"),
+		]);
+
+		expect(await adoptPreviews()).toEqual({ frames: 2, sprites: 1 });
+
+		const rows = await storedArtifacts();
+		expect(rows.map((row) => row.id).toSorted()).toEqual(["sprite-1", "sprite-2", "sprite-3"]);
+	});
+});
+
+describe("trickplay adoption budget storage failures", () => {
+	test("reports deg-a as unavailable when deg-a precedes deg-b in the manifest", async () => {
+		const first = await writeConfinedSymlinkArtifact("deg-a", "real-a.webp");
+		const second = await writeConfinedSymlinkArtifact("deg-b", "real-b.webp");
+		await writeManifest([first, second]);
+
+		await expect(
+			adoptWithDegradedPaths([resolveArtifactPath(first.storageKey), resolveArtifactPath(second.storageKey)]),
+		).rejects.toMatchObject({ category: "internal", code: "storage.unavailable", params: { root: "deg-a-missing-root" } });
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("reports deg-b as unavailable when deg-b precedes deg-a in the manifest", async () => {
+		const first = await writeConfinedSymlinkArtifact("deg-a", "real-a.webp");
+		const second = await writeConfinedSymlinkArtifact("deg-b", "real-b.webp");
+		await writeManifest([second, first]);
+
+		await expect(
+			adoptWithDegradedPaths([resolveArtifactPath(second.storageKey), resolveArtifactPath(first.storageKey)]),
+		).rejects.toMatchObject({ category: "internal", code: "storage.unavailable", params: { root: "deg-b-missing-root" } });
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("reports deg-b as unavailable when a valid artifact precedes it in the manifest", async () => {
+		const valid = await writeSpriteArtifact("sprite-1");
+		const degraded = await writeConfinedSymlinkArtifact("deg-b", "real-b.webp");
+		await writeManifest([valid, degraded]);
+
+		await expect(adoptWithDegradedPaths([resolveArtifactPath(degraded.storageKey)])).rejects.toMatchObject({
+			category: "internal",
+			code: "storage.unavailable",
+			params: { root: "deg-b-missing-root" },
+		});
+		expect(await storedArtifacts()).toEqual([]);
 	});
 });
