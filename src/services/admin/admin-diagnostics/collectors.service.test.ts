@@ -14,8 +14,6 @@ function mockSources(): { readCount: () => number } {
 	const lines = ["[warn] disk nearly full", "[info] all good"];
 	const tail: LogTailEntry = {
 		lines,
-		parsed: [null, null],
-		lowerLines: lines.map((line) => line.toLowerCase()),
 		readOffset: 100,
 		carry: "",
 	};

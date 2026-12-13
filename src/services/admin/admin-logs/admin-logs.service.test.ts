@@ -4,8 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
 import { serverConfig } from "@/config/server/server.config";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
+import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { adminLogsService } from "./admin-logs.service";
+import { logTailCacheBudget, readLogTailLines, weighLogTailEntry } from "./tail.utils";
 
 function jsonLine(message: string): string {
 	return `${JSON.stringify({ level: 30, time: Date.now(), msg: message, module: "Test" })}\n`;
@@ -151,5 +155,149 @@ describe("AdminService getLogs module, exclude and time filters", () => {
 		expect(await messagesOf({ from: "2026-10-02T00:00:00Z" })).toEqual(["download failed", "scan finished"]);
 		expect(await messagesOf({ to: "2026-10-01T23:59:59Z" })).toEqual(["scan started"]);
 		expect(await messagesOf({ from: "2026-10-02T00:00:00Z", to: "2026-10-02T23:59:59Z" })).toEqual(["scan finished"]);
+	});
+});
+
+describe("AdminService getLogs lines parsed per query", () => {
+	let testLogsDir: string;
+	let originalLogsPath: string;
+
+	beforeEach(async () => {
+		originalLogsPath = serverConfig.paths.logs;
+		testLogsDir = await mkdtemp(join(tmpdir(), "reelvault-admin-logs-lines-"));
+		serverConfig.paths.logs = testLogsDir;
+		const lines = [
+			'{"level":30,"time":"2026-10-01T10:00:00.000Z","module":"Test","msg":"alpha info"}',
+			'{"level":50,"time":"2026-10-01T10:01:00.000Z","module":"Test","msg":"ERROR Ünïcödé boom"}',
+			'{"level":30, broken json',
+			"plain error text",
+			'["array","json"]',
+			'"string json"',
+			"",
+			"   ",
+			'{"level":"warn","time":"2026-10-01T10:02:00.000Z","module":"Test","msg":"string warn"}',
+		];
+		await writeFile(join(testLogsDir, "reelvault.log"), `${lines.join("\n")}\n`);
+	});
+
+	afterEach(async () => {
+		serverConfig.paths.logs = originalLogsPath;
+		await removeTree(testLogsDir);
+	});
+
+	const pageOf = async (query: Parameters<typeof adminLogsService.getLogs>[0]) =>
+		adminLogsService.getLogs({ fileId: "reelvault.log", ...query });
+
+	test("the cached tail retains raw lines only", async () => {
+		const tail = await readLogTailLines("reelvault.log");
+
+		expect(Object.keys(tail).toSorted()).toEqual(["carry", "lines", "readOffset"]);
+		expect(tail.lines).toEqual([
+			'{"level":30,"time":"2026-10-01T10:00:00.000Z","module":"Test","msg":"alpha info"}',
+			'{"level":50,"time":"2026-10-01T10:01:00.000Z","module":"Test","msg":"ERROR Ünïcödé boom"}',
+			'{"level":30, broken json',
+			"plain error text",
+			'["array","json"]',
+			'"string json"',
+			'{"level":"warn","time":"2026-10-01T10:02:00.000Z","module":"Test","msg":"string warn"}',
+		]);
+		expect(tail.carry).toBe("");
+	});
+
+	test("empty and missing logs return an empty page", async () => {
+		await writeFile(join(testLogsDir, "empty.log"), "");
+
+		const empty = await adminLogsService.getLogs({ fileId: "empty.log", limit: 5 });
+		const missing = await adminLogsService.getLogs({ fileId: "missing.log", limit: 5 });
+
+		expect([empty.total, empty.data]).toEqual([0, []]);
+		expect([missing.total, missing.data]).toEqual([0, []]);
+	});
+
+	test("a one-line log returns that line", async () => {
+		await writeFile(join(testLogsDir, "one.log"), '{"level":40,"time":"2026-10-01T10:03:00.000Z","module":"Test","msg":"only warn"}\n');
+
+		const page = await adminLogsService.getLogs({ fileId: "one.log", limit: 5 });
+
+		expect(page.data.map((entry) => [entry.msg, entry.levelName])).toEqual([["only warn", "warn"]]);
+	});
+
+	test("malformed and non-object JSON lines read as plain entries", async () => {
+		const page = await pageOf({ limit: 100 });
+
+		expect(page.total).toBe(7);
+		expect(page.data.map((entry) => [entry.msg, entry.levelName])).toEqual([
+			["string warn", "warn"],
+			['"string json"', "info"],
+			['["array","json"]', "info"],
+			["plain error text", "error"],
+			['{"level":30, broken json', "info"],
+			["ERROR Ünïcödé boom", "error"],
+			["alpha info", "info"],
+		]);
+	});
+
+	test("level filters span JSON and plain lines", async () => {
+		expect((await pageOf({ level: "error", limit: 100 })).data.map((entry) => entry.msg)).toEqual([
+			"plain error text",
+			"ERROR Ünïcödé boom",
+		]);
+		expect((await pageOf({ level: "errors", limit: 100 })).data.map((entry) => entry.msg)).toEqual([
+			"string warn",
+			"plain error text",
+			"ERROR Ünïcödé boom",
+		]);
+	});
+
+	test("search ignores case and unicode in JSON and plain lines", async () => {
+		expect((await pageOf({ q: "ünïCÖDÉ", limit: 100 })).data.map((entry) => entry.msg)).toEqual(["ERROR Ünïcödé boom"]);
+		expect((await pageOf({ q: "PLAIN ERROR", limit: 100 })).data.map((entry) => entry.msg)).toEqual(["plain error text"]);
+
+		const miss = await pageOf({ q: "no-hit-zzz", limit: 100 });
+		expect([miss.total, miss.data]).toEqual([0, []]);
+	});
+});
+
+describe("AdminService getLogs newest-lines walk", () => {
+	let testLogsDir: string;
+	let originalLogsPath: string;
+
+	beforeEach(async () => {
+		originalLogsPath = serverConfig.paths.logs;
+		testLogsDir = await mkdtemp(join(tmpdir(), "reelvault-admin-logs-many-"));
+		serverConfig.paths.logs = testLogsDir;
+	});
+
+	afterEach(async () => {
+		serverConfig.paths.logs = originalLogsPath;
+		await removeTree(testLogsDir);
+	});
+
+	test("only the newest ten thousand lines are walked", async () => {
+		const lines = Array.from({ length: 10_500 }, (_, index) =>
+			JSON.stringify({ level: index % 100 === 0 ? 50 : 30, time: "2026-10-01T10:00:00.000Z", module: "Test", msg: `line-${index}` }),
+		);
+		await writeFile(join(testLogsDir, "many.log"), `${lines.join("\n")}\n`);
+
+		const page = await adminLogsService.getLogs({ fileId: "many.log", limit: 5 });
+
+		expect(page.total).toBe(10_000);
+		expect(page.data.map((entry) => entry.msg)).toEqual(["line-10499", "line-10498", "line-10497", "line-10496", "line-10495"]);
+
+		const errors = await adminLogsService.getLogs({ fileId: "many.log", level: "error", limit: 5 });
+		expect(errors.total).toBe(100);
+		expect(errors.data.map((entry) => entry.msg)).toEqual(["line-10400", "line-10300", "line-10200", "line-10100", "line-10000"]);
+	});
+});
+
+describe("log tail cache weight and budget", () => {
+	test("weighs a tail window by its retained lines plus carry", () => {
+		expect(weighLogTailEntry({ lines: ["abc", "de"], readOffset: 9, carry: "x" })).toBe(364);
+		expect(weighLogTailEntry({ lines: [], readOffset: 0, carry: "" })).toBe(256);
+	});
+
+	test("sizes the log-tail byte budget from installed RAM", () => {
+		expect(budgetsFromMemory(logTailCacheBudget, [1, 2, 32])).toEqual([8 * MIB, 16 * MIB, 32 * MIB]);
+		expect(logTailCacheBudget(new SystemResourcesService({ totalMemoryKiB: () => undefined }))).toBe(8 * MIB);
 	});
 });

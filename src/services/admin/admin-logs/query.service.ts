@@ -2,8 +2,9 @@ import type { AdminLogEntry, AdminLogsPage, AdminLogsQuery } from "@reelvault/sd
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { firstId, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import { safeParseJson } from "@/utils/text/json.utils";
 import { assertDateRange } from "@/utils/time/time.utils";
-import { normalizeLower } from "@/utils/types/type.utils";
+import { isRecord, normalizeLower } from "@/utils/types/type.utils";
 import { LOG_MAX_PARSED_LINES, LOG_TAIL_BYTES, type LogTailEntry } from "./admin-logs.types";
 import {
 	buildJsonLogEntry,
@@ -41,6 +42,45 @@ function buildLogWindowFilter({
 	};
 }
 
+/**
+ * The JSON object one walked line parses to, or null for a plain-text line.
+ * Malformed JSON and non-object JSON values are plain lines, exactly as when
+ * the tail entry parsed each line at append time.
+ */
+function parseJsonLogLine(line: string): Record<string, unknown> | null {
+	const value = safeParseJson(line);
+
+	return isRecord(value) ? value : null;
+}
+
+/**
+ * One walked line's outcome: whether it matches, and its entry when it falls
+ * in the pagination window. A match outside the window is counted by the
+ * caller, never materialized — a broad search can match thousands of lines
+ * while the page holds a few.
+ */
+function matchWalkedLogLine(
+	line: string,
+	filter: LogWindowFilter,
+	inWindow: boolean,
+): { matched: boolean; entry: AdminLogEntry | undefined } {
+	const obj = parseJsonLogLine(line);
+
+	if (obj) {
+		// A JSON line reads its lowercased form only for the search
+		// filter; with no search the matchers never look at it.
+		const lineLower = filter.searchLower ? normalizeLower(line) : "";
+		if (!jsonLogLineMatches(obj, lineLower, filter)) return { matched: false, entry: undefined };
+
+		return { matched: true, entry: inWindow ? buildJsonLogEntry(obj) : undefined };
+	}
+
+	const lineLower = normalizeLower(line);
+	if (!plainLogLineMatches(line, lineLower, filter)) return { matched: false, entry: undefined };
+
+	return { matched: true, entry: inWindow ? buildPlainLogEntry(line, lineLower) : undefined };
+}
+
 /** A caller that already holds the bounded window does not read it a second time. */
 async function resolveTail(query: AdminLogsQuery | undefined, tail: LogTailEntry | undefined): Promise<LogTailEntry> {
 	return tail ?? (await readLogTailLines(firstId(query?.fileId)));
@@ -56,7 +96,7 @@ export async function getLogs(query?: AdminLogsQuery, tail?: LogTailEntry): Prom
 	assertDateRange(query?.from, query?.to);
 
 	const fields = parseFields({ fields: query?.fields });
-	const { lines, parsed, lowerLines, readOffset } = await resolveTail(query, tail);
+	const { lines, readOffset } = await resolveTail(query, tail);
 	const maxLines = Math.min(lines.length, LOG_MAX_PARSED_LINES);
 	const parsedEntries: AdminLogEntry[] = [];
 
@@ -75,16 +115,11 @@ export async function getLogs(query?: AdminLogsQuery, tail?: LogTailEntry): Prom
 		const line = lines[i];
 		if (!line) continue;
 
-		const obj = parsed[i];
-		const lineLower = lowerLines[i] ?? "";
-		const matches = obj ? jsonLogLineMatches(obj, lineLower, filter) : plainLogLineMatches(line, lineLower, filter);
-		if (!matches) continue;
+		const inWindow = totalMatching >= windowStart && totalMatching < windowEnd;
+		const { matched, entry } = matchWalkedLogLine(line, filter, inWindow);
+		if (!matched) continue;
 
-		// Entries outside the pagination window are counted, never materialized —
-		// a broad search can match thousands of lines while the page holds a few.
-		if (totalMatching >= windowStart && totalMatching < windowEnd) {
-			parsedEntries.push(obj ? buildJsonLogEntry(obj) : buildPlainLogEntry(line, lineLower));
-		}
+		if (entry) parsedEntries.push(entry);
 
 		totalMatching++;
 	}
