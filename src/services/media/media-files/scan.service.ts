@@ -117,10 +117,10 @@ export async function scan(
 				};
 			}
 
-			// awaits: sequential — the decode runs after the probe, one ffmpeg run at a time
-			const { probeSuccess, probeErrorCode } = await probeMediaFile(filePath, signal);
-
-			const { decodeSuccess, decodeErrorCode } = await decodeMediaFile(filePath, options?.durationSeconds, signal);
+			const [{ probeSuccess, probeErrorCode }, { decodeSuccess, decodeErrorCode }] = await Promise.all([
+				probeMediaFile(filePath, signal),
+				decodeMediaFile(filePath, options?.durationSeconds, signal),
+			]);
 
 			// `exists` was already asserted by the early return above.
 			const hasErrors = !(readable && probeSuccess && decodeSuccess);

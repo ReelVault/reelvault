@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **An admin media scan probes and decodes at the same time** – **161 → 80.6 ms** per file with equal probe/decode costs (−50%), identical findings and error handling.
 - **One clock read per realtime fan-out** – 1,000 sockets **−22 µs** per event and **−10…−14 µs** per 500-frame resync, with identical frames and sweep decisions.
 - **Realtime serialization reuses its last timestamp and type conversion** – same-millisecond bursts **450 → 287 ns** per event (−36%), legacy frames −35%, with byte-identical frames.
 - **Plugin-UI assets are statted once from the loaded directory** – **−21%** per request (handle+body), −28% on the handler alone, with headers byte-identical outside the documented lockfile-edit window.
