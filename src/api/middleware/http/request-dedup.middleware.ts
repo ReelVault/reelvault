@@ -90,7 +90,7 @@ async function waitForLeader(entry: InflightEntry): Promise<Response | undefined
 			if (entry.settled) {
 				clearTimeout(timer);
 				if (entry.error === undefined) {
-					resolve(buildSharedResponse(entry));
+					resolve(buildSharedResponse(entry).clone());
 				} else {
 					reject(entry.error);
 				}
@@ -110,7 +110,7 @@ async function waitForLeader(entry: InflightEntry): Promise<Response | undefined
 			});
 		});
 
-		return response.clone();
+		return response;
 	} catch {
 		return undefined;
 	}
@@ -149,7 +149,14 @@ function settleEntry(entry: InflightEntry): void {
 	const waiters = entry.waiters;
 	entry.waiters = [];
 	for (const waiter of waiters) {
-		waiter.resolve(response);
+		// Clone synchronously at settle: Elysia finalizes the leader's response
+		// right after this hook, which disturbs a streamed body — a clone taken
+		// in a later microtask can then fail with "Body already used".
+		try {
+			waiter.resolve(response.clone());
+		} catch (error) {
+			waiter.reject(error);
+		}
 	}
 }
 

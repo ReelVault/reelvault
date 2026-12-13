@@ -97,6 +97,35 @@ function bodyBytes(body: ResponseBody): Buffer {
 	return Buffer.from(body.text);
 }
 
+interface CompressionCandidate {
+	body: ResponseBody;
+	contentType: string;
+	encoding: NonNullable<ReturnType<typeof negotiateEncodings>["fast"]>;
+	status: number;
+	set: { headers: Record<string, unknown> };
+}
+
+/**
+ * Compresses a body that passed every bail check. Only this path is async:
+ * the mapResponse handler stays synchronous and sync-returns `undefined` on
+ * every bail path, because Elysia mishandles a sync handler resolving to
+ * `undefined` (empty body, null content type).
+ */
+async function compressedResponse(candidate: CompressionCandidate): Promise<Response> {
+	const { body, contentType, encoding, set, status } = candidate;
+	const compressed = await compressBuffer(bodyBytes(body), encoding);
+
+	set.headers["content-encoding"] = encoding;
+	set.headers["content-length"] = String(compressed.byteLength);
+	set.headers["content-type"] = contentType;
+	set.headers.vary = mergeVary(set.headers.vary, "Accept-Encoding");
+
+	return new Response(compressed, {
+		status,
+		headers: headersFromRecord(set.headers),
+	});
+}
+
 /**
  * Response Compression Middleware.
  * Compresses responses with the best negotiated encoding (zstd, br, gzip, deflate).
@@ -107,7 +136,7 @@ function bodyBytes(body: ResponseBody): Buffer {
  * - Below minimum size threshold (1KB)
  */
 export const compressionMiddleware = new Elysia({ name: "Compression" })
-	.mapResponse(async ({ request, responseValue, set }): Promise<Response | undefined> => {
+	.mapResponse(({ request, responseValue, set }): Response | Promise<Response> | undefined => {
 		if (!serverConfig.compression.enabled) return undefined;
 
 		// Cheap guards first: every image, HLS segment/playlist and pre-serialized
@@ -136,16 +165,6 @@ export const compressionMiddleware = new Elysia({ name: "Compression" })
 		const encoding = body.byteLength <= FAST_GZIP_MAX_BYTES ? encodings.fast : encodings.large;
 		if (!encoding) return undefined;
 
-		const compressed = await compressBuffer(bodyBytes(body), encoding);
-
-		set.headers["content-encoding"] = encoding;
-		set.headers["content-length"] = String(compressed.byteLength);
-		set.headers["content-type"] = contentType;
-		set.headers.vary = mergeVary(set.headers.vary, "Accept-Encoding");
-
-		return new Response(compressed, {
-			status,
-			headers: headersFromRecord(set.headers),
-		});
+		return compressedResponse({ body, contentType, encoding, set, status });
 	})
 	.as("global");

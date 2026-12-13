@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import Elysia from "elysia";
+import { serverConfig } from "@/config/server/server.config";
 import { FAST_GZIP_MAX_BYTES } from "@/utils/http/compression.utils";
 import { compressionMiddleware } from "./compression.middleware";
 
@@ -487,4 +488,64 @@ test("answers a 204 status-wrapper object body with no content type and no body"
 	expect(res.headers.get("content-type")).toBeNull();
 	expect(res.headers.get("content-encoding")).toBeNull();
 	expect(await res.text()).toBe("");
+});
+
+test("answers a 304 status-wrapper body with no content type, no encoding and no body", async () => {
+	const app = new Elysia()
+		.use(compressionMiddleware)
+		.get("/small", ({ status }) => status(304, { ok: true }))
+		.get("/large", ({ status }) => status(304, { data: "x".repeat(2048) }));
+
+	for (const path of ["/small", "/large"]) {
+		const res = await app.handle(new Request(`http://localhost${path}`, { headers: { "accept-encoding": "gzip" } }));
+
+		expect(res.status).toBe(304);
+		expect(res.headers.get("content-type")).toBeNull();
+		expect(res.headers.get("content-encoding")).toBeNull();
+		expect(res.headers.get("vary")).toBeNull();
+		expect(await res.text()).toBe("");
+	}
+});
+
+test("leaves a 304 Response carrying an etag unencoded and body-less", async () => {
+	const app = new Elysia()
+		.use(compressionMiddleware)
+		.get("/not-modified", () => new Response(null, { status: 304, headers: { etag: '"abc123"' } }));
+
+	const res = await app.handle(new Request("http://localhost/not-modified", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.status).toBe(304);
+	expect(res.headers.get("etag")).toBe('"abc123"');
+	expect(res.headers.get("content-encoding")).toBeNull();
+	expect(await res.text()).toBe("");
+});
+
+test("serves large string and JSON bodies unencoded while compression is disabled in config", async () => {
+	const longText = "ReelVault Media Server ".repeat(100);
+	const data = "x".repeat(2048);
+	const app = new Elysia()
+		.use(compressionMiddleware)
+		.get("/large-text", () => longText)
+		.get("/large-json", () => ({ data }));
+
+	const originalEnabled = serverConfig.compression.enabled;
+	serverConfig.compression.enabled = false;
+	try {
+		const textRes = await app.handle(new Request("http://localhost/large-text", { headers: { "accept-encoding": "gzip" } }));
+
+		expect(textRes.status).toBe(200);
+		expect(textRes.headers.get("content-encoding")).toBeNull();
+		expect(textRes.headers.get("content-type")).toBeNull();
+		expect(await textRes.text()).toBe(longText);
+
+		const jsonRes = await app.handle(new Request("http://localhost/large-json", { headers: { "accept-encoding": "gzip" } }));
+
+		expect(jsonRes.status).toBe(200);
+		expect(jsonRes.headers.get("content-encoding")).toBeNull();
+		expect(jsonRes.headers.get("content-type")).toBe("application/json;charset=utf-8");
+		const body = await jsonRes.json();
+		expect(body.data).toBe(data);
+	} finally {
+		serverConfig.compression.enabled = originalEnabled;
+	}
 });
