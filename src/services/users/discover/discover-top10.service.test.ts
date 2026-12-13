@@ -240,6 +240,29 @@ test("keeps a requested content rating in its requested position", async () => {
 	expect(Object.keys(metadata ?? {})).toEqual(["id", "contentRating", "title"]);
 });
 
+test("strips a set content rating the narrow projection does not request", async () => {
+	const fileId = await seedMovie("movie-ridealong");
+	await client().update(schema.metadata).set({ contentRating: "PG" }).where(eq(schema.metadata.id, "movie-ridealong"));
+	await complete({ session: "s-ridealong", metadataId: "movie-ridealong", mediaFileId: fileId, createdAt: "2026-01-14T12:00:00.000Z" });
+
+	const result = await discoverTop10Service.getTop10({ window: "week", fields: "id,title" }, NOW);
+	const metadata = result.items[0]?.metadata;
+
+	expect([metadata?.id, metadata?.title]).toEqual(["movie-ridealong", "movie-ridealong"]);
+	expect(Object.keys(metadata ?? {})).toEqual(["id", "title"]);
+});
+
+test("keeps a requested new-content badge in its requested position", async () => {
+	const fileId = await seedMovie("movie-badge-early");
+	await complete({ session: "s-badge-early", metadataId: "movie-badge-early", mediaFileId: fileId, createdAt: "2026-01-14T12:00:00.000Z" });
+
+	const result = await discoverTop10Service.getTop10({ window: "week", fields: "id,newContent,title" }, NOW);
+	const metadata = result.items[0]?.metadata;
+
+	expect([metadata?.id, metadata?.title]).toEqual(["movie-badge-early", "movie-badge-early"]);
+	expect(Object.keys(metadata ?? {})).toEqual(["id", "newContent", "title"]);
+});
+
 test("narrows explicit images to the requested image types", async () => {
 	const fileId = await seedMovie("movie-images");
 	await complete({ session: "s-images", metadataId: "movie-images", mediaFileId: fileId, createdAt: "2026-01-14T12:00:00.000Z" });

@@ -1,5 +1,5 @@
 import type { MetadataWithRelation } from "@reelvault/sdk/common";
-import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, includesField, type ParsedFieldsConfig, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { findTop10Ranking, type Top10Ranking, type Top10Type, type Top10Window } from "@/repositories/users/discover/discover-top10.reader";
 import { parseImageTypes } from "@/services/catalog/metadata/records/catalog-reads.reader";
@@ -57,15 +57,81 @@ async function getTop10(query: Top10Query, nowMs: number = Date.now(), profileId
 	const byId = new Map(cards.map((card) => [card.id, card]));
 	const allowed = await ratingPredicateForProfile<MetadataWithRelation>(profileId, (card) => card.contentRating);
 	// Ratings are filtered before field projection, as on the other discover lists.
+	const strip = top10CardStrip(fields);
+
 	const items: Top10Item[] = [];
 	for (const row of ranking.rows) {
 		const metadata = byId.get(row.metadataId);
 		if (!(metadata && allowed(metadata))) continue;
 
-		items.push({ rank: items.length + 1, plays: row.plays, metadata: applyFields(metadata, fields) });
+		items.push({ rank: items.length + 1, plays: row.plays, metadata: projectedTop10Card(metadata, fields, strip) });
 	}
 
 	return { window: query.window, since: ranking.since.toISOString(), generatedAt: new Date(nowMs).toISOString(), items };
+}
+
+/**
+ * Cards arrive projected by `fields` except three ride-along keys the second projection only ever
+ * dropped: `contentRating` (appended for the rating filter) and the two new-content badges hydration
+ * appends. The strip selection records which of them the caller requested; a requested `newContent`
+ * badge that is not the last distinct top-level field sits out of mask order on the card, so that
+ * case alone falls back to `applyFields`.
+ */
+interface Top10CardStrip {
+	keepContentRating: boolean;
+	keepLatestMediaCreatedAt: boolean;
+	keepNewContent: boolean;
+	newContentNeedsMaskOrder: boolean;
+	stripRideAlongKeys: boolean;
+}
+
+function top10CardStrip(fields: ParsedFieldsConfig): Top10CardStrip {
+	const hasFields = fields.fields.length > 0;
+	if (!hasFields) {
+		return {
+			keepContentRating: true,
+			keepLatestMediaCreatedAt: true,
+			keepNewContent: true,
+			newContentNeedsMaskOrder: false,
+			stripRideAlongKeys: false,
+		};
+	}
+
+	const keepNewContent = includesField(fields, "newContent");
+	const seen = new Set<string>();
+	let sawNewContent = false;
+	let sawTopLevelAfterNewContent = false;
+	for (const field of fields.fields) {
+		const dotIndex = field.indexOf(".");
+		const topLevel = dotIndex === -1 ? field : field.slice(0, dotIndex);
+		if (seen.has(topLevel)) continue;
+		seen.add(topLevel);
+		if (sawNewContent) sawTopLevelAfterNewContent = true;
+		if (topLevel === "newContent") sawNewContent = true;
+	}
+
+	const keepContentRating = includesField(fields, "contentRating");
+	const keepLatestMediaCreatedAt = includesField(fields, "latestMediaCreatedAt");
+
+	return {
+		keepContentRating,
+		keepLatestMediaCreatedAt,
+		keepNewContent,
+		newContentNeedsMaskOrder: keepNewContent && (!sawNewContent || sawTopLevelAfterNewContent),
+		stripRideAlongKeys: !(keepContentRating && keepLatestMediaCreatedAt && keepNewContent),
+	};
+}
+
+function projectedTop10Card(metadata: MetadataWithRelation, fields: ParsedFieldsConfig, strip: Top10CardStrip): MetadataWithRelation {
+	if (strip.newContentNeedsMaskOrder) return applyFields(metadata, fields);
+	if (!strip.stripRideAlongKeys) return metadata;
+
+	const projected = { ...metadata };
+	if (!strip.keepContentRating) Reflect.deleteProperty(projected, "contentRating");
+	if (!strip.keepLatestMediaCreatedAt) Reflect.deleteProperty(projected, "latestMediaCreatedAt");
+	if (!strip.keepNewContent) Reflect.deleteProperty(projected, "newContent");
+
+	return projected;
 }
 
 export const discoverTop10Service = { getTop10 };

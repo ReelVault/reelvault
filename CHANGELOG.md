@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **Discover top-10 strips unrequested ride-along fields instead of re-projecting** – **213 → 39 ns** per card (−81%), ~1.8 µs per request, with identical key order across 27 unit and 30 service scenarios.
 - **Library list/detail load paths, stats and provider priorities only when returned** – cold list **−52%**, cold detail **−50%**, 2→1 and 3→1 statements, with 26 byte-identical responses.
 - **Episode lists and details load media files only when the include or the action check needs them** – **−35%** at 24 episodes, **−62%** at 500, detail −37%, with 24 identical response scenarios.
 - **Media-file lists load stream relations only when included** – default list **5 → 2 statements**, **−20%** at 24 files and **−53%** at 500, with 27 identical response scenarios.
