@@ -160,9 +160,14 @@ export async function directoryExists(path: string): Promise<boolean> {
 	}
 }
 
-export async function createDirectory(path: string): Promise<boolean> {
+export async function createDirectory(path: string, timeoutMs?: number): Promise<boolean> {
 	try {
-		await mkdir(path, { recursive: true });
+		// Bounded like every other storage operation on this path: a dead mount
+		// must fail (and report false) instead of holding the caller forever.
+		await withStorageHealth(path, (target) => mkdir(target, { recursive: true }), {
+			label: `mkdir ${path}`,
+			timeoutMs,
+		});
 
 		return true;
 	} catch (error) {

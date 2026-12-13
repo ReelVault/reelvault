@@ -541,6 +541,35 @@ describe("scanFiles confinement admission", () => {
 	});
 });
 
+describe("createDirectory deadline", () => {
+	test("returns false instead of hanging when creating the directory never settles", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-directory-mkdir-deadline-"));
+		const hangingPath = join(root, "hanging", "nested");
+		const fsPromises = await import("node:fs/promises");
+		// A single-signature view of the overloaded mkdir so the spy can hang one
+		// path: the helper only ever calls it with a string path and recursive.
+		const fsWithMkdir: { mkdir: (path: string, options?: { recursive?: boolean }) => Promise<string | undefined> } = fsPromises;
+		const originalMkdir = fsWithMkdir.mkdir;
+		const mkdirSpy = spyOn(fsWithMkdir, "mkdir").mockImplementation((path, options) => {
+			if (path === hangingPath) {
+				return new Promise<undefined>(() => {
+					// Never settles: the deadline must cut the creation off.
+				});
+			}
+
+			return originalMkdir(path, options);
+		});
+		try {
+			expect(await createDirectory(hangingPath, 20)).toBe(false);
+			expect(await createDirectory(join(root, "made"), 20)).toBe(true);
+			expect(await directoryExists(join(root, "made"))).toBe(true);
+		} finally {
+			mkdirSpy.mockRestore();
+			await removeTree(root);
+		}
+	});
+});
+
 describe("directory reads on a degraded root", () => {
 	const root = "/mnt/bad";
 	const degraded: StorageHealthPort = {
