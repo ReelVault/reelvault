@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
-import { withEtagResponse } from "./etag.utils";
+import { buildJsonResponse, withEtagResponse } from "./etag.utils";
 
 const etagPattern = /^"[0-9a-f]+"$/;
 
@@ -116,6 +116,90 @@ describe("withEtagResponse", () => {
 
 		expect(response.headers.get("Vary")).toBe("Origin, Accept-Encoding, Cookie");
 		expect(set.headers.vary).toBe("Origin, Accept-Encoding, Cookie");
+	});
+});
+
+describe("buildJsonResponse prebuilt headers", () => {
+	test("serves each Vary variant from the shared memo with its own Vary value", async () => {
+		const prebuiltHeaders = new Map<string, Headers>();
+		const build = (vary: string) =>
+			buildJsonResponse({
+				body: '{"hello":"world"}',
+				etag: '"abc123"',
+				cacheControl: "private, no-cache",
+				vary,
+				acceptEncoding: "",
+				ifNoneMatch: null,
+				prebuiltHeaders,
+			});
+
+		const origin = await build("Origin, Accept-Encoding, Cookie");
+		const plain = await build("Accept-Encoding, Cookie");
+		const originAgain = await build("Origin, Accept-Encoding, Cookie");
+
+		expect(origin.headers.get("Vary")).toBe("Origin, Accept-Encoding, Cookie");
+		expect(plain.headers.get("Vary")).toBe("Accept-Encoding, Cookie");
+		expect(originAgain.headers.get("Vary")).toBe("Origin, Accept-Encoding, Cookie");
+		expect(originAgain.headers.get("ETag")).toBe('"abc123"');
+		expect(await plain.text()).toBe('{"hello":"world"}');
+	});
+
+	test("a compressed response sharing the memo leaves a following identity response without Content-Encoding", async () => {
+		const prebuiltHeaders = new Map<string, Headers>();
+		const encoded = new Map<string, Uint8Array<ArrayBuffer>>();
+		const gzipOptions = {
+			body: JSON.stringify({ text: "reelvault".repeat(400) }),
+			etag: '"abc123"',
+			cacheControl: "private, no-cache",
+			vary: "Accept-Encoding, Cookie",
+			acceptEncoding: "gzip",
+			ifNoneMatch: null,
+			encoded,
+			prebuiltHeaders,
+		};
+
+		// First build compresses (async branch); the repeat serves the memoized
+		// bytes (cached branch). Neither may write Content-Encoding into the
+		// shared prebuilt headers the identity build below reuses.
+		const compressed = await buildJsonResponse(gzipOptions);
+		compressed.headers.set("ETag", '"hacked"');
+		const compressedAgain = await buildJsonResponse(gzipOptions);
+
+		const identity = await buildJsonResponse({
+			body: '{"hello":"world"}',
+			etag: '"abc123"',
+			cacheControl: "private, no-cache",
+			vary: "Accept-Encoding, Cookie",
+			acceptEncoding: "",
+			ifNoneMatch: null,
+			prebuiltHeaders,
+		});
+
+		expect(compressed.headers.get("Content-Encoding")).toBe("gzip");
+		expect(compressedAgain.headers.get("Content-Encoding")).toBe("gzip");
+		expect(compressedAgain.headers.get("ETag")).toBe('"abc123"');
+		expect(identity.headers.get("Content-Encoding")).toBeNull();
+		expect(identity.headers.get("ETag")).toBe('"abc123"');
+		expect(await identity.text()).toBe('{"hello":"world"}');
+	});
+
+	test("answers 304 from the prebuilt memo with the literal validator headers and no body", async () => {
+		const response = await buildJsonResponse({
+			body: '{"hello":"world"}',
+			etag: '"abc123"',
+			cacheControl: "private, no-cache",
+			vary: "Accept-Encoding, Cookie",
+			acceptEncoding: "",
+			ifNoneMatch: '"abc123"',
+			prebuiltHeaders: new Map<string, Headers>(),
+		});
+
+		expect(response.status).toBe(304);
+		expect(response.headers.get("ETag")).toBe('"abc123"');
+		expect(response.headers.get("Vary")).toBe("Accept-Encoding, Cookie");
+		expect(response.headers.get("Cache-Control")).toBe("private, no-cache");
+		expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+		expect(await response.text()).toBe("");
 	});
 });
 

@@ -73,8 +73,9 @@ function cacheKeyFor(request: Request, resolvedProfileId?: string): string {
  * response builder, memoizing the compressed variant on the cache entry so
  * repeat hits skip both serialization and compression.
  */
-async function responseFromBody(request: Request, entry: CachedResponseBody, cacheControl: string, vary: string): Promise<Response> {
-	return await buildJsonResponse({
+function responseFromBody(request: Request, entry: CachedResponseBody, cacheControl: string, vary: string): Response | Promise<Response> {
+	entry.prebuiltHeaders ??= new Map();
+	return buildJsonResponse({
 		body: entry.body,
 		bodyByteLength: entry.bodyByteLength,
 		etag: entry.etag,
@@ -83,6 +84,7 @@ async function responseFromBody(request: Request, entry: CachedResponseBody, cac
 		acceptEncoding: request.headers.get("accept-encoding") ?? "",
 		ifNoneMatch: request.headers.get("if-none-match"),
 		encoded: entry.encoded,
+		prebuiltHeaders: entry.prebuiltHeaders,
 	});
 }
 
@@ -106,7 +108,7 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 			const vary = varyFor(options);
 
 			return {
-				async beforeHandle(context): Promise<Response | undefined> {
+				beforeHandle(context): Response | Promise<Response> | undefined {
 					const { request, set } = context;
 					if (request.method !== "GET") return undefined;
 
@@ -128,9 +130,9 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 					if (!entry) return undefined;
 
 					// responseFromBody sets Cache-Control, Vary and ETag on the Response itself.
-					return await responseFromBody(request, entry, cacheControl, mergeVary(set.headers.vary, vary));
+					return responseFromBody(request, entry, cacheControl, mergeVary(set.headers.vary, vary));
 				},
-				async afterHandle(context): Promise<Response | undefined> {
+				afterHandle(context): Response | Promise<Response> | undefined {
 					const { set, request } = context;
 					const { status, body: responseBody } = unwrapRouteResponse(context.responseValue, set);
 					if (status !== 200) return undefined;
@@ -167,7 +169,7 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 						setCachedResponseBody(cacheKeyFor(request, resolveProfileId(context)), entry);
 					}
 
-					return await responseFromBody(request, entry, cacheControl, varyValue);
+					return responseFromBody(request, entry, cacheControl, varyValue);
 				},
 			};
 		},

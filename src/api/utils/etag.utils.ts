@@ -34,6 +34,14 @@ export interface JsonResponseOptions {
 	ifNoneMatch: string | null | undefined;
 	/** When provided, compressed variants are memoized here (response-cache hits). */
 	encoded?: Map<string, Uint8Array<ArrayBuffer>> | undefined;
+	/**
+	 * When provided, the base 4-field Headers are memoized here keyed by the
+	 * Vary value, so a cache hit clones a prebuilt Headers inside the Response
+	 * constructor instead of re-parsing a record on every request. The caller
+	 * owns the map per cache entry, so etag and cacheControl are entry
+	 * constants — the same contract as `encoded`.
+	 */
+	prebuiltHeaders?: Map<string, Headers> | undefined;
 }
 
 /** The body as a Buffer view for the compressor: encodes a string, wraps bytes without copying. */
@@ -45,18 +53,51 @@ function bodyAsBuffer(body: string | Uint8Array<ArrayBuffer>): Buffer<ArrayBuffe
 }
 
 /**
- * Materializes a JSON body into a Response: a body-less 304 on a matching
- * If-None-Match, otherwise a 200 with negotiated compression. Shared by the
- * response-cache middleware and withEtagResponse() so ETag/304/compression
- * semantics cannot drift between the two paths.
+ * Vary variants per entry are few in practice (the CORS merge adds Origin on
+ * requests carrying one: at most two realistic values), so the memo is
+ * capped small and cleared wholesale rather than growing without bound on
+ * unexpected Vary strings.
  */
-export async function buildJsonResponse(options: JsonResponseOptions): Promise<Response> {
+const PREBUILT_HEADERS_MAX_VARIANTS = 4;
+
+/**
+ * The base headers in the record order the fresh-build path has always used
+ * (ETag, Vary, Cache-Control, Content-Type). With a memo the built Headers is
+ * kept and handed to each Response constructor, which copies it — the memo
+ * object itself is never mutated or exposed, and Content-Encoding is set on
+ * the constructed response (appended last, as before).
+ */
+function resolveHeaders(options: JsonResponseOptions): Headers {
+	const memo = options.prebuiltHeaders;
+	const memoized = memo?.get(options.vary);
+	if (memoized) return memoized;
+
 	const headers = new Headers({
 		ETag: options.etag,
 		Vary: options.vary,
 		"Cache-Control": options.cacheControl,
 		"Content-Type": "application/json; charset=utf-8",
 	});
+	if (memo) {
+		if (memo.size >= PREBUILT_HEADERS_MAX_VARIANTS) memo.clear();
+		memo.set(options.vary, headers);
+	}
+
+	return headers;
+}
+
+/**
+ * Materializes a JSON body into a Response: a body-less 304 on a matching
+ * If-None-Match, otherwise a 200 with negotiated compression. Shared by the
+ * response-cache middleware and withEtagResponse() so ETag/304/compression
+ * semantics cannot drift between the two paths.
+ *
+ * The 304, identity and memoized-compression paths never await, so they
+ * return the Response synchronously; only an uncached compression goes
+ * async. Callers that `await` the result are unaffected.
+ */
+export function buildJsonResponse(options: JsonResponseOptions): Response | Promise<Response> {
+	const headers = resolveHeaders(options);
 
 	if (matchesIfNoneMatch(options.ifNoneMatch, options.etag)) {
 		return notModifiedResponse(headers);
@@ -66,15 +107,21 @@ export async function buildJsonResponse(options: JsonResponseOptions): Promise<R
 	const byteLength = options.bodyByteLength ?? (typeof body === "string" ? Buffer.byteLength(body) : body.byteLength);
 	const encoding = negotiateEncoding(options.acceptEncoding, byteLength);
 	if (encoding && byteLength >= serverConfig.compression.minSizeBytes) {
-		let compressed = options.encoded?.get(encoding);
-		if (!compressed) {
-			compressed = await compressBuffer(bodyAsBuffer(body), encoding);
-			options.encoded?.set(encoding, compressed);
+		const compressed = options.encoded?.get(encoding);
+		if (compressed) {
+			const response = new Response(compressed, { status: 200, headers });
+			response.headers.set("Content-Encoding", encoding);
+
+			return response;
 		}
 
-		headers.set("Content-Encoding", encoding);
+		return compressBuffer(bodyAsBuffer(body), encoding).then((fresh) => {
+			options.encoded?.set(encoding, fresh);
+			const response = new Response(fresh, { status: 200, headers });
+			response.headers.set("Content-Encoding", encoding);
 
-		return new Response(compressed, { status: 200, headers });
+			return response;
+		});
 	}
 
 	return new Response(body, { status: 200, headers });
@@ -114,13 +161,18 @@ export async function withEtagResponse<T>(
 	const acceptEncoding = request.headers.get("accept-encoding") ?? "";
 	const cacheKey = options ? requestIdentityKey(request, { profileId: options.profileId }) : undefined;
 
-	const respond = async (body: string | Uint8Array<ArrayBuffer>, etag: string, bodyByteLength?: number): Promise<Response> => {
+	const respond = (
+		body: string | Uint8Array<ArrayBuffer>,
+		etag: string,
+		bodyByteLength?: number,
+		prebuiltHeaders?: Map<string, Headers>,
+	): Response | Promise<Response> => {
 		const vary = mergeVary(set.headers.vary, ETAG_VARY);
 		set.headers.ETag = etag;
 		set.headers.vary = vary;
 		set.headers["Cache-Control"] = ETAG_CACHE_CONTROL;
 
-		return await buildJsonResponse({
+		return buildJsonResponse({
 			body,
 			bodyByteLength,
 			etag,
@@ -128,12 +180,16 @@ export async function withEtagResponse<T>(
 			vary,
 			acceptEncoding,
 			ifNoneMatch,
+			prebuiltHeaders,
 		});
 	};
 
 	if (cacheKey) {
 		const cached = getCachedResponseBody(cacheKey);
-		if (cached) return await respond(cached.body, cached.etag, cached.bodyByteLength);
+		if (cached) {
+			cached.prebuiltHeaders ??= new Map();
+			return await respond(cached.body, cached.etag, cached.bodyByteLength, cached.prebuiltHeaders);
+		}
 	}
 
 	// Load lazily: a body-cache hit must not run the aggregation at all.

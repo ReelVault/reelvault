@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Cached JSON responses reuse their Headers** – cache hit **721 → 281 ns** (−61%), 304 revalidation **585 → 215 ns** (−63%), with identical headers in identical order.
 - **Binary routes stop running a cache lookup that can never hit** – subtitles **−0.4 µs** per request, images within drift, dedupe and Vary unchanged.
 - **The compat layer marks deprecation on the response it already has** – **670 → 70 ns** per legacy answer (~91%), with byte-identical responses.
 - **Header records are converted in one pass** – **700 → 484 ns** per conversion (−32%), binary serving −15…22%, with identical emitted headers.

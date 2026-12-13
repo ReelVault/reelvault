@@ -17,6 +17,7 @@ interface SerializedSpec {
 	byteLength: number;
 	etag: string;
 	encoded: Map<string, Uint8Array<ArrayBuffer>>;
+	prebuiltHeaders: Map<string, Headers>;
 }
 
 const specPath = `${serverConfig.api.openapi.path}/json`;
@@ -61,6 +62,7 @@ export function createOpenApiSpecCache(): OpenApiSpecCache {
 			byteLength: Buffer.byteLength(body),
 			etag: `"${createHash("sha256").update(body).digest("hex")}"`,
 			encoded: new Map(),
+			prebuiltHeaders: new Map(),
 		};
 		return serializedSpec;
 	};
@@ -157,8 +159,8 @@ export const openapiMiddleware = new Elysia({ name: "OpenAPI" });
 if (serverConfig.api.openapi.enabled) {
 	const { default: openapi } = await import("@elysiajs/openapi");
 
-	const respond = async (request: Request, spec: SerializedSpec): Promise<Response> =>
-		await buildJsonResponse({
+	const respond = (request: Request, spec: SerializedSpec): Response | Promise<Response> =>
+		buildJsonResponse({
 			body: spec.body,
 			bodyByteLength: spec.byteLength,
 			etag: spec.etag,
@@ -167,6 +169,7 @@ if (serverConfig.api.openapi.enabled) {
 			acceptEncoding: request.headers.get("accept-encoding") ?? "",
 			ifNoneMatch: request.headers.get("if-none-match"),
 			encoded: spec.encoded,
+			prebuiltHeaders: spec.prebuiltHeaders,
 		});
 
 	// A warm hit skips the OpenAPI handler, the JSON.stringify and the compression
