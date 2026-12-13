@@ -80,6 +80,7 @@ export async function recognizeWithPluginHooks(
 	}
 	const result = recognitionService.recognize(filePath, strategy);
 	if (!result) return null;
+	if (!pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.mediaRecognition)) return result;
 
 	const candidate = await pluginHookBus.run(PLUGIN_HOOK_NAMES.mediaRecognition, {
 		type: result.type,
@@ -107,14 +108,14 @@ export async function recognizeWithPluginHooks(
 
 function isValidRecognitionCandidate(type: "movie" | "tv_show", candidate: MediaRecognitionCandidate): boolean {
 	if (candidate.type !== type || !candidate.title.trim()) return false;
-
-	if (
-		[candidate.year, candidate.season, candidate.episode, candidate.episodeEnd].some(
-			(value) => value !== undefined && (!Number.isInteger(value) || value < 0),
-		)
-	) {
-		return false;
-	}
+	if (!isValidOptionalCount(candidate.year)) return false;
+	if (!isValidOptionalCount(candidate.season)) return false;
+	if (!isValidOptionalCount(candidate.episode)) return false;
+	if (!isValidOptionalCount(candidate.episodeEnd)) return false;
 
 	return candidate.type !== "tv_show" || (candidate.season !== undefined && candidate.episode !== undefined);
+}
+
+function isValidOptionalCount(value: number | undefined): boolean {
+	return value === undefined || (Number.isInteger(value) && value >= 0);
 }

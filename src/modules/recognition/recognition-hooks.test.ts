@@ -15,6 +15,13 @@ afterEach(() => {
 });
 
 describe("recognition plugin hooks", () => {
+	test("returns the recognized identity unchanged when no plugin hook is registered", async () => {
+		const result = await recognizeWithPluginHooks(MEDIA_PATH);
+
+		expect(result?.type).toBe("movie");
+		expect(result?.identity).toEqual({ title: "Example Movie", type: "movie", year: 2024 });
+	});
+
 	test("returns the candidate a plugin normalized to the scanner", async () => {
 		unsubscribers.push(
 			pluginHookBus.register("org.example.parser", "beforeMediaRecognition", ({ candidate }) => ({
@@ -32,6 +39,14 @@ describe("recognition plugin hooks", () => {
 	test("returns null when a plugin transforms the candidate into an invalid one", async () => {
 		unsubscribers.push(
 			pluginHookBus.register("org.example.parser", "beforeMediaRecognition", ({ candidate }) => ({ ...candidate, title: "" })),
+		);
+
+		await expect(recognizeWithPluginHooks(MEDIA_PATH)).resolves.toBeNull();
+	});
+
+	test("returns null when a plugin sets a negative year on the candidate", async () => {
+		unsubscribers.push(
+			pluginHookBus.register("org.example.parser", "beforeMediaRecognition", ({ candidate }) => ({ ...candidate, year: -1 })),
 		);
 
 		await expect(recognizeWithPluginHooks(MEDIA_PATH)).resolves.toBeNull();
