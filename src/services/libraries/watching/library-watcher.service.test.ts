@@ -569,6 +569,93 @@ describe("LibraryWatcherService changed-path reporting", () => {
 	});
 });
 
+describe("LibraryWatcherService scan enqueue failures", () => {
+	test("retries a failed scan enqueue with the same changed paths after the retry delay", async () => {
+		const { service, clock, scanCalls, changedPathScans, cleanup } = createHarness();
+		try {
+			let calls = 0;
+			service.registerScanner((libraryId, pathId, changedPaths) => {
+				calls++;
+				scanCalls.push({ libraryId, pathId });
+				changedPathScans.push(changedPaths);
+				if (calls === 1) return Promise.reject(new Error("enqueue failed"));
+
+				return Promise.resolve({ success: true, operationId: "op-1", status: "pending" });
+			});
+
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", "video.mp4");
+			await clock.advance(2000);
+			expect(scanCalls).toHaveLength(1);
+			expect(service.getPendingTimerCount()).toBe(1);
+
+			await clock.advance(4999);
+			expect(scanCalls).toHaveLength(1);
+
+			await clock.advance(1);
+			expect(scanCalls).toHaveLength(2);
+			expect(changedPathScans).toEqual([["/media/movies/video.mp4"], ["/media/movies/video.mp4"]]);
+			expect(service.getPendingTimerCount()).toBe(0);
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("a scan retry keeps paths from events that arrived while the failed enqueue was in flight", async () => {
+		const { service, clock, scanCalls, changedPathScans, cleanup } = createHarness();
+		try {
+			let calls = 0;
+			service.registerScanner((libraryId, pathId, changedPaths) => {
+				calls++;
+				scanCalls.push({ libraryId, pathId });
+				changedPathScans.push(changedPaths);
+				if (calls === 1) {
+					service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", "second.mkv");
+
+					return Promise.reject(new Error("enqueue failed"));
+				}
+
+				return Promise.resolve({ success: true, operationId: "op-1", status: "pending" });
+			});
+
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", "first.mkv");
+			await clock.advance(2000);
+			expect(scanCalls).toHaveLength(1);
+
+			await clock.advance(5000);
+			expect(scanCalls).toHaveLength(2);
+			expect(changedPathScans[1]?.toSorted()).toEqual(["/media/movies/first.mkv", "/media/movies/second.mkv"]);
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("drops a scan after repeated enqueue failures until the periodic rescan", async () => {
+		const { service, clock, scanCalls, changedPathScans, cleanup } = createHarness();
+		try {
+			service.registerScanner((libraryId, pathId, changedPaths) => {
+				scanCalls.push({ libraryId, pathId });
+				changedPathScans.push(changedPaths);
+
+				return Promise.reject(new Error("enqueue failed"));
+			});
+
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", "video.mp4");
+			await clock.advance(2000);
+			await clock.advance(5000);
+			await clock.advance(10_000);
+
+			expect(scanCalls).toHaveLength(3);
+			expect(service.getPendingTimerCount()).toBe(0);
+
+			await clock.advance(120_000);
+			expect(scanCalls).toHaveLength(3);
+			expect(changedPathScans).toEqual([["/media/movies/video.mp4"], ["/media/movies/video.mp4"], ["/media/movies/video.mp4"]]);
+		} finally {
+			cleanup();
+		}
+	});
+});
+
 describe("LibraryWatcherService event path filtering", () => {
 	test.each([
 		{ name: "a file under a nested hidden directory event", filename: "nested/.hidden/movie.mkv" },

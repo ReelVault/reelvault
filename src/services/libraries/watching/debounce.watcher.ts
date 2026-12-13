@@ -4,8 +4,8 @@ import { isIgnoredRelativePath } from "@/modules/scanner/disk/file.scanner";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { isCanonicalAbsolutePath } from "@/utils/filesystem/path.utils";
 import { isWatcherPathSuppressedResolved } from "@/utils/filesystem/watcher-write-suppression.utils";
-import type { LibraryWatcherState } from "./state.types";
-import { armTimer, RESCUE_RECHECK_MS } from "./timing.utils";
+import type { LibraryWatcherState, PendingScanState } from "./state.types";
+import { armTimer, RESCUE_RECHECK_MS, WATCHER_SCAN_MAX_ATTEMPTS, watcherScanRetryDelayMs } from "./timing.utils";
 
 /** The library path a filesystem event belongs to. */
 interface WatchedTarget {
@@ -70,7 +70,7 @@ export function handleFsEvent(state: LibraryWatcherState, target: WatchedTarget,
 	const firstEventAt = existing?.firstEventAt ?? now;
 	const delayMs = Math.min(quietMs, Math.max(0, firstEventAt + maxDeferralMs - now));
 
-	const pending = existing ?? { timer: undefined, firstEventAt: now, changedPaths: new Set<string>(), ambiguous: false };
+	const pending = existing ?? { timer: undefined, firstEventAt: now, changedPaths: new Set<string>(), ambiguous: false, attempts: 0 };
 	if (changedPath === undefined) {
 		// No concrete file: a directory-level event or a rename whose old path is
 		// unknown. Only a walk of the library path can resolve it.
@@ -137,11 +137,6 @@ async function fireScan(state: LibraryWatcherState, scanKey: string, target: Wat
 
 	state.pendingScans.delete(scanKey);
 	const cooldownSeconds = serverConfig.scanning.autoWatcherCooldownSeconds;
-	if (cooldownSeconds > 0) {
-		state.cooldowns.set(scanKey, state.clock.now() + cooldownSeconds * 1000);
-	} else {
-		state.cooldowns.delete(scanKey);
-	}
 
 	state.logger.info("Filesystem changes settled, triggering automatic library scan", {
 		libraryId,
@@ -159,5 +154,60 @@ async function fireScan(state: LibraryWatcherState, scanKey: string, target: Wat
 			pathId,
 			rootPath,
 		});
+		restoreFailedScan(state, scanKey, target, pending);
+
+		return;
 	}
+
+	// The cooldown starts only after the scan was actually enqueued: a failed
+	// enqueue must neither suppress the retry nor lose the changed paths.
+	if (cooldownSeconds > 0) {
+		state.cooldowns.set(scanKey, state.clock.now() + cooldownSeconds * 1000);
+	} else {
+		state.cooldowns.delete(scanKey);
+	}
+}
+
+/**
+ * Puts a burst whose scan enqueue failed back into `pendingScans` with a
+ * backoff retry, so one transient failure does not strand changed paths until
+ * the periodic rescan. After `WATCHER_SCAN_MAX_ATTEMPTS` consecutive failures
+ * the burst is dropped and the periodic rescan owns recovery.
+ */
+function restoreFailedScan(state: LibraryWatcherState, scanKey: string, target: WatchedTarget, fired: PendingScanState): void {
+	if (state.isShuttingDown) return;
+
+	const attempts = fired.attempts + 1;
+	if (attempts >= WATCHER_SCAN_MAX_ATTEMPTS) {
+		state.logger.error("Watcher scan retry exhausted; changed paths wait for the periodic rescan", {
+			libraryId: target.libraryId,
+			pathId: target.pathId,
+			rootPath: target.rootPath,
+			attempts,
+		});
+
+		return;
+	}
+
+	const retryDelayMs = watcherScanRetryDelayMs(attempts);
+	const existing = state.pendingScans.get(scanKey);
+	if (existing) {
+		// Events arrived while the failed enqueue was in flight; merge the fired
+		// burst into theirs instead of overwriting it.
+		if (fired.ambiguous || existing.changedPaths.size + fired.changedPaths.size >= MAX_WATCHER_CHANGED_PATHS) {
+			existing.ambiguous = true;
+		} else {
+			for (const changedPath of fired.changedPaths) existing.changedPaths.add(changedPath);
+		}
+		existing.attempts = attempts;
+		rearmScan(state, scanKey, target, existing, retryDelayMs);
+
+		return;
+	}
+
+	fired.attempts = attempts;
+	// A fresh quiet window: keeping the old firstEventAt would let the next event fire instantly.
+	fired.firstEventAt = state.clock.now();
+	fired.timer = armScanTimer(state, scanKey, target, retryDelayMs);
+	state.pendingScans.set(scanKey, fired);
 }

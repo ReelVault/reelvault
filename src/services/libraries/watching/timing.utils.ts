@@ -17,6 +17,17 @@ export const defaultClock: LibraryWatcherClock<Timer> = {
 
 /** While the server rescue system is throttling, re-check this often instead of scanning. */
 export const RESCUE_RECHECK_MS = 5_000;
+/** First retry delay after a failed watcher scan enqueue; doubles per consecutive failure. */
+export const WATCHER_SCAN_RETRY_BASE_MS = 5_000;
+/** Upper bound for the watcher scan retry delay. */
+export const WATCHER_SCAN_RETRY_MAX_MS = 60_000;
+/** Consecutive enqueue failures after which a watcher scan is dropped until the periodic rescan. */
+export const WATCHER_SCAN_MAX_ATTEMPTS = 3;
+
+/** Exponential backoff for the retry after the `attempts`-th consecutive failure (1-based). */
+export function watcherScanRetryDelayMs(attempts: number): number {
+	return Math.min(WATCHER_SCAN_RETRY_BASE_MS * 2 ** (attempts - 1), WATCHER_SCAN_RETRY_MAX_MS);
+}
 /** Periodic reconcile: re-arm watchers lost to a missing mount or an fs error. */
 export const WATCHER_RECONCILE_INTERVAL_MS = 60_000;
 

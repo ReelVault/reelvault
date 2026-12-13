@@ -18,6 +18,8 @@ export interface PendingScanState {
 	changedPaths: Set<string>;
 	/** A directory-level event or a burst too large to track: fall back to the full path scan. */
 	ambiguous: boolean;
+	/** Consecutive scan-enqueue failures for this burst; bounds watcher-triggered retries. */
+	attempts: number;
 }
 
 /** A library path the filesystem watcher cannot cover; surfaced to admins once per episode. */
