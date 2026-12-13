@@ -3,6 +3,7 @@ import {
 	CreateProfileSchema,
 	PaginatedResponseSchema,
 	ProfileAvatarResponseSchema,
+	ProfileByIdResponseSchema,
 	ProfileFiltersSchema,
 	ProfilePolicyListSchema,
 	ProfilePreferenceDefaultsSchema,
@@ -19,9 +20,10 @@ import { Elysia, t } from "elysia";
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { IdParams } from "@/api/schemas/common/route-params.schema";
 import { PROFILE_AVATAR_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
+import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { listProfilePolicies } from "@/services/users/profiles/profile-policy.service";
 import { profilesService } from "@/services/users/profiles/profiles.service";
 import { getCookieDomainFromOrigin } from "@/utils/http/cookie-domain.utils";
@@ -32,6 +34,34 @@ function profileCookieOptions(secure: boolean, domain: string | undefined, maxAg
 	return { httpOnly: true, secure, sameSite: "lax" as const, path: "/", maxAge, domain };
 }
 
+const PROFILE_INCLUDES = ["preferences"] as const;
+const PROFILE_INCLUDE_NAMES: ReadonlySet<string> = new Set(PROFILE_INCLUDES);
+
+const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+
+/**
+ * `GET /:id` query: `fields` plus `include` with at most one name. The name
+ * itself is checked by the handler against `PROFILE_INCLUDES`, so an unknown
+ * one answers `validation.invalid_include` instead of a schema error.
+ */
+const ProfileByIdQuerySchema = t.Composite([
+	FieldsSchema,
+	t.Object({
+		include: t.Optional(
+			t.Union([
+				t.String({
+					minLength: 1,
+					maxLength: PROFILE_INCLUDES.length * 64 + (PROFILE_INCLUDES.length - 1),
+					pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${PROFILE_INCLUDES.length - 1}}$`,
+				}),
+				t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
+					maxItems: PROFILE_INCLUDES.length,
+				}),
+			]),
+		),
+	}),
+]);
+
 export const profilesRoutes = new Elysia({
 	prefix: "/me/profiles",
 	tags: ["Profiles"],
@@ -41,6 +71,7 @@ export const profilesRoutes = new Elysia({
 	.use(rateLimitMiddleware)
 	.model({
 		"profile.schema": ProjectedResponseSchema(ProfileWithPinSchema),
+		"profile.by-id.schema": ProjectedResponseSchema(ProfileByIdResponseSchema),
 		"profiles.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(ProfileWithPinSchema)),
 		"profile.create.body": CreateProfileSchema,
 		"profile.update.body": UpdateProfileSchema,
@@ -71,14 +102,31 @@ export const profilesRoutes = new Elysia({
 			},
 		},
 	)
-	.get("/:id", async ({ params, query, user }) => await profilesService.getById(params.id, query, user?.id), {
-		params: IdParams,
-		query: "fields.schema",
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.schema" },
-		detail: {
-			description: "Retrieve detailed information about a specific profile by its ID.",
+	.get(
+		"/:id",
+		async ({ params, query, user }) => {
+			const included = parseMetadataIncludes(query.include, PROFILE_INCLUDE_NAMES);
+			const core = await profilesService.getById(params.id, query, user?.id);
+
+			if (!included.has("preferences")) return core;
+
+			const preferences = await profilesService.getPreferences(params.id, user?.id);
+
+			// This route alone answers the core row by default, restoring the
+			// preferences fragment only on request (the service keeps its shape
+			// for other callers).
+			return { ...core, preferences };
 		},
-	})
+		{
+			params: IdParams,
+			query: ProfileByIdQuerySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.by-id.schema" },
+			detail: {
+				description:
+					"Retrieve detailed information about a specific profile by its ID. The response is the profile row by default; `fields` projects the row, and `include` adds its preferences (`preferences`, exactly as the preferences route returns them). An unknown include value answers 400 `validation.invalid_include`.",
+			},
+		},
+	)
 	.patch(
 		"/:id",
 		async ({ params, body, query, user, profile }) =>

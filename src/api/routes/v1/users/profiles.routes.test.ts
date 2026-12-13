@@ -357,3 +357,75 @@ test("deleting the active profile clears its profile cookies, while deleting ano
 	expect(cleared).toMatch(REMOVED_PROFILE_COOKIE);
 	expect(await client().select().from(schema.profiles).all()).toEqual([]);
 });
+
+interface ProfileByIdBody {
+	id: string;
+	userId: string;
+	name: string;
+	pin: string | null;
+	hasPin: boolean;
+	preferences?: {
+		profileId: string;
+		theme: string;
+		audioLanguageMode: string;
+	};
+}
+
+const PROFILE_CORE_KEYS = "avatarUrl,createdAt,hasPin,id,name,pin,policyId,updatedAt,userId";
+
+function profileByIdRequest(query = ""): Request {
+	return new Request(`http://localhost/me/profiles/profile-1${query}`, { headers: { authorization: "Bearer test" } });
+}
+
+test("a profile answers exactly its core row without its preferences", async () => {
+	signInAsUser1();
+
+	const response = await app.handle(profileByIdRequest());
+	const body: ProfileByIdBody = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe(PROFILE_CORE_KEYS);
+	expect(body.id).toBe("profile-1");
+	expect(body.userId).toBe("user-1");
+	expect(body.name).toBe("Ada");
+	expect(body.pin).toBeNull();
+	expect(body.hasPin).toBe(false);
+	expect(body).not.toHaveProperty("preferences");
+});
+
+test("include=preferences adds only the profile's preferences, as the preferences route returns them", async () => {
+	signInAsUser1();
+	await app.handle(
+		new Request("http://localhost/me/profiles/profile-1/preferences", {
+			method: "PATCH",
+			headers: { "content-type": "application/json", authorization: "Bearer test" },
+			body: JSON.stringify({ theme: "dark" }),
+		}),
+	);
+
+	const response = await app.handle(profileByIdRequest("?include=preferences"));
+	const body: ProfileByIdBody = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe("avatarUrl,createdAt,hasPin,id,name,pin,policyId,preferences,updatedAt,userId");
+	expect(body.preferences?.profileId).toBe("profile-1");
+	expect(body.preferences?.theme).toBe("dark");
+	expect(body.preferences?.audioLanguageMode).toBe("pinned");
+	expect(
+		Object.keys(body.preferences ?? {})
+			.toSorted()
+			.join(","),
+	).toBe(
+		"audioLanguage,audioLanguageMode,autoForcedSubtitles,autoSkipCredits,autoSkipIntro,autoSkipRecap,autoplay,continueWatchingMinutes,forcedSubtitlesOnly,hdrMode,hiddenPages,hideRatingOverlay,language,maxStreamingBitrateKbps,mutedNotificationTypes,preferHearingImpaired,profileId,resumeRewindSeconds,subtitleBackground,subtitleColor,subtitleFallbackLanguages,subtitleLanguage,subtitlePosition,subtitleSize,subtitlesEnabled,theme,watchlistAutoRemoveWatched",
+	);
+});
+
+test("an unknown profile include name is refused with validation.invalid_include", async () => {
+	signInAsUser1();
+
+	const response = await app.handle(profileByIdRequest("?include=secrets"));
+	const body: { code: string } = await response.json();
+
+	expect(response.status).toBe(400);
+	expect(body.code).toBe("validation.invalid_include");
+});
