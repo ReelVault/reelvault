@@ -166,7 +166,7 @@ async function listMetadata(
 ) {
 	const includes = parseMetadataIncludes(query.include, METADATA_LIST_INCLUDE_NAMES);
 	const profileId = profile?.id;
-	const page = await metadataService.getAll(query, profileId);
+	const page = await metadataService.getAll(query, profileId, includes);
 	const prunedPage = { ...page, data: page.data.map((row) => pruneMetadataRow(row, includes)) };
 
 	let result = prunedPage;

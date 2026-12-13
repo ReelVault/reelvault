@@ -191,6 +191,11 @@ export type MetadataListQuery<F extends string = string> = CursorPaginationQuery
 		foldersFirst?: boolean | undefined;
 		/** Narrows the `images` relation to these kinds; every kind when absent. */
 		imageTypes?: readonly MetadataImageKind[] | undefined;
+		/**
+		 * Relations to load on the no-fields batched path; absent loads the default set.
+		 * An explicit `fields` projection ignores it, so the fields path is untouched.
+		 */
+		relations?: ReadonlySet<string> | undefined;
 	};
 
 interface OrderByOptions {
@@ -258,6 +263,9 @@ export async function findPage<F extends string>(
 		filters: rawFilters,
 	} = parseWithFilters<F, MetadataRepositoryFilters, MetadataSorting>(query);
 	const fields: FieldsConfig<F> = query?.imageTypes ? { ...parsedFields, imageTypes: query.imageTypes } : parsedFields;
+	// Only the no-fields batched path honors the caller's relation gate; an
+	// explicit projection loads exactly what its fields name, as before.
+	const relations = fields.fields.length > 0 ? undefined : query?.relations;
 	const filters = applyGenreMode(rawFilters);
 	const publicWhere = buildWhereConditions(filters, metadataQueryMap.filters);
 	const ratingWhere = filters?.contentRatingPolicy ? buildContentRatingPolicyFilter(filters.contentRatingPolicy) : undefined;
@@ -297,6 +305,7 @@ export async function findPage<F extends string>(
 			offset: 0,
 			requiredFields,
 			fields,
+			relations,
 		};
 		const [total, keysetResult, groups] = await Promise.all([
 			countPromise,
@@ -309,7 +318,7 @@ export async function findPage<F extends string>(
 
 	const [total, data, groups] = await Promise.all([
 		countPromise,
-		findMany({ where: page.where, orderBy, limit: pagination.limit, offset: pagination.offset, requiredFields, fields }),
+		findMany({ where: page.where, orderBy, limit: pagination.limit, offset: pagination.offset, requiredFields, fields, relations }),
 		groupsPromise,
 	]);
 

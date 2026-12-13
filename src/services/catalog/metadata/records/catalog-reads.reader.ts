@@ -114,17 +114,28 @@ type CatalogListQuery<F extends string> = CursorPaginationQuery &
 		foldersFirst?: boolean | undefined;
 	};
 
+/**
+ * The batched list relations the route can ask for by `include` name; every
+ * other include (`state`, `actions`) is assembled by the route itself.
+ */
+const LIST_INCLUDE_RELATIONS = ["images", "genres", "rating"] as const;
+
 export async function getAll<F extends string>(
 	query?: CatalogListQuery<F>,
 	viewerProfileId?: string,
+	/** The route's include set; absent keeps the default relations for internal callers. */
+	included?: ReadonlySet<string>,
 ): Promise<MetadataPage<SelectFields<MetadataWithRelation, F>>> {
 	return await runSafely(metadataLog, "getAll", async () => {
 		assertPaginationMode(query ?? {});
 		assertProfileForFilters(query, viewerProfileId);
 
 		const imageTypes = parseImageTypes(query?.imageTypes);
+		// The route prunes every relation but the included ones, so for that
+		// caller they never load; internal callers keep the default set.
+		const relations = included ? new Set(LIST_INCLUDE_RELATIONS.filter((name) => included.has(name))) : undefined;
 
-		return await metadataRepository.findPage({ ...(await toRepositoryFilters(query, viewerProfileId)), imageTypes });
+		return await metadataRepository.findPage({ ...(await toRepositoryFilters(query, viewerProfileId)), imageTypes, relations });
 	});
 }
 

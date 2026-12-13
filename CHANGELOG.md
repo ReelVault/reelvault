@@ -194,6 +194,7 @@
 
 ### Performance
 
+- **The metadata list only loads the relations it returns** – default page relations **0.233 → 0.004 ms** at 24 rows and **3.171 → 0.054 ms** at 500 (5 → 2 statements), with 20 identical route scenarios.
 - **The outdated-image probe stops at the first match** – with a fully outdated library the check drops from **3.72 ms to 0.0016 ms**, unchanged when nothing is outdated.
 - **Legacy Page replies are spliced instead of re-parsed** – the `data` array is cut out of the JSON text: **−49%** at 24 rows, **−70%** at 500, with 3,308 fuzz cases byte-identical and a parse fallback for non-canonical input.
 - **Legacy details-view reuses the resolved session instead of dispatching `/me`** – **6.39 → 0.099 µs** caller resolution (≈6.6 µs per signed-in request), with identical responses for anonymous, API-key, gated, PIN-locked and policy cases.
