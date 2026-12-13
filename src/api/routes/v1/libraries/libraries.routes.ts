@@ -3,7 +3,6 @@ import {
 	LibraryByIdResponseSchema,
 	LibraryDetailSchema,
 	LibraryFiltersSchema,
-	LibraryHealthResponseSchema,
 	LibraryIconResponseSchema,
 	LibraryImageResponseSchema,
 	LibraryListItemSchema,
@@ -22,10 +21,7 @@ import { cacheControlFor, cached } from "@/api/middleware/cache/response-cache.m
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryNotModifiedSchema, commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { LibraryIdParams, LibraryPathParams } from "@/api/schemas/common/route-params.schema";
-import {
-	LibraryScanProgressWithCountersResponseSchema,
-	LibraryScanProgressWithCountersSchema,
-} from "@/api/schemas/libraries/library-scan.schema";
+import { LibraryScanProgressWithCountersSchema } from "@/api/schemas/libraries/library-scan.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
@@ -196,24 +192,6 @@ export const librariesRoutes = new Elysia({
 		"libraries.order.body": t.Object({ libraryIds: t.Array(t.String({ minLength: 1 })) }),
 	})
 	.guard({ auth: true })
-	.get("/scan-progress", async () => await librariesService.getScanProgress(), {
-		adminOnly: true,
-		rateLimit: routeLimit("library-scan-progress", 120),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: LibraryScanProgressWithCountersResponseSchema },
-		detail: {
-			description:
-				"Each library with a queued or running scan, its phase and its per-file counters. A library-level deadline ends the scan in `timed_out` with the counters reached so far. The percent is null while the scan discovers files; afterwards it is the share of the enqueued work already handed to the queues.",
-		},
-	})
-	.get("/health", async () => await librariesService.getHealth(), {
-		adminOnly: true,
-		rateLimit: routeLimit("library-health", 30),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: LibraryHealthResponseSchema },
-		detail: {
-			description:
-				"Each library's paths as they are now: whether the path exists on disk, whether the filesystem watcher covers it, and when the library was last scanned.",
-		},
-	})
 	.get(
 		"/",
 		async ({ query, user, profile }) => {

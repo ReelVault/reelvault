@@ -7,6 +7,7 @@
 - **A plugin is core by default** - `GET /plugins/:id` returns the plugin row and adds each related part only when `include` asks for it.
 - **A library is core by default** - `GET /libraries/:id` returns the library row and adds its actions, scan, health or paths only when `include` asks for them.
 - **The library list is core by default** - `GET /libraries` returns each library row and adds its actions, scan, health or paths only when `include` asks for them.
+- **The library scan and health reads are includes** - the global scan-progress and health routes are gone; `GET /libraries?include=scan,health` and `GET /libraries/:id?include=health` answer the same data, and the old paths stay served for 1.6 clients.
 - **A media file is core by default** - `GET /media-files/:id` and each `GET /media-files` row return the file row and add its streams, artifacts, chapters, state or actions only when `include` asks for them.
 - **A collection is core by default** - `GET /collections/:id` returns the collection row and adds each related part only when `include` asks for it.
 - **A season is core by default** - `GET /seasons/:id` returns the season row and adds each related part only when `include` asks for it.

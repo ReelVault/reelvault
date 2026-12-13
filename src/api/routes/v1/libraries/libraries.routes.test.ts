@@ -321,7 +321,7 @@ test("include=actions adds the manage decision for an administrator", async () =
 	expect(body).not.toHaveProperty("health");
 });
 
-test("include=health adds the path health the dedicated health route reports", async () => {
+test("include=health adds the library's path health", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 	const { libraryId, root } = await insertLibraryWithPath("Healthy movies");
 
@@ -353,7 +353,7 @@ test("include=scan answers null when no scan is queued or running for the librar
 	expect(body).not.toHaveProperty("health");
 });
 
-test("include=scan adds the running scan the dedicated scan-progress route reports", async () => {
+test("include=scan adds the running scan's progress and counters", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 	const { libraryId } = await insertLibraryWithPath("Scanning movies");
 	await insertWorkerOperations(db.client(), {
@@ -456,20 +456,17 @@ test("the library list adds the manage decision for an administrator when includ
 	expect(row).not.toHaveProperty("health");
 });
 
-test("the library list adds the path health the dedicated health route reports when include=health asks for it", async () => {
+test("the library list adds each library's path health when include=health asks for it", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
-	const { libraryId } = await insertLibraryWithPath("List healthy movies");
-
-	const globalResponse = await app.handle(librariesListRequest("/health"));
-	const globalBody = (await globalResponse.json()) as { data: Array<NonNullable<LibraryBody["health"]>> };
-	const entry = globalBody.data.find((item) => item.libraryId === libraryId);
-
-	if (!entry) throw new Error("Expected the dedicated health route to report the library");
+	const { libraryId, root } = await insertLibraryWithPath("List healthy movies");
 
 	const row = await listedLibrary(libraryId, "?include=health");
 
-	expect(globalResponse.status).toBe(200);
-	expect(row.health).toEqual(entry);
+	expect(row.health).toEqual({
+		libraryId,
+		lastScanAt: null,
+		paths: [{ pathId: `path-${libraryId}`, path: root, exists: true, isDirectory: true, watchStatus: "watching" }],
+	});
 	expect(row).not.toHaveProperty("actions");
 	expect(row).not.toHaveProperty("paths");
 	expect(row).not.toHaveProperty("scan");
@@ -487,7 +484,7 @@ test("the library list answers scan null when include=scan asks and no scan is q
 	expect(row).not.toHaveProperty("health");
 });
 
-test("the library list adds the running scan the dedicated scan-progress route reports when include=scan asks for it", async () => {
+test("the library list adds the running scan when include=scan asks for it", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 	const { libraryId } = await insertLibraryWithPath("List scanning movies");
 	await insertWorkerOperations(db.client(), {
@@ -506,19 +503,31 @@ test("the library list adds the running scan the dedicated scan-progress route r
 		createdAt: new Date(1_000_000),
 	});
 
-	const globalResponse = await app.handle(librariesListRequest("/scan-progress"));
-	const globalBody = (await globalResponse.json()) as { data: Array<NonNullable<LibraryBody["scan"]>> };
-	const entry = globalBody.data.find((item) => item.libraryId === libraryId);
-
-	if (!entry) throw new Error("Expected the dedicated scan-progress route to report the library");
-
 	const row = await listedLibrary(libraryId, "?include=scan");
 
-	expect(globalResponse.status).toBe(200);
-	expect(row.scan).toEqual(entry);
+	expect(row.scan).toEqual({
+		libraryId,
+		status: "running",
+		progressPercent: 40,
+		phase: "enqueueing",
+		totalFiles: 10,
+		analyzedFiles: 10,
+		changedFiles: 4,
+		skippedFiles: 6,
+		failedFiles: 0,
+	});
 	expect(row).not.toHaveProperty("actions");
 	expect(row).not.toHaveProperty("paths");
 	expect(row).not.toHaveProperty("health");
+});
+
+test("the v1 library routes no longer answer the old global scan-progress and health paths", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+
+	const scanProgress = await app.handle(librariesListRequest("/scan-progress"));
+	const health = await app.handle(librariesListRequest("/health"));
+
+	expect([scanProgress.status, health.status]).toEqual([404, 404]);
 });
 
 test("the library list projects each row to the requested fields", async () => {

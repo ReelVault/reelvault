@@ -44,6 +44,23 @@ for (const rewrite of [
 served.add("GET /bootstrap");
 served.add("GET /metadata/:p/details-view");
 
+test("the compat table answers the 1.6 library scan-progress and health reads the 1.7 includes replaced", () => {
+	const compatServed = new Set<string>();
+	for (const rewrite of [
+		...ACCOUNT_REWRITES,
+		...CONTENT_REWRITES,
+		...TITLE_REWRITES,
+		...ADMIN_REWRITES,
+		...ME_REWRITES,
+		...SYSTEM_REWRITES,
+		...EXT_REWRITES,
+	]) {
+		compatServed.add(`${rewrite.method} ${shapeOf(rewrite.from)}`);
+	}
+
+	expect([compatServed.has("GET /libraries/scan-progress"), compatServed.has("GET /libraries/health")]).toEqual([true, true]);
+});
+
 test("the 1.7 server still answers every route the 1.6.1 server answered", () => {
 	const unanswered = API_1_6_ROUTES.filter((route) => {
 		const [method = "", path = ""] = route.split(" ");

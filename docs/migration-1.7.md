@@ -167,7 +167,7 @@ A coverage test compares the left column with the old route table and the right 
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `GET/POST /libraries`, `GET/PATCH/DELETE /libraries/:id`, `PUT /libraries/order` | = (`include=actions,scan,health,paths`)                                  |
 | `GET /libraries/scan-progress`                                                   | ✗ (`GET /libraries?include=scan`)                                        |
-| `GET /libraries/health`                                                          | ✗ (`GET /libraries?include=health`); **NEW** `GET /libraries/:id/health` |
+| `GET /libraries/health`                                                          | ✗ (`GET /libraries?include=health`; `GET /libraries/:id?include=health`) |
 | `POST /libraries/scan`                                                           | `POST /libraries/bulk-scan` `{ ids \| all }`                             |
 | `POST /libraries/:id/scan`                                                       | `POST /libraries/:id/scan` (`202`)                                       |
 | `POST /libraries/:id/scan/cancel`                                                | `DELETE /libraries/:id/scan`                                             |

@@ -1,9 +1,12 @@
+import { isRecord } from "@/utils/types/type.utils";
 import {
 	arrayOfDataReply,
 	bodyField,
 	closedSessionsReply,
 	downloadsBulkTarget,
 	enc,
+	jsonOf,
+	jsonResponse,
 	nextUpRewrites,
 	notificationsQuery,
 	param,
@@ -30,6 +33,34 @@ function legacyRating(p: RequestParts): unknown {
 	if (ratingValue < 7) return 1;
 
 	return 2;
+}
+
+/** 1.6 answered the active scans as `{ data: [...] }`; 1.7 puts each scan on its library row (`null` when idle), so only the rows with one answer. */
+async function scanProgressReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const page = await jsonOf(response);
+	const rows = Array.isArray(page.data) ? page.data : [];
+	const data: unknown[] = [];
+
+	for (const row of rows) {
+		if (isRecord(row) && isRecord(row.scan)) data.push(row.scan);
+	}
+
+	return jsonResponse({ data });
+}
+
+/** 1.6 answered every library's path health as `{ data: [...] }`; 1.7 puts each health on its library row, so answer the rows carrying one. */
+async function libraryHealthReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const page = await jsonOf(response);
+	const rows = Array.isArray(page.data) ? page.data : [];
+	const data: unknown[] = [];
+
+	for (const row of rows) {
+		if (isRecord(row) && isRecord(row.health)) data.push(row.health);
+	}
+
+	return jsonResponse({ data });
 }
 
 /** The 1.6 routes of playback, title state, downloads, libraries, subtitles and playlists. */
@@ -156,6 +187,18 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{ method: "POST", from: "/downloads/bulk", to: downloadsBulkTarget },
 	// Libraries.
 	{ method: "POST", from: "/libraries/scan", to: () => ({ method: "POST", path: "/libraries/bulk-scan", body: { all: true } }) },
+	{
+		method: "GET",
+		from: "/libraries/scan-progress",
+		to: () => ({ method: "GET", path: "/libraries", query: { include: "scan", limit: "500" } }),
+		reply: scanProgressReply,
+	},
+	{
+		method: "GET",
+		from: "/libraries/health",
+		to: () => ({ method: "GET", path: "/libraries", query: { include: "health", limit: "500" } }),
+		reply: libraryHealthReply,
+	},
 	{
 		method: "POST",
 		from: "/libraries/:libraryId/scan/cancel",

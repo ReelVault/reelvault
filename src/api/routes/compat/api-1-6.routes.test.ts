@@ -8,11 +8,13 @@ import { stubSignedInSession } from "../../../../tests/helpers/better-auth-sessi
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
 import {
 	insertLibraries,
+	insertLibraryPaths,
 	insertMediaFiles,
 	insertMetadata,
 	insertNotifications,
 	insertProfiles,
 	insertUsers,
+	insertWorkerOperations,
 	selectNotifications,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -424,4 +426,94 @@ test("the 1.6 list of the caller's playback sessions answers from the 1.7 resour
 
 	expect(response.status).toBe(200);
 	expect(Array.isArray((await response.json()).data)).toBe(true);
+});
+
+/** Replaces the signed-in viewer with an administrator; a session token of its own, because the resolver caches by token. */
+async function signInLegacyAdmin(userId: string, profileId: string, token: string): Promise<string> {
+	await insertUsers(client(), { id: userId, name: "Admin", email: `${userId}@example.com`, emailVerified: true, role: "admin" });
+	await insertProfiles(client(), { id: profileId, userId, name: "Admin" });
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession(userId, "admin"));
+
+	return `better-auth.session_token=${token}; current_profile_id=${profileId}`;
+}
+
+test("the 1.6 scan-progress route answers the running scan as { data } from the 1.7 list include", async () => {
+	const cookie = await signInLegacyAdmin("admin-scan", "profile-admin-scan", "admin-scan-test");
+	await insertLibraries(client(), { id: "lib-compat-scan", name: "Compat scan", type: "movies" });
+	await insertWorkerOperations(client(), {
+		id: "compat-scan-running",
+		type: "library-scanning",
+		referenceType: "library",
+		referenceId: "lib-compat-scan",
+		status: "running",
+		progressPercent: 40,
+		scanPhase: "enqueueing",
+		totalFiles: 10,
+		analyzedFiles: 10,
+		changedFiles: 4,
+		skippedFiles: 6,
+		failedFiles: 0,
+		createdAt: new Date(1_000_000),
+	});
+
+	const response = await legacy("GET", "/libraries/scan-progress", undefined, cookie);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({
+		data: [
+			{
+				libraryId: "lib-compat-scan",
+				status: "running",
+				progressPercent: 40,
+				phase: "enqueueing",
+				totalFiles: 10,
+				analyzedFiles: 10,
+				changedFiles: 4,
+				skippedFiles: 6,
+				failedFiles: 0,
+			},
+		],
+	});
+});
+
+test("the 1.6 health route answers each library's path health as { data } from the 1.7 list include", async () => {
+	const cookie = await signInLegacyAdmin("admin-health", "profile-admin-health", "admin-health-test");
+	await insertLibraries(client(), { id: "lib-compat-health", name: "Compat health", type: "movies" });
+	await insertLibraryPaths(client(), {
+		id: "path-compat-health",
+		libraryId: "lib-compat-health",
+		stableKey: "lib-compat-health:root",
+		path: "/nonexistent/rv-compat-health/movies",
+	});
+
+	const response = await legacy("GET", "/libraries/health", undefined, cookie);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({
+		data: [
+			{
+				libraryId: "lib-compat-health",
+				lastScanAt: null,
+				paths: [
+					{
+						pathId: "path-compat-health",
+						path: "/nonexistent/rv-compat-health/movies",
+						exists: false,
+						isDirectory: false,
+						watchStatus: "watching",
+					},
+				],
+			},
+		],
+	});
+});
+
+test("the 1.6 scan-progress and health routes refuse a caller without a session", async () => {
+	const scanProgress = await legacy("GET", "/libraries/scan-progress", undefined, null);
+	const health = await legacy("GET", "/libraries/health", undefined, null);
+
+	expect([scanProgress.status, health.status]).toEqual([401, 401]);
 });

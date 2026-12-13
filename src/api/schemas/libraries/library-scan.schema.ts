@@ -29,10 +29,6 @@ export const LibraryScanProgressWithCountersSchema = t.Object({
 	...ScanCountersSchema.properties,
 });
 
-export const LibraryScanProgressWithCountersResponseSchema = t.Object({
-	data: t.Array(LibraryScanProgressWithCountersSchema),
-});
-
 /** Same addition on the admin worker-operation DTO, where terminal phases are visible. */
 export const AdminWorkerOperationSchema = t.Object({
 	...WorkerOperationSchema.properties,
