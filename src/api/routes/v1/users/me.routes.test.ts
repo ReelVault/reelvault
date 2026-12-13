@@ -13,7 +13,8 @@ import { useTestDatabase } from "../../../../../tests/helpers/test-database.help
 
 const { meRoutes } = await import("./me.routes");
 const { meRatingsRoutes } = await import("./me-ratings.routes");
-const app = new Elysia().use(domainErrorsMiddleware).use(meRoutes).use(meRatingsRoutes);
+const { mePreferenceResourceRoutes } = await import("./me-preferences.resources.routes");
+const app = new Elysia().use(domainErrorsMiddleware).use(meRoutes).use(meRatingsRoutes).use(mePreferenceResourceRoutes);
 const { client } = useTestDatabase();
 
 const authHeaders = (profileId: string) => ({ authorization: "Bearer test", "x-profile-id": profileId });
@@ -147,7 +148,7 @@ test("GET /me/watched-history refuses an unknown include name with validation.in
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
 });
 
-test("stream preferences are refused for a media file the stream-access policy denies", async () => {
+test("media-file preferences are refused for a media file the stream-access policy denies", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	unregisterPolicies.push(
 		pluginAccessBus.register("test-plugin", {
@@ -157,7 +158,7 @@ test("stream preferences are refused for a media file the stream-access policy d
 	);
 
 	const response = await app.handle(
-		new Request("http://localhost/me/stream-prefs/media-file-1", {
+		new Request("http://localhost/me/media-files/media-file-1/preferences", {
 			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
 		}),
 	);

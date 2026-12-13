@@ -79,13 +79,25 @@ test("media-file preferences expose the effective value and isolate profiles", a
 
 	const saved = await patch(path, { subtitleDelayMs: 1_500 });
 	expect(saved.status).toBe(200);
-	expect(await saved.json()).toEqual({ mediaFileId, subtitleDelayMs: 1_500 });
+	expect(await saved.json()).toEqual({ mediaFileId, subtitleDelayMs: 1_500, audioLanguage: null, subtitleLanguage: null });
 
 	const reset = await patch(path, { subtitleDelayMs: null });
-	expect(await reset.json()).toEqual({ mediaFileId, subtitleDelayMs: -1_000 });
+	expect(await reset.json()).toEqual({ mediaFileId, subtitleDelayMs: -1_000, audioLanguage: null, subtitleLanguage: null });
 
 	const other = await app.handle(new Request(`http://localhost${path}`, { headers: { ...headers, "x-profile-id": "profile-2" } }));
-	expect(await other.json()).toEqual({ mediaFileId, subtitleDelayMs: 0 });
+	expect(await other.json()).toEqual({ mediaFileId, subtitleDelayMs: 0, audioLanguage: null, subtitleLanguage: null });
+});
+
+test("media-file preferences carry the track selection saved by playback", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/tracks.mkv", "meta-tracks");
+	await client()
+		.insert(schema.profileStreamPrefs)
+		.values({ profileId: "profile-1", metadataId: "meta-tracks", audioLanguage: "en", subtitleLanguage: "pl" });
+
+	const response = await app.handle(new Request(`http://localhost/me/media-files/${mediaFileId}/preferences`, { headers }));
+
+	expect(await response.json()).toMatchObject({ mediaFileId, audioLanguage: "en", subtitleLanguage: "pl" });
 });
 
 test("media-file preferences refuse a shift beyond the supported bounds", async () => {

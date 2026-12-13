@@ -5,7 +5,6 @@ import type {
 	FieldsQuery,
 	MetadataPlaybackProgress,
 	SelectFields,
-	StreamPrefs,
 	UpdatePlaybackProgress,
 	WatchStateBulk,
 	WatchStateBulkResult,
@@ -375,17 +374,6 @@ async function updatePlaybackProgress(
 	});
 }
 
-async function getStreamPrefs(fileId: string, profileId?: string): Promise<StreamPrefs | null> {
-	return await runSafely(serviceContext, "getStreamPrefs", async () => {
-		assertProfileId(profileId);
-		// One LEFT JOIN resolves file→metadata→prefs (was two chained selects).
-		const resolved = await profileStreamPrefsRepository.findByMediaFile(fileId, profileId);
-		assertFound(resolved, "MediaFile", fileId);
-
-		return resolved.prefs;
-	});
-}
-
 async function dismissContinueWatching(metadataId: string, profileId?: string): Promise<{ success: true }> {
 	return await runSafely(serviceContext, "dismissContinueWatching", async () => {
 		assertProfileId(profileId);
@@ -591,7 +579,6 @@ export function createPlaybackProgressService(deps: PlaybackProgressDependencies
 			profileId?: string,
 			playbackContext?: PlaybackCompletionContext,
 		) => updatePlaybackProgress(fileId, body, profileId, playbackContext, deps),
-		getStreamPrefs,
 		dismissContinueWatching,
 		setWatchStateBulk: (body: WatchStateBulk, profileId?: string) => setWatchStateBulk(body, profileId, deps),
 		resetPlaybackProgress,

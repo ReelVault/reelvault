@@ -336,9 +336,9 @@ test("a subtitle delay set through the 1.6 media-file route is read back and res
 	const reset = await (await legacy("DELETE", `/me/media-files/${fileId}/subtitle-delay`)).json();
 
 	expect([set, read, reset]).toEqual([
-		{ mediaFileId: fileId, subtitleDelayMs: 250 },
-		{ mediaFileId: fileId, subtitleDelayMs: 250 },
-		{ mediaFileId: fileId, subtitleDelayMs: 0 },
+		{ mediaFileId: fileId, subtitleDelayMs: 250, audioLanguage: null, subtitleLanguage: null },
+		{ mediaFileId: fileId, subtitleDelayMs: 250, audioLanguage: null, subtitleLanguage: null },
+		{ mediaFileId: fileId, subtitleDelayMs: 0, audioLanguage: null, subtitleLanguage: null },
 	]);
 });
 
@@ -602,6 +602,15 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(response.status).toBe(200);
 	expect(response.headers.get("deprecation")).toBe("true");
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
+});
+
+test("the 1.6 stream preferences answer from the media-file preferences", async () => {
+	const mediaFileId = await seedMovie();
+
+	const response = await legacy("GET", `/me/stream-prefs/${mediaFileId}`, undefined);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ mediaFileId, audioLanguage: null, subtitleLanguage: null });
 });
 
 test("the 1.6 admin profile-policy family answers from the top-level profile-policies routes", async () => {

@@ -4,8 +4,9 @@ import type {
 	UpdateMediaFilePreferencesBody,
 	UpdateSeriesPreferencesBody,
 } from "@reelvault/sdk/common";
+import { profileStreamPrefsRepository } from "@/repositories/users/profiles/profile-stream-prefs.repository";
 import { seriesPreferencesService } from "@/services/playback/preferences/series-preferences.service";
-import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
+import { type MediaSubtitleDelay, subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { nextUpRulesService } from "@/services/playback/queue/next-up-rules.service";
 
 /** One profile's saved settings for a series, assembled from the specials, order and subtitle-delay stores. */
@@ -62,8 +63,16 @@ export async function updateSeriesPreferences(
 	return await getSeriesPreferences(metadataId, profileId);
 }
 
+/** The subtitle delay plus the read-only track selection playback saved for the title. */
+async function withTrackSelection(mediaFileId: string, profileId: string, delay: MediaSubtitleDelay): Promise<MediaFilePreferences> {
+	const resolved = await profileStreamPrefsRepository.findByMediaFile(mediaFileId, profileId);
+	const prefs = resolved?.prefs;
+
+	return { ...delay, audioLanguage: prefs?.audioLanguage ?? null, subtitleLanguage: prefs?.subtitleLanguage ?? null };
+}
+
 export async function getMediaFilePreferences(mediaFileId: string, profileId: string): Promise<MediaFilePreferences> {
-	return await subtitleDelayService.getForFile(mediaFileId, profileId);
+	return await withTrackSelection(mediaFileId, profileId, await subtitleDelayService.getForFile(mediaFileId, profileId));
 }
 
 /** Merge-patch: `null` removes the file override so the file falls back to its series. */
@@ -72,8 +81,14 @@ export async function updateMediaFilePreferences(
 	body: UpdateMediaFilePreferencesBody,
 	profileId: string,
 ): Promise<MediaFilePreferences> {
-	if (body.subtitleDelayMs === null) return await subtitleDelayService.resetForFile(mediaFileId, profileId);
-	if (body.subtitleDelayMs === undefined) return await subtitleDelayService.getForFile(mediaFileId, profileId);
+	if (body.subtitleDelayMs === undefined) return await getMediaFilePreferences(mediaFileId, profileId);
 
-	return await subtitleDelayService.setForFile(mediaFileId, body.subtitleDelayMs, profileId);
+	let delay: MediaSubtitleDelay;
+	if (body.subtitleDelayMs === null) {
+		delay = await subtitleDelayService.resetForFile(mediaFileId, profileId);
+	} else {
+		delay = await subtitleDelayService.setForFile(mediaFileId, body.subtitleDelayMs, profileId);
+	}
+
+	return await withTrackSelection(mediaFileId, profileId, delay);
 }

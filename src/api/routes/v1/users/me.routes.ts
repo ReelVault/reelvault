@@ -11,7 +11,6 @@ import {
 	ProfileInsightsSchema,
 	ProjectedResponseSchema,
 	SessionResponseSchema,
-	StreamPrefsSchema,
 	UpdatePlaybackProgressSchema,
 	WatchedHistoryFiltersSchema,
 	WatchedHistoryListItemSchema,
@@ -238,24 +237,6 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			body: UpdatePlaybackProgressSchema,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: { description: "Update playback progress position for a media file." },
-		},
-	)
-	.get(
-		"/stream-prefs/:mediaFileId",
-		async ({ params, user, profile }) => {
-			// awaits: sequential — the access check must pass before any preference is read
-			await assertRouteMediaAccess({ user, profile }, params.mediaFileId);
-			const prefs = await playbackProgressService.getStreamPrefs(params.mediaFileId, requireProfileId(profile));
-
-			return { audioLanguage: prefs?.audioLanguage ?? null, subtitleLanguage: prefs?.subtitleLanguage ?? null };
-		},
-		{
-			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: StreamPrefsSchema },
-			detail: {
-				description:
-					"Audio/subtitle languages the user picked for this title or series — clients apply them when starting the next episode.",
-			},
 		},
 	)
 	.delete(

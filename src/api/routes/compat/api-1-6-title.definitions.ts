@@ -209,6 +209,12 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	},
 	{ method: "PUT", from: "/me/media-files/:mediaFileId/subtitle-delay", to: (p) => fileDelayTarget(p, bodyField(p.body, "delayMs")) },
 	{ method: "DELETE", from: "/me/media-files/:mediaFileId/subtitle-delay", to: (p) => fileDelayTarget(p, null) },
+	// Track selection is a read-only field of the media-file preferences.
+	{
+		method: "GET",
+		from: "/me/stream-prefs/:mediaFileId",
+		to: (p) => ({ method: "GET", path: `/me/media-files/${enc(param(p, "mediaFileId"))}/preferences` }),
+	},
 	{
 		method: "GET",
 		from: "/me/series-preferences/:metadataId/subtitle-delay",
