@@ -2,11 +2,8 @@ import { sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import type { RecommendationDocumentFrequency } from "@/utils/recommendation/recommendation-document-frequency.utils";
-import {
-	keywordGenreConcentration,
-	type RecommendationFeatureStats,
-	recommendationFeatureKey,
-} from "@/utils/recommendation/recommendation-feature.utils";
+import { keywordGenreConcentration, type RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
+import { RecommendationKeywordConcentrationBuilder } from "@/utils/recommendation/recommendation-keyword-concentration.utils";
 import { CENSUS_SLICE_MS, forEachRowYielding, iterateRows, type RecommendationClient } from "./recommendation-census-rows.reader";
 
 function readGlobalMeanRating(client: RecommendationClient): number {
@@ -76,8 +73,12 @@ function addMetadataKeywordRow(
 	for (const genreId of genreIds) counts.set(genreId, (counts.get(genreId) ?? 0) + 1);
 }
 
-function addKeywordConcentration(keywordConcentration: Map<string, number>, keywordId: string, counts: ReadonlyMap<string, number>): void {
-	keywordConcentration.set(recommendationFeatureKey("keyword", keywordId), keywordGenreConcentration(counts));
+function addKeywordConcentration(
+	keywordConcentration: RecommendationKeywordConcentrationBuilder,
+	keywordId: string,
+	counts: ReadonlyMap<string, number>,
+): void {
+	keywordConcentration.add(keywordId, keywordGenreConcentration(counts));
 }
 
 export interface CensusParts {
@@ -98,14 +99,14 @@ export function finishRecommendationFeatureStats(client: RecommendationClient, p
 	const genresByKeyword = new Map<string, Map<string, number>>();
 	for (const row of iterateMetadataKeywordRows(client)) addMetadataKeywordRow(genresByKeyword, genreIdsByMetadata, row);
 
-	const keywordConcentration = new Map<string, number>();
-	for (const [keywordId, counts] of genresByKeyword) addKeywordConcentration(keywordConcentration, keywordId, counts);
+	const concentrationBuilder = new RecommendationKeywordConcentrationBuilder();
+	for (const [keywordId, counts] of genresByKeyword) addKeywordConcentration(concentrationBuilder, keywordId, counts);
 
 	return {
 		totalTitles: parts.totalTitles,
 		documentFrequency: parts.documentFrequency,
 		globalMeanRating: readGlobalMeanRating(client),
-		keywordConcentration,
+		keywordConcentration: concentrationBuilder.build(),
 		roleWeights: parts.roleWeights,
 	};
 }
@@ -125,14 +126,14 @@ export async function finishRecommendationFeatureStatsChunked(
 	const genresByKeyword = new Map<string, Map<string, number>>();
 	await forEachRowYielding(iterateMetadataKeywordRows(client), (row) => addMetadataKeywordRow(genresByKeyword, genreIdsByMetadata, row));
 
-	const keywordConcentration = new Map<string, number>();
-	await forEachRowYielding([...genresByKeyword], ([keywordId, counts]) => addKeywordConcentration(keywordConcentration, keywordId, counts));
+	const concentrationBuilder = new RecommendationKeywordConcentrationBuilder();
+	await forEachRowYielding([...genresByKeyword], ([keywordId, counts]) => addKeywordConcentration(concentrationBuilder, keywordId, counts));
 
 	return {
 		totalTitles: parts.totalTitles,
 		documentFrequency: parts.documentFrequency,
 		globalMeanRating,
-		keywordConcentration,
+		keywordConcentration: concentrationBuilder.build(),
 		roleWeights: parts.roleWeights,
 	};
 }

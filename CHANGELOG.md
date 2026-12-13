@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Keyword concentration is a compact array view** – **190.9 → 90.4 B** per entry (~2.97 MB at 30k keywords) with an identical snapshot format.
 - **The playlist cache is weighed and RAM-scaled** – heap at its cap **117.2 → 30.4 MiB** (−74%) with accounting within 4% of real size.
 - **Cached response bodies are weighed with their per-entry overhead** – tiny-entry heap at a 1 MiB cap **3.95 → 1.34 MB** (−66%), with identical bodies and eviction order.
 - **Five name and title caches scale their caps with RAM** – **−5.47 MiB** heap at 1 GiB (15.39 → 9.92 MiB), with identical values and the 2 GiB behavior unchanged.

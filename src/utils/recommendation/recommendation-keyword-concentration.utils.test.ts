@@ -1,0 +1,106 @@
+import { describe, expect, test } from "bun:test";
+import {
+	type RecommendationKeywordConcentration,
+	RecommendationKeywordConcentrationBuilder,
+} from "./recommendation-keyword-concentration.utils";
+
+function buildConcentration(entries: ReadonlyArray<readonly [string, number]>): RecommendationKeywordConcentration {
+	const builder = new RecommendationKeywordConcentrationBuilder();
+	for (const [keywordId, concentration] of entries) builder.add(keywordId, concentration);
+
+	return builder.build();
+}
+
+describe("recommendation keyword concentration", () => {
+	test("returns the concentration of a unicode keyword id", () => {
+		const concentration = buildConcentration([["keyword-日本語🎬", 0.25]]);
+
+		expect(concentration.get("keyword\u0000keyword-日本語🎬")).toBe(0.25);
+		expect(concentration.size).toBe(1);
+	});
+
+	test("keeps a zero concentration instead of dropping the keyword", () => {
+		const concentration = buildConcentration([["keyword-spread", 0]]);
+
+		expect(concentration.get("keyword\u0000keyword-spread")).toBe(0);
+		expect(concentration.has("keyword\u0000keyword-spread")).toBeTrue();
+		expect(concentration.size).toBe(1);
+	});
+
+	test("keeps the last concentration when a keyword is added twice", () => {
+		const concentration = buildConcentration([
+			["keyword-noir", 0.2],
+			["keyword-noir", 0.7],
+		]);
+
+		expect(concentration.get("keyword\u0000keyword-noir")).toBe(0.7);
+		expect(concentration.size).toBe(1);
+	});
+
+	test("keeps the first position when a duplicate arrives out of order", () => {
+		const concentration = buildConcentration([
+			["keyword-b", 0.2],
+			["keyword-a", 0.9],
+			["keyword-b", 0.7],
+		]);
+
+		expect([...concentration]).toEqual([
+			["keyword\u0000keyword-b", 0.7],
+			["keyword\u0000keyword-a", 0.9],
+		]);
+		expect(concentration.size).toBe(2);
+	});
+
+	test("reads back keywords added out of order in insertion order", () => {
+		const concentration = buildConcentration([
+			["keyword-zebra", 0.25],
+			["keyword-alpha", 1],
+			["keyword-mid", 0.3333333333333333],
+		]);
+
+		expect(concentration.get("keyword\u0000keyword-zebra")).toBe(0.25);
+		expect(concentration.get("keyword\u0000keyword-alpha")).toBe(1);
+		expect(concentration.get("keyword\u0000keyword-mid")).toBe(0.3333333333333333);
+		expect([...concentration]).toEqual([
+			["keyword\u0000keyword-zebra", 0.25],
+			["keyword\u0000keyword-alpha", 1],
+			["keyword\u0000keyword-mid", 0.3333333333333333],
+		]);
+	});
+
+	test("misses absent, unprefixed and non-keyword keys", () => {
+		const concentration = buildConcentration([["keyword-alpha", 0.5]]);
+
+		expect(concentration.get("keyword\u0000keyword-absent")).toBeUndefined();
+		expect(concentration.get("keyword-alpha")).toBeUndefined();
+		expect(concentration.get("genre\u0000keyword-alpha")).toBeUndefined();
+		expect(concentration.has("keyword\u0000keyword-absent")).toBeFalse();
+		expect(concentration.has("genre\u0000keyword-alpha")).toBeFalse();
+	});
+
+	test("holds no keywords when none were added", () => {
+		const concentration = buildConcentration([]);
+
+		expect(concentration.size).toBe(0);
+		expect(concentration.get("keyword\u0000keyword-alpha")).toBeUndefined();
+		expect([...concentration]).toEqual([]);
+	});
+
+	test("reads a persisted key with a unicode id", () => {
+		const builder = new RecommendationKeywordConcentrationBuilder();
+
+		expect(builder.addKeyed("keyword\u0000keyword-øya🎬", 0.75)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000keyword-øya🎬", 0.75)).toBeFalse();
+		expect(builder.addKeyed("keyword-øya🎬", 0.75)).toBeFalse();
+
+		const concentration = builder.build();
+		expect(concentration.get("keyword\u0000keyword-øya🎬")).toBe(0.75);
+		expect(concentration.size).toBe(1);
+	});
+
+	test("round-trips an id containing the key separator", () => {
+		const concentration = buildConcentration([["a\u0000b", 0.125]]);
+
+		expect(concentration.get("keyword\u0000a\u0000b")).toBe(0.125);
+	});
+});

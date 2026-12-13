@@ -12,6 +12,10 @@ import {
 	RecommendationDocumentFrequencyBuilder,
 } from "@/utils/recommendation/recommendation-document-frequency.utils";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
+import {
+	type RecommendationKeywordConcentration,
+	RecommendationKeywordConcentrationBuilder,
+} from "@/utils/recommendation/recommendation-keyword-concentration.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
@@ -83,6 +87,24 @@ function parseDocumentFrequency(value: unknown): RecommendationDocumentFrequency
 	return builder.build();
 }
 
+/**
+ * Parses the persisted keyword concentrations into the interned arrays the
+ * census keeps in memory. Pairs arrive in the order they were written, and a
+ * key that is not a keyword key makes the whole snapshot a miss, exactly like
+ * a malformed pair.
+ */
+function parseKeywordConcentration(value: unknown): RecommendationKeywordConcentration | null {
+	if (!Array.isArray(value)) return null;
+
+	const builder = new RecommendationKeywordConcentrationBuilder();
+	for (const entry of value) {
+		if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || !isNumber(entry[1])) return null;
+		if (!builder.addKeyed(entry[0], entry[1])) return null;
+	}
+
+	return builder.build();
+}
+
 function isSnapshotStale(generatedAt: number, now: number, dirty: boolean): boolean {
 	return now - generatedAt >= HOUR || dirty;
 }
@@ -93,7 +115,7 @@ function parseSnapshot(raw: string, now: number, dirty: boolean): PersistedRecom
 	if (!(isNumber(parsed.generatedAt) && isNumber(parsed.totalTitles) && isNumber(parsed.globalMeanRating))) return null;
 
 	const documentFrequency = parseDocumentFrequency(parsed.documentFrequency);
-	const keywordConcentration = parsePairs(parsed.keywordConcentration);
+	const keywordConcentration = parseKeywordConcentration(parsed.keywordConcentration);
 	const roleWeights = parsePairs(parsed.roleWeights);
 	if (!(documentFrequency && keywordConcentration && roleWeights)) return null;
 

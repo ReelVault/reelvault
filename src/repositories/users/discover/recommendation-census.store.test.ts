@@ -6,6 +6,7 @@ import { HOUR } from "@/config/server/server.constants";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { RecommendationDocumentFrequencyBuilder } from "@/utils/recommendation/recommendation-document-frequency.utils";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
+import { RecommendationKeywordConcentrationBuilder } from "@/utils/recommendation/recommendation-keyword-concentration.utils";
 import { RecommendationCensusStore } from "./recommendation-census.store";
 
 const FILE_NAME = "recommendation-census.v1.json";
@@ -18,11 +19,14 @@ function censusStats(): RecommendationFeatureStats {
 	documentFrequency.add("genre", "drama", 4);
 	documentFrequency.add("keyword", "neo-noir", 2);
 
+	const keywordConcentration = new RecommendationKeywordConcentrationBuilder();
+	keywordConcentration.add("neo-noir", 0.5);
+
 	return {
 		totalTitles: 7,
 		documentFrequency: documentFrequency.build(),
 		globalMeanRating: 6.75,
-		keywordConcentration: new Map([["keyword\u0000neo-noir", 0.5]]),
+		keywordConcentration: keywordConcentration.build(),
 		roleWeights: new Map([
 			["Director", 0.92],
 			["Writer", 0.31],
@@ -147,5 +151,44 @@ describe("recommendation census disk store", () => {
 
 		expect(store.load()).toBeNull();
 		store.clear();
+	});
+});
+
+describe("recommendation census snapshot keyword concentration", () => {
+	test("keeps the last value when persisted keyword concentration keys repeat out of order", async () => {
+		const file = {
+			version: 1,
+			generatedAt: NOW,
+			totalTitles: 7,
+			globalMeanRating: 6.75,
+			documentFrequency: [["genre\u0000drama", 4]],
+			keywordConcentration: [
+				["keyword\u0000keyword-b", 0.2],
+				["keyword\u0000keyword-a", 0.9],
+				["keyword\u0000keyword-b", 0.7],
+			],
+			roleWeights: [["Director", 0.92]],
+		};
+		writeFileSync(join(directory, FILE_NAME), JSON.stringify(file));
+
+		const store = new RecommendationCensusStore({ directory: () => directory, clock: () => NOW });
+		const loaded = store.load();
+
+		expect(loaded?.stats.keywordConcentration?.size).toBe(2);
+		expect(loaded?.stats.keywordConcentration?.get("keyword\u0000keyword-b")).toBe(0.7);
+		expect(loaded?.stats.keywordConcentration?.get("keyword\u0000keyword-a")).toBe(0.9);
+		expect([...(loaded?.stats.keywordConcentration ?? [])]).toEqual([
+			["keyword\u0000keyword-b", 0.7],
+			["keyword\u0000keyword-a", 0.9],
+		]);
+
+		if (loaded === null) throw new Error("snapshot did not load");
+
+		await store.save(loaded.stats, NOW);
+		const written = JSON.parse(readFileSync(join(directory, FILE_NAME), "utf8")) as Record<string, unknown>;
+		expect(written.keywordConcentration).toEqual([
+			["keyword\u0000keyword-b", 0.7],
+			["keyword\u0000keyword-a", 0.9],
+		]);
 	});
 });

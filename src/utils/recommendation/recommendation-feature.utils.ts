@@ -38,12 +38,27 @@ export interface RecommendationDocumentFrequencyView extends Iterable<[string, n
 	forEach(callbackfn: (value: number, key: string, map: RecommendationDocumentFrequencyView) => void, thisArg?: unknown): void;
 }
 
+/**
+ * Read-only keyword-to-concentration map as the census exposes it. The
+ * retained census value is the interned-array `RecommendationKeywordConcentration`;
+ * a plain `Map` still satisfies it (tests build fixture stats with one).
+ */
+export interface RecommendationKeywordConcentrationView extends Iterable<[string, number]> {
+	readonly size: number;
+	get(key: string): number | undefined;
+	has(key: string): boolean;
+	keys(): IterableIterator<string>;
+	values(): IterableIterator<number>;
+	entries(): IterableIterator<[string, number]>;
+	forEach(callbackfn: (value: number, key: string, map: RecommendationKeywordConcentrationView) => void, thisArg?: unknown): void;
+}
+
 export interface RecommendationFeatureStats {
 	totalTitles: number;
 	documentFrequency: RecommendationDocumentFrequencyView;
 	globalMeanRating: number;
 	/** Keyword -> 0..1 genre concentration, keyed by `recommendationFeatureKey("keyword", id)`. */
-	keywordConcentration?: ReadonlyMap<string, number>;
+	keywordConcentration?: RecommendationKeywordConcentrationView;
 	/** Crew job -> 0..1 weight, for the jobs at or above `RECOMMENDATION_CREDIT_MIN_ROLE_WEIGHT`. */
 	roleWeights?: ReadonlyMap<string, number>;
 }
