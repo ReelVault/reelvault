@@ -2,6 +2,7 @@ import {
 	BatchSmartPlayResponseSchema,
 	ContinueWatchingResponseSchema,
 	CreateWatchedHistorySchema,
+	IncludeQuerySchema,
 	InsightsRangeSchema,
 	MeNavigationSchema,
 	MePermissionsSchema,
@@ -13,6 +14,7 @@ import {
 	StreamPrefsSchema,
 	UpdatePlaybackProgressSchema,
 	WatchedHistoryFiltersSchema,
+	WatchedHistoryListItemSchema,
 	WatchedHistorySortingSchema,
 	WatchedHistoryWithRelationsSchema,
 	WatchlistBulkBodySchema,
@@ -44,6 +46,7 @@ import { assertRouteMediaAccess, requireProfileId, requireUser } from "@/api/uti
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";
+import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { serverStateService } from "@/services/server/server-state.service";
 import { continueWatchingForProfile } from "@/services/users/discover/discover-random.service";
@@ -55,6 +58,21 @@ import { splitCommaList } from "@/utils/array/array.utils";
 
 /** 500 comma-joined ids of at most 36 characters each, plus separators. */
 const BATCH_IDS_QUERY_MAX_LENGTH = 20_000;
+
+/** The `include` values the watched-history list accepts; every relation is off by default. */
+const WATCHED_HISTORY_INCLUDE_NAMES: ReadonlySet<string> = new Set(["metadata", "episode", "season", "backdrop"]);
+
+/** Relation keys dropped from each row unless the matching include was asked for. */
+const WATCHED_HISTORY_RELATIONS = ["metadata", "episode", "season", "backdrop"] as const;
+
+function pruneWatchedHistoryRow<T extends object>(row: T, includes: ReadonlySet<string>): T {
+	const base = { ...row };
+	for (const relation of WATCHED_HISTORY_RELATIONS) {
+		if (!includes.has(relation)) Reflect.deleteProperty(base, relation);
+	}
+
+	return base;
+}
 
 export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playback"] })
 	.use(commonModel)
@@ -75,7 +93,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 
 		"me.watchedHistory.schema": WatchedHistoryWithRelationsSchema,
 		// Field projections omit properties at any depth, so the list item is deep-partial.
-		"me.watchedHistory.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(WatchedHistoryWithRelationsSchema)),
+		"me.watchedHistory.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(WatchedHistoryListItemSchema)),
 		"me.watchedHistory.sync.body": CreateWatchedHistorySchema,
 	})
 	// The profile picker calls `GET /me` before a profile is selected, so this
@@ -393,15 +411,27 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			},
 		},
 	)
-	.get("/watched-history", async ({ query, profile }) => await watchedHistoryService.getAll(query, requireProfileId(profile)), {
-		query: cursorListQuerySchema({ filters: WatchedHistoryFiltersSchema, sorting: WatchedHistorySortingSchema }),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchedHistory.paginated.schema" },
-		...cached({ maxAge: 10, private: true }),
-		detail: {
-			description:
-				"Retrieve filtered watched history for the active profile. Supports title search, title/library/type filters, completion and watched-at ranges, field projection and keyset pagination.",
+	.get(
+		"/watched-history",
+		async ({ query, profile }) => {
+			const includes = parseMetadataIncludes(query.include, WATCHED_HISTORY_INCLUDE_NAMES);
+			const page = await watchedHistoryService.getAll(query, requireProfileId(profile));
+
+			return { ...page, data: page.data.map((row) => pruneWatchedHistoryRow(row, includes)) };
 		},
-	})
+		{
+			query: t.Composite([
+				cursorListQuerySchema({ filters: WatchedHistoryFiltersSchema, sorting: WatchedHistorySortingSchema }),
+				IncludeQuerySchema,
+			]),
+			response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchedHistory.paginated.schema" },
+			...cached({ maxAge: 10, private: true }),
+			detail: {
+				description:
+					"Retrieve filtered watched history for the active profile. Each row is the history core row by default; `include` adds only its own fragment: `metadata`, `episode`, `season` or `backdrop`. An unknown include value answers 400 `validation.invalid_include`. Supports title search, title/library/type filters, completion and watched-at ranges, field projection and keyset pagination.",
+			},
+		},
+	)
 	.post(
 		"/watched-history",
 		async ({ body, profile, set }) => {

@@ -8,7 +8,7 @@ import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
-import { insertPlaybackProgress } from "../../../../../tests/helpers/rows.fixture";
+import { insertPlaybackProgress, insertWatchedHistory } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
 const { meRoutes } = await import("./me.routes");
@@ -82,6 +82,69 @@ test("a watched-history cursor rejects a page beyond the first", async () => {
 	expect(conflict.status).toBe(400);
 	expect(await conflict.json()).toMatchObject({ code: "validation.pagination_mode_conflict" });
 	expect(firstPage.status).toBe(200);
+});
+
+test("GET /me/watched-history answers only the core keys by default and adds the asked metadata or backdrop fragment", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/history.mkv", "meta-history");
+	await client()
+		.insert(schema.images)
+		.values({ id: "img-backdrop", stableKey: "img-backdrop", localPath: "/img/backdrop.jpg", contentType: "image/jpeg" });
+	await client().insert(schema.metadataImages).values({ metadataId: "meta-history", imageId: "img-backdrop", imageType: "backdrop" });
+	await insertWatchedHistory(client(), {
+		id: "history-1",
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		durationWatched: 600,
+		isFullWatch: true,
+		watchedAt: new Date("2026-01-02T00:00:00.000Z"),
+	});
+	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
+	const read = async (query: string) => {
+		const response = await app.handle(new Request(`http://localhost/me/watched-history${query}`, { headers }));
+		const body = (await response.json()) as {
+			data: Array<Record<string, unknown> & { metadata?: { id: string; title: string }; backdrop?: { id: string } }>;
+		};
+
+		return { status: response.status, row: body.data[0] };
+	};
+
+	const plain = await read("");
+	const withMetadata = await read("?include=metadata");
+	const withBackdrop = await read("?include=backdrop");
+
+	expect({
+		status: plain.status,
+		rowId: plain.row?.id,
+		plainKeys: Object.keys(plain.row ?? {}).toSorted(),
+		metadataKeys: Object.keys(withMetadata.row ?? {}).toSorted(),
+		metadataId: withMetadata.row?.metadata?.id,
+		metadataTitle: withMetadata.row?.metadata?.title,
+		backdropKeys: Object.keys(withBackdrop.row ?? {}).toSorted(),
+		backdropId: withBackdrop.row?.backdrop?.id,
+	}).toEqual({
+		status: 200,
+		rowId: "history-1",
+		plainKeys: ["createdAt", "durationWatched", "id", "isFullWatch", "mediaFileId", "profileId", "updatedAt", "watchedAt"],
+		metadataKeys: ["createdAt", "durationWatched", "id", "isFullWatch", "mediaFileId", "metadata", "profileId", "updatedAt", "watchedAt"],
+		metadataId: "meta-history",
+		metadataTitle: "meta-history",
+		backdropKeys: ["backdrop", "createdAt", "durationWatched", "id", "isFullWatch", "mediaFileId", "profileId", "updatedAt", "watchedAt"],
+		backdropId: "img-backdrop",
+	});
+});
+
+test("GET /me/watched-history refuses an unknown include name with validation.invalid_include", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	const response = await app.handle(
+		new Request("http://localhost/me/watched-history?include=bogus", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
 });
 
 test("stream preferences are refused for a media file the stream-access policy denies", async () => {
