@@ -212,7 +212,7 @@ A coverage test compares the left column with the old route table and the right 
 
 | Old                                                                                   | New                    |
 | ------------------------------------------------------------------------------------- | ---------------------- |
-| `GET /plugins`, `GET /plugins/:id`                                                    | =                      |
+| `GET /plugins`                                                                        | =                      |
 | `GET /plugins/ui/manifest`, `/plugins/ui/:id/*`                                       | =                      |
 | `GET/POST/PUT/PATCH/DELETE /plugins/:id` and `/plugins/:id/*` (plugin-defined routes) | `ANY /ext/:pluginId/*` |
 
