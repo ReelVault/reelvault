@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,6 +110,63 @@ test("analyzes media_files in full while other tables keep the 1000-row sample",
 		expect(statForIndex(factory, "media_files_library_size_idx")).toBe("1500 750 1");
 		expect(statForIndex(factory, "media_files_library_created_idx")).toBe("1500 750 1");
 		expect(pragmaValue(factory, "analysis_limit")).toBe(0);
+	} finally {
+		factory.shutdown();
+		removeTreeSync(root);
+	}
+});
+
+test("issues one ANALYZE per table on both connections, so both re-plan", async () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-chunked-analyze-both-"));
+	const factory = new DatabaseFactory(join(root, "test.sqlite"));
+	try {
+		factory.migrate();
+		let txClient: Database | undefined;
+		await factory.transaction((tx) => {
+			txClient = tx.$client;
+
+			return Promise.resolve();
+		});
+		const tableCountRow = factory.sqlite
+			.query("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+			.get() as Record<string, unknown> | null;
+		const tableCount = Number(tableCountRow?.count);
+
+		// Issuance per connection is the invariant: both connections share the
+		// statistics tables, so only the statements each connection runs show
+		// that the transaction connection re-plans too.
+		const originalRun = Database.prototype.run;
+		let mainAnalyzes = 0;
+		let txAnalyzes = 0;
+		let mainMediaFilesAnalyzes = 0;
+		let txMediaFilesAnalyzes = 0;
+		const runSpy = spyOn(Database.prototype, "run").mockImplementation(function (
+			this: Database,
+			...args: Parameters<typeof originalRun>
+		): ReturnType<typeof originalRun> {
+			const statement = String(args[0]);
+			if (statement.startsWith("ANALYZE ")) {
+				if (this === factory.sqlite) {
+					mainAnalyzes++;
+					if (statement === 'ANALYZE "media_files"') mainMediaFilesAnalyzes++;
+				} else if (this === txClient) {
+					txAnalyzes++;
+					if (statement === 'ANALYZE "media_files"') txMediaFilesAnalyzes++;
+				}
+			}
+
+			return originalRun.apply(this, args);
+		});
+		try {
+			await factory.analyzeChunked();
+		} finally {
+			runSpy.mockRestore();
+		}
+
+		expect(mainAnalyzes).toBe(tableCount);
+		expect(txAnalyzes).toBe(tableCount);
+		expect(mainMediaFilesAnalyzes).toBe(1);
+		expect(txMediaFilesAnalyzes).toBe(1);
 	} finally {
 		factory.shutdown();
 		removeTreeSync(root);

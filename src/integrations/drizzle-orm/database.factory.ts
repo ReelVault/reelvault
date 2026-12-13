@@ -306,27 +306,37 @@ export class DatabaseFactory {
 
 	/**
 	 * Table-by-table variant for the daily maintenance worker: one statement per
-	 * table under the write lock, with a yield between tables. A large catalog
-	 * therefore blocks the loop for the longest single table, not for the whole
-	 * schema. Statistics still land on both connections so prepared statements
-	 * re-plan. Every table keeps the bounded sample except `media_files`,
-	 * which is walked in full (see `FULL_ANALYZE_TABLE`).
+	 * table and connection under the write lock, with a yield between them. A
+	 * large catalog therefore blocks the loop for the longest single-table
+	 * statement on one connection, not for the whole schema. Statistics still
+	 * land on both connections so prepared statements re-plan. Every table
+	 * keeps the bounded sample except `media_files`, which is walked in full
+	 * (see `FULL_ANALYZE_TABLE`).
 	 */
 	async analyzeChunked(): Promise<void> {
 		for (const table of this.listAnalyzableTables()) {
+			const analyzeOn = (connection: Database): void => {
+				const analysisLimit = table === FULL_ANALYZE_TABLE ? 0 : ANALYZE_SAMPLE_ROWS;
+				this.analyzeConnection(connection, quoteIdentifier(table), analysisLimit);
+			};
+
 			// awaits: sequential — yields to the event loop between database writes so requests are not starved
 			await this.runWrite(() => {
-				const analyze = (connection: Database): void => {
-					const analysisLimit = table === FULL_ANALYZE_TABLE ? 0 : ANALYZE_SAMPLE_ROWS;
-					this.analyzeConnection(connection, quoteIdentifier(table), analysisLimit);
-				};
-				analyze(this.sqlite);
-				if (this.txSqlite) analyze(this.txSqlite);
+				analyzeOn(this.sqlite);
 
 				return Promise.resolve();
 			});
-
 			await sleep(1);
+			const txConnection = this.txSqlite;
+			if (txConnection) {
+				// awaits: sequential — yields to the event loop between database writes so requests are not starved
+				await this.runWrite(() => {
+					analyzeOn(txConnection);
+
+					return Promise.resolve();
+				});
+				await sleep(1);
+			}
 		}
 	}
 
