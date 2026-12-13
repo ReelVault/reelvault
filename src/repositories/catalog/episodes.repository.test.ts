@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { insertEpisodes, insertMetadata, insertSeasons } from "../../../tests/helpers/rows.fixture";
+import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
+import { insertEpisodes, insertLibraries, insertMediaFiles, insertMetadata, insertSeasons } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { episodesRepository } from "./episodes.repository";
 
@@ -113,6 +114,113 @@ test("findIdByMetadataSeasonAndNumber returns undefined for a season the show do
 
 	expect(await episodesRepository.findIdByMetadataSeasonAndNumber("show-1", 9, 1)).toBeUndefined();
 	expect(await episodesRepository.findIdByMetadataSeasonAndNumber("show-2", 1, 1)).toBeUndefined();
+});
+
+/** One show whose first episode carries a media file and whose second carries none. */
+async function seedEpisodeWithFile(): Promise<void> {
+	const client = db.client();
+	await insertLibraries(client, { id: "lib-tv", name: "TV", type: "tv_shows" });
+	await insertMetadata(client, { id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2020-01-01" });
+	await insertSeasons(client, { id: "season-1", stableKey: "season-1", metadataId: "show-1", seasonNumber: 1 });
+	await insertEpisodes(client, [
+		{ id: "e-1", stableKey: "e-1", seasonId: "season-1", episodeNumber: 1, title: "Pilot" },
+		{ id: "e-2", stableKey: "e-2", seasonId: "season-1", episodeNumber: 2, title: "Second" },
+	]);
+	await insertMediaFiles(client, {
+		id: "mf-1",
+		libraryId: "lib-tv",
+		metadataId: "show-1",
+		episodeId: "e-1",
+		filePath: "/tv/e1.mkv",
+		fileName: "e1.mkv",
+	});
+}
+
+/** Runs one read against a fresh statement log (the page COUNT cache cleared so the count itself runs). */
+async function countStatements<T>(run: () => Promise<T>): Promise<{ result: T; statements: string[] }> {
+	clearCountCache();
+	const sqlite = db.sqlite();
+	const query = sqlite.query.bind(sqlite);
+	const statements: string[] = [];
+	const spy = spyOn(sqlite, "query").mockImplementation((sql: string) => {
+		statements.push(sql);
+
+		return query(sql);
+	});
+	try {
+		return { result: await run(), statements };
+	} finally {
+		spy.mockRestore();
+	}
+}
+
+function mediaFileStatements(statements: string[]): string[] {
+	return statements.filter((statement) => statement.includes("media_files"));
+}
+
+test("a default page loads each episode's media files in one media-files statement", async () => {
+	await seedEpisodeWithFile();
+
+	const { result: page, statements } = await countStatements(() => episodesRepository.findPage({ limit: 10 }));
+
+	expect(page.data.find((row) => row.id === "e-1")?.mediaFiles?.map((file) => file.id)).toEqual(["mf-1"]);
+	expect(page.data.find((row) => row.id === "e-2")?.mediaFiles).toEqual([]);
+	expect(mediaFileStatements(statements)).toHaveLength(1);
+	expect(statements).toHaveLength(3);
+});
+
+test("a page with the media-files gate off answers the episode rows without media files", async () => {
+	await seedEpisodeWithFile();
+
+	const { result: page, statements } = await countStatements(() =>
+		episodesRepository.findPage({ limit: 10 }, { includeMediaFiles: false }),
+	);
+
+	const pilot = page.data.find((row) => row.id === "e-1");
+	expect(page.data.map((row) => row.id)).toEqual(["e-1", "e-2"]);
+	expect(pilot?.title).toBe("Pilot");
+	expect(pilot).not.toHaveProperty("mediaFiles");
+	expect(mediaFileStatements(statements)).toHaveLength(0);
+	expect(statements).toHaveLength(2);
+});
+
+test("a gated-off cursor page answers the next episode without media files", async () => {
+	await seedEpisodeWithFile();
+
+	const { result: page, statements } = await countStatements(() =>
+		episodesRepository.findPage({ limit: 1, cursor: "eyJ2IjoxLCJpZCI6ImUtMSJ9" }, { includeMediaFiles: false }),
+	);
+
+	expect(page.data.map((row) => row.id)).toEqual(["e-2"]);
+	expect(page.hasMore).toBe(false);
+	expect(page.data[0]).not.toHaveProperty("mediaFiles");
+	expect(mediaFileStatements(statements)).toHaveLength(0);
+});
+
+test("a default episode read loads its media files from the bundled statement", async () => {
+	await seedEpisodeWithFile();
+
+	const { result: episode, statements } = await countStatements(() =>
+		episodesRepository.findByPrimaryId({ primaryId: "e-1", fields: parseFields({}) }),
+	);
+
+	expect(episode?.mediaFiles?.map((file) => file.id)).toEqual(["mf-1"]);
+	expect(mediaFileStatements(statements)).toHaveLength(1);
+	expect(statements).toHaveLength(1);
+});
+
+test("an episode read with the media-files gate off answers the row without media files", async () => {
+	await seedEpisodeWithFile();
+
+	const { result: episode, statements } = await countStatements(() =>
+		episodesRepository.findByPrimaryId({ primaryId: "e-1", fields: parseFields({}), includeMediaFiles: false }),
+	);
+
+	expect(episode?.id).toBe("e-1");
+	expect(episode?.title).toBe("Pilot");
+	expect(episode).not.toHaveProperty("mediaFiles");
+	expect(mediaFileStatements(statements)).toHaveLength(0);
+	expect(statements).toHaveLength(1);
 });
 
 test("findIdByMetadataSeasonAndNumber reads one statement", async () => {

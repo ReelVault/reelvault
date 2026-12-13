@@ -22,7 +22,11 @@ import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/prima
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { type FindManyPageResult, findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
-import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import {
+	defineRepository,
+	defineTableAccess,
+	parseFieldsForRead,
+} from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { upsertByStableKeyIdentity } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
 import {
@@ -32,7 +36,7 @@ import {
 	preparedEpisodeWithMediaFiles,
 } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import { createChildStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
-import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
+import type { ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
 import { unique } from "@/utils/array/array.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
 
@@ -88,6 +92,15 @@ const preparedEpisodesWithFilesByMetadata = createPreparedQuery((client: Episode
 		.prepare(),
 );
 
+/** The gated single-episode read: the plain row on the same prepared footing as the media-files bundle. */
+const preparedEpisodeById = createPreparedQuery((client: EpisodesReadClient) =>
+	client
+		.select()
+		.from(episodes.table)
+		.where(eq(episodes.table.id, sql.placeholder("id")))
+		.prepare(),
+);
+
 const episodeQueryMap: QueryMap<EpisodeFilters, EpisodeSorting> = {
 	filters: {
 		seasonId: (value: string) => filterEquals(schema.episodes.seasonId, value),
@@ -111,22 +124,32 @@ const episodeQueryMap: QueryMap<EpisodeFilters, EpisodeSorting> = {
 	defaults: { sortBy: "episodeNumber", sortOrder: "asc" },
 };
 
-function loadEpisodeByPrimaryId<F extends string>(params: ReadByIdParams<F>): Promise<SelectFields<EpisodeWithRelations, F> | undefined> {
+function loadEpisodeByPrimaryId<F extends string>(
+	params: ReadByIdParams<F> & { includeMediaFiles?: boolean | undefined },
+): Promise<SelectFields<EpisodeWithRelations, F> | undefined> {
 	return getEpisodesRepository().findByPrimaryId(params);
 }
 
 const overrides = {
 	async findPage<F extends string>(
 		query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & EpisodeFilters & EpisodeSorting,
+		options?: { includeMediaFiles?: boolean | undefined },
 	): Promise<PaginatedResponse<SelectFields<EpisodeWithRelations, F>>> {
 		return await findPageWithQueryMap({
 			access: episodes,
 			queryMap: episodeQueryMap,
 			query,
-			findMany: (params) => loadEpisodes(params),
+			findMany: (params) => loadEpisodes({ ...params, includeMediaFiles: options?.includeMediaFiles }),
 		});
 	},
-	findByIdForRead: defineFindByIdForRead<EpisodeWithRelations>(loadEpisodeByPrimaryId),
+
+	async findByIdForRead<F extends string>(id: string, query?: FieldsQuery<F>, options?: { includeMediaFiles?: boolean | undefined }) {
+		return await loadEpisodeByPrimaryId({
+			primaryId: id,
+			fields: parseFieldsForRead(query),
+			includeMediaFiles: options?.includeMediaFiles,
+		});
+	},
 
 	/**
 	 * Episodes belonging to any of the given seasons, projected to the
@@ -262,7 +285,9 @@ const overrides = {
 		});
 	},
 
-	async findMany<F extends string>(params: ProjectedSelectParams<F>): Promise<Array<SelectFields<EpisodeWithRelations, F>>> {
+	async findMany<F extends string>(
+		params: ProjectedSelectParams<F> & { includeMediaFiles?: boolean | undefined },
+	): Promise<Array<SelectFields<EpisodeWithRelations, F>>> {
 		const result = await loadEpisodes(params);
 
 		return result.rows;
@@ -302,17 +327,24 @@ const overrides = {
 		primaryId,
 		fields,
 		tx,
-	}: PrimaryIdReadParams<F>): Promise<SelectFields<EpisodeWithRelations, F> | undefined> {
+		includeMediaFiles,
+	}: PrimaryIdReadParams<F> & { includeMediaFiles?: boolean | undefined }): Promise<SelectFields<EpisodeWithRelations, F> | undefined> {
 		// Default projection: row and media files ride one prepared statement. An
 		// explicit relation projection keeps the per-relation read with its columns.
-		if (!fields?.relations.mediaFiles?.length && includesField(fields, "mediaFiles")) {
+		if (includeMediaFiles !== false && !fields?.relations.mediaFiles?.length && includesField(fields, "mediaFiles")) {
 			const [row] = await preparedEpisodeWithMediaFiles(databaseFactory.getClient({ tx })).execute({ id: primaryId });
 			if (!row) return undefined;
 
 			return applyFields<EpisodeWithRelations, F>(parseEpisodeWithMediaFiles(row), fields);
 		}
 
-		return await projectWithMediaFiles(await episodes.selectFirstById({ primaryId, tx }), { fields, tx });
+		if (includeMediaFiles === false) {
+			const [row] = await preparedEpisodeById(databaseFactory.getClient({ tx })).execute({ id: primaryId });
+
+			return await projectWithMediaFiles(row, { fields, tx, includeMediaFiles });
+		}
+
+		return await projectWithMediaFiles(await episodes.selectFirstById({ primaryId, tx }), { fields, tx, includeMediaFiles });
 	},
 
 	/**
@@ -359,12 +391,15 @@ async function loadEpisodes<F extends string>({
 	limit,
 	offset,
 	tx,
+	includeMediaFiles,
 	pageLimit,
-}: ProjectedSelectParams<F> & { pageLimit?: number | undefined }): Promise<FindManyPageResult<SelectFields<EpisodeWithRelations, F>>> {
+}: ProjectedSelectParams<F> & { includeMediaFiles?: boolean | undefined; pageLimit?: number | undefined }): Promise<
+	FindManyPageResult<SelectFields<EpisodeWithRelations, F>>
+> {
 	const data = await selectManyWithFields(episodes, { fields, required: ["id"], where, orderBy, limit, offset, tx });
 	const hasMore = pageLimit !== undefined && data.length > pageLimit;
 	const pageData = pageLimit === undefined ? data : data.slice(0, pageLimit);
-	if (fields?.fields.length && !includesField(fields, "mediaFiles")) {
+	if (includeMediaFiles === false || (fields?.fields.length && !includesField(fields, "mediaFiles"))) {
 		return { rows: pageData.map((item) => applyFieldsToPartialRow<EpisodeWithRelations, F>(item, fields)), hasMore };
 	}
 
@@ -376,11 +411,11 @@ async function loadEpisodes<F extends string>({
 /** Single-row projection shared by the `where`- and primary-id reads: attaches media files, then applies `fields`. */
 async function projectWithMediaFiles<F extends string>(
 	data: typeof schema.episodes.$inferSelect | undefined,
-	options: { fields?: FieldsConfig<F> | undefined; tx?: DatabaseTransaction | undefined },
+	options: { fields?: FieldsConfig<F> | undefined; tx?: DatabaseTransaction | undefined; includeMediaFiles?: boolean | undefined },
 ): Promise<SelectFields<EpisodeWithRelations, F> | undefined> {
 	if (!data) return undefined;
 
-	if (options.fields?.fields.length && !includesField(options.fields, "mediaFiles")) {
+	if (options.includeMediaFiles === false || (options.fields?.fields.length && !includesField(options.fields, "mediaFiles"))) {
 		return applyFieldsToPartialRow<EpisodeWithRelations, F>(data, options.fields);
 	}
 

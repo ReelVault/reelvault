@@ -61,7 +61,7 @@ interface EpisodeBody {
 	title: string | null;
 	mediaFiles?: Array<{ id: string }>;
 	state?: { status: string; progressPercent: number | null };
-	actions?: { play?: { allowed: boolean }; edit?: { allowed: boolean } };
+	actions?: { play?: { allowed: boolean; reason?: string }; edit?: { allowed: boolean } };
 }
 
 function refreshRequest(path: string, body?: unknown): Request {
@@ -641,4 +641,106 @@ test("the episode list breaks an exact progress-time tie by the earlier-created 
 
 	expect(response.status).toBe(200);
 	expect(row?.state).toEqual({ status: "in_progress", progressPercent: 75 });
+});
+
+test("fields naming media files without the include prunes them from the detail answer", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(episodeRequest("?fields=id,mediaFiles.id"));
+	const body = (await response.json()) as Record<string, unknown>;
+
+	expect(response.status).toBe(200);
+	expect(body).toEqual({ id: "e-1" });
+});
+
+test("fields naming media files with include=mediaFiles answers the projected files", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(episodeRequest("?fields=id,mediaFiles.id&include=mediaFiles"));
+	const body = (await response.json()) as Record<string, unknown>;
+
+	expect(response.status).toBe(200);
+	expect(body).toEqual({ id: "e-1", mediaFiles: [{ id: "mf-1" }] });
+});
+
+test("actions answers unavailable for an episode whose named files are all disabled", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), { id: "e-disabled", stableKey: "e-disabled", seasonId: "season-1", episodeNumber: 2, title: "Off" });
+	await insertMediaFiles(client(), {
+		id: "mf-off",
+		libraryId: "lib-tv",
+		metadataId: "show-1",
+		episodeId: "e-disabled",
+		filePath: "/tv/off.mkv",
+		fileName: "off.mkv",
+		isEnabled: false,
+	});
+
+	const response = await app.handle(episodeRequest("?fields=id,mediaFiles.isEnabled&include=actions", "e-disabled"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(response.status).toBe(200);
+	expect(body.actions?.play).toEqual({ allowed: false, reason: "play.unavailable" });
+	expect(body).not.toHaveProperty("mediaFiles");
+});
+
+test("the episode list without an include answers rows without media files", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(
+		new Request("http://localhost/episodes", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const body = (await response.json()) as { data: EpisodeBody[] };
+	const row = body.data.find((item) => item.id === "e-1");
+
+	expect(response.status).toBe(200);
+	expect(row?.title).toBe("Pilot");
+	expect(row).not.toHaveProperty("mediaFiles");
+});
+
+test("the episode list answers the page after its cursor without media files", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), { id: "e-2", stableKey: "e-2", seasonId: "season-1", episodeNumber: 2, title: "Second" });
+
+	// The season filter keeps this page's COUNT signature its own: the shared
+	// count cache would otherwise answer the previous test's total.
+	const first = await app.handle(
+		new Request("http://localhost/episodes?seasonId=season-1&limit=1", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const firstBody = (await first.json()) as { data: Array<{ id: string }>; nextCursor?: string };
+
+	expect(first.status).toBe(200);
+	expect(firstBody.data.map((row) => row.id)).toEqual(["e-1"]);
+	expect(firstBody.nextCursor).toBe("eyJ2IjoxLCJpZCI6ImUtMSJ9");
+
+	const second = await app.handle(
+		new Request("http://localhost/episodes?seasonId=season-1&limit=1&cursor=eyJ2IjoxLCJpZCI6ImUtMSJ9", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const secondBody = (await second.json()) as { data: EpisodeBody[]; hasMore: boolean };
+
+	expect(second.status).toBe(200);
+	expect(secondBody.data.map((row) => row.id)).toEqual(["e-2"]);
+	expect(secondBody.hasMore).toBe(false);
+	expect(secondBody.data[0]).not.toHaveProperty("mediaFiles");
+});
+
+test("the episode list for a season without episodes answers an empty page", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(
+		new Request("http://localhost/episodes?seasonId=season-missing", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const body = (await response.json()) as { data: unknown[]; total: number };
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([]);
+	expect(body.total).toBe(0);
 });

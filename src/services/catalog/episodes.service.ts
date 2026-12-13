@@ -1,5 +1,14 @@
-import type { EpisodeFilters, EpisodeSorting, EpisodeWithRelations, Image } from "@reelvault/sdk/common";
-import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import type {
+	EpisodeFilters,
+	EpisodeSorting,
+	EpisodeWithRelations,
+	FieldsQuery,
+	Image,
+	PaginatedResponse,
+	PaginationQuery,
+	SelectFields,
+} from "@reelvault/sdk/common";
+import { includesField, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
@@ -7,6 +16,7 @@ import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { imageRepository } from "@/repositories/images/images.repository";
+import type { ResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -14,9 +24,51 @@ import { isNonEmptyString } from "@/utils/types/type.utils";
 import { findFirstProviderResult, invalidateCatalogLists, mapProviderLinks, runBulkItems } from "./catalog.utils";
 import { DictionaryReadService } from "./dictionary-crud.service";
 
+/** True when an explicit `fields` projection names the media-files relation. */
+function fieldsNameMediaFiles(fields: string | undefined): boolean {
+	if (!fields) return false;
+	const parsed = parseFields({ fields });
+
+	return parsed.fields.length > 0 && includesField(parsed, "mediaFiles");
+}
+
+/**
+ * The episodes route passes the include set it parsed: media files load only
+ * when `mediaFiles` or `actions` was asked for (actions reads each file's
+ * enabled flag) or when `fields` names them — otherwise the route would prune
+ * a relation the repository just loaded. Internal callers pass no set and keep
+ * the default fields-driven load.
+ */
+function mediaFilesGate(included: ReadonlySet<string> | undefined, fields: string | undefined): { includeMediaFiles: boolean } | undefined {
+	if (included === undefined) return undefined;
+
+	return { includeMediaFiles: included.has("mediaFiles") || included.has("actions") || fieldsNameMediaFiles(fields) };
+}
+
 class EpisodesService extends DictionaryReadService<EpisodeWithRelations, EpisodeFilters, EpisodeSorting, typeof episodesRepository> {
 	constructor() {
 		super("EpisodesService", "Episode", episodesRepository);
+	}
+
+	override async getAll<F extends string>(
+		query?: PaginationQuery & FieldsQuery<F> & EpisodeFilters & EpisodeSorting,
+		included?: ReadonlySet<string>,
+	): Promise<PaginatedResponse<SelectFields<EpisodeWithRelations, F>>> {
+		return await runSafely(this, "getAll", async () => await episodesRepository.findPage(query, mediaFilesGate(included, query?.fields)));
+	}
+
+	override async getById<F extends string>(
+		id: string,
+		query?: FieldsQuery<F>,
+		_actionContext?: ResourceActionContext,
+		included?: ReadonlySet<string>,
+	): Promise<SelectFields<EpisodeWithRelations, F>> {
+		return await runSafely(this, "getById", async () => {
+			const item = await episodesRepository.findByIdForRead(id, query, mediaFilesGate(included, query?.fields));
+			assertFound(item, this.entityName, id);
+
+			return item;
+		});
 	}
 
 	async refresh(episodeId: string, options: { forceImage?: boolean } = {}) {
