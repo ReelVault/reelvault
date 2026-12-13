@@ -49,7 +49,13 @@ function existsInRouter(method: string, path: string): boolean {
 
 /** A request whose every path parameter is `x`, with and without the sign-in challenge cookie. */
 function partsOf(cookie: string): RequestParts {
-	return { params: new Proxy({}, { get: () => "x" }), query: new URLSearchParams({ fileId: "x" }), body: { metadataId: "x" }, cookie };
+	return {
+		params: new Proxy({}, { get: () => "x" }),
+		query: new URLSearchParams({ fileId: "x" }),
+		rawQuery: "fileId=x",
+		body: { metadataId: "x" },
+		cookie,
+	};
 }
 
 const rewrites = [

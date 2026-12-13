@@ -9,7 +9,6 @@ import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
-import { getSearchParams } from "@/utils/http/http.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { type Dispatch, enc, jsonOf, lazyRequestParts, NO_BYTES, reportUse, targetRequest, withDeprecation } from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
@@ -22,6 +21,7 @@ import { SYSTEM_REWRITES } from "./api-1-6-system.definitions";
 import { TITLE_REWRITES } from "./api-1-6-title.definitions";
 
 const DETAILS_VIEW_SECTIONS = ["similar", "collection", "mediaFiles", "seasons", "smartPlay", "userState"] as const;
+const DETAILS_VIEW_SECTION_NAMES: ReadonlySet<string> = new Set(DETAILS_VIEW_SECTIONS);
 // `include` stays a plain string (or strings) here: the section names are checked in the handler
 // with `parseMetadataIncludes`, so an unknown name answers `validation.invalid_include` like the
 // title routes, not a schema `validation.invalid_request`.
@@ -91,8 +91,8 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 	app.get(
 		"/metadata/:metadataId/details-view",
 		async ({ params, query, request, set }) => {
-			reportUse(`GET /v1/metadata/${params.metadataId}/details-view`);
-			const included = parseMetadataIncludes(query.include, new Set(DETAILS_VIEW_SECTIONS));
+			reportUse("GET /v1/metadata/:metadataId/details-view");
+			const included = parseMetadataIncludes(query.include, DETAILS_VIEW_SECTION_NAMES);
 			const detailsQuery: MetadataDetailsViewQuery = {
 				fields: query.fields,
 				include: query.include === undefined ? undefined : DETAILS_VIEW_SECTIONS.filter((section) => included.has(section)),
@@ -144,7 +144,7 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 			async ({ request, params }) => {
 				reportUse(`${rewrite.method} /v1${rewrite.from}`);
 				const bytes = await request.arrayBuffer();
-				const source = lazyRequestParts(params, getSearchParams(request.url), request.headers.get("cookie") ?? "", bytes);
+				const source = lazyRequestParts(params, request.url, () => request.headers.get("cookie") ?? "", bytes);
 				if ("run" in rewrite) return withDeprecation(await rewrite.run(request, source.parts, innerDispatchFor(request)));
 				const target = rewrite.to(source.parts);
 				const answer = await innerDispatchFor(request)(

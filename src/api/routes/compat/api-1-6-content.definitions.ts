@@ -11,7 +11,6 @@ import {
 	nextUpRewrites,
 	notificationsQuery,
 	param,
-	queryRecord,
 	type RequestParts,
 	type Rewrite,
 	stringField,
@@ -89,22 +88,22 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "DELETE",
 		from: "/me/media-files/:mediaFileId/playback-progress",
-		to: (p) => ({ method: "DELETE", path: `/me/playback-progress/${enc(param(p, "mediaFileId"))}`, query: queryRecord(p.query) }),
+		to: (p) => ({ method: "DELETE", path: `/me/playback-progress/${enc(param(p, "mediaFileId"))}`, rawQuery: p.rawQuery }),
 		reply: successReply,
 	},
 	// Insights and the yearly recap left /me/watched-history.
 	{
 		method: "GET",
 		from: "/me/watched-history/insights",
-		to: (p) => ({ method: "GET", path: "/me/insights", query: queryRecord(p.query) }),
+		to: (p) => ({ method: "GET", path: "/me/insights", rawQuery: p.rawQuery }),
 	},
-	{ method: "GET", from: "/me/watched-history/wrapped", to: (p) => ({ method: "GET", path: "/me/wrapped", query: queryRecord(p.query) }) },
+	{ method: "GET", from: "/me/watched-history/wrapped", to: (p) => ({ method: "GET", path: "/me/wrapped", rawQuery: p.rawQuery }) },
 	// Public configuration and catalog reads.
 	{ method: "GET", from: "/setup/status", to: () => ({ method: "GET", path: "/setup" }) },
 	{ method: "GET", from: "/catalog/filter-options", to: () => ({ method: "GET", path: "/metadata/filter-options" }) },
-	{ method: "GET", from: "/discover/upcoming", to: (p) => ({ method: "GET", path: "/calendar", query: queryRecord(p.query) }) },
+	{ method: "GET", from: "/discover/upcoming", to: (p) => ({ method: "GET", path: "/calendar", rawQuery: p.rawQuery }) },
 	// Downloads are caller-owned.
-	{ method: "GET", from: "/downloads", to: (p) => ({ method: "GET", path: "/me/downloads", query: queryRecord(p.query) }) },
+	{ method: "GET", from: "/downloads", to: (p) => ({ method: "GET", path: "/me/downloads", rawQuery: p.rawQuery }) },
 	{ method: "POST", from: "/downloads/prepare", to: (p) => ({ method: "POST", path: "/me/downloads", body: p.body }) },
 	// Title state of the caller.
 	{
@@ -139,7 +138,7 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 		reply: successReply,
 	},
 	// Playlists are caller-owned, so they live under /me; the deletes and the reorder answered `{ success }`.
-	{ method: "GET", from: "/playlists", to: (p) => ({ method: "GET", path: "/me/playlists", query: queryRecord(p.query) }) },
+	{ method: "GET", from: "/playlists", to: (p) => ({ method: "GET", path: "/me/playlists", rawQuery: p.rawQuery }) },
 	{ method: "POST", from: "/playlists", to: (p) => ({ method: "POST", path: "/me/playlists", body: p.body }) },
 	{
 		method: "PATCH",
@@ -155,7 +154,7 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "GET",
 		from: "/playlists/:playlistId/items",
-		to: (p) => ({ method: "GET", path: `/me/playlists/${enc(param(p, "playlistId"))}/items`, query: queryRecord(p.query) }),
+		to: (p) => ({ method: "GET", path: `/me/playlists/${enc(param(p, "playlistId"))}/items`, rawQuery: p.rawQuery }),
 	},
 	{
 		method: "POST",
@@ -236,17 +235,17 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "GET",
 		from: "/metadata/:metadataId/episodes/:episodeId/neighbors",
-		to: (p) => ({ method: "GET", path: `/episodes/${enc(param(p, "episodeId"))}/neighbors`, query: queryRecord(p.query) }),
+		to: (p) => ({ method: "GET", path: `/episodes/${enc(param(p, "episodeId"))}/neighbors`, rawQuery: p.rawQuery }),
 	},
 	{
 		method: "GET",
 		from: "/metadata/:metadataId/up-next",
-		to: (p) => ({ method: "GET", path: `/me/series/${enc(param(p, "metadataId"))}/up-next`, query: queryRecord(p.query) }),
+		to: (p) => ({ method: "GET", path: `/me/series/${enc(param(p, "metadataId"))}/up-next`, rawQuery: p.rawQuery }),
 	},
 	{
 		method: "GET",
 		from: "/metadata/:metadataId/history",
-		to: (p) => ({ method: "GET", path: `/me/title-history/${enc(param(p, "metadataId"))}`, query: queryRecord(p.query) }),
+		to: (p) => ({ method: "GET", path: `/me/title-history/${enc(param(p, "metadataId"))}`, rawQuery: p.rawQuery }),
 	},
 	{
 		method: "POST",

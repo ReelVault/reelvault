@@ -86,7 +86,7 @@ const CASES: MovedPathCase[] = [
 
 for (const row of CASES) {
 	test(row.title, () => {
-		const parts: RequestParts = { params: row.params, query: new URLSearchParams(), body: undefined, cookie: "" };
+		const parts: RequestParts = { params: row.params, query: new URLSearchParams(), rawQuery: "", body: undefined, cookie: "" };
 
 		const result = moved("GET", row.template, row.template).to(parts);
 

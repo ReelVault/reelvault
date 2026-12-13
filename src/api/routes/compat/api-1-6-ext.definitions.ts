@@ -1,4 +1,4 @@
-import { enc, type LegacyMethod, queryRecord, type Rewrite } from "./api-1-6.utils";
+import { enc, type LegacyMethod, type Rewrite } from "./api-1-6.utils";
 
 const METHODS: readonly LegacyMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
@@ -14,7 +14,7 @@ function pluginRoute(method: LegacyMethod, from: string, suffix: (wildcard: stri
 		to: (parts) => ({
 			method,
 			path: `/ext/${enc(parts.params.pluginId ?? "")}${suffix(parts.params["*"] ?? "")}`,
-			query: queryRecord(parts.query),
+			rawQuery: parts.rawQuery,
 			raw: method !== "GET",
 		}),
 	};

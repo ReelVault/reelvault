@@ -1,5 +1,16 @@
 import { isRecord } from "@/utils/types/type.utils";
-import { type Composed, type Dispatch, enc, jsonOf, jsonResponse, moved, type Rewrite, targetRequest, withBody } from "./api-1-6.utils";
+import {
+	type Composed,
+	type Dispatch,
+	enc,
+	jsonOf,
+	jsonResponse,
+	moved,
+	NO_BYTES,
+	type Rewrite,
+	targetRequest,
+	withBody,
+} from "./api-1-6.utils";
 
 const DRY_RUN = withBody({ dryRun: true });
 
@@ -13,7 +24,7 @@ const dashboard: Composed = {
 	from: "/admin/dashboard",
 	run: async (request, _parts, dispatch: Dispatch) => {
 		const get = (path: string): Promise<Response> =>
-			dispatch(targetRequest(request, { method: "GET", path }, new ArrayBuffer(0), { parseAnswer: true }));
+			dispatch(targetRequest(request, { method: "GET", path }, NO_BYTES, { parseAnswer: true }));
 		const [stats, resources, providers, plugins, settings] = await Promise.all([
 			get("/admin/system"),
 			get("/admin/system/resources"),

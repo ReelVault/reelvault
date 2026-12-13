@@ -6,6 +6,7 @@ import {
 	jsonOf,
 	jsonResponse,
 	moved,
+	NO_BYTES,
 	param,
 	type RequestParts,
 	type Rewrite,
@@ -57,7 +58,7 @@ const bulkWatchlist: Composed = {
 			const metadataIds = idsOf(parts.body, key);
 			if (metadataIds.length === 0) continue;
 			const answer = await dispatch(
-				targetRequest(request, { method: "POST", path, body: { metadataIds } }, new ArrayBuffer(0), { parseAnswer: true }),
+				targetRequest(request, { method: "POST", path, body: { metadataIds } }, NO_BYTES, { parseAnswer: true }),
 			);
 			if (!answer.ok) return answer;
 			const result = await jsonOf(answer);
@@ -99,7 +100,7 @@ const discoverIndex: Composed = {
 				if (entry.type) query.type = entry.type;
 				if (entry.reasons) query.include = "reasons";
 
-				return dispatch(targetRequest(request, { method: "GET", path: entry.path, query }, new ArrayBuffer(0), { parseAnswer: true }));
+				return dispatch(targetRequest(request, { method: "GET", path: entry.path, query }, NO_BYTES, { parseAnswer: true }));
 			}),
 		);
 		const failed = answers.find((answer) => !answer.ok);

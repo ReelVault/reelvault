@@ -6,7 +6,6 @@ import {
 	notificationsQuery,
 	param,
 	pinStatusReply,
-	queryRecord,
 	type Rewrite,
 	successReply,
 	unreadCountReply,
@@ -16,7 +15,7 @@ import {
 /** The 1.6 routes of the account: sessions, notifications, push devices, profiles and account security. */
 export const ACCOUNT_REWRITES: readonly Rewrite[] = [
 	// Sessions moved from /auth to /me.
-	{ method: "GET", from: "/auth/sessions", to: (p) => ({ method: "GET", path: "/me/sessions", query: queryRecord(p.query) }) },
+	{ method: "GET", from: "/auth/sessions", to: (p) => ({ method: "GET", path: "/me/sessions", rawQuery: p.rawQuery }) },
 	{
 		method: "DELETE",
 		from: "/auth/sessions/:sessionId",
@@ -82,12 +81,12 @@ export const ACCOUNT_REWRITES: readonly Rewrite[] = [
 	{
 		method: "POST",
 		from: "/profiles",
-		to: (p) => ({ method: "POST", path: "/me/profiles", query: queryRecord(p.query), body: p.body }),
+		to: (p) => ({ method: "POST", path: "/me/profiles", rawQuery: p.rawQuery, body: p.body }),
 	},
 	{
 		method: "PATCH",
 		from: "/profiles/:profileId",
-		to: (p) => ({ method: "PATCH", path: `/me/profiles/${enc(param(p, "profileId"))}`, query: queryRecord(p.query), body: p.body }),
+		to: (p) => ({ method: "PATCH", path: `/me/profiles/${enc(param(p, "profileId"))}`, rawQuery: p.rawQuery, body: p.body }),
 	},
 	{
 		method: "GET",

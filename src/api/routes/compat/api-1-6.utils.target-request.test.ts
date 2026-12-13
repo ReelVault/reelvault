@@ -75,6 +75,56 @@ const CASES: TargetRequestCase[] = [
 		expectedBodyText: "",
 	},
 	{
+		title: "a raw query reaches the 1.7 route exactly as sent, duplicates and encodings included",
+		sourceUrl: "http://localhost/v1/x?old=1",
+		target: { method: "GET", path: "/me/x", rawQuery: "q=a%20b+c&dup=1&dup=2&bare&empty=&uni=h%C3%A9llo%E2%86%92" },
+		expectedUrl: "http://localhost/v1/me/x?q=a%20b+c&dup=1&dup=2&bare&empty=&uni=h%C3%A9llo%E2%86%92",
+		expectedMethod: "GET",
+		expectedContentType: null,
+		expectedAcceptEncoding: null,
+		expectedBodyText: "",
+	},
+	{
+		title: "an empty raw query leaves no query string on the 1.7 URL",
+		sourceUrl: "http://localhost/v1/x?a=1",
+		target: { method: "GET", path: "/me/x", rawQuery: "" },
+		expectedUrl: "http://localhost/v1/me/x",
+		expectedMethod: "GET",
+		expectedContentType: null,
+		expectedAcceptEncoding: null,
+		expectedBodyText: "",
+	},
+	{
+		title: "a raw query wins over a record query when a target carries both",
+		sourceUrl: "http://localhost/v1/x?a=1",
+		target: { method: "GET", path: "/me/x", query: { record: "1" }, rawQuery: "raw=1&raw=2" },
+		expectedUrl: "http://localhost/v1/me/x?raw=1&raw=2",
+		expectedMethod: "GET",
+		expectedContentType: null,
+		expectedAcceptEncoding: null,
+		expectedBodyText: "",
+	},
+	{
+		title: "a raw query survives a target path that needs URL parsing",
+		sourceUrl: "http://localhost/v1/x",
+		target: { method: "GET", path: "/me/a b/c", rawQuery: "q=a%20b&dup=1&dup=2&bare" },
+		expectedUrl: "http://localhost/v1/me/a%20b/c?q=a%20b&dup=1&dup=2&bare",
+		expectedMethod: "GET",
+		expectedContentType: null,
+		expectedAcceptEncoding: null,
+		expectedBodyText: "",
+	},
+	{
+		title: "a raw query sits before the caller's fragment on the 1.7 URL",
+		sourceUrl: "http://localhost/v1/x?y=1#frag",
+		target: { method: "GET", path: "/me/x", rawQuery: "y=9&y=8" },
+		expectedUrl: "http://localhost/v1/me/x?y=9&y=8#frag",
+		expectedMethod: "GET",
+		expectedContentType: null,
+		expectedAcceptEncoding: null,
+		expectedBodyText: "",
+	},
+	{
 		title: "encoded query values serialize exactly as URLSearchParams serializes them",
 		sourceUrl: "http://localhost/v1/x",
 		target: {
@@ -229,4 +279,14 @@ test("a target whose answer will be parsed never asks for compressed bytes", () 
 
 	expect(result.url).toBe("http://localhost/v1/me/x");
 	expect(result.headers.get("accept-encoding")).toBeNull();
+});
+
+test("mutating a dispatched request's headers leaves the caller's headers unchanged", () => {
+	const source = new Request("http://localhost/v1/x", { headers: { "x-a": "1" } });
+	const result = targetRequest(source, { method: "GET", path: "/me/x", rawQuery: "q=1" }, new ArrayBuffer(0));
+
+	result.headers.set("x-a", "changed");
+
+	expect(result.headers.get("x-a")).toBe("changed");
+	expect(source.headers.get("x-a")).toBe("1");
 });

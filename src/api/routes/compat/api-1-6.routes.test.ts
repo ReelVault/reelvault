@@ -8,6 +8,8 @@ import { providerService } from "@/plugins/capabilities/provider.service";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
+import { logger } from "@/utils/logging/logger.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { mediaFilesRefreshAllWorker } from "@/workers/definitions/media/media-files-refresh-all.worker";
 import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { workerService } from "@/workers/worker.service";
@@ -377,6 +379,32 @@ test("the 1.6 details view refuses an unknown include name", async () => {
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
+});
+
+test("the 1.6 details view reports first use by route, not by title id, so two titles report at most the one route line", async () => {
+	const reported = stubMethod(logger, "info", () => undefined);
+	stubs.push(reported);
+
+	const first = await legacy("GET", "/metadata/report-first-title/details-view");
+	const second = await legacy("GET", "/metadata/report-second-title/details-view");
+	const routes = reported.calls.flatMap(([message, meta]) =>
+		message === "A 1.6 API route was used" && isRecord(meta) && typeof meta.route === "string" ? [meta.route] : [],
+	);
+
+	expect([first.status, second.status]).toEqual([404, 404]);
+	expect(routes.filter((route) => route.includes("report-first-title") || route.includes("report-second-title"))).toEqual([]);
+	expect(routes.every((route) => route === "GET /v1/metadata/:metadataId/details-view")).toBe(true);
+});
+
+test("the 1.6 details view still validates every section after earlier section requests in the same process", async () => {
+	await seedMovie();
+
+	const similar = await legacy("GET", `/metadata/${MOVIE_ID}/details-view?include=similar`);
+	const userState = await legacy("GET", `/metadata/${MOVIE_ID}/details-view?include=userState`);
+	const unknown = await legacy("GET", `/metadata/${MOVIE_ID}/details-view?include=bogus`);
+
+	expect([similar.status, userState.status, unknown.status]).toEqual([200, 200, 400]);
+	expect(await unknown.json()).toMatchObject({ code: "validation.invalid_include" });
 });
 
 /** One movie (optionally with one file) for the details-view action rows below; returns the file id when seeded. */

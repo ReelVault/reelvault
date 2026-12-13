@@ -9,7 +9,7 @@ import { sessionResolver } from "@/services/auth/sessions/session-resolver.servi
 import { stubNoProfileSessionLocks, stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createLegacyApiRoutes } from "./api-1-6.routes";
-import { lazyRequestParts } from "./api-1-6.utils";
+import { lazyRequestParts, verifyTotpTarget } from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
 import { ME_REWRITES } from "./api-1-6-me.definitions";
 
@@ -203,22 +203,40 @@ test("a 1.6 route that becomes a DELETE still forwards its JSON body", async () 
 	expect(new TextDecoder().decode(firstInner().body)).toBe(sent);
 });
 
-test("repeated query keys keep their last value through a 1.6 route", async () => {
+test("repeated query keys reach the 1.7 route as sent through a moved 1.6 route", async () => {
 	await app.handle(new Request("http://localhost/v1/profiles/p1?x=1&x=2"));
 
-	expect(firstInner().url).toBe("http://localhost/v1/me/profiles/p1?x=2");
+	expect(firstInner().url).toBe("http://localhost/v1/me/profiles/p1?x=1&x=2");
+});
+
+test("an identity content route forwards the caller's query string as sent", async () => {
+	await app.handle(new Request("http://localhost/v1/me/watched-history/insights?year=2026&x=1&x=2&q=a%20b+c&bare&empty="));
+
+	expect(firstInner().url).toBe("http://localhost/v1/me/insights?year=2026&x=1&x=2&q=a%20b+c&bare&empty=");
+});
+
+test("a plugin route forwards the caller's query string as sent", async () => {
+	await app.handle(new Request("http://localhost/v1/plugins/plug1/status?x=1&x=2&q=a%20b&bare"));
+
+	expect(firstInner().url).toBe("http://localhost/v1/ext/plug1/status?x=1&x=2&q=a%20b&bare");
+});
+
+test("a route that transforms its query still collapses repeated keys and rewrites unreadOnly", async () => {
+	await app.handle(new Request("http://localhost/v1/notifications?unreadOnly=true&foo=1&foo=2&read=true"));
+
+	expect(firstInner().url).toBe("http://localhost/v1/me/notifications?foo=2&read=false");
 });
 
 test("a 1.6 body is parsed when a route first reads it, not when the request arrives", () => {
 	const view = new TextEncoder().encode('{"level":1}');
-	const source = lazyRequestParts({}, new URLSearchParams(), "", view.buffer);
+	const source = lazyRequestParts({}, "http://localhost/v1/x", "", view.buffer);
 	view.set(new TextEncoder().encode('{"level":2}'));
 
 	expect(source.parts.body).toEqual({ level: 2 });
 });
 
 test("repeated reads of a 1.6 body return the same parsed value a route forwards", () => {
-	const source = lazyRequestParts({}, new URLSearchParams(), "", new TextEncoder().encode('{"level":1}').buffer);
+	const source = lazyRequestParts({}, "http://localhost/v1/x", "", new TextEncoder().encode('{"level":1}').buffer);
 	const first: unknown = source.parts.body;
 	const second: unknown = source.parts.body;
 
@@ -229,12 +247,69 @@ test("repeated reads of a 1.6 body return the same parsed value a route forwards
 test("a bodyless 1.6 route leaves the caller's body unread", () => {
 	const rewrite = ME_REWRITES.find((entry) => "to" in entry && entry.from === "/profiles/:profileId");
 	if (rewrite === undefined || !("to" in rewrite)) throw new Error("Expected the moved profile route in ME_REWRITES");
-	const source = lazyRequestParts({ profileId: "p1" }, new URLSearchParams(), "", new TextEncoder().encode('{"level":1}').buffer);
+	const source = lazyRequestParts(
+		{ profileId: "p1" },
+		"http://localhost/v1/profiles/p1",
+		"",
+		new TextEncoder().encode('{"level":1}').buffer,
+	);
 	const target = rewrite.to(source.parts);
 
 	expect(target.method).toBe("GET");
 	expect(target.path).toBe("/me/profiles/p1");
 	expect(source.parsedBody).toBeUndefined();
+});
+
+test("the cookie header is read only when a route reads parts.cookie, and only once", () => {
+	let reads = 0;
+	const source = lazyRequestParts(
+		{},
+		"http://localhost/v1/x",
+		() => {
+			reads++;
+			return "better-auth.two_factor=challenge";
+		},
+		new ArrayBuffer(0),
+	);
+
+	expect(reads).toBe(0);
+	expect(source.parts.cookie).toBe("better-auth.two_factor=challenge");
+	expect(source.parts.cookie).toBe("better-auth.two_factor=challenge");
+	expect(reads).toBe(1);
+});
+
+test("the sign-in challenge cookie decides the two-factor target when the route reads it", () => {
+	let reads = 0;
+	const source = lazyRequestParts(
+		{},
+		"http://localhost/v1/auth/two-factor",
+		() => {
+			reads++;
+			return "better-auth.two_factor=challenge";
+		},
+		new TextEncoder().encode('{"code":"123456"}').buffer,
+	);
+
+	const target = verifyTotpTarget(source.parts);
+
+	expect(target).toEqual({ method: "POST", path: "/auth/two-factor/verify", body: { method: "totp", code: "123456" } });
+	expect(reads).toBe(1);
+});
+
+test("a 1.6 route's raw query is the substring after ? cut at #, and its parsed query reads the same values", () => {
+	const source = lazyRequestParts({}, "http://localhost/v1/x?q=a%20b&bare&dup=1&dup=2#frag?z=9", "", new ArrayBuffer(0));
+
+	expect(source.parts.rawQuery).toBe("q=a%20b&bare&dup=1&dup=2");
+	expect(source.parts.query.get("q")).toBe("a b");
+	expect(source.parts.query.get("bare")).toBe("");
+	expect(source.parts.query.getAll("dup")).toEqual(["1", "2"]);
+});
+
+test("a fragment before any ? leaves a 1.6 route with no query", () => {
+	const source = lazyRequestParts({}, "http://localhost/v1/x#frag?q=1", "", new ArrayBuffer(0));
+
+	expect(source.parts.rawQuery).toBe("");
+	expect(source.parts.query.get("q")).toBeNull();
 });
 
 const originalFromSessionCookie = sessionResolver.fromSessionCookie;
@@ -369,7 +444,12 @@ test("a raw 1.6 upload route leaves the caller's bytes undecoded", () => {
 	const rewrite = ACCOUNT_REWRITES.find((entry) => entry.from === "/profiles/:profileId/avatar");
 	if (rewrite === undefined) throw new Error("Expected the avatar route in ACCOUNT_REWRITES");
 	// Bytes that would parse if decoded: only an unread body leaves `parsedBody` undefined.
-	const source = lazyRequestParts({ profileId: "p1" }, new URLSearchParams(), "", new TextEncoder().encode('{"level":1}').buffer);
+	const source = lazyRequestParts(
+		{ profileId: "p1" },
+		"http://localhost/v1/profiles/p1",
+		"",
+		new TextEncoder().encode('{"level":1}').buffer,
+	);
 	const target = rewrite.to(source.parts);
 
 	expect(target.raw).toBe(true);

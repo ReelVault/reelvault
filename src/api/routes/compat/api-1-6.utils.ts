@@ -1,3 +1,4 @@
+import { getSearchParams } from "@/utils/http/http.utils";
 import { logger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
@@ -17,6 +18,12 @@ export interface Target {
 	method: LegacyMethod;
 	path: string;
 	query?: Record<string, string> | undefined;
+	/**
+	 * The caller's query substring as sent (no leading `?`, cut at `#`), forwarded untouched instead of a
+	 * parse-and-re-encode round trip. Wins over `query` when both are set. Duplicate keys reach the inner
+	 * parser as sent, exactly as a direct 1.7 call with the same query string would.
+	 */
+	rawQuery?: string | undefined;
 	body?: unknown;
 	/** Forward the caller's bytes and content type untouched (an upload), instead of re-encoding `body` as JSON. */
 	raw?: boolean | undefined;
@@ -25,6 +32,8 @@ export interface Target {
 export interface RequestParts {
 	params: Record<string, string>;
 	query: URLSearchParams;
+	/** The caller's query substring as sent: after the first `?`, cut at `#`; empty when there is none. */
+	rawQuery: string;
 	body: unknown;
 	/** The caller's `Cookie` header; some 1.6 routes meant two things and only the cookies tell which. */
 	cookie: string;
@@ -234,23 +243,46 @@ export interface LazyRequestParts {
 	readonly parsedBody: unknown;
 }
 
+/** The query substring of a URL as sent: after the first `?` that precedes any `#`, cut at that `#`. */
+function sliceRawQuery(url: string): string {
+	const hashStart = url.indexOf("#");
+	const queryStart = url.indexOf("?");
+	if (queryStart === -1 || (hashStart !== -1 && hashStart < queryStart)) return "";
+
+	return hashStart === -1 ? url.slice(queryStart + 1) : url.slice(queryStart + 1, hashStart);
+}
+
 /**
- * The caller's parts with the body parsed lazily on first read (and memoized): a route that never reads
- * its body — a bodyless GET, a raw upload — never pays to decode bytes it discards, and a route that reads
- * the body several times parses it once.
+ * The caller's parts with the body, the parsed query and the cookie read lazily on first read (and memoized):
+ * a route that never reads its body — a bodyless GET, a raw upload — never pays to decode bytes it discards,
+ * a route that reads the body several times parses it once, an identity-query rewrite never pays to parse the
+ * query at all (it forwards `rawQuery`, sliced once from the URL), and only the two-factor route, the one
+ * that reads `parts.cookie`, ever pays for the header read. A plain string still works for callers that
+ * already hold the cookie.
  */
 export function lazyRequestParts(
 	params: Record<string, string>,
-	query: URLSearchParams,
-	cookie: string,
+	url: string,
+	cookie: string | (() => string),
 	bytes: ArrayBuffer,
 ): LazyRequestParts {
 	let parsedBody: unknown;
 	let bodyParsed = false;
+	let parsedQuery: URLSearchParams | undefined;
+	let parsedCookie: string | undefined;
 	const parts: RequestParts = {
 		params,
-		query,
-		cookie,
+		rawQuery: sliceRawQuery(url),
+		get cookie(): string {
+			parsedCookie ??= typeof cookie === "string" ? cookie : cookie();
+
+			return parsedCookie;
+		},
+		get query(): URLSearchParams {
+			parsedQuery ??= getSearchParams(url);
+
+			return parsedQuery;
+		},
 		get body(): unknown {
 			if (!bodyParsed) {
 				parsedBody = parseBody(bytes);
@@ -317,7 +349,12 @@ function pathNeedsUrl(path: string): boolean {
 
 /** The target URL: the caller's scheme and authority, the rewritten path and query, and its fragment as sent. */
 function targetUrl(sourceUrl: string, target: Target): string {
-	const query = target.query ? new URLSearchParams(target.query).toString() : "";
+	let query = "";
+	if (target.rawQuery !== undefined) {
+		query = target.rawQuery;
+	} else if (target.query) {
+		query = new URLSearchParams(target.query).toString();
+	}
 	const authorityStart = sourceUrl.indexOf("://");
 	if (authorityStart === -1 || pathNeedsUrl(target.path)) {
 		const url = new URL(sourceUrl);
@@ -341,20 +378,32 @@ function targetUrl(sourceUrl: string, target: Target): string {
 
 export function targetRequest(source: Request, target: Target, upload: ArrayBuffer, options: TargetRequestOptions = {}): Request {
 	const url = targetUrl(source.url, target);
+	const hasBody = target.body !== undefined;
+	const unchanged = hasBody && options.callerBody !== undefined && target.body === options.callerBody;
+	let payload: string | ArrayBuffer | null = null;
+	if (!target.raw) {
+		if (unchanged) {
+			payload = upload;
+		} else if (hasBody) {
+			payload = JSON.stringify(target.body);
+		}
+	}
+
+	// `new Request` copies the headers it is given, so the caller's are never mutated through the result.
+	// When every adjustment below would be a no-op, pass them straight through instead of cloning first.
+	const directHeaders =
+		source.headers.get("content-length") === null &&
+		(!options.parseAnswer || source.headers.get("accept-encoding") === null) &&
+		(target.raw === true ||
+			(hasBody ? source.headers.get("content-type") === "application/json" : source.headers.get("content-type") === null));
+	if (directHeaders) return new Request(url, { method: target.method, headers: source.headers, body: target.raw ? upload : payload });
+
 	const headers = new Headers(source.headers);
 	headers.delete("content-length");
 	if (options.parseAnswer) headers.delete("accept-encoding");
 	if (target.raw) return new Request(url, { method: target.method, headers, body: upload });
-
-	const hasBody = target.body !== undefined;
-	const unchanged = hasBody && options.callerBody !== undefined && target.body === options.callerBody;
-	let payload: string | ArrayBuffer | null = null;
-	if (unchanged) {
+	if (hasBody) {
 		headers.set("content-type", "application/json");
-		payload = upload;
-	} else if (hasBody) {
-		headers.set("content-type", "application/json");
-		payload = JSON.stringify(target.body);
 	} else {
 		headers.delete("content-type");
 	}
@@ -457,7 +506,7 @@ export function moved(method: LegacyMethod, from: string, to: string, options: M
 			return {
 				method: targetMethod,
 				path: fillPath(to, parts),
-				query: options.query ? options.query(parts) : queryRecord(parts.query),
+				...(options.query ? { query: options.query(parts) } : { rawQuery: parts.rawQuery }),
 				body,
 				raw: options.raw,
 			};

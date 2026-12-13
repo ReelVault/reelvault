@@ -217,7 +217,7 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 		to: (p) => ({ method: "GET", path: "/search", query: { ...queryRecord(p.query), types: GLOBAL_SEARCH_TYPES } }),
 		reply: globalSearchReply,
 	},
-	{ method: "GET", from: "/discover/top10", to: (p) => ({ method: "GET", path: "/discover/popular", query: queryRecord(p.query) }) },
+	{ method: "GET", from: "/discover/top10", to: (p) => ({ method: "GET", path: "/discover/popular", rawQuery: p.rawQuery }) },
 	{ method: "POST", from: "/providers/search", to: metadataLookupTarget },
 	{ method: "POST", from: "/subtitles/search", to: subtitleLookupTarget },
 	// Subtitle delays are fields of the media-file and series preferences.
@@ -232,7 +232,7 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	{
 		method: "GET",
 		from: "/metadata/:metadataId/images/options",
-		to: (p) => ({ method: "GET", path: `/metadata/${enc(param(p, "metadataId"))}/image-candidates`, query: queryRecord(p.query) }),
+		to: (p) => ({ method: "GET", path: `/metadata/${enc(param(p, "metadataId"))}/image-candidates`, rawQuery: p.rawQuery }),
 	},
 	{
 		method: "POST",
@@ -251,7 +251,7 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 		to: (p) => ({
 			method: "POST",
 			path: `/metadata/${enc(param(p, "metadataId"))}/provider-links`,
-			query: queryRecord(p.query),
+			rawQuery: p.rawQuery,
 			body: p.body,
 		}),
 	},
