@@ -2,6 +2,7 @@ import { isIP } from "node:net";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { revisionMemo } from "@/config/settings-revision.cache";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { unique } from "@/utils/array/array.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -342,12 +343,65 @@ export function isOriginAllowed(
  */
 const requestOriginCache = new WeakMap<Request, { origin: string | null; allowed: boolean }>();
 
+/**
+ * Bounded cross-request memo for {@link isOriginAllowed} with no explicit allowlist. The first
+ * evaluator on each new request otherwise pays a full evaluation; repeat requests for the same
+ * origin and request authority (pagination/cursor query strings differ) reuse the verdict. The
+ * settings revision is part of the key: every verdict input is pure, boot-static (env) or read
+ * through the system-settings store, whose revision moves on every write, so a flipped setting
+ * can never serve a stale verdict. Test/reset hook: {@link clearRequestOriginMemo}.
+ */
+const REQUEST_ORIGIN_MEMO_MAX_ENTRIES = 512;
+const requestOriginMemo = new MemoryCache<boolean>({
+	ttlMs: -1,
+	maxSize: REQUEST_ORIGIN_MEMO_MAX_ENTRIES,
+	name: "origin-request-decision",
+});
+
+/** Drops every memoized cross-request origin decision. */
+export function clearRequestOriginMemo(): void {
+	requestOriginMemo.clear();
+}
+
+/**
+ * The textual scheme://authority slice of a request URL: everything the origin decision can
+ * read from the request URL (parsed origin and hostname) is determined by it, while path and
+ * query are not — so cursor URLs share one memo entry instead of missing the parse cache by
+ * their distinct query strings. A URL without `://` keeps its full text as the key: the parsed
+ * form is then not a scheme/authority slice, and distinct texts stay distinct entries.
+ */
+function requestAuthorityText(url: string): string {
+	const authorityStart = url.indexOf("://");
+	if (authorityStart === -1) return url;
+
+	const start = authorityStart + 3;
+	let end = url.indexOf("/", start);
+	const queryStart = url.indexOf("?", start);
+	if (queryStart !== -1 && (end === -1 || queryStart < end)) end = queryStart;
+	const fragmentStart = url.indexOf("#", start);
+	if (fragmentStart !== -1 && (end === -1 || fragmentStart < end)) end = fragmentStart;
+
+	return end === -1 ? url : url.slice(0, end);
+}
+
 export function isRequestOriginAllowed(request: Request): boolean {
 	const origin = request.headers.get("origin");
+	// Constant false: no memo entry is worth allocating for a header that cannot change the verdict.
+	if (origin === null) return false;
+
 	const cached = requestOriginCache.get(request);
 	if (cached?.origin === origin) return cached.allowed;
 
+	const memoKey = `${systemSettingsStore.revision}\0${origin}\0${requestAuthorityText(request.url)}`;
+	const memoized = requestOriginMemo.get(memoKey);
+	if (memoized !== null) {
+		requestOriginCache.set(request, { origin, allowed: memoized });
+
+		return memoized;
+	}
+
 	const allowed = isOriginAllowed(origin, undefined, request.url);
+	requestOriginMemo.set(memoKey, allowed);
 	requestOriginCache.set(request, { origin, allowed });
 
 	return allowed;

@@ -4,6 +4,7 @@ import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/he
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import { parseOriginUrl } from "./http.utils";
 import {
+	clearRequestOriginMemo,
 	getTrustedOriginPatterns,
 	isLocalNetworkHost,
 	isOriginAllowed,
@@ -28,7 +29,10 @@ mockModuleWithRealExports("@/utils/http/http.utils", {
 afterAll(() => restoreModuleMocks());
 
 // The settings store is process-global — never leak overrides into other tests.
-afterEach(() => systemSettingsStore.clearRuntimeValues());
+afterEach(() => {
+	systemSettingsStore.clearRuntimeValues();
+	clearRequestOriginMemo();
+});
 
 const REGEX_ALLOWED_ORIGIN = /^https:\/\/regex\.example$/;
 
@@ -315,6 +319,50 @@ describe("isRequestOriginAllowed per-request memo", () => {
 		const request = new Request("http://192.168.1.20:3000/v1/auth/session");
 
 		expect(isRequestOriginAllowed(request)).toBe(false);
+	});
+
+	it("reuses the origin decision across requests whose URLs differ only in query string", () => {
+		const first = new Request("http://192.168.1.20:3000/v1/items?cursor=aaa", {
+			headers: { origin: "http://192.168.1.20:3000" },
+		});
+		expect(isRequestOriginAllowed(first)).toBe(true);
+
+		parseOriginUrlCalls = 0;
+		const second = new Request("http://192.168.1.20:3000/v1/items?cursor=bbb&page=2", {
+			headers: { origin: "http://192.168.1.20:3000" },
+		});
+		expect(isRequestOriginAllowed(second)).toBe(true);
+		expect(parseOriginUrlCalls).toBe(0);
+	});
+
+	it("re-decides the origin after an admin settings write flips LAN trust", () => {
+		const makeRequest = (cursor: string) =>
+			new Request(`http://10.0.0.9:3000/v1/items?cursor=${cursor}`, {
+				headers: { origin: "http://192.168.1.20:3000" },
+			});
+
+		expect(isRequestOriginAllowed(makeRequest("a"))).toBe(false);
+
+		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", true);
+		expect(isRequestOriginAllowed(makeRequest("b"))).toBe(true);
+
+		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", false);
+		expect(isRequestOriginAllowed(makeRequest("c"))).toBe(false);
+	});
+
+	it("re-decides the origin after the allowed-origins setting changes", () => {
+		const makeRequest = (cursor: string) =>
+			new Request(`http://192.168.1.20:3000/v1/items?cursor=${cursor}`, {
+				headers: { origin: "https://app.example.com" },
+			});
+
+		expect(isRequestOriginAllowed(makeRequest("a"))).toBe(false);
+
+		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["https://app.example.com"]);
+		expect(isRequestOriginAllowed(makeRequest("b"))).toBe(true);
+
+		systemSettingsStore.clearRuntimeValues();
+		expect(isRequestOriginAllowed(makeRequest("c"))).toBe(false);
 	});
 });
 
