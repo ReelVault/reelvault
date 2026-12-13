@@ -632,5 +632,15 @@ export class WorkerExecutionPoolService {
 		// awaits: sequential — claim the buffered outcomes before waiting on flushes a timer already started.
 		await this.terminalBatcher.flush();
 		await Promise.allSettled(this.terminalBatcher.activeFlushes);
+
+		// A flush that could not persist its outcomes re-queues them for a later
+		// retry; the drain must not report success over outcomes still pending.
+		const unpersistedOutcomes = this.terminalBatcher.pendingCount;
+		if (unpersistedOutcomes > 0) {
+			throw new DomainError("internal", "Worker terminal outcomes could not be persisted before drain completed", {
+				code: "worker.terminal_flush_failed",
+				params: { count: unpersistedOutcomes },
+			});
+		}
 	}
 }

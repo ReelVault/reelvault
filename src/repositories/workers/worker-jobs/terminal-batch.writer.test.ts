@@ -120,13 +120,15 @@ describe("worker terminal batch writer", () => {
 		expect(scheduleStatus()).toBe("completed");
 	});
 
-	test("falls back to per-job writes after a bad row rolls the batch back", async () => {
+	test("falls back to per-job writes after a bad row rolls the batch back and returns the unpersisted entry", async () => {
 		seedFixtures(100);
 		sqlite().run(
 			"CREATE TRIGGER reject_one_batch_job BEFORE UPDATE ON worker_jobs WHEN NEW.id = 'job-42' BEGIN SELECT RAISE(ABORT, 'forced batch failure'); END",
 		);
 
-		await terminalizeBatch(completions(100));
+		const failed = await terminalizeBatch(completions(100));
+
+		expect(failed.map((entry) => entry.id)).toEqual(["job-42"]);
 
 		expect(jobRow("job-42")).toMatchObject({ id: "job-42", status: "running", claim_token: "token-42" });
 		expect(jobRow("job-0")).toMatchObject({ id: "job-0", status: "completed", result: '{"index":0}' });

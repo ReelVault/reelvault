@@ -138,6 +138,38 @@ describe("worker execution pool: terminal batching", () => {
 	});
 });
 
+describe("worker execution pool: unpersisted terminal outcomes", () => {
+	test("keeps terminal outcomes pending after a failed batch and persists them on a later drain", async () => {
+		seedOperation("op-retry-after-failure", 2);
+		const jobs = await claimJobs(2);
+		sqlite().run(
+			"CREATE TRIGGER reject_completions_before_retry BEFORE UPDATE ON worker_jobs WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'forced terminal failure'); END",
+		);
+
+		pool.start(completingDefinition(), jobs[0] as WorkerItem);
+		pool.start(completingDefinition(), jobs[1] as WorkerItem);
+
+		await expect(pool.drain()).rejects.toMatchObject({ category: "internal", code: "worker.terminal_flush_failed" });
+		expect(jobRow("job-0")).toMatchObject({ status: "running" });
+		expect(jobRow("job-1")).toMatchObject({ status: "running" });
+
+		sqlite().run("DROP TRIGGER reject_completions_before_retry");
+		await pool.drain();
+
+		expect(jobRow("job-0")).toMatchObject({ status: "completed", result: '{"index":0}' });
+		expect(jobRow("job-1")).toMatchObject({ status: "completed", result: '{"index":1}' });
+		expect(counters("op-retry-after-failure")).toEqual({
+			total: 2,
+			pending: 0,
+			running: 0,
+			completed: 2,
+			failed: 0,
+			cancelled: 0,
+			status: "completed",
+		});
+	});
+});
+
 describe("worker execution pool: batch flush boundaries", () => {
 	test("commits pending completions before a cancellation writes its row", async () => {
 		seedOperation("op-cancel", 3);

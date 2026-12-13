@@ -3,6 +3,12 @@ import { detach } from "@/utils/async/promise.utils";
 
 /** Bounds how long a terminal outcome may wait for its batch to fill. */
 const TERMINAL_FLUSH_WINDOW_MS = 25;
+/** First delay before re-flushing a batch that could not be persisted; doubles per failure. */
+const TERMINAL_RETRY_BASE_MS = 1_000;
+/** Upper bound for the terminal batch retry delay. */
+const TERMINAL_RETRY_MAX_MS = 30_000;
+/** Consecutive persistence failures after which a batch waits for the next explicit flush instead of a timer. */
+const TERMINAL_MAX_RETRY_ATTEMPTS = 3;
 
 interface BatchingOptions {
 	maxSize?: number | undefined;
@@ -16,6 +22,10 @@ type BatchErrorReporter = (message: string, error: unknown, context: { jobCount:
  * operation releases its slot, the flush window elapses, or shutdown drains
  * them. One batch is one operation and one terminal kind, so a cancel or
  * requeue never shares its transaction with a completion.
+ *
+ * Outcomes the database could not persist are never dropped: they return to
+ * the pending set with a backoff retry, and `pendingCount` stays above zero
+ * so `drain()` can refuse to report a clean shutdown over them.
  */
 export class WorkerTerminalBatcher {
 	private readonly reportError: BatchErrorReporter;
@@ -24,6 +34,7 @@ export class WorkerTerminalBatcher {
 	private readonly pending = new Map<string, TerminalBatchEntry[]>();
 	private readonly timers = new Map<string, Timer>();
 	private readonly flushes = new Set<Promise<void>>();
+	private readonly retryAttempts = new Map<string, number>();
 
 	constructor(reportError: BatchErrorReporter, options: BatchingOptions = {}) {
 		this.reportError = reportError;
@@ -60,9 +71,17 @@ export class WorkerTerminalBatcher {
 		return this.flushes;
 	}
 
+	/** Terminal outcomes not yet persisted; nonzero after a drain means the drain must fail. */
+	get pendingCount(): number {
+		let count = 0;
+		for (const entries of this.pending.values()) count += entries.length;
+
+		return count;
+	}
+
 	/** The flush owns its errors so it can be detached and awaited on shutdown. */
 	private flushKeys(keys: readonly string[]): Promise<void> {
-		const batches: TerminalBatchEntry[][] = [];
+		const batches: Array<{ key: string; entries: TerminalBatchEntry[] }> = [];
 		for (const key of keys) {
 			const timer = this.timers.get(key);
 			if (timer) {
@@ -73,19 +92,33 @@ export class WorkerTerminalBatcher {
 			if (!entries || entries.length === 0) continue;
 
 			this.pending.delete(key);
-			batches.push(entries);
+			batches.push({ key, entries });
 		}
 		if (batches.length === 0) return Promise.resolve();
 
 		let flush: Promise<void> = Promise.resolve();
 		flush = (async () => {
 			try {
-				for (const entries of batches) {
+				for (const { key, entries } of batches) {
+					let failed: TerminalBatchEntry[] = entries;
+					let failureError: unknown;
 					try {
-						await terminalizeBatch(entries);
+						failed = await terminalizeBatch(entries);
 					} catch (error) {
-						this.reportError("Worker terminal batch failed", error, { jobCount: entries.length });
+						failureError = error;
 					}
+
+					if (failed.length === 0) {
+						this.retryAttempts.delete(key);
+						continue;
+					}
+
+					this.reportError(
+						"Worker terminal batch could not persist every outcome",
+						failureError ?? new Error(`${failed.length} of ${entries.length} outcomes were not persisted`),
+						{ jobCount: failed.length },
+					);
+					this.requeueFailed(key, failed);
 				}
 			} finally {
 				this.flushes.delete(flush);
@@ -94,5 +127,26 @@ export class WorkerTerminalBatcher {
 		this.flushes.add(flush);
 
 		return flush;
+	}
+
+	/** Returns unpersisted outcomes ahead of newer arrivals for the same batch and arms a backoff retry. */
+	private requeueFailed(key: string, failed: readonly TerminalBatchEntry[]): void {
+		const current = this.pending.get(key) ?? [];
+		this.pending.set(key, [...failed, ...current]);
+
+		const attempts = (this.retryAttempts.get(key) ?? 0) + 1;
+		this.retryAttempts.set(key, attempts);
+
+		const timer = this.timers.get(key);
+		if (timer) {
+			clearTimeout(timer);
+			this.timers.delete(key);
+		}
+		if (attempts > TERMINAL_MAX_RETRY_ATTEMPTS) return;
+
+		const delayMs = Math.min(TERMINAL_RETRY_BASE_MS * 2 ** (attempts - 1), TERMINAL_RETRY_MAX_MS);
+		const retryTimer = setTimeout(() => detach(this.flushKeys([key])), delayMs);
+		retryTimer.unref();
+		this.timers.set(key, retryTimer);
 	}
 }

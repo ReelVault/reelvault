@@ -140,18 +140,27 @@ async function terminalizeOne(entry: TerminalBatchEntry): Promise<void> {
 	await fail(entry.id, entry.runnerId, entry.error, entry.claimToken, options);
 }
 
-/** A bad row rolls the whole batch back; every entry is then retried on its own transaction. */
-async function fallback(entries: readonly TerminalBatchEntry[]): Promise<void> {
+/**
+ * A bad row rolls the whole batch back; every entry is then retried on its own
+ * transaction. Returns the entries whose single-job write also failed — their
+ * rows stay `running`, so the caller must surface or retry them instead of
+ * treating the batch as persisted.
+ */
+async function fallback(entries: readonly TerminalBatchEntry[]): Promise<TerminalBatchEntry[]> {
+	const failed: TerminalBatchEntry[] = [];
 	for (const entry of entries) {
 		try {
 			await terminalizeOne(entry);
 		} catch (error) {
+			failed.push(entry);
 			workerJobsLog.error("Worker terminal batch fallback could not terminalize a job", error, {
 				jobId: entry.id,
 				operationId: entry.operationId,
 			});
 		}
 	}
+
+	return failed;
 }
 
 /**
@@ -159,17 +168,24 @@ async function fallback(entries: readonly TerminalBatchEntry[]): Promise<void> {
  * its guarded `UPDATE ... RETURNING`, so a lost claim race and the stored
  * per-job result stay observable; the shared operation counter is folded once
  * per status with the same `markJobFinished` the single-job path uses.
+ *
+ * Returns the entries that could not be persisted even by the per-job fallback
+ * (empty when every outcome landed). The caller owns retrying those entries;
+ * re-running an already-terminal one is a guarded no-op.
  */
-export async function terminalizeBatch(entries: readonly TerminalBatchEntry[]): Promise<void> {
-	if (entries.length === 0) return;
+export async function terminalizeBatch(entries: readonly TerminalBatchEntry[]): Promise<TerminalBatchEntry[]> {
+	if (entries.length === 0) return [];
 
 	try {
 		await databaseFactory.transaction(async (tx) => await commitBatch(tx, entries));
+
+		return [];
 	} catch (error) {
 		workerJobsLog.warn("Worker terminal batch rolled back, terminalizing its jobs one by one", {
 			jobCount: entries.length,
 			error: errorMessage(error),
 		});
-		await fallback(entries);
+
+		return await fallback(entries);
 	}
 }
