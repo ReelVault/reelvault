@@ -1,10 +1,10 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
-import { DatabaseFactory, pageCacheKiBForMemoryKiB, queryCacheEntriesForMemoryKiB } from "./database.factory";
+import { DatabaseFactory, pageCacheKiBForMemoryKiB } from "./database.factory";
 
 const root = mkdtempSync(join(tmpdir(), "reelvault-pragmas-"));
 const created: DatabaseFactory[] = [];
@@ -66,13 +66,15 @@ describe("database connection pragmas", () => {
 		expect(txThreads).toBe(2);
 	});
 
-	test("sizes the compiled-statement cache from installed memory", () => {
-		expect(queryCacheEntriesForMemoryKiB(1 * 1_024 * 1_024)).toBe(128);
-		expect(queryCacheEntriesForMemoryKiB(4 * 1_024 * 1_024)).toBe(256);
-		expect(queryCacheEntriesForMemoryKiB(8 * 1_024 * 1_024)).toBe(512);
-		expect(queryCacheEntriesForMemoryKiB(64 * 1_024 * 1_024)).toBe(512);
-		// Unknown RAM takes the minimum, like the RAM-scaled cache budgets.
-		expect(queryCacheEntriesForMemoryKiB(undefined)).toBe(128);
+	test("holds the compiled-statement cache at the 512-entry floor on a low-RAM host and at 512 on a large host", () => {
+		// The cache size is Bun's process-wide `MAX_QUERY_CACHE_SIZE` static, set
+		// once at module load and consulted by every connection — it is not a
+		// per-connection pragma and no longer scales with RAM (RSS measured flat
+		// across caps 20/128/512/4096), so both simulated hosts pin the same 512.
+		createFactory(512 * 1_024); // 512 MiB
+		expect(Database.MAX_QUERY_CACHE_SIZE).toBe(512);
+		createFactory(64 * 1_024 * 1_024); // 64 GiB
+		expect(Database.MAX_QUERY_CACHE_SIZE).toBe(512);
 	});
 
 	test("sizes the page cache from installed memory with the minimum for unknown RAM", () => {

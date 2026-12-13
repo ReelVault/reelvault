@@ -96,26 +96,23 @@ function quoteIdentifier(identifier: string): string {
 }
 
 /**
- * Bun caches compiled statements per SQL text (an LRU of this many entries,
- * default 20). The query layer builds SQL text dynamically — filter
- * combinations, sorts and projections — so the hot working set of distinct
- * texts runs well past 20, and every execution of an evicted text re-compiles
- * its SQL. Sized to hold the working set with headroom; the `database` bench
- * ("compiled-statement working set") measures the difference. Small hosts keep
- * a smaller cache: 128 entries at 1 GiB, 512 at 8 GiB and above; unknown RAM
- * takes the 128 minimum, like every other RAM-scaled budget.
+ * Bun caches compiled statements per SQL text (an LRU, default 20 entries).
+ * The query layer builds SQL text dynamically — filter combinations, sorts
+ * and projections — so the hot working set of distinct texts runs well past
+ * 20, and every execution of an evicted text re-compiles its SQL (measured
+ * +2.4 us for a point query to +9.5 us for a join per statement). The
+ * `database` bench ("compiled-statement working set") measures the
+ * difference.
+ *
+ * `MAX_QUERY_CACHE_SIZE` is a process-wide Bun static consulted by every
+ * connection (both factory connections share it), not a per-connection
+ * pragma, so it is set once here at load. The size is a flat 512 entries on
+ * every host: RSS was measured flat across caps 20/128/512/4096 after 3,000
+ * distinct texts (44.6-45.4 MiB), so the previous RAM scaling — 128 entries
+ * on a 1 GiB host, unknown RAM at the same floor — saved no measurable
+ * memory and only paid the re-compile cost on small hosts.
  */
-const QUERY_CACHE_ENTRIES_PER_GIB = 64;
-const QUERY_CACHE_MIN_ENTRIES = 128;
-const QUERY_CACHE_MAX_ENTRIES = 512;
-
-export function queryCacheEntriesForMemoryKiB(totalKiB: number | undefined): number {
-	if (!totalKiB) return QUERY_CACHE_MIN_ENTRIES;
-
-	const gib = totalKiB / MIB;
-
-	return clamp(Math.floor(gib * QUERY_CACHE_ENTRIES_PER_GIB), QUERY_CACHE_MIN_ENTRIES, QUERY_CACHE_MAX_ENTRIES);
-}
+const QUERY_CACHE_ENTRIES = 512;
 
 /** SQLite page cache per connection: 1.25% of RAM, clamped to 16-128 MiB. Unknown RAM takes the 16 MiB minimum. */
 export function pageCacheKiBForMemoryKiB(totalKiB: number | undefined): number {
@@ -124,7 +121,7 @@ export function pageCacheKiBForMemoryKiB(totalKiB: number | undefined): number {
 	return clamp(Math.floor(totalKiB * 0.0125), 16 * KIB, 128 * KIB);
 }
 
-Database.MAX_QUERY_CACHE_SIZE = queryCacheEntriesForMemoryKiB(getTotalMemoryKiB());
+Database.MAX_QUERY_CACHE_SIZE = QUERY_CACHE_ENTRIES;
 
 /**
  * One top-level transaction or queued write. Closed when it ends, so a
