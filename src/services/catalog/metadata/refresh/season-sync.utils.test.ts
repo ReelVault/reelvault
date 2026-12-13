@@ -140,3 +140,130 @@ describe("syncSeasonsAndEpisodes episodes", () => {
 		expect(tasks).toEqual([]);
 	});
 });
+
+describe("syncSeasonsAndEpisodes episode fields and payload seasons", () => {
+	test("leaves the episodes of a season absent from the payload untouched while the present season syncs", async () => {
+		const metadataId = await seedShow();
+		const presentSeasonId = await seedSeason(metadataId, 1, { name: "Season 1", overview: "" });
+		const absentSeasonId = await seedSeason(metadataId, 2, { name: "Season 2", overview: "" });
+		const presentEpisodeId = await seedEpisode(presentSeasonId, 1, "stale");
+		const absentEpisodeId = await seedEpisode(absentSeasonId, 1, "absent stale");
+
+		const tasks = await syncSeasonsAndEpisodes(metadataId, [season(1, { episodes: [episode(1, { thumbnailPath: "/thumbs/e1.jpg" })] })]);
+
+		const rows = await storedEpisodes();
+		const absent = rows.find((row) => row.id === absentEpisodeId);
+		expect(absent?.title).toBe("absent stale");
+		expect(absent?.updatedAt).toEqual(SEEDED_AT);
+		expect(rows.find((row) => row.id === presentEpisodeId)?.title).toBe("Episode 1");
+		expect(tasks).toEqual([
+			{ kind: "episode", metadataId, episodeId: presentEpisodeId, seasonNumber: "1", episodeNumber: "1", urls: "/thumbs/e1.jpg" },
+		]);
+	});
+
+	test("leaves an episode unwritten when its provider overview, air date and absolute number match the stored row", async () => {
+		const metadataId = await seedShow();
+		const seasonId = await seedSeason(metadataId, 1, { name: "Season 1", overview: "" });
+		const [seeded] = await insertEpisodes(db.client(), {
+			id: "episode-match",
+			stableKey: "episode-match",
+			seasonId,
+			episodeNumber: 1,
+			title: "Episode 1",
+			overview: "same overview",
+			airDate: "2020-02-01",
+			absoluteNumber: 11,
+			createdAt: SEEDED_AT,
+			updatedAt: SEEDED_AT,
+		});
+
+		await syncSeasonsAndEpisodes(metadataId, [
+			season(1, { episodes: [episode(1, { overview: "same overview", airDate: "2020-02-01", absoluteNumber: 11 })] }),
+		]);
+
+		const [row] = await storedEpisodes();
+		expect(row?.id).toBe(seeded?.id);
+		expect(row?.overview).toBe("same overview");
+		expect(row?.airDate).toBe("2020-02-01");
+		expect(row?.absoluteNumber).toBe(11);
+		expect(row?.updatedAt).toEqual(SEEDED_AT);
+	});
+
+	test("updates an episode's overview, air date and absolute number when the provider values differ", async () => {
+		const metadataId = await seedShow();
+		const seasonId = await seedSeason(metadataId, 1, { name: "Season 1", overview: "" });
+		await insertEpisodes(db.client(), {
+			id: "episode-drift",
+			stableKey: "episode-drift",
+			seasonId,
+			episodeNumber: 1,
+			title: "Episode 1",
+			overview: "old overview",
+			airDate: "2020-02-01",
+			absoluteNumber: 11,
+			createdAt: SEEDED_AT,
+			updatedAt: SEEDED_AT,
+		});
+
+		await syncSeasonsAndEpisodes(metadataId, [
+			season(1, { episodes: [episode(1, { overview: "new overview", airDate: "2021-03-04", absoluteNumber: 12 })] }),
+		]);
+
+		const [row] = await storedEpisodes();
+		expect(row?.title).toBe("Episode 1");
+		expect(row?.overview).toBe("new overview");
+		expect(row?.airDate).toBe("2021-03-04");
+		expect(row?.absoluteNumber).toBe(12);
+		expect(row?.updatedAt).not.toEqual(SEEDED_AT);
+	});
+});
+
+describe("syncSeasonsAndEpisodes specials", () => {
+	test("syncs specials in season zero and a special episode sharing a season number", async () => {
+		const metadataId = await seedShow();
+		const specialsSeasonId = await seedSeason(metadataId, 0, { name: "Specials", overview: "" });
+		const seasonOneId = await seedSeason(metadataId, 1, { name: "Season 1", overview: "" });
+		await insertEpisodes(db.client(), [
+			{
+				id: "special-s0e1",
+				stableKey: "special-s0e1",
+				seasonId: specialsSeasonId,
+				episodeType: "special",
+				episodeNumber: 1,
+				title: "stored special",
+				createdAt: SEEDED_AT,
+				updatedAt: SEEDED_AT,
+			},
+			{
+				id: "regular-s1e1",
+				stableKey: "regular-s1e1",
+				seasonId: seasonOneId,
+				episodeType: "regular",
+				episodeNumber: 1,
+				title: "stored regular",
+				createdAt: SEEDED_AT,
+				updatedAt: SEEDED_AT,
+			},
+			{
+				id: "special-s1e1",
+				stableKey: "special-s1e1",
+				seasonId: seasonOneId,
+				episodeType: "special",
+				episodeNumber: 1,
+				title: "stored season-one special",
+				createdAt: SEEDED_AT,
+				updatedAt: SEEDED_AT,
+			},
+		]);
+
+		await syncSeasonsAndEpisodes(metadataId, [
+			season(0, { name: "Specials", episodes: [episode(1, { seasonNumber: 0, name: "Specials 1" })] }),
+			season(1, { episodes: [episode(1, { name: "Episode 1" })] }),
+		]);
+
+		const rows = await storedEpisodes();
+		expect(rows.find((row) => row.id === "special-s0e1")?.title).toBe("Specials 1");
+		expect(rows.find((row) => row.id === "regular-s1e1")?.title).toBe("Episode 1");
+		expect(rows.find((row) => row.id === "special-s1e1")?.title).toBe("Episode 1");
+	});
+});

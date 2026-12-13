@@ -128,9 +128,29 @@ const overrides = {
 	},
 	findByIdForRead: defineFindByIdForRead<EpisodeWithRelations>(loadEpisodeByPrimaryId),
 
-	/** All episodes belonging to any of the given seasons (raw rows). */
+	/**
+	 * Episodes belonging to any of the given seasons, projected to the
+	 * columns season sync reads: identity, season, number and the fields
+	 * it diffs against the provider payload. Sync is the only caller.
+	 */
 	async findBySeasonIds(seasonIds: readonly string[]) {
-		return await episodes.findByColumnIn(episodes.table.seasonId, seasonIds);
+		return await mapChunked(
+			unique(seasonIds),
+			async (seasonIdChunk) =>
+				await databaseFactory
+					.getClient()
+					.select({
+						id: episodes.table.id,
+						seasonId: episodes.table.seasonId,
+						episodeNumber: episodes.table.episodeNumber,
+						absoluteNumber: episodes.table.absoluteNumber,
+						title: episodes.table.title,
+						overview: episodes.table.overview,
+						airDate: episodes.table.airDate,
+					})
+					.from(episodes.table)
+					.where(inArray(episodes.table.seasonId, seasonIdChunk)),
+		);
 	},
 
 	/** An episode by its season and number. */

@@ -202,10 +202,12 @@ export async function syncSeasonsAndEpisodes(
 
 	tasks.push(...collectSeasonImageTasks(metadataId, existingSeasons, seasonsByNumber));
 
-	const allSeasonIds = existingSeasons.map((s) => s.id);
-	const allExistingEpisodes = await episodesRepository.findBySeasonIds(allSeasonIds);
+	// Only payload seasons feed the episode diff below (absent seasons are
+	// skipped there), so episodes of other stored seasons are never loaded.
+	const payloadSeasonIds = existingSeasons.filter((season) => seasonsByNumber.has(season.seasonNumber)).map((season) => season.id);
+	const payloadEpisodes = await episodesRepository.findBySeasonIds(payloadSeasonIds);
 
-	const episodesBySeason = groupBy(allExistingEpisodes, (ep) => ep.seasonId);
+	const episodesBySeason = groupBy(payloadEpisodes, (ep) => ep.seasonId);
 
 	const seasonsNeedingFetch = existingSeasons.filter((s) => {
 		const seasonInfo = seasonsByNumber.get(s.seasonNumber);

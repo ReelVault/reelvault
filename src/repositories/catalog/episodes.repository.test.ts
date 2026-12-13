@@ -66,6 +66,29 @@ test("a cursor page answers the tied episodes after the cursor with its cursor",
 	expect(lastPage.nextCursor).toBeUndefined();
 });
 
+test("findBySeasonIds answers only the columns season sync reads, for the requested seasons", async () => {
+	await seedShow();
+
+	const rows = (await episodesRepository.findBySeasonIds(["season-1"])).toSorted((a, b) => a.id.localeCompare(b.id));
+
+	expect(rows.map((row) => row.id)).toEqual(["episode-regular", "episode-special", "episode-special-2"]);
+	expect(
+		Object.keys(rows[0] ?? {})
+			.toSorted()
+			.join(","),
+	).toBe("absoluteNumber,airDate,episodeNumber,id,overview,seasonId,title");
+	expect(rows.find((row) => row.id === "episode-regular")).toEqual({
+		id: "episode-regular",
+		seasonId: "season-1",
+		episodeNumber: 1,
+		absoluteNumber: null,
+		title: "Pilot",
+		overview: null,
+		airDate: null,
+	});
+	expect(await episodesRepository.findBySeasonIds([])).toEqual([]);
+});
+
 test("findIdByMetadataSeasonAndNumber returns the regular episode when a special shares its number", async () => {
 	await seedShow();
 

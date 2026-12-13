@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Season sync loads only the episodes it can process** – the biggest show **816 → 601 µs** (−26%, −91% with a single-season payload), with identical synced rows.
 - **Season and episode image jobs enqueue in one batch** – **8.5 → 0.62 ms** per 47 tasks (−93%), with identical job rows and totals.
 - **Credit sync resolves each person once and compares rows without stringifying** – compute **170.7 → 109.0 µs** per 140 credits (−36%), equality **−63%**, with byte-identical rows.
 - **A popularity-only person update no longer rewrites the name or the FTS index** – WAL **1,231,912 → 622,152 bytes** per 140-row statement (−49.5%), with byte-identical rows and search content.
