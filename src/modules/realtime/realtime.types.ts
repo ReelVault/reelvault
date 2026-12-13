@@ -35,6 +35,10 @@ export interface RealtimeWireEvent {
 	/** End of the `data` value inside `compact` (the closing brace follows it). */
 	readonly dataEnd: number;
 	readonly timestamp: string;
+	/** UTF-8 bytes of `compact`, measured once when the wire is built. */
+	readonly compactBytes: number;
+	/** UTF-8 bytes of the legacy envelope, derived from `compactBytes` when the wire is built. */
+	readonly legacyBytes: number;
 }
 
 export interface BufferedRealtimeEvent {

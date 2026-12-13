@@ -30,6 +30,20 @@ function messageTypes(messages: string[]): string[] {
 	return messages.map((message) => JSON.parse(message).type);
 }
 
+/** Rebuilds the wire pieces from a delivered compact/legacy frame pair. */
+function wireFromFrames(compactFrame: string, legacyFrame: string) {
+	const marker = '"data":';
+
+	return {
+		compact: compactFrame,
+		dataStart: compactFrame.indexOf(marker) + marker.length,
+		dataEnd: compactFrame.length - 1,
+		timestamp: (JSON.parse(compactFrame) as { timestamp: string }).timestamp,
+		compactBytes: Buffer.byteLength(compactFrame, "utf8"),
+		legacyBytes: Buffer.byteLength(legacyFrame, "utf8"),
+	};
+}
+
 const FIXED_NOW = 1_700_000_000_000;
 const FIXED_TIMESTAMP = "2023-11-14T22:13:20.000Z";
 const FIXED_TIMESTAMP_PLUS_1_MS = "2023-11-14T22:13:20.001Z";
@@ -645,13 +659,7 @@ describe("RealtimeService legacy envelope builds", () => {
 
 			const compactFrame = compact.messages[0] ?? "";
 			const legacyFrame = legacy.messages[0] ?? "";
-			const marker = '"data":';
-			const wire = {
-				compact: compactFrame,
-				dataStart: compactFrame.indexOf(marker) + marker.length,
-				dataEnd: compactFrame.length - 1,
-				timestamp: (JSON.parse(compactFrame) as { timestamp: string }).timestamp,
-			};
+			const wire = wireFromFrames(compactFrame, legacyFrame);
 			expect(legacyByteLength(wire)).toBe(Buffer.byteLength(legacyFrame, "utf8"));
 			svc.shutdown();
 		}
@@ -680,13 +688,7 @@ describe("RealtimeService legacy envelope builds", () => {
 
 			const compactFrame = compact.messages[0] ?? "";
 			const legacyFrame = legacy.messages[0] ?? "";
-			const marker = '"data":';
-			const wire = {
-				compact: compactFrame,
-				dataStart: compactFrame.indexOf(marker) + marker.length,
-				dataEnd: compactFrame.length - 1,
-				timestamp: (JSON.parse(compactFrame) as { timestamp: string }).timestamp,
-			};
+			const wire = wireFromFrames(compactFrame, legacyFrame);
 			expect(legacyByteLength(wire)).toBe(expectedBytes);
 			expect(Buffer.byteLength(legacyFrame, "utf8")).toBe(expectedBytes);
 			svc.shutdown();
@@ -1407,6 +1409,88 @@ describe("RealtimeService resync queue overflow", () => {
 			{ type: "resync.reset", version: 1, seq: 1, reason: "gap", occurredAt: FIXED_TIMESTAMP },
 		]);
 		expect(messageTypes(replay.messages)).toEqual(["system:ping", "resync.reset"]);
+	});
+});
+
+describe("RealtimeService resync queue byte accounting", () => {
+	test("delivers a 5 MiB live frame queued during replay to a compact socket under the byte cap", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.broadcast("system:ping", {});
+
+		const replay = recordingSocket();
+		const send = replay.socket.send;
+		let burstSent = false;
+		replay.socket.send = (message: string) => {
+			const result = send(message);
+			if (!burstSent && JSON.parse(message).type === "system:ping") {
+				burstSent = true;
+				// The compact frame for this payload is 5,242,987 bytes, under
+				// the queue's 8 MiB cap, so it queues instead of resetting.
+				service.broadcast("notification:created", { id: "x".repeat(5 * 1024 * 1024) });
+			}
+
+			return result;
+		};
+
+		service.register({
+			connectionId: "conn-compact-bytes",
+			userId: "user-1",
+			compact: true,
+			socket: replay.socket,
+			resync: { since: 0 },
+		});
+
+		const frames = replay.messages.map((message) => JSON.parse(message) as { type: string; seq: number; data?: { id: string } });
+		expect(frames.map((frame) => frame.type)).toEqual(["system:ping", "resync.complete", "notification:created"]);
+		expect(frames.map((frame) => frame.seq)).toEqual([1, 1, 2]);
+		expect(frames[2]?.data?.id.length).toBe(5_242_880);
+	});
+
+	test("resets a legacy socket on the 1,004th queued 4 KiB live frame during replay", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.sendToProfile("profile-1", "notification:created", { id: "before" });
+
+		const replay = recordingSocket();
+		const send = replay.socket.send;
+		let emitted = 0;
+		replay.socket.send = (message: string) => {
+			const result = send(message);
+			if (emitted === 0 && JSON.parse(message).type === "notification:created") {
+				// Each legacy frame weighs about 8.4 KB, so the queued bytes
+				// pass 8 MiB on the 1,004th live frame and reset the client.
+				for (let index = 0; index < 1500; index++) {
+					service.sendToProfile("profile-1", "notification:created", { id: "x".repeat(4096) });
+					emitted++;
+					const last = replay.messages.at(-1) ?? "";
+					if (last.includes("resync.reset")) break;
+				}
+			}
+
+			return result;
+		};
+
+		service.register({
+			connectionId: "conn-legacy-queue-bytes",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		expect(emitted).toBe(1004);
+		expect(messageTypes(replay.messages)).toEqual(["notification:created", "resync.reset"]);
+		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 1,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "before" },
+				payload: { id: "before" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{ type: "resync.reset", version: 1, seq: 1, reason: "gap", occurredAt: FIXED_TIMESTAMP },
+		]);
 	});
 
 	test("delivers live frames normally after a reset cleared the queue", () => {

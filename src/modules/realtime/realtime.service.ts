@@ -42,20 +42,24 @@ function legacyEnvelope(wire: RealtimeWireEvent): string {
 const LEGACY_ENVELOPE_FIXED_BYTES = Buffer.byteLength(',"payload":', "utf8") + Buffer.byteLength(',"occurredAt":', "utf8") + 1;
 
 /**
- * UTF-8 length of `legacyEnvelope(wire)` without building it, from one scan of
- * the compact frame. The prefix before `data` (fixed keys, numeric version and
- * seq, the ASCII event name and the ISO timestamp built in `serializeMessage`)
- * is ASCII, so its byte length is the `dataStart` char offset and the data
- * slice bytes follow from the compact total minus that prefix and the closing
- * brace. The ISO timestamp is 24 ASCII chars needing no JSON escaping, so its
- * quoted form is `timestamp.length + 2`. The data counts again for the
- * `payload` alias; the replay budget keeps its exact legacy byte accounting.
+ * UTF-8 length of the legacy envelope for a compact frame of `compactBytes`
+ * bytes, without building it. The prefix before `data` (fixed keys, numeric
+ * version and seq, the ASCII event name and the ISO timestamp built in
+ * `serializeMessage`) is ASCII, so its byte length is the `dataStart` char
+ * offset and the data slice bytes follow from the compact total minus that
+ * prefix and the closing brace. The ISO timestamp is 24 ASCII chars needing
+ * no JSON escaping, so its quoted form is `timestampLength + 2`. The data
+ * counts again for the `payload` alias; the replay budget keeps its exact
+ * legacy byte accounting.
  */
-export function legacyByteLength(wire: RealtimeWireEvent): number {
-	const compactBytes = Buffer.byteLength(wire.compact, "utf8");
-	const dataBytes = compactBytes - wire.dataStart - 1;
+function legacyBytesForCompact(compactBytes: number, dataStart: number, timestampLength: number): number {
+	const dataBytes = compactBytes - dataStart - 1;
 
-	return compactBytes - 1 + dataBytes + LEGACY_ENVELOPE_FIXED_BYTES + wire.timestamp.length + 2;
+	return compactBytes - 1 + dataBytes + LEGACY_ENVELOPE_FIXED_BYTES + timestampLength + 2;
+}
+
+export function legacyByteLength(wire: RealtimeWireEvent): number {
+	return legacyBytesForCompact(wire.compactBytes, wire.dataStart, wire.timestamp.length);
 }
 
 /** Decides whether an open socket may stay open; supplied by the composition root so this module needs no account data. */
@@ -417,15 +421,21 @@ export class RealtimeService {
 		// ISO timestamps and integer seq/version need no JSON escaping; the
 		// event name goes through JSON.stringify like any string value.
 		const prefix = `{"version":${REALTIME_SCHEMA_VERSION},"type":${quotedType},"seq":${seq},"timestamp":"${timestamp}","data":`;
+		const compact = `${prefix}${body}}`;
+		// One scan measures the compact frame; the legacy weight and the
+		// resync live-queue both reuse these numbers instead of rescanning.
+		const compactBytes = Buffer.byteLength(compact, "utf8");
 		const wire: RealtimeWireEvent = {
-			compact: `${prefix}${body}}`,
+			compact,
 			dataStart: prefix.length,
 			dataEnd: prefix.length + body.length,
 			timestamp,
+			compactBytes,
+			legacyBytes: legacyBytesForCompact(compactBytes, prefix.length, timestamp.length),
 		};
 		// Budget in legacy bytes: the cap must hold for a reconnecting legacy
 		// socket even though only the smaller compact frame is retained.
-		const bytes = legacyByteLength(wire);
+		const bytes = wire.legacyBytes;
 		for (const scope of scopes) this.replayBuffer.push({ seq, at, scope, wire, bytes });
 		this.replayBufferBytes += bytes * scopes.length;
 		this.trimReplayBuffer(at);
@@ -534,14 +544,17 @@ export class RealtimeService {
 		for (const conn of connections) {
 			at ??= this.now();
 			let message: string;
+			let bytes: number;
 			if (conn.compact) {
 				message = wire.compact;
+				bytes = wire.compactBytes;
 			} else {
 				legacy ??= this.buildLegacyEnvelope(wire);
 				message = legacy;
+				bytes = wire.legacyBytes;
 			}
 			if (conn.resyncPending) {
-				if (!conn.queueWhileResyncing(message)) this.resetResyncQueue(conn, at);
+				if (!conn.queueWhileResyncing(message, bytes)) this.resetResyncQueue(conn, at);
 				continue;
 			}
 			if (this.sendOne(conn, message, at)) delivered++;

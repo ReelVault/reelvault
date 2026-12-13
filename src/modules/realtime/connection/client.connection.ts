@@ -81,10 +81,10 @@ export class ClientConnection {
 	/**
 	 * Holds a live frame until the replay finishes. `false` means either bound was
 	 * exceeded and the queue was cleared: the caller must reset the client instead
-	 * of delivering a partial stream.
+	 * of delivering a partial stream. `bytes` is the frame's exact UTF-8 length,
+	 * precomputed by the caller when the wire was built.
 	 */
-	queueWhileResyncing(serializedMessage: string): boolean {
-		const bytes = Buffer.byteLength(serializedMessage, "utf8");
+	queueWhileResyncing(serializedMessage: string, bytes: number): boolean {
 		if (this.queuedLive.length >= RESYNC_LIVE_QUEUE_MAX_MESSAGES || this.queuedLiveBytes + bytes > RESYNC_LIVE_QUEUE_MAX_BYTES) {
 			this.clearQueuedWhileResyncing();
 

@@ -183,6 +183,7 @@
 
 ### Performance
 
+- **The resync queue weighs events from their stored byte lengths** – per queued 4 KiB message **−88%** (32 KiB −98%), an 89% cheaper flush, with identical overflow points.
 - **Independent shutdown steps stop together** – four hung timer-only stops **2,408 → 601 ms** at 600 ms budgets (12 s → 3 s at production budgets); the normal path is unchanged and every log line still appears.
 - **Boot reads each plugin manifest once and probes stats once** – manifests **18 → 9 reads** (−58%), one stats select per table instead of two, and the loader reuses its lockfile cache, with an identical boot outcome.
 - **A plugin blob read no longer waits behind a running write** – get during a 100 ms put **100.9 ms → ~85 µs** (~1,100×), plain hits unchanged, expired-file cleanup still locked.
