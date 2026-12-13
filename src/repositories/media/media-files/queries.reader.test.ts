@@ -6,6 +6,7 @@ import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import type { TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { findMediaFileActionCounts } from "./action-counts.reader";
+import { findIdentitiesWithLibraryByIds } from "./identities.reader";
 import { findFirstFilePathByMetadataId, findPathsAndLibrariesByMetadataId } from "./metadata-paths.reader";
 import { findDownloadSourceById, findIdByFilePath, findIdentityWithLibrary, findMany } from "./queries.reader";
 import { findStatsByLibraryIdPathPage } from "./stats.reader";
@@ -274,6 +275,26 @@ describe("findIdentityWithLibrary", () => {
 	});
 });
 
+describe("findIdentitiesWithLibraryByIds", () => {
+	test("returns the stored identities of the existing files in one statement and omits the missing id", async () => {
+		const client = db.client();
+		const first = await insertMovieMediaFile(client, "/media/batch-identity-1.mkv", "batch-identity-meta-1");
+		const second = await insertMovieMediaFile(client, "/media/batch-identity-2.mkv", "batch-identity-meta-2");
+		statements = [];
+
+		const rows = await findIdentitiesWithLibraryByIds([second, "mf-missing", first]);
+
+		const expected = [
+			{ id: first, metadataId: "batch-identity-meta-1" },
+			{ id: second, metadataId: "batch-identity-meta-2" },
+		].toSorted((a, b) => a.id.localeCompare(b.id));
+
+		expect(rows.toSorted((a, b) => a.id.localeCompare(b.id))).toEqual(expected);
+		expect(statements).toHaveLength(1);
+		expect(statements[0]).toContain('"libraries"');
+	});
+});
+
 describe("findDownloadSourceById", () => {
 	test("returns the flat source fields in one statement", async () => {
 		const client = db.client();
@@ -371,6 +392,7 @@ describe("narrow reads of a file whose library is gone", () => {
 
 		expect(await findIdentityWithLibrary(id)).toBeUndefined();
 		expect(await findDownloadSourceById(id)).toBeUndefined();
+		expect(await findIdentitiesWithLibraryByIds([id])).toEqual([]);
 	});
 });
 

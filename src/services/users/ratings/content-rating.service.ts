@@ -1,5 +1,6 @@
 import { findCardContentRatings, type RatedCardKey } from "@/repositories/catalog/metadata/content-rating.reader";
 import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { findIdentitiesWithLibraryByIds } from "@/repositories/media/media-files/identities.reader";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
@@ -104,6 +105,42 @@ export async function assertMediaFileAllowedForProfile(
 	const mediaFile = await mediaRepository.findIdentityWithLibrary(mediaFileId);
 	assertFound(mediaFile, "MediaFile", mediaFileId);
 	await assertTitleAllowedForProfile(profileId, mediaFile.metadataId);
+}
+
+/**
+ * The batched form of {@link assertMediaFileAllowedForProfile}: the refusal each
+ * file earns, keyed by media file id, from one identity read and one ratings
+ * read for the whole list instead of two reads per file. A missing file (or one
+ * whose library is gone) is refused as a missing MediaFile and a title above
+ * the ceiling as a missing Metadata, exactly as the one-file guard reports
+ * them. An unrestricted profile refuses nothing and reads nothing.
+ */
+export async function mediaFileAccessRefusals(
+	mediaFileIds: readonly string[],
+	policy: Pick<ResolvedProfilePolicy, "allowedRatings" | "includeUnrated">,
+): Promise<Map<string, DomainError>> {
+	const refusals = new Map<string, DomainError>();
+	if (policy.allowedRatings === null || mediaFileIds.length === 0) return refusals;
+
+	const ids = unique(mediaFileIds);
+	// awaits: sequential — the ratings read needs the metadata ids the identity read resolves
+	const identities = await findIdentitiesWithLibraryByIds(ids);
+	const metadataIds = unique(identities.map((identity) => identity.metadataId));
+	const ratings = await findCardContentRatings(metadataIds.map((id): RatedCardKey => ({ id, type: "movie" })));
+	const metadataIdByFileId = new Map(identities.map((identity) => [identity.id, identity.metadataId]));
+
+	for (const mediaFileId of ids) {
+		try {
+			const metadataId = metadataIdByFileId.get(mediaFileId);
+			assertFound(metadataId, "MediaFile", mediaFileId);
+			assertExists(isRatingAllowed(ratings.get(metadataId), policy), "Metadata", metadataId);
+		} catch (error) {
+			if (error instanceof DomainError) refusals.set(mediaFileId, error);
+			else throw error;
+		}
+	}
+
+	return refusals;
 }
 
 /**

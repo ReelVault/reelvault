@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **Bulk watch-state updates check access in one pass** – **~10 → 0.8 ms** per 500 ids for a restricted profile (~12×), with identical first-failure errors.
 - **A media-files page loads its fragments in one query each** – state, artifacts and chapters batched per page: **6.9 → 0.83 ms** for 24 rows (~8×) and **133 → 9.9 ms** for 500 rows (~14×), 121 → 9 statements, with identical responses.
 - **A profile with preferences is read once** – **69.3 → 59.5 µs** per detail request (−14%), with identical responses and not-found codes.
 - **Storage-quota and artifact byte totals peek their cache first** – hit path **−26%** and **−41%**, with the loader still invoked once per miss.

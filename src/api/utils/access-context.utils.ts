@@ -1,12 +1,8 @@
 import type { PluginAccessContext } from "@reelvault/sdk/plugin";
 import { assertSessionAccess } from "@/modules/streaming/sessions/session-access.guard";
-import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
+import { assertActiveStreamAccess, assertActiveStreamAccessMany } from "@/modules/streaming/sessions/stream-access.guard";
 import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
-import { mapConcurrent } from "@/utils/async/promise.utils";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
-
-/** How many access checks run at once. The check asks the plugin policy, so it is I/O bound. */
-const ACCESS_CHECK_CONCURRENCY = 16;
 
 interface RouteAccessContext {
 	user?: { id: string } | null | undefined;
@@ -38,35 +34,12 @@ export async function assertRouteMediaAccess(
 }
 
 /**
- * Route guard for many media files. The checks are independent, so they run
- * with a bounded concurrency instead of one after another — a bulk request
- * carries up to 500 ids. The refusal that is reported is the first one in the
- * order the ids were given, so the answer does not depend on how the checks
- * interleaved.
+ * Route guard for many media files: one batched access check for the whole
+ * list (see {@link assertActiveStreamAccessMany}). The refusal that is
+ * reported is the first one in the order the ids were given.
  */
 export async function assertRouteMediaAccessMany(context: RouteAccessContext, mediaFileIds: Iterable<string>): Promise<void> {
-	const ids = [...new Set(mediaFileIds)];
-	const failures = new Map<string, unknown>();
-
-	await mapConcurrent(ids, ACCESS_CHECK_CONCURRENCY, async (mediaFileId) => {
-		try {
-			await assertRouteMediaAccess(context, mediaFileId);
-		} catch (error) {
-			failures.set(mediaFileId, error);
-		}
-	});
-
-	for (const mediaFileId of ids) {
-		const failure = failures.get(mediaFileId);
-		if (failure === undefined) continue;
-		throw failure instanceof Error
-			? failure
-			: new DomainError("forbidden", "Media access denied", {
-					code: "media.access_denied",
-					params: { mediaFileId },
-					cause: failure,
-				});
-	}
+	await assertActiveStreamAccessMany({ userId: context.user?.id, profileId: context.profile?.id, mediaFileIds });
 }
 
 /**
