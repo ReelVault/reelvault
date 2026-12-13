@@ -74,7 +74,7 @@ export class SystemdWatchdogService {
 	private command: string | undefined;
 	private readonly heartbeat: RecurringTimer;
 	private armed = false;
-	private sending = false;
+	private sending: Promise<void> | undefined;
 	private consecutiveFailures = 0;
 	private readonly socketPath: string | undefined;
 	private readonly watchdogUsec: number;
@@ -134,17 +134,37 @@ export class SystemdWatchdogService {
 
 	private async send(args: readonly string[], force = false): Promise<void> {
 		if (!(force || this.armed)) return;
-		if (this.sending) return;
-		if (!this.command) return;
+		const command = this.command;
+		if (!command) return;
 
-		this.sending = true;
+		// A forced send (--stopping on shutdown) waits out the heartbeat in flight
+		// instead of being dropped behind it; an ordinary send keeps returning at
+		// once so heartbeats never queue up behind each other.
+		let inFlight = this.sending;
+		while (inFlight) {
+			if (!force) return;
+
+			try {
+				await inFlight;
+			} catch {
+				// The in-flight send already recorded its own failure.
+			}
+			inFlight = this.sending;
+		}
+
+		const sending = (async () => {
+			try {
+				await this.runNotify(command, args);
+				this.consecutiveFailures = 0;
+			} catch (error) {
+				this.recordFailure(args, error);
+			}
+		})();
+		this.sending = sending;
 		try {
-			await this.runNotify(this.command, args);
-			this.consecutiveFailures = 0;
-		} catch (error) {
-			this.recordFailure(args, error);
+			await sending;
 		} finally {
-			this.sending = false;
+			if (this.sending === sending) this.sending = undefined;
 		}
 	}
 

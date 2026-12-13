@@ -104,6 +104,54 @@ describe("runSystemdNotify", () => {
 	});
 });
 
+describe("systemd watchdog shutdown", () => {
+	test("sends --stopping after a heartbeat that is still in flight when stop begins", async () => {
+		const sent: string[] = [];
+		let releaseHeartbeat: () => void = () => {
+			// Replaced by the gate promise's resolver below.
+		};
+		const heartbeatGate = new Promise<void>((resolve) => {
+			releaseHeartbeat = resolve;
+		});
+		let heartbeatStarted = false;
+		const service = new SystemdWatchdogService({
+			socketPath: "/run/systemd/notify",
+			intervalMs: 5,
+			command: "/fake/systemd-notify",
+			runNotify: (_command, args) => {
+				sent.push(args[0] ?? "");
+				if (args[0] === "--watchdog" && !heartbeatStarted) {
+					heartbeatStarted = true;
+
+					return heartbeatGate;
+				}
+
+				return Promise.resolve();
+			},
+		});
+		service.start();
+		try {
+			expect(await waitUntil(() => heartbeatStarted)).toBeTrue();
+
+			let stopResolved = false;
+			const stopping = service.stop().then(() => {
+				stopResolved = true;
+			});
+			await Bun.sleep(20);
+			expect(stopResolved).toBeFalse();
+
+			releaseHeartbeat();
+			await stopping;
+
+			expect(stopResolved).toBeTrue();
+			expect(sent).toEqual(["--ready", "--watchdog", "--stopping"]);
+		} finally {
+			releaseHeartbeat();
+			await service.stop();
+		}
+	});
+});
+
 describe("watchdogBackoffMs", () => {
 	test("doubles the interval per consecutive failure, capped at the maximum", () => {
 		expect(watchdogBackoffMs(1_000, 0)).toBe(1_000);
