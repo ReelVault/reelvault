@@ -307,7 +307,7 @@ export class RealtimeService {
 	}
 
 	broadcast<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>): void {
-		this.sendToConnections([...this.registry.getAll()], type, payload, "global");
+		this.sendToConnections(this.registry.getAll(), type, payload, "global");
 	}
 
 	/**
@@ -317,8 +317,7 @@ export class RealtimeService {
 	broadcastToAdmins<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>): void {
 		if (this.registry.count() === 0) return;
 
-		const adminConnections = [...this.registry.getAll()].filter((connection) => connection.isAdmin);
-		this.sendToConnections(adminConnections, type, payload, "admin");
+		this.sendToConnections(this.registry.findAdminConnections(), type, payload, "admin");
 	}
 
 	sendPlaybackCommand(targetSessionId: string, command: PlaybackCommand, senderProfileId?: string): boolean {
@@ -422,15 +421,15 @@ export class RealtimeService {
 	}
 
 	private sendToConnections<E extends RealtimeEventName>(
-		connections: ClientConnection[],
+		connections: Iterable<ClientConnection>,
 		type: E,
 		payload: RealtimePayload<E>,
 		scope: RealtimeScope,
 	): void {
 		// Record first: an event emitted while nobody is connected is exactly
-		// what a later reconnect needs to replay.
+		// what a later reconnect needs to replay. An empty target list still
+		// records the replay entry; dispatch then simply delivers nowhere.
 		const wire = this.serializeMessage(type, payload, scope);
-		if (connections.length === 0) return;
 
 		this.dispatch(connections, wire);
 	}
@@ -512,13 +511,15 @@ export class RealtimeService {
 	/** Sends each socket the wire shape it negotiated, returns how many were delivered. */
 	private dispatch(connections: Iterable<ClientConnection>, wire: RealtimeWireEvent): number {
 		let delivered = 0;
-		// One clock read timestamps every liveness refresh in this fan-out.
-		const at = this.now();
+		// One clock read timestamps every liveness refresh in this fan-out,
+		// taken on the first delivery so a replay-only fan-out reads no clock.
+		let at: number | undefined;
 		// One derivation serves every legacy socket in this fan-out, built only
 		// when a legacy socket is present; the compact form is already
 		// serialized and shared by all compact sockets.
 		let legacy: string | undefined;
 		for (const conn of connections) {
+			at ??= this.now();
 			let message: string;
 			if (conn.compact) {
 				message = wire.compact;

@@ -149,6 +149,43 @@ describe("RealtimeService delivery sockets", () => {
 		expect(viewer.messages).toEqual([]);
 	});
 
+	test("serves connections after a closed socket in a global broadcast and removes the closed socket", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const first = recordingSocket();
+		const closed = recordingSocket();
+		Object.assign(closed.socket, { readyState: 2 });
+		const last = recordingSocket();
+		service.register({ connectionId: "conn-first", userId: "user-1", socket: first.socket });
+		service.register({ connectionId: "conn-closed", userId: "user-2", socket: closed.socket });
+		service.register({ connectionId: "conn-last", userId: "user-3", socket: last.socket });
+
+		service.broadcast("system:ping", {});
+		service.broadcast("system:ping", {});
+
+		const firstPing = {
+			version: 1,
+			type: "system:ping",
+			seq: 1,
+			timestamp: FIXED_TIMESTAMP,
+			data: {},
+			payload: {},
+			occurredAt: FIXED_TIMESTAMP,
+		};
+		const secondPing = {
+			version: 1,
+			type: "system:ping",
+			seq: 2,
+			timestamp: FIXED_TIMESTAMP,
+			data: {},
+			payload: {},
+			occurredAt: FIXED_TIMESTAMP,
+		};
+		expect(first.messages.map((message) => JSON.parse(message))).toEqual([firstPing, secondPing]);
+		expect(last.messages.map((message) => JSON.parse(message))).toEqual([firstPing, secondPing]);
+		expect(closed.messages).toEqual([]);
+		expect(service.getConnectedCount()).toBe(2);
+	});
+
 	test("playback commands reach only connections subscribed to the playback session", () => {
 		const player = recordingSocket();
 		service.register({ connectionId: "conn-player", userId: "user-test", profileId: "profile-test", socket: player.socket });
@@ -1320,6 +1357,79 @@ describe("RealtimeService admin fan-out", () => {
 			{ type: "system.resource_alert", seq: 1, data: { code: "cpu" } },
 		]);
 		expect(lookup.calls).toEqual([]);
+	});
+});
+
+describe("RealtimeService admin fan-out index", () => {
+	test("replays an admin event recorded while no admin was connected to a later admin reconnect", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const viewer = recordingSocket();
+		service.register({ connectionId: "conn-viewer", userId: "user-viewer", socket: viewer.socket });
+
+		service.broadcastToAdmins("system.resource_alert", { code: "cpu" });
+
+		const admin = recordingSocket();
+		service.register({
+			connectionId: "conn-admin",
+			userId: "user-admin",
+			isAdmin: true,
+			socket: admin.socket,
+			resync: { since: 0 },
+		});
+
+		expect(viewer.messages).toEqual([]);
+		expect(admin.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "system.resource_alert",
+				seq: 1,
+				timestamp: FIXED_TIMESTAMP,
+				data: { code: "cpu" },
+				payload: { code: "cpu" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{ type: "resync.complete", version: 1, seq: 1, occurredAt: FIXED_TIMESTAMP },
+		]);
+	});
+
+	test("stops admin events to an unregistered admin socket and resumes them for its replacement socket", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const first = recordingSocket();
+		const second = recordingSocket();
+		const viewer = recordingSocket();
+		service.register({ connectionId: "conn-admin-1", userId: "user-admin-1", isAdmin: true, socket: first.socket });
+		service.register({ connectionId: "conn-admin-2", userId: "user-admin-2", isAdmin: true, socket: second.socket });
+		service.register({ connectionId: "conn-viewer", userId: "user-viewer", socket: viewer.socket });
+
+		service.unregister("conn-admin-1");
+		service.broadcastToAdmins("system.resource_alert", { code: "one" });
+
+		const replacement = recordingSocket();
+		service.register({ connectionId: "conn-admin-1b", userId: "user-admin-1", isAdmin: true, socket: replacement.socket });
+		service.broadcastToAdmins("system.resource_alert", { code: "two" });
+
+		const firstAlert = {
+			version: 1,
+			type: "system.resource_alert",
+			seq: 1,
+			timestamp: FIXED_TIMESTAMP,
+			data: { code: "one" },
+			payload: { code: "one" },
+			occurredAt: FIXED_TIMESTAMP,
+		};
+		const secondAlert = {
+			version: 1,
+			type: "system.resource_alert",
+			seq: 2,
+			timestamp: FIXED_TIMESTAMP,
+			data: { code: "two" },
+			payload: { code: "two" },
+			occurredAt: FIXED_TIMESTAMP,
+		};
+		expect(first.messages).toEqual([]);
+		expect(second.messages.map((message) => JSON.parse(message))).toEqual([firstAlert, secondAlert]);
+		expect(replacement.messages.map((message) => JSON.parse(message))).toEqual([secondAlert]);
+		expect(viewer.messages).toEqual([]);
 	});
 });
 

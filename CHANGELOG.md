@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **Admin and global realtime fanouts stop copying their connection lists** – admin event at 1,000 connections **17.2 → 0.39 µs** (−98%), global broadcast −72…−77%, with identical frames.
 - **Transcode progress parses each stats line once** – the gate returns the parsed values the callback consumes: **213 → 70 ns** per due line (−67%), with identical writes.
 - **Trickplay stops decoding duplicate frames to pad its last sprite** – the last frame is copied into the empty slots: a 30-frame clip drops from 12 spawns to 8 (635 → 476 ms), 60 frames from 18 to 15, with byte-identical sprites and cues.
 - **Keyframe lookups probe once per minute instead of once per 8 seconds** – a 10-minute scrub drops from 60 ffprobe spawns to 10, with unchanged cache memory at its bound and identical picks (exact keyframes at window edges are now found too).

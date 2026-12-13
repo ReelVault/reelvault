@@ -4,6 +4,8 @@ import type { ClientConnection } from "./client.connection";
 export class ConnectionRegistry {
 	private readonly clients = new Map<string, ClientConnection>();
 	private readonly clientsByUser = new Map<string, Set<string>>();
+	/** connectionIds of every admin socket: `isAdmin` is fixed at construction, so this index never goes stale. */
+	private readonly clientsByAdmin = new Set<string>();
 	private readonly clientsByProfile = new Map<string, Set<string>>();
 	/** authSessionId -> connectionId */
 	private readonly clientsByAuthSession = new Map<string, Set<string>>();
@@ -17,6 +19,7 @@ export class ConnectionRegistry {
 	add(client: ClientConnection): void {
 		this.clients.set(client.connectionId, client);
 		this.index(this.clientsByUser, client.userId, client.connectionId);
+		if (client.isAdmin) this.clientsByAdmin.add(client.connectionId);
 		if (client.profileId) this.index(this.clientsByProfile, client.profileId, client.connectionId);
 
 		if (client.sessionId) this.index(this.clientsByAuthSession, client.sessionId, client.connectionId);
@@ -29,6 +32,7 @@ export class ConnectionRegistry {
 
 		this.clients.delete(connectionId);
 		this.removeIndex(this.clientsByUser, client.userId, connectionId);
+		if (client.isAdmin) this.clientsByAdmin.delete(connectionId);
 		if (client.profileId) this.removeIndex(this.clientsByProfile, client.profileId, connectionId);
 
 		if (client.sessionId) this.removeIndex(this.clientsByAuthSession, client.sessionId, connectionId);
@@ -105,6 +109,10 @@ export class ConnectionRegistry {
 
 	findConnectionsByUser(userId: string): ClientConnection[] {
 		return this.collect(this.clientsByUser.get(userId));
+	}
+
+	findAdminConnections(): ClientConnection[] {
+		return this.collect(this.clientsByAdmin);
 	}
 
 	isUserOnline(userId: string): boolean {
