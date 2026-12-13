@@ -15,7 +15,6 @@ import {
 	mediaFileSubtitles,
 	mediaFiles,
 	mediaFileVideoStreams,
-	streamingDurationCache,
 	type TechnicalMediaFileData,
 } from "@/repositories/media/media-files.utils";
 import {
@@ -58,7 +57,6 @@ export async function updateAndRead<F extends string>(mediaFileId: string, body:
 		if (hasValues) await mediaFiles.update({ primaryId: mediaFileId, values, tx });
 		if (qualityChange) await applyMediaFileQualityDelta(qualityChange.libraryId, qualityChange.delta, tx);
 	});
-	forgetStreamingDurations([mediaFileId]);
 
 	return await findByPrimaryId({ primaryId: mediaFileId, fields });
 }
@@ -66,7 +64,6 @@ export async function updateAndRead<F extends string>(mediaFileId: string, body:
 /** Points one media file row at a new path after a host-authorized move or rename. */
 export async function updatePaths(mediaFileId: string, filePath: string, fileName: string): Promise<void> {
 	await mediaFiles.update({ primaryId: mediaFileId, values: { filePath, fileName } });
-	forgetStreamingDurations([mediaFileId]);
 }
 
 /** Deletes the media file rows matching `where`, subtracts them from the library and catalog stats, and returns them. */
@@ -92,10 +89,6 @@ export async function removeMediaFileRows(
 	return rows;
 }
 
-function forgetStreamingDurations(ids: readonly string[]): void {
-	for (const id of ids) streamingDurationCache.delete(id);
-}
-
 export async function deleteAndGetCleanup(mediaFileId: string) {
 	const cleanup = await databaseFactory.transaction(async (tx) => {
 		const result = await findCleanupData(mediaFileId, tx);
@@ -107,7 +100,6 @@ export async function deleteAndGetCleanup(mediaFileId: string) {
 
 		return result;
 	});
-	forgetStreamingDurations([mediaFileId]);
 
 	return cleanup;
 }
@@ -164,7 +156,6 @@ export async function reassign({
 			);
 		}
 	});
-	forgetStreamingDurations([mediaFileId]);
 }
 
 export async function replaceTechnicalData({
@@ -214,7 +205,6 @@ export async function replaceTechnicalData({
 			await applyMediaFileQualityDelta(existing.libraryId, Number(Boolean(data.qualityTag)) - Number(Boolean(existing.qualityTag)), tx);
 		}
 	});
-	forgetStreamingDurations([mediaFileId]);
 }
 
 export async function deleteByLibraryAndPathsAndGetCleanup(libraryId: string, filePaths: string[]) {
@@ -228,7 +218,6 @@ export async function deleteByLibraryAndPathsAndGetCleanup(libraryId: string, fi
 
 		return { cleanup: found, matchingMediaFiles: matches };
 	});
-	forgetStreamingDurations(matchingMediaFiles.map((mediaFile) => mediaFile.id));
 
 	return {
 		...cleanup,
@@ -368,24 +357,17 @@ export async function deleteByLibraryAndPaths({
 }): Promise<void> {
 	if (filePaths.length === 0) return;
 
-	const removedIds = await runInTransaction(tx, async (runTx) => {
+	await runInTransaction(tx, async (runTx) => {
 		const affectedMetadataIds = new Set<string>();
-		const ids: string[] = [];
 		await forEachChunked(filePaths, async (pathChunk) => {
 			const removed = await removeMediaFileRows(
 				and(eq(schema.mediaFiles.libraryId, libraryId), inArray(schema.mediaFiles.filePath, pathChunk)),
 				runTx,
 			);
-			for (const row of removed) {
-				affectedMetadataIds.add(row.metadataId);
-				ids.push(row.id);
-			}
+			for (const row of removed) affectedMetadataIds.add(row.metadataId);
 		});
 		await refreshMediaSummaries([...affectedMetadataIds], runTx);
-
-		return ids;
 	});
-	forgetStreamingDurations(removedIds);
 }
 
 /**
@@ -407,7 +389,6 @@ export async function deleteByIds(ids: string[], tx?: DatabaseTransaction): Prom
 
 		return count;
 	});
-	forgetStreamingDurations(ids);
 
 	return deleted;
 }

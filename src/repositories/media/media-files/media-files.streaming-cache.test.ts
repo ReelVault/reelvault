@@ -8,7 +8,7 @@ import { deleteByIds, deleteByLibraryAndPathsAndGetCleanup, replaceTechnicalData
 
 const db = useTestDatabase();
 
-describe("streaming duration cache", () => {
+describe("streaming duration read", () => {
 	test("serves no duration for a media file removed by id", async () => {
 		const client = db.client();
 		const mediaId = await insertMovieMediaFile(client, "/media/cache-by-id.mkv", "cache-by-id");
@@ -56,5 +56,17 @@ describe("streaming duration cache", () => {
 		});
 
 		expect(await findForStreamingDuration(mediaId)).toEqual({ id: mediaId, duration: 3_600 });
+	});
+
+	test("reads the new duration immediately after a direct duration write", async () => {
+		const client = db.client();
+		const mediaId = await insertMovieMediaFile(client, "/media/cache-direct.mkv", "cache-direct");
+		expect(await findForStreamingDuration(mediaId)).toEqual({ id: mediaId, duration: null });
+
+		await client.update(schema.mediaFiles).set({ duration: 7200 }).where(eq(schema.mediaFiles.id, mediaId));
+		expect(await findForStreamingDuration(mediaId)).toEqual({ id: mediaId, duration: 7200 });
+
+		await client.update(schema.mediaFiles).set({ duration: null }).where(eq(schema.mediaFiles.id, mediaId));
+		expect(await findForStreamingDuration(mediaId)).toEqual({ id: mediaId, duration: null });
 	});
 });

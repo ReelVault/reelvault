@@ -1,7 +1,6 @@
 import type { CreateMediaFile, FieldsConfig, MediaFileFilters, MediaFileSorting, MediaFileWithRelation } from "@reelvault/sdk/common";
 import { eq, getTableColumns, inArray, type SQL, type SQLChunk, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
-import { MINUTE } from "@/config/server/server.constants";
 import type { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -21,7 +20,6 @@ import {
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { groupBy, toMap } from "@/utils/array/array.utils";
-import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 import {
@@ -530,9 +528,3 @@ export type TechnicalMediaFileData = Omit<
 	audioStreams: MediaFileAudioStreamWrite[];
 	subtitles?: MediaFileSubtitleWrite[] | undefined;
 };
-
-export const streamingDurationCache = new MemoryCache<{ id: string; duration: number | null }>({
-	ttlMs: 30 * MINUTE,
-	maxSize: 5000,
-	name: "media-file-streaming-duration",
-});

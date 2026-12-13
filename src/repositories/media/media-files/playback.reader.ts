@@ -20,7 +20,6 @@ import {
 	mediaFileAuditProjection,
 	mediaFileRelationsJson,
 	parseMediaFileWithRelations,
-	streamingDurationCache,
 } from "@/repositories/media/media-files.utils";
 import { findByPrimaryId } from "./queries.reader";
 
@@ -187,18 +186,10 @@ export async function findPlaybackSessionData(
 const streamingDurationFields = parseFields({ fields: "id,duration" });
 
 export async function findForStreamingDuration(mediaFileId: string) {
-	const cached = streamingDurationCache.get(mediaFileId);
-	if (cached) return cached;
-
-	const record = await findByPrimaryId({
+	return await findByPrimaryId({
 		primaryId: mediaFileId,
 		fields: streamingDurationFields,
 	});
-	if (record) {
-		streamingDurationCache.set(mediaFileId, record);
-	}
-
-	return record;
 }
 
 const streamingDiagnosticsFields = parseFields({ fields: "id,fileName,formatName,duration,size,bitRate,videoStreams,audioStreams" });
