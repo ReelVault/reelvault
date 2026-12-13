@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **Compat preview bodies get `dryRun` inserted as text** – **−42%** at 34 KB (82 → 49 µs) and −11…−14% at 225 B, falling back to the old parse path whenever the shape is not provable, with 32 identical inner values.
 - **New-content badges are hoisted per page and skipped where they would be stripped** – the by-ids card pipeline drops **80.6 → 37.8 µs** per 500-row page (−43 µs), list pages −5 µs, with identical badge output.
 - **Playback progress skips the per-file DTO when the response does not include it** – dense 300-row aggregation **−36%** (0.206 → 0.132 ms), with byte-identical responses across 16 scenarios.
 - **Downloads load display data and pins only when returned** – route list **−14%**, detail **−11%**, one statement and ~48 PK probes fewer per page, with 29 identical response scenarios.

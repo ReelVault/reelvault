@@ -1,16 +1,6 @@
 import { isRecord } from "@/utils/types/type.utils";
-import {
-	type Composed,
-	type Dispatch,
-	enc,
-	jsonOf,
-	jsonResponse,
-	moved,
-	NO_BYTES,
-	type Rewrite,
-	targetRequest,
-	withBody,
-} from "./api-1-6.utils";
+import { type Composed, type Dispatch, enc, jsonOf, jsonResponse, moved, NO_BYTES, type Rewrite, targetRequest } from "./api-1-6.utils";
+import { withBody } from "./api-1-6-body.utils";
 
 const DRY_RUN = withBody({ dryRun: true });
 

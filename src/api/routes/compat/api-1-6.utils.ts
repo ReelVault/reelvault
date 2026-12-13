@@ -1,6 +1,7 @@
 import { getSearchParams } from "@/utils/http/http.utils";
 import { logger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
+import type { BodyTransform } from "./api-1-6-body.utils";
 
 /**
  * Backward compatibility for clients that still speak the 1.6 API (the mobile and TV app, and a web page, until
@@ -25,6 +26,11 @@ export interface Target {
 	 */
 	rawQuery?: string | undefined;
 	body?: unknown;
+	/**
+	 * The raw JSON text to send as the body, forwarded as written instead of stringifying `body`. Wins over
+	 * `body` when both are set, exactly as `rawQuery` wins over `query`.
+	 */
+	bodyText?: string | undefined;
 	/** Forward the caller's bytes and content type untouched (an upload), instead of re-encoding `body` as JSON. */
 	raw?: boolean | undefined;
 }
@@ -35,6 +41,11 @@ export interface RequestParts {
 	/** The caller's query substring as sent: after the first `?`, cut at `#`; empty when there is none. */
 	rawQuery: string;
 	body: unknown;
+	/**
+	 * The caller's body bytes decoded as text, never parsed. Absent on hand-built parts, where a transform
+	 * that reads it falls back to the parsed `body`.
+	 */
+	bodyText?: string | undefined;
 	/** The caller's `Cookie` header; some 1.6 routes meant two things and only the cookies tell which. */
 	cookie: string;
 }
@@ -392,15 +403,19 @@ export function nextUpRewrites(from: string, flag: "rejected" | "rewatch"): Rewr
 /** One decoder for every legacy body; constructing one per request is measurable waste on uploads. */
 const bodyDecoder = new TextDecoder();
 
-/** Parsed JSON body, or `undefined` when the request carries none (or something that is not JSON). */
-export function parseBody(bytes: ArrayBuffer): unknown {
-	const text = bodyDecoder.decode(bytes);
+/** Parsed JSON text, or `undefined` when the text is empty (or something that is not JSON). */
+function parseBodyText(text: string): unknown {
 	if (text === "") return undefined;
 	try {
 		return JSON.parse(text);
 	} catch {
 		return undefined;
 	}
+}
+
+/** Parsed JSON body, or `undefined` when the request carries none (or something that is not JSON). */
+export function parseBody(bytes: ArrayBuffer): unknown {
+	return parseBodyText(bodyDecoder.decode(bytes));
 }
 
 /** The caller's parts, plus the body once a route has actually read it. Peeking never parses. */
@@ -435,11 +450,20 @@ export function lazyRequestParts(
 ): LazyRequestParts {
 	let parsedBody: unknown;
 	let bodyParsed = false;
+	let decodedText: string | undefined;
 	let parsedQuery: URLSearchParams | undefined;
 	let parsedCookie: string | undefined;
+	const decodeBody = (): string => {
+		decodedText ??= bodyDecoder.decode(bytes);
+
+		return decodedText;
+	};
 	const parts: RequestParts = {
 		params,
 		rawQuery: sliceRawQuery(url),
+		get bodyText(): string {
+			return decodeBody();
+		},
 		get cookie(): string {
 			parsedCookie ??= typeof cookie === "string" ? cookie : cookie();
 
@@ -452,7 +476,7 @@ export function lazyRequestParts(
 		},
 		get body(): unknown {
 			if (!bodyParsed) {
-				parsedBody = parseBody(bytes);
+				parsedBody = parseBodyText(decodeBody());
 				bodyParsed = true;
 			}
 
@@ -545,11 +569,13 @@ function targetUrl(sourceUrl: string, target: Target): string {
 
 export function targetRequest(source: Request, target: Target, upload: ArrayBuffer, options: TargetRequestOptions = {}): Request {
 	const url = targetUrl(source.url, target);
-	const hasBody = target.body !== undefined;
+	const hasBody = target.body !== undefined || target.bodyText !== undefined;
 	const unchanged = hasBody && options.callerBody !== undefined && target.body === options.callerBody;
 	let payload: string | ArrayBuffer | null = null;
 	if (!target.raw) {
-		if (unchanged) {
+		if (target.bodyText !== undefined) {
+			payload = target.bodyText;
+		} else if (unchanged) {
 			payload = upload;
 		} else if (hasBody) {
 			payload = JSON.stringify(target.body);
@@ -609,8 +635,8 @@ interface MovedOptions {
 	as?: LegacyMethod;
 	/** The 1.7 query; the caller's own by default. */
 	query?: (parts: RequestParts) => Record<string, string> | undefined;
-	/** The 1.7 body; the caller's own by default. */
-	body?: (parts: RequestParts) => unknown;
+	/** The 1.7 body; the caller's own by default. A `BodyTransform` may answer with raw JSON text instead of parsing. */
+	body?: ((parts: RequestParts) => unknown) | BodyTransform;
 	/** Forward the caller's bytes untouched (an upload). */
 	raw?: boolean;
 	reply?: Rewrite["reply"] | undefined;
@@ -662,8 +688,12 @@ export function moved(method: LegacyMethod, from: string, to: string, options: M
 		to: (parts) => {
 			const targetMethod = options.as ?? method;
 			let body: unknown;
-			if (options.body) {
+			let bodyText: string | undefined;
+			if (typeof options.body === "function") {
 				body = options.body(parts);
+			} else if (options.body) {
+				bodyText = options.body.bodyText(parts);
+				if (bodyText === undefined) body = options.body.body(parts);
 			} else if (BODY_METHODS.has(targetMethod) && options.raw !== true) {
 				// The caller's own body, forwarded untouched by `targetRequest`; a raw upload never
 				// reads it, so it never decodes it either.
@@ -675,14 +705,10 @@ export function moved(method: LegacyMethod, from: string, to: string, options: M
 				path: fillPath(to, parts),
 				...(options.query ? { query: options.query(parts) } : { rawQuery: parts.rawQuery }),
 				body,
+				bodyText,
 				raw: options.raw,
 			};
 		},
 		...(options.reply ? { reply: options.reply } : {}),
 	};
-}
-
-/** The caller's body with `extra` merged over it (an object body only). */
-export function withBody(extra: Record<string, unknown>): (parts: RequestParts) => unknown {
-	return (parts) => ({ ...(isRecord(parts.body) ? parts.body : {}), ...extra });
 }

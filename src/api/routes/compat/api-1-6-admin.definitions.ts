@@ -17,8 +17,8 @@ import {
 	type Rewrite,
 	successReply,
 	targetRequest,
-	withBody,
 } from "./api-1-6.utils";
+import { withBody } from "./api-1-6-body.utils";
 import { composeDashboardView } from "./api-1-6-dashboard.utils";
 
 const DRY_RUN = withBody({ dryRun: true });
