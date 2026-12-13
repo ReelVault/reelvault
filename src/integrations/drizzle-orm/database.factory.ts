@@ -152,6 +152,8 @@ export class DatabaseFactory {
 	private readonly memoryOverrideKiB: number | undefined;
 	private readonly databaseSizeOverrideBytes: number | undefined;
 	private txSqlite: Database | null = null;
+	/** Set before the connections close so a second `shutdown()` (e.g. a test helper's `afterEach` after a manual close) is a no-op. */
+	private closed = false;
 	private txDb: DatabaseType | null = null;
 	private readonly als = new AsyncLocalStorage<TransactionContext>();
 	/** The FIFO lock shared by transactions and queued writes. */
@@ -779,6 +781,9 @@ export class DatabaseFactory {
 	}
 
 	shutdown() {
+		if (this.closed) return;
+		this.closed = true;
+
 		try {
 			// SQLite's recommended shutdown hook: refreshes statistics for tables
 			// whose data changed enough to make the current stats misleading.

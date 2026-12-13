@@ -201,4 +201,17 @@ describe("database mmap refresh via optimize", () => {
 
 		expect(pragmaValue(factory, "mmap_size")).toBe(67_108_864);
 	});
+
+	// bun:sqlite tolerates a repeated close(), so "closes nothing again" is the invariant
+	// that distinguishes an idempotent shutdown from a merely unthrowing one.
+	test("a second shutdown closes nothing again", () => {
+		const factory = createFactory(1_024 * 1_024);
+		const closeSpy = spyOn(factory.sqlite, "close");
+
+		expect(factory.shutdown()).toBeUndefined();
+		expect(factory.shutdown()).toBeUndefined();
+
+		expect(closeSpy).toHaveBeenCalledTimes(1);
+		closeSpy.mockRestore();
+	});
 });
