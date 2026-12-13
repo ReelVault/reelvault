@@ -144,6 +144,7 @@
 
 ### Performance
 
+- **NFO lookup stops re-reading library policy for every file** – the scanner and ingest worker pass the already-loaded path-policy entries down, and candidate names resolve against one directory listing: movie-with-NFO **63 → 5.0 µs (−92%)**, TV episode **65 → 6.7 µs (−90%)**. Real ingest now pays zero policy queries per file; 17 golden rows identical.
 - **The people search index stops storing a second copy of every name** — `people_fts` is now an external-content table over `people` with canonical maintenance triggers, and boot repair converts a legacy index and rebuilds it idempotently: **−14.1 MiB** (−71% of the index), rebuild **~3.8× faster**, person writes **−13…−28%**; 278-query search parity is bit-exact (bm25 included) before and after mutation cycles, and an orphaned index is rebuilt before it can be queried.
 - **A library scan frees each root's results before walking the next root** — roots are deduped and consumed as they complete instead of all arrays being retained until the end. Peak transient retention on 200k files: **200,000 → 60,000 entries**, peak RSS median **−18.6 MiB (−15%)**; admitted files and per-file stats are identical, and the only order change is proven unobservable for outcomes.
 - **Keyset pages hydrate only the rows they return** — the lookahead row still decides `hasMore` and the next cursor but is no longer hydrated; page contents and every cursor string are identical.

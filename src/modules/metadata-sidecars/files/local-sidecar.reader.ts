@@ -1,7 +1,7 @@
 import type { ExternalIdentifiers } from "@reelvault/sdk/plugin";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
 import type { CanonicalSidecarDocument } from "@/modules/metadata-sidecars/sidecar.types";
-import { type LocalNfoChain, locateLocalNfoChain } from "./local-nfo.locator";
+import { type LocalNfoChain, type LocalNfoLookupOptions, locateLocalNfoChain } from "./local-nfo.locator";
 import { invalidateSidecarDocumentCache, readCachedSidecarDocument } from "./local-sidecar-document.cache";
 
 export { invalidateSidecarDocumentCache };
@@ -32,8 +32,12 @@ export interface SidecarMetadataHint {
  * undefined when the file has no sidecar documents — callers must fall back
  * to filename-parsed identity.
  */
-export async function readSidecarMetadataHint(videoPath: string, kind: "movie" | "tv_show"): Promise<SidecarMetadataHint | undefined> {
-	const chain = await locateLocalNfoChain(videoPath, kind);
+export async function readSidecarMetadataHint(
+	videoPath: string,
+	kind: "movie" | "tv_show",
+	options?: LocalNfoLookupOptions,
+): Promise<SidecarMetadataHint | undefined> {
+	const chain = await locateLocalNfoChain(videoPath, kind, options);
 
 	if (kind === "movie") return await readMovieHint(chain);
 

@@ -1,9 +1,11 @@
 import { serverConfig } from "@/config/server/server.config";
 import type { SkippedMediaFile } from "@/modules/scanner/scanner.types";
+import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
 import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { replaceChapters } from "@/services/media/media-files/chapters.service";
 import { invalidateCatalogListsInBackground } from "@/utils/cache/response-body.cache";
 import { assertFound, toDomainError } from "@/utils/errors/domain.errors";
+import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
 import type { ApplicationContext } from "@/utils/safe-execute/task-context.types";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { toTaskSchedulingOptions } from "@/workers/utils/task-scheduling.mapper";
@@ -69,6 +71,27 @@ async function recordIngestSkip(
 	};
 }
 
+/**
+ * The NFO policy fields of this task's already-loaded library, in the shape the
+ * locator resolves per file. Snapshot semantics: taken from the library as
+ * loaded here, so a policy change after this load applies from the next scan.
+ * Inactive paths are dropped, matching findActiveLibraryPaths.
+ */
+function nfoPathPolicyEntries(library: LocalLibraryWithRelations): LibraryPathPolicies[] {
+	return library.paths
+		.filter((path) => path.isActive)
+		.map((path) => ({
+			id: path.id,
+			libraryId: path.libraryId,
+			path: path.path,
+			isActive: path.isActive,
+			nfoLookupDepth: path.nfoLookupDepth ?? null,
+			nfoCaseInsensitive: path.nfoCaseInsensitive ?? null,
+			libraryNfoLookupDepth: library.nfoLookupDepth ?? null,
+			libraryNfoCaseInsensitive: library.nfoCaseInsensitive ?? null,
+		}));
+}
+
 export async function ingestMediaFileTask(
 	data: MediaFileIngestData,
 	context: ApplicationContext,
@@ -86,6 +109,7 @@ export async function ingestMediaFileTask(
 			scheduling: taskScheduling,
 			libraryId: data.libraryId,
 			libraryPaths: library.paths.map((path) => path.path),
+			pathPolicyEntries: nfoPathPolicyEntries(library),
 		});
 		if (!mediaFile) {
 			if (data.fromFinding) await dependencies.deleteScanFinding(data.libraryId, data.filePath);

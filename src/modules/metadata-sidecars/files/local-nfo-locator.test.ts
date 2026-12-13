@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -199,6 +199,95 @@ describe("locateLocalNfoChain name matching and caching", () => {
 		expect((await locateLocalNfoChain(join(dir, "cached.mkv"), "movie")).movieDocument).toBe(nfo);
 		invalidateLocalNfoDirectoryCache(dir);
 		expect((await locateLocalNfoChain(join(dir, "cached.mkv"), "movie")).movieDocument).toBeUndefined();
+	});
+});
+
+describe("locateLocalNfoChain with threaded policy entries", () => {
+	test("stops the upward series search at the threaded lookup depth", async () => {
+		const series = join(root, "Depth Show (2025)");
+		const season = join(series, "Season 01");
+		mkdirSync(season, { recursive: true });
+		writeFileSync(join(season, "E01.mkv"), "x");
+		const grandParentDocument = join(root, "tvshow.nfo");
+		writeFileSync(grandParentDocument, "x");
+		const video = join(season, "E01.mkv");
+		const entriesAt = (depth: number) => [
+			{
+				id: "p1",
+				libraryId: "l1",
+				path: root,
+				isActive: true,
+				nfoLookupDepth: depth,
+				nfoCaseInsensitive: null,
+				libraryNfoLookupDepth: null,
+				libraryNfoCaseInsensitive: null,
+			},
+		];
+
+		expect((await locateLocalNfoChain(video, "tv_show", { pathPolicyEntries: entriesAt(2) })).seriesDocument).toBeUndefined();
+		expect((await locateLocalNfoChain(video, "tv_show", { pathPolicyEntries: entriesAt(3) })).seriesDocument).toBe(grandParentDocument);
+	});
+
+	test("still checks the episode directory itself at a threaded depth of 0", async () => {
+		const series = join(root, "Zero Depth Show (2025)");
+		const season = join(series, "Season 01");
+		mkdirSync(season, { recursive: true });
+		writeFileSync(join(season, "E01.mkv"), "x");
+		const localSeriesDocument = join(season, "tvshow.nfo");
+		writeFileSync(localSeriesDocument, "x");
+		writeFileSync(join(series, "tvshow.nfo"), "x");
+		const entries = [
+			{
+				id: "p1",
+				libraryId: "l1",
+				path: root,
+				isActive: true,
+				nfoLookupDepth: 0,
+				nfoCaseInsensitive: null,
+				libraryNfoLookupDepth: null,
+				libraryNfoCaseInsensitive: null,
+			},
+		];
+
+		expect((await locateLocalNfoChain(join(season, "E01.mkv"), "tv_show", { pathPolicyEntries: entries })).seriesDocument).toBe(
+			localSeriesDocument,
+		);
+	});
+
+	test("matches a mixed-case NFO only when the threaded entries enable case-insensitive names", async () => {
+		const dir = join(root, "Entry Case Film (2026)");
+		mkdirSync(dir, { recursive: true });
+		const video = join(dir, "case.film.mkv");
+		writeFileSync(video, "x");
+		writeFileSync(join(dir, "CASE.FILM.NFO"), "x");
+		const entriesAt = (caseInsensitive: boolean) => [
+			{
+				id: "p1",
+				libraryId: "l1",
+				path: root,
+				isActive: true,
+				nfoLookupDepth: null,
+				nfoCaseInsensitive: caseInsensitive,
+				libraryNfoLookupDepth: null,
+				libraryNfoCaseInsensitive: null,
+			},
+		];
+
+		expect((await locateLocalNfoChain(video, "movie", { pathPolicyEntries: entriesAt(true) })).movieDocument).toBe(
+			join(dir, "CASE.FILM.NFO"),
+		);
+		expect((await locateLocalNfoChain(video, "movie", { pathPolicyEntries: entriesAt(false) })).movieDocument).toBeUndefined();
+	});
+
+	test("returns paths under a symlinked video directory", async () => {
+		const realDir = join(root, "Linked Real (2026)");
+		mkdirSync(realDir, { recursive: true });
+		writeFileSync(join(realDir, "symlinked.film.mkv"), "x");
+		writeFileSync(join(realDir, "movie.nfo"), "x");
+		const linkDir = join(root, "Linked Alias (2026)");
+		symlinkSync(realDir, linkDir, "dir");
+
+		expect((await locateLocalNfoChain(join(linkDir, "symlinked.film.mkv"), "movie")).movieDocument).toBe(join(linkDir, "movie.nfo"));
 	});
 });
 

@@ -17,7 +17,9 @@ import type {
 	SkippedMediaFile,
 } from "@/modules/scanner/scanner.types";
 import { resolveLocalVideoTitle } from "@/modules/scanner/utils/local-video-title.utils";
+import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { loadPathPolicyEntries } from "@/services/policies/library-policy.service";
 import { CancellationError, throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createInFlightCache } from "@/utils/cache/memory.cache";
 import { DomainError, toDomainError } from "@/utils/errors/domain.errors";
@@ -42,6 +44,13 @@ export interface ProcessRunOptions {
 	libraryId?: string | undefined;
 	/** Library roots tell a file in a folder from one lying directly in a library. */
 	libraryPaths?: readonly string[] | undefined;
+	/**
+	 * Library-path policy entries the caller loaded once for the batch, threaded
+	 * into the NFO lookup so it pays no per-file policy query. A batch snapshot:
+	 * an admin policy change mid-scan applies to the next scan. Omit and the
+	 * processor loads the entries once for this file's NFO lookup.
+	 */
+	pathPolicyEntries?: readonly LibraryPathPolicies[] | undefined;
 }
 
 /** Identity the scanner needs from a metadata match. */
@@ -83,16 +92,26 @@ class MediaFileProcessor {
 	 * Sidecar-first: NFO documents next to the video carry a trustworthy
 	 * identity. Failure degrades to filename-parsed identity, never aborts.
 	 */
-	private async readSidecarHint(filePath: string, libraryType: "movie" | "tv_show"): Promise<SidecarMetadataHint | undefined> {
+	private async readSidecarHint(
+		filePath: string,
+		libraryType: "movie" | "tv_show",
+		pathPolicyEntries: readonly LibraryPathPolicies[] | undefined,
+	): Promise<SidecarMetadataHint | undefined> {
 		// A name is set on purpose, so the ids it names win over the NFO's.
-		const sidecar = await this.readNfoHint(filePath, libraryType);
+		const sidecar = await this.readNfoHint(filePath, libraryType, pathPolicyEntries);
 
 		return withPathIdentifiers(sidecar, extractPathProviderIds(titlePathParts(filePath, libraryType)));
 	}
 
-	private async readNfoHint(filePath: string, libraryType: "movie" | "tv_show"): Promise<SidecarMetadataHint | undefined> {
+	private async readNfoHint(
+		filePath: string,
+		libraryType: "movie" | "tv_show",
+		pathPolicyEntries: readonly LibraryPathPolicies[] | undefined,
+	): Promise<SidecarMetadataHint | undefined> {
 		try {
-			return await readSidecarMetadataHint(filePath, libraryType);
+			const entries = pathPolicyEntries ?? (await loadPathPolicyEntries());
+
+			return await readSidecarMetadataHint(filePath, libraryType, { pathPolicyEntries: entries });
 		} catch (error) {
 			this.logger.warn("Failed to read local sidecar identity — falling back to filename parsing", { filePath, error });
 		}
@@ -107,7 +126,14 @@ class MediaFileProcessor {
 		options: ProcessRunOptions = {},
 	): Promise<ProcessedMediaFileWithMarkers | SkippedMediaFile | null> {
 		// The flags change the result, so a call only shares a run started with the same ones.
-		const key = JSON.stringify([filePath, libraryType, skipExistingLookup, options.libraryId ?? null, options.libraryPaths ?? null]);
+		const key = JSON.stringify([
+			filePath,
+			libraryType,
+			skipExistingLookup,
+			options.libraryId ?? null,
+			options.libraryPaths ?? null,
+			options.pathPolicyEntries ?? null,
+		]);
 
 		return await this.processingFiles.getOrRun(key, () => this.processOnce(libraryType, filePath, skipExistingLookup, options));
 	}
@@ -252,9 +278,10 @@ class MediaFileProcessor {
 					signal,
 					scheduling,
 					libraryId: options.libraryId,
+					pathPolicyEntries: options.pathPolicyEntries,
 				});
 
-			const sidecar = await this.readSidecarHint(filePath, recognition.type);
+			const sidecar = await this.readSidecarHint(filePath, recognition.type, options.pathPolicyEntries);
 			const [probeResult, metadataResult] = await Promise.allSettled([
 				this.probeOrSkip(filePath, fileName, signal),
 				this.metadataMatcher.checkMetadata({
@@ -315,6 +342,7 @@ class MediaFileProcessor {
 		signal,
 		scheduling,
 		libraryId,
+		pathPolicyEntries,
 	}: {
 		filePath: string;
 		fileName: string;
@@ -323,9 +351,10 @@ class MediaFileProcessor {
 		signal?: AbortSignal | undefined;
 		scheduling?: TaskSchedulingOptions | undefined;
 		libraryId?: string | undefined;
+		pathPolicyEntries?: readonly LibraryPathPolicies[] | undefined;
 	}): Promise<ProcessedMediaFileWithMarkers | SkippedMediaFile | null> {
 		const [sidecar, probe] = await Promise.all([
-			this.readSidecarHint(filePath, recognition.type),
+			this.readSidecarHint(filePath, recognition.type, pathPolicyEntries),
 			this.probeOrSkip(filePath, fileName, signal),
 		]);
 		if (!probe) return { skipReason: "probe_failed", fileName };

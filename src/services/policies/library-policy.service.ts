@@ -173,8 +173,10 @@ export async function resolveScanMaxDepth(filePath: string): Promise<number> {
 	);
 }
 
-export async function resolveNfoLookupDepth(filePath: string): Promise<number> {
-	return await resolvePathPolicy(
+/** NFO lookup depth for one path against entries loaded once; a loaded-once failure reads as the default depth. */
+export function nfoLookupDepthForPath(entries: readonly LibraryPathPolicies[], filePath: string): number {
+	return pickPathPolicy(
+		entries,
 		filePath,
 		3,
 		(entry) => entry.nfoLookupDepth,
@@ -182,11 +184,21 @@ export async function resolveNfoLookupDepth(filePath: string): Promise<number> {
 	);
 }
 
-export async function resolveNfoCaseInsensitive(filePath: string): Promise<boolean> {
-	return await resolvePathPolicy(
+/** NFO case-insensitive matching for one path against entries loaded once; a loaded-once failure reads as the platform default. */
+export function nfoCaseInsensitiveForPath(entries: readonly LibraryPathPolicies[], filePath: string): boolean {
+	return pickPathPolicy(
+		entries,
 		filePath,
 		process.platform === "win32" || process.platform === "darwin",
 		(entry) => entry.nfoCaseInsensitive,
 		(entry) => entry.libraryNfoCaseInsensitive,
 	);
+}
+
+export async function resolveNfoLookupDepth(filePath: string): Promise<number> {
+	return nfoLookupDepthForPath(await loadPathPolicyEntries(), filePath);
+}
+
+export async function resolveNfoCaseInsensitive(filePath: string): Promise<boolean> {
+	return nfoCaseInsensitiveForPath(await loadPathPolicyEntries(), filePath);
 }

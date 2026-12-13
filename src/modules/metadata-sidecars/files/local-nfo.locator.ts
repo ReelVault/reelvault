@@ -12,7 +12,13 @@ import {
 	UNPADDED_SEASON_NFO,
 } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
 import { readSeasonFolderNumber } from "@/modules/recognition/utils/recognition.utils";
-import { resolveNfoCaseInsensitive, resolveNfoLookupDepth } from "@/services/policies/library-policy.service";
+import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
+import {
+	nfoCaseInsensitiveForPath,
+	nfoLookupDepthForPath,
+	resolveNfoCaseInsensitive,
+	resolveNfoLookupDepth,
+} from "@/services/policies/library-policy.service";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { fileExists } from "@/utils/filesystem/file.utils";
 import { getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
@@ -27,6 +33,14 @@ export interface LocalNfoChain {
 export interface LocalNfoLookupOptions {
 	/** Overrides the platform default; lets tests exercise both name-matching modes anywhere. */
 	readonly caseInsensitive?: boolean | undefined;
+	/**
+	 * Library-path policy entries loaded once by the caller for a whole batch
+	 * (the scanner), resolved synchronously instead of two DB queries per
+	 * file. A batch snapshot: an admin policy change mid-scan applies to the
+	 * next scan, not to files already being located. Omit to resolve both
+	 * policies from the database for this one file.
+	 */
+	readonly pathPolicyEntries?: readonly LibraryPathPolicies[] | undefined;
 }
 
 export interface DirectoryNames {
@@ -123,15 +137,12 @@ function foldedNames(directory: string, names: DirectoryNames): Map<string, stri
 }
 
 /**
- * Resolves a candidate path to the directory entry that actually exists. An
+ * Resolves one candidate name against an already-loaded directory listing. An
  * exact match keeps the requested spelling; a case-insensitive match returns
  * the on-disk name, so callers stat a real path on a case-sensitive filesystem.
  */
-async function resolveDirectoryEntry(candidate: string, caseInsensitive: boolean): Promise<string | undefined> {
-	const directory = dirname(candidate);
-	const names = await listDirectoryNames(directory);
+function resolveListedEntry(directory: string, names: DirectoryNames, candidate: string, caseInsensitive: boolean): string | undefined {
 	const name = basename(candidate);
-	if (names === undefined) return (await fileExists(candidate)) ? candidate : undefined;
 	if (names.exact.has(name)) return candidate;
 	if (!caseInsensitive) return undefined;
 
@@ -156,16 +167,22 @@ export async function locateLocalNfoChain(
 	const directory = dirname(videoPath);
 	const baseName = getFileNameWithoutExt(videoPath);
 	const lowerBaseName = baseName.toLowerCase();
-	const [resolvedDepth, resolvedCaseInsensitive] = await Promise.all([
-		resolveNfoLookupDepth(videoPath),
-		resolveNfoCaseInsensitive(videoPath),
-	]);
+	const entries = options?.pathPolicyEntries;
+	let resolvedDepth: number;
+	let resolvedCaseInsensitive: boolean;
+	if (entries === undefined) {
+		[resolvedDepth, resolvedCaseInsensitive] = await Promise.all([resolveNfoLookupDepth(videoPath), resolveNfoCaseInsensitive(videoPath)]);
+	} else {
+		resolvedDepth = nfoLookupDepthForPath(entries, videoPath);
+		resolvedCaseInsensitive = nfoCaseInsensitiveForPath(entries, videoPath);
+	}
 	const lookupDepth = boundLookupDepth(resolvedDepth);
 	const caseInsensitive = options?.caseInsensitive ?? resolvedCaseInsensitive;
 
 	if (kind === "movie") {
 		return {
 			movieDocument: await firstExisting(
+				directory,
 				[
 					join(directory, `${baseName}.nfo`),
 					join(directory, `${lowerBaseName}.nfo`),
@@ -185,6 +202,7 @@ export async function locateLocalNfoChain(
 
 	return {
 		episodeDocument: await firstExisting(
+			directory,
 			[
 				join(directory, `${baseName}.nfo`),
 				join(directory, `${lowerBaseName}.nfo`),
@@ -194,6 +212,7 @@ export async function locateLocalNfoChain(
 			caseInsensitive,
 		),
 		seasonDocument: await firstExisting(
+			directory,
 			[
 				...(paddedSeasonName ? [join(directory, paddedSeasonName)] : []),
 				join(directory, UNPADDED_SEASON_NFO),
@@ -211,10 +230,24 @@ function boundLookupDepth(depth: number): number {
 	return Math.min(MAX_SERIES_LOOKUP_DEPTH, Math.max(1, Math.trunc(depth)));
 }
 
-async function firstExisting(candidates: string[], caseInsensitive: boolean): Promise<string | undefined> {
+/**
+ * The first candidate present in `directory`, resolved against one listing of
+ * that directory. A failed listing falls back to a per-candidate exists check
+ * for this call only, exactly as a failed readdir did per candidate before.
+ */
+async function firstExisting(directory: string, candidates: readonly string[], caseInsensitive: boolean): Promise<string | undefined> {
+	const names = await listDirectoryNames(directory);
+	if (names !== undefined) {
+		for (const candidate of candidates) {
+			const resolved = resolveListedEntry(directory, names, candidate, caseInsensitive);
+			if (resolved) return resolved;
+		}
+
+		return undefined;
+	}
+
 	for (const candidate of candidates) {
-		const resolved = await resolveDirectoryEntry(candidate, caseInsensitive);
-		if (resolved) return resolved;
+		if (await fileExists(candidate)) return candidate;
 	}
 
 	return undefined;
@@ -229,9 +262,15 @@ async function findUpwards(
 ): Promise<string | undefined> {
 	let directory = startDirectory;
 	for (let depth = 0; depth < maxDepth; depth++) {
+		const names = await listDirectoryNames(directory);
 		for (const fileName of fileNames) {
-			const resolved = await resolveDirectoryEntry(join(directory, fileName), caseInsensitive);
-			if (resolved) return resolved;
+			const candidate = join(directory, fileName);
+			if (names !== undefined) {
+				const resolved = resolveListedEntry(directory, names, candidate, caseInsensitive);
+				if (resolved) return resolved;
+			} else if (await fileExists(candidate)) {
+				return candidate;
+			}
 		}
 
 		const parent = dirname(directory);

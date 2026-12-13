@@ -48,6 +48,19 @@ describe("local NFO locator policies", () => {
 		expect((await locateLocalNfoChain(video, "tv_show")).seriesDocument).toBe(grandParentDocument);
 	});
 
+	test("a lookup depth of 1 stops before the parent series document", async () => {
+		const root = tempDir();
+		const video = seedSeries(root);
+		const parentDocument = join(root, "Show (2020)", "tvshow.nfo");
+		writeFileSync(parentDocument, "x");
+
+		policyDepth = 1;
+		expect((await locateLocalNfoChain(video, "tv_show")).seriesDocument).toBeUndefined();
+
+		policyDepth = 2;
+		expect((await locateLocalNfoChain(video, "tv_show")).seriesDocument).toBe(parentDocument);
+	});
+
 	test("the resolved case policy matches a differently cased NFO without host defaults", async () => {
 		const root = tempDir();
 		const directory = join(root, "Case Film (2020)");
