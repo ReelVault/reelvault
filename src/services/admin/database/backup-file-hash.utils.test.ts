@@ -23,3 +23,17 @@ test("returns the whole-file digest and byte count for a multi-chunk backup", as
 		removeTreeSync(root);
 	}
 });
+
+test("a backup whose bytes never arrive is refused at the read deadline instead of waiting forever", async () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-backup-hash-fifo-"));
+	try {
+		// A FIFO with no writer: the first read never returns a chunk, the
+		// same shape as a dead mount holding one read open.
+		const path = join(root, "backup.sqlite");
+		await Bun.spawn(["mkfifo", path]).exited;
+
+		await expect(hashBackupFile(path, 20)).rejects.toMatchObject({ name: "PromiseTimeoutError" });
+	} finally {
+		removeTreeSync(root);
+	}
+});
