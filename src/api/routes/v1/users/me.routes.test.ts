@@ -349,7 +349,7 @@ test("GET /me/playback-progress answers the title progress and no rating value f
 	expect(body).not.toHaveProperty("ratingValue");
 });
 
-test("GET /me/playback-progress projects the requested progress keys and answers the full aggregate without fields", async () => {
+test("GET /me/playback-progress projects the requested progress keys and answers the core aggregate without fields", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMovieMediaFile(client(), "/media/progress-fields.mkv", "meta-progress-fields");
 	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
@@ -365,11 +365,83 @@ test("GET /me/playback-progress projects the requested progress keys and answers
 	expect(await full.json()).toEqual({
 		status: "unwatched",
 		progress: null,
-		fileProgress: {},
 		completedEpisodes: 0,
 		totalEpisodes: 0,
-		episodes: {},
 	});
+});
+
+test("GET /me/playback-progress answers only the core keys by default and adds the asked fileProgress or episodes fragment", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/progress-include.mkv", "meta-progress-include");
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+	});
+	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
+	const read = async (query: string) => {
+		const response = await app.handle(
+			new Request(`http://localhost/me/playback-progress?metadataId=meta-progress-include${query}`, { headers }),
+		);
+		const body = (await response.json()) as {
+			status: string;
+			completedEpisodes: number;
+			totalEpisodes: number;
+			fileProgress?: Record<string, { status: string; progress: { position: number } | null }>;
+			episodes?: Record<string, unknown>;
+		};
+
+		return { status: response.status, body, keys: Object.keys(body).toSorted() };
+	};
+
+	const plain = await read("");
+	const withFiles = await read("&include=fileProgress");
+	const withEpisodes = await read("&include=episodes");
+
+	expect({
+		status: plain.status,
+		plainKeys: plain.keys,
+		plainStatus: plain.body.status,
+		plainCounts: [plain.body.completedEpisodes, plain.body.totalEpisodes],
+		fileKeys: withFiles.keys,
+		fileProgressOnlyKey: Object.keys(withFiles.body.fileProgress ?? {}),
+		fileStatus: Object.values(withFiles.body.fileProgress ?? {})[0]?.status,
+		filePosition: Object.values(withFiles.body.fileProgress ?? {})[0]?.progress?.position,
+		fileCounts: [withFiles.body.completedEpisodes, withFiles.body.totalEpisodes],
+		episodeKeys: withEpisodes.keys,
+		episodes: withEpisodes.body.episodes,
+		episodeCounts: [withEpisodes.body.completedEpisodes, withEpisodes.body.totalEpisodes],
+	}).toEqual({
+		status: 200,
+		plainKeys: ["completedEpisodes", "progress", "status", "totalEpisodes"],
+		plainStatus: "in_progress",
+		plainCounts: [0, 0],
+		fileKeys: ["completedEpisodes", "fileProgress", "progress", "status", "totalEpisodes"],
+		fileProgressOnlyKey: [fileId],
+		fileStatus: "in_progress",
+		filePosition: 400,
+		fileCounts: [0, 0],
+		episodeKeys: ["completedEpisodes", "episodes", "progress", "status", "totalEpisodes"],
+		episodes: {},
+		episodeCounts: [0, 0],
+	});
+});
+
+test("GET /me/playback-progress refuses an unknown include name with validation.invalid_include", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	const response = await app.handle(
+		new Request("http://localhost/me/playback-progress?metadataId=meta-progress-include&include=bogus", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
 });
 
 test("PUT /me/ratings/:metadataId stores the loved bucket and returns it on the DTO", async () => {

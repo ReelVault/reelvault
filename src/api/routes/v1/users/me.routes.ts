@@ -6,7 +6,7 @@ import {
 	InsightsRangeSchema,
 	MeNavigationSchema,
 	MePermissionsSchema,
-	MetadataPlaybackProgressSchema,
+	MetadataPlaybackProgressItemSchema,
 	PaginatedResponseSchema,
 	ProfileInsightsSchema,
 	ProjectedResponseSchema,
@@ -68,6 +68,21 @@ const WATCHED_HISTORY_RELATIONS = ["metadata", "episode", "season", "backdrop"] 
 function pruneWatchedHistoryRow<T extends object>(row: T, includes: ReadonlySet<string>): T {
 	const base = { ...row };
 	for (const relation of WATCHED_HISTORY_RELATIONS) {
+		if (!includes.has(relation)) Reflect.deleteProperty(base, relation);
+	}
+
+	return base;
+}
+
+/** The `include` values the playback-progress read accepts; every relation is off by default. */
+const PLAYBACK_PROGRESS_INCLUDE_NAMES: ReadonlySet<string> = new Set(["fileProgress", "episodes"]);
+
+/** Relation keys dropped from the aggregate unless the matching include was asked for. */
+const PLAYBACK_PROGRESS_RELATIONS = ["fileProgress", "episodes"] as const;
+
+function prunePlaybackProgress<T extends object>(progress: T, includes: ReadonlySet<string>): T {
+	const base = { ...progress };
+	for (const relation of PLAYBACK_PROGRESS_RELATIONS) {
 		if (!includes.has(relation)) Reflect.deleteProperty(base, relation);
 	}
 
@@ -187,17 +202,23 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	)
 	.get(
 		"/playback-progress",
-		async ({ query, profile }) => await playbackProgressService.getPlaybackProgress(query.metadataId, requireProfileId(profile), query),
+		async ({ query, profile }) => {
+			const includes = parseMetadataIncludes(query.include, PLAYBACK_PROGRESS_INCLUDE_NAMES);
+			const progress = await playbackProgressService.getPlaybackProgress(query.metadataId, requireProfileId(profile), query);
+
+			return prunePlaybackProgress(progress, includes);
+		},
 		{
 			query: t.Composite([
 				FieldsSchema,
+				IncludeQuerySchema,
 				t.Object({ metadataId: t.String({ minLength: 1, maxLength: 128, description: "Title to read the progress of." }) }),
 			]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: ProjectedResponseSchema(MetadataPlaybackProgressSchema) },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: ProjectedResponseSchema(MetadataPlaybackProgressItemSchema) },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				description:
-					"Retrieve playback progress for a specific title, including per-file saved progress resolved server-side (fileProgress).",
+					"Retrieve playback progress for a specific title. The status and counts are answered by default; `include` adds only its own fragment: `fileProgress` or `episodes`. An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)
