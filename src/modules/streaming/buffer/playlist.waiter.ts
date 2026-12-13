@@ -22,6 +22,17 @@ function neverSettles(): Promise<never> {
 /** How often a wait looks for a process that is still being spawned. */
 const PROCESS_LOOKUP_MS = 25;
 
+/**
+ * How often the cushion wait re-reads the playlist. A poll is a cache-hit
+ * playlist read measured at ~15 µs CPU tight-loop (~87 µs marginal inside
+ * this loop including the timer/stat machinery, interleaved `cpuUsage`):
+ * polling every 50 ms instead of 250 ms costs ~+0.48 ms of read CPU
+ * (~+2.8 ms all-in) per 2 s cushion worst case (40 vs 8 polls) while
+ * cutting the average detection quantization for the second segment from
+ * ~125 ms to ~25 ms on the first playlist after every start/seek.
+ */
+const CUSHION_POLL_MS = 50;
+
 /** Placeholder unregister used until `registerWaiter` replaces it synchronously (no await in between). */
 const noopUnregister = () => {
 	// intentionally empty
@@ -216,10 +227,7 @@ export class PlaylistWaiter {
 				// Playlist may be in the middle of being updated on disk
 			}
 
-			// The playlist is written one segment at a time (seconds apart), so a
-			// 250 ms poll still catches a new segment promptly while doing ~8×
-			// fewer reads than the original 20 ms tick over the 2 s cushion window.
-			await delay(250, signal);
+			await delay(CUSHION_POLL_MS, signal);
 		}
 
 		if (this.store.get(sessionId)) this.cushionedSessions.add(sessionId);

@@ -17,6 +17,8 @@ import { PlaylistWaiter } from "./playlist.waiter";
 const root = join(tmpdir(), `reelvault-playlist-waiter-${Date.now()}`);
 /** The cushion window the waiter uses after the playlist appears. */
 const CUSHION_MS = 2_000;
+const ONE_SEGMENT_PLAYLIST = "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n";
+const TWO_SEGMENT_PLAYLIST = "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n#EXTINF:4.0,\nseg_1.m4s\n";
 const spawnedProcs: Bun.Subprocess[] = [];
 
 function fakeProcess(exitCode: number | null): Bun.Subprocess {
@@ -50,6 +52,42 @@ function createWaiter(caseName: string, options: { session?: { exitCode: number 
 	const waiter = new PlaylistWaiter(store, reservations, (_sessionId, fileName) => join(dir, fileName), 4);
 
 	return { waiter, dir, process, store };
+}
+
+/**
+ * Appends the second segment inside the `afterReads`-th cushion read, so detection
+ * lands on the next read regardless of timer jitter; the elapsed time then pins
+ * the poll interval itself (`afterReads` ticks).
+ */
+async function detectSecondSegmentAfterReads(caseName: string, afterReads: number): Promise<{ reads: number; elapsedMs: number }> {
+	const { waiter, dir } = createWaiter(caseName, { session: { exitCode: null } });
+	await mkdir(dir, { recursive: true });
+	const playlistPath = join(dir, "playlist.m3u8");
+	await writeFile(playlistPath, ONE_SEGMENT_PLAYLIST);
+	const cushion = stubMethod(systemResourcesService, "scaledTimeoutMs", () => CUSHION_MS);
+	const originalRead = playlistFileCache.read.bind(playlistFileCache);
+	let reads = 0;
+	const readSpy = stubMethod(
+		playlistFileCache,
+		"read",
+		async (sessionId: string, path: string, segmentDuration: number, generation?: number) => {
+			reads += 1;
+			const result = await originalRead(sessionId, path, segmentDuration, generation);
+			if (reads === afterReads) await writeFile(playlistPath, TWO_SEGMENT_PLAYLIST);
+
+			return result;
+		},
+	);
+	const started = Date.now();
+
+	try {
+		await waiter.waitForPlaylist("s1", 60_000, () => Promise.resolve(false));
+	} finally {
+		readSpy.restore();
+		cushion.restore();
+	}
+
+	return { reads, elapsedMs: Date.now() - started };
 }
 
 async function cleanUp(): Promise<void> {
@@ -135,7 +173,7 @@ describe("playlist waiter", () => {
 		expect(Date.now() - started).toBeLessThan(CUSHION_MS / 2);
 	});
 
-	test("returns on two segments with only a few reads of the growing playlist", async () => {
+	test("returns on two segments inside the cushion window", async () => {
 		const { waiter, dir } = createWaiter("cushion-polls", { session: { exitCode: null } });
 		await mkdir(dir, { recursive: true });
 		const playlistPath = join(dir, "playlist.m3u8");
@@ -166,7 +204,8 @@ describe("playlist waiter", () => {
 			cushion.restore();
 		}
 
-		expect(reads).toBeLessThanOrEqual(5);
+		expect(reads).toBeGreaterThanOrEqual(14);
+		expect(reads).toBeLessThanOrEqual(18);
 		expect(Date.now() - started).toBeLessThan(CUSHION_MS);
 	});
 
@@ -251,6 +290,29 @@ describe("playlist waiter when storage is degraded or the client disconnects", (
 		controller.abort(reason);
 
 		await expect(waiter.waitForPlaylist("s1", 60_000, () => Promise.resolve(false), controller.signal)).rejects.toBe(reason);
+	});
+});
+
+describe("playlist waiter cushion poll quantization", () => {
+	afterAll(cleanUp);
+
+	test("detects the second segment on the third read when it lands after the second", async () => {
+		const { reads, elapsedMs } = await detectSecondSegmentAfterReads("quantize-2", 2);
+
+		expect(reads).toBe(3);
+		// Two 50 ms ticks put detection at ~100 ms; a 250 ms tick would land at ~500 ms.
+		expect(elapsedMs).toBeGreaterThanOrEqual(90);
+		expect(elapsedMs).toBeLessThan(300);
+	});
+
+	test("detects the second segment on the fifteenth read when it lands after the fourteenth", async () => {
+		const { reads, elapsedMs } = await detectSecondSegmentAfterReads("quantize-14", 14);
+
+		expect(reads).toBe(15);
+		// Fourteen 50 ms ticks put detection at ~700 ms; a 250 ms tick would
+		// exhaust the 2 s cushion at 8 reads, a 20 ms tick would arrive at ~280 ms.
+		expect(elapsedMs).toBeGreaterThanOrEqual(600);
+		expect(elapsedMs).toBeLessThan(1_000);
 	});
 });
 

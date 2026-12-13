@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **The playlist cushion is detected on a 50 ms tick instead of 250 ms** – **143.6 → 30.4 ms** mean detection (−113 ms), at ~+2.8 ms CPU per worst-case cushion.
 - **A seek waits on a 25 ms grid instead of 100 ms** – **−37.5 ms** on average when the process becomes ready mid-window, with identical decisions and errors.
 - **The facet cache is weighed and RAM-scaled** – keyword-heavy fills drop from **303.8 → 49.9 MiB** retained (−84%), with identical facet values.
 - **The log-tail cache keeps only the raw lines** – **6.74 → 2.53 MiB** retained per window (−62%) and a weighed budget, at ~+1–2.5 ms per admin query.
