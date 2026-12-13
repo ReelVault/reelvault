@@ -3,10 +3,11 @@ import { join } from "node:path";
 import type { Logger } from "@reelvault/sdk";
 import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
+import type { DownloadQuality, DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/process/ffmpeg.process";
 import { readArtifactsVolumeForPath } from "@/modules/artifacts/artifacts-budget.utils";
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
@@ -92,12 +93,18 @@ export async function findDownloadSource(mediaFileId: string) {
 	return await mediaRepository.findDownloadSourceById(mediaFileId);
 }
 
+/** Tells the owning profile a download reached its new state; call only after the state write commits. */
+export function emitDownloadUpdated(profileId: string, jobId: string, state: DownloadStatus): void {
+	realtimeService.sendToProfile(profileId, "download:updated", { jobId, state });
+}
+
 /** Fails a download whose source media file disappeared — retrying cannot bring it back. */
 export async function failMissingSource(
 	download: Pick<DownloadRow, "id" | "profileId" | "mediaFileId" | "quality" | "fileName">,
 ): Promise<boolean> {
 	if (!(await downloadsRepository.failIfActive(download.id, "download.media_missing"))) return false;
 
+	emitDownloadUpdated(download.profileId, download.id, "failed");
 	pluginEventBus.publish("download.failed", {
 		downloadId: download.id,
 		profileId: download.profileId,
@@ -208,6 +215,7 @@ export async function cancelIfDownloadAccessRevoked(pending: PendingDownload, co
 	if (!denialCode) return false;
 	if (!(await downloadsRepository.cancelIfActive(pending.row.id, denialCode))) return false;
 
+	emitDownloadUpdated(pending.row.profileId, pending.row.id, "cancelled");
 	context.logger.warn("Cancelled a download whose access was revoked after it was queued", {
 		downloadId: pending.row.id,
 		profileId: pending.row.profileId,
@@ -285,6 +293,7 @@ export async function runClaimedDownload(
 
 		const exitCode = await runFfmpeg(context, {
 			downloadId: row.id,
+			profileId: row.profileId,
 			filePath,
 			durationSeconds,
 			quality: row.quality,
@@ -370,6 +379,7 @@ function runFfmpeg(
 	context: DownloadRunContext,
 	params: {
 		downloadId: string;
+		profileId: string;
 		filePath: string;
 		durationSeconds: number;
 		quality: DownloadQuality;
@@ -379,7 +389,7 @@ function runFfmpeg(
 		abortProcess: () => void;
 	},
 ): Promise<number | null> {
-	const { downloadId, filePath, durationSeconds, quality, outputPath, options, processState, abortProcess } = params;
+	const { downloadId, profileId, filePath, durationSeconds, quality, outputPath, options, processState, abortProcess } = params;
 	// Aborted after load but before spawn — a cancellation can arrive while the output is prepared.
 	if (processState.aborted || options.signal?.aborted) {
 		return Promise.reject(new DomainError("conflict", "Download aborted before start", { code: "downloads.aborted" }));
@@ -407,9 +417,14 @@ function runFfmpeg(
 				if (wholePercent === reportedPercent) return;
 
 				reportedPercent = wholePercent;
-				reportProgress(context, downloadId, percent, "Download progress persistence failed", () =>
-					downloadsRepository.update(downloadId, { progressPercent: percent }),
-				);
+				reportProgress(context, downloadId, percent, "Download progress persistence failed", async () => {
+					await downloadsRepository.update(downloadId, { progressPercent: percent });
+					realtimeService.sendToProfile(profileId, "download:progress", {
+						jobId: downloadId,
+						percent: wholePercent,
+						state: "processing",
+					});
+				});
 				reportProgress(context, downloadId, percent, "Download progress callback failed", async () => {
 					await options.updateProgress?.(percent);
 				});
@@ -528,6 +543,7 @@ async function finalizeDownload(params: {
 
 		return;
 	}
+	emitDownloadUpdated(profileId, downloadId, "completed");
 	pluginEventBus.publish("download.completed", { downloadId, profileId, mediaFileId });
 	await Promise.all([
 		notifyDownloadCompleted({ downloadId, profileId, mediaFileId, fileName, logger }),
@@ -611,6 +627,7 @@ async function failFinalizing(params: {
 }): Promise<void> {
 	const { downloadId, profileId, mediaFileId, quality, outputPath, partialPath, errorText } = params;
 	if (await downloadsRepository.failIfActive(downloadId, errorText)) {
+		emitDownloadUpdated(profileId, downloadId, "failed");
 		pluginEventBus.publish("download.failed", { downloadId, profileId, mediaFileId, reason: errorText });
 		// awaits: sequential — this run's partial goes unconditionally, then a final-path leftover goes unless shared
 		await deleteDownloadOutput(partialPath);

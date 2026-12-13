@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Downloads report over the socket** - `download:progress` and `download:updated` carry the job id, whole percent and state, so a client stops polling the list.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
 - **The watchlist reports its per-type totals** - `GET /me/watchlist` carries `counts` with the movie and show totals of the filtered list.
 - **A playback session reports its media duration** - `PlaybackSessionSummary` carries nullable `durationSeconds` next to the position.

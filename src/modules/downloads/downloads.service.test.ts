@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
-import { spawn } from "bun";
+import { sleep, spawn } from "bun";
 import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -10,6 +10,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { FFmpegBuilder } from "@/integrations/ffmpeg/args/ffmpeg.builder";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
@@ -271,6 +272,49 @@ function fakeFfmpeg(exitCode: number | null, onRun?: (outputPath: string) => Pro
 
 					await onRun?.(outputPath);
 					exitHandler?.(proc, exitCode, null);
+				})(),
+			);
+
+			return proc;
+		}
+	}
+
+	spies.push(spyOn(ffMpegService, "create").mockImplementation(() => new FakeBuilder()));
+}
+
+/** Like `fakeFfmpeg`, but emits the given ffmpeg progress times before writing the artifact and exiting 0. */
+function fakeFfmpegWithProgress(times: string[]): void {
+	class FakeBuilder extends FFmpegBuilder {
+		private progressHandler: Parameters<FFmpegBuilder["onProgress"]>[0] | undefined;
+		private exitHandler: Parameters<FFmpegBuilder["onExit"]>[0] | undefined;
+		override input() {
+			return this;
+		}
+		override outputArgs() {
+			return this;
+		}
+		override onProgress(handler: NonNullable<Parameters<FFmpegBuilder["onProgress"]>[0]>) {
+			this.progressHandler = handler;
+
+			return this;
+		}
+		override onExit(handler: NonNullable<Parameters<FFmpegBuilder["onExit"]>[0]>) {
+			this.exitHandler = handler;
+
+			return this;
+		}
+		override run(outputPath: string) {
+			const progressHandler = this.progressHandler;
+			const exitHandler = this.exitHandler;
+			const proc = spawn({ cmd: ["true"], stdout: "ignore", stderr: "pipe" });
+			detach(
+				(async () => {
+					for (const time of times) {
+						progressHandler?.({ frame: 0, fps: 0, time, speed: "0x" });
+						await sleep(25);
+					}
+					writeFileSync(outputPath, "video-bytes");
+					exitHandler?.(proc, 0, null);
 				})(),
 			);
 
@@ -2201,5 +2245,80 @@ describe("DownloadsService.listAllPage", () => {
 		});
 		expect(listing.data).toHaveLength(1);
 		expect(listing.data[0]).toMatchObject({ status: "failed" });
+	});
+});
+
+describe("DownloadsService realtime frames", () => {
+	const connectionIds: string[] = [];
+
+	afterEach(() => {
+		for (const connectionId of connectionIds.splice(0)) realtimeService.unregister(connectionId);
+	});
+
+	function connectProfile(connectionId: string, profileId: string): string[] {
+		const messages: string[] = [];
+		connectionIds.push(connectionId);
+		realtimeService.register({
+			connectionId,
+			userId: "user-1",
+			profileId,
+			socket: {
+				send: (message: string) => {
+					messages.push(message);
+
+					return 1;
+				},
+				close: () => undefined,
+			},
+		});
+
+		return messages;
+	}
+
+	function framesOf(messages: string[]): Array<{ type: string; data: Record<string, unknown> }> {
+		return messages.map((message) => {
+			const frame: { type: string; data: Record<string, unknown> } = JSON.parse(message);
+
+			return { type: frame.type, data: frame.data };
+		});
+	}
+
+	test("reports one download progress frame per whole percent step", async () => {
+		const owner = connectProfile("conn-progress-owner", "profile-1");
+		await insertDownload({ id: "dl-progress" });
+		// 36s of 3600s is 1%; 36.9s stays at 1%; 72s is 2%.
+		fakeFfmpegWithProgress(["00:00:36.00", "00:00:36.90", "00:01:12.00"]);
+
+		await downloadsService.process("dl-progress");
+		await waitFor(() => framesOf(owner).filter((frame) => frame.type === "download:progress").length === 2);
+
+		expect(framesOf(owner).filter((frame) => frame.type === "download:progress")).toEqual([
+			{ type: "download:progress", data: { jobId: "dl-progress", percent: 1, state: "processing" } },
+			{ type: "download:progress", data: { jobId: "dl-progress", percent: 2, state: "processing" } },
+		]);
+	});
+
+	test("reports the completed state in a download updated frame", async () => {
+		const owner = connectProfile("conn-terminal-owner", "profile-1");
+		await insertDownload({ id: "dl-terminal" });
+		fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, "video-bytes"));
+
+		await downloadsService.process("dl-terminal");
+
+		expect(framesOf(owner).filter((frame) => frame.type === "download:updated")).toEqual([
+			{ type: "download:updated", data: { jobId: "dl-terminal", state: "completed" } },
+		]);
+		expect(await downloadsRepository.findById("dl-terminal")).toMatchObject({ status: "completed" });
+	});
+
+	test("sends a download update only to the owning profile", async () => {
+		const owner = connectProfile("conn-routing-owner", "profile-1");
+		const other = connectProfile("conn-routing-other", "profile-2");
+		await insertDownload({ id: "dl-routing", status: "processing" });
+
+		await downloadsService.markFailed("dl-routing", "download.ffmpeg_failed");
+
+		expect(framesOf(owner)).toEqual([{ type: "download:updated", data: { jobId: "dl-routing", state: "failed" } }]);
+		expect(other).toEqual([]);
 	});
 });

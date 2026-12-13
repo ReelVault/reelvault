@@ -21,6 +21,7 @@ import {
 	type DownloadRunContext,
 	type DownloadRunOptions,
 	discardStaleDownloadOutput,
+	emitDownloadUpdated,
 	failMissingSource,
 	findDownloadSource,
 	getStorageQuota,
@@ -452,6 +453,7 @@ class DownloadsService {
 			throw completedDownloadCancel();
 		}
 
+		if (row.status !== "cancelled") emitDownloadUpdated(cancelled.profileId, cancelled.id, "cancelled");
 		this.killInFlight(downloadId);
 		await deleteDownloadFile(cancelled);
 
@@ -503,6 +505,7 @@ class DownloadsService {
 		if (!row) return;
 		if (!(await downloadsRepository.failIfActive(downloadId, errorCode))) return;
 
+		emitDownloadUpdated(row.profileId, row.id, "failed");
 		this.killInFlight(downloadId);
 		await deleteDownloadFile(row);
 		detach(this.promoteQueued(row.profileId));
