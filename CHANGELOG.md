@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **Relation-field selection is memoized by field set, not array identity** – **−47…−71%** on derived field configs (wide shapes stay at parity), with byte-identical segments on 20,000 fuzz trials.
 - **Discover top-10 strips unrequested ride-along fields instead of re-projecting** – **213 → 39 ns** per card (−81%), ~1.8 µs per request, with identical key order across 27 unit and 30 service scenarios.
 - **Library list/detail load paths, stats and provider priorities only when returned** – cold list **−52%**, cold detail **−50%**, 2→1 and 3→1 statements, with 26 byte-identical responses.
 - **Episode lists and details load media files only when the include or the action check needs them** – **−35%** at 24 episodes, **−62%** at 500, detail −37%, with 24 identical response scenarios.

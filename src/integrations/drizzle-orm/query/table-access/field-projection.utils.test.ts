@@ -3,7 +3,7 @@ import { eq, getTableColumns } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { pickColumnsCached, selectManyWithFields } from "./field-projection.utils";
+import { fieldsSegment, pickColumnsCached, selectManyWithFields } from "./field-projection.utils";
 import { defineTableAccess } from "./table-access.factory";
 
 const db = useTestDatabase();
@@ -62,6 +62,34 @@ describe("selectManyWithFields projection identity", () => {
 		expect(Object.keys(after[0] ?? {}).toSorted()).toEqual(["id", "name"]);
 		expect(after[0]?.id).toBe("g1");
 		expect(after[0]?.name).toBe("Drama");
+	});
+});
+
+describe("fieldsSegment", () => {
+	test("returns the literal canonical segment for empty, single, reordered, duplicated, unicode and spaced spellings", () => {
+		const cases: Array<readonly [string[], string]> = [
+			[[], ""],
+			[["id"], "id"],
+			[["name", "id"], "id,name"],
+			[["id", "name", "id", "name", "id"], "id,name"],
+			[["éclair", "apple", "éclair", "🍿pop", "apple", "한국어", "zebra"], "apple,zebra,éclair,한국어,🍿pop"],
+			[[" name", "name", " name", "name ", "name"], " name,name,name "],
+			[["genres.name", "id", "genres.id", "cast.data.name", "genres.name"], "cast.data.name,genres.id,genres.name,id"],
+		];
+
+		for (const [fields, segment] of cases) {
+			expect(fieldsSegment(fields)).toBe(segment);
+		}
+	});
+
+	test("a pushed field is reflected in the segment on the next read", () => {
+		const fields = ["name", "id"];
+
+		expect(fieldsSegment(fields)).toBe("id,name");
+
+		fields.push("stableKey", "name");
+
+		expect(fieldsSegment(fields)).toBe("id,name,stableKey");
 	});
 });
 

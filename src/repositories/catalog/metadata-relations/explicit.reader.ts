@@ -3,6 +3,7 @@ import { and, eq, inArray, type SQL } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
+import { fieldsSegment } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { loadNamedRelation } from "@/integrations/drizzle-orm/utils/named-relation.reader";
 import { MemoryCache } from "@/utils/cache/memory.cache";
@@ -311,22 +312,33 @@ async function loadLockedFields(client: RelationClient, idsJson: string): Promis
 }
 
 /**
- * Per-fields-array memo of each relation's requested subfields.
- * `parseFields` returns a fresh wrapper per call but shares one `fields`
- * array across them, so the array is the stable key (the same WeakMap
- * pattern as `pickColumnsCached`); a hand-built config gets a fresh array
- * per call and simply never hits. The memoized sets are only read
- * downstream (`selectColumns`, `nestedRelationFields`).
+ * Per-segment memo of each relation's requested subfields, keyed by the
+ * sorted-unique segment of the fields array (`fieldsSegment`, computed once
+ * per array and shared with the projection cache). Cursor/offset pages and
+ * required-field augmentation mint a fresh array per request, so an
+ * array-identity key missed on every derived config and paid a filter+map
+ * scan per relation; the segment is a pure function of the array contents,
+ * so reordered, duplicated and derived spellings of one projection share
+ * one entry and one set instance. The bound evicts the oldest segment; a
+ * miss simply recomputes. The memoized sets are only read downstream
+ * (`selectColumns`, `nestedRelationFields`).
  */
-const relationFieldsCache = new WeakMap<object, Map<string, Set<string> | undefined>>();
+const RELATION_FIELDS_CACHE_MAX_ENTRIES = 256;
+
+const relationFieldsBySegment = new Map<string, Map<string, Set<string> | undefined>>();
 
 function relationFields<F extends string>(fields: FieldsConfig<F> | undefined, relation: string): Set<string> | undefined {
 	if (!fields?.fields.length) return undefined;
 
-	let byRelation = relationFieldsCache.get(fields.fields);
+	const segment = fieldsSegment(fields.fields);
+	let byRelation = relationFieldsBySegment.get(segment);
 	if (!byRelation) {
+		if (relationFieldsBySegment.size >= RELATION_FIELDS_CACHE_MAX_ENTRIES) {
+			const oldest = relationFieldsBySegment.keys().next().value;
+			if (oldest !== undefined) relationFieldsBySegment.delete(oldest);
+		}
 		byRelation = new Map();
-		relationFieldsCache.set(fields.fields, byRelation);
+		relationFieldsBySegment.set(segment, byRelation);
 	}
 	if (byRelation.has(relation)) return byRelation.get(relation);
 

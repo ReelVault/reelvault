@@ -240,3 +240,56 @@ describe("explicit relation rows on repeat calls", () => {
 		expect(backdropImages).toEqual([]);
 	});
 });
+
+describe("explicit relation rows across derived fields configs", () => {
+	test("a derived config appending id keeps the seeded genre columns", async () => {
+		await seedTitles();
+		const client = factory.getClient();
+		const parsed = parseFields({ fields: "title,genres.name" });
+		const cursor = { ...parsed, fields: [...parsed.fields, "id"] };
+		const offset = {
+			fields: [...parsed.fields, "id"],
+			relations: parsed.relations,
+			imageTypes: parsed.imageTypes,
+			__original: parsed.__original,
+		};
+		const reordered = { fields: ["id", "genres.name", "genres.name", "title"], relations: {} };
+
+		for (const fields of [cursor, offset, reordered]) {
+			const [, , genres] = await loadJunctionRows(client, ["meta-related"], fields, (rel) => shouldLoadRelation(fields, rel, false));
+
+			expect(genres).toHaveLength(1);
+			expect(genres[0]?.metadataId).toBe("meta-related");
+			expect(genres[0]?.data.name).toBe("Drama");
+			expect(Object.keys(genres[0]?.data ?? {}).toSorted()).toEqual(["createdAt", "id", "name", "stableKey", "updatedAt"]);
+		}
+	});
+
+	test("a derived config adding a nested relation beyond its stale original returns the seeded genre columns", async () => {
+		await seedTitles();
+		const client = factory.getClient();
+		const parsed = parseFields({ fields: "id,title" });
+		const { _mask: _droppedMask, _fieldSet: _droppedFieldSet, ...base } = parsed;
+		const derived = { ...base, fields: [...base.fields, "genres.name", "genres.name"] };
+
+		const [, , genres] = await loadJunctionRows(client, ["meta-related"], derived, (rel) => shouldLoadRelation(derived, rel, false));
+
+		expect(genres).toHaveLength(1);
+		expect(genres[0]?.metadataId).toBe("meta-related");
+		expect(genres[0]?.data.name).toBe("Drama");
+		expect(Object.keys(genres[0]?.data ?? {}).toSorted()).toEqual(["createdAt", "id", "name", "stableKey", "updatedAt"]);
+	});
+
+	test("an empty fields config returns every seeded genre column", async () => {
+		await seedTitles();
+		const client = factory.getClient();
+		const fields = parseFields({});
+
+		const [, , genres] = await loadJunctionRows(client, ["meta-related"], fields, () => true);
+
+		expect(genres).toHaveLength(1);
+		expect(genres[0]?.metadataId).toBe("meta-related");
+		expect(genres[0]?.data.name).toBe("Drama");
+		expect(Object.keys(genres[0]?.data ?? {}).toSorted()).toEqual(["createdAt", "id", "name", "stableKey", "updatedAt"]);
+	});
+});
