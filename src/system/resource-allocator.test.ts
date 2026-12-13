@@ -264,6 +264,42 @@ describe("ResourceAllocator alerts", () => {
 	});
 });
 
+describe("ResourceAllocator shutdown", () => {
+	useAllocatorFixture();
+
+	test("a snapshot still being collected at shutdown is not stored and raises no alert", async () => {
+		let releaseReadings: (metrics: ReturnType<typeof metricsAt>) => void = () => {
+			// Replaced by the gate promise's resolver below.
+		};
+		let readingStarted = false;
+		const readings = new Promise<ReturnType<typeof metricsAt>>((resolve) => {
+			releaseReadings = resolve;
+		});
+		const allocator = new ResourceAllocator(() => {
+			readingStarted = true;
+
+			return readings;
+		});
+		allocators.push(allocator);
+		const published: string[] = [];
+		allocator.registerAlertListener((alert) => {
+			published.push(alert.code);
+		});
+
+		systemSettingsStore.setRuntimeValue("system.resources.monitoringEnabled", true);
+		const initializing = allocator.initialize();
+		expect(readingStarted).toBeTrue();
+
+		await allocator.shutdown();
+		releaseReadings(metricsAt(50, 96, 50));
+		await initializing;
+
+		expect(allocator.getCurrentSnapshot()).toBeUndefined();
+		expect(allocator.getRecentAlerts()).toEqual([]);
+		expect(published).toEqual([]);
+	});
+});
+
 // The settings store is process-global — never leak overrides into other test files.
 afterEach(() => systemSettingsStore.clearRuntimeValues());
 

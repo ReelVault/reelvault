@@ -123,12 +123,21 @@ export class ResourceAllocator {
 		return workerConcurrencyCeiling(workerId);
 	}
 
+	/** The live shutdown flag, re-read after an await: `shutdown()` may have run while a collection was in flight. */
+	private hasShutdownBegun(): boolean {
+		return this.isShutdown;
+	}
+
 	private async collectSnapshot(): Promise<void> {
 		if (this.collecting || this.isShutdown) return;
 
 		this.collecting = true;
 		try {
 			const { cpuUsedPercent, memory, disk } = await this.readMetrics();
+			// A snapshot collected after the allocator's shutdown step began must
+			// not be written or turned into alerts.
+			if (this.hasShutdownBegun()) return;
+
 			const activeStreams = this.getActiveStreams();
 			const workers = this.getActiveWorkers();
 			const pressure = calculatePressure(cpuUsedPercent, memory.percent, disk.percent);
@@ -146,6 +155,7 @@ export class ResourceAllocator {
 
 			// The cadence guard lives in flushToDatabase, so there is one clock read.
 			await this.flushToDatabase(false);
+			if (this.hasShutdownBegun()) return;
 
 			for (const alert of thresholdAlerts(this.currentSnapshot)) this.createAlert(alert);
 		} catch (error) {
