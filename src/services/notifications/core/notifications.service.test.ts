@@ -288,6 +288,30 @@ describe("notificationsService new episode batch", () => {
 			expect.objectContaining({ type: "new_episode", data: expect.objectContaining({ seasonNumber: 2, episodeNumber: 4 }) }),
 		]);
 	});
+
+	test("announces the same episode again after the notification write fails", async () => {
+		await insertMetadata(db.client(), {
+			id: "meta-retry",
+			stableKey: "meta-retry",
+			title: "Retry Show",
+			type: "tv_show",
+			releaseDate: "2020-01-01",
+		});
+		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "meta-retry" });
+		const episode = { metadataId: "meta-retry", showTitle: "Retry Show", seasonNumber: 3, episodeNumber: 7 };
+		const failingInsert = stubMethod(notificationsRepository, "createBatch", () => Promise.reject(new Error("notification insert failed")));
+		stubs.push(failingInsert);
+
+		await expect(notificationsService.notifyNewEpisode(episode)).rejects.toMatchObject({ category: "internal" });
+		failingInsert.restore();
+		expect(await storedNotifications()).toEqual([]);
+
+		await notificationsService.notifyNewEpisode(episode);
+
+		expect(await storedNotifications()).toEqual([
+			expect.objectContaining({ type: "new_episode", data: expect.objectContaining({ seasonNumber: 3, episodeNumber: 7 }) }),
+		]);
+	});
 });
 
 describe("notificationsService.getPage", () => {

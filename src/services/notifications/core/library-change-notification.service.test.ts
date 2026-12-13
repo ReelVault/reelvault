@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { libraryChangeNotificationService } from "./library-change-notification.service";
+import { notificationsService } from "./notifications.service";
 
 const db = useTestDatabase();
 
@@ -95,5 +97,26 @@ describe("libraryChangeNotificationService", () => {
 		await libraryChangeNotificationService.notifyChanges(input);
 
 		expect(await selectNotifications(db.client())).toHaveLength(2);
+	});
+
+	test("reports the same scan result again after the administrator write fails", async () => {
+		const libraryId = `library-${crypto.randomUUID()}`;
+		const input = { libraryId, newFilePaths: ["/media/retried.mkv"], changedMediaFileIds: [] };
+		const failingWrite = stubMethod(notificationsService, "createForAdministrators", () => {
+			throw new Error("notification write failed");
+		});
+
+		try {
+			await libraryChangeNotificationService.notifyChanges(input);
+		} finally {
+			failingWrite.restore();
+		}
+		expect(await selectNotifications(db.client())).toHaveLength(0);
+
+		await libraryChangeNotificationService.notifyChanges(input);
+
+		const rows = await selectNotifications(db.client());
+		expect(rows).toHaveLength(2);
+		expect(rows[0]).toMatchObject({ type: "library_added", link: "/admin/libraries" });
 	});
 });
