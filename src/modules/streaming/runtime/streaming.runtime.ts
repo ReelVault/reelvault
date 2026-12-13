@@ -102,6 +102,12 @@ export async function listMinePlaybackSessions(profileId: string | undefined) {
 				positionSeconds: session.lastPositionSeconds ?? null,
 				durationSeconds: media?.duration ?? null,
 				paused: session.lastPaused ?? null,
+				metadataId: media?.metadataId ?? null,
+				releaseDate: media?.releaseDate ?? null,
+				bitRate: media?.bitRate ?? null,
+				episodeTitle: media?.episodeTitle ?? null,
+				episodeNumber: media?.episodeNumber ?? null,
+				seasonNumber: media?.seasonNumber ?? null,
 			};
 		}),
 	};

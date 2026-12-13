@@ -390,18 +390,42 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	);
 
 /** The caller's own playback sessions: the remote-control page. */
+const MY_SESSIONS_INCLUDE_NAMES: ReadonlySet<string> = new Set(["display"]);
+
+/** Title display fields of a session row, answered only with `include=display`. */
+const MY_SESSION_DISPLAY_KEYS = ["metadataId", "releaseDate", "bitRate", "episodeTitle", "episodeNumber", "seasonNumber"] as const;
+
 export const mePlaybackSessionsRoutes = new Elysia({ prefix: "/me/playback-sessions", tags: ["Playback Sessions"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.guard({ auth: true, profileRequired: true })
-	.get("/", async ({ profile }) => await listMinePlaybackSessions(profile?.id), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: MyPlaybackSessionsResponseSchema },
-		detail: {
-			operationId: "listMePlaybackSessions",
-			summary: "List my playback sessions",
-			description: "List the calling profile's active playback sessions (remote-control page).",
+	.get(
+		"/",
+		async ({ profile, query }) => {
+			const included = parseMetadataIncludes(query.include, MY_SESSIONS_INCLUDE_NAMES);
+			const page = await listMinePlaybackSessions(profile?.id);
+			if (included.has("display")) return page;
+
+			return {
+				data: page.data.map((row) => {
+					const result = { ...row };
+					for (const key of MY_SESSION_DISPLAY_KEYS) Reflect.deleteProperty(result, key);
+
+					return result;
+				}),
+			};
 		},
-	})
+		{
+			query: t.Composite([IncludeQuerySchema]),
+			response: { ...ROUTE_ERRORS.AUTH, 200: MyPlaybackSessionsResponseSchema },
+			detail: {
+				operationId: "listMePlaybackSessions",
+				summary: "List my playback sessions",
+				description:
+					"List the calling profile's active playback sessions (remote-control page). Each row is the session summary by default; `include=display` adds the title id, release date, bit rate and the episode's title, number and season. An unknown include value answers 400 `validation.invalid_include`.",
+			},
+		},
+	)
 	.post(
 		"/bulk-delete",
 		async ({ profile }) => {

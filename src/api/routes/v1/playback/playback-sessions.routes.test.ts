@@ -196,6 +196,25 @@ test("a session on a file with a known duration reports that duration", async ()
 	expect(body.data[0]?.durationSeconds).toBe(5421);
 });
 
+test("the title's display fields ride only with include=display", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-display.mkv");
+	stubProfileSession(mediaFileId);
+
+	const core = await requestMyPlaybackSessions();
+	const shown = await app.handle(
+		new Request("http://localhost/me/playback-sessions?include=display", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const coreBody = (await core.json()) as { data: Array<Record<string, unknown>> };
+	const shownBody = (await shown.json()) as { data: Array<Record<string, unknown>> };
+
+	expect(coreBody.data[0]).not.toHaveProperty("metadataId");
+	expect(coreBody.data[0]).not.toHaveProperty("episodeTitle");
+	expect(shownBody.data[0]?.metadataId).toEqual(expect.any(String));
+});
+
 test("a session on a file with an unknown duration reports a null duration", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-unknown-duration.mkv");
