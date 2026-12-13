@@ -17,6 +17,7 @@ import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { raceWithAbort } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getNormalizedPathname, getSearchParams } from "@/utils/http/http.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 
 /** Hop-by-hop / security-sensitive headers a plugin must not set on the host response. */
 const FORBIDDEN_PLUGIN_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
@@ -244,8 +245,33 @@ function isPluginDispatchPath(pathname: string): boolean {
 	return PLUGIN_DISPATCH_PATH.test(pathname);
 }
 
+/** A declared content-length the native reader may trust up to the cap; anything else streams. */
+function declaredContentLength(header: string | null): number | null {
+	if (header === null) return null;
+	const value = Number(header);
+	if (!Number.isInteger(value) || value < 0) return null;
+	return value;
+}
+
+function routeBodyTooLarge(maxBytes: number): DomainError {
+	return new DomainError("validation", "Plugin route request body exceeds its limit", {
+		code: "plugin.route_body_too_large",
+		params: { maxBytes },
+	});
+}
+
 async function readRawBody(request: Request, maxBytes: number): Promise<Uint8Array | undefined> {
 	if (!request.body) return undefined;
+
+	// A body whose declared length fits the cap is read natively in one call instead of a
+	// chunk loop plus a concat copy. The actual byte length is still checked against the cap:
+	// a declared length can lie, and the streamed path below rejects on actual bytes.
+	const declaredLength = declaredContentLength(request.headers.get("content-length"));
+	if (isNotNullish(declaredLength) && declaredLength <= maxBytes) {
+		const buffer = await request.arrayBuffer();
+		if (buffer.byteLength > maxBytes) throw routeBodyTooLarge(maxBytes);
+		return buffer.byteLength === 0 ? undefined : new Uint8Array(buffer);
+	}
 
 	const reader = request.body.getReader();
 	const chunks: Uint8Array[] = [];
@@ -257,10 +283,7 @@ async function readRawBody(request: Request, maxBytes: number): Promise<Uint8Arr
 			total += value.byteLength;
 			if (total > maxBytes) {
 				await reader.cancel();
-				throw new DomainError("validation", "Plugin route request body exceeds its limit", {
-					code: "plugin.route_body_too_large",
-					params: { maxBytes },
-				});
+				throw routeBodyTooLarge(maxBytes);
 			}
 			chunks.push(value);
 		}

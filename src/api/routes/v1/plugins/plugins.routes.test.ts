@@ -224,6 +224,128 @@ test("refuses a plugin request body above the route byte cap", async () => {
 	expect(payload).toMatchObject({ statusCode: 400, code: "plugin.route_body_too_large" });
 });
 
+test("dispatches the exact bytes of a body with a declared length", async () => {
+	stubDispatch((input: PluginRouteDispatchInput) => ({
+		type: "success" as const,
+		status: 200,
+		body: {
+			bytes: new TextDecoder().decode(input.rawBody ?? new Uint8Array()),
+			length: input.rawBody?.byteLength ?? null,
+		},
+	}));
+
+	const response = await signedRequest("/ext/org.example.menu/hook", {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream", "content-length": "11" },
+		body: '{"count":7}',
+	});
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ bytes: '{"count":7}', length: 11 });
+});
+
+test("dispatches a declared-length body exactly at the route byte cap", async () => {
+	stubDispatch((input: PluginRouteDispatchInput) => ({
+		type: "success" as const,
+		status: 200,
+		body: { length: input.rawBody?.byteLength ?? null },
+	}));
+
+	const response = await signedRequest("/ext/org.example.menu/hook", {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream", "content-length": "1048576" },
+		body: "x".repeat(1024 * 1024),
+	});
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ length: 1048576 });
+});
+
+test("refuses a declared-length body above the route byte cap", async () => {
+	const response = await signedRequest("/ext/org.example.menu/hook", {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream", "content-length": "1048577" },
+		body: "x".repeat(1024 * 1024 + 1),
+	});
+	const payload = (await response.json()) as { statusCode: number; code: string; params?: { maxBytes?: number } };
+
+	expect(response.status).toBe(400);
+	expect(payload).toMatchObject({ statusCode: 400, code: "plugin.route_body_too_large", params: { maxBytes: 1048576 } });
+});
+
+test("refuses a body larger than the cap even when its declared length fits", async () => {
+	const response = await signedRequest("/ext/org.example.menu/hook", {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream", "content-length": "5" },
+		body: "x".repeat(1024 * 1024 + 1),
+	});
+	const payload = (await response.json()) as { statusCode: number; code: string; params?: { maxBytes?: number } };
+
+	expect(response.status).toBe(400);
+	expect(payload).toMatchObject({ statusCode: 400, code: "plugin.route_body_too_large", params: { maxBytes: 1048576 } });
+});
+
+function chunkedRequest(chunks: string[]): RequestInit & { duplex: "half" } {
+	const encoder = new TextEncoder();
+	let index = 0;
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			const chunk: string | undefined = chunks[index++];
+			if (chunk === undefined) {
+				controller.close();
+				return;
+			}
+			controller.enqueue(encoder.encode(chunk));
+		},
+	});
+
+	return {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream" },
+		body,
+		duplex: "half",
+	};
+}
+
+test("dispatches the exact bytes of an undeclared-length body delivered in chunks", async () => {
+	stubDispatch((input: PluginRouteDispatchInput) => ({
+		type: "success" as const,
+		status: 200,
+		body: new TextDecoder().decode(input.rawBody ?? new Uint8Array()),
+	}));
+
+	const response = await signedRequest("/ext/org.example.menu/hook", chunkedRequest(["ab", "cd", "ef"]));
+
+	expect(response.status).toBe(200);
+	expect(await response.text()).toBe("abcdef");
+});
+
+test("refuses an undeclared-length body delivered in chunks above the route byte cap", async () => {
+	const halfMiB = "x".repeat(512 * 1024);
+	const response = await signedRequest("/ext/org.example.menu/hook", chunkedRequest([halfMiB, halfMiB, halfMiB]));
+	const payload = (await response.json()) as { statusCode: number; code: string; params?: { maxBytes?: number } };
+
+	expect(response.status).toBe(400);
+	expect(payload).toMatchObject({ statusCode: 400, code: "plugin.route_body_too_large", params: { maxBytes: 1048576 } });
+});
+
+test("dispatches no body for an empty declared-length request", async () => {
+	stubDispatch((input: PluginRouteDispatchInput) => ({
+		type: "success" as const,
+		status: 200,
+		body: input.rawBody === undefined ? "absent" : "present",
+	}));
+
+	const response = await signedRequest("/ext/org.example.menu/hook", {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream", "content-length": "0" },
+		body: "",
+	});
+
+	expect(response.status).toBe(200);
+	expect(await response.text()).toBe("absent");
+});
+
 test("a multi-megabyte upload to an unrelated route is read in full over a real connection", async () => {
 	const server = new Elysia()
 		.use(pluginsRoutes)
