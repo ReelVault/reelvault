@@ -170,7 +170,7 @@ function settleEntry(entry: InflightEntry): void {
 export const requestDedupMiddleware = new Elysia({ name: "RequestDedup" })
 	.macro({
 		deduplicate: () => ({
-			async beforeHandle(context: { request: Request }): Promise<Response | undefined> {
+			beforeHandle(context: { request: Request }): Promise<Response | undefined> | undefined {
 				if (dedupDisabledByEnv || !serverConfig.requestDedup.enabled) return undefined;
 
 				if (!(context.request.method === "GET" || context.request.method === "HEAD")) return undefined;
@@ -190,7 +190,7 @@ export const requestDedupMiddleware = new Elysia({ name: "RequestDedup" })
 				const existing = inflight.get(key);
 				// Followers must not depend on the leader's cleanup running: cap the
 				// wait and execute normally when the leader disappears (or is stuck).
-				if (existing && !isStale(existing, Date.now())) return await waitForLeader(existing);
+				if (existing && !isStale(existing, Date.now())) return waitForLeader(existing);
 
 				if (existing) evictEntry(existing);
 				const entry: InflightEntry = { key, settled: false, createdAt: Date.now(), status: 200, waiters: [] };
