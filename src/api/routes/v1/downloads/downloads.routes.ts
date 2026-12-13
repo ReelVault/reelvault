@@ -8,6 +8,7 @@ import {
 	DownloadsListItemSchema,
 	DownloadsListQuerySchema,
 	DownloadsListResponseSchema,
+	IncludeQuerySchema,
 	PinDownloadBodySchema,
 	PinDownloadResultSchema,
 	PrepareDownloadSchema,
@@ -26,6 +27,7 @@ import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { projectDownloadView } from "@/modules/downloads/download-view.mapper";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permissions/permission.service";
+import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /** `GET /` response: the page envelope and quota, with each row projected by `fields` when asked. */
@@ -34,18 +36,43 @@ const DownloadsListProjectedResponseSchema = t.Object({
 	data: t.Array(ProjectedResponseSchema(t.Object({ ...DownloadsListItemSchema.properties }))),
 });
 
+/** The `include` values the list route accepts; every fragment is off by default. */
+const DOWNLOADS_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(["display"]);
+
+/** The pin and display fields `include=display` adds to the job core. */
+const DISPLAY_FIELDS = ["pinned", "type", "mediaType", "title", "seasonNumber", "episodeNumber", "episodeTitle"] as const;
+
+/** Drops the pin and display fields unless `include=display` asked for them; `fields` already narrowed the row. */
+function pruneDownloadsRow<T extends object>(row: T, included: ReadonlySet<string>): T {
+	if (included.has("display")) return row;
+
+	const base = { ...row };
+	for (const field of DISPLAY_FIELDS) Reflect.deleteProperty(base, field);
+
+	return base;
+}
+
 export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Downloads"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.guard({ auth: true, profileRequired: true })
-	.get("/", async ({ query, profile, user }) => await downloadsService.list(requireProfileId(profile), query, getPermissions(user)), {
-		query: t.Composite([DownloadsListQuerySchema, FieldsSchema]),
-		response: { ...ROUTE_ERRORS.AUTH, 200: DownloadsListProjectedResponseSchema },
-		detail: {
-			description:
-				"Page through the calling profile's offline downloads, filtered by status/type/text and sorted server-side, with the storage quota and each job's pin and display state. `fields` projects each row; without it the page carries the full rows.",
+	.get(
+		"/",
+		async ({ query, profile, user }) => {
+			const included = parseMetadataIncludes(query.include, DOWNLOADS_LIST_INCLUDE_NAMES);
+			const page = await downloadsService.list(requireProfileId(profile), query, getPermissions(user));
+
+			return { ...page, data: page.data.map((row) => pruneDownloadsRow(row, included)) };
 		},
-	})
+		{
+			query: t.Composite([DownloadsListQuerySchema, FieldsSchema, IncludeQuerySchema]),
+			response: { ...ROUTE_ERRORS.AUTH, 200: DownloadsListProjectedResponseSchema },
+			detail: {
+				description:
+					"Page through the calling profile's offline downloads, filtered by status/type/text and sorted server-side, with the storage quota. Each row is the job core by default; `include=display` adds its pin and display fields. `fields` projects each row. An unknown include value answers 400 `validation.invalid_include`.",
+			},
+		},
+	)
 	.get("/auto-delete/preview", async ({ profile }) => await downloadsService.previewAutoDeleteWatched(requireProfileId(profile)), {
 		rateLimit: routeLimit("downloads-auto-delete-preview", 30),
 		response: { ...ROUTE_ERRORS.AUTH, 200: AutoDeletePreviewSchema },

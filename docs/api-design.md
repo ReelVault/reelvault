@@ -81,12 +81,13 @@ The exact core field list of each resource is fixed in its OpenAPI schema descri
 | `/me/watched-history`                            | `metadata`, `episode`, `season`, `backdrop`                                                                                                                                             |
 | `/me/playback-progress`                          | `fileProgress`, `episodes`                                                                                                                                                              |
 | `/me/playlists/:playlistId/items`                | `metadata`, `state`                                                                                                                                                                     |
+| `/me/downloads`                                  | `display`                                                                                                                                                                               |
 | `/admin/users/:id`                               | `profiles`, `sessions`                                                                                                                                                                  |
 | `/admin/plugins/:id`                             | `contributions`, `config`, `grant`                                                                                                                                                      |
 
 `include=state` returns one `state` object: `watchlist`, `watched`, `progress`, `rating` and a `history` summary. `include=actions` returns the actions the caller may run. Both are off by default. For `/discover/recommendations`, the list row's core is the full `DiscoverMetadata` (title metadata plus new-content fields), so relations are not pruned and `include` only adds `state`/`reasons`.
 
-A resource without a row here has no prunable relation: its documented response is its core. `/me/downloads` answers the downloads-page job row (the job plus its display fields) and a single job is the job alone. Narrowing any of them is a contract change that needs an owner decision and a new `include` value here first.
+A resource without a row here has no prunable relation: its documented response is its core. Narrowing any of them is a contract change that needs an owner decision and a new `include` value here first.
 
 ## OpenAPI and documentation
 

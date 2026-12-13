@@ -21,6 +21,7 @@ import { downloadsRoutes } from "./downloads.routes";
 interface DownloadsPage {
 	data: Array<{
 		id: string;
+		pinned?: boolean;
 		type?: string;
 		mediaType?: string | null;
 		title?: string;
@@ -361,22 +362,15 @@ test("GET /v1/me/downloads returns only the fields asked for and full rows witho
 		"actions",
 		"createdAt",
 		"downloadUrl",
-		"episodeNumber",
-		"episodeTitle",
 		"errorCode",
 		"fileName",
 		"id",
 		"mediaFileId",
-		"mediaType",
 		"metadataId",
-		"pinned",
 		"progressPercent",
 		"quality",
-		"seasonNumber",
 		"sizeBytes",
 		"status",
-		"title",
-		"type",
 		"updatedAt",
 	]);
 });
@@ -433,8 +427,8 @@ test("GET /v1/me/downloads splits movies and series with their display fields", 
 	await seedDownload({ id: "dl-movie", mediaFileId: movieFileId, sizeBytes: 100 });
 	await seedDownload({ id: "dl-series", mediaFileId: seriesFileId, sizeBytes: 200 });
 
-	const movies = await get("/v1/me/downloads?type=movie");
-	const series = await get("/v1/me/downloads?type=series");
+	const movies = await get("/v1/me/downloads?type=movie&include=display");
+	const series = await get("/v1/me/downloads?type=series&include=display");
 
 	expect(movies.status).toBe(200);
 	expect(movies.body.total).toBe(1);
@@ -459,6 +453,83 @@ test("GET /v1/me/downloads splits movies and series with their display fields", 
 		episodeNumber: 1,
 		episodeTitle: "Pilot",
 	});
+});
+
+test("GET /v1/me/downloads returns the job core by default and adds its display fields only with include=display", async () => {
+	const mediaFileId = await seedSeriesFile();
+	await seedDownload({ id: "dl-series", mediaFileId });
+
+	const core = await get("/v1/me/downloads");
+	const withDisplay = await get("/v1/me/downloads?include=display");
+
+	expect(core.status).toBe(200);
+	expect(Object.keys(core.body.data[0] ?? {}).toSorted()).toEqual([
+		"actions",
+		"createdAt",
+		"downloadUrl",
+		"errorCode",
+		"fileName",
+		"id",
+		"mediaFileId",
+		"metadataId",
+		"progressPercent",
+		"quality",
+		"sizeBytes",
+		"status",
+		"updatedAt",
+	]);
+	expect(withDisplay.status).toBe(200);
+	expect(Object.keys(withDisplay.body.data[0] ?? {}).toSorted()).toEqual([
+		"actions",
+		"createdAt",
+		"downloadUrl",
+		"episodeNumber",
+		"episodeTitle",
+		"errorCode",
+		"fileName",
+		"id",
+		"mediaFileId",
+		"mediaType",
+		"metadataId",
+		"pinned",
+		"progressPercent",
+		"quality",
+		"seasonNumber",
+		"sizeBytes",
+		"status",
+		"title",
+		"type",
+		"updatedAt",
+	]);
+	const row = withDisplay.body.data[0];
+	if (!row) throw new Error("The downloads list must answer the seeded job");
+	expect({
+		pinned: row.pinned,
+		type: row.type,
+		mediaType: row.mediaType,
+		title: row.title,
+		seasonNumber: row.seasonNumber,
+		episodeNumber: row.episodeNumber,
+		episodeTitle: row.episodeTitle,
+	}).toEqual({
+		pinned: false,
+		type: "series",
+		mediaType: "tv_show",
+		title: "Show",
+		seasonNumber: 1,
+		episodeNumber: 1,
+		episodeTitle: "Pilot",
+	});
+});
+
+test("GET /v1/me/downloads refuses an unknown include name with validation.invalid_include", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-1", mediaFileId });
+
+	const { status, body } = await get("/v1/me/downloads?include=secrets");
+
+	expect(status).toBe(400);
+	expect(body.code).toBe("validation.invalid_include");
 });
 
 test("GET /v1/me/downloads sorts by title, size, status and file name on the server", async () => {
