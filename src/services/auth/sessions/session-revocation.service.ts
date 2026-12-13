@@ -64,8 +64,21 @@ export async function endSessionsAfterPasswordChange({
 	currentSessionId: string;
 	endedSessionIds: readonly string[];
 }): Promise<void> {
-	await pushDevicesRepository.deleteForUsers([userId]);
+	// Better Auth has already ended the sessions, so a failed push-device removal must not
+	// skip the cleanup below: the cached sign-ins and open sockets of the ended sessions
+	// would outlive it until their TTL. Remember the failure, clean up unconditionally,
+	// then let the failure reach the caller.
+	let failure: unknown;
+	let failed = false;
+	try {
+		await pushDevicesRepository.deleteForUsers([userId]);
+	} catch (error) {
+		failed = true;
+		failure = error;
+	}
 	cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds });
+
+	if (failed) throw failure;
 }
 
 /**

@@ -249,6 +249,43 @@ describe("ending the sessions of a password change", () => {
 		expect(stranger.closed).toBe(false);
 	});
 
+	test("still ends the cached sign-ins and sockets when the push devices cannot be removed", async () => {
+		await seedUsers();
+		await insertPushDevices(db.client(), pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"));
+		let reads = 0;
+		const readSession = () => {
+			reads += 1;
+
+			return Promise.resolve(null);
+		};
+		await getOrSetSession("token-2", readSession);
+		const caller = connectSocketDouble("conn-caller", "user-1", "s-1");
+		const otherPhone = connectSocketDouble("conn-phone", "user-1", "s-2");
+		const failure = new Error("push devices unavailable");
+		stubs.push(
+			stubMethod(pushDevicesRepository, "deleteForUsers", () => {
+				throw failure;
+			}),
+		);
+
+		await expect(endSessionsAfterPasswordChange({ userId: "user-1", currentSessionId: "s-1", endedSessionIds: ["s-2"] })).rejects.toBe(
+			failure,
+		);
+
+		await getOrSetSession("token-2", readSession);
+		expect(reads).toBe(2);
+		expect(otherPhone.eventTypes).toEqual(["auth:session:revoked"]);
+		expect(otherPhone.closed).toBe(true);
+		expect(caller.closed).toBe(false);
+		// The failed removal kept the device, so a retry after the failure removes it.
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a"]);
+
+		restoreStubs();
+		await endSessionsAfterPasswordChange({ userId: "user-1", currentSessionId: "s-1", endedSessionIds: ["s-2"] });
+
+		expect(await selectPushDevices(db.client())).toEqual([]);
+	});
+
 	test("drops the cached sign-in of the ended sessions", async () => {
 		let reads = 0;
 		const readSession = () => {
