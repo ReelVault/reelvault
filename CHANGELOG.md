@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Plugin integrity checks walk each package once** – the symlink check and the content hash share one traversal: **−7.4%** per verify (9.05 → 8.41 ms), with identical hashes and rejection codes.
 - **Replay recording skips dead buffer slots instead of shifting the array** – **206.8 → 165.4 ns** per event at the 500-entry cap (−20%), with a bounded array and identical replay frames elsewhere.
 - **The resync queue weighs events from their stored byte lengths** – per queued 4 KiB message **−88%** (32 KiB −98%), an 89% cheaper flush, with identical overflow points.
 - **Independent shutdown steps stop together** – four hung timer-only stops **2,408 → 601 ms** at 600 ms budgets (12 s → 3 s at production budgets); the normal path is unchanged and every log line still appears.

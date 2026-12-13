@@ -21,7 +21,7 @@ import {
 	preserveMutableConfig,
 	restoreUninstalledConfig,
 } from "./installer/config-backup.service";
-import { calculateDirectoryIntegrity } from "./installer/directory-hash.utils";
+import { calculateDirectoryIntegrity, calculateDirectoryIntegrityWithSymlinkCheck } from "./installer/directory-hash.utils";
 import { type InstalledPluginRecord, LOCKFILE_NAME, type PluginLockfile, PluginLockfileStore } from "./installer/lockfile.store";
 import { buildInstallRecord, restoredRecord } from "./installer/records.mapper";
 import { assertNoSymbolicLinks } from "./installer/symlink.guard";
@@ -317,9 +317,8 @@ export class PluginInstaller {
 
 		return await mapConcurrent(plugins, verificationConcurrency(), async (plugin) => {
 			const directory = this.lockfileStore.resolveInstalledDirectory(plugin.id, plugin.record);
-			await assertPackageDirectory(directory);
 
-			return { plugin, integrity: await calculateDirectoryIntegrity(directory) };
+			return { plugin, integrity: await calculateDirectoryIntegrityWithSymlinkCheck(directory) };
 		});
 	}
 
