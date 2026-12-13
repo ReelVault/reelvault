@@ -57,7 +57,7 @@ export interface PluginHttpQuotaUsage {
 export function getPluginHttpQuotaUsage(pluginId: string, requestsPerMinute: number | undefined): PluginHttpQuotaUsage {
 	if (requestsPerMinute === undefined) return { requests: 0 };
 
-	const usage = pluginHttpLimiter.peek(pluginHttpQuotaKey(pluginId), requestsPerMinute);
+	const usage = pluginHttpLimiter.peek(pluginHttpQuotaKey(pluginId), requestsPerMinute, Date.now(), PLUGIN_HTTP_QUOTA_WINDOW_MS);
 	if (usage === undefined) return { requests: 0 };
 
 	return { requests: usage.count, resetSeconds: Math.ceil(usage.resetMs / 1000) };

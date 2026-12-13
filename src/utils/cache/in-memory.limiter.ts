@@ -1,11 +1,18 @@
 import { serverConfig } from "@/config/server/server.config";
 
 /**
- * Every key that arrives after the map is full shares this bucket. It cannot
- * collide with a normal key (those never contain NUL), and it reserves the last
- * slot so a live client's login/2FA counter is never evicted to make room.
+ * Every key that arrives after the map is full shares an overflow bucket — one
+ * per window length, so a pooled key inherits the window of its own route, never
+ * another route's. The NUL prefix cannot collide with a normal key (those never
+ * contain NUL), and the reserved slot keeps a live client's login/2FA counter
+ * from being evicted to make room. The number of distinct windows behind one
+ * limiter is small and fixed by its callers, so the variant count stays bounded.
  */
-const OVERFLOW_BUCKET_KEY = "\u0000overflow";
+const OVERFLOW_BUCKET_PREFIX = "\u0000overflow:";
+
+function overflowBucketKey(windowMs: number): string {
+	return `${OVERFLOW_BUCKET_PREFIX}${windowMs}`;
+}
 
 interface Bucket {
 	startedAt: number;
@@ -30,6 +37,11 @@ export class InMemoryRateLimiter {
 	private lastCapacitySweepAt = Number.NEGATIVE_INFINITY;
 
 	consume(key: string, max: number, windowMs: number, now = Date.now()): RateLimitResult {
+		// A budget below one request can never allow a hit; refuse without
+		// spending a bucket (or letting a first hit slip through with a
+		// negative remaining count).
+		if (max < 1) return { allowed: false, remaining: 0, resetMs: windowMs };
+
 		if (now - this.lastSweepAt >= serverConfig.api.rateLimit.cleanupWindowMs) {
 			this.lastSweepAt = now;
 			this.sweep(now);
@@ -39,7 +51,7 @@ export class InMemoryRateLimiter {
 		if (!current || now - current.startedAt >= current.windowMs) {
 			if (current) this.buckets.delete(key);
 
-			const targetKey = this.bucketKeyForNewEntry(key, now);
+			const targetKey = this.bucketKeyForNewEntry(key, windowMs, now);
 			const target = this.buckets.get(targetKey);
 			// The overflow bucket may already hold other clients' requests; add to
 			// its counter instead of replacing it — unless its own window elapsed.
@@ -56,8 +68,8 @@ export class InMemoryRateLimiter {
 	 * buckets are dropped first; if every bucket is still live the request goes
 	 * to the shared overflow bucket instead of evicting another client's counter.
 	 */
-	private bucketKeyForNewEntry(key: string, now: number): string {
-		// One slot stays reserved for the overflow bucket.
+	private bucketKeyForNewEntry(key: string, windowMs: number, now: number): string {
+		// One slot stays reserved for the overflow buckets.
 		const normalCapacity = Math.max(0, serverConfig.api.rateLimit.maxBuckets - 1);
 		if (this.buckets.size < normalCapacity) return key;
 
@@ -66,7 +78,7 @@ export class InMemoryRateLimiter {
 			this.sweep(now);
 		}
 
-		return this.buckets.size < normalCapacity ? key : OVERFLOW_BUCKET_KEY;
+		return this.buckets.size < normalCapacity ? key : overflowBucketKey(windowMs);
 	}
 
 	private startBucket(key: string, max: number, windowMs: number, now: number): RateLimitResult {
@@ -91,20 +103,43 @@ export class InMemoryRateLimiter {
 	/**
 	 * The state of a key without consuming from it: how many hits it already
 	 * took, how many are left, and when its window ends. Undefined when the key
-	 * was never used or its window has passed.
+	 * was never used or its window has passed. `windowMs` names the caller's
+	 * window so a pooled key reads its own window's overflow bucket; without
+	 * it the fullest live overflow bucket answers (fail-closed for lockouts).
 	 */
-	peek(key: string, max: number, now = Date.now()): { count: number; remaining: number; resetMs: number } | undefined {
-		// A key that has no bucket of its own was pooled into the shared overflow bucket once the limiter filled up, so its
+	peek(key: string, max: number, now = Date.now(), windowMs?: number): { count: number; remaining: number; resetMs: number } | undefined {
+		// A key that has no bucket of its own was pooled into an overflow bucket once the limiter filled up, so its
 		// real state is that bucket's: reading "never used" there would let a lockout built on peek never fire.
-		const current = this.buckets.get(key) ?? this.buckets.get(OVERFLOW_BUCKET_KEY);
-		if (!current) return undefined;
-		if (now - current.startedAt >= current.windowMs) return undefined;
+		const own = this.buckets.get(key);
+		if (own) {
+			if (now - own.startedAt >= own.windowMs) return undefined;
 
+			return this.peekResult(own, max, now);
+		}
+
+		const pooled = windowMs === undefined ? this.fullestLiveOverflowBucket(now) : this.buckets.get(overflowBucketKey(windowMs));
+		if (!pooled || now - pooled.startedAt >= pooled.windowMs) return undefined;
+
+		return this.peekResult(pooled, max, now);
+	}
+
+	private peekResult(bucket: Bucket, max: number, now: number): { count: number; remaining: number; resetMs: number } {
 		return {
-			count: current.count,
-			remaining: Math.max(0, max - current.count),
-			resetMs: current.windowMs - (now - current.startedAt),
+			count: bucket.count,
+			remaining: Math.max(0, max - bucket.count),
+			resetMs: bucket.windowMs - (now - bucket.startedAt),
 		};
+	}
+
+	private fullestLiveOverflowBucket(now: number): Bucket | undefined {
+		let fullest: Bucket | undefined;
+		for (const [key, bucket] of this.buckets) {
+			if (!key.startsWith(OVERFLOW_BUCKET_PREFIX)) continue;
+			if (now - bucket.startedAt >= bucket.windowMs) continue;
+			if (!fullest || bucket.count > fullest.count) fullest = bucket;
+		}
+
+		return fullest;
 	}
 
 	/** Forgets one key, e.g. after a successful login so earlier typos do not count against the next sign-in. */

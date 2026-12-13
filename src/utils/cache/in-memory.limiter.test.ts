@@ -107,6 +107,42 @@ test("a full limiter keeps live buckets and counts new keys in one overflow buck
 	});
 });
 
+test("pooled keys keep their own window instead of inheriting the first overflow route's window", () => {
+	withMaxBuckets(3, () => {
+		const limiter = new InMemoryRateLimiter();
+		limiter.consume("victim", 10, 60_000, 1000);
+		limiter.consume("other", 10, 60_000, 1000);
+
+		// The short-window route reaches the shared overflow first and spends it.
+		expect(limiter.consume("pooled-short", 2, 1000, 1000)).toEqual({ allowed: true, remaining: 1, resetMs: 1000 });
+		expect(limiter.consume("pooled-short-2", 2, 1000, 1000).allowed).toBe(true);
+		expect(limiter.consume("pooled-short-3", 2, 1000, 1000).allowed).toBe(false);
+
+		// A pooled key of a long-window route gets its own overflow bucket, not the short one's reset.
+		expect(limiter.consume("pooled-long", 5, 900_000, 1000)).toEqual({ allowed: true, remaining: 4, resetMs: 900_000 });
+
+		// The short overflow expiring does not reset the long route's pooled count.
+		expect(limiter.peek("pooled-long", 5, 2500, 900_000)).toEqual({ count: 1, remaining: 4, resetMs: 898_500 });
+		expect(limiter.consume("pooled-long", 5, 900_000, 2500)).toEqual({ allowed: true, remaining: 3, resetMs: 898_500 });
+
+		// The short route's pooled key starts fresh once its own window ends.
+		expect(limiter.consume("pooled-short", 2, 1000, 2500)).toEqual({ allowed: true, remaining: 1, resetMs: 1000 });
+
+		// A windowless peek reads the fullest live overflow bucket, so a lockout still fires fail-closed.
+		expect(limiter.peek("pooled-short", 2, 2500)).toEqual({ count: 2, remaining: 0, resetMs: 898_500 });
+	});
+});
+
+test("a budget below one request refuses the first hit and spends no bucket", () => {
+	const limiter = new InMemoryRateLimiter();
+
+	expect(limiter.consume("zero", 0, 60_000, 1000)).toEqual({ allowed: false, remaining: 0, resetMs: 60_000 });
+	expect(limiter.consume("fraction", 0.5, 60_000, 1000)).toEqual({ allowed: false, remaining: 0, resetMs: 60_000 });
+	expect(limiter.peek("zero", 5, 1000)).toBeUndefined();
+	expect(limiter.peek("fraction", 5, 1000)).toBeUndefined();
+	expect(limiter.consume("zero", 5, 60_000, 1000)).toEqual({ allowed: true, remaining: 4, resetMs: 60_000 });
+});
+
 test("expired buckets are dropped before the overflow bucket is used", () => {
 	withMaxBuckets(4, () => {
 		const limiter = new InMemoryRateLimiter();
@@ -146,87 +182,151 @@ interface ModelBucket {
 	windowMs: number;
 }
 
+interface ReferenceModel {
+	buckets: Map<string, ModelBucket>;
+	lastSweepAt: number;
+	lastCapacitySweepAt: number;
+}
+
+type ModelOperation =
+	| { kind: "consume"; key: string; max: number; windowMs: number }
+	| { kind: "peek"; key: string; windowMs: number }
+	| { kind: "reset"; key: string }
+	| { kind: "advance"; ms: number };
+
+function createReferenceModel(): ReferenceModel {
+	return { buckets: new Map(), lastSweepAt: 0, lastCapacitySweepAt: Number.NEGATIVE_INFINITY };
+}
+
+function modelOverflowKey(windowMs: number): string {
+	return `\u0000overflow:${windowMs}`;
+}
+
+function sweepModel(model: ReferenceModel, now: number): void {
+	for (const [key, bucket] of model.buckets) {
+		if (now - bucket.startedAt >= bucket.windowMs) model.buckets.delete(key);
+	}
+}
+
+function modelRecordHit(bucket: ModelBucket, max: number, now: number): { allowed: boolean; remaining: number; resetMs: number } {
+	const resetMs = bucket.windowMs - (now - bucket.startedAt);
+	if (bucket.count >= max) return { allowed: false, remaining: 0, resetMs };
+
+	bucket.count += 1;
+
+	return { allowed: true, remaining: max - bucket.count, resetMs };
+}
+
+function modelBucketKeyForNewEntry(model: ReferenceModel, key: string, windowMs: number, now: number): string {
+	const normalCapacity = Math.max(0, serverConfig.api.rateLimit.maxBuckets - 1);
+	if (model.buckets.size < normalCapacity) return key;
+
+	if (now - model.lastCapacitySweepAt >= serverConfig.api.rateLimit.cleanupWindowMs) {
+		model.lastCapacitySweepAt = now;
+		sweepModel(model, now);
+	}
+
+	return model.buckets.size < normalCapacity ? key : modelOverflowKey(windowMs);
+}
+
 function modelConsume(
-	model: Map<string, ModelBucket>,
+	model: ReferenceModel,
 	key: string,
 	max: number,
 	windowMs: number,
 	now: number,
 ): { allowed: boolean; remaining: number; resetMs: number } {
-	const current = model.get(key);
+	if (now - model.lastSweepAt >= serverConfig.api.rateLimit.cleanupWindowMs) {
+		model.lastSweepAt = now;
+		sweepModel(model, now);
+	}
+
+	const current = model.buckets.get(key);
 	if (!current || now - current.startedAt >= current.windowMs) {
-		model.set(key, { startedAt: now, count: 1, windowMs });
+		if (current) model.buckets.delete(key);
+
+		const targetKey = modelBucketKeyForNewEntry(model, key, windowMs, now);
+		const target = model.buckets.get(targetKey);
+		if (target && now - target.startedAt < target.windowMs) return modelRecordHit(target, max, now);
+
+		model.buckets.set(targetKey, { startedAt: now, count: 1, windowMs });
 
 		return { allowed: true, remaining: max - 1, resetMs: windowMs };
 	}
 
-	const resetMs = current.windowMs - (now - current.startedAt);
-	if (current.count >= max) return { allowed: false, remaining: 0, resetMs };
+	return modelRecordHit(current, max, now);
+}
 
-	current.count += 1;
+function modelPeek(
+	model: ReferenceModel,
+	key: string,
+	windowMs: number,
+	now: number,
+): { count: number; remaining: number; resetMs: number } | undefined {
+	const own = model.buckets.get(key);
+	const bucket = own ?? model.buckets.get(modelOverflowKey(windowMs));
+	if (!bucket || now - bucket.startedAt >= bucket.windowMs) return undefined;
 
-	return { allowed: true, remaining: max - current.count, resetMs };
+	return { count: bucket.count, remaining: Math.max(0, 10 - bucket.count), resetMs: bucket.windowMs - (now - bucket.startedAt) };
+}
+
+function applyModelReset(limiter: InMemoryRateLimiter, model: ReferenceModel, operation: Extract<ModelOperation, { kind: "reset" }>): void {
+	limiter.reset(operation.key);
+	model.buckets.delete(operation.key);
 }
 
 test("matches the reference token-bucket model over random consume, peek and reset sequences", () => {
-	type Operation =
-		| { kind: "consume"; key: string; max: number; windowMs: number }
-		| { kind: "peek"; key: string }
-		| { kind: "reset"; key: string }
-		| { kind: "advance"; ms: number };
+	// A four-bucket cap keeps the overflow path inside the random sequences: the model
+	// then has to agree on which keys pool into which window's overflow bucket.
+	withMaxBuckets(4, () =>
+		checkProperty(
+			custom((random) => {
+				const key = () => `k${Math.floor(random() * 4)}`;
 
-	checkProperty(
-		custom((random) => {
-			const key = () => `k${Math.floor(random() * 4)}`;
+				return {
+					operations: Array.from({ length: 1 + Math.floor(random() * 40) }, (): ModelOperation => {
+						const pick = Math.floor(random() * 5);
+						if (pick === 0) return { kind: "advance", ms: Math.floor(random() * 50) };
+						if (pick === 1) return { kind: "peek", key: key(), windowMs: 1 + Math.floor(random() * 100) };
+						if (pick === 2) return { kind: "reset", key: key() };
+						if (pick === 3)
+							return { kind: "consume", key: key(), max: 1 + Math.floor(random() * 5), windowMs: 1 + Math.floor(random() * 100) };
 
-			return {
-				operations: Array.from({ length: 1 + Math.floor(random() * 40) }, (): Operation => {
-					const pick = Math.floor(random() * 5);
-					if (pick === 0) return { kind: "advance", ms: Math.floor(random() * 50) };
-					if (pick === 1) return { kind: "peek", key: key() };
-					if (pick === 2) return { kind: "reset", key: key() };
-					if (pick === 3)
 						return { kind: "consume", key: key(), max: 1 + Math.floor(random() * 5), windowMs: 1 + Math.floor(random() * 100) };
+					}),
+				};
+			}),
+			({ operations }) => {
+				const limiter = new InMemoryRateLimiter();
+				const model = createReferenceModel();
+				let now = 0;
 
-					return { kind: "consume", key: key(), max: 1 + Math.floor(random() * 5), windowMs: 1 + Math.floor(random() * 100) };
-				}),
-			};
-		}),
-		({ operations }) => {
-			const limiter = new InMemoryRateLimiter();
-			const model = new Map<string, ModelBucket>();
-			let now = 0;
-
-			for (const operation of operations) {
-				switch (operation.kind) {
-					case "advance":
-						now += operation.ms;
-						break;
-					case "reset":
-						limiter.reset(operation.key);
-						model.delete(operation.key);
-						break;
-					case "peek": {
-						const bucket = model.get(operation.key);
-						const live = bucket && now - bucket.startedAt < bucket.windowMs ? bucket : undefined;
-						const expected = live
-							? { count: live.count, remaining: Math.max(0, 10 - live.count), resetMs: live.windowMs - (now - live.startedAt) }
-							: undefined;
-						expect(limiter.peek(operation.key, 10, now)).toEqual(expected);
-						break;
+				for (const operation of operations) {
+					switch (operation.kind) {
+						case "advance":
+							now += operation.ms;
+							break;
+						case "reset":
+							applyModelReset(limiter, model, operation);
+							break;
+						case "peek":
+							expect(limiter.peek(operation.key, 10, now, operation.windowMs)).toEqual(
+								modelPeek(model, operation.key, operation.windowMs, now),
+							);
+							break;
+						case "consume": {
+							const actual = limiter.consume(operation.key, operation.max, operation.windowMs, now);
+							const expected = modelConsume(model, operation.key, operation.max, operation.windowMs, now);
+							expect(actual).toEqual(expected);
+							break;
+						}
+						default:
+							throw new Error(`Unhandled operation: ${JSON.stringify(operation)}`);
 					}
-					case "consume": {
-						const actual = limiter.consume(operation.key, operation.max, operation.windowMs, now);
-						const expected = modelConsume(model, operation.key, operation.max, operation.windowMs, now);
-						expect(actual).toEqual(expected);
-						break;
-					}
-					default:
-						throw new Error(`Unhandled operation: ${JSON.stringify(operation)}`);
 				}
-			}
-		},
-		{ runs: 300, seed: 0x4c494d49 },
+			},
+			{ runs: 300, seed: 0x4c494d49 },
+		),
 	);
 });
 

@@ -9,7 +9,7 @@ const limiter = new InMemoryRateLimiter();
 
 /** Wrong PINs still allowed for a key, and the seconds until its window ends. */
 export function pinAttemptStatus(key: string, now = Date.now()): { attemptsRemaining: number; retryAfterSeconds: number } {
-	const state = limiter.peek(key, PIN_ATTEMPT_LIMIT, now);
+	const state = limiter.peek(key, PIN_ATTEMPT_LIMIT, now, PIN_ATTEMPT_WINDOW_MS);
 	if (!state) return { attemptsRemaining: PIN_ATTEMPT_LIMIT, retryAfterSeconds: 0 };
 
 	return {
