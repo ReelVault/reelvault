@@ -185,21 +185,21 @@ if (serverConfig.api.openapi.enabled) {
 	openapiMiddleware
 		.use(
 			new Elysia({ name: "OpenApiSpecCache" })
-				.onBeforeHandle(async ({ path, request }) => {
-					let cached: Response | undefined;
+				.onBeforeHandle(({ path, request }) => {
+					let cached: Response | Promise<Response> | undefined;
 					const cachedSpec = openApiSpecCache.current();
 					if (request.method === "GET" && path === specPath && cachedSpec) {
-						cached = await respond(request, cachedSpec);
+						cached = respond(request, cachedSpec);
 					}
 
 					return cached;
 				})
-				.onAfterHandle(async ({ path, request, responseValue }) => {
-					let generated: Response | undefined;
+				.onAfterHandle(({ path, request, responseValue }) => {
+					let generated: Response | Promise<Response> | undefined;
 					const isSpecRequest = request.method === "GET" && path === specPath;
 					const captured = isSpecRequest ? openApiSpecCache.capture(responseValue) : undefined;
 					if (captured) {
-						generated = await respond(request, captured);
+						generated = respond(request, captured);
 					}
 
 					return generated;

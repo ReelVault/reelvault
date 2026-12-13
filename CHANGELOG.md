@@ -185,6 +185,7 @@
 
 ### Performance
 
+- **OpenAPI hooks run synchronously for ordinary requests** – **−40 ns** per non-spec request sequentially, **−50…−107 ns** paired, with identical spec, gzip, 304 and HEAD responses.
 - **Push preload reuses the rows it loaded** – **−19…−27 ns** for one device and **−88…−108 ns** for ten, with identical messages, updates and logs.
 - **Push error tickets are written in three statements instead of hundreds** – 100 invalid tickets **12.5 → 1.1 ms** (11×), mixed batches 7.4×, with identical device rows and warnings.
 - **Webhook dispatch reads the clock once** – the timestamp header and `sentAt` can no longer disagree by a millisecond; the dispatch-level delta is below this host's noise (stated), the changed segment is ~4 ns faster.
