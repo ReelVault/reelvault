@@ -1,11 +1,17 @@
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import type { CanonicalSidecarDocument } from "@/modules/metadata-sidecars/sidecar.types";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { estimateJsonHeapBytes } from "@/utils/cache/memory-cache/heap-weight.utils";
 import { fileVersionSignature } from "@/utils/filesystem/file.utils";
 
 const DOCUMENT_CACHE_TTL_MS = 60_000;
 const DOCUMENT_CACHE_MAX_SIZE = 1_024;
-const DOCUMENT_CACHE_MAX_WEIGHT_BYTES = 8 * 1024 * 1024;
+
+/** 4 MiB per GiB: 4 MiB at 1 GiB, 8 MiB at 2 GiB and above — the previous fixed budget. The 4 MiB floor (also the unknown-RAM budget) still holds hundreds of parsed documents, and one season's episodes share only its series and season documents. */
+export function sidecarDocumentCacheBudget(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(4 * MIB, 4 * MIB, 8 * MIB);
+}
 // A path cannot contain NUL, so the key can be split without ambiguity when a
 // single document is invalidated.
 const DOCUMENT_CACHE_KEY_SEPARATOR = "\u0000";
@@ -22,7 +28,7 @@ const DOCUMENT_CACHE_KEY_SEPARATOR = "\u0000";
 const documentCache = new MemoryCache<CanonicalSidecarDocument | null>({
 	ttlMs: DOCUMENT_CACHE_TTL_MS,
 	maxSize: DOCUMENT_CACHE_MAX_SIZE,
-	maxWeight: DOCUMENT_CACHE_MAX_WEIGHT_BYTES,
+	maxWeight: sidecarDocumentCacheBudget(systemResourcesService),
 	weigh: (document) => (document === null ? 0 : estimateJsonHeapBytes(document)),
 	name: "local-sidecar-documents",
 });

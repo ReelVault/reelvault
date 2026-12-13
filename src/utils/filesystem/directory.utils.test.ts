@@ -3,12 +3,16 @@ import { mkdtemp, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Glob } from "bun";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { registerStorageHealthPort, type StorageHealthPort } from "@/utils/storage/storage-health.ports";
+import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
 import {
 	createDirectory,
 	deleteDirectory,
 	deleteTemporaryDirectory,
 	directoryExists,
+	directoryListingCacheBudget,
 	globRelativeScan,
 	listDirectoryEntries,
 	listDirectoryEntriesCached,
@@ -105,6 +109,13 @@ describe("weighDirectoryEntries", () => {
 
 		expect(weighDirectoryEntries([entry])).toBe(114);
 		expect(weighDirectoryEntries([entry, entry, entry, entry])).toBe(456);
+	});
+});
+
+describe("directory listing cache budget", () => {
+	test("sizes the directory-listing byte budget from installed RAM", () => {
+		expect(budgetsFromMemory(directoryListingCacheBudget, [1, 2, 32])).toEqual([4 * MIB, 8 * MIB, 8 * MIB]);
+		expect(directoryListingCacheBudget(new SystemResourcesService({ totalMemoryKiB: () => undefined }))).toBe(4 * MIB);
 	});
 });
 

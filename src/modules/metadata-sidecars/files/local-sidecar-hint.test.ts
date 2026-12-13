@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { SystemResourcesService } from "@/config/system-resources.service";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { invalidateSidecarDocumentCache, readSidecarMetadataHint } from "./local-sidecar.reader";
+import { sidecarDocumentCacheBudget } from "./local-sidecar-document.cache";
 
 const tempDir = useTempDir("reelvault-nfo-hint-");
 let root: string;
@@ -164,5 +168,12 @@ describe("sidecar document caching", () => {
 		expect((await readSidecarMetadataHint(video, "tv_show"))?.title).toBe("Before Edit");
 		invalidateSidecarDocumentCache(seriesNfo);
 		expect((await readSidecarMetadataHint(video, "tv_show"))?.title).toBe("After Edit!");
+	});
+});
+
+describe("sidecar document cache budget", () => {
+	test("sizes the sidecar-document byte budget from installed RAM", () => {
+		expect(budgetsFromMemory(sidecarDocumentCacheBudget, [1, 2, 32])).toEqual([4 * MIB, 8 * MIB, 8 * MIB]);
+		expect(sidecarDocumentCacheBudget(new SystemResourcesService({ totalMemoryKiB: () => undefined }))).toBe(4 * MIB);
 	});
 });

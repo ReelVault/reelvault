@@ -2,6 +2,7 @@ import type { SearchResult, SearchResultType, UniversalSearchResponse } from "@r
 import { inArray, type SQL, sql } from "drizzle-orm";
 import { type SQLiteColumn, type SQLiteTable, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { MINUTE } from "@/config/server/server.constants";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
@@ -45,7 +46,11 @@ const YEAR_PATTERN = "[0-9][0-9][0-9][0-9]-*";
  */
 const NAMED_SOURCE_CACHE_TTL_MS = 10 * MINUTE;
 const NAMED_SOURCE_CACHE_MAX_SIZE = 256;
-const NAMED_SOURCE_CACHE_MAX_WEIGHT = 8 * MIB;
+
+/** 4 MiB per GiB: 4 MiB at 1 GiB, 8 MiB at 2 GiB and above — the previous fixed budget. The 4 MiB floor (also the unknown-RAM budget) still holds dozens of worst-case 512-row needle entries at roughly 95 KiB weighed each, and far more typical few-row needles. */
+export function namedSourceCacheBudget(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(4 * MIB, 4 * MIB, 8 * MIB);
+}
 const NAMED_SOURCE_MAX_CACHED_ROWS = 512;
 /** Object and array overhead per cached named row, on top of its strings. */
 const NAMED_ROW_OVERHEAD_BYTES = 128;
@@ -112,7 +117,7 @@ function weighNamedRows(rows: readonly NamedHitRow[]): number {
 const namedSourceCache = new MemoryCache<NamedHitRow[]>({
 	ttlMs: NAMED_SOURCE_CACHE_TTL_MS,
 	maxSize: NAMED_SOURCE_CACHE_MAX_SIZE,
-	maxWeight: NAMED_SOURCE_CACHE_MAX_WEIGHT,
+	maxWeight: namedSourceCacheBudget(systemResourcesService),
 	weigh: weighNamedRows,
 	name: "catalog.universalNamed",
 });

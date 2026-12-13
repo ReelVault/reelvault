@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { SystemResourcesService } from "@/config/system-resources.service";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
 import {
 	insertCompanies,
 	insertGenres,
@@ -9,7 +12,7 @@ import {
 	insertPeople,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { clearUniversalSearchNamedCache, searchUniversal } from "./universal-search.reader";
+import { clearUniversalSearchNamedCache, namedSourceCacheBudget, searchUniversal } from "./universal-search.reader";
 
 const db = useTestDatabase();
 
@@ -217,6 +220,11 @@ describe("universal search named cache", () => {
 		const refreshed = await searchUniversal({ q: "matrix", types: ["genre"], page: 1, limit: 20 });
 		expect(refreshed.total).toBe(2);
 		expect(refreshed.data.map((hit) => hit.title)).toEqual(["Matrix Genre", "Matrix Genre 2"]);
+	});
+
+	test("sizes the named-source byte budget from installed RAM", () => {
+		expect(budgetsFromMemory(namedSourceCacheBudget, [1, 2, 32])).toEqual([4 * MIB, 8 * MIB, 8 * MIB]);
+		expect(namedSourceCacheBudget(new SystemResourcesService({ totalMemoryKiB: () => undefined }))).toBe(4 * MIB);
 	});
 });
 

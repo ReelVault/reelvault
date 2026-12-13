@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Three listing caches scale their budget with RAM** – 4 MiB at 1 GiB instead of 8: **~11.8 MiB** of real heap saved when full, with byte-identical behavior on large hosts.
 - **Discover vectors are weighed at their real size** – the cache now holds **7.7 MiB** of real heap where it held 16.9 MiB at the same budget, with identical recommendations.
 - **The SQLite page cache is released after a scan** – `shrink_memory` on both connections at the end of `optimize()`: **−19.2 MiB** RSS for 0.13 ms, with unchanged query results and warm re-scan time.
 - **XML parse workers stop after two idle minutes** – **~37 MiB** released after a parse burst (RSS ~118 → ~81 MiB), at the cost of one ~31 ms respawn on the next large NFO.

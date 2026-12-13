@@ -2,8 +2,9 @@ import { rmSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { Glob } from "bun";
-import { systemResourcesService } from "@/config/system-resources.service";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { mapConcurrent, PromiseTimeoutError } from "@/utils/async/promise.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { createInFlightCache, MemoryCache } from "@/utils/cache/memory.cache";
 import { isMissingFile } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -86,7 +87,11 @@ export async function listDirectoryEntries(directory: string): Promise<Directory
  */
 const DIRECTORY_LISTING_TTL_MS = 60_000;
 const DIRECTORY_LISTING_MAX_SIZE = 2_048;
-const DIRECTORY_LISTING_MAX_WEIGHT_BYTES = 8 * 1024 * 1024;
+
+/** 4 MiB per GiB: 4 MiB at 1 GiB, 8 MiB at 2 GiB and above — the previous fixed budget. The 4 MiB floor (also the unknown-RAM budget) still holds about 300 100-entry listings at roughly 14 KiB weighed each, far beyond one season pack's repeated lookups. */
+export function directoryListingCacheBudget(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(4 * MIB, 4 * MIB, 8 * MIB);
+}
 /**
  * Heap allowance per entry beyond its name characters: the entry object, its
  * array slot and the string header. Names are weighed at 2 bytes per code
@@ -109,7 +114,7 @@ export function weighDirectoryEntries(entries: readonly DirectoryEntry[]): numbe
 const directoryListingCache = new MemoryCache<DirectoryEntry[]>({
 	ttlMs: DIRECTORY_LISTING_TTL_MS,
 	maxSize: DIRECTORY_LISTING_MAX_SIZE,
-	maxWeight: DIRECTORY_LISTING_MAX_WEIGHT_BYTES,
+	maxWeight: directoryListingCacheBudget(systemResourcesService),
 	weigh: weighDirectoryEntries,
 	name: "directory-listings",
 });
