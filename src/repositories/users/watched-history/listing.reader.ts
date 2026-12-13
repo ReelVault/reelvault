@@ -3,6 +3,7 @@ import type {
 	FieldsQuery,
 	PaginatedResponse,
 	WatchedHistoryFilters,
+	WatchedHistoryListItem,
 	WatchedHistorySorting,
 	WatchedHistoryWithRelations,
 } from "@reelvault/sdk/common";
@@ -20,7 +21,7 @@ import { combineFilters } from "@/integrations/drizzle-orm/query/parsing/filteri
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { cachedCount, filterSignature } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
-import { metadataImageOn, metadataOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
+import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import {
 	buildContentRatingPolicyFilter,
 	buildQFilter,
@@ -117,8 +118,29 @@ export async function countForProfile(profileId: string, filters?: WatchedHistor
 	return await watchedHistory.count({ where });
 }
 
-/** A profile's plays with the title, episode and season they belong to, plus each title's backdrop. */
-export async function findWatchedWithMedia(profileId: string, options: WatchedHistoryPageOptions) {
+/** One history row of a page plus the file's title/episode keys the relation loads key on. */
+interface WatchedHistoryCoreRow {
+	history: typeof schema.watchedHistory.$inferSelect;
+	metadataId: string;
+	episodeId: string | null;
+}
+
+/** A page row with the relations its include set asked for; an unasked relation key is absent. */
+export interface WatchedMediaRow {
+	history: typeof schema.watchedHistory.$inferSelect;
+	metadata?: typeof schema.metadata.$inferSelect;
+	episode?: typeof schema.episodes.$inferSelect | null;
+	season?: typeof schema.seasons.$inferSelect | null;
+	backdrop?: typeof schema.images.$inferSelect | null;
+}
+
+/**
+ * The lean page: history rows joined to their file only. The file's NOT NULL
+ * metadata FK (enforced with foreign keys on) guarantees the title exists, so
+ * the title/episode/season rows load by key in `attachWatchedRelations` —
+ * and only for the relations the caller asked for.
+ */
+async function findWatchedRows(profileId: string, options: WatchedHistoryPageOptions): Promise<WatchedHistoryCoreRow[]> {
 	const { limit = 50, offset = 0, sortBy = "watchedAt", sortOrder = "desc", cursor, filters } = options;
 	const client = databaseFactory.getClient();
 	const sortColumn = sortBy === "createdAt" ? schema.watchedHistory.createdAt : schema.watchedHistory.watchedAt;
@@ -132,46 +154,151 @@ export async function findWatchedWithMedia(profileId: string, options: WatchedHi
 		cursor ? keysetWhere(schema.watchedHistory.watchedAt, schema.watchedHistory.id, cursor) : undefined,
 	]);
 
-	const rows = await client
+	return await client
 		.select({
 			history: schema.watchedHistory,
-			metadata: schema.metadata,
-			episode: schema.episodes,
-			season: schema.seasons,
+			metadataId: schema.mediaFiles.metadataId,
+			episodeId: schema.mediaFiles.episodeId,
 		})
 		.from(schema.watchedHistory)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
-		.innerJoin(schema.metadata, metadataOn(schema.mediaFiles.metadataId))
-		.leftJoin(schema.episodes, eq(schema.episodes.id, schema.mediaFiles.episodeId))
-		.leftJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
 		.where(where)
 		// Honor the route's declared sortBy/sortOrder contract (audit 2026-09-15).
 		// The id tiebreaker keeps offset pages deterministic for equal timestamps.
 		.orderBy(...orderByFor(cursor, sortColumn, sortOrder))
 		.limit(limit)
 		.offset(cursor ? 0 : offset);
-
-	// Backdrops batched for the page instead of one correlated subquery per row.
-	const metadataIds = unique(rows, (row) => row.metadata.id);
-	const backdropByMetadataId = new Map<string, typeof schema.images.$inferSelect | undefined>();
-	if (metadataIds.length > 0) {
-		const backdrops = await client
-			.select({ metadataId: schema.metadataImages.metadataId, image: schema.images })
-			.from(schema.metadataImages)
-			.innerJoin(schema.images, metadataImageOn)
-			.where(and(inArray(schema.metadataImages.metadataId, metadataIds), eq(schema.metadataImages.imageType, "backdrop")));
-		for (const backdrop of backdrops) {
-			if (!backdropByMetadataId.has(backdrop.metadataId)) backdropByMetadataId.set(backdrop.metadataId, backdrop.image);
-		}
-	}
-
-	return rows.map((row) => ({ ...row, backdrop: backdropByMetadataId.get(row.metadata.id) ?? null }));
 }
 
+async function loadMetadataById(metadataIds: string[]): Promise<Map<string, typeof schema.metadata.$inferSelect>> {
+	if (metadataIds.length === 0) return new Map();
+
+	const rows = await databaseFactory.getClient().select().from(schema.metadata).where(inArray(schema.metadata.id, metadataIds));
+
+	return new Map(rows.map((row) => [row.id, row]));
+}
+
+async function loadEpisodesById(episodeIds: string[]): Promise<Map<string, typeof schema.episodes.$inferSelect>> {
+	if (episodeIds.length === 0) return new Map();
+
+	const rows = await databaseFactory.getClient().select().from(schema.episodes).where(inArray(schema.episodes.id, episodeIds));
+
+	return new Map(rows.map((row) => [row.id, row]));
+}
+
+async function loadSeasonsById(seasonIds: string[]): Promise<Map<string, typeof schema.seasons.$inferSelect>> {
+	if (seasonIds.length === 0) return new Map();
+
+	const rows = await databaseFactory.getClient().select().from(schema.seasons).where(inArray(schema.seasons.id, seasonIds));
+
+	return new Map(rows.map((row) => [row.id, row]));
+}
+
+/** Backdrops batched for the page instead of one correlated subquery per row; the first image per title wins. */
+async function loadBackdropByMetadataId(metadataIds: string[]): Promise<Map<string, typeof schema.images.$inferSelect>> {
+	const backdropByMetadataId = new Map<string, typeof schema.images.$inferSelect>();
+	if (metadataIds.length === 0) return backdropByMetadataId;
+
+	const backdrops = await databaseFactory
+		.getClient()
+		.select({ metadataId: schema.metadataImages.metadataId, image: schema.images })
+		.from(schema.metadataImages)
+		.innerJoin(schema.images, metadataImageOn)
+		.where(and(inArray(schema.metadataImages.metadataId, metadataIds), eq(schema.metadataImages.imageType, "backdrop")));
+	for (const backdrop of backdrops) {
+		if (!backdropByMetadataId.has(backdrop.metadataId)) backdropByMetadataId.set(backdrop.metadataId, backdrop.image);
+	}
+
+	return backdropByMetadataId;
+}
+
+/**
+ * Loads only the relations in `include` (every relation when `include` is
+ * omitted) for rows already sliced to the page, and attaches them by key.
+ */
+async function attachWatchedRelations(rows: WatchedHistoryCoreRow[], include?: ReadonlySet<string>): Promise<WatchedMediaRow[]> {
+	const wantMetadata = include === undefined || include.has("metadata");
+	const wantEpisode = include === undefined || include.has("episode");
+	const wantSeason = include === undefined || include.has("season");
+	const wantBackdrop = include === undefined || include.has("backdrop");
+	const metadataIds = unique(rows, (row) => row.metadataId);
+	const episodeIds = unique(rows.flatMap((row) => (row.episodeId ? [row.episodeId] : [])));
+
+	const [metadataById, episodeById, backdropByMetadataId] = await Promise.all([
+		loadMetadataById(wantMetadata ? metadataIds : []),
+		loadEpisodesById(wantEpisode || wantSeason ? episodeIds : []),
+		loadBackdropByMetadataId(wantBackdrop ? metadataIds : []),
+	]);
+	const seasonById = await loadSeasonsById(wantSeason ? unique([...episodeById.values()], (episode) => episode.seasonId) : []);
+	const relations: LoadedWatchedRelations = {
+		wantMetadata,
+		wantEpisode,
+		wantSeason,
+		wantBackdrop,
+		metadataById,
+		episodeById,
+		seasonById,
+		backdropByMetadataId,
+	};
+
+	return rows.map((row) => toWatchedMediaRow(row, relations));
+}
+
+/** The loaded relation rows `toWatchedMediaRow` attaches, with the include flags that asked for each. */
+interface LoadedWatchedRelations {
+	wantMetadata: boolean;
+	wantEpisode: boolean;
+	wantSeason: boolean;
+	wantBackdrop: boolean;
+	metadataById: Map<string, typeof schema.metadata.$inferSelect>;
+	episodeById: Map<string, typeof schema.episodes.$inferSelect>;
+	seasonById: Map<string, typeof schema.seasons.$inferSelect>;
+	backdropByMetadataId: Map<string, typeof schema.images.$inferSelect>;
+}
+
+function toWatchedMediaRow(row: WatchedHistoryCoreRow, relations: LoadedWatchedRelations): WatchedMediaRow {
+	const media: WatchedMediaRow = { history: row.history };
+	if (relations.wantMetadata) {
+		const metadata = relations.metadataById.get(row.metadataId);
+		if (metadata) media.metadata = metadata;
+	}
+	if (relations.wantEpisode) media.episode = row.episodeId ? (relations.episodeById.get(row.episodeId) ?? null) : null;
+	if (relations.wantSeason) {
+		const episode = row.episodeId ? relations.episodeById.get(row.episodeId) : undefined;
+		media.season = episode ? (relations.seasonById.get(episode.seasonId) ?? null) : null;
+	}
+	if (relations.wantBackdrop) media.backdrop = relations.backdropByMetadataId.get(row.metadataId) ?? null;
+
+	return media;
+}
+
+/** A profile's plays with the asked-for title, episode, season and backdrop relations (all of them by default). */
+export async function findWatchedWithMedia(
+	profileId: string,
+	options: WatchedHistoryPageOptions,
+	include?: ReadonlySet<string>,
+): Promise<WatchedMediaRow[]> {
+	const rows = await findWatchedRows(profileId, options);
+
+	return attachWatchedRelations(rows, include);
+}
+
+/** Without an include set the page carries every relation, as direct callers have always seen it. */
 export async function findWatchedPage(
 	profileId: string,
 	query: CursorPaginationQuery & FieldsQuery & WatchedHistoryRepositoryFilters & WatchedHistorySorting,
-): Promise<PaginatedResponse<WatchedHistoryWithRelations>> {
+): Promise<PaginatedResponse<WatchedHistoryWithRelations>>;
+/** With an include set the page carries only the named relations; an empty set is the history core alone. */
+export async function findWatchedPage(
+	profileId: string,
+	query: CursorPaginationQuery & FieldsQuery & WatchedHistoryRepositoryFilters & WatchedHistorySorting,
+	include: ReadonlySet<string>,
+): Promise<PaginatedResponse<WatchedHistoryListItem>>;
+export async function findWatchedPage(
+	profileId: string,
+	query: CursorPaginationQuery & FieldsQuery & WatchedHistoryRepositoryFilters & WatchedHistorySorting,
+	include?: ReadonlySet<string>,
+): Promise<PaginatedResponse<WatchedHistoryListItem>> {
 	const pagination = parsePagination(query);
 	const sortBy = query.sortBy ?? "watchedAt";
 	const sortOrder = query.sortOrder ?? "desc";
@@ -184,9 +311,9 @@ export async function findWatchedPage(
 	// history writes, so a page may report a total up to 10 s stale. The key carries
 	// the profile and every active filter, so different filter sets never share it.
 	const countKey = [["profileId", profileId], ...filterSignature(query, watchedHistoryQueryMap.filters)];
-	const [total, rows] = await Promise.all([
+	const [total, lookaheadRows] = await Promise.all([
 		cachedCount("watchedHistory", countKey, () => countForProfile(profileId, query)),
-		findWatchedWithMedia(profileId, {
+		findWatchedRows(profileId, {
 			// One extra row tells us whether a cursor is actually needed; a full
 			// final page no longer promises a next page that has no rows.
 			limit: cursorMode ? pagination.limit + 1 : pagination.limit,
@@ -198,15 +325,18 @@ export async function findWatchedPage(
 		}),
 	]);
 
-	const hasMoreRows = cursorMode && rows.length > pagination.limit;
-	const pageRows = hasMoreRows ? rows.slice(0, pagination.limit) : rows;
-	const data: WatchedHistoryWithRelations[] = pageRows.map(({ history, metadata, episode, season, backdrop }) => ({
-		...history,
-		metadata,
-		episode,
-		season,
-		backdrop,
-	}));
+	const hasMoreRows = cursorMode && lookaheadRows.length > pagination.limit;
+	const pageRows = hasMoreRows ? lookaheadRows.slice(0, pagination.limit) : lookaheadRows;
+	const mediaRows = await attachWatchedRelations(pageRows, include);
+	const data: WatchedHistoryListItem[] = mediaRows.map((row) => {
+		const item: WatchedHistoryListItem = { ...row.history };
+		if (row.metadata !== undefined) item.metadata = row.metadata;
+		if (row.episode !== undefined) item.episode = row.episode;
+		if (row.season !== undefined) item.season = row.season;
+		if (row.backdrop !== undefined) item.backdrop = row.backdrop;
+
+		return item;
+	});
 	const response = createPageResponse({
 		total,
 		pagination: cursor ? { ...pagination, page: 1, offset: 0 } : pagination,

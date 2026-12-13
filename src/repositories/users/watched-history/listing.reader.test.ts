@@ -280,6 +280,148 @@ describe("watched-history q search", () => {
 	});
 });
 
+const GATED_CORE_KEYS = [
+	"createdAt",
+	"durationWatched",
+	"id",
+	"isFullWatch",
+	"isManual",
+	"mediaFileId",
+	"profileId",
+	"updatedAt",
+	"watchedAt",
+];
+
+/** A series play (newest) and a movie play, each title carrying one backdrop. */
+async function seedGatedPlays(): Promise<void> {
+	await seedSearchTitles();
+	await db
+		.client()
+		.insert(schema.images)
+		.values([
+			{ id: "img-voyage", stableKey: "img-voyage", localPath: "/img/voyage.jpg", contentType: "image/jpeg" },
+			{ id: "img-series", stableKey: "img-series", localPath: "/img/series.jpg", contentType: "image/jpeg" },
+		]);
+	await db
+		.client()
+		.insert(schema.metadataImages)
+		.values([
+			{ metadataId: "m-star-voyage", imageId: "img-voyage", imageType: "backdrop" },
+			{ metadataId: "m-star-series", imageId: "img-series", imageType: "backdrop" },
+		]);
+	await seedPlays([
+		{ id: "h-voyage", metadataId: "m-star-voyage", watchedAt: "2026-11-04T20:00:00.000Z" },
+		{ id: "h-series", metadataId: "m-star-series", watchedAt: "2026-11-05T20:00:00.000Z" },
+	]);
+}
+
+describe("watched-history include gating", () => {
+	test("an empty include set answers the history core alone", async () => {
+		await seedGatedPlays();
+
+		const page = await findWatchedPage("profile-1", { limit: 10 }, new Set());
+
+		expect(page.data.map((row) => row.id)).toEqual(["h-series", "h-voyage"]);
+		expect(page.data.map((row) => Object.keys(row).toSorted())).toEqual([GATED_CORE_KEYS, GATED_CORE_KEYS]);
+	});
+
+	test("include=metadata loads the title and no other relation", async () => {
+		await seedGatedPlays();
+
+		const page = await findWatchedPage("profile-1", { limit: 10 }, new Set(["metadata"]));
+
+		expect(page.data.map((row) => row.metadata?.id)).toEqual(["m-star-series", "m-star-voyage"]);
+		expect(page.data.map((row) => Object.keys(row).toSorted())).toEqual([
+			[...GATED_CORE_KEYS, "metadata"].toSorted(),
+			[...GATED_CORE_KEYS, "metadata"].toSorted(),
+		]);
+	});
+
+	test("include=episode loads the episode without its season or title", async () => {
+		await seedGatedPlays();
+
+		const page = await findWatchedPage("profile-1", { limit: 10 }, new Set(["episode"]));
+
+		expect(page.data[0]?.episode).toMatchObject({ title: "Pilot" });
+		expect(page.data[1]?.episode).toBeNull();
+		expect(page.data.map((row) => Object.keys(row).toSorted())).toEqual([
+			[...GATED_CORE_KEYS, "episode"].toSorted(),
+			[...GATED_CORE_KEYS, "episode"].toSorted(),
+		]);
+	});
+
+	test("include=season loads the season without the episode", async () => {
+		await seedGatedPlays();
+
+		const page = await findWatchedPage("profile-1", { limit: 10 }, new Set(["season"]));
+
+		expect(page.data[0]?.season).toMatchObject({ seasonNumber: 1 });
+		expect(page.data[1]?.season).toBeNull();
+		expect(page.data.map((row) => Object.keys(row).toSorted())).toEqual([
+			[...GATED_CORE_KEYS, "season"].toSorted(),
+			[...GATED_CORE_KEYS, "season"].toSorted(),
+		]);
+	});
+
+	test("include=backdrop loads the backdrop without the title", async () => {
+		await seedGatedPlays();
+
+		const page = await findWatchedPage("profile-1", { limit: 10 }, new Set(["backdrop"]));
+
+		expect(page.data.map((row) => row.backdrop?.id)).toEqual(["img-series", "img-voyage"]);
+		expect(page.data.map((row) => Object.keys(row).toSorted())).toEqual([
+			[...GATED_CORE_KEYS, "backdrop"].toSorted(),
+			[...GATED_CORE_KEYS, "backdrop"].toSorted(),
+		]);
+	});
+});
+
+describe("watched-history include default and lookahead", () => {
+	test("no include argument keeps every relation on the row", async () => {
+		await seedGatedPlays();
+
+		const page = await findWatchedPage("profile-1", { limit: 10 });
+
+		expect({
+			metadataId: page.data[0]?.metadata.id,
+			episodeTitle: page.data[0]?.episode?.title,
+			seasonNumber: page.data[0]?.season?.seasonNumber,
+			backdropId: page.data[0]?.backdrop?.id,
+			keys: Object.keys(page.data[0] ?? {}).toSorted(),
+		}).toEqual({
+			metadataId: "m-star-series",
+			episodeTitle: "Pilot",
+			seasonNumber: 1,
+			backdropId: "img-series",
+			keys: [...GATED_CORE_KEYS, "backdrop", "episode", "metadata", "season"].toSorted(),
+		});
+	});
+
+	test("the lookahead row is sliced away before its backdrop loads and the cursor still reaches it", async () => {
+		await seedSearchTitles();
+		await db
+			.client()
+			.insert(schema.images)
+			.values({ id: "img-voyage", stableKey: "img-voyage", localPath: "/img/voyage.jpg", contentType: "image/jpeg" });
+		await db.client().insert(schema.metadataImages).values({ metadataId: "m-star-voyage", imageId: "img-voyage", imageType: "backdrop" });
+		await seedPlays([
+			{ id: "h-voyage", metadataId: "m-star-voyage", watchedAt: "2026-11-04T20:00:00.000Z" },
+			{ id: "h-starfall", metadataId: "m-starfall", watchedAt: "2026-11-03T20:00:00.000Z" },
+			{ id: "h-harbor", metadataId: "m-harbor", watchedAt: "2026-11-02T20:00:00.000Z" },
+		]);
+
+		const first = await findWatchedPage("profile-1", { limit: 2 }, new Set(["backdrop"]));
+		const second = await findWatchedPage("profile-1", { limit: 2, cursor: first.nextCursor }, new Set(["backdrop"]));
+
+		expect(first.data.map((row) => [row.id, row.backdrop?.id ?? null])).toEqual([
+			["h-voyage", "img-voyage"],
+			["h-starfall", null],
+		]);
+		expect(second.data.map((row) => [row.id, row.backdrop?.id ?? null])).toEqual([["h-harbor", null]]);
+		expect(second.nextCursor).toBeUndefined();
+	});
+});
+
 describe("watched-history q plan", () => {
 	test("q emits an FTS5 candidate query and no LIKE scan", () => {
 		const query = qFilterQuery("Star");

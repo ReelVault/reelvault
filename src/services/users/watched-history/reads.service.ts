@@ -4,6 +4,7 @@ import type {
 	PaginatedResponse,
 	SelectFields,
 	WatchedHistoryFilters,
+	WatchedHistoryListItem,
 	WatchedHistorySorting,
 	WatchedHistoryWithRelations,
 } from "@reelvault/sdk/common";
@@ -30,10 +31,25 @@ export function clearCache(profileId?: string): void {
 	}
 }
 
+/** Every relation, for callers that pass no include set and read the full row. */
+const ALL_WATCHED_HISTORY_INCLUDES: ReadonlySet<string> = new Set(["metadata", "episode", "season", "backdrop"]);
+
+/** Without an include set the page carries every relation, as direct callers have always seen it. */
 export async function getAll<F extends string>(
 	query: CursorPaginationQuery & FieldsQuery<F> & WatchedHistoryFilters & WatchedHistorySorting,
 	profileId?: string,
-): Promise<PaginatedResponse<SelectFields<WatchedHistoryWithRelations, F>>> {
+): Promise<PaginatedResponse<SelectFields<WatchedHistoryWithRelations, F>>>;
+/** With an include set only the named relations load; an empty set is the history core alone. */
+export async function getAll<F extends string>(
+	query: CursorPaginationQuery & FieldsQuery<F> & WatchedHistoryFilters & WatchedHistorySorting,
+	profileId: string | undefined,
+	include: ReadonlySet<string>,
+): Promise<PaginatedResponse<SelectFields<WatchedHistoryListItem, F>>>;
+export async function getAll<F extends string>(
+	query: CursorPaginationQuery & FieldsQuery<F> & WatchedHistoryFilters & WatchedHistorySorting,
+	profileId?: string,
+	include?: ReadonlySet<string>,
+): Promise<PaginatedResponse<SelectFields<WatchedHistoryListItem, F>>> {
 	return await runSafely(watchedHistoryLog, "getAll", async () => {
 		assertProfileId(profileId);
 		assertPaginationMode(query);
@@ -41,10 +57,14 @@ export async function getAll<F extends string>(
 		// Keyset and offset pages both filter before slicing: a play of an
 		// excluded title can never consume a slot or inflate the total.
 		const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
-		const page = await watchedHistoryRepository.findPage(profileId, {
-			...query,
-			...(contentRatingPolicy ? { contentRatingPolicy } : {}),
-		});
+		const page = await watchedHistoryRepository.findPage(
+			profileId,
+			{
+				...query,
+				...(contentRatingPolicy ? { contentRatingPolicy } : {}),
+			},
+			include ?? ALL_WATCHED_HISTORY_INCLUDES,
+		);
 
 		return { ...page, data: page.data.map((row) => applyFields(row, fields)) };
 	});

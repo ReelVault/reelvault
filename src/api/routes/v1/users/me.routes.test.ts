@@ -135,6 +135,77 @@ test("GET /me/watched-history answers only the core keys by default and adds the
 	});
 });
 
+test("GET /me/watched-history answers the episode, season and backdrop fragments only when included", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/fragments.mkv", "meta-fragments");
+	await client()
+		.insert(schema.images)
+		.values({ id: "img-fragments", stableKey: "img-fragments", localPath: "/img/fragments.jpg", contentType: "image/jpeg" });
+	await client().insert(schema.metadataImages).values({ metadataId: "meta-fragments", imageId: "img-fragments", imageType: "backdrop" });
+	await insertWatchedHistory(client(), {
+		id: "history-fragments",
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		durationWatched: 600,
+		isFullWatch: true,
+		watchedAt: new Date("2026-01-02T00:00:00.000Z"),
+	});
+	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
+	const read = async (query: string) => {
+		const response = await app.handle(new Request(`http://localhost/me/watched-history${query}`, { headers }));
+		const body = (await response.json()) as {
+			data: Array<
+				Record<string, unknown> & { episode?: unknown; season?: unknown; backdrop?: { id: string } | null; metadata?: { title: string } }
+			>;
+		};
+
+		return { status: response.status, row: body.data[0] };
+	};
+
+	const withEpisode = await read("?include=episode");
+	const withSeason = await read("?include=season");
+	const withAll = await read("?include=metadata,episode,season,backdrop");
+	const projected = await read("?include=metadata&fields=id,metadata.title");
+
+	const fragment = (row: Record<string, unknown> | undefined, key: string) => (row && key in row ? row[key] : "absent");
+	expect({
+		status: withAll.status,
+		episodeKeys: Object.keys(withEpisode.row ?? {}).toSorted(),
+		episode: fragment(withEpisode.row, "episode"),
+		seasonKeys: Object.keys(withSeason.row ?? {}).toSorted(),
+		season: fragment(withSeason.row, "season"),
+		allKeys: Object.keys(withAll.row ?? {}).toSorted(),
+		allEpisode: fragment(withAll.row, "episode"),
+		allSeason: fragment(withAll.row, "season"),
+		allBackdropId: withAll.row?.backdrop?.id,
+		projected: projected.row,
+	}).toEqual({
+		status: 200,
+		episodeKeys: ["createdAt", "durationWatched", "episode", "id", "isFullWatch", "mediaFileId", "profileId", "updatedAt", "watchedAt"],
+		episode: null,
+		seasonKeys: ["createdAt", "durationWatched", "id", "isFullWatch", "mediaFileId", "profileId", "season", "updatedAt", "watchedAt"],
+		season: null,
+		allKeys: [
+			"backdrop",
+			"createdAt",
+			"durationWatched",
+			"episode",
+			"id",
+			"isFullWatch",
+			"mediaFileId",
+			"metadata",
+			"profileId",
+			"season",
+			"updatedAt",
+			"watchedAt",
+		],
+		allEpisode: null,
+		allSeason: null,
+		allBackdropId: "img-fragments",
+		projected: { id: "history-fragments", metadata: { title: "meta-fragments" } },
+	});
+});
+
 test("GET /me/watched-history refuses an unknown include name with validation.invalid_include", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 

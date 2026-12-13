@@ -61,18 +61,6 @@ const BATCH_IDS_QUERY_MAX_LENGTH = 20_000;
 /** The `include` values the watched-history list accepts; every relation is off by default. */
 const WATCHED_HISTORY_INCLUDE_NAMES: ReadonlySet<string> = new Set(["metadata", "episode", "season", "backdrop"]);
 
-/** Relation keys dropped from each row unless the matching include was asked for. */
-const WATCHED_HISTORY_RELATIONS = ["metadata", "episode", "season", "backdrop"] as const;
-
-function pruneWatchedHistoryRow<T extends object>(row: T, includes: ReadonlySet<string>): T {
-	const base = { ...row };
-	for (const relation of WATCHED_HISTORY_RELATIONS) {
-		if (!includes.has(relation)) Reflect.deleteProperty(base, relation);
-	}
-
-	return base;
-}
-
 /** The `include` values the playback-progress read accepts; every relation is off by default. */
 const PLAYBACK_PROGRESS_INCLUDE_NAMES: ReadonlySet<string> = new Set(["fileProgress", "episodes"]);
 
@@ -417,9 +405,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"/watched-history",
 		async ({ query, profile }) => {
 			const includes = parseMetadataIncludes(query.include, WATCHED_HISTORY_INCLUDE_NAMES);
-			const page = await watchedHistoryService.getAll(query, requireProfileId(profile));
 
-			return { ...page, data: page.data.map((row) => pruneWatchedHistoryRow(row, includes)) };
+			return await watchedHistoryService.getAll(query, requireProfileId(profile), includes);
 		},
 		{
 			query: t.Composite([
