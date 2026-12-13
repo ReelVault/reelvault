@@ -180,6 +180,51 @@ describe("session selection resolver: absent or unknown video codec", () => {
 	});
 });
 
+describe("session selection resolver: bitrate from streams when the container rate is unknown", () => {
+	function inputWithStreamRates(videoBitRate: number | null, audioBitRate: number | null, maxBitrate: number): SessionSelectionInput {
+		const input = createInput({ capabilities: { videoCodecs: ["h264"], audioCodecs: ["aac"], maxBitrate } });
+		input.file.bitRate = null;
+		input.file.videoStreams = [
+			{ index: 0, isDefault: true, codecName: "h264", profile: "high", pixelFormat: "yuv420p", frameRate: "24", bitRate: videoBitRate },
+		];
+		input.file.audioStreams = [{ index: 1, isDefault: true, language: "pol", codecName: "aac", channels: 2, bitRate: audioBitRate }];
+		return input;
+	}
+
+	test("remuxes a file whose mapped streams fit the client cap despite an unknown container rate", () => {
+		const selection = resolveSessionSelection(inputWithStreamRates(4_000_000, 192_000, 5000));
+
+		expect(selection.decision).toMatchObject({ mode: "direct-stream", videoTranscode: false });
+	});
+
+	test("transcodes at the client cap when the summed stream rates exceed it", () => {
+		const selection = resolveSessionSelection(inputWithStreamRates(4_000_000, 192_000, 4000));
+
+		expect(selection.decision).toMatchObject({ mode: "transcode", videoTranscode: true, videoBitrateKbps: 4000 });
+	});
+
+	test("transcodes at the client cap when the mapped audio rate is unknown", () => {
+		const selection = resolveSessionSelection(inputWithStreamRates(4_000_000, null, 5000));
+
+		expect(selection.decision).toMatchObject({ mode: "transcode", videoTranscode: true, videoBitrateKbps: 5000 });
+	});
+
+	test("transcodes at the client cap when no mapped stream discloses a rate", () => {
+		const selection = resolveSessionSelection(inputWithStreamRates(null, null, 5000));
+
+		expect(selection.decision).toMatchObject({ mode: "transcode", videoTranscode: true, videoBitrateKbps: 5000 });
+	});
+
+	test("remuxes a video-only file whose single stream fits the client cap", () => {
+		const input = inputWithStreamRates(4_000_000, null, 5000);
+		input.file.audioStreams = [];
+
+		const selection = resolveSessionSelection(input);
+
+		expect(selection.decision).toMatchObject({ mode: "direct-stream", videoTranscode: false });
+	});
+});
+
 describe("session selection resolver: remembered audio track", () => {
 	test("an active title reopens on its remembered audio track", () => {
 		const selection = resolveSessionSelection(

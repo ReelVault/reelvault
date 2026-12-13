@@ -61,6 +61,7 @@ export interface MediaFileInfo {
 
 export interface AudioStream {
 	index: number;
+	bitRate?: number | null | undefined;
 	language: string | null;
 	title?: string | null | undefined;
 	isDefault: boolean;

@@ -20,6 +20,7 @@ export interface SessionSelectionInput {
 		formatName?: string | null | undefined;
 		videoStreams: ReadonlyArray<{
 			index: number;
+			bitRate?: number | null | undefined;
 			isDefault: boolean;
 			codecName: string | null;
 			profile?: string | null | undefined;
@@ -134,6 +135,26 @@ function findSubtitle(file: SessionSelectionInput["file"], id: string): Subtitle
 	return file.subtitles.find((subtitle) => subtitle.id === id);
 }
 
+/**
+ * The bitrate of the streams that will actually be mapped, when every one of
+ * them was probed with a positive rate. A partial sum understates the file, so
+ * an undisclosed stream leaves the rate unknown instead of guessing under a cap.
+ */
+function selectedStreamsBitRate(videoStream: FileVideoStream | undefined, audioStream: FileAudioStream | undefined): number | undefined {
+	const streams = [videoStream, audioStream].filter((stream) => stream !== undefined);
+	if (streams.length === 0) return undefined;
+
+	let total = 0;
+	for (const stream of streams) {
+		const bitRate = stream.bitRate;
+		if (bitRate === null || bitRate === undefined || bitRate <= 0) return undefined;
+
+		total += bitRate;
+	}
+
+	return total;
+}
+
 /** The decision's view of the file: the streams that will actually be mapped. */
 function toMediaFileInfo(
 	file: SessionSelectionInput["file"],
@@ -148,7 +169,9 @@ function toMediaFileInfo(
 		audioCodec: audioStream?.codecName ?? null,
 		audioChannels: audioStream?.channels,
 		audioStartOffsetSeconds: audioStream?.startOffsetSeconds,
-		bitRate: file.bitRate,
+		// Files probed without a container rate still carry per-stream rates;
+		// their sum stands in only when every mapped stream disclosed one.
+		bitRate: file.bitRate ?? selectedStreamsBitRate(videoStream, audioStream),
 		videoProfile: videoStream?.profile,
 		videoPixelFormat: videoStream?.pixelFormat,
 		videoColorTransfer: videoStream?.colorTransfer,
