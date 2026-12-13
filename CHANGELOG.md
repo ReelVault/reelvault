@@ -236,6 +236,7 @@
 - **Orphan sidecar lists reuse the detector's order by default** – the sort stage drops **0.375 → 0.041 ms** (−89%) for 10k records, with 37 identical orderings.
 - **A new backup is hashed once instead of twice while it is created** – **−9.9%** per backup (526 → 474 ms on 202 MiB, more on cold SD), with the manifest checks unchanged; downloads and restores still verify the full hash.
 - **Restoring a database swaps the staged file by rename instead of copying it** – the swap step drops **7.8 → 2.8 ms per 128 MiB** (≈41 ms/GiB warm, ≈214 ms/GiB without reflink), with identical outcomes and a `cp` fallback.
+- **Update installs fetch the checksum listing while the archive downloads** – **−33%** of the component install in the simulated 200/100 ms case, with identical error precedence and cleanup.
 - **Image source versions are read fresh instead of cached** – an in-place rewrite is now detected immediately (previously invisible for 5 minutes); the warm descriptor path pays one bounded stat (+12.4 µs, stated), with pinned variant etags.
 - **Compat preview bodies get `dryRun` inserted as text** – **−42%** at 34 KB (82 → 49 µs) and −11…−14% at 225 B, falling back to the old parse path whenever the shape is not provable, with 32 identical inner values.
 - **New-content badges are hoisted per page and skipped where they would be stripped** – the by-ids card pipeline drops **80.6 → 37.8 µs** per 500-row page (−43 µs), list pages −5 µs, with identical badge output.

@@ -5,6 +5,7 @@ import { databaseMaintenanceService } from "@/services/admin/database/database-m
 import { PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { checksumForFile } from "@/services/updates/update-release.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { assertChecksumMatches } from "@/utils/crypto/crypto.utils";
 import { DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
@@ -106,6 +107,10 @@ export async function downloadVerifiedArchive(
 	}
 
 	setJob(state, "downloading", 10, asset.name, target);
+	// The listing is tiny beside the archive, so fetch it while the archive downloads. The guard keeps a
+	// listing that fails first from becoming an unhandled rejection when the download error wins below.
+	const listing = fetchText(state, sumsAsset.url);
+	detachCatching(listing);
 	const download = await downloadArchive(asset.url, {
 		maxBytes: MAX_ARCHIVE_BYTES,
 		timeoutMs: DOWNLOAD_TIMEOUT_MS,
@@ -119,7 +124,7 @@ export async function downloadVerifiedArchive(
 
 	try {
 		setJob(state, "verifying", 65, "SHA256SUMS.txt", target);
-		const expected = checksumForFile(await fetchText(state, sumsAsset.url), asset.name);
+		const expected = checksumForFile(await listing, asset.name);
 		if (!expected) {
 			throw new DomainError("validation", `SHA256SUMS.txt has no entry for ${asset.name}`, { code: "update.checksum_mismatch" });
 		}
