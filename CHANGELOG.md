@@ -192,6 +192,7 @@
 
 ### Performance
 
+- **Legacy details-view reuses the resolved session instead of dispatching `/me`** – **6.39 → 0.099 µs** caller resolution (≈6.6 µs per signed-in request), with identical responses for anonymous, API-key, gated, PIN-locked and policy cases.
 - **Compat identity queries are forwarded verbatim** – identity rewrites no longer re-encode the query string: **−53%** per legacy identity request (≈930 ns), with duplicate keys and encodings preserved as sent.
 - **Details-view reuses its section set, reads the cookie lazily and no longer leaks report entries** – ≈140 ns per request, and the first-use report set stays bounded.
 - **The host allow-list parses the host in one pass** – match **−21%**, no-match −27%, malformed ports −41% when allowed hosts are configured, with 30,116 identical decisions.

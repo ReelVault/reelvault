@@ -1,10 +1,11 @@
 import type { MetadataDetailsViewQuery } from "@reelvault/sdk/common";
 import Elysia, { t } from "elysia";
-import { markCompatSessionReuse } from "@/api/middleware/auth/auth.middleware";
+import { markCompatSessionReuse, peekResolvedSession } from "@/api/middleware/auth/auth.middleware";
 import { markCompatRateLimitReuse } from "@/api/middleware/http/rate-limit.middleware";
 import { FieldsSchema } from "@/api/schemas/common/common.schema";
 import { withEtagResponse } from "@/api/utils/etag.utils";
 import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
+import type { ResolvedSession } from "@/services/auth/sessions/session-resolver.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
@@ -52,6 +53,27 @@ function callerFromMe(meBody: Record<string, unknown>): DetailsViewCaller {
 	const profileId = profile !== undefined && typeof profile.id === "string" ? profile.id : undefined;
 	const user = isRecord(meBody.user) ? meBody.user : undefined;
 	const userId = user !== undefined && typeof user.id === "string" ? user.id : undefined;
+
+	return detailsViewCaller(user, userId, profileId);
+}
+
+/**
+ * The same caller facts read off the already-resolved verdict instead of a `/me` round trip:
+ * `peekResolvedSession` returns the very user/profile objects the `/me` handler serializes
+ * (the derive resolved them), so ids and role match `callerFromMe` exactly. What this skips
+ * never fed the caller facts — `getMe`'s policy resolution, serialization and response
+ * validation — so a `/me`-only failure no longer short-circuits the details view (the one
+ * disclosed divergence of this fast path).
+ */
+function callerFromResolvedSession(resolved: ResolvedSession): DetailsViewCaller {
+	return detailsViewCaller(resolved.user ?? undefined, resolved.user?.id, resolved.profile?.id);
+}
+
+function detailsViewCaller(
+	user: { role?: unknown } | undefined,
+	userId: string | undefined,
+	profileId: string | undefined,
+): DetailsViewCaller {
 	const actionContext = toResourceActionContext(
 		user === undefined ? undefined : { role: user.role === "admin" ? ("admin" as const) : ("user" as const) },
 		profileId === undefined ? undefined : { id: profileId },
@@ -98,12 +120,21 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 				include: query.include === undefined ? undefined : DETAILS_VIEW_SECTIONS.filter((section) => included.has(section)),
 			};
 			const dispatchInner = innerDispatchFor(request);
-			const me = await dispatchInner(targetRequest(request, { method: "GET", path: "/me" }, NO_BYTES, { parseAnswer: true }));
-			if (!me.ok) return withDeprecation(me);
-			const meBody = await jsonOf(me);
+			// A signed-in verdict the outer derive already resolved answers the caller without a
+			// `/me` round trip. Everything else (anonymous, public, or no verdict stored for this
+			// request) falls through to that dispatch byte-for-byte, error envelope included.
+			const peeked = peekResolvedSession(request);
+			let caller: DetailsViewCaller;
+			if (peeked?.user !== null && peeked?.user !== undefined) {
+				caller = callerFromResolvedSession(peeked);
+			} else {
+				const me = await dispatchInner(targetRequest(request, { method: "GET", path: "/me" }, NO_BYTES, { parseAnswer: true }));
+				if (!me.ok) return withDeprecation(me);
+				caller = callerFromMe(await jsonOf(me));
+			}
 			// The caller's actions come from the details bundle itself: its media files are exactly the rows the dropped
 			// title dispatch counted (`metadataId` filter, `isEnabled` revived boolean).
-			const { profileId, userId, actionContext } = callerFromMe(meBody);
+			const { profileId, userId, actionContext } = caller;
 			try {
 				if (userId !== undefined) await assertViewerProfileKnown(userId, profileId);
 				const answer = await withEtagResponse(

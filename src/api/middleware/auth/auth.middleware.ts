@@ -36,6 +36,17 @@ function rememberResolvedSession(request: Request, resolved: ResolvedSession): R
 	return resolved;
 }
 
+/**
+ * The verdict the derive already resolved for `request`, without resolving again. Only server
+ * code holding that Request object can peek, so a client cannot forge a verdict, and public
+ * GETs are never stored, so peeking one misses. Callers that need the `/me` answer itself
+ * (its error envelope, its policy resolution) must still dispatch; this only hands over the
+ * same user/profile objects `/me` would serialize.
+ */
+export function peekResolvedSession(request: Request): ResolvedSession | undefined {
+	return resolvedSessions.get(request);
+}
+
 /** Marks `target` to reuse the session `source` resolved to. The method must stay the same: the origin and read-only-key checks before resolution are method-sensitive. */
 export function markCompatSessionReuse(source: Request, target: Request): void {
 	if (source.method !== target.method) return;

@@ -25,7 +25,7 @@ function createMockProfile(overrides: Partial<Profile> = {}): Profile {
 	};
 }
 
-const [{ authMiddleware }, { auth }, { invalidateSessionCache }] = await Promise.all([
+const [{ authMiddleware, peekResolvedSession }, { auth }, { invalidateSessionCache }] = await Promise.all([
 	import("./auth.middleware"),
 	import("@/integrations/better-auth/better-auth.config"),
 	import("@/integrations/better-auth/better-auth.session-cache"),
@@ -454,6 +454,45 @@ test("a read-only API key is refused on writes with 403 and never reaches the ha
 
 	expect(response.status).toBe(403);
 	expect(await response.json()).toMatchObject({ code: "api_key.read_only" });
+});
+
+/** An app whose handlers answer what `peekResolvedSession` sees for the handler's own request. */
+function peekApp() {
+	const answered = ({ request }: { request: Request }) => {
+		const peeked = peekResolvedSession(request);
+
+		return { userId: peeked?.user?.id ?? null, profileId: peeked?.profile?.id ?? null, peekMiss: peeked === undefined };
+	};
+
+	return new Elysia().use(domainErrorsMiddleware).use(authMiddleware).get("/probe-peek", answered).get("/v1/health/live", answered);
+}
+
+test("peeking a signed-in request returns the verdict the derive resolved for it", async () => {
+	mockSession();
+	stubs.push(spyOnFindCached(createMockProfile({ id: "profile-1", userId: "user-1" })));
+
+	const response = await peekApp().handle(
+		new Request("http://localhost/probe-peek", { headers: { cookie: "session_token=abc; current_profile_id=profile-1" } }),
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ userId: "user-1", profileId: "profile-1", peekMiss: false });
+});
+
+test("peeking a credential-less request returns its anonymous verdict instead of a miss", async () => {
+	const response = await peekApp().handle(new Request("http://localhost/probe-peek"));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ userId: null, profileId: null, peekMiss: false });
+});
+
+test("peeking a public GET misses because no verdict is stored for it", async () => {
+	mockSession();
+
+	const response = await peekApp().handle(new Request("http://localhost/v1/health/live", { headers: { cookie: "session_token=abc" } }));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ userId: null, profileId: null, peekMiss: true });
 });
 
 function stubFullApiKey(): void {

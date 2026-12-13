@@ -6,6 +6,8 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
+import { authService } from "@/services/auth/auth.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
 import { logger } from "@/utils/logging/logger.utils";
@@ -676,6 +678,142 @@ test("the 1.6 details view hides a title above the profile ceiling as not found"
 	expect(response.status).toBe(404);
 	expect(response.headers.get("deprecation")).toBe("true");
 	expect(body).toEqual(legacyTitleNotFoundBody("legacy-restricted"));
+});
+
+test("the 1.6 details view answers a signed-in caller from the resolved verdict without dispatching /me, so a /me-only failure does not short-circuit it", async () => {
+	await seedMovie();
+	stubs.push(
+		stubMethod(authService, "getMe", () => {
+			throw new Error("getMe unavailable");
+		}),
+	);
+
+	const response = await legacy("GET", `/metadata/${MOVIE_ID}/details-view`);
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.actions).toEqual(PLAYABLE_USER_ACTIONS);
+	expect(body.userState.inWatchlist).toBe(false);
+	expect(body.userState.isWatched).toBe(false);
+});
+
+test("the 1.6 details view refuses an anonymous caller with the /me unauthorized envelope", async () => {
+	await seedMovie();
+
+	const response = await legacy("GET", `/metadata/${MOVIE_ID}/details-view`, undefined, null);
+	const body = await response.json();
+
+	expect(response.status).toBe(401);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(body).toEqual({
+		type: "https://reelvault.org/problems/auth.session_invalid",
+		title: "Unauthorized",
+		status: 401,
+		detail: "Authentication is required.",
+		instance: "/v1/me",
+		statusCode: 401,
+		code: "auth.session_invalid",
+	});
+});
+
+test("the 1.6 details view answers an API-key caller with its owner's profile actions", async () => {
+	await seedMovie();
+	stubs.push(
+		stubMethod(apiKeysService, "authenticate", async () => ({
+			id: "key-details",
+			scope: "full",
+			expiresAt: null,
+			user: {
+				id: "user-1",
+				name: "Viewer",
+				email: "viewer@example.com",
+				emailVerified: true,
+				image: null,
+				role: "user",
+				banned: false,
+				banReason: null,
+				banExpires: null,
+				twoFactorEnabled: false,
+				sessionLifetimeSeconds: null,
+				sessionIdleSeconds: null,
+				createdAt: new Date("2026-01-01T00:00:00.000Z"),
+				updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+			},
+		})),
+	);
+
+	const response = await app.handle(
+		new Request(`http://localhost/v1/metadata/${MOVIE_ID}/details-view`, {
+			method: "GET",
+			headers: { "x-api-key": "rv_details", cookie: "current_profile_id=profile-1" },
+		}),
+	);
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(body.actions).toEqual(PLAYABLE_USER_ACTIONS);
+	expect(body.userState.inWatchlist).toBe(false);
+});
+
+test("the 1.6 details view refuses a PIN-locked admin profile selected without an unlock as profile required", async () => {
+	await insertUsers(client(), {
+		id: "admin-pin-details",
+		name: "Pin Admin",
+		email: "admin-pin-details@example.com",
+		emailVerified: true,
+		role: "admin",
+	});
+	await insertProfiles(client(), { id: "profile-admin-pin-details", userId: "admin-pin-details", name: "Pin Admin", pin: "hashed-pin" });
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession("admin-pin-details", "admin"));
+	await seedMovie();
+
+	const response = await legacy(
+		"GET",
+		`/metadata/${MOVIE_ID}/details-view`,
+		undefined,
+		"better-auth.session_token=pin-admin-details-test; current_profile_id=profile-admin-pin-details",
+	);
+	const body = await response.json();
+
+	expect(response.status).toBe(401);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(body).toEqual({
+		type: "https://reelvault.org/problems/auth.profile_required",
+		title: "Unauthorized",
+		status: 401,
+		detail: "Authentication is required.",
+		instance: `/v1/metadata/${MOVIE_ID}`,
+		statusCode: 401,
+		code: "auth.profile_required",
+	});
+});
+
+test("the 1.6 details view answers a policy-allowed title for a restricted profile", async () => {
+	await insertProfilePolicies(client(), {
+		id: "policy-legacy-kids-allowed",
+		name: "Legacy Kids Allowed",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), {
+		id: "profile-legacy-kids-allowed",
+		userId: "user-1",
+		name: "Legacy Kids Allowed",
+		policyId: "policy-legacy-kids-allowed",
+	});
+	await seedLegacyMovie("legacy-allowed", { id: "legacy-allowed-file" }, "G");
+
+	const response = await legacy(
+		"GET",
+		"/metadata/legacy-allowed/details-view",
+		undefined,
+		"better-auth.session_token=legacy-kids-allowed-test; current_profile_id=profile-legacy-kids-allowed",
+	);
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.actions).toEqual(PLAYABLE_USER_ACTIONS);
 });
 
 test("a legacy admin route refuses a caller without the admin role, as its 1.7 route does", async () => {
