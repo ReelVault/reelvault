@@ -50,6 +50,22 @@ test("a page naming no media files answers only the named fields", async () => {
 	expect(pilot?.title).toBe("Pilot");
 });
 
+test("a cursor page answers the tied episodes after the cursor with its cursor", async () => {
+	await seedShow();
+
+	const page = await episodesRepository.findPage({ limit: 2, cursor: "eyJ2IjoxLCJpZCI6ImVwaXNvZGUtcmVndWxhciJ9" });
+
+	expect(page.data.map((row) => row.id)).toEqual(["episode-s2e1", "episode-special"]);
+	expect(page.hasMore).toBe(true);
+	expect(page.nextCursor).toBe("eyJ2IjoxLCJpZCI6ImVwaXNvZGUtc3BlY2lhbCJ9");
+
+	const lastPage = await episodesRepository.findPage({ limit: 2, cursor: "eyJ2IjoxLCJpZCI6ImVwaXNvZGUtc3BlY2lhbCJ9" });
+
+	expect(lastPage.data.map((row) => row.id)).toEqual(["episode-special-2"]);
+	expect(lastPage.hasMore).toBe(false);
+	expect(lastPage.nextCursor).toBeUndefined();
+});
+
 test("findIdByMetadataSeasonAndNumber returns the regular episode when a special shares its number", async () => {
 	await seedShow();
 

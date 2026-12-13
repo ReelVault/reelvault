@@ -1,4 +1,12 @@
-import type { FieldsQuery, MovieFilters, MovieSorting, MovieWithRelations, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
+import type {
+	CursorQuery as CursorPaginationQuery,
+	FieldsQuery,
+	MovieFilters,
+	MovieSorting,
+	MovieWithRelations,
+	PaginationQuery,
+	SelectFields,
+} from "@reelvault/sdk/common";
 import { eq, ne, sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -6,7 +14,7 @@ import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrati
 import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
-import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
+import { type FindManyPageResult, findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { upsertByStableKeyIdentity } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
@@ -24,12 +32,12 @@ const movieQueryMap: QueryMap<MovieFilters, MovieSorting> = {
 };
 
 const overrides = {
-	async findPage<F extends string>(query?: PaginationQuery & FieldsQuery<F> & MovieFilters & MovieSorting) {
+	async findPage<F extends string>(query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & MovieFilters & MovieSorting) {
 		return await findPageWithQueryMap({
 			access: movies,
 			queryMap: movieQueryMap,
 			query,
-			findMany: (params) => getMoviesRepository().findMany(params),
+			findMany: (params) => loadMovies(params),
 		});
 	},
 
@@ -60,28 +68,38 @@ const overrides = {
 		});
 	},
 
-	async findMany<F extends string>({
-		fields,
-		where,
-		orderBy,
-		limit,
-		offset,
-		tx,
-	}: ProjectedSelectParams<F>): Promise<Array<SelectFields<MovieWithRelations, F>>> {
-		const data = await selectManyWithFields(movies, { fields, required: ["id"], where, orderBy, limit, offset, tx });
-		if (fields?.fields.length && !includesField(fields, "mediaFiles")) {
-			return data.map((item) => applyFieldsToPartialRow<MovieWithRelations, F>(item, fields));
-		}
+	async findMany<F extends string>(params: ProjectedSelectParams<F>): Promise<Array<SelectFields<MovieWithRelations, F>>> {
+		const result = await loadMovies(params);
 
-		const rows = await findManyWithMediaFiles(data, { fields, relation: "movieId", tx });
-
-		return rows.map((item) => applyFields<MovieWithRelations, F>(item, fields));
+		return result.rows;
 	},
 };
 
-export const moviesRepository = defineRepository(movies, overrides);
+/**
+ * Shared movies page loader for `findMany` and the paged `findPage`. On a
+ * cursor page (`pageLimit` set, `limit` carrying the lookahead row) the raw
+ * rows are sliced to the page before media files load, so the lookahead
+ * movie's files are never fetched or projected.
+ */
+async function loadMovies<F extends string>({
+	fields,
+	where,
+	orderBy,
+	limit,
+	offset,
+	tx,
+	pageLimit,
+}: ProjectedSelectParams<F> & { pageLimit?: number | undefined }): Promise<FindManyPageResult<SelectFields<MovieWithRelations, F>>> {
+	const data = await selectManyWithFields(movies, { fields, required: ["id"], where, orderBy, limit, offset, tx });
+	const hasMore = pageLimit !== undefined && data.length > pageLimit;
+	const pageData = pageLimit === undefined ? data : data.slice(0, pageLimit);
+	if (fields?.fields.length && !includesField(fields, "mediaFiles")) {
+		return { rows: pageData.map((item) => applyFieldsToPartialRow<MovieWithRelations, F>(item, fields)), hasMore };
+	}
 
-/** Methods dispatch through the singleton: the lint rule forbids referencing the const before its definition. */
-function getMoviesRepository() {
-	return moviesRepository;
+	const rows = await findManyWithMediaFiles(pageData, { fields, relation: "movieId", tx });
+
+	return { rows: rows.map((item) => applyFields<MovieWithRelations, F>(item, fields)), hasMore };
 }
+
+export const moviesRepository = defineRepository(movies, overrides);

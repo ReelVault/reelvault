@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Keyset pages hydrate only their page, not the lookahead row** – loader-level **−2.8…−7.5%** (page-level within noise, stated), with byte-identical pages and cursors.
 - **Discover top-10 cards load only the relations they return** – narrow fields **−42%**, the route's default **−38%** per build, with identical payloads.
 - **Catalog lists merge their includes without an async hop per row** – people-style assembly **286 → 55 ns** per row (−81%), **143 → 28 µs** per 500-row page, with identical bodies.
 - **Collection detail reads only what it serves** – **18.5 → 7.8 µs** without images (−58%), **59.5 → 28.7 µs** with them (−52%), byte-identical responses.

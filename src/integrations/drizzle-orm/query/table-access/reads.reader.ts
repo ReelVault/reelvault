@@ -43,9 +43,22 @@ interface FindManyPageParams<F extends string> {
 	limit?: number | undefined;
 	offset?: number | undefined;
 	tx?: DatabaseTransaction | undefined;
+	/**
+	 * Cursor pages only: `limit` raw rows are fetched (`pageLimit + 1` lookahead
+	 * probe) but only `pageLimit` rows are returned. A loader that hydrates
+	 * relations slices its raw rows to `pageLimit` before loading them and
+	 * answers `{ rows, hasMore }`; plain loaders keep returning the raw page.
+	 */
+	pageLimit?: number | undefined;
 }
 
-type FindManyPageFn<F extends string, TRow> = (params: FindManyPageParams<F>) => Promise<TRow[]>;
+/** A page-limit-aware loader result: the hydrated page rows plus whether another page exists. */
+export interface FindManyPageResult<TRow> {
+	rows: TRow[];
+	hasMore: boolean;
+}
+
+type FindManyPageFn<F extends string, TRow> = (params: FindManyPageParams<F>) => Promise<TRow[] | FindManyPageResult<TRow>>;
 
 /**
  * Paginated list over a table access with a caller-supplied page loader.
@@ -101,7 +114,11 @@ export async function findPageWithQueryMap<
 		tiebreakerOrder: resolveSortOrder(sorting, queryMap.defaults),
 		countKey: filterSignature(filters, queryMap.filters),
 		count: () => access.count({ where }),
-		findMany: (page) => findMany({ ...page, fields: pageFields }),
+		findMany: async (page) => {
+			const result = await findMany({ ...page, fields: pageFields });
+
+			return Array.isArray(result) ? result : result.rows;
+		},
 	});
 	const response = createPageResponse({ total, pagination, data });
 	let nextCursor: string | undefined;
@@ -221,14 +238,24 @@ async function findKeysetPage<TTable extends DatabaseTables, TFilters extends ob
 
 	const after = listKeysetCondition({ column: sortExpression, key: access.primaryKeyColumn, order, anchorId, anchorValue: anchor.value });
 	const orderBy = withTiebreaker(applySorting(sortExpression, order), access.primaryKeyColumn, order);
-	const [total, rows] = await Promise.all([
+	const [total, loaded] = await Promise.all([
 		cachedCount(access.tableName, countKey, () => access.count({ where })),
-		findMany({ where: where ? and(where, after) : after, orderBy, limit: limit + 1, offset: 0, fields: withCursorKey(fields) }),
+		findMany({
+			where: where ? and(where, after) : after,
+			orderBy,
+			limit: limit + 1,
+			pageLimit: limit,
+			offset: 0,
+			fields: withCursorKey(fields),
+		}),
 	]);
-	const data = rows.slice(0, limit);
+	// Page-limit-aware loaders already sliced the lookahead row before loading
+	// relations and report `hasMore`; plain loaders return `limit + 1` rows.
+	const data = Array.isArray(loaded) ? loaded.slice(0, limit) : loaded.rows.slice(0, limit);
+	const hasMore = Array.isArray(loaded) ? loaded.length > limit : loaded.hasMore;
 	const last = data.at(-1);
 	const lastId = isRecord(last) && typeof last.id === "string" ? last.id : undefined;
-	const nextCursor = rows.length > limit && lastId !== undefined ? encodeListCursor(lastId) : undefined;
+	const nextCursor = hasMore && lastId !== undefined ? encodeListCursor(lastId) : undefined;
 
 	return {
 		page: 1,

@@ -203,3 +203,25 @@ describe("peopleRepository image gate", () => {
 		expect(person).toBeUndefined();
 	});
 });
+
+describe("peopleRepository cursor pages", () => {
+	test("a cursor page answers the next person with its cursor and hasMore", async () => {
+		await seedAnnAndBob();
+		await client().insert(schema.images).values({ id: "img-3", stableKey: "img-3", localPath: "/img/cara.jpg", contentType: "image/jpeg" });
+		await insertPeople(client(), { id: "p-3", stableKey: "person:cara", name: "Cara", imageId: "img-3" });
+
+		const page = await peopleRepository.findPage({ limit: 1, cursor: "eyJ2IjoxLCJpZCI6InAtMSJ9" });
+
+		expect(page.data.map((row) => row.id)).toEqual(["p-2"]);
+		expect(page.data[0]?.image).toBeNull();
+		expect(page.hasMore).toBe(true);
+		expect(page.nextCursor).toBe("eyJ2IjoxLCJpZCI6InAtMiJ9");
+
+		const lastPage = await peopleRepository.findPage({ limit: 1, cursor: "eyJ2IjoxLCJpZCI6InAtMiJ9" });
+
+		expect(lastPage.data.map((row) => row.id)).toEqual(["p-3"]);
+		expect(lastPage.data[0]?.image?.id).toBe("img-3");
+		expect(lastPage.hasMore).toBe(false);
+		expect(lastPage.nextCursor).toBeUndefined();
+	});
+});

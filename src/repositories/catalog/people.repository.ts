@@ -1,5 +1,6 @@
 import type {
 	CreatePerson,
+	CursorQuery as CursorPaginationQuery,
 	FieldsConfig,
 	FieldsQuery,
 	PaginatedResponse,
@@ -21,7 +22,7 @@ import { parseStandardQuery, type QueryMap } from "@/integrations/drizzle-orm/qu
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
-import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
+import { type FindManyPageResult, findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import {
 	defineRepository,
 	defineTableAccess,
@@ -55,14 +56,14 @@ function loadPersonByPrimaryId<F extends string>(
 
 const overrides = {
 	async findPage<F extends string>(
-		query?: PaginationQuery & FieldsQuery<F> & PersonFilters & PersonSorting,
+		query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & PersonFilters & PersonSorting,
 		options?: { includeImage?: boolean | undefined },
 	): Promise<PaginatedResponse<SelectFields<PersonWithRelations, F>>> {
 		return await findPageWithQueryMap({
 			access: people,
 			queryMap: personQueryMap,
 			query,
-			findMany: (params) => getPeopleRepository().findMany({ ...params, includeImage: options?.includeImage }),
+			findMany: (params) => loadPeople({ ...params, includeImage: options?.includeImage }),
 		});
 	},
 
@@ -97,32 +98,12 @@ const overrides = {
 		return await attachImage(person, fields);
 	},
 
-	async findMany<F extends string>({
-		fields,
-		where,
-		orderBy,
-		limit,
-		offset,
-		tx,
-		includeImage,
-	}: ProjectedSelectParams<F> & { includeImage?: boolean | undefined }): Promise<Array<SelectFields<PersonWithRelations, F>>> {
-		const data = await selectManyWithFields(people, { fields, required: ["id", "imageId"], where, orderBy, limit, offset, tx });
-		const includeImageField = includesField(fields, "image");
-		const imageIds = includeImage === false || !includeImageField ? [] : data.flatMap((p) => (p.imageId ? [p.imageId] : []));
-		let images: Map<string, NonNullable<PersonWithRelations["image"]>>;
-		if (imageIds.length > 0) {
-			images = await loadImages(imageIds, tx, fields);
-		} else {
-			images = new Map<string, NonNullable<PersonWithRelations["image"]>>();
-		}
+	async findMany<F extends string>(
+		params: ProjectedSelectParams<F> & { includeImage?: boolean | undefined },
+	): Promise<Array<SelectFields<PersonWithRelations, F>>> {
+		const result = await loadPeople(params);
 
-		if (fields?.fields.length && !includeImageField) {
-			return data.map((item) => applyFieldsToPartialRow<PersonWithRelations, F>(item, fields));
-		}
-
-		return data.map((item) =>
-			applyFields<PersonWithRelations, F>({ ...item, image: item.imageId ? (images.get(item.imageId) ?? null) : null }, fields),
-		);
+		return result.rows;
 	},
 
 	async findByPrimaryId<F extends string>({
@@ -428,6 +409,49 @@ function isSameCrewRows(
 	const existingKeys = new Set(existing.map((row) => JSON.stringify([row.personId, row.job, row.department])));
 
 	return incoming.every((row) => existingKeys.has(JSON.stringify([row.personId, row.job, row.department])));
+}
+
+/**
+ * Shared people page loader for `findMany` and the paged `findPage`. On a
+ * cursor page (`pageLimit` set, `limit` carrying the lookahead row) the raw
+ * rows are sliced to the page before images load, so the lookahead person's
+ * image is never fetched or projected.
+ */
+async function loadPeople<F extends string>({
+	fields,
+	where,
+	orderBy,
+	limit,
+	offset,
+	tx,
+	includeImage,
+	pageLimit,
+}: ProjectedSelectParams<F> & {
+	includeImage?: boolean | undefined;
+	pageLimit?: number | undefined;
+}): Promise<FindManyPageResult<SelectFields<PersonWithRelations, F>>> {
+	const data = await selectManyWithFields(people, { fields, required: ["id", "imageId"], where, orderBy, limit, offset, tx });
+	const hasMore = pageLimit !== undefined && data.length > pageLimit;
+	const pageData = pageLimit === undefined ? data : data.slice(0, pageLimit);
+	const includeImageField = includesField(fields, "image");
+	const imageIds = includeImage === false || !includeImageField ? [] : pageData.flatMap((p) => (p.imageId ? [p.imageId] : []));
+	let images: Map<string, NonNullable<PersonWithRelations["image"]>>;
+	if (imageIds.length > 0) {
+		images = await loadImages(imageIds, tx, fields);
+	} else {
+		images = new Map<string, NonNullable<PersonWithRelations["image"]>>();
+	}
+
+	if (fields?.fields.length && !includeImageField) {
+		return { rows: pageData.map((item) => applyFieldsToPartialRow<PersonWithRelations, F>(item, fields)), hasMore };
+	}
+
+	return {
+		rows: pageData.map((item) =>
+			applyFields<PersonWithRelations, F>({ ...item, image: item.imageId ? (images.get(item.imageId) ?? null) : null }, fields),
+		),
+		hasMore,
+	};
 }
 
 async function loadImages<F extends string>(imageIds: string[], tx?: DatabaseTransaction, fields?: FieldsConfig<F>) {

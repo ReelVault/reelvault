@@ -1,4 +1,5 @@
 import type {
+	CursorQuery as CursorPaginationQuery,
 	EpisodeFilters,
 	EpisodeSorting,
 	EpisodeType,
@@ -20,7 +21,7 @@ import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-q
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
-import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
+import { type FindManyPageResult, findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { upsertByStableKeyIdentity } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
@@ -116,13 +117,13 @@ function loadEpisodeByPrimaryId<F extends string>(params: ReadByIdParams<F>): Pr
 
 const overrides = {
 	async findPage<F extends string>(
-		query?: PaginationQuery & FieldsQuery<F> & EpisodeFilters & EpisodeSorting,
+		query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & EpisodeFilters & EpisodeSorting,
 	): Promise<PaginatedResponse<SelectFields<EpisodeWithRelations, F>>> {
 		return await findPageWithQueryMap({
 			access: episodes,
 			queryMap: episodeQueryMap,
 			query,
-			findMany: (params) => getEpisodesRepository().findMany(params),
+			findMany: (params) => loadEpisodes(params),
 		});
 	},
 	findByIdForRead: defineFindByIdForRead<EpisodeWithRelations>(loadEpisodeByPrimaryId),
@@ -241,22 +242,10 @@ const overrides = {
 		});
 	},
 
-	async findMany<F extends string>({
-		fields,
-		where,
-		orderBy,
-		limit,
-		offset,
-		tx,
-	}: ProjectedSelectParams<F>): Promise<Array<SelectFields<EpisodeWithRelations, F>>> {
-		const data = await selectManyWithFields(episodes, { fields, required: ["id"], where, orderBy, limit, offset, tx });
-		if (fields?.fields.length && !includesField(fields, "mediaFiles")) {
-			return data.map((item) => applyFieldsToPartialRow<EpisodeWithRelations, F>(item, fields));
-		}
+	async findMany<F extends string>(params: ProjectedSelectParams<F>): Promise<Array<SelectFields<EpisodeWithRelations, F>>> {
+		const result = await loadEpisodes(params);
 
-		const rows = await findManyWithMediaFiles(data, { fields, relation: "episodeId", tx });
-
-		return rows.map((item) => applyFields<EpisodeWithRelations, F>(item, fields));
+		return result.rows;
 	},
 
 	async findFirst<F extends string>({
@@ -335,6 +324,33 @@ export const episodesRepository = defineRepository(episodes, overrides);
 /** Methods dispatch through the singleton: the lint rule forbids referencing the const before its definition. */
 function getEpisodesRepository() {
 	return episodesRepository;
+}
+
+/**
+ * Shared episodes page loader for `findMany` and the paged `findPage`. On a
+ * cursor page (`pageLimit` set, `limit` carrying the lookahead row) the raw
+ * rows are sliced to the page before media files load, so the lookahead
+ * episode's files are never fetched or projected.
+ */
+async function loadEpisodes<F extends string>({
+	fields,
+	where,
+	orderBy,
+	limit,
+	offset,
+	tx,
+	pageLimit,
+}: ProjectedSelectParams<F> & { pageLimit?: number | undefined }): Promise<FindManyPageResult<SelectFields<EpisodeWithRelations, F>>> {
+	const data = await selectManyWithFields(episodes, { fields, required: ["id"], where, orderBy, limit, offset, tx });
+	const hasMore = pageLimit !== undefined && data.length > pageLimit;
+	const pageData = pageLimit === undefined ? data : data.slice(0, pageLimit);
+	if (fields?.fields.length && !includesField(fields, "mediaFiles")) {
+		return { rows: pageData.map((item) => applyFieldsToPartialRow<EpisodeWithRelations, F>(item, fields)), hasMore };
+	}
+
+	const rows = await findManyWithMediaFiles(pageData, { fields, relation: "episodeId", tx });
+
+	return { rows: rows.map((item) => applyFields<EpisodeWithRelations, F>(item, fields)), hasMore };
 }
 
 /** Single-row projection shared by the `where`- and primary-id reads: attaches media files, then applies `fields`. */

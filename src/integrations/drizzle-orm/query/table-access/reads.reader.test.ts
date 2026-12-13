@@ -15,6 +15,24 @@ const { client } = useTestDatabase();
 const genres = defineTableAccess("genres", { primaryKeyColumn: "id" });
 const schedules = defineTableAccess("workerSchedules", { primaryKeyColumn: "id" });
 
+const genreQueryMap: QueryMap<GenreFilters, GenreSorting> = {
+	filters: { name: (value: string) => filterEquals(schema.genres.name, value) },
+	orderBy: { name: schema.genres.name, createdAt: schema.genres.createdAt, updatedAt: schema.genres.updatedAt },
+	defaults: { sortBy: "name", sortOrder: "asc" },
+};
+
+async function seedGenres(): Promise<void> {
+	await client()
+		.insert(schema.genres)
+		.values(
+			Array.from({ length: 9 }, (_, index) => ({
+				id: `g${index + 1}`,
+				stableKey: `gs${index + 1}`,
+				name: `Genre ${String(index + 1).padStart(2, "0")}`,
+			})),
+		);
+}
+
 const createdAt = new Date(1_700_000_000_000);
 
 describe("findExistingIds", () => {
@@ -104,24 +122,6 @@ describe("findOffsetPage", () => {
 });
 
 describe("findPageWithQueryMap", () => {
-	const genreQueryMap: QueryMap<GenreFilters, GenreSorting> = {
-		filters: { name: (value: string) => filterEquals(schema.genres.name, value) },
-		orderBy: { name: schema.genres.name, createdAt: schema.genres.createdAt, updatedAt: schema.genres.updatedAt },
-		defaults: { sortBy: "name", sortOrder: "asc" },
-	};
-
-	async function seedGenres(): Promise<void> {
-		await client()
-			.insert(schema.genres)
-			.values(
-				Array.from({ length: 9 }, (_, index) => ({
-					id: `g${index + 1}`,
-					stableKey: `gs${index + 1}`,
-					name: `Genre ${String(index + 1).padStart(2, "0")}`,
-				})),
-			);
-	}
-
 	test("returns a first page without id and the cursor of its last row", async () => {
 		await seedGenres();
 
@@ -189,6 +189,100 @@ describe("findPageWithQueryMap", () => {
 			hasMore: true,
 			nextCursor: "eyJ2IjoxLCJpZCI6Imc4In0",
 		});
+	});
+});
+
+describe("findPageWithQueryMap cursor pages", () => {
+	test("returns the middle cursor page with the cursor of its last row", async () => {
+		await seedGenres();
+
+		const page = await findPageWithQueryMap({
+			access: genres,
+			queryMap: genreQueryMap,
+			query: { limit: 2, cursor: "eyJ2IjoxLCJpZCI6ImcyIn0", fields: "name" },
+			findMany: (params) => genres.findMany(params),
+		});
+
+		expect(page.data.map((row) => row.name)).toEqual(["Genre 03", "Genre 04"]);
+		expect(page.total).toBe(9);
+		expect(page.hasMore).toBe(true);
+		expect(page.nextCursor).toBe("eyJ2IjoxLCJpZCI6Imc0In0");
+	});
+
+	test("returns no next cursor on the exact-boundary cursor page", async () => {
+		await seedGenres();
+
+		const page = await findPageWithQueryMap({
+			access: genres,
+			queryMap: genreQueryMap,
+			query: { limit: 2, cursor: "eyJ2IjoxLCJpZCI6Imc3In0", fields: "name" },
+			findMany: (params) => genres.findMany(params),
+		});
+
+		expect(page.data.map((row) => row.name)).toEqual(["Genre 08", "Genre 09"]);
+		expect(page.total).toBe(9);
+		expect(page.hasMore).toBe(false);
+		expect(page.nextCursor).toBeUndefined();
+	});
+
+	test("returns an empty cursor page after the last row", async () => {
+		await seedGenres();
+
+		const page = await findPageWithQueryMap({
+			access: genres,
+			queryMap: genreQueryMap,
+			query: { limit: 2, cursor: "eyJ2IjoxLCJpZCI6Imc5In0", fields: "name" },
+			findMany: (params) => genres.findMany(params),
+		});
+
+		expect(page.data).toEqual([]);
+		expect(page.total).toBe(9);
+		expect(page.hasMore).toBe(false);
+		expect(page.nextCursor).toBeUndefined();
+	});
+});
+
+describe("findPageWithQueryMap page-limit loaders", () => {
+	test("answers hasMore from a page-limit loader on a full cursor page", async () => {
+		await seedGenres();
+
+		const page = await findPageWithQueryMap({
+			access: genres,
+			queryMap: genreQueryMap,
+			query: { limit: 2, cursor: "eyJ2IjoxLCJpZCI6ImcyIn0", fields: "name" },
+			findMany: async (params) => {
+				const rows = await genres.findMany(params);
+				const pageRows = params.pageLimit === undefined ? rows : rows.slice(0, params.pageLimit);
+
+				return { rows: pageRows, hasMore: rows.length > pageRows.length };
+			},
+		});
+
+		expect(page.data.map((row) => row.name)).toEqual(["Genre 03", "Genre 04"]);
+		expect(page.total).toBe(9);
+		expect(page.hasMore).toBe(true);
+		expect(page.nextCursor).toBe("eyJ2IjoxLCJpZCI6Imc0In0");
+	});
+
+	test("returns no next cursor when a page-limit loader reports no further page", async () => {
+		await seedGenres();
+
+		const page = await findPageWithQueryMap({
+			access: genres,
+			queryMap: genreQueryMap,
+			query: { limit: 2, cursor: "eyJ2IjoxLCJpZCI6Imc3In0", fields: "name" },
+			findMany: async (params) => {
+				const rows = await genres.findMany(params);
+				const pageRows = params.pageLimit === undefined ? rows : rows.slice(0, params.pageLimit);
+
+				return { rows: pageRows, hasMore: rows.length > pageRows.length };
+			},
+		});
+
+		expect(page.data.map((row) => row.name)).toEqual(["Genre 08", "Genre 09"]);
+		expect(page.total).toBe(9);
+		expect(page.hasMore).toBe(false);
+		expect(page.nextCursor).toBeUndefined();
 	});
 });
 
