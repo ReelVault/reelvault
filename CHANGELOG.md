@@ -2,10 +2,10 @@
 
 ### Features
 
-- **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **A library scan reports from start to finish** - `library:scan:started` and `library:scan:progress` join the completion event, so the libraries page updates instead of polling. Administrators also see playback sessions start and end over the socket.
 - **Operations and failed jobs report over the socket** - `worker:operation:created` and `worker:job:failed` let the admin pages update instead of polling.
 - **Downloads report over the socket** - `download:progress` and `download:updated` carry the job id, whole percent and state, so a client stops polling the list.
+- **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
 - **The watchlist reports its per-type totals** - `GET /me/watchlist` carries `counts` with the movie and show totals of the filtered list.
 - **A playback session reports its media duration** - `PlaybackSessionSummary` carries nullable `durationSeconds` next to the position.
@@ -138,6 +138,7 @@
 
 ### Performance
 
+- **A library scan frees each root's results before walking the next root** — roots are deduped and consumed as they complete instead of all arrays being retained until the end. Peak transient retention on 200k files: **200,000 → 60,000 entries**, peak RSS median **−18.6 MiB (−15%)**; admitted files and per-file stats are identical, and the only order change is proven unobservable for outcomes.
 - **Keyset pages hydrate only the rows they return** — the lookahead row still decides `hasMore` and the next cursor but is no longer hydrated; page contents and every cursor string are identical.
 - **Explicit-field detail reads stringify their id list once** — the relation plan and column signature are memoized per fields selection and the id JSON is built once instead of per relation; the watchlist parses its fields once per page. Projection component: **25.5 → 12.5 µs** (−51%) at 500 rows; end-to-end −2…−4% at 500 ids, noise at 24; 48+8 golden scenarios byte-identical.
 - **Genre-grouped browsing probes each title's genre once instead of twice** — the order term is a single coalesce expression with the blob sentinel after every genre id. A 24-row genre page on the real catalog: **2.33 → 1.33 ms** (−43%), full 3,987-id order identical.

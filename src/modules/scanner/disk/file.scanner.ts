@@ -89,17 +89,25 @@ export class FileScannerService {
 		);
 	}
 
-	/** Shared scan → ignore-filter → resolve/dedupe pass for both scan shapes. */
+	/**
+	 * Shared scan → ignore-filter → resolve/dedupe pass for both scan shapes.
+	 *
+	 * Each root is deduped as it completes and its result array freed, instead
+	 * of retaining every root's array until all roots finish. The map is
+	 * therefore ordered by root completion (within-root order is kept); the
+	 * admitted set is unchanged — a duplicate resolved path keeps the first
+	 * completed root's entry, which stats the same file the other roots saw.
+	 */
 	private async scanResolved<T>(
 		options: ScanOptions,
 		scanRoot: (path: string, extensions: readonly string[], maxDepth: number, signal: AbortSignal | undefined) => Promise<T[]>,
 		pathOf: (entry: T) => string,
 		withResolvedPath: (entry: T, filePath: string) => T,
 	): Promise<Map<string, T>> {
-		const scanned = await this.scanRoots(options, scanRoot, pathOf);
 		const unique = new Map<string, T>();
 		const yieldLoop = createLoopYielder(SCAN_YIELD_SLICE_MS, { checkEvery: SCAN_YIELD_CHECK_EVERY, primitive: "turn" });
-		for (const entries of scanned) {
+
+		await this.scanRoots(options, scanRoot, pathOf, async (entries) => {
 			for (const entry of entries) {
 				const filePath = pathOf(entry);
 				// Globbed paths are usually already in the form `resolve` returns.
@@ -108,19 +116,21 @@ export class FileScannerService {
 				const handedBack = yieldLoop();
 				if (handedBack) await handedBack;
 			}
-		}
+		});
 
 		return unique;
 	}
 
+	/** Hands each root's filtered entries to `consume` as the root completes. */
 	private async scanRoots<T>(
 		options: ScanOptions,
 		scanRoot: (path: string, extensions: readonly string[], maxDepth: number, signal: AbortSignal | undefined) => Promise<T[]>,
 		pathOf: (entry: T) => string,
-	): Promise<T[][]> {
+		consume: (entries: T[]) => Promise<void>,
+	): Promise<void> {
 		const { paths, extensions, maxDepth, signal } = resolveScanOptions(options);
 
-		return await mapConcurrent(
+		await mapConcurrent(
 			paths,
 			systemResourcesService.getScannerConcurrency(),
 			async (path) => {
@@ -135,9 +145,8 @@ export class FileScannerService {
 				const scanPromise = scanRoot(path, extensions, effectiveDepth, scanSignal);
 
 				try {
-					return (await withTimeout(scanPromise, this.pathScanTimeoutMs, `Library path scan ${path}`)).filter(
-						(entry) => !isIgnoredPath(pathOf(entry), path, rootPrefix, patterns),
-					);
+					const scanned = await withTimeout(scanPromise, this.pathScanTimeoutMs, `Library path scan ${path}`);
+					await consume(scanned.filter((entry) => !isIgnoredPath(pathOf(entry), path, rootPrefix, patterns)));
 				} catch (error) {
 					// The caller's abort must propagate; a per-path timeout only skips
 					// this path (the scan itself is expected to wind down via scanSignal).
@@ -147,7 +156,7 @@ export class FileScannerService {
 							timeoutMs: this.pathScanTimeoutMs,
 						});
 
-						return [];
+						return;
 					}
 
 					throw error;

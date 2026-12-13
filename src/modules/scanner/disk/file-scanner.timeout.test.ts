@@ -6,12 +6,16 @@ import { FileScannerService } from "./file.scanner";
 // The scanner resolves path policies from the database; give it a migrated DB.
 useTestDatabase();
 
+const DEAD_ROOT = "/media/library";
+
 // The per-path timeout is the only thing that can end a scan whose filesystem call never settles.
 mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
-	scanFilesWithStats: () =>
-		new Promise<never>(() => {
-			// Never settles: the per-path timeout is the only thing that can end the scan.
-		}),
+	scanFilesWithStats: (path: string) =>
+		path === DEAD_ROOT
+			? new Promise<never>(() => {
+					// Never settles: the per-path timeout is the only thing that can end the scan.
+				})
+			: Promise.resolve([{ filePath: `${path}/movie.mkv`, size: 3, mtimeMs: 1_700_000_000_000 }]),
 });
 
 afterAll(() => {
@@ -25,5 +29,13 @@ describe("FileScannerService path timeout", () => {
 		const entries = await scanner.scanWithStats({ paths: ["/media/library"], extensions: [".mkv"] });
 
 		expect(entries).toEqual([]);
+	});
+
+	test("admits another root's files when one root times out", async () => {
+		const scanner = new FileScannerService(20);
+
+		const entries = await scanner.scanWithStats({ paths: [DEAD_ROOT, "/media/good"], extensions: [".mkv"] });
+
+		expect(entries).toEqual([{ filePath: "/media/good/movie.mkv", size: 3, mtimeMs: 1_700_000_000_000 }]);
 	});
 });

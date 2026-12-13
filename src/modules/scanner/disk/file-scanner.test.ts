@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
@@ -23,6 +23,11 @@ const realScanFilesWithStats = actualScanFilesWithStats;
 // no real walk returns (dot segments, trailing separators, backslashes).
 let syntheticScanFiles: readonly string[] | undefined;
 
+// One root whose walk rejects, for the root-failure case: the synthetic error
+// identity is the expected rejection, never a message match.
+let failingScanPath: string | undefined;
+const syntheticRootFailure = new Error("synthetic root scan failure");
+
 async function scanSyntheticEntries(entries: readonly string[], root = "/media/library"): Promise<string[]> {
 	syntheticScanFiles = entries;
 	try {
@@ -33,8 +38,11 @@ async function scanSyntheticEntries(entries: readonly string[], root = "/media/l
 }
 
 mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
-	scanFiles: (...args: Parameters<typeof realScanFiles>) =>
-		syntheticScanFiles ? Promise.resolve([...syntheticScanFiles]) : realScanFiles(...args),
+	scanFiles: (...args: Parameters<typeof realScanFiles>) => {
+		if (args[0] === failingScanPath) return Promise.reject(syntheticRootFailure);
+
+		return syntheticScanFiles ? Promise.resolve([...syntheticScanFiles]) : realScanFiles(...args);
+	},
 	scanFilesWithStats: realScanFilesWithStats,
 });
 
@@ -74,6 +82,73 @@ describe("FileScannerService.scan", () => {
 
 		expect(files).toEqual([join(root, "movie.mkv")]);
 	});
+
+	test("admits every file across disjoint roots", async () => {
+		const secondRoot = join(tmpdir(), `reelvault-file-scanner-second-${crypto.randomUUID()}`);
+		mkdirSync(join(secondRoot, "season"), { recursive: true });
+		try {
+			writeFileSync(join(secondRoot, "other.mkv"), "x");
+			writeFileSync(join(secondRoot, "season", "clip.mp4"), "x");
+
+			const files = await fileScannerService.scan({ paths: [root, secondRoot], extensions: [".mkv", ".mp4", ".avi"] });
+
+			expect(files.toSorted()).toEqual(
+				[
+					join(root, "movie.mkv"),
+					join(root, "nested", "episode.mp4"),
+					join(root, "nested", "deeper", "extra.avi"),
+					join(secondRoot, "other.mkv"),
+					join(secondRoot, "season", "clip.mp4"),
+				].toSorted(),
+			);
+		} finally {
+			removeTreeSync(secondRoot);
+		}
+	});
+
+	test("admits the same file under both lexical roots when roots overlap through a symlink", async () => {
+		const base = join(tmpdir(), `reelvault-file-scanner-link-${crypto.randomUUID()}`);
+		const realRoot = join(base, "real");
+		const linkRoot = join(base, "link");
+		mkdirSync(realRoot, { recursive: true });
+		try {
+			writeFileSync(join(realRoot, "movie.mkv"), "x");
+			symlinkSync(realRoot, linkRoot, "dir");
+
+			const files = await fileScannerService.scan({ paths: [realRoot, linkRoot], extensions: [".mkv"] });
+
+			expect(files.toSorted()).toEqual([join(realRoot, "movie.mkv"), join(linkRoot, "movie.mkv")].toSorted());
+		} finally {
+			removeTreeSync(base);
+		}
+	});
+
+	test("skips a root that does not exist and admits the other roots' files", async () => {
+		const files = await fileScannerService.scan({
+			paths: [root, join(root, "missing-root")],
+			extensions: [".mkv", ".mp4", ".avi"],
+		});
+
+		expect(files.map((file) => basename(file)).toSorted()).toEqual(["episode.mp4", "extra.avi", "movie.mkv"]);
+	});
+
+	test("rejects the whole scan when one root's walk fails", async () => {
+		failingScanPath = "/media/failing";
+		try {
+			await expect(fileScannerService.scan({ paths: [root, "/media/failing"], extensions: [".mkv"] })).rejects.toBe(syntheticRootFailure);
+		} finally {
+			failingScanPath = undefined;
+		}
+	});
+
+	test("rejects with the abort reason instead of returning roots that already finished", async () => {
+		const abortReason = new Error("scan cancelled for test");
+		const controller = new AbortController();
+		const pending = fileScannerService.scan({ paths: [root], extensions: [".mkv"], signal: controller.signal });
+		controller.abort(abortReason);
+
+		await expect(pending).rejects.toBe(abortReason);
+	});
 });
 
 describe("FileScannerService.scanWithStats", () => {
@@ -90,6 +165,23 @@ describe("FileScannerService.scanWithStats", () => {
 		expect(entry.filePath).toBe(target);
 		expect(entry.size).toBe(1);
 		expect(entry.mtimeMs).toBe(1_700_000_000_000);
+	});
+
+	test("keeps one stats entry with the file's size and mtime when roots overlap", async () => {
+		const overlapRoot = join(tmpdir(), `reelvault-file-scanner-overlap-${crypto.randomUUID()}`);
+		mkdirSync(join(overlapRoot, "nested"), { recursive: true });
+		try {
+			const target = join(overlapRoot, "nested", "episode.mkv");
+			writeFileSync(target, "video");
+			const fixedTime = new Date(1_700_000_000_000);
+			utimesSync(target, fixedTime, fixedTime);
+
+			const entries = await fileScannerService.scanWithStats({ paths: [overlapRoot, join(overlapRoot, "nested")], extensions: [".mkv"] });
+
+			expect(entries).toEqual([{ filePath: target, size: 5, mtimeMs: 1_700_000_000_000 }]);
+		} finally {
+			removeTreeSync(overlapRoot);
+		}
 	});
 
 	test("merges every file when the walk spans multiple stat batches", async () => {

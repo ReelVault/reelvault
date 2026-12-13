@@ -274,6 +274,30 @@ describe("ScannerService.scanPaths against the library rows", () => {
 	});
 });
 
+describe("ScannerService.scanPaths across roots", () => {
+	test("diffs files across several roots as one admitted set", async () => {
+		const client = db.client();
+		const secondRoot = join(workDir, "second");
+		await mkdir(secondRoot);
+		const newFile = await writeVideo("a.mkv");
+		const knownFile = join(secondRoot, "known.mkv");
+		await writeFile(knownFile, "video");
+		const knownId = await insertRow(client, knownFile, "movie-known-second", await ingestedStats(knownFile));
+		const secondNewFile = join(secondRoot, "new.mkv");
+		await writeFile(secondNewFile, "video");
+		const libraryId = await libraryIdOf(client, knownId);
+
+		const result = await scannerService.scanPaths(libraryId, "movie", [libraryRoot, secondRoot]);
+
+		expect(result.filePaths.toSorted()).toEqual([newFile, knownFile, secondNewFile].toSorted());
+		expect(result.newFilePaths.toSorted()).toEqual([newFile, secondNewFile].toSorted());
+		expect(result.changedMediaFileIds).toEqual([]);
+		expect(result.unchangedFilePaths).toEqual([knownFile]);
+		expect(result.removedFilePaths).toEqual([]);
+		expect(await remainingMediaIds(client, libraryId)).toEqual([knownId]);
+	});
+});
+
 describe("ScannerService.scanPaths range files", () => {
 	test("re-ingests a range file that owns fewer rows than its name spans", async () => {
 		const client = db.client();
