@@ -10,10 +10,8 @@ useTestDatabase();
 const WORKER_ID = "library-scan";
 const DEDUPE_KEY = "lib-1:all";
 
-/** Seeds a pending job for the dedupe key under its own operation, as an earlier scan trigger left it. */
-async function seedActiveScan(operationId: string): Promise<void> {
-	await workerOperationRepository.create({ id: operationId, type: "library-scanning" });
-	await workerJobRepository.enqueue({
+function enqueueScanJob(operationId: string) {
+	return workerJobRepository.enqueue({
 		id: Bun.randomUUIDv7(),
 		workerId: WORKER_ID,
 		operationId,
@@ -25,6 +23,12 @@ async function seedActiveScan(operationId: string): Promise<void> {
 		backoffDelayMs: 1_000,
 		runAt: new Date(),
 	});
+}
+
+/** Seeds a pending job for the dedupe key under its own operation, as an earlier scan trigger left it. */
+async function seedActiveScan(operationId: string): Promise<void> {
+	await workerOperationRepository.create({ id: operationId, type: "library-scanning" });
+	await enqueueScanJob(operationId);
 }
 
 describe("enqueueDeduped", () => {
@@ -62,18 +66,7 @@ describe("enqueueDeduped", () => {
 			reference: { type: "library", id: "lib-1" },
 			label: "library scan",
 			enqueue: async (operationId) => {
-				const job = await workerJobRepository.enqueue({
-					id: Bun.randomUUIDv7(),
-					workerId: WORKER_ID,
-					operationId,
-					dedupeKey: DEDUPE_KEY,
-					data: "{}",
-					priority: 0,
-					maxAttempts: 1,
-					backoffType: "fixed",
-					backoffDelayMs: 1_000,
-					runAt: new Date(),
-				});
+				const job = await enqueueScanJob(operationId);
 
 				return { operationId: job.operationId };
 			},
@@ -89,5 +82,62 @@ describe("enqueueDeduped", () => {
 			referenceId: "lib-1",
 		});
 		expect((await workerJobRepository.findByOperation(result.operationId, 5)).map((job) => job.dedupeKey)).toEqual([DEDUPE_KEY]);
+	});
+});
+
+describe("enqueueDeduped repeated triggers", () => {
+	test("enqueues once and reports the stored operation to the second trigger", async () => {
+		const enqueued: string[] = [];
+		const deduped: string[] = [];
+		const options = {
+			targets: [{ workerId: WORKER_ID, dedupeKey: DEDUPE_KEY }],
+			type: "library-scanning",
+			reference: { type: "library", id: "lib-1" },
+			label: "library scan",
+			enqueue: async (operationId: string) => {
+				enqueued.push(operationId);
+				const job = await enqueueScanJob(operationId);
+
+				return { operationId: job.operationId };
+			},
+			onDeduped: (operationId: string) => {
+				deduped.push(operationId);
+			},
+		};
+
+		const first = await enqueueDeduped(options);
+		const second = await enqueueDeduped(options);
+		const jobs = await workerJobRepository.findByOperation(first.operationId, 5);
+
+		expect(enqueued).toHaveLength(1);
+		expect(jobs.map((job) => job.dedupeKey)).toEqual([DEDUPE_KEY]);
+		expect(jobs[0]?.operationId ?? undefined).toBe(second.operationId);
+		expect(second.status).toBe("pending");
+		expect(deduped).toHaveLength(1);
+		expect(jobs[0]?.operationId ?? undefined).toBe(deduped[0]);
+	});
+
+	test("reports the active operation to concurrent triggers without enqueueing", async () => {
+		await seedActiveScan("op-active");
+		const enqueued: string[] = [];
+		const options = {
+			targets: [{ workerId: WORKER_ID, dedupeKey: DEDUPE_KEY }],
+			type: "library-scanning",
+			reference: { type: "library", id: "lib-1" },
+			label: "library scan",
+			enqueue: (operationId: string) => {
+				enqueued.push(operationId);
+
+				return Promise.resolve({ operationId });
+			},
+		};
+
+		const results = await Promise.all([enqueueDeduped(options), enqueueDeduped(options)]);
+
+		expect(results).toEqual([
+			{ success: true, operationId: "op-active", status: "pending" },
+			{ success: true, operationId: "op-active", status: "pending" },
+		]);
+		expect(enqueued).toEqual([]);
 	});
 });

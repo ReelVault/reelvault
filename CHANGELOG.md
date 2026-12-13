@@ -155,6 +155,7 @@
 
 ### Performance
 
+- **Download workers and deduped enqueues reuse their lazily loaded modules** – **~1.2–2.5 µs → ~25–40 ns** per later call (−98%), one evaluation preserved.
 - **Cancelling a worker job reads its row once** – pending **4 → 3** statements, running **3 → 2**, terminal **2 → 1** (~20 µs per cancel), with identical outcomes including concurrent double-cancel.
 - **The scheduler minute tick reads only worker deadlines** – three columns instead of full rows including parsed trigger JSON: **~32.2 → ~11.6 µs** per tick (−64%), with identical due sets.
 - **A category manual run enqueues its workers side by side** – median **3.27 → 2.42 ms** at 16 workers (−26%), with the same started/skipped lists in member order.

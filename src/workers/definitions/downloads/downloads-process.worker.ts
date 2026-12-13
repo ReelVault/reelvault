@@ -4,6 +4,7 @@ import { errorCodeOf, withDomainError } from "@/utils/errors/domain.errors";
 import { resolveRetryDefaults } from "@/workers/core/worker-registry.service";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
+import { loadDownloadsService } from "./downloads-service.loader";
 
 // ─── Worker Definition ────────────────────────────────────────────────────────
 
@@ -15,7 +16,7 @@ export const downloadsProcessWorker = createWorkerDefinition<{ downloadId: strin
 			`Download processing failed: ${data.downloadId}`,
 			async () => {
 				throwIfAborted(signal);
-				const { downloadsService } = await import("@/modules/downloads/downloads.service");
+				const { downloadsService } = await loadDownloadsService();
 				try {
 					await downloadsService.process(data.downloadId, {
 						updateProgress: async (percent) => {

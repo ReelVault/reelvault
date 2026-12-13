@@ -13,6 +13,17 @@ interface DedupeTarget {
 	dedupeKey: string;
 }
 
+// Lazy import: worker.service pulls the whole worker graph, and this helper
+// is imported from application services that the worker graph also imports.
+// Loaded on the first trigger and shared after that, so repeated triggers do not re-issue the import.
+let workerServiceModule: Promise<typeof import("@/workers/worker.service")> | undefined;
+
+function loadWorkerService(): Promise<typeof import("@/workers/worker.service")> {
+	workerServiceModule ??= import("@/workers/worker.service");
+
+	return workerServiceModule;
+}
+
 /**
  * Shared "skip when an equivalent task is already active, else enqueue under a
  * tracked operation" flow behind every scan/refresh trigger.
@@ -31,9 +42,7 @@ export async function enqueueDeduped(options: {
 	/** Called when an equivalent task is already active and this enqueue was skipped. */
 	onDeduped?: ((operationId: string) => Promise<void> | void) | undefined;
 }): Promise<DedupedEnqueue> {
-	// Lazy import: worker.service pulls the whole worker graph, and this helper
-	// is imported from application services that the worker graph also imports.
-	const { workerService } = await import("@/workers/worker.service");
+	const { workerService } = await loadWorkerService();
 
 	const findActiveTarget = async (): Promise<DedupedEnqueue | undefined> => {
 		for (const { workerId, dedupeKey } of options.targets) {
