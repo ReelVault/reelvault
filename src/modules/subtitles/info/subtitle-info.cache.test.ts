@@ -99,6 +99,30 @@ describe("SubtitleInfoCache", () => {
 		expect((await cache.getOrSet("sub-2")).format).toBe("vtt");
 	});
 
+	test("returns no cached info before a subtitle is loaded", async () => {
+		await seedSubtitles();
+
+		expect(new SubtitleInfoCache().getCached("sub-1")).toBeNull();
+	});
+
+	test("returns the loaded info without reading the changed row again", async () => {
+		await seedSubtitles();
+		const cache = new SubtitleInfoCache();
+		await cache.getOrSet("sub-2");
+		await db.client().update(schema.subtitles).set({ format: "vtt" }).where(eq(schema.subtitles.id, "sub-2"));
+
+		expect(cache.getCached("sub-2")?.format).toBe("srt");
+	});
+
+	test("returns no cached info after invalidation", async () => {
+		await seedSubtitles();
+		const cache = new SubtitleInfoCache();
+		await cache.getOrSet("sub-2");
+		await cache.invalidateAndWait("sub-2");
+
+		expect(cache.getCached("sub-2")).toBeNull();
+	});
+
 	test("invalidateAndWait drops a value cached by a load that raced the invalidation", async () => {
 		await seedSubtitles();
 		let release!: () => void;

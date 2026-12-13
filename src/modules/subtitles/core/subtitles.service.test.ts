@@ -107,6 +107,54 @@ test("getById throws not found for a missing subtitle", async () => {
 	});
 });
 
+test("getSubtitleMediaFileId returns the stored media file id when nothing is cached", async () => {
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+
+	expect(await subtitlesService.getSubtitleMediaFileId("sub-1")).toBe(mediaFileId);
+});
+
+test("getSubtitleMediaFileId returns the cached media file id without reading the changed row", async () => {
+	const mediaFileId = await seedMovie();
+	const otherMediaFileId = await insertMovieMediaFile(db.client(), "/media/other.mkv", "meta-other");
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+	await subtitleInfoCache.getOrSet("sub-1");
+	await db.client().update(schema.subtitles).set({ mediaFileId: otherMediaFileId }).where(eq(schema.subtitles.id, "sub-1"));
+
+	expect(await subtitlesService.getSubtitleMediaFileId("sub-1")).toBe(mediaFileId);
+});
+
+test("getSubtitleMediaFileId throws not found for a missing subtitle", async () => {
+	await expect(subtitlesService.getSubtitleMediaFileId("missing")).rejects.toMatchObject({
+		category: "not_found",
+		code: "entity.not_found",
+		params: { entityType: "Subtitle", entityId: "missing" },
+	});
+});
+
+test("getSubtitleMediaFileId throws not found after the subtitle is deleted through the service", async () => {
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+	await subtitleInfoCache.getOrSet("sub-1");
+
+	await subtitlesService.delete("sub-1");
+
+	await expect(subtitlesService.getSubtitleMediaFileId("sub-1")).rejects.toMatchObject({
+		category: "not_found",
+		code: "entity.not_found",
+		params: { entityType: "Subtitle", entityId: "sub-1" },
+	});
+});
+
 test("create resolves an embedded subtitle type from the stream index", async () => {
 	const mediaFileId = await seedMovie();
 

@@ -102,10 +102,10 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			// Subtitle content is stream-adjacent: it must honour the same plugin
 			// access policies (e.g. parental control) as the media stream itself,
 			// not just "is signed in".
-			const subtitle = await subtitlesService.getById(params.id);
+			const mediaFileId = await subtitlesService.getSubtitleMediaFileId(params.id);
 
 			// awaits: sequential — access is checked before the subtitle content is read
-			await assertRouteMediaAccess({ user, profile }, subtitle.mediaFileId, "subtitle");
+			await assertRouteMediaAccess({ user, profile }, mediaFileId, "subtitle");
 			const content = await subtitlesService.getContent(params.id, request.signal);
 
 			return binaryFileResponse(content.file, content.contentType, SUBTITLE_CACHE_CONTROL, headers["if-none-match"], {
