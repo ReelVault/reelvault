@@ -1,9 +1,11 @@
-import { statfs } from "node:fs/promises";
 import { freemem, loadavg, totalmem } from "node:os";
 import { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { withTimeout } from "@/utils/async/promise.utils";
 import { GIB, KIB, MIB } from "@/utils/bytes/bytes.utils";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { statfsWithTimeout } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp, roundTo } from "@/utils/math/math.utils";
 import {
@@ -87,9 +89,35 @@ export function getMemoryInfo(): MemoryReading {
 	return memoryReading(totalMb, totalMb - freeMb);
 }
 
-async function getDiskInfo(path: string): Promise<DiskReading> {
+/** The volume figures the disk reading is computed from. */
+export interface DiskStatFs {
+	blocks: number;
+	bsize: number;
+	bavail: number;
+}
+
+/**
+ * Deadline for one disk reading: far above a normal `statfs` syscall, far below
+ * the monitoring interval, so a dead mount cannot hold snapshot collection (and
+ * its `collecting` guard) hostage while the reading reports no data.
+ */
+const DISK_STATFS_TIMEOUT_MS = 2_000;
+
+/**
+ * Disk usage of `path`, or no data (all zeroes, logged) when the volume cannot be
+ * read within the deadline. The reader and deadline are bounded here as well as
+ * in {@link statfsWithTimeout}, so an injected reader that never settles still
+ * cannot wedge the caller. The snapshot shape is unchanged for its consumers
+ * (metrics flush, pressure, dashboard): a failed reading reads as empty there,
+ * and the warn log is what tells "unreadable" from "empty".
+ */
+export async function getDiskInfo(
+	path: string,
+	readStatfs: (path: string) => Promise<DiskStatFs> = (target) => statfsWithTimeout(target, DISK_STATFS_TIMEOUT_MS),
+	timeoutMs: number = DISK_STATFS_TIMEOUT_MS,
+): Promise<DiskReading> {
 	try {
-		const stat = await statfs(path);
+		const stat = await withTimeout(readStatfs(path), timeoutMs, `statfs ${path}`);
 		const totalBytes = stat.blocks * stat.bsize;
 		const freeBytes = stat.bavail * stat.bsize;
 		const usedBytes = totalBytes - freeBytes;
@@ -97,7 +125,12 @@ async function getDiskInfo(path: string): Promise<DiskReading> {
 		const usedGb = round1(usedBytes / GIB);
 
 		return { usedGb, totalGb, percent: percentOf(usedGb, totalGb) };
-	} catch {
+	} catch (error) {
+		logger.warn("Disk status unavailable; reporting no disk usage for this snapshot", {
+			path,
+			error: errorMessage(error),
+		});
+
 		return { usedGb: 0, totalGb: 0, percent: 0 };
 	}
 }

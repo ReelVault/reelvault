@@ -1,5 +1,5 @@
 import { chmodSync, type Stats } from "node:fs";
-import { chmod, copyFile, lstat, open, rename } from "node:fs/promises";
+import { chmod, copyFile, lstat, open, rename, statfs } from "node:fs/promises";
 import { dirname } from "node:path";
 import { file as bunFile, write as bunWrite } from "bun";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
@@ -225,6 +225,16 @@ export async function isRegularFile(path: string): Promise<boolean> {
  */
 export async function statWithTimeout(path: string): Promise<Stats> {
 	return await withStorageHealth(path, (target) => bunFile(target).stat(), { label: `stat ${path}` });
+}
+
+/**
+ * Bounded `statfs`: the volume figures of a path within the same deadline and
+ * degraded-root semantics as {@link statWithTimeout}. Monitoring and health
+ * probes read disk space through this, never the raw call — a hung statfs on a
+ * dead mount must not wedge the caller (probe or snapshot collection) forever.
+ */
+export async function statfsWithTimeout(path: string, timeoutMs?: number) {
+	return await withStorageHealth(path, (target) => statfs(target), { label: `statfs ${path}`, timeoutMs });
 }
 
 /**

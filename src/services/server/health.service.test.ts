@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { resourceAllocator } from "@/system/resource-allocator.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { healthService, READY_CACHE_TTL_MS } from "./health.service";
+import { HealthService, healthService, READY_CACHE_TTL_MS } from "./health.service";
 
 beforeEach(() => {
 	healthService.clearCaches();
@@ -87,6 +88,28 @@ test("a failing database probe returns a stable message and logs the raw error",
 	} finally {
 		ping.restore();
 		warn.restore();
+	}
+});
+
+test("a disk reading that never settles is reported unavailable instead of hanging the health check", async () => {
+	const snapshot = stubMethod(resourceAllocator, "getCurrentSnapshot", () => undefined);
+	const ping = stubMethod(mediaRepository, "ping", () => Promise.resolve());
+	const service = new HealthService(
+		() =>
+			new Promise<never>(() => {
+				// Never settles: the health deadline must cut the reading off.
+			}),
+	);
+
+	try {
+		const status = await service.check({ fresh: true });
+
+		expect(status.subsystems.find((subsystem) => subsystem.name === "disk")?.status).toBe("unavailable");
+		expect(status.subsystems.find((subsystem) => subsystem.name === "disk")?.message).toBe("Disk status is unavailable");
+		expect(status.status).toBe("degraded");
+	} finally {
+		snapshot.restore();
+		ping.restore();
 	}
 });
 

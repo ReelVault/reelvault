@@ -1,4 +1,3 @@
-import { statfs } from "node:fs/promises";
 import type { HealthStatus, SubsystemStatus } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
@@ -7,14 +6,36 @@ import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { getMemoryInfo } from "@/system/resource-allocator/host-metrics.reader";
 import { resourceAllocator } from "@/system/resource-allocator.service";
+import { withTimeout } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
+import { statfsWithTimeout } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 const HEALTH_CACHE_TTL_MS = 10_000;
 /** Orchestrator readiness probes arrive far more often than health dashboards. */
 export const READY_CACHE_TTL_MS = 1_000;
+/**
+ * Deadline for one disk reading in the no-snapshot fallback: a probe must answer
+ * within it even on a dead mount, where the syscall itself never returns.
+ */
+const DISK_STATFS_TIMEOUT_MS = 2_000;
+/**
+ * Hard deadline for one cached health load, above the disk deadline it contains:
+ * a load that never settles (a wedged probe) rejects and leaves the cache's
+ * pending slot, so later callers retry instead of joining a dead promise forever.
+ */
+const HEALTH_LOAD_TIMEOUT_MS = 5_000;
+
+/** The volume figures the disk subsystem is computed from. */
+type DiskStats = Awaited<ReturnType<typeof statfsWithTimeout>>;
+/** Reads the volume figures of a path; injectable so a hanging mount can be reproduced in a test. */
+type DiskStatsReader = (path: string) => Promise<DiskStats>;
+
+function readTranscodeDiskStats(path: string): Promise<DiskStats> {
+	return statfsWithTimeout(path, DISK_STATFS_TIMEOUT_MS);
+}
 
 /**
  * Health responses are public, so they state only that a subsystem failed.
@@ -35,12 +56,28 @@ function resourceStatusFromUsage(name: string, usedPercent: number, freeLabel: s
 	return { name, status: "healthy", message: freeLabel };
 }
 
-class HealthService {
+export class HealthService {
 	readonly serviceName = "HealthService";
 	readonly logger = createLogger("HealthService");
 
-	private readonly cache = new MemoryCache<HealthStatus>({ name: "health", ttlMs: HEALTH_CACHE_TTL_MS, maxSize: 1 });
-	private readonly readyCache = new MemoryCache<HealthStatus>({ name: "health-ready", ttlMs: READY_CACHE_TTL_MS, maxSize: 1 });
+	private readonly readDiskStats: DiskStatsReader;
+	private readonly cache = new MemoryCache<HealthStatus>({
+		name: "health",
+		ttlMs: HEALTH_CACHE_TTL_MS,
+		maxSize: 1,
+		loadTimeoutMs: HEALTH_LOAD_TIMEOUT_MS,
+	});
+	private readonly readyCache = new MemoryCache<HealthStatus>({
+		name: "health-ready",
+		ttlMs: READY_CACHE_TTL_MS,
+		maxSize: 1,
+		loadTimeoutMs: HEALTH_LOAD_TIMEOUT_MS,
+	});
+
+	/** `readDiskStats` supplies the fallback disk reading; by default it is the bounded `statfs` of the transcodes path. */
+	constructor(readDiskStats: DiskStatsReader = readTranscodeDiskStats) {
+		this.readDiskStats = readDiskStats;
+	}
 
 	/** Test seam: both caches are process-wide, so cases must not inherit a warmed entry. */
 	clearCaches(): void {
@@ -126,7 +163,13 @@ class HealthService {
 		}
 
 		try {
-			const stats = await statfs(serverConfig.paths.transcodes);
+			// Bounded here as well as inside the reader, so the probe answers (disk
+			// unavailable) within the deadline even if the reading itself never settles.
+			const stats = await withTimeout(
+				this.readDiskStats(serverConfig.paths.transcodes),
+				DISK_STATFS_TIMEOUT_MS,
+				`statfs ${serverConfig.paths.transcodes}`,
+			);
 			const totalGb = (stats.blocks * stats.bsize) / (1024 * MIB);
 			const freeGb = (stats.bavail * stats.bsize) / (1024 * MIB);
 			const usedPercent = Math.round(((totalGb - freeGb) / totalGb) * 100);

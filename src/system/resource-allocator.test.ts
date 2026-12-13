@@ -298,6 +298,36 @@ describe("ResourceAllocator shutdown", () => {
 		expect(allocator.getRecentAlerts()).toEqual([]);
 		expect(published).toEqual([]);
 	});
+
+	test("does not start monitoring when shutdown lands during initialization", async () => {
+		let releaseReadings: (metrics: ReturnType<typeof metricsAt>) => void = () => {
+			// Replaced by the gate promise's resolver below.
+		};
+		let readingStarted = false;
+		const readings = new Promise<ReturnType<typeof metricsAt>>((resolve) => {
+			releaseReadings = resolve;
+		});
+		const allocator = new ResourceAllocator(() => {
+			readingStarted = true;
+
+			return readings;
+		});
+		allocators.push(allocator);
+		const info = stubMethod(allocator.logger, "info", () => undefined);
+		stubs.push(info);
+
+		systemSettingsStore.setRuntimeValue("system.resources.monitoringEnabled", true);
+		const initializing = allocator.initialize();
+		expect(readingStarted).toBeTrue();
+
+		await allocator.shutdown();
+		releaseReadings(metricsAt(50, 50, 50));
+		await initializing;
+
+		// Starting the timer and announcing initialization are the same guarded step: a
+		// shutdown that landed mid-collection must leave monitoring stopped, not restarted.
+		expect(info.calls.map((call) => call[0])).not.toContain("Resource allocator initialized");
+	});
 });
 
 // The settings store is process-global — never leak overrides into other test files.

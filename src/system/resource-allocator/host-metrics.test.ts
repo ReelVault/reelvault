@@ -3,6 +3,7 @@ import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/he
 import {
 	CGROUP_V2_CPU_STAT_PATH,
 	cgroupCpuPercent,
+	getDiskInfo,
 	getMemoryInfo,
 	memoryReading,
 	readCgroupCpuUsageMicros,
@@ -177,6 +178,34 @@ describe("cgroup CPU source", () => {
 		expect(await readCgroupCpuUsageMicros(readText, 1_000)).toBeUndefined();
 		unreadable = false;
 		expect(await readCgroupCpuUsageMicros(readText, 2_000)).toBe(2_000_000);
+	});
+});
+
+describe("getDiskInfo", () => {
+	test("reports the usage computed from the volume figures", async () => {
+		// 10 blocks of 1 GiB with 4 available: 10 GiB total, 6 GiB used.
+		const reading = await getDiskInfo("/media", () => Promise.resolve({ blocks: 10, bsize: 1_073_741_824, bavail: 4 }));
+
+		expect(reading).toEqual({ usedGb: 6, totalGb: 10, percent: 60 });
+	});
+
+	test("a volume reading that never settles reports no data within the deadline instead of wedging collection", async () => {
+		const reading = await getDiskInfo(
+			"/media",
+			() =>
+				new Promise<never>(() => {
+					// Never settles: the deadline must cut the reading off.
+				}),
+			20,
+		);
+
+		expect(reading).toEqual({ usedGb: 0, totalGb: 0, percent: 0 });
+	});
+
+	test("a volume reading that fails reports no data instead of throwing into the snapshot", async () => {
+		const reading = await getDiskInfo("/media", () => Promise.reject(new Error("mount gone")));
+
+		expect(reading).toEqual({ usedGb: 0, totalGb: 0, percent: 0 });
 	});
 });
 

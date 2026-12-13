@@ -72,6 +72,11 @@ export class ResourceAllocator {
 		}
 
 		await this.collectSnapshot();
+		// Shutdown may have begun while the first snapshot was being collected; starting the
+		// monitor timer now would resurrect it after its own shutdown step (its ticks would
+		// only bounce off the shutdown guard in collectSnapshot).
+		if (this.hasShutdownBegun()) return;
+
 		this.monitorTimer.start();
 		this.logger.info("Resource allocator initialized", { intervalMs: serverConfig.resources.monitoringIntervalMs });
 	}
