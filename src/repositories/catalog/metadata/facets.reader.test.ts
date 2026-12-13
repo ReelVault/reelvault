@@ -299,6 +299,65 @@ test("an empty library leaves the genre facet empty", async () => {
 	});
 });
 
+test("genre and library facets are empty over an empty catalog", async () => {
+	const facets = await readMetadataFacets({}, ["genre", "library"]);
+	const filtered = await readMetadataFacets({ type: "movie" }, ["genre", "library"]);
+
+	expect(facets).toEqual({ genre: {}, library: {} });
+	expect(filtered).toEqual({ genre: {}, library: {} });
+});
+
+// Orphan junction rows cannot exist with foreign_keys on (the database
+// factory enables it), so the unfiltered shortcut's reliance on FK integrity
+// is only observable by seeding them with enforcement off: the unfiltered
+// facets count the ghost title, the filtered ones join metadata and drop it.
+test("an orphan junction row counts only in the unfiltered genre and library facets", async () => {
+	await seedGenreLibraryCatalog();
+	const client = db.client();
+	db.sqlite().run("PRAGMA foreign_keys = OFF");
+	try {
+		await client.insert(schema.metadataGenres).values([{ metadataId: "m-ghost", genreId: "g-action" }]);
+		await insertMediaFiles(client, [
+			{
+				id: "f-ghost",
+				libraryId: "lib-a",
+				metadataId: "m-ghost",
+				movieId: "movie-ghost",
+				filePath: "/films/ghost.mkv",
+				fileName: "ghost.mkv",
+			},
+		]);
+	} finally {
+		db.sqlite().run("PRAGMA foreign_keys = ON");
+	}
+
+	const facets = await readMetadataFacets({}, ["genre", "library"]);
+	const filtered = await readMetadataFacets({ type: "movie" }, ["genre", "library"]);
+
+	expect(facets).toEqual({
+		genre: {
+			"g-action": { value: "g-action", label: "Action", count: 4, exhaustive: true },
+			"g-comedy": { value: "g-comedy", label: "Comedy", count: 2, exhaustive: true },
+			"g-drama": { value: "g-drama", label: "Drama", count: 2, exhaustive: true },
+		},
+		library: {
+			"lib-a": { value: "lib-a", label: "Films", count: 4, exhaustive: true },
+			"lib-b": { value: "lib-b", label: "Shows", count: 2, exhaustive: true },
+		},
+	});
+	expect(filtered).toEqual({
+		genre: {
+			"g-action": { value: "g-action", label: "Action", count: 3, exhaustive: true },
+			"g-comedy": { value: "g-comedy", label: "Comedy", count: 2, exhaustive: true },
+			"g-drama": { value: "g-drama", label: "Drama", count: 2, exhaustive: true },
+		},
+		library: {
+			"lib-a": { value: "lib-a", label: "Films", count: 3, exhaustive: true },
+			"lib-b": { value: "lib-b", label: "Shows", count: 2, exhaustive: true },
+		},
+	});
+});
+
 /**
  * Three titles for the stream facets: Alpha has three files repeating and
  * crossing buckets (two 1080p-bucket heights, a 720p file, EN/en audio and

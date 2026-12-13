@@ -121,6 +121,27 @@ async function relationFacet({
 }
 
 async function genreFacet(where: SQL | undefined): Promise<FacetResult> {
+	if (where === undefined) {
+		// No title predicate: every metadata_genres row references an existing
+		// title (foreign keys are on and both sides cascade), so the metadata
+		// join drops nothing and only adds a scan — the same shortcut the
+		// stream facets take below. Aggregate the junction alone, then
+		// resolve each genre's name; the junction PK makes count(*) the
+		// distinct-title count per genre.
+		const client = databaseFactory.getClient();
+		const aggregated = client
+			.select({ genreId: schema.metadataGenres.genreId, count: sql<number>`count(*)`.mapWith(Number).as("count") })
+			.from(schema.metadataGenres)
+			.groupBy(schema.metadataGenres.genreId)
+			.as("genre_title_counts");
+		const rows = await client
+			.select({ value: sql<string>`${schema.genres.id}`, label: sql<string>`${schema.genres.name}`, count: aggregated.count })
+			.from(schema.genres)
+			.innerJoin(aggregated, eq(aggregated.genreId, schema.genres.id));
+
+		return toFacetResult(rows);
+	}
+
 	return await relationFacet({
 		junction: schema.metadataGenres,
 		junctionTarget: schema.metadataGenres.genreId,
@@ -134,6 +155,34 @@ async function genreFacet(where: SQL | undefined): Promise<FacetResult> {
 }
 
 async function libraryFacet(where: SQL | undefined): Promise<FacetResult> {
+	if (where === undefined) {
+		// No title predicate: every media_files row references an existing
+		// title (foreign_keys is on), so the metadata join drops nothing and
+		// only adds a scan — the same shortcut the stream facets take below.
+		// Deduping (library_id, metadata_id) pairs first lets the outer group
+		// count rows instead of paying for count(distinct …) over every file.
+		const client = databaseFactory.getClient();
+		const deduped = client
+			.selectDistinct({ libraryId: schema.mediaFiles.libraryId, metadataId: schema.mediaFiles.metadataId })
+			.from(schema.mediaFiles)
+			.as("library_title_values");
+		const aggregated = client
+			.select({ libraryId: deduped.libraryId, count: sql<number>`count(*)`.mapWith(Number).as("count") })
+			.from(deduped)
+			.groupBy(deduped.libraryId)
+			.as("library_title_counts");
+		const rows = await client
+			.select({
+				value: sql<string>`${schema.libraries.id}`,
+				label: sql<string>`${schema.libraries.name}`,
+				count: aggregated.count,
+			})
+			.from(schema.libraries)
+			.innerJoin(aggregated, eq(aggregated.libraryId, schema.libraries.id));
+
+		return toFacetResult(rows);
+	}
+
 	return await relationFacet({
 		junction: schema.mediaFiles,
 		junctionTarget: schema.mediaFiles.libraryId,
