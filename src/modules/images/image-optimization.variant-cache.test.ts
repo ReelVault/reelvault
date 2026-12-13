@@ -1,15 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
 import sharp from "sharp";
 import { serverConfig } from "@/config/server/server.config";
-import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { sourceVersionCache } from "./cache/source-version.cache";
 import { imageMaintenanceService } from "./image-maintenance.service";
 import { imageOptimizationService } from "./image-optimization.service";
 import { invalidateImageVariants } from "./image-variant.cache";
+
+const PINNED_MTIME_MS = 1_700_000_000_000;
 
 async function seedSource(testRoot: string, color: { r: number; g: number; b: number }): Promise<string> {
 	const sourcePath = join(testRoot, "source.png");
@@ -23,48 +23,56 @@ async function seedSource(testRoot: string, color: { r: number; g: number; b: nu
 	return sourcePath;
 }
 
+/** Pins a source file's mtime and returns its expected version segment. */
+async function pinSourceMtime(sourcePath: string, mtimeMs: number): Promise<string> {
+	await utimes(sourcePath, new Date(mtimeMs), new Date(mtimeMs));
+
+	return `${(await stat(sourcePath)).size}-${mtimeMs}`;
+}
+
 describe("image optimization immutable variants", () => {
 	it("serves a repeated variant with the same strong validator and bytes from disk", async () => {
 		const previousImagesPath = serverConfig.paths.images;
 		const testRoot = await mkdtemp(join(tmpdir(), "reelvault-image-warm-"));
 		serverConfig.paths.images = testRoot;
-		const version = stubMethod(sourceVersionCache, "read", () => Promise.resolve("v1"));
 		const sourcePath = await seedSource(testRoot, { r: 10, g: 20, b: 30 });
+		const sourceVersion = await pinSourceMtime(sourcePath, PINNED_MTIME_MS);
 
 		try {
 			const first = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-reuse");
 			const second = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-reuse");
 
-			expect(first.etag).toBe('"5b86d2cb03623235d7358435553ef1ef"');
-			expect(second.etag).toBe('"5b86d2cb03623235d7358435553ef1ef"');
+			expect(first.etag).toBe('"1d8a9acc700967115e83a8bdd280f6c9"');
+			expect(second.etag).toBe('"1d8a9acc700967115e83a8bdd280f6c9"');
 			expect(second.lastModifiedMs).toBe(first.lastModifiedMs);
-			expect(await readFile(join(testRoot, ".cache", "img-reuse_1000_0_60_v1.webp"))).toEqual(Buffer.from(await second.file.arrayBuffer()));
+			expect(await readFile(join(testRoot, ".cache", `img-reuse_1000_0_60_${sourceVersion}.webp`))).toEqual(
+				Buffer.from(await second.file.arrayBuffer()),
+			);
 		} finally {
 			invalidateImageVariants("img-reuse");
-			version.restore();
 			serverConfig.paths.images = previousImagesPath;
 			await rm(testRoot, { recursive: true, force: true });
 		}
 	});
 
-	it("serves a new immutable validator when the source version changes", async () => {
+	it("serves a new immutable validator when the source is rewritten in place", async () => {
 		const previousImagesPath = serverConfig.paths.images;
 		const testRoot = await mkdtemp(join(tmpdir(), "reelvault-image-version-"));
 		serverConfig.paths.images = testRoot;
-		let currentVersion = "v1";
-		const version = stubMethod(sourceVersionCache, "read", () => Promise.resolve(currentVersion));
 		const sourcePath = await seedSource(testRoot, { r: 40, g: 50, b: 60 });
+		await pinSourceMtime(sourcePath, PINNED_MTIME_MS);
 
 		try {
 			const before = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-version");
-			currentVersion = "v2";
+
+			await seedSource(testRoot, { r: 70, g: 80, b: 90 });
+			await pinSourceMtime(sourcePath, PINNED_MTIME_MS + 1000);
 			const after = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-version");
 
-			expect(before.etag).toBe('"77bcbc291d945745194e87873c201f8a"');
-			expect(after.etag).toBe('"fae5408afd029679b22bf199a58d48a5"');
+			expect(before.etag).toBe('"63df624421651af61f684cc968009b7d"');
+			expect(after.etag).toBe('"e2ae80c1f83adab59e422dd74dc76843"');
 		} finally {
 			invalidateImageVariants("img-version");
-			version.restore();
 			serverConfig.paths.images = previousImagesPath;
 			await rm(testRoot, { recursive: true, force: true });
 		}
@@ -74,9 +82,9 @@ describe("image optimization immutable variants", () => {
 		const previousImagesPath = serverConfig.paths.images;
 		const testRoot = await mkdtemp(join(tmpdir(), "reelvault-image-purge-"));
 		serverConfig.paths.images = testRoot;
-		const version = stubMethod(sourceVersionCache, "read", () => Promise.resolve("v1"));
 		const sourcePath = await seedSource(testRoot, { r: 70, g: 80, b: 90 });
-		const cachePath = join(testRoot, ".cache", "img-purge_1000_0_60_v1.webp");
+		const sourceVersion = await pinSourceMtime(sourcePath, PINNED_MTIME_MS);
+		const cachePath = join(testRoot, ".cache", `img-purge_1000_0_60_${sourceVersion}.webp`);
 
 		try {
 			await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-purge");
@@ -92,7 +100,6 @@ describe("image optimization immutable variants", () => {
 			expect(Buffer.from(await rebuilt.file.arrayBuffer())).toEqual(await readFile(cachePath));
 		} finally {
 			invalidateImageVariants("img-purge");
-			version.restore();
 			serverConfig.paths.images = previousImagesPath;
 			await rm(testRoot, { recursive: true, force: true });
 		}

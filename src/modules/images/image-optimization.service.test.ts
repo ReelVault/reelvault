@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
@@ -7,10 +7,17 @@ import sharp from "sharp";
 import { serverConfig } from "@/config/server/server.config";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
-import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { sourceVersionCache } from "./cache/source-version.cache";
 import { imageOptimizationService } from "./image-optimization.service";
 import { forgetImageVariant, getCachedImageVariant, invalidateImageVariants } from "./image-variant.cache";
+
+const PINNED_MTIME_MS = 1_700_000_000_000;
+
+/** Pins a source file's mtime so its version segment is a known literal. */
+async function pinSourceMtime(sourcePath: string, mtimeMs: number): Promise<string> {
+	await utimes(sourcePath, new Date(mtimeMs), new Date(mtimeMs));
+
+	return `${(await stat(sourcePath)).size}-${mtimeMs}`;
+}
 
 describe("ImageOptimizationService", () => {
 	it("caps API dimensions at 1920 pixels", async () => {
@@ -68,7 +75,6 @@ describe("ImageOptimizationService", () => {
 		const previousImagesPath = serverConfig.paths.images;
 		const testRoot = await mkdtemp(join(tmpdir(), "reelvault-image-cache-key-"));
 		serverConfig.paths.images = testRoot;
-		const versionStub = stubMethod(sourceVersionCache, "read", () => Promise.resolve("123:456"));
 		const sourcePath = join(testRoot, "source.png");
 		const source = await sharp({
 			create: { width: 64, height: 64, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 1 } },
@@ -76,13 +82,13 @@ describe("ImageOptimizationService", () => {
 			.png()
 			.toBuffer();
 		await write(sourcePath, source);
+		const sourceVersion = await pinSourceMtime(sourcePath, PINNED_MTIME_MS);
 
 		try {
 			await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, height: 256, quality: 85 }, "img-42");
 
-			expect(await readdir(join(testRoot, ".cache"))).toEqual(["img-42_1000_256_85_123-456.webp"]);
+			expect(await readdir(join(testRoot, ".cache"))).toEqual([`img-42_1000_256_85_${sourceVersion}.webp`]);
 		} finally {
-			versionStub.restore();
 			serverConfig.paths.images = previousImagesPath;
 			await rm(testRoot, { recursive: true, force: true });
 		}
@@ -94,7 +100,7 @@ interface VariantProbeFixture {
 	readonly testRoot: string;
 	readonly sourcePath: string;
 	readonly cachePath: string;
-	readonly versionStub: ReturnType<typeof stubMethod>;
+	readonly sourceVersion: string;
 }
 
 async function seedVariantProbeFixture(imageId: string): Promise<VariantProbeFixture> {
@@ -108,19 +114,19 @@ async function seedVariantProbeFixture(imageId: string): Promise<VariantProbeFix
 		.png()
 		.toBuffer();
 	await write(sourcePath, source);
+	const sourceVersion = await pinSourceMtime(sourcePath, PINNED_MTIME_MS);
 
 	return {
 		previousImagesPath,
 		testRoot,
 		sourcePath,
-		cachePath: join(testRoot, ".cache", `${imageId}_32_0_60_v1.webp`),
-		versionStub: stubMethod(sourceVersionCache, "read", () => Promise.resolve("v1")),
+		cachePath: join(testRoot, ".cache", `${imageId}_32_0_60_${sourceVersion}.webp`),
+		sourceVersion,
 	};
 }
 
 async function restoreVariantProbeFixture(fixture: VariantProbeFixture, imageId: string): Promise<void> {
 	invalidateImageVariants(imageId);
-	fixture.versionStub.restore();
 	serverConfig.paths.images = fixture.previousImagesPath;
 	await rm(fixture.testRoot, { recursive: true, force: true });
 }
@@ -210,7 +216,7 @@ interface CascadeFixture {
 	readonly testRoot: string;
 	readonly sourcePath: string;
 	readonly cacheDir: string;
-	readonly versionStub: ReturnType<typeof stubMethod>;
+	readonly sourceVersion: string;
 }
 
 async function seedCascadeFixture(): Promise<CascadeFixture> {
@@ -235,18 +241,19 @@ async function seedCascadeFixture(): Promise<CascadeFixture> {
 			.toBuffer(),
 	);
 
+	const sourceVersion = await pinSourceMtime(sourcePath, PINNED_MTIME_MS);
+
 	return {
 		previousImagesPath,
 		testRoot,
 		sourcePath,
 		cacheDir: join(testRoot, ".cache"),
-		versionStub: stubMethod(sourceVersionCache, "read", () => Promise.resolve("v1")),
+		sourceVersion,
 	};
 }
 
 async function restoreCascadeFixture(fixture: CascadeFixture, imageIds: string[]): Promise<void> {
 	for (const imageId of imageIds) invalidateImageVariants(imageId);
-	fixture.versionStub.restore();
 	serverConfig.paths.images = fixture.previousImagesPath;
 	await rm(fixture.testRoot, { recursive: true, force: true });
 }
@@ -276,9 +283,9 @@ describe("ImageOptimizationService cascade parent derivation", () => {
 			// Derivation is a second lossy pass: bytes differ, dimensions do not.
 			expect(derivedBytes.equals(baselineBytes)).toBeFalse();
 			expect(await sortedCacheNames(fixture)).toEqual([
-				"img-baseline_640_0_85_v1.webp",
-				"img-cascade_1000_0_85_v1.webp",
-				"img-cascade_640_0_85_v1_from1000.webp",
+				`img-baseline_640_0_85_${fixture.sourceVersion}.webp`,
+				`img-cascade_1000_0_85_${fixture.sourceVersion}.webp`,
+				`img-cascade_640_0_85_${fixture.sourceVersion}_from1000.webp`,
 			]);
 		} finally {
 			await restoreCascadeFixture(fixture, ["img-baseline", "img-cascade"]);
@@ -297,9 +304,9 @@ describe("ImageOptimizationService cascade parent derivation", () => {
 			expect(metadata.width).toBe(640);
 			expect(metadata.height).toBe(480);
 			expect(await sortedCacheNames(fixture)).toEqual([
-				"img-smallest_1000_0_85_v1.webp",
-				"img-smallest_640_0_85_v1_from828.webp",
-				"img-smallest_828_0_85_v1.webp",
+				`img-smallest_1000_0_85_${fixture.sourceVersion}.webp`,
+				`img-smallest_640_0_85_${fixture.sourceVersion}_from828.webp`,
+				`img-smallest_828_0_85_${fixture.sourceVersion}.webp`,
 			]);
 		} finally {
 			await restoreCascadeFixture(fixture, ["img-smallest"]);
@@ -316,7 +323,10 @@ describe("ImageOptimizationService cascade parent derivation", () => {
 
 			expect(metadata.width).toBe(640);
 			expect(metadata.height).toBe(480);
-			expect(await sortedCacheNames(fixture)).toEqual(["img-no-upscale_256_0_85_v1.webp", "img-no-upscale_640_0_85_v1.webp"]);
+			expect(await sortedCacheNames(fixture)).toEqual([
+				`img-no-upscale_256_0_85_${fixture.sourceVersion}.webp`,
+				`img-no-upscale_640_0_85_${fixture.sourceVersion}.webp`,
+			]);
 		} finally {
 			await restoreCascadeFixture(fixture, ["img-no-upscale"]);
 		}
@@ -334,9 +344,9 @@ describe("ImageOptimizationService cascade parent derivation", () => {
 			expect(metadata.width).toBe(256);
 			expect(metadata.height).toBe(192);
 			expect(await sortedCacheNames(fixture)).toEqual([
-				"img-one-gen_1000_0_85_v1.webp",
-				"img-one-gen_256_0_85_v1_from1000.webp",
-				"img-one-gen_640_0_85_v1_from1000.webp",
+				`img-one-gen_1000_0_85_${fixture.sourceVersion}.webp`,
+				`img-one-gen_256_0_85_${fixture.sourceVersion}_from1000.webp`,
+				`img-one-gen_640_0_85_${fixture.sourceVersion}_from1000.webp`,
 			]);
 		} finally {
 			await restoreCascadeFixture(fixture, ["img-one-gen"]);
@@ -355,8 +365,8 @@ describe("ImageOptimizationService cascade parent invalidation and eligibility",
 			await imageOptimizationService.getOptimizedImage(fixture.sourcePath, { width: 1000, quality: 85 }, "img-evicted");
 			await imageOptimizationService.getOptimizedImage(fixture.sourcePath, { width: 600, quality: 85 }, "img-evicted");
 
-			await rm(join(fixture.cacheDir, "img-evicted_1000_0_85_v1.webp"));
-			forgetImageVariant("img-evicted_1000_0_85_v1.webp");
+			await rm(join(fixture.cacheDir, `img-evicted_1000_0_85_${fixture.sourceVersion}.webp`));
+			forgetImageVariant(`img-evicted_1000_0_85_${fixture.sourceVersion}.webp`);
 
 			const rebuilt = await imageOptimizationService.getOptimizedImage(fixture.sourcePath, { width: 600, quality: 85 }, "img-evicted");
 			const rebuiltBytes = Buffer.from(await rebuilt.file.arrayBuffer());
@@ -365,7 +375,7 @@ describe("ImageOptimizationService cascade parent invalidation and eligibility",
 			expect(metadata.width).toBe(640);
 			expect(metadata.height).toBe(480);
 			expect(rebuiltBytes).toEqual(baselineBytes);
-			expect(await readFile(join(fixture.cacheDir, "img-evicted_640_0_85_v1.webp"))).toEqual(rebuiltBytes);
+			expect(await readFile(join(fixture.cacheDir, `img-evicted_640_0_85_${fixture.sourceVersion}.webp`))).toEqual(rebuiltBytes);
 		} finally {
 			await restoreCascadeFixture(fixture, ["img-baseline", "img-evicted"]);
 		}
@@ -373,7 +383,7 @@ describe("ImageOptimizationService cascade parent invalidation and eligibility",
 
 	it("drops a derived variant descriptor with the per-image invalidation bucket", async () => {
 		const fixture = await seedCascadeFixture();
-		const derivedKey = "img-bucket_640_0_85_v1_from1000.webp";
+		const derivedKey = `img-bucket_640_0_85_${fixture.sourceVersion}_from1000.webp`;
 
 		try {
 			await imageOptimizationService.getOptimizedImage(fixture.sourcePath, { width: 1000, quality: 85 }, "img-bucket");
@@ -384,7 +394,7 @@ describe("ImageOptimizationService cascade parent invalidation and eligibility",
 			invalidateImageVariants("img-bucket");
 
 			expect(getCachedImageVariant(derivedKey)).toBeUndefined();
-			expect(getCachedImageVariant("img-bucket_1000_0_85_v1.webp")).toBeUndefined();
+			expect(getCachedImageVariant(`img-bucket_1000_0_85_${fixture.sourceVersion}.webp`)).toBeUndefined();
 		} finally {
 			await restoreCascadeFixture(fixture, ["img-bucket"]);
 		}
@@ -404,7 +414,10 @@ describe("ImageOptimizationService cascade parent invalidation and eligibility",
 
 			expect(metadata.width).toBe(341);
 			expect(metadata.height).toBe(256);
-			expect(await sortedCacheNames(fixture)).toEqual(["img-height_1000_0_85_v1.webp", "img-height_640_256_85_v1.webp"]);
+			expect(await sortedCacheNames(fixture)).toEqual([
+				`img-height_1000_0_85_${fixture.sourceVersion}.webp`,
+				`img-height_640_256_85_${fixture.sourceVersion}.webp`,
+			]);
 		} finally {
 			await restoreCascadeFixture(fixture, ["img-height"]);
 		}
@@ -420,9 +433,118 @@ describe("ImageOptimizationService cascade parent invalidation and eligibility",
 
 			expect(metadata.width).toBe(640);
 			expect(metadata.height).toBe(480);
-			expect(await sortedCacheNames(fixture)).toEqual(["img-quality_1000_0_60_v1.webp", "img-quality_640_0_85_v1.webp"]);
+			expect(await sortedCacheNames(fixture)).toEqual([
+				`img-quality_1000_0_60_${fixture.sourceVersion}.webp`,
+				`img-quality_640_0_85_${fixture.sourceVersion}.webp`,
+			]);
 		} finally {
 			await restoreCascadeFixture(fixture, ["img-quality"]);
+		}
+	});
+});
+
+describe("ImageOptimizationService source freshness", () => {
+	it("encodes a new variant when the source is rewritten in place", async () => {
+		const previousImagesPath = serverConfig.paths.images;
+		const testRoot = await mkdtemp(join(tmpdir(), "reelvault-image-fresh-"));
+		serverConfig.paths.images = testRoot;
+		const sourcePath = join(testRoot, "source.png");
+		const cacheDir = join(testRoot, ".cache");
+
+		try {
+			await write(
+				sourcePath,
+				await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } } })
+					.png()
+					.toBuffer(),
+			);
+			const firstVersion = await pinSourceMtime(sourcePath, PINNED_MTIME_MS);
+			const first = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 32, quality: 60 }, "img-fresh");
+			const firstBytes = Buffer.from(await first.file.arrayBuffer());
+			const firstName = `img-fresh_32_0_60_${firstVersion}.webp`;
+
+			expect(await readdir(cacheDir)).toEqual([firstName]);
+			expect(await readFile(join(cacheDir, firstName))).toEqual(firstBytes);
+
+			await write(
+				sourcePath,
+				await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 200, g: 100, b: 50, alpha: 1 } } })
+					.png()
+					.toBuffer(),
+			);
+			const secondVersion = await pinSourceMtime(sourcePath, PINNED_MTIME_MS + 1000);
+			const second = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 32, quality: 60 }, "img-fresh");
+			const secondBytes = Buffer.from(await second.file.arrayBuffer());
+			const secondName = `img-fresh_32_0_60_${secondVersion}.webp`;
+
+			expect(secondBytes.equals(firstBytes)).toBeFalse();
+			expect((await readdir(cacheDir)).toSorted()).toEqual([firstName, secondName].toSorted());
+			expect(await readFile(join(cacheDir, secondName))).toEqual(secondBytes);
+
+			// Same bytes rewritten again: the newer mtime alone changes the variant key.
+			const thirdVersion = await pinSourceMtime(sourcePath, PINNED_MTIME_MS + 2000);
+			await imageOptimizationService.getOptimizedImage(sourcePath, { width: 32, quality: 60 }, "img-fresh");
+			const thirdName = `img-fresh_32_0_60_${thirdVersion}.webp`;
+
+			expect((await readdir(cacheDir)).toSorted()).toEqual([firstName, secondName, thirdName].toSorted());
+			expect(await readFile(join(cacheDir, thirdName))).toEqual(secondBytes);
+		} finally {
+			invalidateImageVariants("img-fresh");
+			serverConfig.paths.images = previousImagesPath;
+			await rm(testRoot, { recursive: true, force: true });
+		}
+	});
+
+	it("refuses to serve a cached variant after the source file is deleted", async () => {
+		const previousImagesPath = serverConfig.paths.images;
+		const testRoot = await mkdtemp(join(tmpdir(), "reelvault-image-deleted-"));
+		serverConfig.paths.images = testRoot;
+		const sourcePath = join(testRoot, "source.png");
+		const cacheDir = join(testRoot, ".cache");
+
+		try {
+			await write(
+				sourcePath,
+				await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } } })
+					.png()
+					.toBuffer(),
+			);
+			const sourceVersion = await pinSourceMtime(sourcePath, PINNED_MTIME_MS);
+			await imageOptimizationService.getOptimizedImage(sourcePath, { width: 32, quality: 60 }, "img-deleted");
+
+			await rm(sourcePath);
+
+			await expect(imageOptimizationService.getOptimizedImage(sourcePath, { width: 32, quality: 60 }, "img-deleted")).rejects.toMatchObject(
+				{
+					name: "Error",
+				},
+			);
+			expect(await readdir(cacheDir)).toEqual([`img-deleted_32_0_60_${sourceVersion}.webp`]);
+		} finally {
+			invalidateImageVariants("img-deleted");
+			serverConfig.paths.images = previousImagesPath;
+			await rm(testRoot, { recursive: true, force: true });
+		}
+	});
+
+	it("refuses a variant request for a source file that never existed", async () => {
+		const previousImagesPath = serverConfig.paths.images;
+		const testRoot = await mkdtemp(join(tmpdir(), "reelvault-image-missing-"));
+		serverConfig.paths.images = testRoot;
+
+		try {
+			const sourcePath = join(testRoot, "never.png");
+
+			await expect(imageOptimizationService.getOptimizedImage(sourcePath, { width: 32, quality: 60 }, "img-missing")).rejects.toMatchObject(
+				{
+					name: "Error",
+				},
+			);
+			expect(getCachedImageVariant("img-missing_32_0_60_0.webp")).toBeUndefined();
+		} finally {
+			invalidateImageVariants("img-missing");
+			serverConfig.paths.images = previousImagesPath;
+			await rm(testRoot, { recursive: true, force: true });
 		}
 	});
 });

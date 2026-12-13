@@ -7,7 +7,6 @@ import { IMAGE_MANIFEST_GRACE_MS } from "@/config/definitions/images.definitions
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { sourceVersionCache } from "@/modules/images/cache/source-version.cache";
 import { imageMaintenanceService } from "@/modules/images/image-maintenance.service";
 import { clearImageVariantCache, getCachedImageVariant, rememberImageVariant } from "@/modules/images/image-variant.cache";
 import { writeImageManifest } from "@/services/images/image-manifest.utils";
@@ -191,9 +190,10 @@ describe("ImageMaintenanceService purge of cache files", () => {
 });
 
 describe("ImageMaintenanceService optimization", () => {
-	test("reoptimizing a source in place invalidates its cached version stamp", async () => {
+	test("reoptimizing a source in place rewrites it with the smaller optimized image", async () => {
 		const sourcePath = join(testImagesDir, "posters", "reoptimize.png");
-		await writeFile(sourcePath, await createNoisePng(256, 256));
+		const sourceBytes = await createNoisePng(256, 256);
+		await writeFile(sourcePath, sourceBytes);
 		await db.client().insert(schema.images).values({
 			id: "img-1",
 			stableKey: "stable-reoptimize",
@@ -203,14 +203,15 @@ describe("ImageMaintenanceService optimization", () => {
 			height: 256,
 		});
 
-		const versionBefore = await sourceVersionCache.read(sourcePath);
-
 		const outcome = await imageMaintenanceService.optimizeImageById("img-1");
 		expect(outcome).toBe("reoptimized");
 
 		const rewritten = await stat(sourcePath);
-		expect(versionBefore).not.toBe(`${rewritten.size}:${Math.floor(rewritten.mtimeMs)}`);
-		expect(await sourceVersionCache.read(sourcePath)).toBe(`${rewritten.size}:${Math.floor(rewritten.mtimeMs)}`);
+		expect(rewritten.size).toBeLessThan(sourceBytes.byteLength);
+		const metadata = await sharp(await Bun.file(sourcePath).arrayBuffer()).metadata();
+		expect(metadata.format).toBe("webp");
+		expect(metadata.width).toBe(256);
+		expect(metadata.height).toBe(256);
 	});
 
 	test("keeps an orphan younger than the default minimum age", async () => {

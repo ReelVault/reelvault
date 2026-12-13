@@ -7,7 +7,6 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { optimizeImageWithInfo } from "@/integrations/sharp/sharp.actions";
 import type { SharpImageOptions } from "@/integrations/sharp/sharp.types";
 import { imageCacheEviction } from "@/modules/images/cache/image-cache.eviction";
-import { sourceVersionCache } from "@/modules/images/cache/source-version.cache";
 import { getOptimizedImageCacheDir, getRegisteredImageIdFromCacheKey } from "@/modules/images/image-cache-key.utils";
 import { clearImageVariantCache, forgetImageVariant } from "@/modules/images/image-variant.cache";
 import { imageRepository } from "@/repositories/images/images.repository";
@@ -276,9 +275,6 @@ class ImageMaintenanceService {
 
 		try {
 			await writeFileAtomic(image.localPath, data);
-			// The source changed in place under the same path — drop its version
-			// stamp or the optimized-variant cache keeps serving pre-optimization bytes.
-			sourceVersionCache.invalidate(image.localPath);
 		} catch (error) {
 			throw new DomainError("internal", `Cannot write optimized image: ${image.localPath}`, { cause: error, code: "image.write_failed" });
 		}

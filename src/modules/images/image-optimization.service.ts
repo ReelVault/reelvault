@@ -9,11 +9,10 @@ import { detachCatching } from "@/utils/async/promise.utils";
 import { createInFlightCache } from "@/utils/cache/memory.cache";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
-import { boundedFileExists, writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { boundedFileExists, fileStatSignature, getFileStats, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { imageCacheEviction } from "./cache/image-cache.eviction";
 import { parseImageRequest } from "./cache/image-request.parser";
-import { sourceVersionCache } from "./cache/source-version.cache";
 import {
 	buildDerivedVariantCacheKey,
 	buildImageCacheKey,
@@ -45,7 +44,10 @@ class ImageOptimizationService {
 	async getOptimizedImage(sourcePath: string, request: ImageQuery, imageId?: string, signal?: AbortSignal): Promise<OptimizedImage> {
 		const options = parseImageRequest(request, serverConfig.images);
 		const cacheDir = getOptimizedImageCacheDir();
-		const sourceVersion = (await sourceVersionCache.read(sourcePath)).replaceAll(":", "-");
+		// Stated fresh on every request (never a cached stamp), so a source
+		// rewritten in place changes the variant key immediately.
+		const stats = await getFileStats(sourcePath);
+		const sourceVersion = (stats ? fileStatSignature(stats) : "0").replaceAll(":", "-");
 		const cacheKey = buildImageCacheKey(imageId, sourcePath, options, sourceVersion);
 		const cachePath = join(cacheDir, cacheKey);
 
