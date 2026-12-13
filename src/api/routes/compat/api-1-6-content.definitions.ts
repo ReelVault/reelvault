@@ -265,6 +265,8 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 		to: () => ({ method: "POST", path: "/me/playback-sessions/bulk-delete", body: { all: true } }),
 		reply: closedSessionsReply,
 	},
+	// The provider reads are one list at the top-level path.
+	moved("GET", "/providers/configurations", "/providers"),
 	// The separate artwork refreshes folded into the refresh body's `images` scope.
 	moved("POST", "/people/:personId/refresh-image", "/people/:personId/refresh", { body: () => ({ scope: "images" }) }),
 	moved("POST", "/episodes/:episodeId/refresh-image", "/episodes/:episodeId/refresh", { body: () => ({ scope: "images" }) }),

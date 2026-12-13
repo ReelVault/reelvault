@@ -603,6 +603,18 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
+test("the 1.6 provider reads answer from the top-level providers route", async () => {
+	const cookie = await signInLegacyAdmin("admin-reads", "profile-admin-reads", "admin-reads-test");
+
+	const configurations = await legacy("GET", "/providers/configurations", undefined, cookie);
+	const admin = await legacy("GET", "/admin/providers", undefined, cookie);
+
+	expect(configurations.status).toBe(200);
+	expect(admin.status).toBe(200);
+	expect(Array.isArray(await configurations.json())).toBe(true);
+	expect(Array.isArray(await admin.json())).toBe(true);
+});
+
 test("the 1.6 provider writes answer from the top-level providers routes", async () => {
 	const cookie = await signInLegacyAdmin("admin-providers", "profile-admin-providers", "admin-providers-test");
 

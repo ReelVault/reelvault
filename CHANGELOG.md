@@ -32,6 +32,7 @@
 - **A full media refresh is one bulk call** - `POST /media-files/bulk-refresh` takes `{ ids }` or `{ all: true }`, replacing `POST /media-files/refresh`, and the old path stays served for 1.6 clients.
 - **Timeline markers are a top-level resource** - `GET /markers`, `GET /markers/export` and `POST /markers/import` replace their `/media-files` sub-paths, which stay served for 1.6 clients.
 - **Provider writes are top-level** - `PATCH /providers/:id` and `PUT /providers/order` replace their `/admin/providers` paths, which stay served for 1.6 clients.
+- **The provider list is one read** - `GET /providers` carries each provider's priority and enabled flag, replacing `GET /providers/configurations`, and the `/admin/providers` read folds into it too.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.

@@ -31,7 +31,6 @@ import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
 import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { PluginArchiveUpload, PluginIdParams, RepositoryIdParams } from "@/api/schemas/common/route-params.schema";
-import { getMetadataProviderConfigurations } from "@/services/admin/metadata/metadata-providers/metadata-providers.service";
 import { adminPluginCatalogService } from "@/services/admin/plugins/admin-plugin-catalog.service";
 import {
 	exportPluginConfig,
@@ -274,10 +273,6 @@ export const adminPluginRoutes = adminShell()
 		detail: {
 			description: "Withdraw consent and unload the plugin until it is approved again.",
 		},
-	})
-	.get("/providers", async () => await getMetadataProviderConfigurations(), {
-		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.metadataProviderConfigurations" },
-		detail: { description: "List metadata providers with their priority and enabled state." },
 	})
 	.get("/plugins/:pluginId/config", async ({ params }) => await getPluginConfig(params.pluginId), {
 		params: PluginIdParams,
