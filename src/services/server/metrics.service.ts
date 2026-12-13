@@ -11,9 +11,30 @@ import type { WorkerItemStats } from "@/repositories/workers/worker-jobs.types";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("MetricsService");
+
+/** The backup summary lists the whole backups directory, so a scrape reads it at most once a minute… */
+const LATEST_BACKUP_CACHE_TTL_MS = 60_000;
+/** …and a dead backups mount costs a scrape two seconds, never the scrape itself. */
+const LATEST_BACKUP_LOAD_TIMEOUT_MS = 2_000;
+
+type LatestBackupSummary = Awaited<ReturnType<typeof databaseBackupService.getLatestBackupSummary>>;
+
+/**
+ * The latest-backup summary behind a short cache: listing the backups directory
+ * on every scrape grows with the backup count and wedges on a dead mount. The
+ * `last_backup_*` age tolerates a minute of staleness. Exported so tests can
+ * reset the shared instance between scrapes.
+ */
+export const latestBackupSummaryCache = new MemoryCache<LatestBackupSummary>({
+	ttlMs: LATEST_BACKUP_CACHE_TTL_MS,
+	loadTimeoutMs: LATEST_BACKUP_LOAD_TIMEOUT_MS,
+	maxSize: 1,
+	name: "metrics-latest-backup",
+});
 const LABEL_ESCAPE_PATTERN = /[\\"\n]/g;
 
 /** One scrape must not fail because a single source is unavailable; that source is simply omitted. */
@@ -97,7 +118,11 @@ export const metricsService = {
 			read("metadata stats", async () => await adminStatsRepository.getMetadataStats()),
 			read("worker stats", async () => await workerJobRepository.getStats()),
 			read("oldest pending job", async () => await workerJobRepository.getOldestPendingCreatedAt()),
-			read("latest backup", async () => await databaseBackupService.getLatestBackupSummary()),
+			read(
+				"latest backup",
+				async () =>
+					await latestBackupSummaryCache.getOrSet("latest-backup", async () => await databaseBackupService.getLatestBackupSummary()),
+			),
 			read("playback events", async () => await playbackEventsRepository.count()),
 		]);
 
