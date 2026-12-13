@@ -1,7 +1,9 @@
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { parseHlsBuffer, parseHlsBufferWithRewrite } from "@/modules/streaming/buffer/hls-buffer.utils";
 import type { HlsBufferAnalysis } from "@/modules/streaming/streaming.types";
 import { withTimeout } from "@/utils/async/promise.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { getBunFile, getFileStats } from "@/utils/filesystem/file.utils";
 
@@ -27,6 +29,8 @@ interface PlaylistFileCacheDependencies {
 	getStats: (path: string) => Promise<PlaylistStats | null>;
 	readFile: (path: string) => PlaylistFileReader;
 	maxEntries: number;
+	maxWeight: number;
+	resources: Pick<SystemResourcesService, "getRamScaled">;
 }
 
 interface CacheEntry {
@@ -37,6 +41,46 @@ interface CacheEntry {
 }
 
 const DEFAULT_MAX_ENTRIES = 512;
+
+/** Fixed heap per entry beyond its payloads: the cache entry, views and analysis objects and their arrays. */
+const PLAYLIST_ENTRY_OVERHEAD_BYTES = 512;
+/**
+ * Heap allowance per parsed segment or buffer range. Measured on Bun/JSC
+ * (200 entries × 1,800 segments, `Bun.gc` heap delta): a segment object with
+ * its array slot retains ~58 B, charged here as 64 B; ranges are the same
+ * object class and take the same charge.
+ */
+const PLAYLIST_ANALYSIS_ITEM_BYTES = 64;
+
+/**
+ * Retained heap of one entry's views, on the basis the entry actually holds:
+ * the raw text, the rewritten Blob and the parsed analysis. The raw text is
+ * charged its UTF-8 byte length, which is an upper bound on its JSC heap
+ * width (1 B per code unit while the text stays Latin-1, 2 B once any code
+ * unit exceeds U+00FF — never more than the UTF-8 length); the Blob is
+ * charged its exact byte size. Against the measured 1,800-segment entry
+ * this weighs ~245 KiB against ~234 KiB retained.
+ */
+export function weighPlaylistViews(views: PlaylistViews): number {
+	return (
+		PLAYLIST_ENTRY_OVERHEAD_BYTES +
+		Buffer.byteLength(views.raw, "utf8") +
+		views.playlist.size +
+		(views.analysis.segments.length + views.analysis.ranges.length) * PLAYLIST_ANALYSIS_ITEM_BYTES
+	);
+}
+
+/**
+ * Total weighed bytes the playlist cache may retain: 4 MiB per GiB of RAM —
+ * 8 MiB at 2 GiB, 16 MiB at 4 GiB, capped at 32 MiB from 8 GiB (unknown RAM
+ * takes the 8 MiB floor). One 1,800-segment entry weighs ~245 KiB, so even
+ * the floor holds ~33 of them and the cap ~133 — far beyond the handful of
+ * live sessions the reaper leaves cached — while the old count-only bound
+ * retained 512 entries (~70-117 MiB measured) regardless of installed RAM.
+ */
+export function playlistCacheByteBudget(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(4 * MIB, 8 * MIB, 32 * MIB);
+}
 
 function withGeneration(uri: string, generation?: number): string {
 	if (generation === undefined) return uri;
@@ -73,8 +117,11 @@ function rewriteSegmentUris(playlist: string, generation?: number): string {
  * together. Freshness is the file's (mtimeMs, size) plus the session generation
  * — unchanged stats never re-read the file (playlists grow with the encode),
  * but a seek bump always rewrites the segment URLs — and entries are bounded/LRU-evicted
- * by MemoryCache. A file read failure is returned (not thrown) so both callers
- * can keep their own error policy.
+ * by MemoryCache by count and by weighed bytes. There is no TTL: the session
+ * reaper invalidates the entry when it releases the session after inactivity
+ * (90 s by default), so live entries are exactly the active sessions and the
+ * byte budget only bounds the worst case. A file read failure is returned
+ * (not thrown) so both callers can keep their own error policy.
  */
 export class PlaylistFileCache {
 	private readonly entries: MemoryCache<CacheEntry>;
@@ -85,9 +132,16 @@ export class PlaylistFileCache {
 			getStats: (path) => getFileStats(path),
 			readFile: (path) => getBunFile(path),
 			maxEntries: DEFAULT_MAX_ENTRIES,
+			maxWeight: dependencies.maxWeight ?? playlistCacheByteBudget(dependencies.resources ?? systemResourcesService),
+			resources: dependencies.resources ?? systemResourcesService,
 			...dependencies,
 		};
-		this.entries = new MemoryCache({ ttlMs: -1, maxSize: this.dependencies.maxEntries });
+		this.entries = new MemoryCache<CacheEntry>({
+			ttlMs: -1,
+			maxSize: this.dependencies.maxEntries,
+			maxWeight: this.dependencies.maxWeight,
+			weigh: (entry) => weighPlaylistViews(entry.views),
+		});
 	}
 
 	async read(sessionId: string, playlistPath: string, segmentDuration: number, generation?: number): Promise<PlaylistFileReadResult> {

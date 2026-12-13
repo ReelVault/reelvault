@@ -3,7 +3,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
-import { PlaylistFileCache, type PlaylistFileReadResult } from "./playlist.cache";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { PlaylistFileCache, type PlaylistFileReadResult, playlistCacheByteBudget, weighPlaylistViews } from "./playlist.cache";
 
 const dir = join(tmpdir(), `reelvault-playlist-cache-${Date.now()}`);
 const playlistPath = join(dir, "playlist.m3u8");
@@ -305,6 +306,20 @@ describe("playlist file cache read counts, eviction and invalidation", () => {
 		expect(s2Again.playlist).not.toBe(s2.playlist);
 	});
 
+	test("evicts the oldest playlist once the byte budget is spent and keeps the newest", async () => {
+		await writePlaylist(playlistBody);
+		// One playlistBody entry weighs 944 bytes; two cannot fit in 1,400.
+		const cache = new PlaylistFileCache({ maxWeight: 1_400 });
+		const s1 = expectOk(await cache.read("s1", playlistPath, 4));
+		const s2 = expectOk(await cache.read("s2", playlistPath, 4));
+
+		const s2Again = expectOk(await cache.read("s2", playlistPath, 4));
+		const s1Again = expectOk(await cache.read("s1", playlistPath, 4));
+
+		expect(s2Again.playlist).toBe(s2.playlist);
+		expect(s1Again.playlist).not.toBe(s1.playlist);
+	});
+
 	test("invalidate forces the next read of a session to re-parse", async () => {
 		await writePlaylist(playlistBody);
 		const cache = new PlaylistFileCache();
@@ -314,5 +329,50 @@ describe("playlist file cache read counts, eviction and invalidation", () => {
 		const afterInvalidate = expectOk(await cache.read("s1", playlistPath, 4));
 
 		expect(afterInvalidate.playlist).not.toBe(first.playlist);
+	});
+});
+
+describe("playlist file cache weight and byte budget", () => {
+	test("charges the raw text, the rewritten blob, each parsed segment and range, plus the entry overhead", () => {
+		const views = {
+			raw: "abc\ndef",
+			playlist: new Blob(["12345"]),
+			analysis: {
+				complete: true,
+				segments: [
+					{ index: 0, startTime: 0, endTime: 4, duration: 4 },
+					{ index: 1, startTime: 4, endTime: 8, duration: 4 },
+				],
+				ranges: [{ startTime: 0, endTime: 8, startSegment: 0, endSegment: 1, segmentCount: 2 }],
+				bufferedSeconds: 8,
+				bufferedUntil: 8,
+			},
+		};
+
+		// 512 overhead + 7 raw bytes + 5 blob bytes + 2 segments and 1 range at 64 bytes each.
+		expect(weighPlaylistViews(views)).toBe(716);
+	});
+
+	test("counts a non-ASCII raw text at its UTF-8 byte length", () => {
+		const views = {
+			raw: "\u00e9\u20ac",
+			playlist: new Blob(["ab"]),
+			analysis: { complete: false, segments: [], ranges: [], bufferedSeconds: 0, bufferedUntil: 0 },
+		};
+
+		// 512 overhead + 5 UTF-8 bytes (2 for U+00E9, 3 for U+20AC) + 2 blob bytes.
+		expect(weighPlaylistViews(views)).toBe(519);
+	});
+
+	test("scales the byte budget with installed RAM and caps it", () => {
+		const atGiB = (gib: number) => new SystemResourcesService({ totalMemoryKiB: () => gib * 1024 * 1024 });
+
+		expect(playlistCacheByteBudget(atGiB(0.5))).toBe(2_097_152);
+		expect(playlistCacheByteBudget(atGiB(1))).toBe(4_194_304);
+		expect(playlistCacheByteBudget(atGiB(2))).toBe(8_388_608);
+		expect(playlistCacheByteBudget(atGiB(4))).toBe(16_777_216);
+		expect(playlistCacheByteBudget(atGiB(8))).toBe(33_554_432);
+		expect(playlistCacheByteBudget(atGiB(32))).toBe(33_554_432);
+		expect(playlistCacheByteBudget(new SystemResourcesService({ totalMemoryKiB: () => undefined }))).toBe(8_388_608);
 	});
 });
