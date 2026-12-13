@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { TaskTrigger, WorkerDefinition } from "@reelvault/sdk/common";
+import type { AddWorkerItemOptions, TaskTrigger, WorkerDefinition } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
@@ -459,6 +459,107 @@ describe("WorkerSchedulerService.runWorkerCategoryManually", () => {
 		const result = await new WorkerSchedulerService().runWorkerCategoryManually("file_cleanup");
 
 		expect(result).toEqual({ success: true, started: [], skipped: [] });
+	});
+});
+
+describe("WorkerSchedulerService.runWorkerCategoryManually order and failure outcomes", () => {
+	test("keeps started and skipped in member order when enqueues finish out of order", async () => {
+		defs = [
+			def("w-e", { category: "database_optimization" }),
+			def("w-d", { category: "database_optimization" }),
+			def("w-a", { category: "database_optimization" }),
+			def("w-b", { category: "database_optimization" }),
+			def("w-c", { category: "database_optimization" }),
+		];
+		const scheduler = new WorkerSchedulerService();
+		await scheduler.runWorkerManually("w-b");
+		await scheduler.runWorkerManually("w-d");
+		// Delay the real enqueues so completion order (w-e, w-c, w-a) is the
+		// reverse of member order: a completion-ordered result would scramble.
+		const queue = getWorkerRuntime().queue;
+		const originalEnqueue = queue.enqueue.bind(queue);
+		const delays = new Map([
+			["w-a", 90],
+			["w-c", 60],
+			["w-e", 30],
+		]);
+		activeStubs.push(
+			stubMethod(queue, "enqueue", async (workerId: string, data: unknown, options?: AddWorkerItemOptions) => {
+				await Bun.sleep(delays.get(workerId) ?? 0);
+
+				return originalEnqueue(workerId, data, options);
+			}),
+		);
+
+		const result = await scheduler.runWorkerCategoryManually("database_optimization");
+
+		const rows = await db.client().select().from(schema.workerJobs);
+		const expectedStarted = ["w-a", "w-c", "w-e"].flatMap((workerId) => {
+			const row = rows.find((candidate) => candidate.workerId === workerId);
+
+			return row ? [{ workerId, jobId: row.id }] : [];
+		});
+		expect(result.started).toEqual(expectedStarted);
+		expect(result.skipped).toEqual([
+			{ workerId: "w-b", reason: "already_pending_or_running" },
+			{ workerId: "w-d", reason: "already_pending_or_running" },
+		]);
+		expect(await queuedJobs()).toEqual([
+			{ workerId: "w-a", dedupeKey: "manual:w-a" },
+			{ workerId: "w-b", dedupeKey: "manual:w-b" },
+			{ workerId: "w-c", dedupeKey: "manual:w-c" },
+			{ workerId: "w-d", dedupeKey: "manual:w-d" },
+			{ workerId: "w-e", dedupeKey: "manual:w-e" },
+		]);
+	});
+
+	test("skips a worker whose enqueue fails as enqueue_failed while the other members start in order", async () => {
+		defs = [
+			def("f-a", { category: "database_optimization" }),
+			def("f-b", { category: "database_optimization" }),
+			def("f-c", { category: "database_optimization" }),
+		];
+		const queue = getWorkerRuntime().queue;
+		const originalEnqueue = queue.enqueue.bind(queue);
+		activeStubs.push(
+			stubMethod(queue, "enqueue", (workerId: string, data: unknown, options?: AddWorkerItemOptions) =>
+				workerId === "f-b" ? Promise.reject(new Error("enqueue boom")) : originalEnqueue(workerId, data, options),
+			),
+		);
+
+		const result = await new WorkerSchedulerService().runWorkerCategoryManually("database_optimization");
+
+		expect(result.started.map((entry) => entry.workerId)).toEqual(["f-a", "f-c"]);
+		expect(result.skipped).toEqual([{ workerId: "f-b", reason: "enqueue_failed" }]);
+		expect(await queuedJobs()).toEqual([
+			{ workerId: "f-a", dedupeKey: "manual:f-a" },
+			{ workerId: "f-c", dedupeKey: "manual:f-c" },
+		]);
+		// The failed member leaves no operation behind.
+		const operations = await db.client().select().from(schema.workerOperations);
+		expect(operations.map((operation) => operation.type).toSorted()).toEqual(["f-a", "f-c"]);
+	});
+
+	test("starts nothing and skips every member in order when all already have a manual task", async () => {
+		defs = [
+			def("n-c", { category: "database_optimization" }),
+			def("n-a", { category: "database_optimization" }),
+			def("n-b", { category: "database_optimization" }),
+		];
+		const scheduler = new WorkerSchedulerService();
+		await scheduler.runWorkerManually("n-a");
+		await scheduler.runWorkerManually("n-b");
+		await scheduler.runWorkerManually("n-c");
+
+		const result = await scheduler.runWorkerCategoryManually("database_optimization");
+
+		expect(result.started).toEqual([]);
+		expect(result.skipped).toEqual([
+			{ workerId: "n-a", reason: "already_pending_or_running" },
+			{ workerId: "n-b", reason: "already_pending_or_running" },
+			{ workerId: "n-c", reason: "already_pending_or_running" },
+		]);
+		expect(await queuedJobs()).toHaveLength(3);
 	});
 });
 

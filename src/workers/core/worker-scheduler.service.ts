@@ -339,20 +339,32 @@ export class WorkerSchedulerService {
 			.filter((def) => (def.category ?? "application") === category)
 			.toSorted((a, b) => a.id.localeCompare(b.id));
 
-		const started: Array<{ workerId: string; jobId: string }> = [];
-		const skipped: Array<{ workerId: string; reason: string }> = [];
-		for (const def of members) {
+		// Each manual enqueue is independent (its own operation and job insert in
+		// its own transaction, keyed by a per-worker dedupe key), so the members
+		// enqueue side by side like the due workers above. The mapper never
+		// throws — failures become skipped outcomes — and mapConcurrent keeps
+		// results index-aligned, so started/skipped stay in member order.
+		const outcomes = await mapConcurrent(members, systemResourcesService.getIoConcurrency(), async (def) => {
 			try {
 				const result = await this.runWorkerManually(def.id);
-				started.push({ workerId: def.id, jobId: result.jobId });
+
+				return { started: { workerId: def.id, jobId: result.jobId } };
 			} catch (error) {
 				if (error instanceof DomainError && error.category === "conflict") {
-					skipped.push({ workerId: def.id, reason: "already_pending_or_running" });
-				} else {
-					this.logger.warn("Category run: enqueue failed", { workerId: def.id, category, error });
-					skipped.push({ workerId: def.id, reason: "enqueue_failed" });
+					return { skipped: { workerId: def.id, reason: "already_pending_or_running" } };
 				}
+
+				this.logger.warn("Category run: enqueue failed", { workerId: def.id, category, error });
+
+				return { skipped: { workerId: def.id, reason: "enqueue_failed" } };
 			}
+		});
+
+		const started: Array<{ workerId: string; jobId: string }> = [];
+		const skipped: Array<{ workerId: string; reason: string }> = [];
+		for (const outcome of outcomes) {
+			if ("started" in outcome) started.push(outcome.started);
+			else skipped.push(outcome.skipped);
 		}
 
 		this.logger.info("Manual category run", { category, started: started.length, skipped: skipped.length });

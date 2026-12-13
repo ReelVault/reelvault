@@ -153,6 +153,9 @@
 
 ### Performance
 
+- **Cancelling a worker job reads its row once** – pending **4 → 3** statements, running **3 → 2**, terminal **2 → 1** (~20 µs per cancel), with identical outcomes including concurrent double-cancel.
+- **The scheduler minute tick reads only worker deadlines** – three columns instead of full rows including parsed trigger JSON: **~32.2 → ~11.6 µs** per tick (−64%), with identical due sets.
+- **A category manual run enqueues its workers side by side** – median **3.27 → 2.42 ms** at 16 workers (−26%), with the same started/skipped lists in member order.
 - **A library scan no longer rewrites checkpoint cursors that nothing reads** – **88 → 47** statements per 20k-file scan (−41 UPDATEs), median enqueue time 4.62 → 3.45 ms; interruption detection and resumability are unchanged.
 - **Backup staleness checks stop rescanning the backups directory after a failed run** – the discovered anchor is reused until a new run: **~56 → ~0.4 µs** per minute tick (~140×), with identical stale verdicts and alerts.
 - **The Cookie header is scanned once per request** – the scheme middleware passes its pieces to the auth derive: mismatch **~678 → ~415 ns**, match **~335 → ~192 ns** (mostly a shared session-decode fast path), with identical extracted cookies.
