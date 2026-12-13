@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **The operations bus reuses its frozen input between phases** – before+after echo **620 → 404–433 µs** (−30…−35%) per 500-item rank, only when the before chain changed nothing.
 - **The plugin access bus checks policies inline** – **−34%** for one policy and **−61%** for three, with identical allow/deny decisions and fail-closed behavior.
 - **Plugin HTTP host checks parse their lists once** – declared hosts **−86%**, the settings allowlist **−73%** per check, with identical allow/deny decisions.
 - **Plugin route validation uses compiled checks** – dispatch **283 → 115–130 ns** (−55%), with an interpreted fallback for schema kinds whose decisions could differ.

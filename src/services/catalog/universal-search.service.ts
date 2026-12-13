@@ -124,6 +124,9 @@ export async function searchUniversal(query: UniversalSearchQuery, profileId?: s
 			: undefined;
 		const coreHitKeys = new Set<string>();
 
+		// Execute only reads the operation input (validation, then reader
+		// arguments); it must never mutate it, because when the before chain
+		// echoes it the bus reuses that frozen input for the after phase.
 		const hits = await pluginOperationBus.run("search.query", input, async (operationInput) => {
 			const validated = validateSearchInput(operationInput);
 			// A rewrite that kept the requested fields reuses the parse above; only

@@ -47,6 +47,9 @@ async function applyRanking<T>(
 	return result;
 }
 
+// Execute for both rank operations: returns its input untouched. It must
+// never mutate the input, because when the before chain echoes it the bus
+// reuses that frozen input for the after phase without re-cloning it.
 function identityRank<TInput extends RankInput>(input: TInput): Promise<TInput> {
 	return Promise.resolve(input);
 }

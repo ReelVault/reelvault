@@ -59,6 +59,17 @@ type AroundContribution<TId extends PluginOperationId> = ContributionBase & {
 
 type Contribution<TId extends PluginOperationId> = BeforeContribution<TId> | AfterContribution<TId> | AroundContribution<TId>;
 
+/**
+ * The before chain's result plus, when the chain echoed its frozen source
+ * (`input === frozenEcho`), that frozen clone for the after phase to reuse
+ * instead of cloning the same value again. `undefined` on any transform, so
+ * the after phase keeps cloning the transformed input as before.
+ */
+interface BeforeResult<TId extends PluginOperationId> {
+	input: PluginOperationInput<TId>;
+	frozenEcho: Readonly<PluginOperationInput<TId>> | undefined;
+}
+
 interface OperationHandlers<TId extends PluginOperationId> {
 	before: Array<BeforeContribution<TId>>;
 	around: Array<AroundContribution<TId>>;
@@ -182,9 +193,9 @@ export class PluginOperationBus {
 		return await this.runningChain.run(new Set<PluginOperationId>([...running, id]), async () => {
 			const handlers = this.table(id);
 			const before = await this.runBefore(id, handlers, input);
-			const result = await this.runAround(id, handlers, before, execute);
+			const result = await this.runAround(id, handlers, before.input, execute);
 
-			return await this.runAfter(id, handlers, before, result);
+			return await this.runAfter(id, handlers, before.input, result, before.frozenEcho);
 		});
 	}
 
@@ -288,8 +299,8 @@ export class PluginOperationBus {
 		id: TId,
 		handlers: OperationHandlers<TId>,
 		input: PluginOperationInput<TId>,
-	): Promise<PluginOperationInput<TId>> {
-		if (handlers.before.length === 0) return input;
+	): Promise<BeforeResult<TId>> {
+		if (handlers.before.length === 0) return { input, frozenEcho: undefined };
 
 		let transformed = input;
 		let frozen = deepFreeze(structuredClone(input));
@@ -309,7 +320,7 @@ export class PluginOperationBus {
 			}
 		}
 
-		return transformed;
+		return { input: transformed, frozenEcho: transformed === frozen ? frozen : undefined };
 	}
 
 	private async runAfter<TId extends PluginOperationId>(
@@ -317,10 +328,15 @@ export class PluginOperationBus {
 		handlers: OperationHandlers<TId>,
 		input: PluginOperationInput<TId>,
 		output: PluginOperationOutput<TId>,
+		frozenEcho: Readonly<PluginOperationInput<TId>> | undefined,
 	): Promise<PluginOperationOutput<TId>> {
 		if (handlers.after.length === 0) return output;
 
-		const frozenInput = deepFreeze(structuredClone(input));
+		// An echoed `frozenEcho` is the deep-frozen clone core already received
+		// as its input, so core cannot have mutated it and a fresh clone would
+		// be value-identical; reuse it. A transformed input has no echo and is
+		// still cloned here, after core ran, exactly as before.
+		const frozenInput = frozenEcho ?? deepFreeze(structuredClone(input));
 		let transformed = output;
 		let frozenOutput = deepFreeze(structuredClone(output));
 

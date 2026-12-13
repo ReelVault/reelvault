@@ -260,6 +260,101 @@ test("a before handler returning its frozen input leaves the next handler readin
 	expect(input.q).toBe("matrix");
 });
 
+test("a before handler returning its frozen input leaves the after handler reading that same frozen input", async () => {
+	const bus = new PluginOperationBus();
+	const callerInput: SearchOperationInput = { q: "matrix", types: ["movie"] };
+	let beforeSeen: Readonly<SearchOperationInput> | undefined;
+	let afterSeen: Readonly<SearchOperationInput> | undefined;
+	bus.register({
+		pluginId: "echo",
+		id: "search.query",
+		phase: "before",
+		handler: (value) => {
+			beforeSeen = value;
+
+			return value;
+		},
+	});
+	bus.register({
+		pluginId: "after-reader",
+		id: "search.query",
+		phase: "after",
+		handler: (value) => {
+			afterSeen = value;
+
+			return undefined;
+		},
+	});
+
+	const result = await bus.run("search.query", callerInput, async (value) => {
+		Reflect.set(value, "q", "core-mutated");
+
+		return await core(value);
+	});
+
+	expect(beforeSeen?.q).toBe("matrix");
+	expect(afterSeen?.q).toBe("matrix");
+	expect(afterSeen).toBe(beforeSeen);
+	expect(afterSeen).not.toBe(callerInput);
+	expect(Object.isFrozen(afterSeen)).toBe(true);
+	expect(Object.isFrozen(afterSeen?.types)).toBe(true);
+	expect(callerInput.q).toBe("matrix");
+	expect(result.data[0]?.title).toBe("matrix");
+});
+
+test("a transforming before handler leaves the after handler reading a fresh frozen clone of the transformed input", async () => {
+	const bus = new PluginOperationBus();
+	const callerInput: SearchOperationInput = { q: "matrix", types: ["movie"] };
+	let transformed: SearchOperationInput | undefined;
+	let secondBeforeSeen: Readonly<SearchOperationInput> | undefined;
+	let afterSeen: Readonly<SearchOperationInput> | undefined;
+	bus.register({
+		pluginId: "first",
+		id: "search.query",
+		phase: "before",
+		priority: 10,
+		handler: (value) => {
+			transformed = { ...value, q: "transformed" };
+
+			return transformed;
+		},
+	});
+	bus.register({
+		pluginId: "second",
+		id: "search.query",
+		phase: "before",
+		priority: 20,
+		handler: (value) => {
+			secondBeforeSeen = value;
+
+			return undefined;
+		},
+	});
+	bus.register({
+		pluginId: "after-reader",
+		id: "search.query",
+		phase: "after",
+		handler: (value) => {
+			afterSeen = value;
+
+			return undefined;
+		},
+	});
+
+	const result = await bus.run("search.query", callerInput, core);
+
+	expect(secondBeforeSeen?.q).toBe("transformed");
+	expect(afterSeen?.q).toBe("transformed");
+	expect(afterSeen).not.toBe(transformed);
+	expect(afterSeen).not.toBe(secondBeforeSeen);
+	expect(afterSeen).not.toBe(callerInput);
+	expect(Object.isFrozen(afterSeen)).toBe(true);
+	expect(Object.isFrozen(afterSeen?.types)).toBe(true);
+	expect(transformed?.q).toBe("transformed");
+	expect(callerInput.q).toBe("matrix");
+	expect(result.data[0]?.title).toBe("transformed");
+});
+
 test("an after replacement becomes the next handler's frozen output and cannot change the core output", async () => {
 	const bus = new PluginOperationBus();
 	const coreOutput: UniversalSearchResponse = { ...output };
