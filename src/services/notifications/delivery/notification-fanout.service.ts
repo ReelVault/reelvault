@@ -12,7 +12,12 @@ import {
 	queuePushDelivery,
 } from "@/services/notifications/push/push-delivery.service";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
+import {
+	createDeliveryDecisionTemplate,
+	type DeliveryDecision,
+	decideDeliveryActionFromTemplate,
+	readNotificationDeliverySettings,
+} from "./notification-delivery.policy";
 
 /** A fan-out recipient with its delivery preferences already loaded. */
 export interface FanoutRecipient {
@@ -200,6 +205,16 @@ async function dispatchFanout(
 	const pushTargets = await preloadPushDeliveryTargets(created.map(({ recipient }) => recipient));
 	// Push messages are collected across the dispatch loop and flushed in full batches after it.
 	const pushBatch = createPushDeliveryBatch();
+	// One template for the whole fanout: category, critical/digest flags, settings-disabled membership and the
+	// quiet-hours delay are constant here; only the muted-category check varies per recipient. The delay is
+	// anchored to this one instant, so a recipient enqueued later shifts by the loop elapsed since it, which
+	// `enqueueDelayed` absorbs because it recomputes now when it buffers the item.
+	const template = createDeliveryDecisionTemplate({
+		type: notification.type,
+		sourcePluginId: options?.sourcePluginId ?? null,
+		settings,
+		now: new Date(),
+	});
 
 	for (const [index, { id, recipient }] of created.entries()) {
 		try {
@@ -212,13 +227,7 @@ async function dispatchFanout(
 				link: notification.link ?? null,
 				sourcePluginId: options?.sourcePluginId ?? null,
 			};
-			const decision = decideDeliveryAction({
-				type: notification.type,
-				sourcePluginId: options?.sourcePluginId ?? null,
-				mutedTypes: recipient.mutedTypes,
-				settings,
-				now: new Date(),
-			});
+			const decision = decideDeliveryActionFromTemplate(template, recipient.mutedTypes);
 			if (decision.action === "drop") continue;
 			if (decision.action === "deliver") {
 				hooks.deliverNow(event, recipient.mutedTypes, pushBatch);
@@ -277,6 +286,8 @@ export async function createForRecipientsFanout(
 	const pushTargets = await preloadPushDeliveryTargets(recipients);
 	// Push messages are collected across the dispatch loop and flushed in full batches after it.
 	const pushBatch = createPushDeliveryBatch();
+	// One template anchored to the same shared `now` the rows above were stamped with.
+	const template = createDeliveryDecisionTemplate({ type: notification.type, settings, now });
 
 	for (let i = 0; i < ids.length; i++) {
 		const recipient = recipients[i];
@@ -295,12 +306,7 @@ export async function createForRecipientsFanout(
 			sourcePluginId: null,
 		};
 		const muted = parseMutedNotificationTypes(mutedPreferences.get(recipient.profileId));
-		const decision = decideDeliveryAction({
-			type: notification.type,
-			mutedTypes: muted,
-			settings,
-			now,
-		});
+		const decision = decideDeliveryActionFromTemplate(template, muted);
 		if (decision.action === "drop") continue;
 		if (decision.action === "deliver") {
 			hooks.deliverNow(event, muted, pushBatch);

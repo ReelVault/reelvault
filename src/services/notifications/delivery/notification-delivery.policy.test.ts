@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { useTimeZone } from "../../../../tests/helpers/time-zone.helper";
-import { decideDeliveryAction, isWithinQuietHours, type NotificationDeliverySettings } from "./notification-delivery.policy";
+import {
+	createDeliveryDecisionTemplate,
+	decideDeliveryAction,
+	decideDeliveryActionFromTemplate,
+	isWithinQuietHours,
+	type NotificationDeliverySettings,
+} from "./notification-delivery.policy";
 
 useTimeZone("Europe/Warsaw");
 
@@ -94,5 +100,68 @@ describe("quiet hours", () => {
 
 		expect(decision("new_episode", settings, new Date(2026, 0, 1, 23, 30))).toEqual({ action: "digest", delayMs: 23_400_000 });
 		expect(decision("new_episode", settings, new Date(2026, 0, 2, 12, 0))).toEqual({ action: "digest", delayMs: 900_000 });
+	});
+});
+
+describe("notification delivery template for a fan-out", () => {
+	test("a muted category drops only its recipients from a quiet-hours template", () => {
+		const settings: NotificationDeliverySettings = { ...UNSET, quietHoursStart: "22:00", quietHoursEnd: "06:00" };
+		const template = createDeliveryDecisionTemplate({ type: "new_episode", settings, now: new Date(2026, 0, 1, 23, 30) });
+
+		expect(decideDeliveryActionFromTemplate(template, [])).toEqual({ action: "queue", delayMs: 23_400_000 });
+		expect(decideDeliveryActionFromTemplate(template, ["library"])).toEqual({ action: "drop", delayMs: 0 });
+		expect(decideDeliveryActionFromTemplate(template, ["new_episode"])).toEqual({ action: "queue", delayMs: 23_400_000 });
+		expect(decideDeliveryActionFromTemplate(template, ["playback"])).toEqual({ action: "queue", delayMs: 23_400_000 });
+	});
+
+	test("critical types deliver from a template even when their category is muted and settings-disabled", () => {
+		const settings: NotificationDeliverySettings = {
+			...UNSET,
+			disabledCategories: ["library", "system", "security", "plugins", "playback"],
+			quietHoursStart: "00:00",
+			quietHoursEnd: "23:59",
+			digestWindowMinutes: 15,
+		};
+		const template = createDeliveryDecisionTemplate({ type: "worker_failed", settings, now: new Date(2026, 0, 1, 12, 0) });
+
+		expect(decideDeliveryActionFromTemplate(template, [])).toEqual({ action: "deliver", delayMs: 0 });
+		expect(decideDeliveryActionFromTemplate(template, ["system"])).toEqual({ action: "deliver", delayMs: 0 });
+	});
+
+	test("a settings-disabled category drops every recipient from the template", () => {
+		const settings: NotificationDeliverySettings = {
+			...UNSET,
+			disabledCategories: ["library"],
+			quietHoursStart: "22:00",
+			quietHoursEnd: "06:00",
+			digestWindowMinutes: 15,
+		};
+		const template = createDeliveryDecisionTemplate({ type: "new_episode", settings, now: new Date(2026, 0, 1, 23, 30) });
+
+		expect(decideDeliveryActionFromTemplate(template, [])).toEqual({ action: "drop", delayMs: 0 });
+		expect(decideDeliveryActionFromTemplate(template, ["playback"])).toEqual({ action: "drop", delayMs: 0 });
+	});
+
+	test("a digest template waits the digest window by day and the quiet-hours end at night", () => {
+		const settings: NotificationDeliverySettings = {
+			...UNSET,
+			digestWindowMinutes: 15,
+			quietHoursStart: "22:00",
+			quietHoursEnd: "06:00",
+		};
+		const day = createDeliveryDecisionTemplate({ type: "new_episode", settings, now: new Date(2026, 0, 2, 12, 0) });
+		const night = createDeliveryDecisionTemplate({ type: "new_episode", settings, now: new Date(2026, 0, 1, 23, 30) });
+
+		expect(decideDeliveryActionFromTemplate(day, [])).toEqual({ action: "digest", delayMs: 900_000 });
+		expect(decideDeliveryActionFromTemplate(day, ["library"])).toEqual({ action: "drop", delayMs: 0 });
+		expect(decideDeliveryActionFromTemplate(night, [])).toEqual({ action: "digest", delayMs: 23_400_000 });
+	});
+
+	test("a day template delivers immediately for unmuted recipients", () => {
+		const template = createDeliveryDecisionTemplate({ type: "new_episode", settings: UNSET, now: new Date(2026, 0, 1, 12, 0) });
+
+		expect(decideDeliveryActionFromTemplate(template, [])).toEqual({ action: "deliver", delayMs: 0 });
+		expect(decideDeliveryActionFromTemplate(template, ["playback"])).toEqual({ action: "deliver", delayMs: 0 });
+		expect(decideDeliveryActionFromTemplate(template, ["library"])).toEqual({ action: "drop", delayMs: 0 });
 	});
 });

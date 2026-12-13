@@ -4,6 +4,7 @@ import {
 	categoryForNotification,
 	isCriticalNotification,
 	isDigestNotification,
+	type NotificationCategory,
 } from "@/services/notifications/preferences/notification-categories.policy";
 
 /** All controls are off until an administrator sets them; defaults preserve immediate delivery. */
@@ -75,27 +76,56 @@ export interface DeliveryDecisionInput {
 	now: Date;
 }
 
-export function decideDeliveryAction(input: DeliveryDecisionInput): DeliveryDecision {
+/**
+ * The fanout-constant part of a delivery decision: everything derived from the notification type, its source and
+ * the delivery settings at one instant. Only the muted-category check varies per recipient.
+ */
+export interface DeliveryDecisionTemplate {
+	category: NotificationCategory;
+	critical: boolean;
+	/** The category is disabled in the delivery settings, so every recipient drops. */
+	settingsDisabled: boolean;
+	/** The decision when the type is neither critical, settings-disabled nor muted for the recipient. */
+	decision: DeliveryDecision;
+}
+
+export function createDeliveryDecisionTemplate(input: Omit<DeliveryDecisionInput, "mutedTypes">): DeliveryDecisionTemplate {
 	const { type, settings, now } = input;
 	const category = categoryForNotification(type, input.sourcePluginId);
-	const immediate: DeliveryDecision = { action: "deliver", delayMs: 0 };
-
-	if (isCriticalNotification(type, category)) return immediate;
-
-	const disabled = (categories: readonly string[]): boolean => categories.some((value) => value === category);
-	if (disabled(settings.disabledCategories) || disabled(input.mutedTypes)) return { action: "drop", delayMs: 0 };
+	const critical = isCriticalNotification(type, category);
+	const settingsDisabled = settings.disabledCategories.includes(category);
+	if (critical || settingsDisabled) {
+		return { category, critical, settingsDisabled, decision: { action: "deliver", delayMs: 0 } };
+	}
 
 	const quiet = isWithinQuietHours(now, settings.quietHoursStart, settings.quietHoursEnd);
 	if (settings.digestWindowMinutes > 0 && !isDigestNotification(type)) {
 		let delayMs = settings.digestWindowMinutes * MINUTE;
 		if (quiet) delayMs = millisecondsUntilQuietHoursEnd(now, settings.quietHoursStart, settings.quietHoursEnd);
 
-		return { action: "digest", delayMs };
+		return { category, critical, settingsDisabled, decision: { action: "digest", delayMs } };
 	}
 
 	if (quiet) {
-		return { action: "queue", delayMs: millisecondsUntilQuietHoursEnd(now, settings.quietHoursStart, settings.quietHoursEnd) };
+		const decision: DeliveryDecision = {
+			action: "queue",
+			delayMs: millisecondsUntilQuietHoursEnd(now, settings.quietHoursStart, settings.quietHoursEnd),
+		};
+		return { category, critical, settingsDisabled, decision };
 	}
 
-	return immediate;
+	return { category, critical, settingsDisabled, decision: { action: "deliver", delayMs: 0 } };
+}
+
+export function decideDeliveryActionFromTemplate(template: DeliveryDecisionTemplate, mutedTypes: readonly string[]): DeliveryDecision {
+	if (template.critical) return { action: "deliver", delayMs: 0 };
+	if (template.settingsDisabled || mutedTypes.some((value) => value === template.category)) {
+		return { action: "drop", delayMs: 0 };
+	}
+
+	return { action: template.decision.action, delayMs: template.decision.delayMs };
+}
+
+export function decideDeliveryAction(input: DeliveryDecisionInput): DeliveryDecision {
+	return decideDeliveryActionFromTemplate(createDeliveryDecisionTemplate(input), input.mutedTypes);
 }
