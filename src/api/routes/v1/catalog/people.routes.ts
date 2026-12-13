@@ -1,7 +1,10 @@
-import { PersonFiltersSchema, PersonSortingSchema, PersonWithRelationsSchema } from "@reelvault/sdk/common";
+import { PersonByIdResponseSchema, PersonFiltersSchema, PersonSortingSchema, PersonWithRelationsSchema } from "@reelvault/sdk/common";
 import { createRefreshableCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
 import { PersonIdParams } from "@/api/schemas/common/route-params.schema";
 import { peopleService } from "@/services/catalog/people.service";
+import { isRecord } from "@/utils/types/type.utils";
+
+const PEOPLE_INCLUDES = ["image"] as const;
 
 export const peopleRoutes = createRefreshableCatalogResourceRoutes({
 	prefix: "/people",
@@ -15,7 +18,21 @@ export const peopleRoutes = createRefreshableCatalogResourceRoutes({
 	cacheMaxAge: { list: 60, detail: 120 },
 	descriptions: {
 		list: "Retrieve a paginated list of people (cast and crew members).",
-		detail: "Retrieve detailed information about a specific person by their ID.",
+		detail:
+			"Retrieve detailed information about a specific person by their ID. The response is the person row by default; `fields` projects the row, and `include` adds the person's image (`image`). An unknown include value answers 400 `validation.invalid_include`.",
+	},
+	detailIncludes: {
+		names: PEOPLE_INCLUDES,
+		prune: ["image"],
+		response: PersonByIdResponseSchema,
+		augment: (entity, included) => {
+			const fragment: Record<string, unknown> = {};
+			if (included.has("image") && isRecord(entity) && "image" in entity) {
+				fragment.image = entity.image;
+			}
+
+			return Promise.resolve(fragment);
+		},
 	},
 	refresh: {
 		refresh: (id) => peopleService.refresh(id),

@@ -1,0 +1,93 @@
+import { afterAll, beforeEach, expect, test } from "bun:test";
+import { Elysia } from "elysia";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import { insertGenres, insertPeople, insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
+import { genreRoutes } from "./genres.routes";
+import { peopleRoutes } from "./people.routes";
+
+const app = new Elysia().use(domainErrorsMiddleware).use(peopleRoutes).use(genreRoutes);
+const { client } = useTestDatabase();
+
+afterAll(() => clearRateLimitBuckets());
+
+beforeEach(async () => {
+	clearRateLimitBuckets();
+	await insertUsers(client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+	await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Ann" });
+	await client().insert(schema.images).values({ id: "img-1", stableKey: "img-1", localPath: "/img/ann.jpg", contentType: "image/jpeg" });
+	await insertPeople(client(), { id: "p-1", stableKey: "person:ann", name: "Ann", imageId: "img-1" });
+	await insertGenres(client(), { id: "genre-1", stableKey: "genre-1", name: "Drama" });
+});
+
+function personRequest(personId = "p-1", query = ""): Request {
+	return new Request(`http://localhost/people/${personId}${query}`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
+interface PersonBody {
+	id: string;
+	name: string;
+	imageId: string | null;
+	image?: { id: string; localPath: string; contentType: string } | null;
+}
+
+test("a person answers exactly its core row without the image", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(personRequest());
+	const body = (await response.json()) as PersonBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe(
+		"biography,birthday,createdAt,gender,id,imageId,knownCredits,name,popularity,stableKey,updatedAt",
+	);
+	expect(body.id).toBe("p-1");
+	expect(body.name).toBe("Ann");
+	expect(body.imageId).toBe("img-1");
+});
+
+test("include=image adds exactly the person's image", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(personRequest("p-1", "?include=image"));
+	const body = (await response.json()) as PersonBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe(
+		"biography,birthday,createdAt,gender,id,image,imageId,knownCredits,name,popularity,stableKey,updatedAt",
+	);
+	expect(body.image?.id).toBe("img-1");
+	expect(body.image?.localPath).toBe("/img/ann.jpg");
+	expect(body.image?.contentType).toBe("image/jpeg");
+});
+
+test("an unknown include name is refused with validation.invalid_include", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(personRequest("p-1", "?include=secrets"));
+	const body = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(400);
+	expect(body.code).toBe("validation.invalid_include");
+});
+
+test("a genre still answers its full row", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(
+		new Request("http://localhost/genres/genre-1", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const body = (await response.json()) as { id: string; name: string };
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe("createdAt,id,name,stableKey,updatedAt");
+	expect(body.id).toBe("genre-1");
+	expect(body.name).toBe("Drama");
+});
