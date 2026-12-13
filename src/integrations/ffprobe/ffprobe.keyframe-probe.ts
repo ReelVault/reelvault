@@ -117,7 +117,7 @@ export async function findKeyframeBefore(filePath: string, target: number, signa
 				.addArg("-read_intervals", `${from}%${to}`)
 				.selectStreams("v")
 				.addArg("-show_entries", "packet=pts_time,flags")
-				.executePackets(filePath, signal),
+				.executePackets(filePath, signal, signature),
 		);
 	} catch (error) {
 		// `getOrSet` caches only successes: an aborted or failed probe leaves the bucket

@@ -1,19 +1,35 @@
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
 import { MIB } from "@/utils/bytes/bytes.utils";
+import { fileVersionSignature } from "@/utils/filesystem/file.utils";
 import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { createFFProbeCache, FFProbeBuilder, ffprobeCacheBudgets, weighFFProbeResult } from "./ffprobe.builder";
 
 const activeStubs: MethodStub[] = [];
 
+let signatureStats = 0;
+const realFileVersionSignature = fileVersionSignature;
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
+	fileVersionSignature: async (path: string) => {
+		signatureStats++;
+		return await realFileVersionSignature(path);
+	},
+});
+
 afterEach(() => {
 	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 	setSystemTime();
+	signatureStats = 0;
+});
+
+afterAll(() => {
+	restoreModuleMocks();
 });
 
 /** A probe process that answers with a fixed stdout. */
@@ -124,6 +140,46 @@ describe("FFProbeBuilder", () => {
 			process.chdir(originalCwd);
 			await rm(directory, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("FFProbeBuilder packet signature", () => {
+	test("serves a packet probe from a supplied signature without statting the file again", async () => {
+		// The signature is the cache-key component: the same supplied signature
+		// serves the cached probe, a different one probes again — with no stat
+		// of its own in either case.
+		let spawns = 0;
+		let pts = "12.000000";
+		const spawn = () => {
+			spawns++;
+			return Promise.resolve({
+				exitCode: 0,
+				stdout: JSON.stringify({ packets: [{ pts_time: pts, flags: "K__" }] }),
+				stderr: "",
+				timedOut: false,
+			});
+		};
+		const showPackets = () => new FFProbeBuilder(spawn).addArg("-show_entries", "packet=pts_time,flags");
+
+		const first = await showPackets().executePackets("/media/supplied-signature.mkv", undefined, "999:111");
+		pts = "13.000000";
+		const cached = await showPackets().executePackets("/media/supplied-signature.mkv", undefined, "999:111");
+		const changed = await showPackets().executePackets("/media/supplied-signature.mkv", undefined, "999:222");
+
+		expect(first).toEqual([{ pts_time: "12.000000", flags: "K__" }]);
+		expect(cached).toEqual([{ pts_time: "12.000000", flags: "K__" }]);
+		expect(changed).toEqual([{ pts_time: "13.000000", flags: "K__" }]);
+		expect(spawns).toBe(2);
+		expect(signatureStats).toBe(0);
+	});
+
+	test("stats once for a packet probe when no signature is supplied", async () => {
+		const builder = new FFProbeBuilder(probeAnswering(JSON.stringify({ packets: [{ pts_time: "12.000000", flags: "K__" }] })));
+
+		const packets = await builder.executePackets("/media/default-signature.mkv");
+
+		expect(packets).toEqual([{ pts_time: "12.000000", flags: "K__" }]);
+		expect(signatureStats).toBe(1);
 	});
 });
 

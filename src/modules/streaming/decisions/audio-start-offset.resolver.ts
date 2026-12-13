@@ -37,13 +37,18 @@ export function needsAudioStartOffset(codecNames: readonly string[]): boolean {
  * Presentation time of a stream's first packet. Container `start_time` is not
  * used: Matroska reports 0 for a track whose first packet arrives seconds later.
  */
-async function firstPacketTime(filePath: string, streamIndex: number, signal?: AbortSignal): Promise<number | undefined> {
+async function firstPacketTime(
+	filePath: string,
+	streamIndex: number,
+	signal: AbortSignal | undefined,
+	signature: string,
+): Promise<number | undefined> {
 	const packets = await ffProbeService
 		.create()
 		.addArg("-select_streams", `${streamIndex}`)
 		.addArg("-read_intervals", "%+#1")
 		.addArg("-show_entries", "packet=pts_time")
-		.executePackets(filePath, signal);
+		.executePackets(filePath, signal, signature);
 	const time = Number.parseFloat(packets[0]?.pts_time ?? "");
 
 	return Number.isNaN(time) ? undefined : time;
@@ -69,7 +74,7 @@ export async function probeAudioStartOffsets(
 		const offsets = await audioStartOffsetCache.getOrSet(cacheKey, async () => {
 			const probed = new Map<number, number>();
 			const [videoStart, ...audioStarts] = await Promise.all(
-				[videoStreamIndex, ...audioStreamIndexes].map((index) => firstPacketTime(filePath, index, signal)),
+				[videoStreamIndex, ...audioStreamIndexes].map((index) => firstPacketTime(filePath, index, signal, signature)),
 			);
 			if (videoStart === undefined) return probed;
 

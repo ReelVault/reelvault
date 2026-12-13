@@ -181,20 +181,24 @@ export class FFProbeBuilder {
 	/**
 	 * A packet listing. ffprobe answers `-show_entries packet=…` with the packets
 	 * alone — no streams, no format — so the format probe's shape check does not
-	 * apply here.
+	 * apply here. A caller that already statted the file for its own cache key
+	 * passes that signature so both keys share one snapshot (and one stat);
+	 * omitted, the file is statted here as before.
 	 */
-	async executePackets(filePath: string, signal?: AbortSignal): Promise<FFProbePacket[]> {
-		const parsed = await this.executeParsed(filePath, "packets", signal);
+	async executePackets(filePath: string, signal?: AbortSignal, signature?: string): Promise<FFProbePacket[]> {
+		const parsed = await this.executeParsed(filePath, "packets", signal, signature);
 		if (!isFFProbePacketList(parsed))
 			throw new DomainError("internal", "ffprobe returned no packet data", { code: "ffprobe_invalid_output" });
 
 		return parsed.packets;
 	}
 
-	private async executeParsed(filePath: string, shape: "format" | "packets", signal?: AbortSignal): Promise<unknown> {
+	private async executeParsed(filePath: string, shape: "format" | "packets", signal?: AbortSignal, signature?: string): Promise<unknown> {
 		if (signal?.aborted) throw signal.reason ?? new Error("FFprobe aborted");
 
-		const statSignature = await fileVersionSignature(filePath);
+		// `??` keeps an explicitly supplied empty signature (a missing file)
+		// instead of statting again for the same answer.
+		const statSignature = signature ?? (await fileVersionSignature(filePath));
 
 		// The shape is part of the key: the same arguments can be read as a
 		// format probe or as a packet listing, and the two hold different data.

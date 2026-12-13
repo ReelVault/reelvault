@@ -4,10 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FFProbeBuilder } from "@/integrations/ffprobe/ffprobe.builder";
 import { ffProbeService } from "@/integrations/ffprobe/ffprobe.service";
+import { fileVersionSignature } from "@/utils/filesystem/file.utils";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { createAudioStartOffsetCache, needsAudioStartOffset, probeAudioStartOffsets } from "./audio-start-offset.resolver";
+
+let signatureStats = 0;
+const realFileVersionSignature = fileVersionSignature;
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
+	fileVersionSignature: async (path: string) => {
+		signatureStats++;
+		return await realFileVersionSignature(path);
+	},
+});
 
 afterEach(() => {
 	mock.restore();
+	signatureStats = 0;
 });
 
 /**
@@ -67,6 +79,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+	restoreModuleMocks();
 	await rm(dir, { recursive: true, force: true });
 });
 
@@ -134,6 +147,25 @@ describe("probeAudioStartOffsets", () => {
 		expect(failed.size).toBe(0);
 		expect(retried.get(1)).toBe(8);
 		expect(create).toHaveBeenCalledTimes(4);
+	});
+
+	test("stats the file once for a resolve across three streams", async () => {
+		const file = join(dir, "one-stat.mkv");
+		await writeFile(file, "one-stat-contents");
+		const create = spyOn(ffProbeService, "create").mockImplementation(() =>
+			probeServingPts({ 0: "1.000000", 1: "9.000000", 2: "3.000000" }),
+		);
+
+		const offsets = await probeAudioStartOffsets(file, 0, [1, 2]);
+		const again = await probeAudioStartOffsets(file, 0, [1, 2]);
+
+		expect(offsets.get(1)).toBe(8);
+		expect(offsets.get(2)).toBe(2);
+		expect(again.get(1)).toBe(8);
+		expect(again.get(2)).toBe(2);
+		// One stat per resolve (the cache key), none per stream probe.
+		expect(signatureStats).toBe(2);
+		expect(create).toHaveBeenCalledTimes(3);
 	});
 
 	test("bounds the offset cache to its newest entries", () => {

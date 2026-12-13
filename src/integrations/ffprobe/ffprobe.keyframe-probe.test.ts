@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { afterAll, afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { MIB } from "@/utils/bytes/bytes.utils";
+import { fileVersionSignature } from "@/utils/filesystem/file.utils";
 import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { FFProbeBuilder } from "./ffprobe.builder";
 import {
 	createKeyframeCache,
@@ -11,8 +13,22 @@ import {
 } from "./ffprobe.keyframe-probe";
 import { ffProbeService } from "./ffprobe.service";
 
+let signatureStats = 0;
+const realFileVersionSignature = fileVersionSignature;
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
+	fileVersionSignature: async (path: string) => {
+		signatureStats++;
+		return await realFileVersionSignature(path);
+	},
+});
+
 afterEach(() => {
 	mock.restore();
+	signatureStats = 0;
+});
+
+afterAll(() => {
+	restoreModuleMocks();
 });
 
 const packet = (pts: string, flags: string) => ({ pts_time: pts, flags });
@@ -161,6 +177,16 @@ describe("findKeyframeBefore", () => {
 
 		expect(await findKeyframeBefore("/media/retry.mkv", 100)).toBeNull();
 		expect(await findKeyframeBefore("/media/retry.mkv", 100)).toBe(98);
+	});
+
+	it("stats the file once for a keyframe probe, on the miss and on the cache hit", async () => {
+		const create = spyOn(ffProbeService, "create").mockImplementation(() => probeOf([packet("98.000000", "K__")]));
+
+		expect(await findKeyframeBefore("/media/one-stat-keyframe.mkv", 100)).toBe(98);
+		expect(signatureStats).toBe(1);
+		expect(await findKeyframeBefore("/media/one-stat-keyframe.mkv", 100)).toBe(98);
+		expect(signatureStats).toBe(2);
+		expect(create).toHaveBeenCalledTimes(1);
 	});
 
 	it("spawns no probe for a target at the start of the file", async () => {
