@@ -88,6 +88,16 @@ export const pushDevicesRepository = {
 		await databaseFactory.getClient().delete(pushDevices).where(eq(pushDevices.id, id));
 	},
 
+	/** Removes the listed devices in one statement. */
+	async deleteByIds(ids: readonly string[]): Promise<void> {
+		if (ids.length === 0) return;
+
+		await databaseFactory
+			.getClient()
+			.delete(pushDevices)
+			.where(inArray(pushDevices.id, [...ids]));
+	},
+
 	/**
 	 * The devices a notification reaches: the account's devices registered for that profile when the notification
 	 * is profile-scoped, and every device of the account otherwise.
@@ -123,16 +133,24 @@ export const pushDevicesRepository = {
 		);
 	},
 
-	/** Counts one more failure and stamps it. Returns the count after the update, or undefined when the device no longer exists. */
-	async recordFailure(id: string, at: Date): Promise<number | undefined> {
-		const [row] = await databaseFactory
+	/**
+	 * Counts failures in one statement: each listed device gains its ticket count and the shared stamp.
+	 * Returns the count after the update for every listed device that still exists.
+	 */
+	async recordFailures(increments: ReadonlyMap<string, number>, at: Date): Promise<Array<{ id: string; failureCount: number }>> {
+		if (increments.size === 0) return [];
+
+		const cases = [...increments].map(([id, count]) => sql`WHEN ${id} THEN ${count}`);
+
+		return await databaseFactory
 			.getClient()
 			.update(pushDevices)
-			.set({ failureCount: sql`${pushDevices.failureCount} + 1`, lastFailureAt: at })
-			.where(eq(pushDevices.id, id))
-			.returning({ failureCount: pushDevices.failureCount });
-
-		return row?.failureCount;
+			.set({
+				failureCount: sql`${pushDevices.failureCount} + CASE ${pushDevices.id} ${sql.join(cases, sql` `)} ELSE 0 END`,
+				lastFailureAt: at,
+			})
+			.where(inArray(pushDevices.id, [...increments.keys()]))
+			.returning({ id: pushDevices.id, failureCount: pushDevices.failureCount });
 	},
 
 	/**

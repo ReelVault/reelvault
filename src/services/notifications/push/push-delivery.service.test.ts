@@ -207,6 +207,48 @@ test("each ticket in a mixed batch applies its own outcome to its device", async
 	]);
 });
 
+test("every device of a fully rejected batch is counted or removed by its own failure count", async () => {
+	await insertPushDevices(client(), [
+		pushDeviceSeed("device-a", "user-1", "ExponentPushToken[device-a]", null, 0),
+		pushDeviceSeed("device-b", "user-1", "ExponentPushToken[device-b]", null, 4),
+		pushDeviceSeed("device-c", "user-1", "ExponentPushToken[device-c]", null, 2),
+		pushDeviceSeed("device-d", "user-1", "ExponentPushToken[device-d]", null, 5),
+	]);
+	stubExpo(answerEvery(INVALID_CREDENTIALS_TICKET));
+
+	await deliverPushNotification(ACCOUNT_EVENT);
+
+	const rows = (await selectPushDevices(client())).toSorted((a, b) => a.id.localeCompare(b.id));
+	expect(rows.map((row) => [row.id, row.failureCount])).toEqual([
+		["device-a", 1],
+		["device-c", 3],
+	]);
+});
+
+test("a device named twice in one batch counts both of its credential failures", async () => {
+	await insertPushDevices(client(), [
+		pushDeviceSeed("device-a", "user-1", "ExponentPushToken[device-a]", null, 3),
+		pushDeviceSeed("device-b", "user-1", "ExponentPushToken[device-b]", null, 0),
+	]);
+	stubExpo(answerEvery(INVALID_CREDENTIALS_TICKET));
+	const targetA = { id: "device-a", token: "ExponentPushToken[device-a]" };
+
+	await deliverPushNotification(ACCOUNT_EVENT, [targetA, targetA, { id: "device-b", token: "ExponentPushToken[device-b]" }]);
+
+	const rows = (await selectPushDevices(client())).toSorted((a, b) => a.id.localeCompare(b.id));
+	expect(rows.map((row) => [row.id, row.failureCount])).toEqual([["device-b", 1]]);
+});
+
+test("an accepted ticket clears the failure counted earlier in the same batch for the same device", async () => {
+	await insertPushDevices(client(), pushDeviceSeed("device-a", "user-1", "ExponentPushToken[device-a]", null, 2));
+	stubExpo(() => Promise.resolve([INVALID_CREDENTIALS_TICKET, OK_TICKET]));
+	const target = { id: "device-a", token: "ExponentPushToken[device-a]" };
+
+	await deliverPushNotification(ACCOUNT_EVENT, [target, target]);
+
+	expect((await selectPushDevices(client())).map((row) => [row.id, row.failureCount])).toEqual([["device-a", 0]]);
+});
+
 test("a device with no ticket in its batch keeps its failure count", async () => {
 	await insertPushDevices(client(), [
 		pushDeviceSeed("device-a", "user-1", "ExponentPushToken[device-a]", null, 2),

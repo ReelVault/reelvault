@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Push error tickets are written in three statements instead of hundreds** – 100 invalid tickets **12.5 → 1.1 ms** (11×), mixed batches 7.4×, with identical device rows and warnings.
 - **Webhook dispatch reads the clock once** – the timestamp header and `sentAt` can no longer disagree by a millisecond; the dispatch-level delta is below this host's noise (stated), the changed segment is ~4 ns faster.
 - **The notification channel list is snapshotted per registration generation** – dispatch **−7…−8.5%** with 1–4 channels, with identical deliveries and mid-dispatch behavior.
 - **Library-change notifications feed the coalescer lazily** – fresh 20k-path scans **444 → 86 µs** (−81%), identical-repeat scans −77%, with identical coalesced output.

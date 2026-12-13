@@ -216,7 +216,12 @@ function warnBatchFailure(messages: readonly QueuedPushMessage[], error: unknown
 	}
 }
 
-/** Applies the tickets of one event run; accepted devices are cleared in one statement after the run. */
+/**
+ * Applies the tickets of one event run. Only token-level answers from Expo change a device row:
+ * unregistered devices are removed and credential failures counted, each in one statement for the
+ * whole run; accepted devices are cleared in one statement after the run, so a device also counted
+ * in the run ends cleared exactly as when its error ticket was applied first.
+ */
 async function applyRunTickets(
 	messages: readonly QueuedPushMessage[],
 	start: number,
@@ -227,6 +232,8 @@ async function applyRunTickets(
 	if (!first) return undefined;
 
 	const okIds: string[] = [];
+	const notRegisteredIds: string[] = [];
+	const invalidCounts = new Map<string, number>();
 	try {
 		for (let index = start; index < end; index++) {
 			const message = messages[index];
@@ -236,7 +243,16 @@ async function applyRunTickets(
 				okIds.push(message.device.id);
 				continue;
 			}
-			await applyErrorTicket(message.device.id, ticket, message.event.type);
+			const reason = ticket.details?.error ?? "unknown";
+			logger.warn("Expo rejected a push message", { reason, type: message.event.type });
+			if (reason === "DeviceNotRegistered") notRegisteredIds.push(message.device.id);
+			else if (reason === "InvalidCredentials") invalidCounts.set(message.device.id, (invalidCounts.get(message.device.id) ?? 0) + 1);
+		}
+		if (notRegisteredIds.length > 0) await pushDevicesRepository.deleteByIds(notRegisteredIds);
+		if (invalidCounts.size > 0) {
+			const updated = await pushDevicesRepository.recordFailures(invalidCounts, new Date());
+			const exhausted = updated.filter((row) => row.failureCount >= PUSH_MAX_FAILURES).map((row) => row.id);
+			if (exhausted.length > 0) await pushDevicesRepository.deleteByIds(exhausted);
 		}
 		if (okIds.length > 0) await pushDevicesRepository.clearFailures(okIds);
 	} catch (error) {
@@ -244,22 +260,6 @@ async function applyRunTickets(
 	}
 
 	return undefined;
-}
-
-/** Updates the device from one error ticket. Only token-level answers from Expo change the device row. */
-async function applyErrorTicket(deviceId: string, ticket: Extract<ExpoPushTicket, { status: "error" }>, type: string): Promise<void> {
-	const reason = ticket.details?.error ?? "unknown";
-	logger.warn("Expo rejected a push message", { reason, type });
-	if (reason === "DeviceNotRegistered") {
-		await pushDevicesRepository.deleteById(deviceId);
-
-		return;
-	}
-
-	if (reason === "InvalidCredentials") {
-		const failures = await pushDevicesRepository.recordFailure(deviceId, new Date());
-		if (failures !== undefined && failures >= PUSH_MAX_FAILURES) await pushDevicesRepository.deleteById(deviceId);
-	}
 }
 
 /**

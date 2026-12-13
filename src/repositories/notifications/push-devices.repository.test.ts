@@ -122,3 +122,75 @@ describe("pushDevicesRepository.clearFailures", () => {
 		]);
 	});
 });
+
+describe("pushDevicesRepository.recordFailures", () => {
+	test("adds each device its own failure count and stamps the shared instant", async () => {
+		await seedDevices([
+			["device-a", 3],
+			["device-b", 0],
+			["device-c", 2],
+		]);
+
+		const updated = await pushDevicesRepository.recordFailures(
+			new Map([
+				["device-a", 2],
+				["device-b", 1],
+				["device-ghost", 1],
+			]),
+			NOW,
+		);
+
+		expect(updated.toSorted((a, b) => a.id.localeCompare(b.id))).toEqual([
+			{ id: "device-a", failureCount: 5 },
+			{ id: "device-b", failureCount: 1 },
+		]);
+		const rows = (await selectPushDevices(client())).toSorted((a, b) => a.id.localeCompare(b.id));
+		expect(rows.map((row) => [row.id, row.failureCount, row.lastFailureAt ? new Date(row.lastFailureAt).toISOString() : null])).toEqual([
+			["device-a", 5, "2026-12-04T10:00:00.000Z"],
+			["device-b", 1, "2026-12-04T10:00:00.000Z"],
+			["device-c", 2, null],
+		]);
+	});
+
+	test("changes nothing for an empty failure map", async () => {
+		await seedDevices([
+			["device-a", 3],
+			["device-b", 2],
+		]);
+
+		expect(await pushDevicesRepository.recordFailures(new Map(), NOW)).toEqual([]);
+
+		expect(await failureCountsById()).toEqual([
+			["device-a", 3],
+			["device-b", 2],
+		]);
+	});
+});
+
+describe("pushDevicesRepository.deleteByIds", () => {
+	test("removes the listed devices and leaves every other device registered", async () => {
+		await seedDevices([
+			["device-a", 3],
+			["device-b", 0],
+			["device-c", 2],
+		]);
+
+		await pushDevicesRepository.deleteByIds(["device-a", "device-c", "device-a", "device-ghost"]);
+
+		expect(await failureCountsById()).toEqual([["device-b", 0]]);
+	});
+
+	test("removes nothing for an empty device list", async () => {
+		await seedDevices([
+			["device-a", 3],
+			["device-b", 2],
+		]);
+
+		await pushDevicesRepository.deleteByIds([]);
+
+		expect(await failureCountsById()).toEqual([
+			["device-a", 3],
+			["device-b", 2],
+		]);
+	});
+});
