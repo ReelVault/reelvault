@@ -38,6 +38,7 @@
 - **A worker can be read by id** - `GET /admin/workers/:id` answers one registered worker's queue statistics, schedule and last execution state, and an unknown id is a 404.
 - **Profile policies are one top-level family** - `/profile-policies` serves the reads to any signed-in caller and the writes to admins, replacing `/admin/profile-policies` and its sub-paths, which stay served for 1.6 clients.
 - **Media-file preferences carry the track selection** - `MediaFilePreferences` adds the read-only `audioLanguage` and `subtitleLanguage`, replacing `GET /me/stream-prefs/:mediaFileId`, which stays served for 1.6 clients.
+- **Collection writes are top-level** - `PATCH /collections/:id` and `PUT /collections/:id/order` replace their `/admin/collections` paths, which stay served for 1.6 clients.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.

@@ -102,3 +102,52 @@ test("an unknown include name is refused with validation.invalid_include", async
 	expect(response.status).toBe(400);
 	expect(body.code).toBe("validation.invalid_include");
 });
+
+/** An administrator session, separate from the default viewer, for the write routes. */
+async function signInAdmin(): Promise<void> {
+	await client()
+		.insert(schema.users)
+		.values({ id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
+	await client().insert(schema.profiles).values({ id: "profile-admin", userId: "admin-1", name: "Admin" });
+	stubSignedInSession("admin-1", "admin");
+}
+
+function adminRequest(path: string, method: string, body: unknown): Request {
+	return new Request(`http://localhost${path}`, {
+		method,
+		headers: { authorization: "Bearer admin", "x-profile-id": "profile-admin", "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+test("an admin renames a collection through the top-level patch", async () => {
+	await signInAdmin();
+
+	const response = await app.handle(adminRequest("/collections/collection-1", "PATCH", { name: "Renamed" }));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ id: "collection-1", name: "Renamed" });
+});
+
+test("an admin persists a manual order through the top-level put", async () => {
+	await signInAdmin();
+
+	const response = await app.handle(adminRequest("/collections/collection-1/order", "PUT", { metadataIds: ["title-1"] }));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ success: true });
+});
+
+test("a non-admin is refused the collection writes", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(
+		new Request("http://localhost/collections/collection-1", {
+			method: "PATCH",
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1", "content-type": "application/json" },
+			body: JSON.stringify({ name: "Renamed" }),
+		}),
+	);
+
+	expect(response.status).toBe(403);
+});

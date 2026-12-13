@@ -3,9 +3,17 @@ import {
 	CollectionFiltersSchema,
 	CollectionSortingSchema,
 	CollectionWithRelationsSchema,
+	ProjectedResponseSchema,
+	SuccessResponseSchema,
+	UpdateCollectionOrderSchema,
+	UpdateCollectionSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
+import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
+import { FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { CollectionIdParams } from "@/api/schemas/common/route-params.schema";
+import { actorContext } from "@/api/utils/audit-context.utils";
 import { collectionActions } from "@/services/auth/permissions/resource-actions.service";
 import { collectionsService } from "@/services/catalog/collections.service";
 import { isRecord } from "@/utils/types/type.utils";
@@ -60,4 +68,31 @@ export const collectionRoutes = createCatalogResourceRoutes({
 			return fragment;
 		},
 	},
-});
+})
+	.patch(
+		"/:collectionId",
+		async ({ params, body, query, user, request }) =>
+			await collectionsService.update(params.collectionId, body, query, actorContext({ user, request })),
+		{
+			adminOnly: true,
+			rateLimit: routeLimit("collections-update", 30),
+			params: CollectionIdParams,
+			body: UpdateCollectionSchema,
+			query: FieldsSchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: ProjectedResponseSchema(CollectionWithRelationsSchema) },
+			detail: { description: "Update a collection's display name or ordering mode." },
+		},
+	)
+	.put(
+		"/:collectionId/order",
+		async ({ params, body, user, request }) =>
+			await collectionsService.updateManualOrder(params.collectionId, body.metadataIds, actorContext({ user, request })),
+		{
+			adminOnly: true,
+			rateLimit: routeLimit("collections-order", 30),
+			params: CollectionIdParams,
+			body: UpdateCollectionOrderSchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
+			detail: { description: "Persist a manually configured order of metadata items within a collection." },
+		},
+	);

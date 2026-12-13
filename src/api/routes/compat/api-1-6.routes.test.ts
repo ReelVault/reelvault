@@ -13,6 +13,7 @@ import { workerService } from "@/workers/worker.service";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
+	insertCollections,
 	insertLibraries,
 	insertLibraryPaths,
 	insertMediaFiles,
@@ -602,6 +603,16 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(response.status).toBe(200);
 	expect(response.headers.get("deprecation")).toBe("true");
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
+});
+
+test("the 1.6 collection write answers from the top-level collections route", async () => {
+	const cookie = await signInLegacyAdmin("admin-collection", "profile-admin-collection", "admin-collection-test");
+	await insertCollections(client(), { id: "collection-compat", stableKey: "collection-compat", name: "Shelf" });
+
+	const response = await legacy("PATCH", "/admin/collections/collection-compat", { name: "Renamed" }, cookie);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ id: "collection-compat", name: "Renamed" });
 });
 
 test("the 1.6 stream preferences answer from the media-file preferences", async () => {

@@ -165,4 +165,6 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("GET", "/admin/profile-policies/ratings", "/profile-policies/ratings"),
 	moved("PATCH", "/admin/profile-policies/:id", "/profile-policies/:id"),
 	moved("DELETE", "/admin/profile-policies/:id", "/profile-policies/:id"),
+	moved("PATCH", "/admin/collections/:collectionId", "/collections/:collectionId"),
+	moved("PUT", "/admin/collections/:collectionId/order", "/collections/:collectionId/order"),
 ];
