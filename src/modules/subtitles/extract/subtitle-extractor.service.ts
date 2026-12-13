@@ -1,14 +1,21 @@
 import { rename } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { file } from "bun";
+import type { SubtitleStorageMode } from "@/config/definitions/streaming.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { FFMPEG_TIMEOUT_MS, FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import type { SubtitleContent } from "@/modules/subtitles/content/subtitle-content.resolver";
 import { subtitleVttPath } from "@/modules/subtitles/files/subtitle-path.utils";
-import { type SubtitleManifestRendition, subtitleVttPathFor } from "@/modules/subtitles/files/subtitle-storage.utils";
-import { adoptCachedSubtitleVtt, writeSubtitleCacheManifest } from "@/services/subtitles/subtitle-cache.service";
+import type { SubtitleManifestRendition } from "@/modules/subtitles/files/subtitle-storage.utils";
+import {
+	adoptCachedSubtitleVttFromContext,
+	createSubtitleAdoptionContext,
+	type SubtitleAdoptionContext,
+	type SubtitleManifestContext,
+	writeSubtitleCacheManifest,
+} from "@/services/subtitles/subtitle-cache.service";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createSemaphore, detachCatching, withTimeout } from "@/utils/async/promise.utils";
@@ -31,7 +38,9 @@ interface ServiceDependencies {
 	subtitlesPath: () => string;
 	getConcurrency: () => number;
 	/** Path policy; omitted by tests that pin the legacy cache directory. */
-	vttPath?: (mediaFilePath: string, subtitleId: string) => Promise<string>;
+	vttPath?: ((mediaFilePath: string, subtitleId: string) => Promise<string>) | undefined;
+	/** Storage-mode policy resolved once per batch; the production default below supplies it. */
+	resolveStorageMode?: ((mediaFilePath: string) => Promise<SubtitleStorageMode>) | undefined;
 	/** Hard cap on one extracted rendition; omitted outside tests, the production default below applies. */
 	maxOutputBytesPerStream?: number | undefined;
 	/** Hard cap on every rendition of one media file together; omitted outside tests. */
@@ -47,8 +56,7 @@ const defaultDependencies: ServiceDependencies = {
 	mediaFileExists: (path) => fileExists(path),
 	subtitlesPath: () => serverConfig.paths.subtitles,
 	getConcurrency: () => systemResourcesService.getHeavySubprocessConcurrency(),
-	vttPath: async (mediaFilePath, subtitleId) =>
-		subtitleVttPathFor(await resolveSubtitleStorageMode(mediaFilePath), mediaFilePath, subtitleId),
+	resolveStorageMode: resolveSubtitleStorageMode,
 };
 
 /**
@@ -92,6 +100,68 @@ interface ExtractionOutput {
 	tempFilePath: string;
 }
 
+/** A track the batch loop already resolved a cache path for; the extraction run reuses it instead of resolving again. */
+interface ResolvedExtractionTrack {
+	track: SubtitleExtractionTrack;
+	cacheFilePath: string;
+}
+
+interface ExtractionBatchContext {
+	adopt: (streamIndex: number, subtitleId: string) => Promise<string | undefined>;
+	cachePathFor: (subtitleId: string) => Promise<string>;
+	manifestContext: () => SubtitleManifestContext;
+}
+
+/**
+ * Per-file resolutions shared by every track of one batch: the adoption
+ * context (source stat, path key, parsed manifests) and the storage mode are
+ * each resolved at most once, lazily — an adopted or invalid track never
+ * triggers the resolutions it does not need.
+ */
+function createExtractionBatchContext(dependencies: ServiceDependencies, mediaFilePath: string): ExtractionBatchContext {
+	let adoptionContextPromise: Promise<SubtitleAdoptionContext> | undefined;
+	let adoptionContext: SubtitleAdoptionContext | undefined;
+	let storageModePromise: Promise<SubtitleStorageMode> | undefined;
+	let storageMode: SubtitleStorageMode | undefined;
+	const cachePaths = new Map<string, string>();
+
+	const adoptionContextForBatch = async (): Promise<SubtitleAdoptionContext> => {
+		adoptionContextPromise ??= createSubtitleAdoptionContext(mediaFilePath);
+		adoptionContext = await adoptionContextPromise;
+
+		return adoptionContext;
+	};
+
+	return {
+		adopt: async (streamIndex, subtitleId) =>
+			await adoptCachedSubtitleVttFromContext(await adoptionContextForBatch(), { mediaFilePath, streamIndex, subtitleId }),
+		cachePathFor: async (subtitleId) => {
+			const memoizedPath = cachePaths.get(subtitleId);
+			if (memoizedPath) return memoizedPath;
+
+			let cacheFilePath: string;
+			if (dependencies.vttPath) {
+				cacheFilePath = await dependencies.vttPath(mediaFilePath, subtitleId);
+			} else if (dependencies.resolveStorageMode) {
+				storageModePromise ??= dependencies.resolveStorageMode(mediaFilePath);
+				const [mode, context] = await Promise.all([storageModePromise, adoptionContextForBatch()]);
+				storageMode = mode;
+				cacheFilePath = join(context.directories[mode], `${subtitleId}.vtt`);
+			} else {
+				cacheFilePath = subtitleVttPath(dependencies.subtitlesPath(), subtitleId);
+			}
+			cachePaths.set(subtitleId, cacheFilePath);
+
+			return cacheFilePath;
+		},
+		manifestContext: () => {
+			if (!adoptionContext) return {};
+
+			return { storageMode, source: adoptionContext.source, pathKey: adoptionContext.pathKey };
+		},
+	};
+}
+
 /** Sizes of the temp outputs right now; a not-yet-created output measures zero. */
 async function tempOutputSizes(tempFilePaths: readonly string[]): Promise<number[]> {
 	return await Promise.all(tempFilePaths.map(async (tempFilePath) => (await getFileStats(tempFilePath))?.size ?? 0));
@@ -119,12 +189,6 @@ export class SubtitleExtractorService {
 
 	constructor(dependencies: ServiceDependencies = defaultDependencies) {
 		this.dependencies = dependencies;
-	}
-
-	private async cachePathFor(mediaFilePath: string, subtitleId: string): Promise<string> {
-		if (this.dependencies.vttPath) return await this.dependencies.vttPath(mediaFilePath, subtitleId);
-
-		return subtitleVttPath(this.dependencies.subtitlesPath(), subtitleId);
 	}
 
 	async extractToVtt(
@@ -168,7 +232,8 @@ export class SubtitleExtractorService {
 		const cachedResults = new Map<string, SubtitleExtractionResult>();
 		const waits = new Map<string, Promise<SubtitleExtractionResult>>();
 		const resolvers = new Map<string, (result: SubtitleExtractionResult) => void>();
-		const toExtract: SubtitleExtractionTrack[] = [];
+		const toExtract: ResolvedExtractionTrack[] = [];
+		const batch = createExtractionBatchContext(this.dependencies, mediaFilePath);
 
 		for (const track of tracks) {
 			if (typeof track.streamIndex !== "number" || track.streamIndex < 0) {
@@ -180,12 +245,8 @@ export class SubtitleExtractorService {
 				continue;
 			}
 
-			const adoptedPath = await adoptCachedSubtitleVtt({
-				mediaFilePath,
-				streamIndex: track.streamIndex,
-				subtitleId: track.subtitleId,
-			});
-			const cacheFilePath = adoptedPath ?? (await this.cachePathFor(mediaFilePath, track.subtitleId));
+			const adoptedPath = await batch.adopt(track.streamIndex, track.subtitleId);
+			const cacheFilePath = adoptedPath ?? (await batch.cachePathFor(track.subtitleId));
 			if (adoptedPath || (await fileExists(cacheFilePath))) {
 				cachedResults.set(track.subtitleId, {
 					subtitleId: track.subtitleId,
@@ -213,19 +274,19 @@ export class SubtitleExtractorService {
 			);
 			waits.set(track.subtitleId, pending);
 			resolvers.set(track.subtitleId, resolve);
-			toExtract.push(track);
+			toExtract.push({ track, cacheFilePath });
 		}
 
 		if (toExtract.length > 0) {
 			let extracted: Map<string, SubtitleExtractionResult>;
 			try {
-				extracted = await this.extractionSemaphore.run(async () => await this.runBatchExtraction(mediaFilePath, toExtract, signal));
+				extracted = await this.extractionSemaphore.run(async () => await this.runBatchExtraction(mediaFilePath, toExtract, signal, batch));
 			} catch (error) {
 				this.logger.error("Error during subtitle extraction", error, { mediaFilePath });
-				extracted = new Map(toExtract.map((track) => [track.subtitleId, failedExtraction(track.subtitleId)]));
+				extracted = new Map(toExtract.map(({ track }) => [track.subtitleId, failedExtraction(track.subtitleId)]));
 			}
 
-			for (const track of toExtract) {
+			for (const { track } of toExtract) {
 				resolvers.get(track.subtitleId)?.(extracted.get(track.subtitleId) ?? failedExtraction(track.subtitleId));
 			}
 		}
@@ -301,17 +362,18 @@ export class SubtitleExtractorService {
 
 	private async runBatchExtraction(
 		mediaFilePath: string,
-		tracks: readonly SubtitleExtractionTrack[],
-		signal?: AbortSignal,
+		resolvedTracks: readonly ResolvedExtractionTrack[],
+		signal: AbortSignal | undefined,
+		batch: ExtractionBatchContext,
 	): Promise<Map<string, SubtitleExtractionResult>> {
-		const outputs: ExtractionOutput[] = await Promise.all(
-			tracks.map(async (track) => {
-				const cacheFilePath = await this.cachePathFor(mediaFilePath, track.subtitleId);
-
-				return { track, cacheFilePath, tempFilePath: createTempPath(cacheFilePath, ".tmp") };
-			}),
-		);
+		const tracks = resolvedTracks.map(({ track }) => track);
+		const outputs: ExtractionOutput[] = resolvedTracks.map(({ track, cacheFilePath }) => ({
+			track,
+			cacheFilePath,
+			tempFilePath: createTempPath(cacheFilePath, ".tmp"),
+		}));
 		const results = new Map<string, SubtitleExtractionResult>();
+		const renamedTempPaths = new Set<string>();
 		const maxBytesPerStream = this.dependencies.maxOutputBytesPerStream ?? MAX_OUTPUT_BYTES_PER_STREAM;
 		const maxBytesPerFile = this.dependencies.maxOutputBytesPerFile ?? MAX_OUTPUT_BYTES_PER_FILE;
 
@@ -343,16 +405,20 @@ export class SubtitleExtractorService {
 				return results;
 			}
 
-			const promoted = await this.promoteFinishedOutputs(outputs, maxBytesPerStream, maxBytesPerFile);
+			const promoted = await this.promoteFinishedOutputs(outputs, maxBytesPerStream, maxBytesPerFile, renamedTempPaths);
 			for (const [subtitleId, result] of promoted) results.set(subtitleId, result);
 
-			await this.writeExtractionManifest(mediaFilePath, outputs, results);
+			await this.writeExtractionManifest(mediaFilePath, outputs, results, batch.manifestContext());
 		} catch (error) {
 			this.logger.error("Error during batched subtitle extraction", error, { mediaFilePath });
 
 			for (const output of outputs) results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId));
 		} finally {
-			for (const output of outputs) await deleteFile(output.tempFilePath);
+			for (const output of outputs) {
+				// A promoted temp was renamed into the cache; deleting its old path would be a no-op repeat.
+				if (renamedTempPaths.has(output.tempFilePath)) continue;
+				await deleteFile(output.tempFilePath);
+			}
 		}
 
 		return results;
@@ -368,8 +434,9 @@ export class SubtitleExtractorService {
 		mediaFilePath: string,
 		outputs: readonly ExtractionOutput[],
 		results: ReadonlyMap<string, SubtitleExtractionResult>,
+		manifestContext: SubtitleManifestContext,
 	): Promise<void> {
-		if (!this.dependencies.vttPath) return;
+		if (!(this.dependencies.vttPath || this.dependencies.resolveStorageMode)) return;
 
 		const renditions: SubtitleManifestRendition[] = [];
 		for (const output of outputs) {
@@ -380,19 +447,29 @@ export class SubtitleExtractorService {
 				fileName: basename(output.cacheFilePath),
 			});
 		}
-		if (renditions.length > 0) await writeSubtitleCacheManifest(mediaFilePath, renditions);
+		if (renditions.length > 0) await writeSubtitleCacheManifest(mediaFilePath, renditions, manifestContext);
 	}
 
 	private async promoteFinishedOutputs(
 		outputs: readonly ExtractionOutput[],
 		maxBytesPerStream: number,
 		maxBytesPerFile: number,
+		renamedTempPaths: Set<string>,
 	): Promise<Map<string, SubtitleExtractionResult>> {
 		const results = new Map<string, SubtitleExtractionResult>();
 		let acceptedBytes = 0;
 
-		for (const output of outputs) {
-			const stats = await getFileStats(output.tempFilePath);
+		// Stat every output in parallel; a rejected stat is re-thrown at its own
+		// position below so renames before it still land exactly as before.
+		const settledStats = await Promise.allSettled(outputs.map(async (output) => await getFileStats(output.tempFilePath)));
+
+		for (let index = 0; index < outputs.length; index++) {
+			const output = outputs[index];
+			const settled = settledStats[index];
+			if (!(output && settled)) continue;
+			if (settled.status === "rejected") throw settled.reason;
+
+			const stats = settled.value;
 			if (!stats) {
 				results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId));
 				continue;
@@ -420,6 +497,7 @@ export class SubtitleExtractorService {
 
 			acceptedBytes += stats.size;
 			await rename(output.tempFilePath, output.cacheFilePath);
+			renamedTempPaths.add(output.tempFilePath);
 			results.set(output.track.subtitleId, {
 				subtitleId: output.track.subtitleId,
 				status: "extracted",

@@ -2,6 +2,7 @@
 
 ### Features
 
+- **A library is core by default** - `GET /libraries/:id` returns the library row and adds its actions, scan, health or paths only when `include` asks for them.
 - **A media file is core by default** - `GET /media-files/:id` returns the file row and adds its streams, artifacts, chapters, state or actions only when `include` asks for them.
 - **A collection is core by default** - `GET /collections/:id` returns the collection row and adds each related part only when `include` asks for it.
 - **A season is core by default** - `GET /seasons/:id` returns the season row and adds each related part only when `include` asks for it.
@@ -144,6 +145,7 @@
 
 ### Performance
 
+- **A subtitle extraction batch asks the database once, not once per track** – storage mode, adoption context and cache paths are resolved once per file and threaded through the batch, with output stats run in parallel: 8-track batch statements **17 → 1**, cache-hit serving **52 → 24.5 µs per track** (−53%); 15 golden scenarios deep-identical.
 - **NFO lookup stops re-reading library policy for every file** – the scanner and ingest worker pass the already-loaded path-policy entries down, and candidate names resolve against one directory listing: movie-with-NFO **63 → 5.0 µs (−92%)**, TV episode **65 → 6.7 µs (−90%)**. Real ingest now pays zero policy queries per file; 17 golden rows identical.
 - **The people search index stops storing a second copy of every name** — `people_fts` is now an external-content table over `people` with canonical maintenance triggers, and boot repair converts a legacy index and rebuilds it idempotently: **−14.1 MiB** (−71% of the index), rebuild **~3.8× faster**, person writes **−13…−28%**; 278-query search parity is bit-exact (bm25 included) before and after mutation cycles, and an orphaned index is rebuilt before it can be queried.
 - **A library scan frees each root's results before walking the next root** — roots are deduped and consumed as they complete instead of all arrays being retained until the end. Peak transient retention on 200k files: **200,000 → 60,000 entries**, peak RSS median **−18.6 MiB (−15%)**; admitted files and per-file stats are identical, and the only order change is proven unobservable for outcomes.

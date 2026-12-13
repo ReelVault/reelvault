@@ -1,14 +1,15 @@
 import { copyFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
+import type { SubtitleStorageMode } from "@/config/definitions/streaming.definitions";
 import {
 	computeSubtitlePathKey,
 	parseSubtitleManifest,
 	resolveSubtitleDirectory,
 	SUBTITLE_MANIFEST_FILE,
+	type SubtitleManifest,
 	type SubtitleManifestRendition,
 	serializeSubtitleManifest,
-	subtitleVttPathFor,
 } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
@@ -22,15 +23,38 @@ interface AdoptionParams {
 	readonly subtitleId: string;
 }
 
-interface SourceStats {
+export interface SubtitleSourceStats {
 	readonly size: number;
 	readonly mtimeMs: number;
 }
 
+/**
+ * Per-file adoption inputs resolved once for a whole extraction batch: the
+ * source stat, the path key, both cache directories and the parsed manifests.
+ * A later track of the same batch reuses this snapshot instead of re-statting
+ * the source and re-reading the manifests.
+ */
+export interface SubtitleAdoptionContext {
+	readonly mediaFilePath: string;
+	readonly source: SubtitleSourceStats | undefined;
+	readonly pathKey: string;
+	readonly directories: Readonly<Record<SubtitleStorageMode, string>>;
+	readonly manifests: Readonly<Partial<Record<SubtitleStorageMode, SubtitleManifest>>>;
+}
+
+/** Already-resolved identity of one file, threaded into the manifest writer so it does not re-resolve per batch. */
+export interface SubtitleManifestContext {
+	readonly storageMode?: SubtitleStorageMode | undefined;
+	readonly pathKey?: string | undefined;
+	readonly source?: SubtitleSourceStats | undefined;
+}
+
+const ADOPTION_MODES: readonly SubtitleStorageMode[] = ["global", "sidecar"];
+
 function manifestMatches(
 	manifest: ReturnType<typeof parseSubtitleManifest>,
 	params: AdoptionParams,
-	source: SourceStats,
+	source: SubtitleSourceStats,
 	pathKey: string,
 ): boolean {
 	if (!manifest || manifest.pathKey !== pathKey) return false;
@@ -39,28 +63,55 @@ function manifestMatches(
 	return manifest.size === source.size && manifest.mtimeMs === source.mtimeMs;
 }
 
+export async function createSubtitleAdoptionContext(mediaFilePath: string): Promise<SubtitleAdoptionContext> {
+	const sourceStats = await getFileStats(mediaFilePath);
+	const source: SubtitleSourceStats | undefined =
+		sourceStats?.isFile() && sourceStats.size > 0 ? { size: sourceStats.size, mtimeMs: sourceStats.mtimeMs } : undefined;
+	const pathKey = computeSubtitlePathKey(mediaFilePath);
+	const directories: Record<SubtitleStorageMode, string> = {
+		global: resolveSubtitleDirectory("global", mediaFilePath),
+		sidecar: resolveSubtitleDirectory("sidecar", mediaFilePath),
+	};
+	const manifests: Partial<Record<SubtitleStorageMode, SubtitleManifest>> = {};
+
+	if (source) {
+		for (const mode of ADOPTION_MODES) {
+			const manifestFile = file(join(directories[mode], SUBTITLE_MANIFEST_FILE));
+			if (!(await manifestFile.exists())) continue;
+			const manifest = parseSubtitleManifest(await manifestFile.text());
+			if (manifest) manifests[mode] = manifest;
+		}
+	}
+
+	return { mediaFilePath, source, pathKey, directories, manifests };
+}
+
 /** Reuse a cached rendition after a database reset by writing it under the new subtitle id. */
 export async function adoptCachedSubtitleVtt(params: AdoptionParams): Promise<string | undefined> {
-	const sourceStats = await getFileStats(params.mediaFilePath);
-	if (!sourceStats?.isFile() || sourceStats.size === 0) return undefined;
-	const source: SourceStats = { size: sourceStats.size, mtimeMs: sourceStats.mtimeMs };
-	const pathKey = computeSubtitlePathKey(params.mediaFilePath);
+	const context = await createSubtitleAdoptionContext(params.mediaFilePath);
 
-	for (const mode of ["global", "sidecar"] as const) {
-		const directory = resolveSubtitleDirectory(mode, params.mediaFilePath);
-		const manifestFile = file(join(directory, SUBTITLE_MANIFEST_FILE));
-		if (!(await manifestFile.exists())) continue;
-		const manifest = parseSubtitleManifest(await manifestFile.text());
-		if (!(manifest && manifestMatches(manifest, params, source, pathKey))) continue;
+	return await adoptCachedSubtitleVttFromContext(context, params);
+}
+
+export async function adoptCachedSubtitleVttFromContext(
+	context: SubtitleAdoptionContext,
+	params: AdoptionParams,
+): Promise<string | undefined> {
+	if (!context.source) return undefined;
+
+	for (const mode of ADOPTION_MODES) {
+		const manifest = context.manifests[mode];
+		if (!(manifest && manifestMatches(manifest, params, context.source, context.pathKey))) continue;
 
 		const rendition = manifest.renditions.find((item) => item.streamIndex === params.streamIndex);
 		if (!rendition) continue;
+		const directory = context.directories[mode];
 		const cachedPath = join(directory, rendition.fileName);
 		if (!isSubpath(cachedPath, directory)) continue;
 		const realCachedPath = await resolveConfinedRealPath(cachedPath, [directory]);
 		if (realCachedPath.status !== "confined") continue;
 
-		const destination = subtitleVttPathFor(mode, params.mediaFilePath, params.subtitleId);
+		const destination = join(directory, `${params.subtitleId}.vtt`);
 		if (await fileExists(destination)) return destination;
 		await createDirectory(dirname(destination));
 		if (mode === "sidecar") {
@@ -68,6 +119,7 @@ export async function adoptCachedSubtitleVtt(params: AdoptionParams): Promise<st
 			suppressWatcherPath(destination);
 		}
 		await copyFile(realCachedPath.path, destination);
+
 		return destination;
 	}
 
@@ -75,20 +127,27 @@ export async function adoptCachedSubtitleVtt(params: AdoptionParams): Promise<st
 }
 
 /** Written after every rendition lands, so an incomplete batch is never adopted. */
-export async function writeSubtitleCacheManifest(mediaFilePath: string, renditions: readonly SubtitleManifestRendition[]): Promise<void> {
-	const stats = await getFileStats(mediaFilePath);
+export async function writeSubtitleCacheManifest(
+	mediaFilePath: string,
+	renditions: readonly SubtitleManifestRendition[],
+	context?: SubtitleManifestContext,
+): Promise<void> {
+	let stats: Awaited<ReturnType<typeof getFileStats>> | undefined;
+	if (context?.source) {
+		stats = undefined;
+	} else {
+		stats = await getFileStats(mediaFilePath);
+	}
 	const manifest = {
 		version: 1 as const,
-		pathKey: computeSubtitlePathKey(mediaFilePath),
+		pathKey: context?.pathKey ?? computeSubtitlePathKey(mediaFilePath),
 		filePath: normalizePath(resolve(mediaFilePath)),
-		size: stats?.size ?? null,
-		mtimeMs: stats?.mtimeMs ?? null,
+		size: context?.source?.size ?? stats?.size ?? null,
+		mtimeMs: context?.source?.mtimeMs ?? stats?.mtimeMs ?? null,
 		renditions,
 	};
-	const manifestPath = join(
-		resolveSubtitleDirectory(await resolveSubtitleStorageMode(mediaFilePath), mediaFilePath),
-		SUBTITLE_MANIFEST_FILE,
-	);
+	const mode = context?.storageMode ?? (await resolveSubtitleStorageMode(mediaFilePath));
+	const manifestPath = join(resolveSubtitleDirectory(mode, mediaFilePath), SUBTITLE_MANIFEST_FILE);
 	suppressWatcherPath(manifestPath);
 	await writeFileIfChanged(manifestPath, serializeSubtitleManifest(manifest));
 }

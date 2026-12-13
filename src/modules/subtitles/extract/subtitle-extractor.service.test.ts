@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sleep } from "bun";
+import type { SubtitleStorageMode } from "@/config/definitions/streaming.definitions";
 import { systemResourcesService } from "@/config/system-resources.service";
+import {
+	resolveSubtitleDirectory,
+	SUBTITLE_MANIFEST_FILE,
+	subtitleSidecarDirectory,
+	subtitleVttPathFor,
+} from "@/modules/subtitles/files/subtitle-storage.utils";
 import { CancellationError } from "@/utils/async/cancellation.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -17,6 +24,8 @@ interface HarnessOptions {
 	runFfmpeg?: (args: string[], signal?: AbortSignal) => Promise<{ exitCode: number | null; stderr: string }>;
 	maxOutputBytesPerStream?: number;
 	maxOutputBytesPerFile?: number;
+	vttPath?: (mediaFilePath: string, subtitleId: string) => Promise<string>;
+	resolveStorageMode?: (mediaFilePath: string) => Promise<SubtitleStorageMode>;
 }
 
 let subtitlesDir = "";
@@ -86,6 +95,8 @@ function createExtractor(options: HarnessOptions = {}) {
 		getConcurrency: () => 2,
 		maxOutputBytesPerStream: options.maxOutputBytesPerStream,
 		maxOutputBytesPerFile: options.maxOutputBytesPerFile,
+		vttPath: options.vttPath,
+		resolveStorageMode: options.resolveStorageMode,
 	});
 
 	return { extractor, ffmpegCalls };
@@ -95,12 +106,65 @@ async function tmpLeftovers(): Promise<string[]> {
 	return (await readdir(subtitlesDir)).filter((name) => name.endsWith(".tmp"));
 }
 
+interface FreshRenditionOutcome {
+	dirListing: string[];
+	ffmpegCallCount: number;
+	manifestRenditions: Array<{ fileName: string; streamIndex: number; subtitleId: string }>;
+	statuses: string[];
+	storedBody: string;
+}
+
+/** Extracts one rendition into the global cache of a real media file, optionally seeding its manifest directory first. */
+async function extractFreshRendition(options: {
+	bodyText: string;
+	mediaFileName: string;
+	seedManifestDirectory?: (globalDirectory: string) => Promise<void>;
+	subtitleId: string;
+}): Promise<FreshRenditionOutcome> {
+	const mediaPath = join(subtitlesDir, options.mediaFileName);
+	await writeFile(mediaPath, "seed-source", "utf8");
+	const globalDirectory = resolveSubtitleDirectory("global", mediaPath);
+	await options.seedManifestDirectory?.(globalDirectory);
+	const { extractor, ffmpegCalls } = createExtractor({
+		resolveStorageMode: () => Promise.resolve("global"),
+		runFfmpeg: async (args) => {
+			await writeWebVttOutputs(args, [options.bodyText]);
+
+			return { exitCode: 0, stderr: "" };
+		},
+	});
+
+	try {
+		const results = await extractor.extractBatchToVtt(mediaPath, [{ subtitleId: options.subtitleId, streamIndex: 2 }]);
+		const manifest = JSON.parse(await readFile(join(globalDirectory, SUBTITLE_MANIFEST_FILE), "utf8")) as {
+			renditions: FreshRenditionOutcome["manifestRenditions"];
+		};
+
+		return {
+			dirListing: (await readdir(globalDirectory)).toSorted(),
+			ffmpegCallCount: ffmpegCalls.length,
+			manifestRenditions: manifest.renditions,
+			statuses: results.map((result) => result.status),
+			storedBody: await readFile(join(globalDirectory, `${options.subtitleId}.vtt`), "utf8"),
+		};
+	} finally {
+		await removeTree(globalDirectory);
+	}
+}
+
 describe("SubtitleExtractorService requests that never reach FFmpeg", () => {
 	test("returns null for invalid stream indexes without spawning FFmpeg", async () => {
 		const { extractor, ffmpegCalls } = createExtractor();
 
 		expect(await extractor.extractToVtt("sub-idx", "/media/movie.mkv", -1)).toBeNull();
 		expect(await extractor.extractToVtt("sub-idx", "/media/movie.mkv", null)).toBeNull();
+		expect(ffmpegCalls).toHaveLength(0);
+	});
+
+	test("returns an empty result for a zero-track batch without spawning FFmpeg", async () => {
+		const { extractor, ffmpegCalls } = createExtractor();
+
+		expect(await extractor.extractBatchToVtt("/media/movie.mkv", [])).toEqual([]);
 		expect(ffmpegCalls).toHaveLength(0);
 	});
 
@@ -244,6 +308,76 @@ describe("SubtitleExtractorService batched extraction", () => {
 		expect(await readFile(join(subtitlesDir, "track-c.vtt"), "utf8")).toBe("WEBVTT\n\nthird");
 		expect(await tmpLeftovers()).toEqual([]);
 	});
+});
+
+describe("SubtitleExtractorService larger batches", () => {
+	test("extracts eight tracks of one file in one spawn with the right bytes per cache path", async () => {
+		const bodies = [
+			"WEBVTT\n\neight-0",
+			"WEBVTT\n\neight-1",
+			"WEBVTT\n\neight-2",
+			"WEBVTT\n\neight-3",
+			"WEBVTT\n\neight-4",
+			"WEBVTT\n\neight-5",
+			"WEBVTT\n\neight-6",
+			"WEBVTT\n\neight-7",
+		];
+		const { extractor, ffmpegCalls } = createExtractor({
+			runFfmpeg: async (args) => {
+				await writeWebVttOutputs(args, bodies);
+
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+		const tracks = bodies.map((_, index) => ({ subtitleId: `eight-${index}`, streamIndex: index + 2 }));
+
+		const results = await extractor.extractBatchToVtt("/media/movie.mkv", tracks);
+
+		expect(ffmpegCalls).toHaveLength(1);
+		const args = ffmpegCalls[0];
+		if (!args) throw new Error("FFmpeg argv should be captured");
+		expect(args.filter((arg) => arg === "-map")).toHaveLength(8);
+		expect(results.map((result) => result.status)).toEqual([
+			"extracted",
+			"extracted",
+			"extracted",
+			"extracted",
+			"extracted",
+			"extracted",
+			"extracted",
+			"extracted",
+		]);
+		for (const [index, bodyText] of bodies.entries()) {
+			expect(await readFile(join(subtitlesDir, `eight-${index}.vtt`), "utf8")).toBe(bodyText);
+		}
+		expect(await tmpLeftovers()).toEqual([]);
+	});
+
+	test("serves the cached track beside fresh tracks in one batch without spawning FFmpeg for it", async () => {
+		await writeFile(join(subtitlesDir, "mixed-cached.vtt"), "WEBVTT\n\ncached-body", "utf8");
+		const { extractor, ffmpegCalls } = createExtractor({
+			runFfmpeg: async (args) => {
+				await writeWebVttOutputs(args, ["WEBVTT\n\nfresh-body"]);
+
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+
+		const results = await extractor.extractBatchToVtt("/media/movie.mkv", [
+			{ subtitleId: "mixed-cached", streamIndex: 2 },
+			{ subtitleId: "mixed-fresh", streamIndex: 3 },
+		]);
+
+		expect(results.map((result) => result.status)).toEqual(["extracted", "extracted"]);
+		expect(await readFile(join(subtitlesDir, "mixed-cached.vtt"), "utf8")).toBe("WEBVTT\n\ncached-body");
+		expect(await readFile(join(subtitlesDir, "mixed-fresh.vtt"), "utf8")).toBe("WEBVTT\n\nfresh-body");
+		expect(ffmpegCalls).toHaveLength(1);
+		const args = ffmpegCalls[0];
+		if (!args) throw new Error("FFmpeg argv should be captured");
+		expect(args.filter((arg) => arg === "-map")).toHaveLength(1);
+		expect(args).toContain("0:3");
+		expect(await tmpLeftovers()).toEqual([]);
+	});
 
 	test("a failed output is reported for its track without dropping the others", async () => {
 		const bodies = ["WEBVTT\n\nfirst", undefined, "WEBVTT\n\nthird"];
@@ -271,6 +405,137 @@ describe("SubtitleExtractorService batched extraction", () => {
 		expect(await readFile(join(subtitlesDir, "good-c.vtt"), "utf8")).toBe("WEBVTT\n\nthird");
 		expect(await readdir(subtitlesDir)).not.toContain("bad.vtt");
 		expect(await tmpLeftovers()).toEqual([]);
+	});
+});
+
+describe("SubtitleExtractorService storage modes and adoption", () => {
+	test("resolves the storage mode once for an eight-track batch and lands every rendition under it", async () => {
+		const mediaPath = "/media/movie-batch-mode.mkv";
+		const globalDirectory = resolveSubtitleDirectory("global", mediaPath);
+		const bodies = [
+			"WEBVTT\n\nmode-0",
+			"WEBVTT\n\nmode-1",
+			"WEBVTT\n\nmode-2",
+			"WEBVTT\n\nmode-3",
+			"WEBVTT\n\nmode-4",
+			"WEBVTT\n\nmode-5",
+			"WEBVTT\n\nmode-6",
+			"WEBVTT\n\nmode-7",
+		];
+		let resolveCalls = 0;
+		const { extractor, ffmpegCalls } = createExtractor({
+			resolveStorageMode: () => {
+				resolveCalls += 1;
+
+				return Promise.resolve("global");
+			},
+			runFfmpeg: async (args) => {
+				await writeWebVttOutputs(args, bodies);
+
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+		const tracks = bodies.map((_, index) => ({ subtitleId: `mode-${index}`, streamIndex: index + 2 }));
+
+		try {
+			const results = await extractor.extractBatchToVtt(mediaPath, tracks);
+
+			expect(resolveCalls).toBe(1);
+			expect(ffmpegCalls).toHaveLength(1);
+			expect(results.every((result) => result.status === "extracted")).toBe(true);
+			for (const [index, bodyText] of bodies.entries()) {
+				expect(await readFile(subtitleVttPathFor("global", mediaPath, `mode-${index}`), "utf8")).toBe(bodyText);
+			}
+			expect((await readdir(globalDirectory)).toSorted()).toEqual([
+				"manifest.json",
+				"mode-0.vtt",
+				"mode-1.vtt",
+				"mode-2.vtt",
+				"mode-3.vtt",
+				"mode-4.vtt",
+				"mode-5.vtt",
+				"mode-6.vtt",
+				"mode-7.vtt",
+			]);
+			const manifest = JSON.parse(await readFile(join(globalDirectory, SUBTITLE_MANIFEST_FILE), "utf8")) as {
+				renditions: Array<{ fileName: string; streamIndex: number; subtitleId: string }>;
+			};
+			expect(manifest.renditions).toEqual(
+				tracks.map((track) => ({ fileName: `${track.subtitleId}.vtt`, streamIndex: track.streamIndex, subtitleId: track.subtitleId })),
+			);
+		} finally {
+			await removeTree(globalDirectory);
+		}
+	});
+});
+
+describe("SubtitleExtractorService sidecar and manifest fallbacks", () => {
+	test("lands renditions and their manifest in the sidecar directory under the sidecar storage mode", async () => {
+		const mediaPath = join(subtitlesDir, "movie-sidecar.mkv");
+		await writeFile(mediaPath, "sidecar-source", "utf8");
+		const { extractor, ffmpegCalls } = createExtractor({
+			resolveStorageMode: () => Promise.resolve("sidecar"),
+			runFfmpeg: async (args) => {
+				await writeWebVttOutputs(args, ["WEBVTT\n\nside-a", "WEBVTT\n\nside-b"]);
+
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+
+		const results = await extractor.extractBatchToVtt(mediaPath, [
+			{ subtitleId: "side-a", streamIndex: 2 },
+			{ subtitleId: "side-b", streamIndex: 5 },
+		]);
+
+		expect(ffmpegCalls).toHaveLength(1);
+		expect(results.map((result) => result.status)).toEqual(["extracted", "extracted"]);
+		const sidecarDirectory = subtitleSidecarDirectory(mediaPath);
+		expect((await readdir(sidecarDirectory)).toSorted()).toEqual(["manifest.json", "side-a.vtt", "side-b.vtt"]);
+		expect(await readFile(join(sidecarDirectory, "side-a.vtt"), "utf8")).toBe("WEBVTT\n\nside-a");
+		expect(await readFile(join(sidecarDirectory, "side-b.vtt"), "utf8")).toBe("WEBVTT\n\nside-b");
+		const manifest = JSON.parse(await readFile(join(sidecarDirectory, SUBTITLE_MANIFEST_FILE), "utf8")) as {
+			renditions: Array<{ fileName: string; streamIndex: number; subtitleId: string }>;
+			size: number | null;
+			version: number;
+		};
+		expect(manifest.version).toBe(1);
+		expect(manifest.size).toBe(14);
+		expect(manifest.renditions).toEqual([
+			{ fileName: "side-a.vtt", streamIndex: 2, subtitleId: "side-a" },
+			{ fileName: "side-b.vtt", streamIndex: 5, subtitleId: "side-b" },
+		]);
+	});
+
+	test("extracts fresh renditions when the cache manifest is corrupt", async () => {
+		const outcome = await extractFreshRendition({
+			bodyText: "WEBVTT\n\nfresh-corrupt",
+			mediaFileName: "movie-corrupt.mkv",
+			seedManifestDirectory: async (globalDirectory) => {
+				await mkdir(globalDirectory, { recursive: true });
+				await writeFile(join(globalDirectory, SUBTITLE_MANIFEST_FILE), "{not-json", "utf8");
+			},
+			subtitleId: "fresh-corrupt",
+		});
+
+		expect(outcome.ffmpegCallCount).toBe(1);
+		expect(outcome.statuses).toEqual(["extracted"]);
+		expect(outcome.storedBody).toBe("WEBVTT\n\nfresh-corrupt");
+		expect(outcome.manifestRenditions).toEqual([{ fileName: "fresh-corrupt.vtt", streamIndex: 2, subtitleId: "fresh-corrupt" }]);
+		expect(outcome.dirListing).toEqual(["fresh-corrupt.vtt", "manifest.json"]);
+	});
+
+	test("extracts fresh renditions and writes a manifest when no cache manifest exists", async () => {
+		const outcome = await extractFreshRendition({
+			bodyText: "WEBVTT\n\nfresh-no-manifest",
+			mediaFileName: "movie-no-manifest.mkv",
+			subtitleId: "fresh-no-manifest",
+		});
+
+		expect(outcome.ffmpegCallCount).toBe(1);
+		expect(outcome.statuses).toEqual(["extracted"]);
+		expect(outcome.storedBody).toBe("WEBVTT\n\nfresh-no-manifest");
+		expect(outcome.manifestRenditions).toEqual([{ fileName: "fresh-no-manifest.vtt", streamIndex: 2, subtitleId: "fresh-no-manifest" }]);
+		expect(outcome.dirListing).toEqual(["fresh-no-manifest.vtt", "manifest.json"]);
 	});
 });
 

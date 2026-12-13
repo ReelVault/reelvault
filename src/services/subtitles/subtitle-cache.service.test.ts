@@ -10,7 +10,7 @@ import {
 	subtitleVttPathFor,
 } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
-import { adoptCachedSubtitleVtt } from "./subtitle-cache.service";
+import { adoptCachedSubtitleVtt, adoptCachedSubtitleVttFromContext, createSubtitleAdoptionContext } from "./subtitle-cache.service";
 
 let libraryRoot = "";
 let mediaFilePath = "";
@@ -43,6 +43,14 @@ async function writeCacheManifest(fileName: string): Promise<void> {
 			renditions: [{ subtitleId: "old-sub", streamIndex: 2, fileName }],
 		}),
 	);
+}
+
+async function adoptFromSeededCache(seed: () => Promise<void>): Promise<{ adoptedPath: string | undefined; destinationExists: boolean }> {
+	await seed();
+	const context = await createSubtitleAdoptionContext(mediaFilePath);
+	const adoptedPath = await adoptCachedSubtitleVttFromContext(context, { mediaFilePath, streamIndex: 2, subtitleId: "new-sub" });
+
+	return { adoptedPath, destinationExists: await Bun.file(subtitleVttPathFor("global", mediaFilePath, "new-sub")).exists() };
 }
 
 async function writeCacheForCurrentSource(): Promise<void> {
@@ -78,6 +86,55 @@ describe("adoptCachedSubtitleVtt", () => {
 		} finally {
 			await rm(dirname(outsidePath), { recursive: true, force: true });
 		}
+	});
+
+	test("adopts two renditions from one parsed manifest snapshot", async () => {
+		const stats = await getFileStats(mediaFilePath);
+		if (!stats) throw new Error("Expected the fixture video to exist");
+		await writeFile(join(cacheDirectory, "old-a.vtt"), "WEBVTT\n\nadopt-a");
+		await writeFile(join(cacheDirectory, "old-b.vtt"), "WEBVTT\n\nadopt-b");
+		await writeFile(
+			join(cacheDirectory, SUBTITLE_MANIFEST_FILE),
+			serializeSubtitleManifest({
+				version: 1,
+				pathKey: computeSubtitlePathKey(mediaFilePath),
+				filePath: mediaFilePath,
+				size: stats.size,
+				mtimeMs: stats.mtimeMs,
+				renditions: [
+					{ subtitleId: "old-a", streamIndex: 2, fileName: "old-a.vtt" },
+					{ subtitleId: "old-b", streamIndex: 5, fileName: "old-b.vtt" },
+				],
+			}),
+		);
+
+		const context = await createSubtitleAdoptionContext(mediaFilePath);
+		const adoptedA = await adoptCachedSubtitleVttFromContext(context, { mediaFilePath, streamIndex: 2, subtitleId: "batch-a" });
+		const adoptedB = await adoptCachedSubtitleVttFromContext(context, { mediaFilePath, streamIndex: 5, subtitleId: "batch-b" });
+
+		expect(adoptedA).toBe(subtitleVttPathFor("global", mediaFilePath, "batch-a"));
+		expect(adoptedB).toBe(subtitleVttPathFor("global", mediaFilePath, "batch-b"));
+		expect(await Bun.file(adoptedA ?? "").text()).toBe("WEBVTT\n\nadopt-a");
+		expect(await Bun.file(adoptedB ?? "").text()).toBe("WEBVTT\n\nadopt-b");
+	});
+
+	test("returns no adoption from a snapshot whose manifest is corrupt", async () => {
+		const outcome = await adoptFromSeededCache(async () => {
+			await writeFile(join(cacheDirectory, "old-a.vtt"), "WEBVTT\n\nadopt-a");
+			await writeFile(join(cacheDirectory, SUBTITLE_MANIFEST_FILE), "{not-json");
+		});
+
+		expect(outcome.adoptedPath).toBeUndefined();
+		expect(outcome.destinationExists).toBe(false);
+	});
+
+	test("returns no adoption from a snapshot taken when no manifest exists", async () => {
+		const outcome = await adoptFromSeededCache(async () => {
+			await writeFile(join(cacheDirectory, "old-a.vtt"), "WEBVTT\n\nadopt-a");
+		});
+
+		expect(outcome.adoptedPath).toBeUndefined();
+		expect(outcome.destinationExists).toBe(false);
 	});
 
 	test("does not copy a rendition that links outside the cache directory", async () => {
