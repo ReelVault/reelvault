@@ -18,6 +18,7 @@ import { IdParams, ProviderIdParams } from "@/api/schemas/common/route-params.sc
 import { SubtitleWithFlagsSchema } from "@/api/schemas/media/media-file-technical.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
+import { mergeVary } from "@/api/utils/http-response.utils";
 import { SUBTITLE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { subtitlesService } from "@/modules/subtitles/core/subtitles.service";
 import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
@@ -88,6 +89,10 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 	.get(
 		"/:id/content",
 		async ({ params, headers, request, user, profile, set }) => {
+			// The response-cache macro seeded this private Vary before the handler
+			// ran (its cache never stores binary Responses); keep it identical.
+			set.headers.vary = mergeVary(set.headers.vary, "Accept-Encoding, Cookie");
+
 			// Subtitle content is stream-adjacent: it must honour the same plugin
 			// access policies (e.g. parental control) as the media stream itself,
 			// not just "is signed in".
@@ -106,7 +111,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			// Each miss spawns an FFmpeg extraction; cap the request rate per profile.
 			rateLimit: routeLimit("subtitle-content", 30),
 			params: IdParams,
-			...cached(SUBTITLE_CONTENT_CACHE_OPTIONS),
+			deduplicate: {},
 			response: { ...BinaryNotModifiedSchema, ...ROUTE_ERRORS.NOT_FOUND },
 			detail: {
 				description: "Read a downloaded subtitle without exposing its storage path.",

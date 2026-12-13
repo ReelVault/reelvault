@@ -286,6 +286,10 @@ export async function insertSubtitles(client: TestClient, values: Insertable<typ
 	await client.insert(schema.subtitles).values(rowsOf(values));
 }
 
+export async function insertImages(client: TestClient, values: Insertable<typeof schema.images>): Promise<void> {
+	await client.insert(schema.images).values(rowsOf(values));
+}
+
 export async function insertMediaMarkers(client: TestClient, values: Insertable<typeof schema.mediaMarkers>): Promise<void> {
 	await client.insert(schema.mediaMarkers).values(rowsOf(values));
 }

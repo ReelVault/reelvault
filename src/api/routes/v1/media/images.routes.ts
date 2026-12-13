@@ -2,11 +2,12 @@ import type { ImageQuery } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { IMAGE_OPTIMIZATION_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
-import { type CacheOptions, cacheControlFor, cached } from "@/api/middleware/cache/response-cache.middleware";
+import { type CacheOptions, cacheControlFor } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryNotModifiedSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { ImageIdParams } from "@/api/schemas/common/route-params.schema";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
+import { mergeVary } from "@/api/utils/http-response.utils";
 import { imagesService } from "@/modules/images/images.service";
 
 // Variants are content-addressed by image id, requested options and source
@@ -28,6 +29,10 @@ export const imagesRoutes = new Elysia({
 	.get(
 		"/:imageId",
 		async ({ params, query, headers, request, set }) => {
+			// The response-cache macro seeded this Vary before the handler ran
+			// (its cache never stores binary Responses); keep the header identical.
+			set.headers.vary = mergeVary(set.headers.vary, "Accept-Encoding");
+
 			const width = query.width ?? query.w;
 			const height = query.height ?? query.h;
 			const quality = query.quality ?? query.q;
@@ -44,7 +49,7 @@ export const imagesRoutes = new Elysia({
 		},
 		{
 			rateLimit: routeLimit("image-optimization", 250, IMAGE_OPTIMIZATION_WINDOW_MS),
-			...cached(IMAGE_CACHE_OPTIONS),
+			deduplicate: {},
 			params: ImageIdParams,
 			query: t.Object({
 				width: t.Optional(t.Numeric({ minimum: 1, maximum: 4096 })),

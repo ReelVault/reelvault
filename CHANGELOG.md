@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Binary routes stop running a cache lookup that can never hit** – subtitles **−0.4 µs** per request, images within drift, dedupe and Vary unchanged.
 - **The compat layer marks deprecation on the response it already has** – **670 → 70 ns** per legacy answer (~91%), with byte-identical responses.
 - **Header records are converted in one pass** – **700 → 484 ns** per conversion (−32%), binary serving −15…22%, with identical emitted headers.
 - **Keyset pages hydrate only their page, not the lookahead row** – loader-level **−2.8…−7.5%** (page-level within noise, stated), with byte-identical pages and cursors.

@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
+import cors from "@elysiajs/cors";
 import { Elysia } from "elysia";
+import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { compressionMiddleware } from "@/api/middleware/http/compression.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
+import { requestDedupMiddleware } from "@/api/middleware/http/request-dedup.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { subtitleContentCache } from "@/modules/subtitles/content/subtitle-content.cache";
 import { subtitlesService } from "@/modules/subtitles/core/subtitles.service";
@@ -19,6 +23,15 @@ import { useTestDatabase } from "../../../../../tests/helpers/test-database.help
 import { subtitlesRoutes } from "./subtitles.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(subtitlesRoutes);
+// The production dedupe-before-cache order: the content route enrolls in
+// dedupe only, so these rows pin its headers and coalescing without a cache.
+const dedupApp = new Elysia()
+	.use(domainErrorsMiddleware)
+	.use(requestDedupMiddleware)
+	.use(responseCacheMiddleware)
+	.use(compressionMiddleware)
+	.use(cors({ origin: () => true }))
+	.use(subtitlesRoutes);
 const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];
 const profileIds = ["profile-adult", "profile-blocked"];
@@ -71,6 +84,12 @@ async function seedEmbeddedContentWorld(): Promise<string> {
 
 function getContent(id: string, profileId: string): Promise<Response> {
 	return app.handle(
+		new Request(`http://localhost/subtitles/${id}/content`, { headers: { authorization: "Bearer test", "x-profile-id": profileId } }),
+	);
+}
+
+function getContentDeduped(id: string, profileId: string): Promise<Response> {
+	return dedupApp.handle(
 		new Request(`http://localhost/subtitles/${id}/content`, { headers: { authorization: "Bearer test", "x-profile-id": profileId } }),
 	);
 }
@@ -267,4 +286,87 @@ test("answers not found instead of serving cached content after the subtitle is 
 	expect(body.status).toBe(404);
 	expect(body.code).toBe("entity.not_found");
 	expect(body.params).toEqual({ entityType: "Subtitle", entityId: "sub-1" });
+});
+
+test("serves subtitle content with private cache-control and cookie vary on the dedupe-only route", async () => {
+	await seedContentWorld();
+
+	const response = await getContentDeduped("sub-1", "profile-adult");
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("content-type")).toBe("text/vtt");
+	expect(response.headers.get("cache-control")).toBe("private, max-age=300");
+	expect(response.headers.get("vary")).toBe("Origin, Accept-Encoding, Cookie");
+	expect(await response.text()).toBe(CONTENT_BODY);
+});
+
+test("answers 304 with the same validators when a client revalidates subtitle content on the dedupe-only route", async () => {
+	await seedContentWorld();
+	const first = await getContentDeduped("sub-1", "profile-adult");
+	const etag = first.headers.get("etag") ?? "";
+	expect(first.status).toBe(200);
+	expect(await first.text()).toBe(CONTENT_BODY);
+
+	const response = await dedupApp.handle(
+		new Request("http://localhost/subtitles/sub-1/content", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-adult", "if-none-match": etag },
+		}),
+	);
+
+	expect(response.status).toBe(304);
+	expect(response.headers.get("etag")).toBe(etag);
+	expect(response.headers.get("cache-control")).toBe("private, max-age=300");
+	expect(response.headers.get("vary")).toBe("Origin, Accept-Encoding, Cookie");
+	expect(await response.text()).toBe("");
+});
+
+test("keeps the private vary on the not-found answer for a missing subtitle on the dedupe-only route", async () => {
+	await seedContentWorld();
+
+	const response = await getContentDeduped("missing", "profile-adult");
+	const body = (await response.json()) as { status: number; code: string; params: { entityType: string; entityId: string } };
+
+	expect(response.status).toBe(404);
+	expect(body.code).toBe("entity.not_found");
+	expect(body.params).toEqual({ entityType: "Subtitle", entityId: "missing" });
+	expect(response.headers.get("vary")).toBe("Origin, Accept-Encoding, Cookie");
+});
+
+test("runs the subtitle handler once for five concurrent identical content requests", async () => {
+	await seedContentWorld();
+	let open!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		open = resolve;
+	});
+	const original = subtitlesService.getSubtitleMediaFileId.bind(subtitlesService);
+	const lookups = stubMethod(subtitlesService, "getSubtitleMediaFileId", async (id: never) => {
+		await gate;
+		return await original(id);
+	});
+	stubs.push(lookups);
+
+	const pending = [
+		getContentDeduped("sub-1", "profile-adult"),
+		getContentDeduped("sub-1", "profile-adult"),
+		getContentDeduped("sub-1", "profile-adult"),
+		getContentDeduped("sub-1", "profile-adult"),
+		getContentDeduped("sub-1", "profile-adult"),
+	];
+	// One macrotask turn: every follower has joined the in-flight leader or has not.
+	await new Promise((resolve) => {
+		setImmediate(resolve);
+	});
+	open();
+	const responses = await Promise.all(pending);
+
+	expect(lookups.calls).toHaveLength(1);
+	for (const response of responses) {
+		expect(response.status).toBe(200);
+		expect(response.headers.get("vary")).toBe("Origin, Accept-Encoding, Cookie");
+	}
+	// Followers hold clones of the leader's file-backed body; consume them
+	// together, as concurrent clients would.
+	for (const body of await Promise.all(responses.map((response) => response.text()))) {
+		expect(body).toBe(CONTENT_BODY);
+	}
 });
