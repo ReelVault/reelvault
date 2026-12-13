@@ -150,21 +150,6 @@ test("admin worker operations expose the stored scan phase and counters", async 
 	});
 });
 
-test("the provider order endpoint refuses ids that no installed plugin provides", async () => {
-	await signInAs("admin");
-
-	const response = await app.handle(
-		new Request("http://localhost/admin/providers/order", {
-			method: "PUT",
-			headers: { authorization: "Bearer admin", "content-type": "application/json" },
-			body: JSON.stringify({ providerIds: ["no-such-provider"] }),
-		}),
-	);
-
-	expect(response.status).toBe(400);
-	expect(await response.json()).toMatchObject({ code: "metadata.providers_unknown" });
-});
-
 test("plugin config for a plugin that is not installed answers 404 with its code", async () => {
 	await signInAs("admin");
 

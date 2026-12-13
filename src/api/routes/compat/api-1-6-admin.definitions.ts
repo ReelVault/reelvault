@@ -154,4 +154,6 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("GET", "/admin/plugins/catalog", "/admin/plugin-catalog"),
 	moved("POST", "/admin/plugins/catalog/install", "/admin/plugins"),
 	moved("POST", "/admin/plugins/validate", "/admin/plugins/uploads/validate", { raw: true }),
+	moved("PATCH", "/admin/providers/:providerId", "/providers/:providerId"),
+	moved("PUT", "/admin/providers/order", "/providers/order"),
 ];

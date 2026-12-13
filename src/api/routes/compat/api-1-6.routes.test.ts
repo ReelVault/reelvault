@@ -603,6 +603,18 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
+test("the 1.6 provider writes answer from the top-level providers routes", async () => {
+	const cookie = await signInLegacyAdmin("admin-providers", "profile-admin-providers", "admin-providers-test");
+
+	const order = await legacy("PUT", "/admin/providers/order", { providerIds: ["no-such-provider"] }, cookie);
+	const update = await legacy("PATCH", "/admin/providers/no-such-provider", { enabled: false }, cookie);
+
+	expect(order.status).toBe(400);
+	expect(await order.json()).toMatchObject({ code: "metadata.providers_unknown" });
+	expect(update.status).toBe(404);
+	expect(await update.json()).toMatchObject({ code: "metadata.provider_not_found" });
+});
+
 test("the 1.6 marker list answers from the top-level markers route", async () => {
 	const cookie = await signInLegacyAdmin("admin-markers", "profile-admin-markers", "admin-markers-test");
 
