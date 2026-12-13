@@ -445,11 +445,14 @@ describe("MetadataProcess sidecar tv episode creation", () => {
 			},
 		});
 
+		if (!result) throw new Error("The import must resolve a result");
+
 		const episodes = await selectEpisodes(db.client());
 		const created = episodes.find((row) => row.episodeType === "regular");
-		expect(created?.episodeNumber).toBe(4);
-		expect(created?.title).toBe("The Regular Fourth");
-		expect(result.episodeId).toBe(created?.id);
+		if (!created) throw new Error("The import must store the regular episode");
+		expect(created.episodeNumber).toBe(4);
+		expect(created.title).toBe("The Regular Fourth");
+		expect(result.episodeId).toBe(created.id);
 		expect(result.episodeId).not.toBe("episode-sidecar-special");
 		expect(enqueued.find((image) => image.kind === "episode")?.urls).toBe("/media/Show/e04-thumb.jpg");
 	});
