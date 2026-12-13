@@ -4,9 +4,10 @@ import type { AggregatedMetadata, AggregatedProviderLink } from "@/plugins/capab
 import {
 	type CreatedProviderMetadata,
 	createFromProvider,
-	processPersonImages,
+	limitPersonImages,
 } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
 import { processMovieMetadata, processTVShowMetadata } from "./entries.service";
 import type { MetadataProcessResult, MetadataProcessState, TvProcessOptions } from "./metadata-process.types";
 
@@ -94,9 +95,11 @@ async function enqueueBaseMetadataImages(
 			scheduling,
 		);
 
-		await processPersonImages(base.personImages, ({ personId, url }) =>
-			state.enqueueImages({ kind: "person", personId, urls: url }, scheduling),
-		);
+		const personImages = limitPersonImages(base.personImages);
+		if (personImages.length > 0) {
+			const entries: ImageProcessingData[] = personImages.map(({ personId, url }) => ({ kind: "person", personId, urls: url }));
+			await state.enqueueManyImages(entries, scheduling);
+		}
 		pluginEventBus.publish("metadata.saved", { metadataId: base.metadataId });
 	});
 }

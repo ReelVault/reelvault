@@ -14,6 +14,7 @@ import {
 	selectEpisodes,
 	selectMetadata,
 	selectMovies,
+	selectPeople,
 	selectSeasons,
 } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
@@ -79,11 +80,51 @@ afterEach(() => {
 });
 
 function importer(enqueued: ImageProcessingData[] = []): MetadataProcess {
-	return new MetadataProcess((data) => {
-		enqueued.push(data);
+	return new MetadataProcess(
+		(data) => {
+			enqueued.push(data);
 
-		return Promise.resolve();
-	});
+			return Promise.resolve();
+		},
+		(entries) => {
+			enqueued.push(...entries);
+
+			return Promise.resolve();
+		},
+	);
+}
+
+/** An importer that records single enqueues and each batch separately, so a test can pin the batch shape itself. */
+function batchImporter(single: ImageProcessingData[], batches: ImageProcessingData[][]): MetadataProcess {
+	return new MetadataProcess(
+		(data) => {
+			single.push(data);
+
+			return Promise.resolve();
+		},
+		(entries) => {
+			batches.push([...entries]);
+
+			return Promise.resolve();
+		},
+	);
+}
+
+/** The stored people rows keyed by the provider id the cast named. */
+async function storedPersonIdByExternalId(): Promise<Map<string, string>> {
+	const personIdByExternalId = new Map<string, string>();
+	for (const person of await selectPeople(db.client())) {
+		if (!isNullish(person.providerExternalId)) personIdByExternalId.set(person.providerExternalId, person.id);
+	}
+
+	return personIdByExternalId;
+}
+
+function storedPersonId(personIdByExternalId: Map<string, string>, externalId: string): string {
+	const personId = personIdByExternalId.get(externalId);
+	if (isNullish(personId)) throw new Error(`The import must store person ${externalId}`);
+
+	return personId;
 }
 
 async function storedTitles(): Promise<string[]> {
@@ -248,6 +289,93 @@ describe("MetadataProcess persistence and side effects", () => {
 		const metadataImages = enqueued.find((image) => image.kind === "metadata");
 		const urls = (metadataImages?.urls ?? []) as Array<{ type: string; url?: string }>;
 		expect(urls.find((url) => url.type === "poster")?.url).toBe("/media/Backrooms/folder.jpg");
+	});
+});
+
+describe("MetadataProcess person artwork batches", () => {
+	test("queues the portraits of a new title in one batch in cast order, skipping credits without a profile", async () => {
+		providerAggregated = {
+			...defaultAggregated,
+			metadata: {
+				...defaultAggregated.metadata,
+				cast: [
+					{ id: "person-1", name: "Person One", role: "Actor" },
+					{ id: "person-2", name: "Person Two", role: "Actor", profilePath: "https://images.test/person-2.jpg" },
+					{ id: "person-3", name: "Person Three", role: "Actor" },
+					{ id: "person-1", name: "Person One", role: "Doctor", profilePath: "https://images.test/person-1.jpg" },
+					{ id: "person-2", name: "Person Two", role: "Narrator", profilePath: "https://images.test/person-2-duplicate.jpg" },
+					{ id: "person-4", name: "Person Four", role: "Actor", profilePath: "https://images.test/person-4.jpg" },
+				],
+			},
+		};
+		const single: ImageProcessingData[] = [];
+		const batches: ImageProcessingData[][] = [];
+
+		await batchImporter(single, batches).checkMetadata({ type: "movie", parsed: { type: "movie", title: "Raw title" } });
+
+		const personIdByExternalId = await storedPersonIdByExternalId();
+		expect(single.filter((image) => image.kind === "person")).toEqual([]);
+		expect(batches).toEqual([
+			[
+				{ kind: "person", personId: storedPersonId(personIdByExternalId, "person-1"), urls: "https://images.test/person-1.jpg" },
+				{ kind: "person", personId: storedPersonId(personIdByExternalId, "person-2"), urls: "https://images.test/person-2.jpg" },
+				{ kind: "person", personId: storedPersonId(personIdByExternalId, "person-4"), urls: "https://images.test/person-4.jpg" },
+			],
+		]);
+	});
+
+	test("queues no person batch for a new title whose credits carry no profile", async () => {
+		providerAggregated = {
+			...defaultAggregated,
+			metadata: {
+				...defaultAggregated.metadata,
+				cast: [
+					{ id: "person-1", name: "Person One", role: "Actor" },
+					{ id: "person-2", name: "Person Two", role: "Actor" },
+				],
+			},
+		};
+		const single: ImageProcessingData[] = [];
+		const batches: ImageProcessingData[][] = [];
+
+		await batchImporter(single, batches).checkMetadata({ type: "movie", parsed: { type: "movie", title: "Raw title" } });
+
+		expect(batches).toEqual([]);
+		expect(single.filter((image) => image.kind === "person")).toEqual([]);
+	});
+
+	test("queues at most twenty-five person portraits in the batch of a new title", async () => {
+		providerAggregated = {
+			...defaultAggregated,
+			metadata: {
+				...defaultAggregated.metadata,
+				cast: Array.from({ length: 30 }, (_, index) => ({
+					id: `person-${index}`,
+					name: `Person ${index}`,
+					role: "Actor",
+					profilePath: `https://images.test/person-${index}.jpg`,
+				})),
+			},
+		};
+		const single: ImageProcessingData[] = [];
+		const batches: ImageProcessingData[][] = [];
+
+		await batchImporter(single, batches).checkMetadata({ type: "movie", parsed: { type: "movie", title: "Raw title" } });
+
+		const personIdByExternalId = await storedPersonIdByExternalId();
+		const [batch] = batches;
+		expect(batches).toHaveLength(1);
+		expect(batch).toHaveLength(25);
+		expect(batch?.[0]).toEqual({
+			kind: "person",
+			personId: storedPersonId(personIdByExternalId, "person-0"),
+			urls: "https://images.test/person-0.jpg",
+		});
+		expect(batch?.[24]).toEqual({
+			kind: "person",
+			personId: storedPersonId(personIdByExternalId, "person-24"),
+			urls: "https://images.test/person-24.jpg",
+		});
 	});
 });
 

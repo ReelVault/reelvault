@@ -9,14 +9,23 @@ import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createInFlightCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";
 import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
-import { enqueueImageProcessing, type ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
+import {
+	enqueueImageProcessing,
+	enqueueManyImageProcessing,
+	type ImageProcessingData,
+} from "@/workers/definitions/images/image-processing.worker";
 import { processAggregatedMatch, processCreatedBase } from "./base.service";
 import { processMovieMetadata, processTVShowMetadata } from "./entries.service";
 import { createSidecarMetadata, findExistingLocalMetadata, findMetadataByIdentifiers, resolveLocalTVShow } from "./lookup.service";
-import type { EnqueueImages, MetadataProcessResult, MetadataProcessState } from "./metadata-process.types";
+import type { EnqueueImages, EnqueueManyImages, MetadataProcessResult, MetadataProcessState } from "./metadata-process.types";
 
 const enqueueImagesInBackground: EnqueueImages = (data: ImageProcessingData, options: TaskSchedulingOptions = {}): Promise<unknown> =>
 	enqueueImageProcessing(data, options);
+
+const enqueueManyImagesInBackground: EnqueueManyImages = (
+	entries: ImageProcessingData[],
+	options: TaskSchedulingOptions = {},
+): Promise<unknown> => enqueueManyImageProcessing(entries, options);
 
 interface SidecarResolution {
 	state: MetadataProcessState;
@@ -81,10 +90,14 @@ export class MetadataProcess implements MetadataMatcher {
 
 	private readonly state: MetadataProcessState;
 
-	constructor(enqueueImages: EnqueueImages = enqueueImagesInBackground) {
+	constructor(
+		enqueueImages: EnqueueImages = enqueueImagesInBackground,
+		enqueueManyImages: EnqueueManyImages = enqueueManyImagesInBackground,
+	) {
 		this.state = {
 			logger: this.logger,
 			enqueueImages,
+			enqueueManyImages,
 			baseMetadataProcesses: createInFlightCache<CreatedProviderMetadata>(),
 			imageEnqueueProcesses: createInFlightCache<void>(),
 		};

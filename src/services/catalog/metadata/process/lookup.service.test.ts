@@ -383,6 +383,7 @@ function processState(): MetadataProcessState {
 	return {
 		logger: createLogger("lookup-test"),
 		enqueueImages: () => Promise.resolve(),
+		enqueueManyImages: () => Promise.resolve(),
 		baseMetadataProcesses: createInFlightCache<CreatedProviderMetadata>(),
 		imageEnqueueProcesses: createInFlightCache<void>(),
 	};

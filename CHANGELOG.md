@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Person images enqueue in one batch when a title is created** – **4.93 → 0.59 ms** per 25 persons (−88%), with identical job rows under an operation.
 - **Derived columns are refreshed only when their sources changed** – unchanged refresh **−16%**, crew-only −7.7 µs, two statements fewer, with identical stored rows.
 - **Season sync loads only the episodes it can process** – the biggest show **816 → 601 µs** (−26%, −91% with a single-season payload), with identical synced rows.
 - **Season and episode image jobs enqueue in one batch** – **8.5 → 0.62 ms** per 47 tasks (−93%), with identical job rows and totals.

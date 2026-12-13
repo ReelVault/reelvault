@@ -7,6 +7,8 @@ import type { ImageProcessingData } from "@/workers/definitions/images/image-pro
 
 export type EnqueueImages = (data: ImageProcessingData, options?: TaskSchedulingOptions) => Promise<unknown>;
 
+export type EnqueueManyImages = (entries: ImageProcessingData[], options?: TaskSchedulingOptions) => Promise<unknown>;
+
 export interface MetadataProcessResult {
 	metadataId: string;
 	movieId: string | null;
@@ -25,6 +27,7 @@ export interface TvProcessOptions {
 export interface MetadataProcessState {
 	readonly logger: Logger;
 	readonly enqueueImages: EnqueueImages;
+	readonly enqueueManyImages: EnqueueManyImages;
 	readonly baseMetadataProcesses: InFlightCache<CreatedProviderMetadata>;
 	readonly imageEnqueueProcesses: InFlightCache<void>;
 }

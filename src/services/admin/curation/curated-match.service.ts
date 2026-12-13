@@ -38,6 +38,7 @@ function processState(): MetadataProcessState {
 		logger: curatorLog.logger,
 		// A curator import does not fetch artwork; it creates a playable record.
 		enqueueImages: () => Promise.resolve(),
+		enqueueManyImages: () => Promise.resolve(),
 		baseMetadataProcesses: createInFlightCache<CreatedProviderMetadata>(),
 		imageEnqueueProcesses: createInFlightCache<void>(),
 	};

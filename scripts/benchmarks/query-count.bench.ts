@@ -92,6 +92,7 @@ function localTVShowState(): MetadataProcessState {
 	return {
 		logger: createLogger("query-count"),
 		enqueueImages: () => Promise.resolve(),
+		enqueueManyImages: () => Promise.resolve(),
 		baseMetadataProcesses: createInFlightCache<CreatedProviderMetadata>(),
 		imageEnqueueProcesses: createInFlightCache<void>(),
 	};
