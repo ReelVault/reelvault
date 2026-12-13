@@ -80,6 +80,7 @@ export interface ShutdownStep {
 export class Shutdown {
 	private readonly steps: readonly ShutdownStep[];
 	private readonly deadlineMs: number;
+	private readonly logFlushBudgetMs: number;
 
 	private isShuttingDown = false;
 	private shutdownTimeout?: Timer | undefined;
@@ -91,6 +92,7 @@ export class Shutdown {
 	constructor(steps: readonly ShutdownStep[], options: ShutdownOptions = {}) {
 		this.steps = steps;
 		this.deadlineMs = shutdownDeadlineMs(steps, options);
+		this.logFlushBudgetMs = options.logFlushBudgetMs ?? DEFAULT_LOG_FLUSH_BUDGET_MS;
 	}
 
 	init() {
@@ -100,7 +102,15 @@ export class Shutdown {
 					// A second Ctrl+C or SIGTERM during the graceful path means the operator wants out now.
 					if (this.isShuttingDown && (signal === "SIGINT" || signal === "SIGTERM")) {
 						logger.warn("Repeated shutdown signal, forcing exit", { signal });
-						await flushLogs();
+						try {
+							await withTimeout(flushLogs(), this.logFlushBudgetMs, "flush logs before forced exit");
+						} catch (error) {
+							logger.warn("Log flush before forced exit did not finish", {
+								signal,
+								timeoutMs: this.logFlushBudgetMs,
+								errorName: error instanceof Error ? error.name : "UnknownError",
+							});
+						}
 						process.exit(1);
 					}
 

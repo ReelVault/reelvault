@@ -1,12 +1,38 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { type MethodStub, stubMethod } from "../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../tests/helpers/module-mock.helper";
 import { Shutdown, type ShutdownStep, shutdownDeadlineMs } from "./shutdown.service";
 
 const activeStubs: MethodStub[] = [];
+const activeCleanups: Array<() => Promise<void>> = [];
 
-afterEach(() => {
+/** The sink behavior the current case installs behind the mocked flushLogs. */
+let flushBehavior: () => Promise<void> = async () => undefined;
+mockModuleWithRealExports("@/utils/logging/logger.utils", {
+	flushLogs: async () => {
+		await flushBehavior();
+	},
+});
+
+afterAll(() => {
+	restoreModuleMocks();
+});
+
+afterEach(async () => {
+	for (const cleanup of activeCleanups.splice(0).toReversed()) await cleanup();
 	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 });
+
+/** Polls a synchronization condition; a case asserts the outcome only after it settles or the cap passes. */
+async function waitUntil(condition: () => boolean): Promise<boolean> {
+	const deadline = Date.now() + 2_000;
+	while (!condition() && Date.now() < deadline) {
+		await new Promise((resolve) => {
+			setTimeout(resolve, 5);
+		});
+	}
+	return condition();
+}
 
 /** The shutdown path ends in `process.exit`; keep the test process alive and observe the code. */
 function stubExit() {
@@ -14,6 +40,58 @@ function stubExit() {
 	activeStubs.push(stub);
 
 	return stub;
+}
+
+/**
+ * init() registers its signal callbacks on process and exposes no entry point for
+ * them, so capture the callbacks instead of registering them and drive the case
+ * through the captured SIGTERM/SIGINT callbacks. The graceful step stays gated
+ * until afterEach releases it behind a fast flush, so the global deadline timer
+ * always clears before the exit stub is restored.
+ */
+function startCapturedSignalShutdown(events: string[], flush: () => Promise<void>) {
+	flushBehavior = flush;
+	let stepEntered = false;
+	let releaseStep: () => void = () => undefined;
+	const stepGate = new Promise<void>((resolve) => {
+		releaseStep = resolve;
+	});
+	const steps: ShutdownStep[] = [
+		{
+			name: "slow",
+			message: "slow step",
+			timeoutMs: 60_000,
+			run: async () => {
+				stepEntered = true;
+				await stepGate;
+			},
+		},
+	];
+	const shutdown = new Shutdown(steps, { logFlushBudgetMs: 40, marginMs: 40 });
+	const exit = stubMethod(process, "exit", (code?: number) => {
+		events.push(`exit:${code ?? 0}`);
+	});
+	activeStubs.push(exit);
+	const handlers = new Map<string, () => void>();
+	activeStubs.push(
+		stubMethod(process, "on", (event: string, handler: () => void) => {
+			handlers.set(event, handler);
+
+			return process;
+		}),
+	);
+	shutdown.init();
+	activeCleanups.push(async () => {
+		flushBehavior = async () => undefined;
+		releaseStep();
+		await waitUntil(() => events.includes("exit:0"));
+	});
+
+	return {
+		exit,
+		signal: (name: "SIGTERM" | "SIGINT") => handlers.get(name)?.(),
+		stepEntered: () => stepEntered,
+	};
 }
 
 describe("Shutdown global deadline", () => {
@@ -99,5 +177,64 @@ describe("Shutdown per-step budget", () => {
 
 		expect(fallbackRan).toBeTrue();
 		expect(exit.calls).toEqual([[1]]);
+	});
+});
+
+describe("Shutdown repeated signal log flush", () => {
+	test("exits after the flush budget when a repeated signal meets a hung log sink", async () => {
+		const events: string[] = [];
+		const run = startCapturedSignalShutdown(events, async () => {
+			events.push("flush:start");
+			await new Promise<never>(() => {
+				// A dead mount: the sink never settles.
+			});
+		});
+
+		run.signal("SIGTERM");
+		await waitUntil(() => run.stepEntered());
+		run.signal("SIGTERM");
+		await waitUntil(() => run.exit.calls.length > 0);
+
+		expect(events).toEqual(["flush:start", "exit:1"]);
+		expect(run.exit.calls).toEqual([[1]]);
+	});
+
+	test("flushes before exiting when a repeated signal meets a fast log sink", async () => {
+		const events: string[] = [];
+		const run = startCapturedSignalShutdown(events, async () => {
+			events.push("flush:start");
+			await new Promise((resolve) => {
+				setTimeout(resolve, 5);
+			});
+			events.push("flush:done");
+		});
+
+		run.signal("SIGTERM");
+		await waitUntil(() => run.stepEntered());
+		run.signal("SIGTERM");
+		await waitUntil(() => run.exit.calls.length > 0);
+
+		expect(events).toEqual(["flush:start", "flush:done", "exit:1"]);
+		expect(run.exit.calls).toEqual([[1]]);
+	});
+
+	test("exits again on a third signal while the log flush hangs", async () => {
+		const events: string[] = [];
+		const run = startCapturedSignalShutdown(events, async () => {
+			events.push("flush:start");
+			await new Promise<never>(() => {
+				// A dead mount: the sink never settles.
+			});
+		});
+
+		run.signal("SIGTERM");
+		await waitUntil(() => run.stepEntered());
+		run.signal("SIGTERM");
+		await waitUntil(() => run.exit.calls.length > 0);
+		run.signal("SIGINT");
+		await waitUntil(() => run.exit.calls.length >= 2);
+
+		expect(events).toEqual(["flush:start", "exit:1", "flush:start", "exit:1"]);
+		expect(run.exit.calls).toEqual([[1], [1]]);
 	});
 });
