@@ -4,8 +4,11 @@ import { markCompatSessionReuse } from "@/api/middleware/auth/auth.middleware";
 import { markCompatRateLimitReuse } from "@/api/middleware/http/rate-limit.middleware";
 import { FieldsSchema } from "@/api/schemas/common/common.schema";
 import { withEtagResponse } from "@/api/utils/etag.utils";
+import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
+import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
 import { getSearchParams } from "@/utils/http/http.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { type Dispatch, enc, jsonOf, lazyRequestParts, NO_BYTES, reportUse, targetRequest, withDeprecation } from "./api-1-6.utils";
@@ -33,6 +36,30 @@ const LegacyDetailsViewQuerySchema = t.Composite([
 		),
 	}),
 ]);
+
+interface DetailsViewCaller {
+	profileId: string | undefined;
+	userId: string | undefined;
+	actionContext: ResourceActionContext;
+}
+
+/**
+ * The caller's facts for the details view, read off the `/me` answer the same way the title route derived them from
+ * the resolved session: the profile and user ids, and the action context (role, profile presence, live capabilities).
+ */
+function callerFromMe(meBody: Record<string, unknown>): DetailsViewCaller {
+	const profile = isRecord(meBody.profile) ? meBody.profile : undefined;
+	const profileId = profile !== undefined && typeof profile.id === "string" ? profile.id : undefined;
+	const user = isRecord(meBody.user) ? meBody.user : undefined;
+	const userId = user !== undefined && typeof user.id === "string" ? user.id : undefined;
+	const actionContext = toResourceActionContext(
+		user === undefined ? undefined : { role: user.role === "admin" ? ("admin" as const) : ("user" as const) },
+		profileId === undefined ? undefined : { id: profileId },
+		serverCapabilitiesService.get(),
+	);
+
+	return { profileId, userId, actionContext };
+}
 
 /**
  * The legacy routes, hidden from the contract. `dispatch` is the 1.7 API router; it is passed in so the legacy
@@ -71,30 +98,34 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 				include: query.include === undefined ? undefined : DETAILS_VIEW_SECTIONS.filter((section) => included.has(section)),
 			};
 			const dispatchInner = innerDispatchFor(request);
-			const [me, actionsAnswer] = await Promise.all([
-				dispatchInner(targetRequest(request, { method: "GET", path: "/me" }, NO_BYTES, { parseAnswer: true })),
-				dispatchInner(
+			const me = await dispatchInner(targetRequest(request, { method: "GET", path: "/me" }, NO_BYTES, { parseAnswer: true }));
+			if (!me.ok) return withDeprecation(me);
+			const meBody = await jsonOf(me);
+			// The caller's actions come from the details bundle itself: its media files are exactly the rows the dropped
+			// title dispatch counted (`metadataId` filter, `isEnabled` revived boolean).
+			const { profileId, userId, actionContext } = callerFromMe(meBody);
+			try {
+				if (userId !== undefined) await assertViewerProfileKnown(userId, profileId);
+				const answer = await withEtagResponse(
+					request,
+					set,
+					async () => await metadataService.getDetailsView(params.metadataId, profileId, actionContext, detailsQuery),
+					{ profileId },
+				);
+
+				return withDeprecation(answer);
+			} catch (error) {
+				// Only a failure asks the title route again: its error envelope (which names the 1.7 title path) was this
+				// legacy answer's error before. When it answers fine, the local failure surfaces exactly as it did then.
+				const actionsAnswer = await dispatchInner(
 					targetRequest(request, { method: "GET", path: `/metadata/${enc(params.metadataId)}`, query: { include: "actions" } }, NO_BYTES, {
 						parseAnswer: true,
 					}),
-				),
-			]);
-			if (!me.ok) return withDeprecation(me);
-			if (!actionsAnswer.ok) return withDeprecation(actionsAnswer);
-			const [meBody, actionsBody] = await Promise.all([jsonOf(me), jsonOf(actionsAnswer)]);
-			const profile = isRecord(meBody.profile) ? meBody.profile : undefined;
-			const profileId = profile !== undefined && typeof profile.id === "string" ? profile.id : undefined;
-			const actions = actionsBody.actions;
-			const answer = await withEtagResponse(
-				request,
-				set,
-				async () => {
-					const view = await metadataService.getDetailsView(params.metadataId, profileId, undefined, detailsQuery);
-					return isRecord(actions) ? { ...view, actions } : view;
-				},
-				{ profileId },
-			);
-			return withDeprecation(answer);
+				);
+				if (!actionsAnswer.ok) return withDeprecation(actionsAnswer);
+
+				throw error;
+			}
 		},
 		{ query: LegacyDetailsViewQuerySchema, parse: "none", detail: { hide: true } },
 	);

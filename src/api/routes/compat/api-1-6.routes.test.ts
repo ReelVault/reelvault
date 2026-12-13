@@ -6,6 +6,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
 import { mediaFilesRefreshAllWorker } from "@/workers/definitions/media/media-files-refresh-all.worker";
 import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
@@ -14,6 +15,7 @@ import { stubSignedInSession } from "../../../../tests/helpers/better-auth-sessi
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
 	insertCollections,
+	insertEpisodes,
 	insertLibraries,
 	insertLibraryPaths,
 	insertMediaFiles,
@@ -21,8 +23,10 @@ import {
 	insertMetadataProviders,
 	insertNotifications,
 	insertPeople,
+	insertProfilePolicies,
 	insertProfiles,
 	insertProviders,
+	insertSeasons,
 	insertUsers,
 	insertWorkerOperations,
 	selectNotifications,
@@ -373,6 +377,277 @@ test("the 1.6 details view refuses an unknown include name", async () => {
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
+});
+
+/** One movie (optionally with one file) for the details-view action rows below; returns the file id when seeded. */
+async function seedLegacyMovie(
+	id: string,
+	file?: { id: string; isEnabled?: boolean },
+	contentRating?: string,
+): Promise<string | undefined> {
+	await insertLibraries(client(), { id: `lib-${id}`, name: `Lib ${id}`, type: "movies" });
+	await insertMetadata(client(), {
+		id,
+		stableKey: `movie:${id}`,
+		title: `Title ${id}`,
+		type: "movie",
+		releaseDate: "2020-01-01",
+		...(contentRating === undefined ? {} : { contentRating }),
+	});
+	await client()
+		.insert(schema.movies)
+		.values({ id: `${id}-row`, stableKey: `movie:${id}`, metadataId: id });
+	if (file === undefined) return undefined;
+	const [inserted] = await insertMediaFiles(client(), {
+		id: file.id,
+		libraryId: `lib-${id}`,
+		metadataId: id,
+		movieId: `${id}-row`,
+		fileName: `${file.id}.mkv`,
+		filePath: `/movies/${file.id}.mkv`,
+		isEnabled: file.isEnabled ?? true,
+	});
+
+	return inserted?.id;
+}
+
+const DENIED_MANAGEMENT_ACTIONS = {
+	edit: { allowed: false, reason: "permission.denied" },
+	delete: { allowed: false, reason: "permission.denied" },
+	refresh: { allowed: false, reason: "permission.denied" },
+	identify: { allowed: false, reason: "permission.denied" },
+	manage: { allowed: false, reason: "permission.denied" },
+};
+const PLAYABLE_USER_ACTIONS = { play: { allowed: true }, download: { allowed: true }, ...DENIED_MANAGEMENT_ACTIONS };
+const ALL_ALLOWED_ACTIONS = {
+	play: { allowed: true },
+	download: { allowed: true },
+	edit: { allowed: true },
+	delete: { allowed: true },
+	refresh: { allowed: true },
+	identify: { allowed: true },
+	manage: { allowed: true },
+};
+const NO_FILES_USER_ACTIONS = {
+	play: { allowed: false, reason: "play.no_files" },
+	download: { allowed: false, reason: "download.no_files" },
+	...DENIED_MANAGEMENT_ACTIONS,
+};
+const UNAVAILABLE_USER_ACTIONS = {
+	play: { allowed: false, reason: "play.unavailable" },
+	download: { allowed: false, reason: "download.unavailable" },
+	...DENIED_MANAGEMENT_ACTIONS,
+};
+const PROFILE_REQUIRED_USER_ACTIONS = {
+	play: { allowed: false, reason: "play.profile_required" },
+	download: { allowed: false, reason: "download.profile_required" },
+	...DENIED_MANAGEMENT_ACTIONS,
+};
+
+/** The title route's not-found envelope as the legacy answer carries it, for one title id. */
+function legacyTitleNotFoundBody(id: string) {
+	return {
+		type: "https://reelvault.org/problems/entity.not_found",
+		title: "Not Found",
+		status: 404,
+		detail: "The requested resource was not found.",
+		instance: `/v1/metadata/${id}`,
+		statusCode: 404,
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: id },
+	};
+}
+
+test("the 1.6 details view answers no-files as play and download refusals for a title without files", async () => {
+	await seedLegacyMovie("legacy-nofiles");
+
+	const response = await legacy("GET", "/metadata/legacy-nofiles/details-view");
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.actions).toEqual(NO_FILES_USER_ACTIONS);
+});
+
+test("the 1.6 details view answers unavailable for a title whose only file is disabled", async () => {
+	await seedLegacyMovie("legacy-disabled", { id: "legacy-disabled-file", isEnabled: false });
+
+	const response = await legacy("GET", "/metadata/legacy-disabled/details-view");
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.actions).toEqual(UNAVAILABLE_USER_ACTIONS);
+});
+
+test("the 1.6 details view keeps playable actions when only the similar section is asked for", async () => {
+	await seedLegacyMovie("legacy-similar", { id: "legacy-similar-file" });
+
+	const response = await legacy("GET", "/metadata/legacy-similar/details-view?include=similar");
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.actions).toEqual(PLAYABLE_USER_ACTIONS);
+});
+
+test("the 1.6 details view keeps playable actions for a watched, watchlisted title", async () => {
+	const fileId = await seedLegacyMovie("legacy-watched", { id: "legacy-watched-file" });
+	if (fileId === undefined) throw new Error("Expected the seeded media file id");
+	await legacy("POST", "/me/watchlist", { metadataId: "legacy-watched" });
+	await legacy("POST", "/me/watch-state/bulk", { mediaFileIds: [fileId], watched: true });
+
+	const response = await legacy("GET", "/metadata/legacy-watched/details-view");
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.actions).toEqual(PLAYABLE_USER_ACTIONS);
+	expect(body.userState.inWatchlist).toBe(true);
+	expect(body.userState.isWatched).toBe(true);
+});
+
+test("the 1.6 details view answers a series with its seasons and playable actions", async () => {
+	await insertLibraries(client(), { id: "lib-legacy-series", name: "Series Lib", type: "tv_shows" });
+	await insertMetadata(client(), {
+		id: "legacy-series",
+		stableKey: "tv:legacy-series",
+		title: "Legacy Series",
+		type: "tv_show",
+		releaseDate: "2021-01-01",
+	});
+	await insertSeasons(client(), {
+		id: "legacy-season-1",
+		stableKey: "legacy-series-s1",
+		metadataId: "legacy-series",
+		seasonNumber: 1,
+		name: "Season 1",
+	});
+	await insertEpisodes(client(), {
+		id: "legacy-episode-1",
+		stableKey: "legacy-series-s1e1",
+		seasonId: "legacy-season-1",
+		episodeNumber: 1,
+		title: "Pilot",
+	});
+	await insertMediaFiles(client(), {
+		id: "legacy-episode-file",
+		libraryId: "lib-legacy-series",
+		metadataId: "legacy-series",
+		episodeId: "legacy-episode-1",
+		fileName: "e1.mkv",
+		filePath: "/tv/e1.mkv",
+	});
+
+	const response = await legacy("GET", "/metadata/legacy-series/details-view");
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.seasons).toHaveLength(1);
+	expect(body.seasons[0].episodes).toHaveLength(1);
+	expect(body.actions).toEqual(PLAYABLE_USER_ACTIONS);
+});
+
+test("the 1.6 details view answers every action allowed for an administrator", async () => {
+	await insertUsers(client(), {
+		id: "admin-details",
+		name: "Admin Details",
+		email: "admin-details@example.com",
+		emailVerified: true,
+		role: "admin",
+	});
+	await insertProfiles(client(), { id: "profile-admin-details", userId: "admin-details", name: "Admin Details" });
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession("admin-details", "admin"));
+	await seedLegacyMovie("legacy-admin-title", { id: "legacy-admin-file" });
+
+	const response = await legacy(
+		"GET",
+		"/metadata/legacy-admin-title/details-view",
+		undefined,
+		"better-auth.session_token=admin-details-test; current_profile_id=profile-admin-details",
+	);
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.actions).toEqual(ALL_ALLOWED_ACTIONS);
+});
+
+test("the 1.6 details view answers download disabled when server downloads are switched off", async () => {
+	await seedLegacyMovie("legacy-nodl", { id: "legacy-nodl-file" });
+	stubs.push(stubMethod(serverCapabilitiesService, "get", () => ({ trickplay: false, downloads: false, cast: false, discovery: false })));
+
+	const response = await legacy("GET", "/metadata/legacy-nodl/details-view");
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.actions.play).toEqual({ allowed: true });
+	expect(body.actions.download).toEqual({ allowed: false, reason: "download.disabled" });
+});
+
+test("the 1.6 details view answers profile-required actions without a profile on an open account", async () => {
+	await insertUsers(client(), { id: "open-details", name: "Open Details", email: "open-details@example.com", emailVerified: true });
+	await insertProfiles(client(), { id: "profile-open-details", userId: "open-details", name: "Open Details" });
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession("open-details"));
+	await seedLegacyMovie("legacy-open-title", { id: "legacy-open-file" });
+
+	const response = await legacy(
+		"GET",
+		"/metadata/legacy-open-title/details-view",
+		undefined,
+		"better-auth.session_token=open-details-test",
+	);
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.actions).toEqual(PROFILE_REQUIRED_USER_ACTIONS);
+});
+
+test("the 1.6 details view refuses a profile-less caller on a gated account with profile required", async () => {
+	await seedMovie();
+
+	const response = await legacy("GET", `/metadata/${MOVIE_ID}/details-view`, undefined, "better-auth.session_token=gated-details-test");
+	const body = await response.json();
+
+	expect(response.status).toBe(401);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(body).toEqual({
+		type: "https://reelvault.org/problems/auth.profile_required",
+		title: "Unauthorized",
+		status: 401,
+		detail: "Authentication is required.",
+		instance: `/v1/metadata/${MOVIE_ID}`,
+		statusCode: 401,
+		code: "auth.profile_required",
+	});
+});
+
+test("the 1.6 details view answers a missing title with the title route not-found envelope", async () => {
+	const response = await legacy("GET", "/metadata/legacy-missing/details-view");
+	const body = await response.json();
+
+	expect(response.status).toBe(404);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(body).toEqual(legacyTitleNotFoundBody("legacy-missing"));
+});
+
+test("the 1.6 details view hides a title above the profile ceiling as not found", async () => {
+	await insertProfilePolicies(client(), {
+		id: "policy-legacy-kids",
+		name: "Legacy Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-legacy-kids", userId: "user-1", name: "Legacy Kids", policyId: "policy-legacy-kids" });
+	await seedLegacyMovie("legacy-restricted", { id: "legacy-restricted-file" }, "R");
+
+	const response = await legacy(
+		"GET",
+		"/metadata/legacy-restricted/details-view",
+		undefined,
+		"better-auth.session_token=legacy-kids-test; current_profile_id=profile-legacy-kids",
+	);
+	const body = await response.json();
+
+	expect(response.status).toBe(404);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(body).toEqual(legacyTitleNotFoundBody("legacy-restricted"));
 });
 
 test("a legacy admin route refuses a caller without the admin role, as its 1.7 route does", async () => {
