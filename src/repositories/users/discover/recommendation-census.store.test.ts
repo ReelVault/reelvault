@@ -192,3 +192,120 @@ describe("recommendation census snapshot keyword concentration", () => {
 		]);
 	});
 });
+
+describe("recommendation census snapshot bytes", () => {
+	test("writes the exact snapshot bytes for an empty census", async () => {
+		const stats: RecommendationFeatureStats = {
+			totalTitles: 0,
+			documentFrequency: new RecommendationDocumentFrequencyBuilder().build(),
+			globalMeanRating: 0,
+			keywordConcentration: new RecommendationKeywordConcentrationBuilder().build(),
+			roleWeights: new Map(),
+		};
+
+		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(stats, NOW);
+
+		expect(readFileSync(join(directory, FILE_NAME), "utf8")).toBe(
+			'{"version":1,"generatedAt":1767225600000,"totalTitles":0,"globalMeanRating":0,"documentFrequency":[],"keywordConcentration":[],"roleWeights":[]}',
+		);
+	});
+
+	test("writes unicode ids byte for byte in the snapshot file", async () => {
+		const documentFrequency = new RecommendationDocumentFrequencyBuilder();
+		documentFrequency.add("genre", "café", 3);
+		documentFrequency.add("keyword", "日本語", 5);
+		documentFrequency.add("cast", "🎬director", 2);
+		documentFrequency.add("credit", "émigré", 9);
+		documentFrequency.add("collection", "☕ collection", 1);
+		const keywordConcentration = new RecommendationKeywordConcentrationBuilder();
+		keywordConcentration.add("日本語", 0.75);
+		const stats: RecommendationFeatureStats = {
+			totalTitles: 42,
+			documentFrequency: documentFrequency.build(),
+			globalMeanRating: 7.125,
+			keywordConcentration: keywordConcentration.build(),
+			roleWeights: new Map([
+				["Réalisateur", 0.875],
+				["監督", 0.5],
+			]),
+		};
+
+		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(stats, NOW + 1);
+
+		expect(readFileSync(join(directory, FILE_NAME), "utf8")).toBe(
+			`{"version":1,"generatedAt":1767225600001,"totalTitles":42,"globalMeanRating":7.125,"documentFrequency":[["genre\\u0000café",3],["keyword\\u0000日本語",5],["cast\\u0000🎬director",2],["credit\\u0000émigré",9],["collection\\u0000☕ collection",1]],"keywordConcentration":[["keyword\\u0000日本語",0.75]],"roleWeights":[["Réalisateur",0.875],["監督",0.5]]}`,
+		);
+	});
+
+	test("writes escaped ids byte for byte in the snapshot file", async () => {
+		const documentFrequency = new RecommendationDocumentFrequencyBuilder();
+		documentFrequency.add("genre", 'a"b', 1);
+		documentFrequency.add("genre", String.raw`a\b`, 2);
+		documentFrequency.add("keyword", "line\nbreak", 3);
+		documentFrequency.add("keyword", "tab\there", 4);
+		documentFrequency.add("cast", `ctrl${String.fromCharCode(1)}x`, 5);
+		documentFrequency.add("cast", `lone${String.fromCharCode(0xd800)}surrogate`, 6);
+		const keywordConcentration = new RecommendationKeywordConcentrationBuilder();
+		keywordConcentration.add('quo"te', 0.25);
+		const stats: RecommendationFeatureStats = {
+			totalTitles: 3,
+			documentFrequency: documentFrequency.build(),
+			globalMeanRating: 5.5,
+			keywordConcentration: keywordConcentration.build(),
+			roleWeights: new Map([[String.raw`back\slash`, 1]]),
+		};
+
+		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(stats, NOW + 2);
+
+		expect(readFileSync(join(directory, FILE_NAME), "utf8")).toBe(
+			`{"version":1,"generatedAt":1767225600002,"totalTitles":3,"globalMeanRating":5.5,"documentFrequency":[["genre\\u0000a\\"b",1],["genre\\u0000a\\\\b",2],["keyword\\u0000line\\nbreak",3],["keyword\\u0000tab\\there",4],["cast\\u0000ctrl\\u0001x",5],["cast\\u0000lone\\ud800surrogate",6]],"keywordConcentration":[["keyword\\u0000quo\\"te",0.25]],"roleWeights":[["back\\\\slash",1]]}`,
+		);
+	});
+});
+
+describe("recommendation census snapshot number formatting", () => {
+	test("writes large counts and extreme concentrations with the exact number formatting", async () => {
+		const documentFrequency = new RecommendationDocumentFrequencyBuilder();
+		documentFrequency.add("genre", "huge", 4294967295);
+		documentFrequency.add("genre", "big", 123456789);
+		documentFrequency.add("keyword", "many", 999999937);
+		const keywordConcentration = new RecommendationKeywordConcentrationBuilder();
+		keywordConcentration.add("tiny", 1e-7);
+		keywordConcentration.add("third", 0.30000000000000004);
+		keywordConcentration.add("huge-conc", 1e21);
+		const stats: RecommendationFeatureStats = {
+			totalTitles: 123456789,
+			documentFrequency: documentFrequency.build(),
+			globalMeanRating: 0.30000000000000004,
+			keywordConcentration: keywordConcentration.build(),
+			roleWeights: new Map([["Director", 0.12345678901234568]]),
+		};
+
+		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(stats, NOW + 3);
+
+		expect(readFileSync(join(directory, FILE_NAME), "utf8")).toBe(
+			`{"version":1,"generatedAt":1767225600003,"totalTitles":123456789,"globalMeanRating":0.30000000000000004,"documentFrequency":[["genre\\u0000big",123456789],["genre\\u0000huge",4294967295],["keyword\\u0000many",999999937]],"keywordConcentration":[["keyword\\u0000tiny",1e-7],["keyword\\u0000third",0.30000000000000004],["keyword\\u0000huge-conc",1e+21]],"roleWeights":[["Director",0.12345678901234568]]}`,
+		);
+	});
+
+	test("separates snapshot pairs across the encode chunk boundary with single commas", async () => {
+		const documentFrequency = new RecommendationDocumentFrequencyBuilder();
+		for (let index = 0; index < 1030; index += 1) {
+			documentFrequency.add("genre", `id-${String(index).padStart(4, "0")}`, 1);
+		}
+		const stats: RecommendationFeatureStats = {
+			totalTitles: 1030,
+			documentFrequency: documentFrequency.build(),
+			globalMeanRating: 0,
+			keywordConcentration: new RecommendationKeywordConcentrationBuilder().build(),
+			roleWeights: new Map(),
+		};
+
+		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(stats, NOW);
+
+		const pairs = Array.from({ length: 1030 }, (_, index) => `["genre\\u0000id-${String(index).padStart(4, "0")}",1]`);
+		expect(readFileSync(join(directory, FILE_NAME), "utf8")).toBe(
+			`{"version":1,"generatedAt":1767225600000,"totalTitles":1030,"globalMeanRating":0,"documentFrequency":[${pairs.join(",")}],"keywordConcentration":[],"roleWeights":[]}`,
+		);
+	});
+});

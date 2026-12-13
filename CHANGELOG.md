@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **Census snapshot saves in yielded chunks** – the longest synchronous span drops from **17.5 ms to ~2.1 ms** (background total +3–5 ms, accepted), with byte-identical snapshot files.
 - **The recommendation vector builder weights fresh features in place** – **−4.3…−9.2%** per build in paired rounds (audit class ≈2.9%), with 10,204 byte-identical vectors.
 - **The Kodi sidecar writer fills crew in one pass** – **−22%** per document build (≈2.0 ms per 5,102-title rebuild), with 18 byte-identical documents including unicode and duplicate members.
 - **Metadata state mapping fills its maps in one loop and chunking stops copying the list** – **−10.5…−12.4 µs** per 500-row page, −2.1 µs per 2,000-id chunk, with byte-identical pages.

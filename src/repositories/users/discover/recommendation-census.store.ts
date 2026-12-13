@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { writeFileAtomic } from "@/utils/filesystem/file.utils";
@@ -24,6 +25,10 @@ const DIRTY_FILE_NAME = `${FILE_NAME}.dirty`;
 const STORE_VERSION = 1;
 /** Well above any plausible feature census, but small enough to bound a hostile or torn file. */
 const MAX_SNAPSHOT_BYTES = 32 * MIB;
+/** Entries per stringify chunk when encoding a snapshot section: bounds one synchronous stringify segment. */
+const ENCODE_CHUNK_ENTRIES = 1024;
+/** Work between event-loop hand-backs while encoding, so a large census cannot hold the loop (the census readers' slice). */
+const SNAPSHOT_ENCODE_SLICE_MS = 2;
 
 export interface PersistedRecommendationCensus {
 	stats: RecommendationFeatureStats;
@@ -133,6 +138,38 @@ function parseSnapshot(raw: string, now: number, dirty: boolean): PersistedRecom
 }
 
 /**
+ * Appends one `[key, value]` section to the snapshot text being built. Pairs
+ * are stringified natively in bounded chunks (outer brackets stripped) and
+ * the loop hands the event loop back every slice, so the bytes are identical
+ * to stringifying the whole section at once without one long sync span.
+ */
+async function appendEncodedPairs(
+	parts: string[],
+	entries: Iterable<[string, number]>,
+	yieldLoop: () => Promise<void> | undefined,
+): Promise<void> {
+	parts.push("[");
+	let chunk: Array<[string, number]> = [];
+	let firstChunk = true;
+	const flushChunk = () => {
+		if (chunk.length === 0) return;
+		if (!firstChunk) parts.push(",");
+		firstChunk = false;
+		parts.push(JSON.stringify(chunk).slice(1, -1));
+		chunk = [];
+	};
+
+	for (const [key, value] of entries) {
+		chunk.push([key, value]);
+		if (chunk.length >= ENCODE_CHUNK_ENTRIES) flushChunk();
+		const handedBack = yieldLoop();
+		if (handedBack) await handedBack;
+	}
+	flushChunk();
+	parts.push("]");
+}
+
+/**
  * Bounded disk cache of the feature census. A restart reads the last good snapshot
  * synchronously instead of paying for the full catalog census on the first Discover
  * build. Writes are atomic and single-flight; any read failure is a miss.
@@ -228,7 +265,8 @@ export class RecommendationCensusStore {
 					const revisionAtWrite = this.dirtyRevision;
 					// awaits: sequential — the directory must exist before the atomic rename into it
 					await createDirectory(this.directoryProvider());
-					await writeFileAtomic(this.path(), JSON.stringify(this.encode(next)), { chmod: 0o600 });
+					const content = await this.encode(next);
+					await writeFileAtomic(this.path(), content, { chmod: 0o600 });
 					// The memo keyed the old file state; drop it only once the new snapshot is in place.
 					this.memoized = null;
 					// A write landing during the rename keeps its marker for the next refresh.
@@ -269,16 +307,31 @@ export class RecommendationCensusStore {
 		}
 	}
 
-	private encode(entry: PendingSave): object {
-		return {
-			version: STORE_VERSION,
-			generatedAt: entry.generatedAt,
-			totalTitles: entry.stats.totalTitles,
-			globalMeanRating: entry.stats.globalMeanRating,
-			documentFrequency: [...entry.stats.documentFrequency],
-			keywordConcentration: [...(entry.stats.keywordConcentration ?? [])],
-			roleWeights: [...(entry.stats.roleWeights ?? [])],
-		};
+	/**
+	 * Serializes the census in sections, yielding between slices of work. The
+	 * header goes through `JSON.stringify` like the whole document did, so
+	 * number formatting and field omission match byte for byte.
+	 */
+	private async encode(entry: PendingSave): Promise<string> {
+		const yieldLoop = createLoopYielder(SNAPSHOT_ENCODE_SLICE_MS, { checkEvery: 100, primitive: "turn" });
+		const parts = [
+			JSON.stringify({
+				version: STORE_VERSION,
+				generatedAt: entry.generatedAt,
+				totalTitles: entry.stats.totalTitles,
+				globalMeanRating: entry.stats.globalMeanRating,
+			}).slice(0, -1),
+			`,"documentFrequency":`,
+		];
+
+		await appendEncodedPairs(parts, entry.stats.documentFrequency, yieldLoop);
+		parts.push(`,"keywordConcentration":`);
+		await appendEncodedPairs(parts, entry.stats.keywordConcentration ?? [], yieldLoop);
+		parts.push(`,"roleWeights":`);
+		await appendEncodedPairs(parts, entry.stats.roleWeights ?? [], yieldLoop);
+		parts.push("}");
+
+		return parts.join("");
 	}
 
 	private path(): string {
