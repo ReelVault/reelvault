@@ -261,6 +261,22 @@ function libraryRequest(libraryId: string, query = ""): Request {
 	return new Request(`http://localhost/libraries/${libraryId}${query}`, { headers: { authorization: "Bearer test" } });
 }
 
+function librariesListRequest(query = ""): Request {
+	return new Request(`http://localhost/libraries${query}`, { headers: { authorization: "Bearer test" } });
+}
+
+async function listedLibrary(libraryId: string, query = ""): Promise<LibraryBody> {
+	const response = await app.handle(librariesListRequest(query));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: LibraryBody[] };
+	const row = body.data.find((library) => library.id === libraryId);
+
+	if (!row) throw new Error("Expected the library to be listed");
+
+	return row;
+}
+
 test("a library answers exactly its core row without actions, scan, health or paths", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 	const { libraryId } = await insertLibraryWithPath("Core movies");
@@ -396,6 +412,129 @@ test("an unknown include name is refused with validation.invalid_include", async
 	const { libraryId } = await insertLibraryWithPath("Strict movies");
 
 	const response = await app.handle(libraryRequest(libraryId, "?include=secrets"));
+	const body = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(400);
+	expect(body.code).toBe("validation.invalid_include");
+});
+
+test("the library list answers exactly each library's core row without actions, scan, health or paths", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId } = await insertLibraryWithPath("List core movies");
+
+	const row = await listedLibrary(libraryId);
+
+	expect(Object.keys(row).toSorted().join(",")).toBe(
+		"artworkPolicy,createdAt,downloadsPolicy,icon,id,imageId,metadataLanguage,metadataRefreshPolicy,metadataStorageMode,name,nfoCaseInsensitive,nfoLookupDepth,recognitionStrategy,scanIgnorePatterns,scanMaxDepth,sidecarFlavor,subtitleStorageMode,trickplayAutoOnRefresh,trickplayStorageMode,type,updatedAt",
+	);
+	expect(row.id).toBe(libraryId);
+	expect(row.name).toBe("List core movies");
+	expect(row.type).toBe("movies");
+});
+
+test("the library list adds only the configured paths when include=paths asks for them", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId, root } = await insertLibraryWithPath("List paths movies");
+
+	const row = await listedLibrary(libraryId, "?include=paths");
+
+	expect(row.paths?.map((path) => path.path)).toEqual([root]);
+	expect(row).not.toHaveProperty("actions");
+	expect(row).not.toHaveProperty("scan");
+	expect(row).not.toHaveProperty("health");
+});
+
+test("the library list adds the manage decision for an administrator when include=actions asks for it", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId } = await insertLibraryWithPath("List actions movies");
+
+	const row = await listedLibrary(libraryId, "?include=actions");
+
+	expect(row.actions).toEqual({ manage: { allowed: true } });
+	expect(row).not.toHaveProperty("paths");
+	expect(row).not.toHaveProperty("scan");
+	expect(row).not.toHaveProperty("health");
+});
+
+test("the library list adds the path health the dedicated health route reports when include=health asks for it", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId } = await insertLibraryWithPath("List healthy movies");
+
+	const globalResponse = await app.handle(librariesListRequest("/health"));
+	const globalBody = (await globalResponse.json()) as { data: Array<NonNullable<LibraryBody["health"]>> };
+	const entry = globalBody.data.find((item) => item.libraryId === libraryId);
+
+	if (!entry) throw new Error("Expected the dedicated health route to report the library");
+
+	const row = await listedLibrary(libraryId, "?include=health");
+
+	expect(globalResponse.status).toBe(200);
+	expect(row.health).toEqual(entry);
+	expect(row).not.toHaveProperty("actions");
+	expect(row).not.toHaveProperty("paths");
+	expect(row).not.toHaveProperty("scan");
+});
+
+test("the library list answers scan null when include=scan asks and no scan is queued or running for the library", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId } = await insertLibraryWithPath("List idle movies");
+
+	const row = await listedLibrary(libraryId, "?include=scan");
+
+	expect(row.scan).toBeNull();
+	expect(row).not.toHaveProperty("actions");
+	expect(row).not.toHaveProperty("paths");
+	expect(row).not.toHaveProperty("health");
+});
+
+test("the library list adds the running scan the dedicated scan-progress route reports when include=scan asks for it", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId } = await insertLibraryWithPath("List scanning movies");
+	await insertWorkerOperations(db.client(), {
+		id: "scan-list-running",
+		type: "library-scanning",
+		referenceType: "library",
+		referenceId: libraryId,
+		status: "running",
+		progressPercent: 40,
+		scanPhase: "enqueueing",
+		totalFiles: 10,
+		analyzedFiles: 10,
+		changedFiles: 4,
+		skippedFiles: 6,
+		failedFiles: 0,
+		createdAt: new Date(1_000_000),
+	});
+
+	const globalResponse = await app.handle(librariesListRequest("/scan-progress"));
+	const globalBody = (await globalResponse.json()) as { data: Array<NonNullable<LibraryBody["scan"]>> };
+	const entry = globalBody.data.find((item) => item.libraryId === libraryId);
+
+	if (!entry) throw new Error("Expected the dedicated scan-progress route to report the library");
+
+	const row = await listedLibrary(libraryId, "?include=scan");
+
+	expect(globalResponse.status).toBe(200);
+	expect(row.scan).toEqual(entry);
+	expect(row).not.toHaveProperty("actions");
+	expect(row).not.toHaveProperty("paths");
+	expect(row).not.toHaveProperty("health");
+});
+
+test("the library list projects each row to the requested fields", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId } = await insertLibraryWithPath("List fields movies");
+
+	const row = await listedLibrary(libraryId, "?fields=id,name");
+
+	expect(Object.keys(row).toSorted().join(",")).toBe("id,name");
+	expect(row.name).toBe("List fields movies");
+});
+
+test("an unknown include name on the library list is refused with validation.invalid_include", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+
+	const response = await app.handle(librariesListRequest("?include=secrets"));
 	const body = (await response.json()) as { code: string };
 
 	expect(response.status).toBe(400);

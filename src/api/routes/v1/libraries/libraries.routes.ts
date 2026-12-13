@@ -6,6 +6,7 @@ import {
 	LibraryHealthResponseSchema,
 	LibraryIconResponseSchema,
 	LibraryImageResponseSchema,
+	LibraryListItemSchema,
 	LibraryScanAllResponseSchema,
 	LibraryScanCancelResponseSchema,
 	LibrarySortingSchema,
@@ -30,7 +31,7 @@ import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { sidecarAssetsService } from "@/modules/metadata-sidecars/sidecar-assets.service";
-import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
+import { libraryActions, toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { librariesService } from "@/services/libraries/libraries.service";
 import { LIBRARY_ICON_MAX_BYTES } from "@/services/libraries/library-icon.utils";
@@ -60,27 +61,36 @@ const NON_CORE_LIBRARY_KEYS = [
 const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
 
 /**
- * `GET /:libraryId` query: `fields` plus `include` with at most four names. The
- * names themselves are checked by the handler against `LIBRARY_INCLUDES`, so an
- * unknown one answers `validation.invalid_include` instead of a schema error.
+ * The shared `include` query: at most four names. The names themselves are
+ * checked by the handler against `LIBRARY_INCLUDES`, so an unknown one answers
+ * `validation.invalid_include` instead of a schema error.
  */
+const LibraryIncludeQuerySchema = t.Object({
+	include: t.Optional(
+		t.Union([
+			t.String({
+				minLength: 1,
+				maxLength: LIBRARY_INCLUDES.length * 64 + (LIBRARY_INCLUDES.length - 1),
+				pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${LIBRARY_INCLUDES.length - 1}}$`,
+			}),
+			t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
+				maxItems: LIBRARY_INCLUDES.length,
+			}),
+		]),
+	),
+});
+
+/** `GET /:libraryId` query: `fields` plus the shared `include`. */
 const LibraryByIdQuerySchema = t.Composite([
 	FieldsSchema,
 	t.Object({ siblings: t.Optional(t.BooleanString()) }),
-	t.Object({
-		include: t.Optional(
-			t.Union([
-				t.String({
-					minLength: 1,
-					maxLength: LIBRARY_INCLUDES.length * 64 + (LIBRARY_INCLUDES.length - 1),
-					pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${LIBRARY_INCLUDES.length - 1}}$`,
-				}),
-				t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
-					maxItems: LIBRARY_INCLUDES.length,
-				}),
-			]),
-		),
-	}),
+	LibraryIncludeQuerySchema,
+]);
+
+/** `GET /` query: pagination, `fields`, filters and sorting, plus the shared `include`. */
+const LibraryListQuerySchema = t.Composite([
+	listQuerySchema({ filters: LibraryFiltersSchema, sorting: LibrarySortingSchema }),
+	LibraryIncludeQuerySchema,
 ]);
 
 /**
@@ -97,21 +107,77 @@ const LibraryByIdResponseWithCountersSchema = ProjectedResponseSchema(
 	}),
 );
 
-/** The fragments the by-id read does not already carry: the current scan and the path health, each only when asked for. */
-async function libraryFragments(libraryId: string, included: ReadonlySet<string>): Promise<Record<string, unknown>> {
-	const fragment: Record<string, unknown> = {};
+/** The list response: the SDK list-item row, with the scan in the with-counters form. */
+const LibraryListItemWithCountersSchema = ProjectedResponseSchema(
+	t.Object({
+		...LibraryListItemSchema.properties,
+		scan: t.Optional(t.Union([LibraryScanProgressWithCountersSchema, t.Null()])),
+	}),
+);
+
+type LibraryScanProgressEntry = Awaited<ReturnType<typeof librariesService.getScanProgress>>["data"][number];
+type LibraryHealthEntry = Awaited<ReturnType<typeof librariesService.getHealth>>["data"][number];
+
+/** The current scans and path health, fetched once and mapped by library id, each only when asked for. */
+async function libraryFragmentMaps(included: ReadonlySet<string>): Promise<{
+	scanByLibraryId: Map<string, LibraryScanProgressEntry>;
+	healthByLibraryId: Map<string, LibraryHealthEntry>;
+}> {
 	const scanProgressPromise = included.has("scan") ? librariesService.getScanProgress() : undefined;
 	const healthPromise = included.has("health") ? librariesService.getHealth() : undefined;
 	const [scanProgress, health] = await Promise.all([scanProgressPromise, healthPromise]);
 
-	if (scanProgress) fragment.scan = scanProgress.data.find((scan) => scan.libraryId === libraryId) ?? null;
-	if (health) {
-		const entry = health.data.find((item) => item.libraryId === libraryId);
+	return {
+		scanByLibraryId: new Map((scanProgress?.data ?? []).map((scan) => [scan.libraryId, scan])),
+		healthByLibraryId: new Map((health?.data ?? []).map((item) => [item.libraryId, item])),
+	};
+}
+
+/** The fragments the by-id read does not already carry: the current scan and the path health, each only when asked for. */
+async function libraryFragments(libraryId: string, included: ReadonlySet<string>): Promise<Record<string, unknown>> {
+	const { scanByLibraryId, healthByLibraryId } = await libraryFragmentMaps(included);
+	const fragment: Record<string, unknown> = {};
+
+	if (included.has("scan")) fragment.scan = scanByLibraryId.get(libraryId) ?? null;
+	if (included.has("health")) {
+		const entry = healthByLibraryId.get(libraryId);
 
 		if (entry) fragment.health = entry;
 	}
 
 	return fragment;
+}
+
+/**
+ * One list row answers the core library row, restoring each fragment only on
+ * request — the shape the by-id route answers for one library.
+ */
+function libraryListRow(
+	entity: unknown,
+	included: ReadonlySet<string>,
+	scanByLibraryId: ReadonlyMap<string, LibraryScanProgressEntry>,
+	healthByLibraryId: ReadonlyMap<string, LibraryHealthEntry>,
+	actions: ReturnType<typeof libraryActions> | undefined,
+): Record<string, unknown> {
+	if (!isRecord(entity)) return {};
+
+	const result: Record<string, unknown> = { ...entity };
+
+	for (const key of NON_CORE_LIBRARY_KEYS) Reflect.deleteProperty(result, key);
+	if (!included.has("paths")) Reflect.deleteProperty(result, "paths");
+	if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
+
+	const libraryId = typeof entity.id === "string" ? entity.id : undefined;
+	const fragment: Record<string, unknown> = {};
+
+	if (libraryId !== undefined && included.has("scan")) fragment.scan = scanByLibraryId.get(libraryId) ?? null;
+	if (libraryId !== undefined && included.has("health")) {
+		const entry = healthByLibraryId.get(libraryId);
+
+		if (entry) fragment.health = entry;
+	}
+
+	return { ...result, ...(actions === undefined ? {} : { actions }), ...fragment };
 }
 
 export const librariesRoutes = new Elysia({
@@ -124,7 +190,7 @@ export const librariesRoutes = new Elysia({
 	.model({
 		"library.schema": ProjectedResponseSchema(LibraryDetailSchema),
 		"library.by-id.schema": LibraryByIdResponseWithCountersSchema,
-		"libraries.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(LibraryWithRelationsSchema)),
+		"libraries.paginated.schema": PaginatedResponseSchema(LibraryListItemWithCountersSchema),
 		"libraries.create.body": CreateLibrarySchema,
 		"libraries.update.body": UpdateLibrarySchema,
 		"libraries.order.body": t.Object({ libraryIds: t.Array(t.String({ minLength: 1 })) }),
@@ -148,16 +214,33 @@ export const librariesRoutes = new Elysia({
 				"Each library's paths as they are now: whether the path exists on disk, whether the filesystem watcher covers it, and when the library was last scanned.",
 		},
 	})
-	.get("/", async ({ query }) => await librariesService.getAll(query), {
-		query: listQuerySchema({ filters: LibraryFiltersSchema, sorting: LibrarySortingSchema }),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "libraries.paginated.schema" },
-		// Home-screen staple; stats/paths already have 60 s server caches, this
-		// trims repeat HTTP work. Library mutations bust it via the short TTL.
-		...cached({ maxAge: 15, private: true }),
-		detail: {
-			description: "Retrieve a paginated list of all media libraries defined in the system.",
+	.get(
+		"/",
+		async ({ query, user, profile }) => {
+			const included = parseMetadataIncludes(query.include, LIBRARY_INCLUDE_NAMES);
+			const [page, { scanByLibraryId, healthByLibraryId }] = await Promise.all([
+				librariesService.getAll(query),
+				libraryFragmentMaps(included),
+			]);
+			let actions: ReturnType<typeof libraryActions> | undefined;
+
+			if (included.has("actions")) actions = libraryActions(toResourceActionContext(user, profile, serverCapabilitiesService.get()));
+			const data = page.data.map((entity) => libraryListRow(entity, included, scanByLibraryId, healthByLibraryId, actions));
+
+			return { ...page, data };
 		},
-	})
+		{
+			query: LibraryListQuerySchema,
+			response: { ...ROUTE_ERRORS.AUTH, 200: "libraries.paginated.schema" },
+			// Home-screen staple; stats/paths already have 60 s server caches, this
+			// trims repeat HTTP work. Library mutations bust it via the short TTL.
+			...cached({ maxAge: 15, private: true }),
+			detail: {
+				description:
+					"Retrieve a paginated list of all media libraries defined in the system. Each row is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`) or its paths (`paths`). An unknown include value answers 400 `validation.invalid_include`.",
+			},
+		},
+	)
 	.post(
 		"/",
 		async ({ body, query, user, request, status }) =>
