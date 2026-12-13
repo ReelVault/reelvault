@@ -24,7 +24,14 @@ export class WorkerQueueService {
 
 		const { result } = await enqueueWithOperation(
 			{ type: workerId, reference: { type: "worker", id: workerId } },
-			(operationId) => workerJobRepository.enqueue(this.buildWorkerItemInput(workerId, data, { ...options, operationId }, definition)),
+			(operationId) =>
+				workerJobRepository.enqueue(
+					this.buildWorkerItemInput(workerId, data, { ...options, operationId }, definition),
+					// No caller-supplied operation: the helper just created this one,
+					// so the intake transaction need not re-select it. A supplied id
+					// keeps the full existence/cancellation validation.
+					options.operationId === undefined ? { knownOperationIds: [operationId] } : undefined,
+				),
 			{
 				operationId: options.operationId,
 				// A dedupe hit returns the *existing* row with its own operation.
@@ -56,7 +63,9 @@ export class WorkerQueueService {
 		if (entries.some((entry) => !entry.options?.operationId)) {
 			({ result: items } = await enqueueWithOperation(
 				{ type: workerId, reference: { type: "worker", id: workerId } },
-				(operationId) => workerJobRepository.enqueueMany(buildInputs(operationId), enqueueOptions),
+				// The shared operation was just created by the helper; entries that
+				// carry their own operation id are still validated inside the intake.
+				(operationId) => workerJobRepository.enqueueMany(buildInputs(operationId), { ...enqueueOptions, knownOperationIds: [operationId] }),
 				// Every entry losing the dedupe race leaves the shared operation with no items.
 				{ isAttached: anyAttachedToOperation },
 			));

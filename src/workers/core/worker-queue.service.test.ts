@@ -153,6 +153,67 @@ describe("WorkerQueueService.enqueue dedupe and batches", () => {
 	});
 });
 
+describe("WorkerQueueService.enqueue caller-supplied operations", () => {
+	test("refuses an enqueue under a caller-supplied operation that does not exist and stores no job", async () => {
+		const queue = new WorkerQueueService();
+
+		await expect(queue.enqueue("w-queue", {}, { operationId: "op-missing" })).rejects.toMatchObject({
+			category: "not_found",
+			code: "worker.operation_not_found",
+		});
+
+		expect(await db.client().select().from(schema.workerJobs)).toEqual([]);
+		expect(await db.client().select().from(schema.workerOperations)).toEqual([]);
+	});
+
+	test("refuses an enqueue under a caller-supplied operation that was cancelled and stores no job", async () => {
+		const queue = new WorkerQueueService();
+		await workerOperationRepository.create({ id: "op-cancelled", type: "test" });
+		await workerOperationRepository.requestCancel("op-cancelled");
+
+		await expect(queue.enqueue("w-queue", {}, { operationId: "op-cancelled" })).rejects.toMatchObject({
+			category: "conflict",
+			code: "worker.operation_cancelled",
+		});
+
+		expect(await db.client().select().from(schema.workerJobs)).toEqual([]);
+	});
+
+	test("rolls back the created shared operation when a mixed batch carries an unknown operation", async () => {
+		const queue = new WorkerQueueService();
+
+		await expect(
+			queue.enqueueMany("w-queue", [
+				{ id: "job-created", data: {} },
+				{ id: "job-external", data: {}, options: { operationId: "op-missing" } },
+			]),
+		).rejects.toMatchObject({ category: "not_found", code: "worker.operation_not_found" });
+
+		expect(await db.client().select().from(schema.workerJobs)).toEqual([]);
+		expect(await db.client().select().from(schema.workerOperations)).toEqual([]);
+	});
+
+	test("stores a mixed batch under the created shared operation and the caller-supplied one", async () => {
+		const queue = new WorkerQueueService();
+		await workerOperationRepository.create({ id: "op-ext", type: "test" });
+
+		const batch = await queue.enqueueMany("w-queue", [
+			{ id: "job-created", data: {} },
+			{ id: "job-ext-a", data: {}, options: { operationId: "op-ext" } },
+			{ id: "job-ext-b", data: {}, options: { operationId: "op-ext" } },
+		]);
+
+		const created = batch.find((item) => item.id === "job-created");
+		expect(created?.operationId).not.toBe("op-ext");
+		expect((await workerJobRepository.findItem("job-created"))?.operationId).toBe(created?.operationId);
+		expect((await workerJobRepository.findItem("job-ext-a"))?.operationId).toBe("op-ext");
+		expect((await workerJobRepository.findItem("job-ext-b"))?.operationId).toBe("op-ext");
+		expect((await workerOperationRepository.findById("op-ext"))?.totalItems).toBe(2);
+		if (!created?.operationId) throw new Error("Expected the created entry to carry the shared operation");
+		expect((await workerOperationRepository.findById(created.operationId))?.totalItems).toBe(1);
+	});
+});
+
 describe("WorkerQueueService cancellation", () => {
 	test("cancelJob cancels a pending job and nudges the poller", async () => {
 		const queue = new WorkerQueueService();

@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { workerJobRepository } from "./worker-jobs.repository";
 
@@ -82,4 +83,86 @@ test("with no registered workers returns nothing and runs no statement", async (
 
 	expect(await workerJobRepository.findPendingWorkerIdsAmong([], NOW)).toEqual([]);
 	expect(db.statements()).toBe(0);
+});
+
+function enqueueInput(id: string, operationId?: string) {
+	return {
+		id,
+		workerId: "w-intake",
+		operationId,
+		data: "{}",
+		priority: 0,
+		maxAttempts: 3,
+		backoffType: "fixed" as const,
+		backoffDelayMs: 0,
+		runAt: new Date(0),
+	};
+}
+
+describe("enqueueMany caller-created operations", () => {
+	test("stores a batch under a caller-created operation without re-reading it", async () => {
+		await workerOperationRepository.create({ id: "op-known", type: "test" });
+
+		db.reset();
+		const stored = await workerJobRepository.enqueueMany([enqueueInput("job-1", "op-known"), enqueueInput("job-2", "op-known")], {
+			knownOperationIds: ["op-known", "op-known"],
+		});
+
+		// One multi-row insert and one totals update: no operation read.
+		expect(db.statements()).toBe(2);
+		expect(stored.map((item) => item.id)).toEqual(["job-1", "job-2"]);
+		expect(await workerJobRepository.findItem("job-1")).toMatchObject({ operationId: "op-known", status: "pending" });
+		expect((await workerOperationRepository.findById("op-known"))?.totalItems).toBe(2);
+	});
+
+	test("rejects a batch whose unknown operation rides along with a caller-created one and inserts nothing", async () => {
+		await workerOperationRepository.create({ id: "op-known", type: "test" });
+
+		await expect(
+			workerJobRepository.enqueueMany([enqueueInput("job-known", "op-known"), enqueueInput("job-unknown", "op-missing")], {
+				knownOperationIds: ["op-known"],
+			}),
+		).rejects.toMatchObject({ category: "not_found", code: "worker.operation_not_found" });
+
+		expect(await workerJobRepository.findItem("job-known")).toBeUndefined();
+		expect(await workerJobRepository.findItem("job-unknown")).toBeUndefined();
+	});
+
+	test("rejects a cancelled caller-supplied operation riding along with a caller-created one and inserts nothing", async () => {
+		await workerOperationRepository.create({ id: "op-known", type: "test" });
+		await workerOperationRepository.create({ id: "op-cancelled", type: "test" });
+		await workerOperationRepository.requestCancel("op-cancelled");
+
+		await expect(
+			workerJobRepository.enqueueMany([enqueueInput("job-known", "op-known"), enqueueInput("job-cancelled", "op-cancelled")], {
+				knownOperationIds: ["op-known"],
+			}),
+		).rejects.toMatchObject({ category: "conflict", code: "worker.operation_cancelled" });
+
+		expect(await workerJobRepository.findItem("job-known")).toBeUndefined();
+		expect(await workerJobRepository.findItem("job-cancelled")).toBeUndefined();
+	});
+
+	test("refuses at claim a job enqueued under a caller-created operation cancelled in the gap", async () => {
+		await workerOperationRepository.create({ id: "op-gap", type: "test" });
+		await workerOperationRepository.requestCancel("op-gap");
+
+		const [stored] = await workerJobRepository.enqueueMany([enqueueInput("job-gap", "op-gap")], { knownOperationIds: ["op-gap"] });
+		expect(stored).toMatchObject({ operationId: "op-gap", status: "pending" });
+
+		const claimed = await workerJobRepository.claimNextBatch(
+			{ workerId: "w-intake", runnerId: "runner-gap", concurrency: 1, timeoutMs: 60_000, now: new Date() },
+			1,
+		);
+
+		expect(claimed).toEqual([]);
+		expect(await workerJobRepository.findItem("job-gap")).toMatchObject({ status: "cancelled" });
+	});
+
+	test("writes nothing for an empty batch that carries caller-created operations", async () => {
+		db.reset();
+
+		expect(await workerJobRepository.enqueueMany([], { knownOperationIds: ["op-known"] })).toEqual([]);
+		expect(db.statements()).toBe(0);
+	});
 });

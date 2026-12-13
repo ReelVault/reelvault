@@ -54,8 +54,19 @@ export const workerJobQueryMap: QueryMap<WorkerJobFilters, WorkerJobSorting> = {
 	defaults: JOB_SORT_DEFAULTS,
 };
 
-export async function enqueue(input: EnqueueWorkerItemInput): Promise<WorkerItem> {
-	const [item] = await enqueueMany([input]);
+export interface EnqueueManyOptions {
+	countOperationTotals?: boolean;
+	/**
+	 * Operation ids the caller created in this same call and already knows:
+	 * the batch validation does not re-select them. Only pass ids whose
+	 * existence and non-cancelled state this call established itself — an
+	 * operation cancelled in the gap is refused at claim time instead.
+	 */
+	knownOperationIds?: readonly string[] | undefined;
+}
+
+export async function enqueue(input: EnqueueWorkerItemInput, options: EnqueueManyOptions = {}): Promise<WorkerItem> {
+	const [item] = await enqueueMany([input], options);
 	// Empty result means the dedupe fetch-back found no active row either —
 	// the previously-active job went terminal mid-race, so the trigger cannot
 	// be satisfied right now (client retries); never a raw 500.
@@ -64,15 +75,12 @@ export async function enqueue(input: EnqueueWorkerItemInput): Promise<WorkerItem
 	return item;
 }
 
-export async function enqueueMany(
-	inputs: EnqueueWorkerItemInput[],
-	options: { countOperationTotals?: boolean } = {},
-): Promise<WorkerItem[]> {
+export async function enqueueMany(inputs: EnqueueWorkerItemInput[], options: EnqueueManyOptions = {}): Promise<WorkerItem[]> {
 	if (inputs.length === 0) return [];
 
 	return await databaseFactory.transaction(
 		async (tx) => {
-			await validateBatchRelations(inputs, tx);
+			await validateBatchRelations(inputs, tx, options.knownOperationIds);
 
 			const values = inputs.map((input) => ({
 				id: input.id,
@@ -241,10 +249,15 @@ export async function loadParentStatuses(
  * plus all task dependencies. Batched lookups: a "refresh everything" enqueue
  * references thousands of items but only a handful of distinct operations.
  */
-async function validateBatchRelations(inputs: EnqueueWorkerItemInput[], tx: DatabaseTransaction): Promise<void> {
+async function validateBatchRelations(
+	inputs: EnqueueWorkerItemInput[],
+	tx: DatabaseTransaction,
+	knownOperationIds?: readonly string[],
+): Promise<void> {
+	const known = knownOperationIds ? new Set(knownOperationIds) : undefined;
 	const operationIds = new Set<string>();
 	for (const input of inputs) {
-		if (input.operationId) operationIds.add(input.operationId);
+		if (input.operationId && !known?.has(input.operationId)) operationIds.add(input.operationId);
 	}
 
 	const operationRows = await mapChunked([...operationIds], (chunkIds) =>
