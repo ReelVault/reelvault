@@ -524,8 +524,10 @@ export class MemoryCache<T, K extends string = string> {
 		return true;
 	}
 
-	private isExpired(entry: CacheEntry<T, K>, now = Date.now()): boolean {
-		return entry.expiresAt !== Number.POSITIVE_INFINITY && now > entry.expiresAt;
+	private isExpired(entry: CacheEntry<T, K>, now?: number): boolean {
+		if (entry.expiresAt === Number.POSITIVE_INFINITY) return false;
+
+		return (now ?? Date.now()) > entry.expiresAt;
 	}
 
 	// Runs the batch loader for `keys`, registering a per-key pending promise

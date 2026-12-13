@@ -398,6 +398,102 @@ test("each value expires at the instant it carries, not at a shared TTL", () => 
 	expect(cache.get("future")).toBe(Number.MAX_SAFE_INTEGER);
 });
 
+test("an entry with an infinite expiry answers get, peek and has at any later time", () => {
+	try {
+		setSystemTime(new Date(1000));
+		const cache = new MemoryCache<number>({
+			ttlMs: -1,
+			maxSize: -1,
+			sweepIntervalMs: 0,
+			expiresAt: () => Number.POSITIVE_INFINITY,
+		});
+		cache.set("forever", 42);
+
+		setSystemTime(new Date(9_999_999_999_999));
+		expect(cache.get("forever")).toBe(42);
+		expect(cache.peek("forever")).toBe(42);
+		expect(cache.has("forever")).toBe(true);
+	} finally {
+		setSystemTime();
+	}
+});
+
+test("an entry is fresh at its exact expiry instant and expired one millisecond later", () => {
+	try {
+		setSystemTime(new Date(1000));
+		const seeded = (): MemoryCache<number> => {
+			const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: -1, sweepIntervalMs: 0, expiresAt: (value) => value });
+			cache.set("k", 1000);
+
+			return cache;
+		};
+
+		expect(seeded().get("k")).toBe(1000);
+		expect(seeded().peek("k")).toBe(1000);
+		expect(seeded().has("k")).toBe(true);
+
+		setSystemTime(new Date(1001));
+		expect(seeded().get("k")).toBeNull();
+		expect(seeded().peek("k")).toBeUndefined();
+		expect(seeded().has("k")).toBe(false);
+	} finally {
+		setSystemTime();
+	}
+});
+
+test("setting a key again refreshes its TTL from the new write", () => {
+	try {
+		setSystemTime(new Date(1000));
+		const cache = new MemoryCache<number>({ ttlMs: 100, maxSize: -1, sweepIntervalMs: 0 });
+		cache.set("a", 1);
+
+		setSystemTime(new Date(1090));
+		cache.set("a", 2);
+
+		setSystemTime(new Date(1180));
+		expect(cache.get("a")).toBe(2);
+		expect(cache.peek("a")).toBe(2);
+
+		setSystemTime(new Date(1190));
+		expect(cache.get("a")).toBe(2);
+
+		setSystemTime(new Date(1191));
+		expect(cache.has("a")).toBe(false);
+		expect(cache.size).toBe(0);
+	} finally {
+		setSystemTime();
+	}
+});
+
+test("a sweep at the exact expiry instant keeps the entry and drops it one millisecond later", () => {
+	try {
+		setSystemTime(new Date(1000));
+		const evicted: string[] = [];
+		const cache = new MemoryCache<number>({
+			ttlMs: 100,
+			maxSize: -1,
+			sweepIntervalMs: 1,
+			onEvict: (key, value) => {
+				evicted.push(`${key}=${value}`);
+			},
+		});
+		cache.set("a", 1);
+
+		setSystemTime(new Date(1100));
+		cache.set("b", 2);
+		expect(cache.keys()).toEqual(["a", "b"]);
+		expect(evicted).toEqual([]);
+
+		setSystemTime(new Date(1101));
+		cache.set("c", 3);
+		expect(cache.keys()).toEqual(["b", "c"]);
+		expect(evicted).toEqual(["a=1"]);
+		expect(cache.stats().evictions).toBe(1);
+	} finally {
+		setSystemTime();
+	}
+});
+
 test("a load that exceeds its deadline is evicted so the next caller can retry", async () => {
 	let calls = 0;
 	const cache = new MemoryCache<number>({ ttlMs: -1, maxSize: -1, loadTimeoutMs: 20 });
