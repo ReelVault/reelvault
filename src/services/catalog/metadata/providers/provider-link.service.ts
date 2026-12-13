@@ -13,6 +13,7 @@ import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-c
 import { metadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.runtime";
 import { syncSeasonsAndEpisodes } from "@/services/catalog/metadata/refresh/season-sync.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { CancellationError } from "@/utils/async/cancellation.utils";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
@@ -60,7 +61,6 @@ export async function rematch<F extends string>(
 			{
 				resourceType: "metadata_rematch",
 				persist: async (providerMetadata) => {
-					// awaits: sequential — the provider match is stored before the artwork is replaced from it
 					await metadataPersistenceRepository.rematchProviderMetadata({
 						metadataId,
 						type: existing.type,
@@ -70,11 +70,17 @@ export async function rematch<F extends string>(
 						lockedFields,
 					});
 
-					await imageProcessingService.replaceProviderArtwork(metadataId, unlockedArtwork(providerMetadata, lockedFields));
-
+					// Artwork replacement and season sync write disjoint owners (the
+					// title's own artwork slots vs season/episode rows), so they run
+					// together instead of the season sync idling behind the artwork
+					// downloads. Both settle before any failure is reported.
+					const phases: Array<Promise<unknown>> = [
+						imageProcessingService.replaceProviderArtwork(metadataId, unlockedArtwork(providerMetadata, lockedFields)),
+					];
 					if (existing.type === "tv_show" && providerMetadata.seasons) {
-						await syncSeasonsAndEpisodes(metadataId, providerMetadata.seasons);
+						phases.push(syncSeasonsAndEpisodes(metadataId, providerMetadata.seasons));
 					}
+					await settleRematchPhases(phases);
 				},
 				afterInvalidate: () => {
 					pluginEventBus.publish("metadata.saved", { metadataId });
@@ -83,6 +89,23 @@ export async function rematch<F extends string>(
 			},
 		);
 	});
+}
+
+/** Waits for every phase, then rethrows: one failure as-is, two as one aggregate. */
+async function settleRematchPhases(phases: Array<Promise<unknown>>): Promise<void> {
+	const settled = await Promise.allSettled(phases);
+	const failures: unknown[] = [];
+	for (const result of settled) {
+		if (result.status === "rejected") failures.push(result.reason);
+	}
+	if (failures.length === 1) throw failures[0];
+	if (failures.length === 2) {
+		const [first, second] = failures;
+		// One shared cancellation reported by both phases is a single
+		// failure, not two; preserve its identity instead of wrapping it.
+		if (first === second || (first instanceof CancellationError && second instanceof CancellationError)) throw first;
+		throw new AggregateError(failures, "Artwork replacement and season sync both failed");
+	}
 }
 
 /**

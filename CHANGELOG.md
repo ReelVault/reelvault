@@ -160,6 +160,7 @@
 
 ### Performance
 
+- **A rematch downloads artwork and syncs seasons side by side** – **183 → 92.4 ms** median with a 90 ms overlap; failures keep the documented allSettled form (single error rethrown, both aggregated).
 - **A playlist reorder updates positions in 100-row statements** – 500 rows **−39/40%**, 2,000 rows **−80/81%** (17.3 → 3.4 ms), with identical positions and duplicate handling.
 - **A write claims the queue lock synchronously when it is free** – **−0.13…−0.19 µs** per statement (~45% of the proxy overhead; ~26–38 ms per 200k-write scan here, ~3× on Pi-class CPU), with FIFO order and async context preserved.
 - **An offset page without an id field no longer re-runs its query for the cursor** – the id is selected internally and stripped from the rows: **352 → ~200 µs** at offset 10,000 (−43%), one statement instead of two, with identical pages and cursors.
