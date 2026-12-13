@@ -26,7 +26,7 @@ import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-or
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import { unique } from "@/utils/array/array.utils";
+import { splitCommaList, unique } from "@/utils/array/array.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isNotNullish, isRecord } from "@/utils/types/type.utils";
@@ -156,6 +156,7 @@ function memoDerived(
 	compute: () => Record<string, unknown>,
 ): Record<string, unknown>;
 function memoDerived(rows: ProfilePreferenceOverrideRows, key: "pins", compute: () => string[]): string[];
+function memoDerived(rows: ProfilePreferenceOverrideRows, key: "mutedNotificationTypes", compute: () => string[]): string[];
 function memoDerived(
 	rows: ProfilePreferenceOverrideRows,
 	key: "policies",
@@ -261,6 +262,23 @@ export class ProfilePreferencesRepository {
 		const parsed = memoDerived(overrides, "effectiveParsed", () => freezeDerived(parsePreferenceOverrides(overrides)));
 
 		return mergePreferenceOverrides(profileId, parsed);
+	}
+
+	/**
+	 * Muted notification types of this profile, derived from the cached override rows
+	 * alone: the stored value goes through its string codec (a blank value reads as
+	 * the "" default), then splits on commas with blanks and repeats dropped, exactly
+	 * as reading the effective preference did — without rebuilding every field.
+	 */
+	async getMutedNotificationTypes({ profileId }: { profileId: string }): Promise<string[]> {
+		const raw = await this.listByProfileId({ profileId });
+
+		return memoDerived(raw, "mutedNotificationTypes", () => {
+			const value: string | undefined = raw.mutedNotificationTypes;
+			const parsed = value === undefined ? null : parseProfilePreference("mutedNotificationTypes", value);
+
+			return freezeDerived(unique(splitCommaList(typeof parsed === "string" ? parsed : undefined)));
+		});
 	}
 
 	/** Pinned title ids of this profile; the JSON value is stored alongside its other preference overrides. */

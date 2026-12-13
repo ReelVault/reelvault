@@ -573,3 +573,58 @@ describe("profilePreferencesRepository: effective reads of cached rows", () => {
 		});
 	});
 });
+
+describe("profilePreferencesRepository: muted notification types", () => {
+	const mutedCases: Array<{ label: string; stored: string; expected: string[] }> = [
+		{ label: "a single muted type", stored: "system", expected: ["system"] },
+		{ label: "several muted types in stored order", stored: "system,new_episode", expected: ["system", "new_episode"] },
+		{ label: "duplicated muted types once", stored: "system,system,new_episode,system", expected: ["system", "new_episode"] },
+		{ label: "whitespace around muted types", stored: "  system ,  new_episode , system ,", expected: ["system", "new_episode"] },
+		{ label: "an unknown muted type verbatim", stored: "totally_unknown_type,system", expected: ["totally_unknown_type", "system"] },
+		{ label: "blank segments between muted types", stored: ",,system,,", expected: ["system"] },
+		{ label: "a whitespace-only stored value as no muted types", stored: "   ", expected: [] },
+		{ label: "an empty stored value as no muted types", stored: "", expected: [] },
+	];
+
+	test.each(mutedCases)("reads $label", async ({ stored, expected }) => {
+		await seedProfile("p-muted");
+		await databaseFactory.getClient().insert(schema.profilePreferenceOverrides).values({
+			profileId: "p-muted",
+			key: "mutedNotificationTypes",
+			value: stored,
+		});
+		const repository = createRepository();
+
+		expect(await repository.getMutedNotificationTypes({ profileId: "p-muted" })).toEqual(expected);
+		expect(await repository.getMutedNotificationTypes({ profileId: "p-muted" })).toEqual(expected);
+	});
+
+	test("reads no muted types for a profile without an override", async () => {
+		await seedProfile("p-muted-empty");
+		const repository = createRepository();
+
+		expect(await repository.getMutedNotificationTypes({ profileId: "p-muted-empty" })).toEqual([]);
+		expect(await repository.getMutedNotificationTypes({ profileId: "p-muted-empty" })).toEqual([]);
+	});
+
+	test("reads the replacement muted types after the stored override is replaced", async () => {
+		await seedProfile("p-muted-replaced");
+		await databaseFactory.getClient().insert(schema.profilePreferenceOverrides).values({
+			profileId: "p-muted-replaced",
+			key: "mutedNotificationTypes",
+			value: "system",
+		});
+		const repository = createRepository();
+
+		expect(await repository.getMutedNotificationTypes({ profileId: "p-muted-replaced" })).toEqual(["system"]);
+
+		await repository.applyUpdate({ profileId: "p-muted-replaced", body: { mutedNotificationTypes: "new_episode,library" } });
+
+		expect(await repository.getMutedNotificationTypes({ profileId: "p-muted-replaced" })).toEqual(["new_episode", "library"]);
+		expect(await repository.getMutedNotificationTypes({ profileId: "p-muted-replaced" })).toEqual(["new_episode", "library"]);
+
+		await repository.applyUpdate({ profileId: "p-muted-replaced", body: { mutedNotificationTypes: "" } });
+
+		expect(await repository.getMutedNotificationTypes({ profileId: "p-muted-replaced" })).toEqual([]);
+	});
+});

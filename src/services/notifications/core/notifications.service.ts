@@ -36,7 +36,6 @@ import {
 } from "@/services/notifications/delivery/notification-fanout.service";
 import { dispatchWebhookCatching } from "@/services/notifications/delivery/notification-webhook.service";
 import { assertPluginNotificationType, categoryForNotification } from "@/services/notifications/preferences/notification-categories.policy";
-import { parseMutedNotificationTypes } from "@/services/notifications/preferences/notification-mute.utils";
 import { dispatchPushCatching } from "@/services/notifications/push/push-delivery.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { detach } from "@/utils/async/promise.utils";
@@ -267,9 +266,7 @@ class NotificationsService {
 	private async mutedTypesFor(profileId?: string): Promise<string[]> {
 		if (!profileId) return [];
 
-		const preferences = await profilePreferencesRepository.getEffective({ profileId });
-
-		return parseMutedNotificationTypes(preferences.mutedNotificationTypes);
+		return await profilePreferencesRepository.getMutedNotificationTypes({ profileId });
 	}
 
 	async getAll(userId?: string, profileId?: string, unreadOnly = false, limit?: number): Promise<Notification[]> {
