@@ -7,6 +7,7 @@ import {
 	enc,
 	jsonOf,
 	jsonResponse,
+	moved,
 	nextUpRewrites,
 	notificationsQuery,
 	param,
@@ -264,4 +265,7 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 		to: () => ({ method: "POST", path: "/me/playback-sessions/bulk-delete", body: { all: true } }),
 		reply: closedSessionsReply,
 	},
+	// The separate artwork refreshes folded into the refresh body's `images` scope.
+	moved("POST", "/people/:personId/refresh-image", "/people/:personId/refresh", { body: () => ({ scope: "images" }) }),
+	moved("POST", "/episodes/:episodeId/refresh-image", "/episodes/:episodeId/refresh", { body: () => ({ scope: "images" }) }),
 ];

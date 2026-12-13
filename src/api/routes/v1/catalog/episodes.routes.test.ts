@@ -1,8 +1,10 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
+import { episodesService } from "@/services/catalog/episodes.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import {
 	insertEpisodes,
 	insertLibraries,
@@ -19,8 +21,13 @@ import { seasonsRoutes } from "./seasons.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(episodesRoutes).use(seasonsRoutes);
 const { client } = useTestDatabase();
+const stubs: MethodStub[] = [];
 
 afterAll(() => clearRateLimitBuckets());
+
+afterEach(() => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+});
 
 beforeEach(async () => {
 	clearRateLimitBuckets();
@@ -52,6 +59,18 @@ interface EpisodeBody {
 	mediaFiles?: Array<{ id: string }>;
 	state?: { status: string; progressPercent: number | null };
 	actions?: { play?: { allowed: boolean }; edit?: { allowed: boolean } };
+}
+
+function refreshRequest(path: string, body?: unknown): Request {
+	return new Request(`http://localhost${path}`, {
+		method: "POST",
+		headers: {
+			authorization: "Bearer test",
+			"x-profile-id": "profile-1",
+			...(body === undefined ? {} : { "content-type": "application/json" }),
+		},
+		body: body === undefined ? null : JSON.stringify(body),
+	});
 }
 
 test("an episode answers its core row without media files, state or actions", async () => {
@@ -137,4 +156,42 @@ test("a season still answers its full row", async () => {
 
 	expect(response.status).toBe(200);
 	expect(body).toEqual(expect.objectContaining({ id: "season-1", metadataId: "show-1", seasonNumber: 1 }));
+});
+
+test("an images-scope refresh calls refreshImage instead of refresh", async () => {
+	stubs.push(stubSignedInSession("user-1", "admin"));
+	const allRefresh = stubMethod(episodesService, "refresh", async () => await episodesService.getById("e-1"));
+	const imageRefresh = stubMethod(episodesService, "refreshImage", async () => await episodesService.getById("e-1"));
+	stubs.push(allRefresh, imageRefresh);
+
+	const response = await app.handle(refreshRequest("/episodes/e-1/refresh", { scope: "images" }));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe("e-1");
+	expect(imageRefresh.calls).toEqual([["e-1"]]);
+	expect(allRefresh.calls).toEqual([]);
+});
+
+test("an all-scope refresh calls refresh instead of refreshImage", async () => {
+	stubs.push(stubSignedInSession("user-1", "admin"));
+	const allRefresh = stubMethod(episodesService, "refresh", async () => await episodesService.getById("e-1"));
+	const imageRefresh = stubMethod(episodesService, "refreshImage", async () => await episodesService.getById("e-1"));
+	stubs.push(allRefresh, imageRefresh);
+
+	const response = await app.handle(refreshRequest("/episodes/e-1/refresh", { scope: "all" }));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe("e-1");
+	expect(allRefresh.calls).toEqual([["e-1"]]);
+	expect(imageRefresh.calls).toEqual([]);
+});
+
+test("the separate refresh-image route is gone", async () => {
+	stubs.push(stubSignedInSession("user-1", "admin"));
+
+	const response = await app.handle(refreshRequest("/episodes/e-1/refresh-image"));
+
+	expect(response.status).toBe(404);
 });

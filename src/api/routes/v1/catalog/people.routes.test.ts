@@ -1,9 +1,11 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { peopleService } from "@/services/catalog/people.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertGenres, insertPeople, insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { genreRoutes } from "./genres.routes";
@@ -11,8 +13,13 @@ import { peopleRoutes } from "./people.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(peopleRoutes).use(genreRoutes);
 const { client } = useTestDatabase();
+const stubs: MethodStub[] = [];
 
 afterAll(() => clearRateLimitBuckets());
+
+afterEach(() => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+});
 
 beforeEach(async () => {
 	clearRateLimitBuckets();
@@ -40,6 +47,18 @@ interface PersonBody {
 	name: string;
 	imageId: string | null;
 	image?: { id: string; localPath: string; contentType: string } | null;
+}
+
+function refreshRequest(path: string, body?: unknown): Request {
+	return new Request(`http://localhost${path}`, {
+		method: "POST",
+		headers: {
+			authorization: "Bearer test",
+			"x-profile-id": "profile-1",
+			...(body === undefined ? {} : { "content-type": "application/json" }),
+		},
+		body: body === undefined ? null : JSON.stringify(body),
+	});
 }
 
 test("a person answers exactly its core row without the image", async () => {
@@ -142,4 +161,42 @@ test("a genre still answers its full row", async () => {
 	expect(Object.keys(body).toSorted().join(",")).toBe("createdAt,id,name,stableKey,updatedAt");
 	expect(body.id).toBe("genre-1");
 	expect(body.name).toBe("Drama");
+});
+
+test("an images-scope refresh calls refreshImage instead of refresh", async () => {
+	stubs.push(stubSignedInSession("user-1", "admin"));
+	const allRefresh = stubMethod(peopleService, "refresh", async () => await peopleService.getById("p-1"));
+	const imageRefresh = stubMethod(peopleService, "refreshImage", async () => await peopleService.getById("p-1"));
+	stubs.push(allRefresh, imageRefresh);
+
+	const response = await app.handle(refreshRequest("/people/p-1/refresh", { scope: "images" }));
+	const body = (await response.json()) as PersonBody;
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe("p-1");
+	expect(imageRefresh.calls).toEqual([["p-1"]]);
+	expect(allRefresh.calls).toEqual([]);
+});
+
+test("an all-scope refresh calls refresh instead of refreshImage", async () => {
+	stubs.push(stubSignedInSession("user-1", "admin"));
+	const allRefresh = stubMethod(peopleService, "refresh", async () => await peopleService.getById("p-1"));
+	const imageRefresh = stubMethod(peopleService, "refreshImage", async () => await peopleService.getById("p-1"));
+	stubs.push(allRefresh, imageRefresh);
+
+	const response = await app.handle(refreshRequest("/people/p-1/refresh", { scope: "all" }));
+	const body = (await response.json()) as PersonBody;
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe("p-1");
+	expect(allRefresh.calls).toEqual([["p-1"]]);
+	expect(imageRefresh.calls).toEqual([]);
+});
+
+test("the separate refresh-image route is gone", async () => {
+	stubs.push(stubSignedInSession("user-1", "admin"));
+
+	const response = await app.handle(refreshRequest("/people/p-1/refresh-image"));
+
+	expect(response.status).toBe(404);
 });

@@ -102,8 +102,7 @@ export const episodesRoutes = createRefreshableCatalogResourceRoutes({
 		refreshImage: (id) => episodesService.refreshImage(id),
 		refreshMany: (ids) => episodesService.refreshMany(ids),
 		descriptions: {
-			refresh: "Refresh episode metadata and download thumbnail if missing.",
-			refreshImage: "Force download and replace episode thumbnail.",
+			refresh: "Refresh an episode: `scope: all` refreshes the record and its artwork, `scope: images` only the artwork.",
 			refreshMany: "Refresh up to 50 episodes in turn. Each id reports its own outcome, so one failure does not stop the others.",
 		},
 	},

@@ -25,6 +25,7 @@
 - **The watched history is core by default** - `GET /me/watched-history` returns the history row and adds its metadata, episode, season or backdrop only when `include` asks for them.
 - **Playback commands are a session action** - `POST /playback-sessions/:id/commands` replaces `/events/playback-sessions/:id/command`, and the old path stays served for 1.6 clients.
 - **A title refresh is one queued action** - `POST /metadata/:id/refresh` takes `scope: all | images` and answers the queued operation, replacing the image-only and admin refresh routes.
+- **A catalog refresh takes a scope** - `POST /people/:id/refresh` and `POST /episodes/:id/refresh` take `{ scope: all | images }`, replacing `/refresh-image`, and the old paths stay served for 1.6 clients.
 - **The title progress is core by default** - `GET /me/playback-progress` returns the status and counts and adds the per-file or per-episode progress only when `include` asks for them.
 - **The downloads list is core by default** - `GET /me/downloads` returns the job row and adds its pin and display fields only when `include=display` asks for them.
 - **Announcement writes are one upsert** - `PUT /admin/announcement` creates or patches the banner, replacing `POST`, and the old path stays served for 1.6 clients.

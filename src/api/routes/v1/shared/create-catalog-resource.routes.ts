@@ -2,6 +2,7 @@ import {
 	BulkRefreshIdsBodySchema,
 	type BulkRefreshResult,
 	BulkRefreshResultSchema,
+	CatalogRefreshBodySchema,
 	PaginatedResponseSchema,
 	ProjectedResponseSchema,
 } from "@reelvault/sdk/common";
@@ -44,7 +45,7 @@ export interface CatalogResourceRefresh {
 	/** Refreshes many entities, one by one. */
 	refreshMany: (ids: string[]) => Promise<BulkRefreshResult>;
 	/** The route descriptions, which name the resource in prose. */
-	descriptions: { refresh: string; refreshImage: string; refreshMany: string };
+	descriptions: { refresh: string; refreshMany: string };
 }
 
 /** The caller facts a detail-include augmentation may read. */
@@ -265,32 +266,19 @@ export function createRefreshableCatalogResourceRoutes<TFilters extends TSchema,
 	return createCatalogResourceRoutes(options)
 		.post(
 			`/:${paramKey}/refresh`,
-			async ({ params }) => {
+			async ({ params, body }) => {
 				const id = params[paramKey];
 				assertPresent(id, "Catalog resource route id is missing");
+				if (body.scope === "images") return await refreshImage(id);
 				return await refresh(id);
 			},
 			{
 				adminOnly: true,
 				rateLimit: routeLimit(`${options.name}-refresh`, 30),
 				params: options.params,
-				response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: detailModel },
+				body: CatalogRefreshBodySchema,
+				response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: detailModel },
 				detail: { description: descriptions.refresh },
-			},
-		)
-		.post(
-			`/:${paramKey}/refresh-image`,
-			async ({ params }) => {
-				const id = params[paramKey];
-				assertPresent(id, "Catalog resource route id is missing");
-				return await refreshImage(id);
-			},
-			{
-				adminOnly: true,
-				rateLimit: routeLimit(`${options.name}-refresh-image`, 30),
-				params: options.params,
-				response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: detailModel },
-				detail: { description: descriptions.refreshImage },
 			},
 		)
 		.post("/bulk-refresh", async ({ body }) => await refreshMany(body.ids), {

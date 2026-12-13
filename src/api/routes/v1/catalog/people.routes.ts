@@ -47,8 +47,7 @@ export const peopleRoutes = createRefreshableCatalogResourceRoutes({
 		refreshImage: (id) => peopleService.refreshImage(id),
 		refreshMany: (ids) => peopleService.refreshMany(ids),
 		descriptions: {
-			refresh: "Refresh person details and download profile image if missing.",
-			refreshImage: "Force download and replace person profile image.",
+			refresh: "Refresh a person: `scope: all` refreshes the record and its artwork, `scope: images` only the artwork.",
 			refreshMany: "Refresh up to 50 people in turn. Each id reports its own outcome, so one failure does not stop the others.",
 		},
 	},

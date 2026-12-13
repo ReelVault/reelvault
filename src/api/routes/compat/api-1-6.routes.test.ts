@@ -18,6 +18,7 @@ import {
 	insertMetadata,
 	insertMetadataProviders,
 	insertNotifications,
+	insertPeople,
 	insertProfiles,
 	insertProviders,
 	insertUsers,
@@ -600,6 +601,18 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(response.status).toBe(200);
 	expect(response.headers.get("deprecation")).toBe("true");
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
+});
+
+test("the 1.6 person refresh-image route refreshes the artwork through the refresh body", async () => {
+	const cookie = await signInLegacyAdmin("admin-person", "profile-admin-person", "admin-person-test");
+	await insertPeople(client(), { id: "p-1", stableKey: "person:ann", name: "Ann" });
+
+	const response = await legacy("POST", "/people/p-1/refresh-image", undefined, cookie);
+	const body = (await response.json()) as { id: string; name: string };
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe("p-1");
+	expect(body.name).toBe("Ann");
 });
 
 test("the 1.6 announcement create answers from the 1.7 PUT upsert with the same body and a deprecation flag", async () => {
