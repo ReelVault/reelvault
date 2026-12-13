@@ -1,12 +1,21 @@
 import { isRecord } from "@/utils/types/type.utils";
-import { type Composed, enc, moved, type Rewrite, successReply, withBody } from "./api-1-6.utils";
+import { type Composed, enc, jsonOf, jsonResponse, moved, type Rewrite, successReply, withBody } from "./api-1-6.utils";
 import { composeDashboardView } from "./api-1-6-dashboard.utils";
 
 const DRY_RUN = withBody({ dryRun: true });
 
+/** 1.6 answered `{ user, profiles }`; 1.7 answers the user row with its `profiles` fragment beside it. */
+async function userFullReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const { profiles, ...user } = await jsonOf(response);
+
+	return jsonResponse({ user, profiles: Array.isArray(profiles) ? profiles : [] });
+}
+
 /** The 1.6 admin routes of accounts, jobs, system diagnostics, settings, updates and storage. */
 export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	// Accounts and access.
+	moved("GET", "/admin/users/:userId/full", "/admin/users/:userId", { query: () => ({ include: "profiles" }), reply: userFullReply }),
 	moved("GET", "/admin/users/:userId/sessions", "/admin/sessions", {
 		query: (p) => ({ ...Object.fromEntries(p.query), userId: p.params.userId ?? "" }),
 	}),

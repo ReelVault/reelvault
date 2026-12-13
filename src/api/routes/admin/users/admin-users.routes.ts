@@ -3,7 +3,6 @@ import {
 	AdminCreateUserSchema,
 	AdminSetUserPasswordSchema,
 	AdminUpdateUserProfileSchema,
-	AdminUserFullSchema,
 	AdminUserProfileSchema,
 	AdminUserSchema,
 	AdminUserSessionsPageSchema,
@@ -134,15 +133,6 @@ export const adminUsersRoutes = adminShell()
 			},
 		},
 	)
-	.get("/users/:userId/full", async ({ params, user }) => await adminUsersService.getByIdWithProfiles(params.userId, actionViewer(user)), {
-		rateLimit: routeLimit("admin-users-get-full", 120),
-		params: UserIdParams,
-		response: {
-			...ROUTE_ERRORS.ADMIN_NOT_FOUND,
-			200: AdminUserFullSchema,
-		},
-		detail: { description: "Retrieve user account and profiles in one call." },
-	})
 	.get("/sessions", async ({ query }) => await adminUsersService.getSessions(query.userId, query), {
 		query: t.Composite([
 			t.Object({ userId: t.String({ description: "The account whose sessions are listed." }) }),

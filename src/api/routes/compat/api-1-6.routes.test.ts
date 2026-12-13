@@ -104,6 +104,31 @@ test("a legacy answer is flagged as deprecated", async () => {
 	expect(response.headers.get("deprecation")).toBe("true");
 });
 
+test("the 1.6 full user read answers the user with its profiles", async () => {
+	await insertUsers(client(), {
+		id: "admin-full",
+		name: "Admin Full",
+		email: "admin-full@example.com",
+		emailVerified: true,
+		role: "admin",
+	});
+	await insertProfiles(client(), { id: "profile-full", userId: "admin-full", name: "Admin Full" });
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession("admin-full", "admin"));
+	// A session token of its own: the session resolver caches by token, and user-1 already used "test".
+	const cookie = "better-auth.session_token=admin-full-test; current_profile_id=profile-full";
+
+	const response = await legacy("GET", "/admin/users/user-1/full", undefined, cookie);
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(body.user.id).toBe("user-1");
+	expect(body.user.email).toBe("viewer@example.com");
+	expect(body.profiles.map((profile: { id: string }) => profile.id).toSorted()).toEqual(["profile-1", "profile-pin"]);
+	expect(body.profiles.map((profile: { name: string }) => profile.name).toSorted()).toEqual(["Default", "Guarded"]);
+});
+
 test("a legacy route refuses an unauthenticated caller like its 1.7 route does", async () => {
 	const response = await legacy("GET", "/notifications/unread-count", undefined, null);
 

@@ -2,6 +2,7 @@
 
 ### Features
 
+- **The full admin user read is the user with profiles** - `GET /admin/users/:id/full` is gone and `GET /admin/users/:id?include=profiles` replaces it; 1.6 clients keep the old path through the compatibility layer.
 - **A profile is core by default** - `GET /me/profiles/:id` returns the profile row and adds each related part only when `include` asks for it.
 - **A user is core by default** - `GET /admin/users/:id` returns the user row and adds its profiles only when `include` asks for them.
 - **A plugin is core by default** - `GET /plugins/:id` returns the plugin row and adds each related part only when `include` asks for it.
