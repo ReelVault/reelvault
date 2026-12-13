@@ -2,6 +2,7 @@ import { watch } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { file } from "bun";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
+import { CancellationError } from "@/utils/async/cancellation.utils";
 import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -307,6 +308,21 @@ function takeNextSemaphoreWaiter(bulk: SemaphoreLane, priority: SemaphoreLane): 
 	return takeSemaphoreLane(priority);
 }
 
+/**
+ * The reason an aborted wait settles with. A default `AbortError` (client disconnect, Bun's
+ * "connection was closed") is expected cancellation flow, so it becomes a `CancellationError`;
+ * a caller-supplied reason keeps its identity.
+ */
+function signalAbortReason(signal: AbortSignal): unknown {
+	const reason: unknown = signal.reason;
+	if (reason instanceof CancellationError) return reason;
+	if (typeof reason === "object" && reason !== null && "name" in reason && reason.name === "AbortError") {
+		return new CancellationError();
+	}
+
+	return reason ?? new Error("Operation aborted");
+}
+
 export function createSemaphore(maxConcurrency: number | (() => number)) {
 	const getMax = () => (typeof maxConcurrency === "function" ? maxConcurrency() : maxConcurrency);
 	let active = 0;
@@ -332,7 +348,7 @@ export function createSemaphore(maxConcurrency: number | (() => number)) {
 
 	const acquireWithPriority = async (signal: AbortSignal | undefined, priority: boolean): Promise<void> => {
 		if (signal?.aborted) {
-			throw signal.reason ?? new Error("Operation aborted");
+			throw signalAbortReason(signal);
 		}
 
 		// The dynamic max may have risen since the last release: drain queued
@@ -365,7 +381,7 @@ export function createSemaphore(maxConcurrency: number | (() => number)) {
 					const index = lane.waiters.indexOf(waiter);
 					if (index !== -1) {
 						lane.waiters[index] = undefined;
-						reject(signal.reason ?? new Error("Operation aborted"));
+						reject(signalAbortReason(signal));
 					}
 				};
 				signal.addEventListener("abort", onAbort, { once: true });
@@ -382,7 +398,7 @@ export function createSemaphore(maxConcurrency: number | (() => number)) {
 		await acquireWithPriority(signal, priority);
 		try {
 			if (signal?.aborted) {
-				throw signal.reason ?? new Error("Operation aborted");
+				throw signalAbortReason(signal);
 			}
 
 			return await operation();

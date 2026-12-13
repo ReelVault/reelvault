@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BunFile, file, write } from "bun";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
+import { CancellationError } from "./cancellation.utils";
 import { createSemaphore, mapConcurrent, PromiseTimeoutError, raceWithAbort, waitForFile, withTimeoutIfThenable } from "./promise.utils";
 
 describe("mapConcurrent", () => {
@@ -471,6 +472,27 @@ describe("createSemaphore", () => {
 		await next;
 		expect(nextAcquired).toBe(true);
 		sem.release();
+	});
+
+	test("a default abort while queued settles as a cancellation, not the raw AbortError", async () => {
+		const sem = createSemaphore(1);
+		await sem.acquire();
+
+		const controller = new AbortController();
+		const queued = sem.acquire(controller.signal);
+		controller.abort();
+
+		await expect(queued).rejects.toBeInstanceOf(CancellationError);
+		sem.release();
+	});
+
+	test("a default abort before acquiring settles as a cancellation, not the raw AbortError", async () => {
+		const sem = createSemaphore(1);
+		const controller = new AbortController();
+		controller.abort();
+
+		await expect(sem.acquire(controller.signal)).rejects.toBeInstanceOf(CancellationError);
+		expect(sem.activeCount).toBe(0);
 	});
 
 	test("run executes and releases cleanly", async () => {
