@@ -86,6 +86,7 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	{ method: "POST", from: "/admin/refresh-metadata", run: refreshMetadataLegacy },
 	moved("GET", "/admin/logs/files", "/admin/log-files"),
 	// Settings previews are dry runs of the real action.
+	moved("POST", "/admin/announcement", "/admin/announcement", { as: "PUT" }),
 	moved("POST", "/admin/settings/import/preview", "/admin/settings/import", { body: DRY_RUN }),
 	moved("POST", "/admin/settings/reset/preview", "/admin/settings/reset", { body: DRY_RUN }),
 	// Storage: backups, trickplay, derivatives, downloads.

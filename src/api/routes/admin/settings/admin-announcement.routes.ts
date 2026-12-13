@@ -18,7 +18,6 @@ const UpdateAnnouncementBodySchema = t.Partial(CreateAnnouncementBodySchema);
 export const adminAnnouncementRoutes = adminShell()
 	.model({
 		"admin.announcement": t.Nullable(AnnouncementSchema),
-		"admin.createAnnouncement": CreateAnnouncementBodySchema,
 		"admin.updateAnnouncement": UpdateAnnouncementBodySchema,
 	})
 	.get(
@@ -36,20 +35,13 @@ export const adminAnnouncementRoutes = adminShell()
 			},
 		},
 	)
-	.post("/announcement", async ({ body, actor }) => await announcementService.save(body, actor), {
-		rateLimit: routeLimit("admin-announcement-create", 30),
-		body: "admin.createAnnouncement",
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: AnnouncementSchema },
-		detail: {
-			description: "Create or replace the announcement banner. The server assigns its id and updatedAt.",
-		},
-	})
 	.put("/announcement", async ({ body, actor }) => await announcementService.save(body, actor), {
 		rateLimit: routeLimit("admin-announcement-update", 30),
 		body: "admin.updateAnnouncement",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: AnnouncementSchema },
 		detail: {
-			description: "Patch the announcement banner: a null link clears it and an omitted field keeps its value.",
+			description:
+				"Create the announcement banner when none exists and patch it when one does: a null link clears it and an omitted field keeps its value. The server validates level and link and assigns its id and updatedAt.",
 		},
 	})
 	.delete(

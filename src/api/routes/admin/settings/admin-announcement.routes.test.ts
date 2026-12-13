@@ -41,7 +41,7 @@ function announcementRequest(method: "GET" | "POST" | "PUT" | "DELETE", body?: u
 async function createBanner(): Promise<void> {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 	const response = await app.handle(
-		announcementRequest("POST", { title: "Maintenance", message: "Back at 10", level: "warning", active: true }),
+		announcementRequest("PUT", { title: "Maintenance", message: "Back at 10", level: "warning", active: true }),
 	);
 	expect(response.status).toBe(200);
 }
@@ -52,11 +52,11 @@ test("the announcement endpoint rejects unauthenticated requests", async () => {
 	expect(response.status).toBe(401);
 });
 
-test("an admin creates the banner through POST", async () => {
+test("an admin creates the banner through PUT when none exists", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
 	const response = await app.handle(
-		announcementRequest("POST", {
+		announcementRequest("PUT", {
 			title: "Maintenance",
 			message: "Back at 10",
 			link: "https://reelvault.org/status",
@@ -99,7 +99,7 @@ test("PUT toggles active without changing the other fields", async () => {
 test("PUT with a null link clears the call to action", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 	await app.handle(
-		announcementRequest("POST", {
+		announcementRequest("PUT", {
 			title: "Maintenance",
 			message: "Back at 10",
 			link: "https://reelvault.org/status",
@@ -128,22 +128,22 @@ test("DELETE removes the banner and GET then reports none", async () => {
 	expect(await systemSettingsRepository.list()).toEqual([]);
 });
 
-test("POST accepts a root-relative link", async () => {
+test("PUT accepts a root-relative link", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
 	const response = await app.handle(
-		announcementRequest("POST", { title: "News", message: "Hello", link: "/admin/settings", level: "info", active: true }),
+		announcementRequest("PUT", { title: "News", message: "Hello", link: "/admin/settings", level: "info", active: true }),
 	);
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toMatchObject({ link: "/admin/settings" });
 });
 
-test("POST refuses a script link", async () => {
+test("PUT refuses a script link", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
 	const response = await app.handle(
-		announcementRequest("POST", { title: "News", message: "Hello", link: SCRIPT_URL, level: "info", active: true }),
+		announcementRequest("PUT", { title: "News", message: "Hello", link: SCRIPT_URL, level: "info", active: true }),
 	);
 
 	expect(response.status).toBe(400);
@@ -151,12 +151,12 @@ test("POST refuses a script link", async () => {
 	expect(await systemSettingsRepository.list()).toEqual([]);
 });
 
-test("POST refuses protocol-relative, data, backslash and over-long links", async () => {
+test("PUT refuses protocol-relative, data, backslash and over-long links", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
 	const rejected = ["//evil.example", "data:text/html,hello", String.raw`/admin\settings`, `/${"a".repeat(2048)}`];
 	for (const link of rejected) {
-		const response = await app.handle(announcementRequest("POST", { title: "News", message: "Hello", link, level: "info", active: true }));
+		const response = await app.handle(announcementRequest("PUT", { title: "News", message: "Hello", link, level: "info", active: true }));
 
 		expect(response.status).toBe(400);
 		expect(await response.json()).toMatchObject({ code: "announcement.invalid_link" });
@@ -165,12 +165,21 @@ test("POST refuses protocol-relative, data, backslash and over-long links", asyn
 	expect(await systemSettingsRepository.list()).toEqual([]);
 });
 
-test("POST refuses an unknown level", async () => {
+test("PUT refuses an unknown level", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
-	const response = await app.handle(announcementRequest("POST", { title: "News", message: "Hello", level: "notice", active: true }));
+	const response = await app.handle(announcementRequest("PUT", { title: "News", message: "Hello", level: "notice", active: true }));
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "announcement.invalid_level" });
+	expect(await systemSettingsRepository.list()).toEqual([]);
+});
+
+test("the banner write is not answered on POST", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+
+	const response = await app.handle(announcementRequest("POST", { title: "News", message: "Hello", level: "info", active: true }));
+
+	expect(response.status).toBe(404);
 	expect(await systemSettingsRepository.list()).toEqual([]);
 });

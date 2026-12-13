@@ -585,3 +585,25 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(response.headers.get("deprecation")).toBe("true");
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
+
+test("the 1.6 announcement create answers from the 1.7 PUT upsert with the same body and a deprecation flag", async () => {
+	const cookie = await signInLegacyAdmin("admin-announce", "profile-admin-announce", "admin-announce-test");
+
+	const response = await legacy(
+		"POST",
+		"/admin/announcement",
+		{ title: "Maintenance", message: "Back at 10", link: "https://reelvault.org/status", level: "warning", active: true },
+		cookie,
+	);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toMatchObject({
+		id: "announcement",
+		title: "Maintenance",
+		message: "Back at 10",
+		link: "https://reelvault.org/status",
+		level: "warning",
+		active: true,
+	});
+});
