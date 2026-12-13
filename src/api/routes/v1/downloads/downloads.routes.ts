@@ -73,7 +73,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		"/",
 		async ({ query, profile, user }) => {
 			const included = parseMetadataIncludes(query.include, DOWNLOADS_LIST_INCLUDE_NAMES);
-			const page = await downloadsService.list(requireProfileId(profile), query, getPermissions(user));
+			const page = await downloadsService.list(requireProfileId(profile), query, getPermissions(user), included);
 
 			return { ...page, data: page.data.map((row) => pruneDownloadsRow(row, included)) };
 		},
@@ -224,7 +224,10 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		"/:jobId",
 		async ({ params, query, profile, user }) => {
 			const included = parseMetadataIncludes(query.include, DOWNLOADS_LIST_INCLUDE_NAMES);
-			const view = await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile), getPermissions(user));
+			const view = await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile), getPermissions(user), {
+				included,
+				fields: query.fields,
+			});
 			if (view === null) {
 				throw new DomainError("not_found", "Download was not found", { code: "downloads.not_found", params: { jobId: params.jobId } });
 			}

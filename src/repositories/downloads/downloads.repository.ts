@@ -1,4 +1,4 @@
-import type { AdminDownloadJobsQuery, MetadataType } from "@reelvault/sdk/common";
+import type { AdminDownloadJobsQuery } from "@reelvault/sdk/common";
 import { and, asc, count, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import type { DownloadQuality, DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -6,13 +6,16 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { anyOf, filterEquals, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
-import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
+import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { isUniqueConflict } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
 import { findPathsByIds } from "@/repositories/media/media-files/queries.reader";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { parseDateBound } from "@/utils/time/time.utils";
 import { findExistingQualityPairsByProfileAndMedia } from "./downloads-adoption.reader";
+import { type DownloadProfilePageQuery, type DownloadProfilePageRow, findDownloadsProfilePage } from "./downloads-profile-page.reader";
+
+export type { DownloadProfilePageQuery, DownloadProfilePageRow };
 
 export type DownloadRow = typeof schema.downloads.$inferSelect;
 type DownloadInsert = Pick<
@@ -172,68 +175,7 @@ async function insertDownloadRow(values: DownloadInsert, tx: DatabaseTransaction
 	return row;
 }
 
-export interface DownloadProfilePageQuery {
-	profileId: string;
-	id?: string | undefined;
-	limit: number;
-	offset: number;
-	status?: DownloadStatus | undefined;
-	type?: "movie" | "series" | undefined;
-	sortBy?: "createdAt" | "title" | "size" | "status" | "fileName" | undefined;
-	sortOrder?: "asc" | "desc" | undefined;
-	q?: string | undefined;
-}
-
-/** A job plus the title/episode facts the downloads page needs to label it. */
-export type DownloadProfilePageRow = DownloadRow & {
-	metadataId: string | null;
-	mediaType: MetadataType | null;
-	title: string | null;
-	seasonNumber: number | null;
-	episodeNumber: number | null;
-	episodeTitle: string | null;
-};
-
-const PROFILE_SORT_COLUMNS = {
-	createdAt: downloads.table.createdAt,
-	title: schema.metadata.title,
-	size: downloads.table.sizeBytes,
-	status: downloads.table.status,
-	fileName: downloads.table.fileName,
-} as const;
-
 const downloadColumns = getTableColumns(downloads.table);
-
-const profilePageColumns = {
-	...downloadColumns,
-	metadataId: schema.metadata.id,
-	mediaType: schema.metadata.type,
-	title: schema.metadata.title,
-	seasonNumber: schema.seasons.seasonNumber,
-	episodeNumber: schema.episodes.episodeNumber,
-	episodeTitle: schema.episodes.title,
-};
-
-/** `profileId` and `status` lead with the indexed columns; the joins only narrow an already-small page. */
-function profilePageWhere(query: DownloadProfilePageQuery) {
-	const conditions = [eq(downloads.table.profileId, query.profileId), ...(query.id ? [eq(downloads.table.id, query.id)] : [])];
-	if (query.status) conditions.push(eq(downloads.table.status, query.status));
-	if (query.type) conditions.push(eq(schema.metadata.type, query.type === "series" ? "tv_show" : "movie"));
-
-	const term = query.q?.trim();
-	if (term) {
-		conditions.push(
-			anyOf(
-				filterLike(downloads.table.id, term),
-				filterLike(downloads.table.fileName, term),
-				filterLike(schema.metadata.title, term),
-				filterLike(schema.episodes.title, term),
-			),
-		);
-	}
-
-	return and(...conditions);
-}
 
 const overrides = {
 	async insert(values: DownloadInsert, tx?: DatabaseTransaction): Promise<DownloadRow> {
@@ -274,44 +216,9 @@ const overrides = {
 		});
 	},
 
-	/**
-	 * One page of one profile's downloads. The filter leads with the profile and status indexes, and the id tiebreaker
-	 * keeps equal sort keys in a stable order across pages.
-	 */
+	/** One page of one profile's downloads; the read itself lives in the profile-page reader. */
 	async findProfilePage(query: DownloadProfilePageQuery): Promise<{ data: DownloadProfilePageRow[]; total: number }> {
-		const where = profilePageWhere(query);
-		const sortBy = query.sortBy ?? DOWNLOAD_SORT_DEFAULTS.sortBy;
-		const sortOrder = query.sortOrder ?? DOWNLOAD_SORT_DEFAULTS.sortOrder;
-		const orderColumn = PROFILE_SORT_COLUMNS[sortBy];
-		const order = withTiebreaker(sortOrder === "asc" ? asc(orderColumn) : desc(orderColumn), downloads.table.id, sortOrder);
-
-		const client = databaseFactory.getClient();
-		// The COUNT keeps only the joins its WHERE references (type → metadata, search → metadata + episodes);
-		// seasons is selected only by the page, and with neither filter the joins repeat PK lookups per row.
-		let countQuery = client.select({ total: count() }).from(downloads.table).$dynamic();
-		if (query.type || query.q?.trim()) {
-			countQuery = countQuery
-				.leftJoin(schema.mediaFiles, eq(downloads.table.mediaFileId, schema.mediaFiles.id))
-				.leftJoin(schema.metadata, eq(schema.mediaFiles.metadataId, schema.metadata.id));
-		}
-		if (query.q?.trim()) countQuery = countQuery.leftJoin(schema.episodes, eq(schema.mediaFiles.episodeId, schema.episodes.id));
-
-		const [rows, totals] = await Promise.all([
-			client
-				.select(profilePageColumns)
-				.from(downloads.table)
-				.leftJoin(schema.mediaFiles, eq(downloads.table.mediaFileId, schema.mediaFiles.id))
-				.leftJoin(schema.metadata, eq(schema.mediaFiles.metadataId, schema.metadata.id))
-				.leftJoin(schema.episodes, eq(schema.mediaFiles.episodeId, schema.episodes.id))
-				.leftJoin(schema.seasons, eq(schema.episodes.seasonId, schema.seasons.id))
-				.where(where)
-				.orderBy(order)
-				.limit(query.limit)
-				.offset(query.offset),
-			countQuery.where(where),
-		]);
-
-		return { data: rows, total: totals[0]?.total ?? 0 };
+		return await findDownloadsProfilePage(query);
 	},
 
 	/** Downloads per status across every profile for the current non-status filters (a facet excludes its own filter). */

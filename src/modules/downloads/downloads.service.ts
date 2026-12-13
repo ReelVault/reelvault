@@ -1,6 +1,5 @@
 import type { AdminDownloadJobsQuery, BulkRefreshItem, Permission } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
@@ -27,15 +26,20 @@ import {
 	getStorageQuota,
 	loadPendingDownload,
 	runClaimedDownload,
-	type StorageQuota,
 } from "./download.runner";
 import { deleteDownloadFile, insertSharedCompletedDownload, loadSharedDownloadInputs, resolveDownloadFile } from "./download-files.utils";
 import { assertDownloadsEnabledForFilePath, assertDownloadsEnabledForPaths, type PrepareDownloadOptions } from "./download-policy";
 import { DEFAULT_DOWNLOAD_QUALITY } from "./download-quality.utils";
 import { runBeforeDownloadQueue } from "./download-queue.hooks";
 import { collectSeasonFiles } from "./download-season.utils";
-import { type DownloadDisplayFields, type DownloadJobView, type DownloadListView, displayOf, toDownloadView } from "./download-view.mapper";
+import { type DownloadDisplayFields, type DownloadJobView, toDownloadView } from "./download-view.mapper";
 import { runBulkDownloadAction } from "./downloads-bulk.service";
+import {
+	type DownloadsListPage,
+	type DownloadsListQuery,
+	getProfileJobView,
+	listDownloadsForProfile,
+} from "./downloads-profile-reads.service";
 import { type OrphanArtifactsReport, removeOrphanArtifacts, reportOrphanArtifacts } from "./orphan-artifacts.service";
 import type { SmartDownloadPlan } from "./smart-downloads.planner";
 import { planSmartDownloadsForProfile, queueSmartDownloadsForProfile, type SmartDownloadBody } from "./smart-downloads.service";
@@ -47,20 +51,6 @@ const RETENTION_SWEEP_FIRST_DELAY_MS = 60_000;
 const RETENTION_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** Sweep rows are fetched in pages of this size; a shorter page is the last one. */
 const SWEEP_PAGE_SIZE = 500;
-/** A profile's download page is bounded independently of the system-wide pagination default. */
-const DOWNLOADS_PAGE_DEFAULT_LIMIT = 20;
-const DOWNLOADS_PAGE_MAX_LIMIT = 100;
-
-export interface DownloadsListQuery {
-	page?: number | undefined;
-	limit?: number | undefined;
-	fields?: string | undefined;
-	status?: DownloadStatus | undefined;
-	type?: "movie" | "series" | undefined;
-	sortBy?: "createdAt" | "title" | "size" | "status" | "fileName" | undefined;
-	sortOrder?: "asc" | "desc" | undefined;
-	q?: string | undefined;
-}
 
 /** Refuses the call before any work: downloads must be enabled and the caller must have a profile. */
 function assertDownloadsAvailable(profileId: string | undefined): asserts profileId is string {
@@ -307,36 +297,14 @@ class DownloadsService {
 		});
 	}
 
-	/** One filtered, sorted page of the profile's downloads plus the shared page envelope and its storage quota. */
+	/** One filtered, sorted page of the profile's downloads; the read lives in the profile-reads module. */
 	async list(
 		profileId: string,
 		query: DownloadsListQuery = {},
 		permissions?: readonly Permission[],
-	): Promise<{
-		data: DownloadListView[];
-		quota: StorageQuota;
-		page: number;
-		limit: number;
-		total: number;
-		totalPages: number;
-		hasMore: boolean;
-	}> {
-		const pagination = resolvePageParams(query, { defaultLimit: DOWNLOADS_PAGE_DEFAULT_LIMIT, maxLimit: DOWNLOADS_PAGE_MAX_LIMIT });
-		const [result, quota] = await Promise.all([
-			downloadsRepository.findProfilePage({ ...query, profileId, limit: pagination.limit, offset: pagination.offset }),
-			getStorageQuota(profileId),
-		]);
-		const pinnedIds = await downloadsRepository.findPinnedIds(result.data.map((row) => row.id));
-		const meta = createPageResponse({ total: result.total, pagination });
-		const fields = parseFields({ fields: query.fields });
-
-		return {
-			...meta,
-			data: result.data.map((row) =>
-				applyFields({ ...toDownloadView(row, row.metadataId, permissions, pinnedIds.has(row.id)), ...displayOf(row) }, fields),
-			),
-			quota,
-		};
+		included?: ReadonlySet<string>,
+	): Promise<DownloadsListPage> {
+		return await listDownloadsForProfile(profileId, query, permissions, included);
 	}
 
 	/** One page of every profile's downloads for the admin overview, with the counts per status for its counters. */
@@ -373,17 +341,14 @@ class DownloadsService {
 	}
 
 	/** Ownership-checked variants — a profile only ever sees its own jobs. */
-	/** One owned job with its pin and title fields; the route prunes the title fields unless `include=display` asks. */
+	/** One owned job with its pin and title fields; the read lives in the profile-reads module. */
 	async getJobViewForProfile(
 		jobId: string,
 		profileId: string,
 		permissions?: readonly Permission[],
-	): Promise<(DownloadJobView & DownloadDisplayFields) | null> {
-		const [row] = (await downloadsRepository.findProfilePage({ profileId, id: jobId, limit: 1, offset: 0 })).data;
-		if (!row) return null;
-		const pinned = await downloadsRepository.isPinned(row.id);
-
-		return { ...toDownloadView(row, row.metadataId, permissions, pinned), ...displayOf(row) };
+		options?: { included?: ReadonlySet<string> | undefined; fields?: string | undefined },
+	): Promise<(DownloadJobView & Partial<DownloadDisplayFields>) | null> {
+		return await getProfileJobView(jobId, profileId, permissions, options);
 	}
 
 	/** The owned download row; a route that also checks access or retries threads it through instead of reading the row twice. */

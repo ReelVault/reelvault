@@ -15,9 +15,6 @@ export interface DownloadDisplayFields {
 	episodeTitle: string | null;
 }
 
-/** A job with the page's display facts resolved; single-job routes keep the SDK DTO without them. */
-export type DownloadListView = DownloadJobView & DownloadDisplayFields;
-
 /** The joined title/episode columns become the display fields of a downloads-page item. */
 export function displayOf(row: DownloadProfilePageRow): DownloadDisplayFields {
 	return {
