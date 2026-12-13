@@ -11,6 +11,7 @@ import type {
 	LocalLibraryWithRelations,
 	LocalUpdateLibrary,
 } from "@/utils/media/library.types";
+import type { LibraryRelationsLoadOptions } from "./libraries.types";
 import { clearStatsCaches, createLibraryStatsCaches, libraries } from "./libraries-tables.utils";
 import { writeOrder } from "./order.writer";
 import {
@@ -67,8 +68,9 @@ const overrides = {
 
 	async findPage<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
+		options?: LibraryRelationsLoadOptions,
 	): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
-		return await findPage(caches, query);
+		return await findPage(caches, query, options);
 	},
 
 	/**
@@ -110,11 +112,16 @@ const overrides = {
 		await abandonLibraryDelete(libraryId);
 	},
 
-	async findMany<F extends string>(params: ProjectedSelectParams<F>): Promise<Array<SelectFields<LocalLibraryWithRelations, F>>> {
-		return await findMany(caches, params);
+	async findMany<F extends string>(
+		params: ProjectedSelectParams<F>,
+		options?: LibraryRelationsLoadOptions,
+	): Promise<Array<SelectFields<LocalLibraryWithRelations, F>>> {
+		return await findMany(caches, params, options);
 	},
 
-	async findById<F extends string>(params: PrimaryIdReadParams<F>): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> {
+	async findById<F extends string>(
+		params: PrimaryIdReadParams<F> & LibraryRelationsLoadOptions,
+	): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> {
 		return await findById(caches, params);
 	},
 

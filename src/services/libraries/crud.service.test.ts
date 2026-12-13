@@ -13,10 +13,17 @@ import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { PNG_ICON } from "../../../tests/helpers/library-icon.fixture";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { insertLibraries, insertLibraryPaths, selectLibraries } from "../../../tests/helpers/rows.fixture";
+import {
+	insertLibraries,
+	insertLibraryPaths,
+	insertMediaFiles,
+	insertMetadata,
+	insertMovies,
+	selectLibraries,
+} from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
-import { createLibrary, deleteLibrary, getLibraryById, updateLibrary } from "./crud.service";
+import { createLibrary, deleteLibrary, getAllLibraries, getLibraryById, updateLibrary } from "./crud.service";
 import { uploadLibraryIcon } from "./icon.service";
 import { libraryIconPath } from "./library-icon.utils";
 import { libraryWatcherService } from "./watching/library-watcher.service";
@@ -119,6 +126,91 @@ describe("getLibraryById", () => {
 
 		expect(detail.actions).toEqual({ manage: { allowed: false, reason: "permission.denied" } });
 		expect(detail.name).toBe("Movies");
+	});
+
+	test("attaches the stored provider priorities to a service-direct detail read", async () => {
+		const [library] = await insertLibraries(db.client(), { id: "lib-service-direct", name: "Direct movies", type: "movies" });
+		if (!library) throw new Error("Expected the library insert to return a row");
+		await db
+			.client()
+			.insert(schema.libraryProviderSettings)
+			.values([
+				{ libraryId: library.id, providerId: "provider-a", priority: 1, enabled: true },
+				{ libraryId: library.id, providerId: "provider-b", priority: 2, enabled: false },
+			]);
+
+		const detail = await getLibraryById(library.id);
+
+		expect(detail.name).toBe("Direct movies");
+		expect(detail.providerPriorities?.map((priority) => priority.providerId)).toEqual(["provider-a", "provider-b"]);
+		expect(detail.providerPriorities?.map((priority) => priority.priority)).toEqual([1, 2]);
+		expect(detail.providerPriorities?.map((priority) => priority.enabled)).toEqual([true, false]);
+		expect(Object.keys(detail.providerPriorities?.[0] ?? {}).toSorted()).toEqual(["enabled", "libraryId", "priority", "providerId"]);
+	});
+
+	test("answers a detail read told to skip provider priorities without the key", async () => {
+		const [library] = await insertLibraries(db.client(), { id: "lib-service-skipped", name: "Skipped movies", type: "movies" });
+		if (!library) throw new Error("Expected the library insert to return a row");
+		await db
+			.client()
+			.insert(schema.libraryProviderSettings)
+			.values({ libraryId: library.id, providerId: "provider-a", priority: 1, enabled: true });
+
+		const detail = await getLibraryById(library.id, undefined, { skipProviderPriorities: true });
+
+		expect(detail.name).toBe("Skipped movies");
+		expect(Object.keys(detail)).not.toContain("providerPriorities");
+	});
+});
+
+describe("getAllLibraries", () => {
+	/** One library with one path and one 1000-byte media file, under the given ids. */
+	async function seedListedLibrary(id: string, name: string, root: string): Promise<void> {
+		const stem = id.slice("lib-".length);
+		const [library] = await insertLibraries(db.client(), { id, name, type: "movies" });
+		if (!library) throw new Error("Expected the library insert to return a row");
+		await insertLibraryPaths(db.client(), { id: `path-${id}`, libraryId: library.id, stableKey: `${id}:root`, path: root });
+		await insertMetadata(db.client(), {
+			id: `meta-${stem}`,
+			stableKey: `meta-${stem}`,
+			title: "Listed film",
+			type: "movie",
+			releaseDate: "2020-01-01",
+		});
+		await insertMovies(db.client(), { id: `movie-${stem}`, stableKey: `meta-${stem}`, metadataId: `meta-${stem}` });
+		await insertMediaFiles(db.client(), {
+			id: `mf-${stem}`,
+			libraryId: library.id,
+			metadataId: `meta-${stem}`,
+			movieId: `movie-${stem}`,
+			filePath: `${root}/film.mkv`,
+			fileName: "film.mkv",
+			size: 1000,
+		});
+	}
+
+	test("carries paths and the media count on a service-direct list read", async () => {
+		await seedListedLibrary("lib-service-list", "Listed movies", "/media/listed");
+
+		const page = await getAllLibraries({ limit: 50 });
+		const row = page.data.find((entry) => entry.id === "lib-service-list");
+
+		expect(row?.name).toBe("Listed movies");
+		expect(row?.paths.map((path) => path.path)).toEqual(["/media/listed"]);
+		expect(row?.totalMediaFiles).toBe(1);
+		expect(row?.totalSize).toBe(1000);
+	});
+
+	test("answers empty paths and a zero count on a list read told to skip both loads", async () => {
+		await seedListedLibrary("lib-service-skip", "Skipped list movies", "/media/skipped");
+
+		const page = await getAllLibraries({ limit: 50 }, { skipPaths: true, skipStats: true });
+		const row = page.data.find((entry) => entry.id === "lib-service-skip");
+
+		expect(row?.name).toBe("Skipped list movies");
+		expect(row?.paths).toEqual([]);
+		expect(row?.totalMediaFiles).toBe(0);
+		expect(row?.totalSize).toBe(0);
 	});
 });
 

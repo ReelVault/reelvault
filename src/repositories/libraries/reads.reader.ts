@@ -19,7 +19,7 @@ import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-acc
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
 import type { LocalLibraryFilters, LocalLibraryType, LocalLibraryWithRelations } from "@/utils/media/library.types";
-import type { LibraryStatsCaches } from "./libraries.types";
+import type { LibraryRelationsLoadOptions, LibraryStatsCaches } from "./libraries.types";
 import { libraries } from "./libraries-tables.utils";
 import { loadRelations, toLibraryWithRelations } from "./relations.utils";
 
@@ -187,12 +187,13 @@ export async function findWithPaths(
 export async function findPage<F extends string>(
 	caches: LibraryStatsCaches,
 	query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
+	options?: LibraryRelationsLoadOptions,
 ): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
 	return await findPageWithQueryMap({
 		access: libraries,
 		queryMap: query?.sortBy === undefined && query?.sortOrder === undefined ? libraryPositionQueryMap : libraryQueryMap,
 		query,
-		findMany: (params) => findMany(caches, params),
+		findMany: (params) => findMany(caches, params, options),
 	});
 }
 
@@ -210,7 +211,7 @@ export async function hasNameConflict(name: string, type: LocalLibraryType, excl
 	return row !== undefined;
 }
 
-/** Binds the library stats caches to the shared read-by-id entry point. */
+/** Binds the library stats caches to the shared read-by-id entry point; the route gating options ride its options passthrough into `findById`. */
 export function createFindByIdForRead(caches: LibraryStatsCaches) {
 	return defineFindByIdForRead<LocalLibraryWithRelations>((params) => findById(caches, params));
 }
@@ -218,6 +219,7 @@ export function createFindByIdForRead(caches: LibraryStatsCaches) {
 export async function findMany<F extends string>(
 	caches: LibraryStatsCaches,
 	{ fields, where, orderBy, limit, offset, tx }: ProjectedSelectParams<F>,
+	options?: LibraryRelationsLoadOptions,
 ): Promise<Array<SelectFields<LocalLibraryWithRelations, F>>> {
 	const data = await selectManyWithFields(libraries, { fields, required: ["id"], where, orderBy, limit, offset, tx });
 	const relations = await loadRelations(
@@ -225,6 +227,7 @@ export async function findMany<F extends string>(
 		data.map((library) => library.id),
 		tx,
 		fields,
+		options,
 	);
 
 	return data.map((item) => toLibraryWithRelations(item, relations, fields));
@@ -232,13 +235,13 @@ export async function findMany<F extends string>(
 
 export async function findById<F extends string>(
 	caches: LibraryStatsCaches,
-	{ primaryId, fields, tx }: PrimaryIdReadParams<F>,
+	{ primaryId, fields, tx, skipPaths, skipStats }: PrimaryIdReadParams<F> & LibraryRelationsLoadOptions,
 ): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> {
 	const library = await libraries.selectFirstById({ primaryId, tx });
 
 	if (!library) return undefined;
 
-	const relations = await loadRelations(caches, [library.id], tx, fields);
+	const relations = await loadRelations(caches, [library.id], tx, fields, { skipPaths, skipStats });
 
 	return toLibraryWithRelations(library, relations, fields);
 }

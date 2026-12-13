@@ -19,6 +19,18 @@ export interface LibraryRelations {
 	stats: Map<string, LibraryStats>;
 }
 
+/**
+ * Opt-in suppression of relation loads the caller will discard (the library
+ * routes prune `paths` and the stats keys unless asked for them). Absent or
+ * false keeps the fields-driven default every internal caller relies on.
+ * `skipStats` is only sound alongside `skipPaths`: loaded paths are enriched
+ * from the library stats, so suppressing stats alone would zero their counts.
+ */
+export interface LibraryRelationsLoadOptions {
+	skipPaths?: boolean | undefined;
+	skipStats?: boolean | undefined;
+}
+
 /** Aggregates served from memory; every write to a library or its paths clears them. */
 export interface LibraryStatsCaches {
 	readonly libraryStatsCache: MemoryCache<LibraryStats>;

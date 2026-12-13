@@ -11,6 +11,7 @@ import type { LibraryCreationCandidate } from "@reelvault/sdk/plugin";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import type { LibraryRelationsLoadOptions } from "@/repositories/libraries/libraries.types";
 import { libraryProviderSettingsRepository } from "@/repositories/libraries/library-provider-settings.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
@@ -82,39 +83,54 @@ export async function getLibraryForScan<F extends string>(libraryId: string, que
 
 export async function getAllLibraries<F extends string>(
 	query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
+	options?: LibraryRelationsLoadOptions,
 ): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
-	return await runSafely(librariesLog, "getAll", async () => await librariesRepository.findPage(query));
+	return await runSafely(librariesLog, "getAll", async () => await librariesRepository.findPage(query, options));
+}
+
+/** Detail-read options: sibling listing, plus relation loads a caller will discard. */
+export interface LibraryByIdOptions extends LibraryRelationsLoadOptions {
+	siblings?: boolean | undefined;
+	skipProviderPriorities?: boolean | undefined;
 }
 
 export async function getLibraryById<F extends string>(
 	libraryId: string,
 	query?: FieldsQuery<F>,
-	options?: { siblings?: boolean },
+	options?: LibraryByIdOptions,
 	actionContext?: ResourceActionContext,
 ) {
 	return await runSafely(librariesLog, "getById", async () => {
-		const library = await librariesRepository.findByIdForRead(libraryId, query);
+		const library = await librariesRepository.findByIdForRead(libraryId, query, options);
 		assertFound(library, "Library", libraryId);
 
 		if (options?.siblings) {
+			let providerPrioritiesPromise: Promise<Awaited<ReturnType<typeof libraryProviderSettingsRepository.listForLibrary>> | null>;
+			if (options.skipProviderPriorities === true) {
+				providerPrioritiesPromise = Promise.resolve(null);
+			} else {
+				providerPrioritiesPromise = libraryProviderSettingsRepository.listForLibrary(libraryId);
+			}
 			const [{ data: siblings }, providerPriorities] = await Promise.all([
 				librariesRepository.findPage({ limit: 50 }),
-				libraryProviderSettingsRepository.listForLibrary(libraryId),
+				providerPrioritiesPromise,
 			]);
 
-			const withSiblings = Object.assign(library, {
-				siblings: siblings.filter((sibling) => sibling.id !== library.id),
-				providerPriorities,
-			});
+			const withSiblings = Object.assign(library, { siblings: siblings.filter((sibling) => sibling.id !== library.id) });
+			if (providerPriorities !== null) {
+				Object.assign(withSiblings, { providerPriorities });
+			}
 
 			return withActions(withSiblings, actionContext && libraryActions(actionContext));
 		}
 
-		const withPriorities = Object.assign(library, {
-			providerPriorities: await libraryProviderSettingsRepository.listForLibrary(libraryId),
-		});
+		if (options?.skipProviderPriorities !== true) {
+			Object.assign(library, {
+				providerPriorities: await libraryProviderSettingsRepository.listForLibrary(libraryId),
+			});
+		}
 
-		return withActions(withPriorities, actionContext && libraryActions(actionContext));
+		return withActions(library, actionContext && libraryActions(actionContext));
 	});
 }
 

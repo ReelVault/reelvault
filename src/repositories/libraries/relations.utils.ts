@@ -7,7 +7,13 @@ import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrati
 import { buildMediaFileProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import { groupBy } from "@/utils/array/array.utils";
 import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
-import type { EnrichedLibraryPath, LibraryRelations, LibraryStats, LibraryStatsCaches } from "./libraries.types";
+import type {
+	EnrichedLibraryPath,
+	LibraryRelations,
+	LibraryRelationsLoadOptions,
+	LibraryStats,
+	LibraryStatsCaches,
+} from "./libraries.types";
 import { enrichPathsWithStats, loadLibraryStats } from "./stats.reader";
 
 export async function loadRelations<F extends string>(
@@ -15,6 +21,7 @@ export async function loadRelations<F extends string>(
 	libraryIds: string[],
 	tx?: DatabaseTransaction,
 	fields?: FieldsConfig<F>,
+	options?: LibraryRelationsLoadOptions,
 ): Promise<LibraryRelations> {
 	if (libraryIds.length === 0) {
 		return { paths: new Map(), mediaFiles: new Map(), stats: new Map() };
@@ -25,16 +32,17 @@ export async function loadRelations<F extends string>(
 		? buildMediaFileProjection(fields.relations.mediaFiles, "libraryId")
 		: undefined;
 	const shouldLoadMediaFiles = Boolean(fields?.fields.length && includesField(fields, "mediaFiles"));
-	const shouldLoadPaths = !fields?.fields.length || includesField(fields, "paths");
+	const shouldLoadPaths = options?.skipPaths !== true && (!fields?.fields.length || includesField(fields, "paths"));
 	// The aggregate is only needed when the caller reads library-level stats or
 	// paths (single-path path stats reuse it). Narrow field reads like
 	// `{fields:"id,type"}` must not pay for a COUNT+SUM over media_files.
 	const shouldLoadStats =
-		!fields?.fields.length ||
-		shouldLoadPaths ||
-		includesField(fields, "totalMediaFiles") ||
-		includesField(fields, "totalSize") ||
-		includesField(fields, "mediaFileCount");
+		options?.skipStats !== true &&
+		(!fields?.fields.length ||
+			shouldLoadPaths ||
+			includesField(fields, "totalMediaFiles") ||
+			includesField(fields, "totalSize") ||
+			includesField(fields, "mediaFileCount"));
 
 	// Uncached ids are aggregated in one query and cached per key; concurrent
 	// callers sharing a library id reuse a single in-flight load.

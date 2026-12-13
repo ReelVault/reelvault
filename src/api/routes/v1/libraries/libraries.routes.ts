@@ -64,6 +64,9 @@ const NON_CORE_LIBRARY_KEYS = [
 /** Keys that never ride the core answer, projected or not. */
 const ALWAYS_DROPPED_LIBRARY_KEYS = ["siblings"] as const;
 
+/** The stats keys pruned from the core answer unless `fields` names them. */
+const LIBRARY_STAT_KEYS = ["totalMediaFiles", "totalSize", "mediaFileCount"] as const;
+
 /** The field names of a projection, so a non-core key the caller asked for is kept. */
 function requestedFields(fields: string | undefined): ReadonlySet<string> {
 	return new Set((fields ?? "").split(",").map((field) => field.trim()));
@@ -209,16 +212,17 @@ export const librariesRoutes = new Elysia({
 		"/",
 		async ({ query, user, profile }) => {
 			const included = parseMetadataIncludes(query.include, LIBRARY_INCLUDE_NAMES);
+			const requested = requestedFields(query.fields);
+			const keepPaths = included.has("paths");
+			const keepStats = LIBRARY_STAT_KEYS.some((key) => requested.has(key));
 			const [page, { scanByLibraryId, healthByLibraryId }] = await Promise.all([
-				librariesService.getAll(query),
+				librariesService.getAll(query, { skipPaths: !keepPaths, skipStats: !(keepPaths || keepStats) }),
 				libraryFragmentMaps(included),
 			]);
 			let actions: ReturnType<typeof libraryActions> | undefined;
 
 			if (included.has("actions")) actions = libraryActions(toResourceActionContext(user, profile, serverCapabilitiesService.get()));
-			const data = page.data.map((entity) =>
-				libraryListRow(entity, { included, requested: requestedFields(query.fields), scanByLibraryId, healthByLibraryId, actions }),
-			);
+			const data = page.data.map((entity) => libraryListRow(entity, { included, requested, scanByLibraryId, healthByLibraryId, actions }));
 
 			return { ...page, data };
 		},
@@ -272,16 +276,29 @@ export const librariesRoutes = new Elysia({
 		"/:libraryId",
 		async ({ params, query, user, profile }) => {
 			const included = parseMetadataIncludes(query.include, LIBRARY_INCLUDE_NAMES);
+			const requested = requestedFields(query.fields);
 			const withSiblings = query.siblings === true;
 			// The scan and health fragments need only the library id, so they start beside the core
 			// read instead of after it; their outcomes are inspected only once the core read has
 			// answered, which keeps a missing library's 404 ahead of any fragment failure.
 			const scanOutcomePromise = included.has("scan") ? settled(librariesService.getScanProgress()) : undefined;
 			const healthOutcomePromise = included.has("health") ? settled(librariesService.getHealthForLibrary(params.libraryId)) : undefined;
+			const keepPaths = included.has("paths");
+			const keepStats = LIBRARY_STAT_KEYS.some((key) => requested.has(key));
+			let loadOptions: Parameters<typeof librariesService.getById>[2];
+			if (withSiblings) {
+				loadOptions = { siblings: true };
+			} else {
+				loadOptions = {
+					skipPaths: !keepPaths,
+					skipStats: !(keepPaths || keepStats),
+					skipProviderPriorities: !requested.has("providerPriorities"),
+				};
+			}
 			const entity = await librariesService.getById(
 				params.libraryId,
 				query,
-				withSiblings ? { siblings: true } : undefined,
+				loadOptions,
 				toResourceActionContext(user, profile, serverCapabilitiesService.get()),
 			);
 
@@ -307,7 +324,7 @@ export const librariesRoutes = new Elysia({
 
 			const result: Record<string, unknown> = { ...entity };
 
-			pruneLibraryRow(result, requestedFields(query.fields));
+			pruneLibraryRow(result, requested);
 			if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
 			if (!included.has("paths")) Reflect.deleteProperty(result, "paths");
 
