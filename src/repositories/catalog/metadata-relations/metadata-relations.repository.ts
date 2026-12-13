@@ -21,6 +21,7 @@ export async function loadRelations<F extends string>(
 	metadataIds: string[],
 	tx?: DatabaseTransaction,
 	fields?: FieldsConfig<F>,
+	relations?: ReadonlySet<string>,
 	isDetailPage = false,
 ): Promise<Map<string, MetadataRelationData>> {
 	const relationsByMetadataId = new Map<string, MetadataRelationData>();
@@ -36,7 +37,7 @@ export async function loadRelations<F extends string>(
 		if (isDetailPage) {
 			loadMergedDetailRelations(relationsByMetadataId, client, metadataIds);
 		} else {
-			loadBatchedListRelations(relationsByMetadataId, client, metadataIds);
+			loadBatchedListRelations(relationsByMetadataId, client, metadataIds, relations);
 		}
 		narrowLoadedImages(relationsByMetadataId, fields?.imageTypes);
 
@@ -45,7 +46,7 @@ export async function loadRelations<F extends string>(
 
 	// Explicit projections bind the id list as one JSON parameter (`json_each`)
 	// through prepared statements, so no chunk loop is needed here either.
-	await loadExplicitRelations(relationsByMetadataId, client, metadataIds, fields, isDetailPage);
+	await loadExplicitRelations(relationsByMetadataId, client, metadataIds, { fields, isDetailPage, relations });
 
 	return relationsByMetadataId;
 }

@@ -45,6 +45,13 @@ test("a kids profile sees only top-10 titles at or below the server rating ceili
 	expect(adult.items.map((item) => item.metadata.id).toSorted()).toEqual(["movie-g", "movie-r"]);
 });
 
+test("filters a narrow projection by a content rating the projection does not return", async () => {
+	const kids = await discoverTop10Service.getTop10({ window: "week", limit: 10, fields: "id,title" }, NOW, "profile-kids");
+
+	expect(kids.items.map((item) => [item.rank, item.plays, item.metadata.id, item.metadata.title])).toEqual([[1, 1, "movie-g", "Matrix G"]]);
+	expect(Object.keys(kids.items[0]?.metadata ?? {})).toEqual(["id", "title"]);
+});
+
 test("an explicit ceiling on a non-kids profile is honored by the top-10 ranking", async () => {
 	const capped = await discoverTop10Service.getTop10({ window: "week", limit: 10 }, NOW, "profile-capped");
 

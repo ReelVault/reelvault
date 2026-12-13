@@ -17,7 +17,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import type { KeysetCursor } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
 import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
-import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, type ParsedFieldsConfig, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { combineFilters } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import {
 	buildOrderBy,
@@ -123,18 +123,10 @@ async function selectMetadata({
 	});
 }
 
-export async function findMany<F extends string>({
-	fields,
-	where,
-	orderBy,
-	limit,
-	offset,
-	requiredFields,
-	tx,
-}: MetadataSelectArgs<F>): Promise<Array<SelectFields<MetadataWithRelation, F>>> {
-	const data = await selectMetadata({ fields, where, orderBy, limit, offset, requiredFields, tx });
+export async function findMany<F extends string>(args: MetadataSelectArgs<F>): Promise<Array<SelectFields<MetadataWithRelation, F>>> {
+	const data = await selectMetadata(args);
 
-	return await hydrateRows(data, fields, tx);
+	return await hydrateRows(data, args.fields, args.tx, args.relations);
 }
 
 export async function findManyWithCursor<F extends string>(
@@ -150,7 +142,7 @@ export async function findManyWithCursor<F extends string>(
 	const pageRows = pageSize === undefined ? data : data.slice(0, pageSize);
 
 	return {
-		data: await hydrateRows(pageRows, args.fields, args.tx),
+		data: await hydrateRows(pageRows, args.fields, args.tx, args.relations),
 		hasMore: data.length > pageRows.length,
 		...(cursorRow ? { cursor: makeCursor(cursorRow) } : {}),
 	};
@@ -161,11 +153,13 @@ async function hydrateRows<F extends string>(
 	data: Array<typeof schema.metadata.$inferSelect>,
 	fields?: FieldsConfig<F>,
 	tx?: DatabaseTransaction,
+	relationNames?: ReadonlySet<string>,
 ): Promise<Array<SelectFields<MetadataWithRelation, F>>> {
 	const relations = await loadRelations(
 		data.map((metadata) => metadata.id),
 		tx,
 		fields,
+		relationNames,
 	);
 	const windowDays = systemSettingsStore.get("catalog.newContentWindowDays");
 
@@ -356,23 +350,39 @@ export async function findExistingIds(metadataIds: readonly string[]): Promise<S
  * Metadata rows for a set of ids. Without `fields` the default relations load
  * (images, genres, rating); with `fields` only the requested projection loads
  * and the rows come back already projected, so callers that pass fields must
- * not expect unrequested columns or relations.
+ * not expect unrequested columns or relations — except `requiredFields`, root
+ * columns added to an explicit projection so the caller can read them before
+ * projecting the cards itself. `relations` gates which relations load at all.
  */
 export async function findManyByIdsWithRelations(
 	metadataIds: readonly string[],
 	tx?: DatabaseTransaction,
-	options?: { imageTypes?: readonly MetadataImageKind[] | undefined; fields?: FieldsConfig | undefined },
+	options?: Pick<MetadataSelectArgs<string>, "fields" | "requiredFields" | "relations"> & {
+		imageTypes?: readonly MetadataImageKind[] | undefined;
+	},
 ): Promise<MetadataWithRelation[]> {
 	if (metadataIds.length === 0) return [];
 
-	let fields: FieldsConfig | undefined;
+	let fields: ParsedFieldsConfig | undefined;
 	if (options?.fields) {
 		fields = options.imageTypes ? { ...options.fields, imageTypes: options.imageTypes } : options.fields;
 	} else if (options?.imageTypes) {
 		fields = { fields: [], relations: {}, imageTypes: options.imageTypes };
 	}
 
-	return await mapChunked([...metadataIds], (idChunk) => findMany({ where: inArray(schema.metadata.id, idChunk), tx, fields }));
+	const requiredFields = options?.requiredFields;
+	if (requiredFields?.length && fields?.fields.length) {
+		const missing = requiredFields.filter((field) => !fields?.fields.includes(field));
+		if (missing.length > 0) {
+			// A parsed config shares its mask with the parse cache, so the augmented projection drops it and rebuilds its own.
+			const { _mask: _droppedMask, _fieldSet: _droppedFieldSet, ...base } = fields;
+			fields = { ...base, fields: [...fields.fields, ...missing] };
+		}
+	}
+
+	return await mapChunked([...metadataIds], (idChunk) =>
+		findMany({ where: inArray(schema.metadata.id, idChunk), tx, fields, requiredFields, relations: options?.relations }),
+	);
 }
 
 /** First provider link (external id + provider name) for a metadata row. */
@@ -505,7 +515,7 @@ async function hydrateOne<F extends string>(
 	fields: FieldsConfig<F> | undefined,
 	tx: DatabaseTransaction | undefined,
 ): Promise<SelectFields<MetadataWithRelation, F>> {
-	const relations = await loadRelations([metadata.id], tx, fields, true);
+	const relations = await loadRelations([metadata.id], tx, fields, undefined, true);
 
 	return withNewContentFields(
 		applyFields(withRelations(metadata, relations.get(metadata.id)), fields),

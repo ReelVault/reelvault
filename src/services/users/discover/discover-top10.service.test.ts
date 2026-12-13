@@ -216,6 +216,94 @@ test("a title whose only media file is disabled is not ranked", async () => {
 	expect(result.items).toEqual([]);
 });
 
+test("narrows the card to exactly the requested fields", async () => {
+	const fileId = await seedMovie("movie-narrow");
+	await complete({ session: "s-narrow", metadataId: "movie-narrow", mediaFileId: fileId, createdAt: "2026-01-14T12:00:00.000Z" });
+
+	const result = await discoverTop10Service.getTop10({ window: "week", fields: "id,title" }, NOW);
+
+	expect(result.items.map((item) => [item.rank, item.plays, item.metadata.id, item.metadata.title])).toEqual([
+		[1, 1, "movie-narrow", "movie-narrow"],
+	]);
+	expect(Object.keys(result.items[0]?.metadata ?? {})).toEqual(["id", "title"]);
+});
+
+test("keeps a requested content rating in its requested position", async () => {
+	const fileId = await seedMovie("movie-rated");
+	await client().update(schema.metadata).set({ contentRating: "PG" }).where(eq(schema.metadata.id, "movie-rated"));
+	await complete({ session: "s-rated", metadataId: "movie-rated", mediaFileId: fileId, createdAt: "2026-01-14T12:00:00.000Z" });
+
+	const result = await discoverTop10Service.getTop10({ window: "week", fields: "id,contentRating,title" }, NOW);
+	const metadata = result.items[0]?.metadata;
+
+	expect([metadata?.id, metadata?.contentRating, metadata?.title]).toEqual(["movie-rated", "PG", "movie-rated"]);
+	expect(Object.keys(metadata ?? {})).toEqual(["id", "contentRating", "title"]);
+});
+
+test("narrows explicit images to the requested image types", async () => {
+	const fileId = await seedMovie("movie-images");
+	await complete({ session: "s-images", metadataId: "movie-images", mediaFileId: fileId, createdAt: "2026-01-14T12:00:00.000Z" });
+	await client()
+		.insert(schema.images)
+		.values([
+			{
+				id: "image-backdrop-narrow",
+				stableKey: "backdrop:movie-images",
+				localPath: "/images/movie-images-backdrop.jpg",
+				contentType: "image/jpeg",
+			},
+			{
+				id: "image-poster-narrow",
+				stableKey: "poster:movie-images",
+				localPath: "/images/movie-images-poster.jpg",
+				contentType: "image/jpeg",
+			},
+		]);
+	await client()
+		.insert(schema.metadataImages)
+		.values([
+			{ metadataId: "movie-images", imageId: "image-backdrop-narrow", imageType: "backdrop" },
+			{ metadataId: "movie-images", imageId: "image-poster-narrow", imageType: "poster" },
+		]);
+
+	const result = await discoverTop10Service.getTop10({ window: "week", fields: "id,images", imageTypes: "poster" }, NOW);
+
+	expect(result.items[0]?.metadata.images.map((image) => [image.imageType, image.data?.id])).toEqual([["poster", "image-poster-narrow"]]);
+});
+
+test("a route call loads only the card relations its includes keep", async () => {
+	const fileId = await seedMovie("movie-route-card");
+	await complete({ session: "s-route-card", metadataId: "movie-route-card", mediaFileId: fileId, createdAt: "2026-01-14T12:00:00.000Z" });
+	await client().insert(schema.genres).values({ id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
+	await client().insert(schema.metadataGenres).values({ metadataId: "movie-route-card", genreId: "genre-drama" });
+	await client().insert(schema.images).values({
+		id: "image-poster-route",
+		stableKey: "poster:movie-route-card",
+		localPath: "/images/movie-route-card.jpg",
+		contentType: "image/jpeg",
+	});
+	await client()
+		.insert(schema.metadataImages)
+		.values({ metadataId: "movie-route-card", imageId: "image-poster-route", imageType: "poster" });
+	await client()
+		.insert(schema.metadataRatings)
+		.values({ metadataId: "movie-route-card", source: "tmdb", value: 8, votes: 120, maxValue: 10 });
+
+	const suppressed = await discoverTop10Service.getTop10({ window: "week", included: new Set() }, NOW);
+	const suppressedMetadata = suppressed.items[0]?.metadata;
+
+	expect(suppressedMetadata?.genres).toEqual([]);
+	expect(suppressedMetadata?.images).toEqual([]);
+	expect(suppressedMetadata?.rating).toEqual({ avgScore: 0, scores: [] });
+
+	const withImages = await discoverTop10Service.getTop10({ window: "week", included: new Set(["images"]) }, NOW);
+	const withImagesMetadata = withImages.items[0]?.metadata;
+
+	expect(withImagesMetadata?.images.map((image) => [image.imageType, image.data?.id])).toEqual([["poster", "image-poster-route"]]);
+	expect(withImagesMetadata?.genres).toEqual([]);
+	expect(withImagesMetadata?.rating).toEqual({ avgScore: 0, scores: [] });
+});
+
 test("limit is clamped to 1–50", async () => {
 	for (let index = 0; index < 51; index += 1) {
 		const id = `movie-${String(index).padStart(2, "0")}`;

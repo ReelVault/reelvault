@@ -117,6 +117,8 @@ export interface MetadataSelectArgs<F extends string> {
 	limit?: number | undefined;
 	offset?: number | undefined;
 	requiredFields?: Array<keyof typeof metadataColumns> | undefined;
+	/** Relation names to load; every relation the projection asks for when absent. */
+	relations?: ReadonlySet<string> | undefined;
 	tx?: DatabaseTransaction | undefined;
 }
 

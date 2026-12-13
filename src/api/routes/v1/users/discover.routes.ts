@@ -151,7 +151,14 @@ export const discoverRoutes = new Elysia({
 		async ({ query, profile }) => {
 			const includes = parseMetadataIncludes(query.include, DISCOVER_INCLUDE_NAMES);
 			const result = await discoverTop10Service.getTop10(
-				{ window: query.window ?? "week", type: query.type, limit: query.limit, fields: query.fields, imageTypes: query.imageTypes },
+				{
+					window: query.window ?? "week",
+					type: query.type,
+					limit: query.limit,
+					fields: query.fields,
+					imageTypes: query.imageTypes,
+					included: includes,
+				},
 				undefined,
 				profile?.id,
 			);

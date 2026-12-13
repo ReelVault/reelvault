@@ -15,7 +15,12 @@ export interface Top10Query {
 	limit?: number | undefined;
 	fields?: string | undefined;
 	imageTypes?: string | undefined;
+	/** Include names the route parsed, when the route calls; absent for direct callers, which keep the full card. */
+	included?: ReadonlySet<string> | undefined;
 }
+
+/** Relations an unprojected card read has always carried; a projected read loads no others. */
+const CARD_RELATIONS: ReadonlySet<string> = new Set(["images", "genres", "rating"]);
 
 export interface Top10Item {
 	rank: number;
@@ -39,16 +44,19 @@ async function getTop10(query: Top10Query, nowMs: number = Date.now(), profileId
 		return { window: query.window, since: ranking.since.toISOString(), generatedAt: new Date(nowMs).toISOString(), items: [] };
 	}
 
-	// One batched card read covers the whole page, including its relations.
+	const fields = parseFields({ fields: query.fields });
+	// The route prunes every relation but included images/genres, so for that caller they never load; direct callers keep the card relations above.
+	const included = query.included;
+	const relations = included ? new Set(["images", "genres"].filter((name) => included.has(name))) : CARD_RELATIONS;
+	// One batched card read covers the whole page, projected to the caller's fields; `contentRating` rides along for the filter below and the projection after it strips it when unrequested.
 	const cards = await metadataRepository.findManyByIdsWithRelations(
 		ranking.rows.map((row) => row.metadataId),
 		undefined,
-		{ imageTypes },
+		{ fields, imageTypes, requiredFields: ["contentRating"], relations },
 	);
 	const byId = new Map(cards.map((card) => [card.id, card]));
 	const allowed = await ratingPredicateForProfile<MetadataWithRelation>(profileId, (card) => card.contentRating);
 	// Ratings are filtered before field projection, as on the other discover lists.
-	const fields = parseFields({ fields: query.fields });
 	const items: Top10Item[] = [];
 	for (const row of ranking.rows) {
 		const metadata = byId.get(row.metadataId);

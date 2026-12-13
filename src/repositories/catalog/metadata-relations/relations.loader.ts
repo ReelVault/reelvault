@@ -72,11 +72,13 @@ export function loadBatchedListRelations(
 	relationsByMetadataId: Map<string, MetadataRelationData>,
 	client: RelationClient,
 	metadataIds: string[],
+	relations?: ReadonlySet<string>,
 ): void {
 	const ids = JSON.stringify(metadataIds);
-	const genres = preparedListGenres(client).all({ ids });
-	const images = preparedListImages(client).all({ ids });
-	const ratings = preparedListRatings(client).all({ ids });
+	const load = (name: string): boolean => !relations || relations.has(name);
+	const genres = load("genres") ? preparedListGenres(client).all({ ids }) : [];
+	const images = load("images") ? preparedListImages(client).all({ ids }) : [];
+	const ratings = load("rating") ? preparedListRatings(client).all({ ids }) : [];
 
 	for (const metadataId of metadataIds) {
 		relationsByMetadataId.set(metadataId, emptyRelationData());
@@ -109,10 +111,10 @@ export async function loadExplicitRelations<F extends string>(
 	relationsByMetadataId: Map<string, MetadataRelationData>,
 	client: RelationClient,
 	metadataIds: string[],
-	fields: FieldsConfig<F> | undefined,
-	isDetailPage: boolean,
+	options: { fields: FieldsConfig<F> | undefined; isDetailPage: boolean; relations?: ReadonlySet<string> | undefined },
 ): Promise<void> {
-	const includes = (rel: string) => shouldLoadRelation(fields, rel, isDetailPage);
+	const { fields, isDetailPage, relations } = options;
+	const includes = (rel: string) => shouldLoadRelation(fields, rel, isDetailPage) && (!relations || relations.has(rel));
 	// One JSON encoding of the id list for every relation statement below.
 	const idsJson = JSON.stringify(metadataIds);
 

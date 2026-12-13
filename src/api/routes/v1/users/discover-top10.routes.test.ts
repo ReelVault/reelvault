@@ -26,6 +26,7 @@ interface Top10Body {
 			title: string;
 			type: string;
 			releaseDate: string;
+			images?: Array<{ imageType: string; data: { id: string } }>;
 			state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
 		};
 	}>;
@@ -195,6 +196,37 @@ test("clamps an over-large and an under-small limit", async () => {
 
 	expect(high.items.map((item) => item.metadata.id)).toEqual(["movie-a", "movie-b"]);
 	expect(low.items.map((item) => item.metadata.id)).toEqual(["movie-a"]);
+});
+
+test("keeps included images and drops genres and rating from the cards", async () => {
+	signIn();
+	const fileId = await insertMovieMediaFile(db.client(), "/top10/included.mkv", "movie-included");
+	await complete("s-included", "movie-included", fileId);
+	await db.client().insert(schema.genres).values({ id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
+	await db.client().insert(schema.metadataGenres).values({ metadataId: "movie-included", genreId: "genre-drama" });
+	await db.client().insert(schema.images).values({
+		id: "image-poster-included",
+		stableKey: "poster:movie-included",
+		localPath: "/images/movie-included.jpg",
+		contentType: "image/jpeg",
+	});
+	await db
+		.client()
+		.insert(schema.metadataImages)
+		.values({ metadataId: "movie-included", imageId: "image-poster-included", imageType: "poster" });
+	await db
+		.client()
+		.insert(schema.metadataRatings)
+		.values({ metadataId: "movie-included", source: "tmdb", value: 8, votes: 120, maxValue: 10 });
+
+	const response = await get("/v1/discover/popular?window=week&include=images");
+	const body = (await response.json()) as Top10Body;
+	const metadata = body.items[0]?.metadata;
+
+	expect(response.status).toBe(200);
+	expect(metadata?.images?.map((image) => [image.imageType, image.data.id])).toEqual([["poster", "image-poster-included"]]);
+	expect(metadata).not.toHaveProperty("genres");
+	expect(metadata).not.toHaveProperty("rating");
 });
 
 test("the response is cached privately and revalidated after invalidation", async () => {
