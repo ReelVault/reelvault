@@ -1,5 +1,4 @@
 import { splitCommaList, trimAndFilter, unique } from "@/utils/array/array.utils";
-import { MemoryCache } from "@/utils/cache/memory.cache";
 import { responseCacheKey } from "@/utils/cache/response-body.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -7,25 +6,17 @@ export function escapeRegex(value: string): string {
 	return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
-/** Bounded cache for URL origin parsing — avoids repeated `new URL()` on every request. */
-const parsedUrlCache = new MemoryCache<URL>({ ttlMs: -1, maxSize: 128, name: "parsed-url" });
-
+/** Parses `origin` into a fresh `URL` per call — never a shared instance a caller could mutate for the next reader. */
 export function parseOriginUrl(origin: string): URL | undefined {
-	const cached = parsedUrlCache.get(origin);
-	if (cached !== null) return cached;
-
 	try {
-		const url = new URL(origin);
-		parsedUrlCache.set(origin, url);
-
-		return url;
+		return new URL(origin);
 	} catch {
 		return undefined;
 	}
 }
 
 /**
- * The query parameters of a request URL. An absolute URL reuses the cached parse; a host-less
+ * The query parameters of a request URL. An absolute URL is parsed fresh; a host-less
  * HTTP/1.0 request arrives in origin form (no scheme or host to parse), so its query is read directly.
  */
 export function getSearchParams(url: string): URLSearchParams {

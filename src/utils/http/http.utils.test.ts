@@ -6,6 +6,7 @@ import {
 	getSearchParams,
 	matchesIfNoneMatch,
 	parseAllowedOrigins,
+	parseOriginUrl,
 	pathWithQuery,
 	requestIdentityKey,
 } from "./http.utils";
@@ -383,6 +384,19 @@ describe("getPathname", () => {
 		expect(getSearchParams("http://localhost:3030/v1/health?fresh=1&x=2").get("fresh")).toBe("1");
 		expect(getSearchParams("/v1/health?fresh=1&x=2").get("x")).toBe("2");
 		expect(getSearchParams("/v1/health").has("fresh")).toBe(false);
+	});
+
+	it("returns a fresh URL per parse, so a caller mutation cannot leak into the next parse", () => {
+		const first = parseOriginUrl("http://localhost:3030/v1/health?fresh=1");
+		first?.searchParams.set("fresh", "0");
+
+		expect(parseOriginUrl("http://localhost:3030/v1/health?fresh=1")?.href).toBe("http://localhost:3030/v1/health?fresh=1");
+	});
+
+	it("returns isolated search params per read, so a caller mutation cannot leak into the next read", () => {
+		getSearchParams("http://localhost:3030/v1/health?fresh=1").set("fresh", "0");
+
+		expect(getSearchParams("http://localhost:3030/v1/health?fresh=1").get("fresh")).toBe("1");
 	});
 
 	it("agrees with the URL parser on every canonical http URL", () => {
