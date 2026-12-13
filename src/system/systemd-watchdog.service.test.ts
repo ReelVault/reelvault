@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SystemdWatchdogService, watchdogBackoffMs, watchdogIntervalMs } from "./systemd-watchdog.service";
+import { runSystemdNotify, SystemdWatchdogService, watchdogBackoffMs, watchdogIntervalMs } from "./systemd-watchdog.service";
 
 describe("watchdogIntervalMs", () => {
 	test("sends the heartbeat at half the configured window", () => {
@@ -89,6 +89,18 @@ describe("systemd watchdog failure tolerance", () => {
 		} finally {
 			await service.stop();
 		}
+	});
+});
+
+describe("runSystemdNotify", () => {
+	test("resolves when the notify command exits successfully", async () => {
+		await expect(runSystemdNotify("true", ["--watchdog"])).resolves.toBeUndefined();
+	});
+
+	test("rejects with the exit code when the notify command fails", async () => {
+		await expect(runSystemdNotify("false", ["--watchdog"])).rejects.toMatchObject({
+			message: "systemd-notify --watchdog exited with code 1",
+		});
 	});
 });
 

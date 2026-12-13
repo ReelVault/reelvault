@@ -39,10 +39,11 @@ export function watchdogBackoffMs(baseIntervalMs: number, failures: number): num
 	return Math.min(MAX_WATCHDOG_INTERVAL_MS, baseIntervalMs * 2 ** failures);
 }
 
-async function runSystemdNotify(command: string, args: readonly string[]): Promise<void> {
+export async function runSystemdNotify(command: string, args: readonly string[]): Promise<void> {
 	const process = Bun.spawn({ cmd: [command, ...args], stdout: "ignore", stderr: "ignore" });
+	let exitCode: number | null;
 	try {
-		await withTimeout(process.exited, SEND_TIMEOUT_MS, `systemd-notify ${args.join(" ")}`);
+		exitCode = await withTimeout(process.exited, SEND_TIMEOUT_MS, `systemd-notify ${args.join(" ")}`);
 	} catch (error) {
 		try {
 			process.kill("SIGKILL");
@@ -52,6 +53,9 @@ async function runSystemdNotify(command: string, args: readonly string[]): Promi
 
 		throw error;
 	}
+	// `exited` resolves for failures too; a non-zero exit means systemd never
+	// accepted the message, so it must count as a failed heartbeat.
+	if (exitCode !== 0) throw new Error(`systemd-notify ${args.join(" ")} exited with code ${String(exitCode)}`);
 }
 
 /**
