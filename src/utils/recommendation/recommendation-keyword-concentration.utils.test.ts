@@ -105,6 +105,50 @@ describe("recommendation keyword concentration", () => {
 	});
 });
 
+describe("recommendation keyword concentration duplicate order", () => {
+	test("keeps first-add order and last values when duplicates leave position gaps", () => {
+		const concentration = buildConcentration([
+			["keyword-mid", 0.1],
+			["keyword-alpha", 0.2],
+			["keyword-mid", 0.3],
+			["keyword-zeta", 0.4],
+			["keyword-alpha", 0.5],
+			["keyword-beta", 0.6],
+		]);
+
+		expect([...concentration]).toEqual([
+			["keyword\u0000keyword-mid", 0.3],
+			["keyword\u0000keyword-alpha", 0.5],
+			["keyword\u0000keyword-zeta", 0.4],
+			["keyword\u0000keyword-beta", 0.6],
+		]);
+		expect(concentration.get("keyword\u0000keyword-mid")).toBe(0.3);
+		expect(concentration.get("keyword\u0000keyword-alpha")).toBe(0.5);
+		expect(concentration.get("keyword\u0000keyword-zeta")).toBe(0.4);
+		expect(concentration.get("keyword\u0000keyword-beta")).toBe(0.6);
+		expect(concentration.size).toBe(4);
+	});
+
+	test("keeps the first position of a keyword duplicated after later keywords arrive", () => {
+		const concentration = buildConcentration([
+			["keyword-delta", 0.11],
+			["keyword-charlie", 0.22],
+			["keyword-bravo", 0.33],
+			["keyword-alpha", 0.44],
+			["keyword-delta", 0.55],
+		]);
+
+		expect([...concentration]).toEqual([
+			["keyword\u0000keyword-delta", 0.55],
+			["keyword\u0000keyword-charlie", 0.22],
+			["keyword\u0000keyword-bravo", 0.33],
+			["keyword\u0000keyword-alpha", 0.44],
+		]);
+		expect(concentration.get("keyword\u0000keyword-delta")).toBe(0.55);
+		expect(concentration.size).toBe(4);
+	});
+});
+
 describe("recommendation keyword concentration persisted keys", () => {
 	test("reads persisted keys with empty, separator-bearing and surrogate ids", () => {
 		const builder = new RecommendationKeywordConcentrationBuilder();

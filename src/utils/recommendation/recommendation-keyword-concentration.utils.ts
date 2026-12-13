@@ -137,18 +137,26 @@ export class RecommendationKeywordConcentrationBuilder {
 		}
 
 		// Final arrays follow first-add order; the sorted index maps each
-		// id-ordered entry to its position there.
-		const byFirstPosition = Array.from({ length: dedupedIds.length }, (_, index) => index);
-		byFirstPosition.sort((left, right) => (firstPositions[left] ?? 0) - (firstPositions[right] ?? 0));
+		// id-ordered entry to its position there. First positions are
+		// distinct add indices in [0, addedIds.length), so scattering them
+		// into an Int32Array orders entries linearly; add positions consumed
+		// by duplicate adds stay -1 and are skipped while compacting.
+		const byFirstPosition = new Int32Array(addedIds.length).fill(-1);
+		for (let dedupedIndex = 0; dedupedIndex < dedupedIds.length; dedupedIndex += 1) {
+			byFirstPosition[firstPositions[dedupedIndex] ?? 0] = dedupedIndex;
+		}
 
 		const ids: string[] = [];
 		const concentrations = new Float64Array(dedupedIds.length);
 		const sortedIndex = new Uint32Array(dedupedIds.length);
-		for (let position = 0; position < byFirstPosition.length; position += 1) {
-			const dedupedIndex = byFirstPosition[position] ?? 0;
+		let position = 0;
+		for (const dedupedIndex of byFirstPosition) {
+			if (dedupedIndex < 0) continue;
+
 			ids[position] = dedupedIds[dedupedIndex] ?? "";
 			concentrations[position] = dedupedConcentrations[dedupedIndex] ?? 0;
 			sortedIndex[dedupedIndex] = position;
+			position += 1;
 		}
 
 		return new RecommendationKeywordConcentration(ids, concentrations, sortedIndex);
