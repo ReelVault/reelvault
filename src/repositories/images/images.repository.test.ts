@@ -390,6 +390,23 @@ describe("imageRepository outdated sweep", () => {
 
 		expect(await imageRepository.findOutdatedImageIds(2)).toEqual([]);
 	});
+
+	test("returns no ids when the library has no images", async () => {
+		expect(await imageRepository.findOutdatedImageIds(2)).toEqual([]);
+	});
+
+	test("returns every unversioned image when no image carries a version", async () => {
+		await insertImage("a-unversioned", null);
+		await insertImage("b-unversioned", null);
+
+		expect(await imageRepository.findOutdatedImageIds(2)).toEqual(["a-unversioned", "b-unversioned"]);
+	});
+
+	test("returns no ids when every image is above the current optimization version", async () => {
+		await insertImage("a-above-current", 3);
+
+		expect(await imageRepository.findOutdatedImageIds(2)).toEqual([]);
+	});
 });
 
 describe("imageRepository delete cache invalidation", () => {
