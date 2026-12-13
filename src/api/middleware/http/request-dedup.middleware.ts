@@ -15,6 +15,9 @@ const dedupDisabledByEnv = env.REELVAULT_BENCH_DISABLE_DEDUP === "true";
 /** NUL never appears in a URL or an HTTP header, so it is safe as a key separator. */
 const KEY_SEPARATOR = "\u0000";
 
+/** Per-request headers a follower must never inherit from the leader. */
+const PER_REQUEST_HEADERS = ["x-request-id", "set-cookie"] as const;
+
 /**
  * Headers that select a different representation, or a body-less 304, for the
  * same URL and identity. A follower must never join a leader that negotiated
@@ -132,13 +135,19 @@ function buildSharedResponse(entry: InflightEntry): Response {
 
 	const value = entry.responseValue;
 	if (value instanceof Response) {
-		// The Response carries the handler's own headers; overlay the leader's
-		// `set.headers` (Cache-Control, ETag, Vary, …) Elysia would apply to the
-		// leader itself, so followers settle with the same header set.
+		// Build a follower copy instead of mutating the leader's live Response:
+		// overlay the leader's captured `set.headers` (Cache-Control, ETag,
+		// Vary, …) Elysia would apply to the leader itself, then drop the
+		// per-request headers the leader Response itself carries — a follower
+		// must never receive the leader's request id or cookies. The clone is
+		// taken synchronously at settle so the leader's body stream stays
+		// untouched for Elysia to finalize.
+		const headers = new Headers(value.headers);
 		if (entry.headers) {
-			for (const [name, headerValue] of entry.headers) value.headers.set(name, headerValue);
+			for (const [name, headerValue] of entry.headers) headers.set(name, headerValue);
 		}
-		entry.response = value;
+		for (const name of PER_REQUEST_HEADERS) headers.delete(name);
+		entry.response = new Response(value.clone().body, { status: value.status, statusText: value.statusText, headers });
 	} else if (typeof value === "string") {
 		entry.response = new Response(value, {
 			status: entry.status,
@@ -165,8 +174,7 @@ function buildSharedResponse(entry: InflightEntry): Response {
  */
 function captureLeaderHeaders(setHeaders: Record<string, unknown>): Headers {
 	const headers = headersFromRecord(setHeaders);
-	headers.delete("x-request-id");
-	headers.delete("set-cookie");
+	for (const name of PER_REQUEST_HEADERS) headers.delete(name);
 
 	return headers;
 }

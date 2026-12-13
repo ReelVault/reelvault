@@ -406,6 +406,49 @@ test("a follower receives the leader's cache headers on the shared response", as
 	expect(leaderRes.headers.get("cache-control")).toBe("private, no-store");
 });
 
+test("a follower of a Response leader does not inherit the leader's per-request headers", async () => {
+	const release = gate();
+	let calls = 0;
+	const app = new Elysia().use(requestDedupMiddleware).get(
+		"/binary",
+		async ({ set }) => {
+			calls++;
+			await release.promise;
+			set.headers["Cache-Control"] = "private, no-store";
+			set.headers["x-request-id"] = "leader-request-id";
+			set.headers["set-cookie"] = "session=leader-secret";
+
+			return new Response("binary-result", {
+				headers: {
+					"content-type": "application/octet-stream",
+					"x-request-id": "leader-request-id",
+					"set-cookie": "session=leader-secret",
+					"x-custom": "leader-value",
+				},
+			});
+		},
+		{ deduplicate: {} },
+	);
+
+	const leader = app.handle(new Request("http://localhost/binary"));
+	const follower = app.handle(new Request("http://localhost/binary"));
+	await settle();
+	release.open();
+
+	const [leaderRes, followerRes] = await Promise.all([leader, follower]);
+	expect(calls).toBe(1);
+	expect(await leaderRes.text()).toBe("binary-result");
+	expect(await followerRes.text()).toBe("binary-result");
+	expect(followerRes.headers.get("content-type")).toBe("application/octet-stream");
+	expect(followerRes.headers.get("x-custom")).toBe("leader-value");
+	expect(followerRes.headers.get("cache-control")).toBe("private, no-store");
+	expect(followerRes.headers.get("x-request-id")).toBeNull();
+	expect(followerRes.headers.get("set-cookie")).toBeNull();
+	// The leader keeps its own per-request headers: the follower copy must not
+	// strip or overwrite the Response Elysia finalizes for the leader.
+	expect(leaderRes.headers.get("x-request-id")).toBe("leader-request-id");
+});
+
 test("does not hand a compressed leader body to a follower that asked for identity", async () => {
 	const release = gate();
 	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));

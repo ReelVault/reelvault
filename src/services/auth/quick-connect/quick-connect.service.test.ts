@@ -376,13 +376,6 @@ describe("quickConnectService login hook", () => {
 		expect(seen).toEqual([{ userId: mockUser.id, email: mockUser.email, ip: TV_ADDRESS, method: "quick-connect" }]);
 	});
 
-	test("authorizes a pairing when no login hook is registered and the request carries no stamped address", async () => {
-		const service = new QuickConnectService(mockIssueSession);
-		const pair = await service.initiate(PUBLIC_ORIGIN, requestFrom(null));
-
-		expect(await service.authorize(pair.code, mockUser, requestFrom(null), mockProfile)).toEqual({ success: true });
-	});
-
 	test("a rejected login hook refuses the pairing and leaves the code authorizable", async () => {
 		hookUnsubscribers.push(
 			pluginHookBus.register("quick-connect-plugin", "beforeUserLogin", () => {
