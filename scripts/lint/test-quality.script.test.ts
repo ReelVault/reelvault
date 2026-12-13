@@ -1,0 +1,64 @@
+import { describe, expect, test } from "bun:test";
+import { readTestCases, scanTestFile } from "./test-quality.script";
+
+describe("test quality gate: tabular cases", () => {
+	test("reads a literal-table .each case at its title line with the callback body", () => {
+		const source = [
+			"test.each([",
+			"\t{ value: 1 },",
+			"\t{ value: 2 },",
+			'])("value %i is positive", ({ value }) => {',
+			"\texpect(value).toBeGreaterThan(0);",
+			"});",
+		].join("\n");
+
+		const cases = readTestCases(source);
+
+		expect(cases.map(({ title, line }) => ({ title, line }))).toEqual([{ title: "value %i is positive", line: 4 }]);
+		expect(cases[0]?.body).toContain("expect(value).toBeGreaterThan(0);");
+	});
+
+	test("reads an identifier-table .each case with an expression callback body", () => {
+		const source = ["const cases = [{ value: 1 }];", 'test.each(cases)("value is one", () => expect(cases).toHaveLength(1));'].join("\n");
+
+		const cases = readTestCases(source);
+
+		expect(cases.map(({ title, line }) => ({ title, line }))).toEqual([{ title: "value is one", line: 2 }]);
+		expect(cases[0]?.body.trim()).toBe("expect(cases).toHaveLength(1)");
+	});
+
+	test("reads plain test cases in source order alongside .each cases", () => {
+		const source = [
+			'test("plain case names its outcome", () => {',
+			"\texpect(1 + 1).toBe(2);",
+			"});",
+			'test.each([1])("tabular case names its outcome", (value) => {',
+			"\texpect(value).toBe(1);",
+			"});",
+		].join("\n");
+
+		const cases = readTestCases(source);
+
+		expect(cases.map(({ title }) => title)).toEqual(["plain case names its outcome", "tabular case names its outcome"]);
+		expect(cases[0]?.body).toContain("expect(1 + 1).toBe(2);");
+	});
+
+	test("names a banned word in a .each title", () => {
+		const source = ['test.each([1])("value should be positive", (value) => {', "\texpect(value).toBe(1);", "});"].join("\n");
+
+		expect(scanTestFile("example.test.ts", source)).toEqual([
+			{
+				file: "example.test.ts:1",
+				problem: 'the title "value should be positive" says works, handles or should — name the condition and the outcome',
+			},
+		]);
+	});
+
+	test("names an existence-only assertion in an expression .each callback", () => {
+		const source = 'test.each([1])("value exists", (value) => expect(value).toBeDefined());';
+
+		expect(scanTestFile("example.test.ts", source)).toEqual([
+			{ file: "example.test.ts:1", problem: 'test case "value exists" only asserts that something exists' },
+		]);
+	});
+});

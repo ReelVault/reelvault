@@ -147,6 +147,9 @@ const BOUNDARY_READERS = [
 
 const LITERAL_PATTERN = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
 const TEST_CASE_PATTERN = /\b(?:it|test)\s*(?:\.\w+)?\s*\(\s*(?:`([^`]*)`|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g;
+const TEST_EACH_PATTERN = /\b(?:it|test)(?:\.\w+)?\.each\s*\(/g;
+const EACH_TITLE_PATTERN = /^\s*\(\s*(?:`([^`]*)`|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/;
+const TITLE_QUOTE_PATTERN = /["'`]/;
 const ASSERTION_PATTERN =
 	/\.(not\.)?(toBeTrue|toBeFalse|toBeString|toBeNumber|toBeBoolean|toBeBigInt|toBeSymbol|toBeFunction|toBeObject|toBeArray|toBeDate|toBeRegExp|toBePromise|toBeGreaterThanOrEqual|toBeGreaterThan|toBeLessThanOrEqual|toBeLessThan|toBe|toEqual|toStrictEqual|toMatchObject|toContain|toContainEqual|toHaveLength|toHaveProperty|toBeCloseTo|toBeNaN|toBeNull|toBeUndefined|toBeTruthy|toBeFalsy|toBeDefined|toBeInstanceOf|toBeTypeOf|toMatch\w*|toThrow\w*|toHaveBeenCalled\w*|toHaveReturned\w*|resolves\.toBe\w*|rejects\.toBe\w*|rejects\.toMatchObject)\s*\(/g;
 const IMPORTED_MODULE_PATTERN = /(?:from\s*|import\s*\(\s*)"([^"]+)"/g;
@@ -207,9 +210,29 @@ function balancedGroup(source: string, start: number): string {
 	return source.slice(start + 1);
 }
 
+/**
+ * The callback body of a `.each(...)(title, callback)` call whose title call opens at
+ * `callOpening`: the block after `=>`, or the expression itself for an expression
+ * callback (`=> expect(…)`), whose first `{` would be an object literal’s.
+ */
+function eachCallbackBody(source: string, callOpening: number): string {
+	const callContent = balancedGroup(source, callOpening);
+	const callClose = callOpening + 1 + callContent.length;
+	const arrow = callContent.indexOf("=>");
+	if (arrow === -1) {
+		const opening = callContent.indexOf("{");
+
+		return opening === -1 ? "" : balancedGroup(source, callOpening + 1 + opening);
+	}
+	const afterArrow = skipWhitespace(source, callOpening + 1 + arrow + 2);
+	if (source[afterArrow] === "{") return balancedGroup(source, afterArrow);
+
+	return source.slice(afterArrow, callClose);
+}
+
 /** The test cases in a file, with the body of each callback. */
-function readTestCases(source: string): TestCase[] {
-	const cases: TestCase[] = [];
+export function readTestCases(source: string): TestCase[] {
+	const found: Array<TestCase & { index: number }> = [];
 	const pattern = new RegExp(TEST_CASE_PATTERN.source, "g");
 	let match = pattern.exec(source);
 	while (match !== null) {
@@ -217,10 +240,27 @@ function readTestCases(source: string): TestCase[] {
 		const line = source.slice(0, match.index).split("\n").length;
 		const opening = source.indexOf("{", match.index + match[0].length);
 		const body = opening === -1 ? "" : balancedGroup(source, opening);
-		cases.push({ title, line, body });
+		found.push({ title, line, body, index: match.index });
 		match = pattern.exec(source);
 	}
-	return cases;
+
+	const eachPattern = new RegExp(TEST_EACH_PATTERN.source, "g");
+	let eachMatch = eachPattern.exec(source);
+	while (eachMatch !== null) {
+		const eachOpening = eachMatch.index + eachMatch[0].length - 1;
+		const afterEach = eachOpening + 1 + balancedGroup(source, eachOpening).length + 1;
+		const titleMatch = EACH_TITLE_PATTERN.exec(source.slice(afterEach));
+		if (titleMatch !== null) {
+			const title = titleMatch[1] ?? titleMatch[2] ?? titleMatch[3] ?? "";
+			const titleIndex = afterEach + titleMatch[0].search(TITLE_QUOTE_PATTERN);
+			const line = source.slice(0, titleIndex).split("\n").length;
+			const callOpening = afterEach + titleMatch[0].indexOf("(");
+			found.push({ title, line, body: eachCallbackBody(source, callOpening), index: eachMatch.index });
+		}
+		eachMatch = eachPattern.exec(source);
+	}
+
+	return found.toSorted((a, b) => a.index - b.index).map(({ index: _index, ...testCase }) => testCase);
 }
 
 /** Every assertion in a body, with the matcher and the expected side. */
@@ -510,7 +550,7 @@ function scanBareThrows(file: string, testCase: TestCase, assertions: Assertion[
 }
 
 /** The findings of one test file. */
-function scanTestFile(file: string, source: string): Finding[] {
+export function scanTestFile(file: string, source: string): Finding[] {
 	const findings: Finding[] = [];
 	const subjectModules = readSubjectModules(file, source);
 	const subjectFunctions = new Set<string>();
@@ -620,4 +660,4 @@ function main(): void {
 	process.exit(1);
 }
 
-main();
+if (import.meta.main) main();
