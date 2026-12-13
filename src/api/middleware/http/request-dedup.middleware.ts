@@ -1,6 +1,7 @@
 import { hash as bunHash } from "bun";
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { serializedBodyCache } from "@/api/middleware/cache/serialized-body.cache";
+import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { normalizeAcceptEncoding } from "@/utils/http/compression.utils";
@@ -38,6 +39,8 @@ interface InflightEntry {
 	createdAt: number;
 	responseValue?: unknown;
 	status: number;
+	/** Leader's `set.headers` captured at settle, replayed to followers. */
+	headers?: Headers | undefined;
 	error?: unknown;
 	/** Memoized shared Response — built once, on the first follower claim. */
 	response?: Response | undefined;
@@ -116,16 +119,30 @@ async function waitForLeader(entry: InflightEntry): Promise<Response | undefined
 	}
 }
 
+/** Leader headers plus the rebuilt body's content type, unless the leader set one. */
+function sharedHeaders(entry: InflightEntry, contentType: string): Headers {
+	const headers = new Headers(entry.headers);
+	if (!headers.has("content-type")) headers.set("content-type", contentType);
+
+	return headers;
+}
+
 function buildSharedResponse(entry: InflightEntry): Response {
 	if (entry.response) return entry.response;
 
 	const value = entry.responseValue;
 	if (value instanceof Response) {
+		// The Response carries the handler's own headers; overlay the leader's
+		// `set.headers` (Cache-Control, ETag, Vary, …) Elysia would apply to the
+		// leader itself, so followers settle with the same header set.
+		if (entry.headers) {
+			for (const [name, headerValue] of entry.headers) value.headers.set(name, headerValue);
+		}
 		entry.response = value;
 	} else if (typeof value === "string") {
 		entry.response = new Response(value, {
 			status: entry.status,
-			headers: { "content-type": "text/plain; charset=utf-8" },
+			headers: sharedHeaders(entry, "text/plain; charset=utf-8"),
 		});
 	} else {
 		// Reuse the serialization shared with response-cache/compression so the
@@ -134,11 +151,24 @@ function buildSharedResponse(entry: InflightEntry): Response {
 		const body = cachedBody ?? JSON.stringify(value);
 		entry.response = new Response(body, {
 			status: entry.status,
-			headers: { "content-type": "application/json" },
+			headers: sharedHeaders(entry, "application/json"),
 		});
 	}
 
 	return entry.response;
+}
+
+/**
+ * Copies the leader's `set.headers` at settle. Per-request fields are dropped:
+ * the follower keeps its own request id, and a leader's `set-cookie` must
+ * never be replayed to another request.
+ */
+function captureLeaderHeaders(setHeaders: Record<string, unknown>): Headers {
+	const headers = headersFromRecord(setHeaders);
+	headers.delete("x-request-id");
+	headers.delete("set-cookie");
+
+	return headers;
 }
 
 function settleEntry(entry: InflightEntry): void {
@@ -219,6 +249,7 @@ export const requestDedupMiddleware = new Elysia({ name: "RequestDedup" })
 		// A status(code, body) result carries its code and body; followers need both, not the wrapper.
 		entry.responseValue = responseValue instanceof ElysiaCustomStatusResponse ? responseValue.response : responseValue;
 		entry.status = responseStatus(responseValue, set);
+		entry.headers = captureLeaderHeaders(set.headers);
 		settleEntry(entry);
 	})
 	.as("global");

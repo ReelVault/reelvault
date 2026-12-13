@@ -375,6 +375,37 @@ test("a follower receives the leader's status(202) code and body, not the status
 	expect(await followerRes.json()).toEqual({ queued: true });
 });
 
+test("a follower receives the leader's cache headers on the shared response", async () => {
+	const release = gate();
+	let calls = 0;
+	const app = new Elysia().use(requestDedupMiddleware).get(
+		"/cached-headers",
+		async ({ set }) => {
+			calls++;
+			await release.promise;
+			set.headers["Cache-Control"] = "private, no-store";
+			set.headers.ETag = '"leader-etag"';
+			set.headers.Vary = "Cookie";
+
+			return { queued: true };
+		},
+		{ deduplicate: {} },
+	);
+
+	const leader = app.handle(new Request("http://localhost/cached-headers"));
+	const follower = app.handle(new Request("http://localhost/cached-headers"));
+	await settle();
+	release.open();
+
+	const [leaderRes, followerRes] = await Promise.all([leader, follower]);
+	expect(calls).toBe(1);
+	expect(await followerRes.json()).toEqual({ queued: true });
+	expect(followerRes.headers.get("cache-control")).toBe("private, no-store");
+	expect(followerRes.headers.get("etag")).toBe('"leader-etag"');
+	expect(followerRes.headers.get("vary")).toBe("Cookie");
+	expect(leaderRes.headers.get("cache-control")).toBe("private, no-store");
+});
+
 test("does not hand a compressed leader body to a follower that asked for identity", async () => {
 	const release = gate();
 	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));
