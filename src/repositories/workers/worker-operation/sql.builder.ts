@@ -28,7 +28,33 @@ export function buildStatusCase(running: SQL | SQLiteColumn, branches: SQL): SQL
 				END`;
 }
 
+export interface FinishedConditionOptions {
+	/** A zero-item operation has no work to finish, so an EOF alone must not terminalize it (stream slots). */
+	requireNonZeroTotal?: boolean;
+	/** A cancellation request — or an already cancelled status — always beats finishing (stream slots). */
+	requireNotCancelled?: boolean;
+}
+
+/**
+ * The one terminal condition of an operation: every item finished and no live
+ * slot left. The job-finishing writers take it plain; the stream-slot writer
+ * adds the guards above, because a natural EOF must not stamp `completedAt`
+ * for work that never existed or for an operation the user cancelled.
+ */
+export function buildFinishedCondition(running: SQL | SQLiteColumn, newFinished: SQL, options: FinishedConditionOptions = {}): SQL {
+	const conditions: SQL[] = [sql`${newFinished} >= ${operations.totalItems}`, sql`${running} = 0`];
+	if (options.requireNonZeroTotal) conditions.push(sql`${operations.totalItems} > 0`);
+	if (options.requireNotCancelled) conditions.push(sql`NOT ${operations.cancelRequested} AND ${operations.status} != 'cancelled'`);
+
+	return sql`(${sql.join(conditions, sql` AND `)})`;
+}
+
 /** Stamps `now` once the operation is finished and idle, otherwise keeps `completedAt`. */
-export function buildCompletedAtCase(running: SQL | SQLiteColumn, newFinished: SQL, now: Date): SQL {
-	return sql`CASE WHEN ${newFinished} >= ${operations.totalItems} AND ${running} = 0 THEN ${Math.floor(now.getTime() / 1000)} ELSE ${operations.completedAt} END`;
+export function buildCompletedAtCase(
+	running: SQL | SQLiteColumn,
+	newFinished: SQL,
+	now: Date,
+	options: FinishedConditionOptions = {},
+): SQL {
+	return sql`CASE WHEN ${buildFinishedCondition(running, newFinished, options)} THEN ${Math.floor(now.getTime() / 1000)} ELSE ${operations.completedAt} END`;
 }

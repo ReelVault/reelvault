@@ -3,7 +3,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { jobs, operations, updateOperation } from "@/repositories/workers/worker-operation.utils";
 import { clamp } from "@/utils/math/math.utils";
-import { buildCompletedAtCase, buildProgressPercentCase, buildStatusCase } from "./sql.builder";
+import { buildCompletedAtCase, buildFinishedCondition, buildProgressPercentCase, buildStatusCase } from "./sql.builder";
 
 /** Adds `amount` items to an operation's total, reopening it when it had already finished. */
 export async function incrementTotalItems(operationId: string, amount: number, tx?: DatabaseTransaction): Promise<void> {
@@ -139,7 +139,7 @@ export async function markJobFinished(
 	const newFailed = sql`${operations.failedItems} + ${jobStatus === "failed" ? amount : 0}`;
 	const newCancelled = sql`${operations.cancelledItems} + ${jobStatus === "cancelled" ? amount : 0}`;
 	const newFinished = sql`(${newCompleted} + ${newFailed} + ${newCancelled})`;
-	const statusBranches = sql`WHEN ${newFinished} >= ${operations.totalItems} AND ${newRunning} = 0 THEN
+	const statusBranches = sql`WHEN ${buildFinishedCondition(newRunning, newFinished)} THEN
 						CASE
 							WHEN ${operations.cancelRequested} OR ${newCancelled} > 0 THEN 'cancelled'
 							WHEN ${newFailed} > 0 THEN 'failed'
@@ -190,7 +190,7 @@ export async function markPendingJobsCancelled(
 			progressPercent: buildProgressPercentCase(operations.runningItems, newFinished),
 			status: buildStatusCase(
 				operations.runningItems,
-				sql`WHEN ${newFinished} >= ${operations.totalItems} AND ${operations.runningItems} = 0 THEN 'cancelled'`,
+				sql`WHEN ${buildFinishedCondition(operations.runningItems, newFinished)} THEN 'cancelled'`,
 			),
 			completedAt: buildCompletedAtCase(operations.runningItems, newFinished, now),
 			updatedAt: now,

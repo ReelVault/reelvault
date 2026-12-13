@@ -1,6 +1,7 @@
 import { and, eq, ne, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { operations, updateOperation } from "@/repositories/workers/worker-operation.utils";
+import { buildCompletedAtCase, buildFinishedCondition, buildStatusCase } from "./sql.builder";
 
 /**
  * Keeps a streaming-session operation alive while its ffmpeg process runs,
@@ -44,15 +45,15 @@ export async function completeStreamSlot(operationId: string): Promise<void> {
 	const now = new Date();
 	const newRunning = sql`MAX(${operations.runningItems} - 1, 0)`;
 	const newFinished = sql`(${operations.completedItems} + ${operations.failedItems} + ${operations.cancelledItems})`;
-	// Cancellation always wins: a natural EOF on a cancelled operation must not
-	// flip it back to `completed` (same rule as the job-level status SQL).
-	const isIdleAndDone = sql`(${newRunning} = 0 AND ${operations.totalItems} > 0 AND ${newFinished} >= ${operations.totalItems}
-		AND NOT ${operations.cancelRequested} AND ${operations.status} != 'cancelled')`;
+	// Cancellation always wins and a zero-item operation has no work to finish:
+	// a natural EOF alone must not terminalize it as completed.
+	const finishedOptions = { requireNonZeroTotal: true, requireNotCancelled: true };
+	const isIdleAndDone = buildFinishedCondition(newRunning, newFinished, finishedOptions);
 
 	await updateOperation(operationId, {
 		runningItems: newRunning,
-		status: sql`CASE WHEN ${isIdleAndDone} THEN 'completed' ELSE ${operations.status} END`,
-		completedAt: sql`CASE WHEN ${isIdleAndDone} THEN ${Math.floor(now.getTime() / 1000)} ELSE ${operations.completedAt} END`,
+		status: buildStatusCase(newRunning, sql`WHEN ${isIdleAndDone} THEN 'completed'`),
+		completedAt: buildCompletedAtCase(newRunning, newFinished, now, finishedOptions),
 		updatedAt: now,
 	});
 }
