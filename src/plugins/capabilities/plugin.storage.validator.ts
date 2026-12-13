@@ -36,7 +36,7 @@ export function serializeStorageValue(value: unknown): string {
 	if (serialized === undefined)
 		throw new DomainError("validation", "Plugin storage value must be JSON-serializable", { code: "plugin.storage.invalid_value" });
 
-	if (new TextEncoder().encode(serialized).byteLength > serverConfig.plugins.storage.maxValueBytes) {
+	if (Buffer.byteLength(serialized, "utf8") > serverConfig.plugins.storage.maxValueBytes) {
 		throw new DomainError("validation", `Plugin storage value must not exceed ${serverConfig.plugins.storage.maxValueBytes} bytes`, {
 			code: "plugin.storage.value_too_large",
 		});

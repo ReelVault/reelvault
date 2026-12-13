@@ -14,7 +14,7 @@ import { assertStorageKey, serializeStorageValue } from "./plugin.storage.valida
 const MAX_STORAGE_KEYS = 10_000;
 
 function utf8ByteLength(value: string): number {
-	return new TextEncoder().encode(value).length;
+	return Buffer.byteLength(value, "utf8");
 }
 
 class PluginStorageService {
@@ -129,16 +129,17 @@ class PluginStorageService {
 				currentValue = await pluginStorageData.findValue(input.pluginId, input.key);
 			}
 			const replacingBytes = currentValue === undefined ? 0 : utf8ByteLength(currentValue);
+			const newBytes = utf8ByteLength(input.serialized);
 			// awaits: sequential — the quota verdict must pass before the upsert; the cached total is replaced only after it commits
 			const checked = await assertPluginStorageQuota({
 				pluginId: input.pluginId,
 				maxBytes: input.maxBytes,
-				additionalBytes: utf8ByteLength(input.serialized),
+				additionalBytes: newBytes,
 				replacingBytes,
 			});
 			await pluginStorageData.set(input.pluginId, input.key, input.serialized);
 			updatePluginStorageBytes(input.pluginId, checked, {
-				totalBytes: checked.totalBytes - replacingBytes + utf8ByteLength(input.serialized),
+				totalBytes: checked.totalBytes - replacingBytes + newBytes,
 				blobEarliestExpiryMs: checked.blobEarliestExpiryMs,
 			});
 		});

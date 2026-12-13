@@ -42,6 +42,34 @@ describe("plugin storage", () => {
 		expect(serializeStorageValue(value)).toBe(`"${value}"`);
 	});
 
+	test("accepts a unicode value whose serialization is exactly the byte limit", () => {
+		const value = "é".repeat(32_767); // 2 UTF-8 bytes each, plus the two JSON quote bytes = 64 KiB
+		expect(serializeStorageValue(value)).toBe(`"${value}"`);
+	});
+
+	test("refuses a unicode value one byte over the byte limit", () => {
+		expect(() => serializeStorageValue(`${"é".repeat(32_767)}x`)).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.storage.value_too_large" }),
+		);
+	});
+
+	test("escapes lone surrogates in the serialized JSON value", () => {
+		expect(serializeStorageValue("a\ud800b\udc00c")).toBe(String.raw`"a\ud800b\udc00c"`);
+	});
+
+	test("accepts a value whose escaped lone surrogates and unicode reach exactly the byte limit", () => {
+		// Each lone surrogate serializes to the 6 ASCII bytes of its \u escape; the é adds 2 bytes.
+		const value = `${"\ud800".repeat(10_922)}é`;
+		expect(serializeStorageValue(value)).toHaveLength(65_535);
+	});
+
+	test("refuses a value one byte over the byte limit through escaped lone surrogates", () => {
+		const value = `${"\ud800".repeat(10_922)}éx`;
+		expect(() => serializeStorageValue(value)).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.storage.value_too_large" }),
+		);
+	});
+
 	test("refuses a value that cannot be serialized to JSON", () => {
 		const circular: Record<string, unknown> = {};
 		circular.self = circular;
@@ -139,6 +167,31 @@ describe("plugin storage quota verdicts", () => {
 			code: "plugin.storage_quota_exceeded",
 		});
 		expect(await pluginStorageService.get("org.reelvault.quota-update", "state")).toBe("1234567");
+	});
+
+	test("accepts a checked unicode replacement that fits only through the bytes it replaces and refuses one that does not", async () => {
+		await pluginStorageService.set("org.reelvault.quota-unicode", "state", "éé", 10);
+
+		await pluginStorageService.set("org.reelvault.quota-unicode", "state", "éééé", 10);
+
+		expect(await pluginStorageService.get("org.reelvault.quota-unicode", "state")).toBe("éééé");
+		await expect(pluginStorageService.set("org.reelvault.quota-unicode", "state", "ééééé", 10)).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.storage_quota_exceeded",
+		});
+		expect(await pluginStorageService.get("org.reelvault.quota-unicode", "state")).toBe("éééé");
+	});
+
+	test("counts a lone surrogate's escaped serialized bytes against the storage quota", async () => {
+		await pluginStorageService.set("org.reelvault.quota-lone", "first", "\ud800\ud800\ud800", 20);
+
+		await expect(pluginStorageService.set("org.reelvault.quota-lone", "second", "\ud800\ud800\ud800", 20)).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.storage_quota_exceeded",
+		});
+
+		expect(await pluginStorageService.get("org.reelvault.quota-lone", "first")).toBe("\ud800\ud800\ud800");
+		expect(await pluginStorageService.get("org.reelvault.quota-lone", "second")).toBeUndefined();
 	});
 
 	test("an update of a corrupt stored value fails with the corrupt code and keeps the stored bytes", async () => {
