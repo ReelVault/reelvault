@@ -75,6 +75,8 @@ class PluginCatalogService {
 		maxSize: 32,
 		name: "plugin-catalog.manifests",
 	});
+	/** In-flight manifest loads per repository, so concurrent cold callers share one fetch. */
+	private readonly inFlightManifests = new Map<string, Promise<CachedManifest>>();
 
 	async listRepositories(): Promise<PluginRepository[]> {
 		// awaits: sequential — the official repository is ensured before the list is read
@@ -127,8 +129,12 @@ class PluginCatalogService {
 			...(values.enabled === undefined ? {} : { enabled: values.enabled }),
 		});
 
-		// A URL/token change invalidates the cached manifest.
-		if (values.url !== undefined || values.token !== undefined) this.cache.delete(id);
+		// A URL/token change invalidates the cached manifest and any load still
+		// fetching the previous one, so the next read starts a fresh fetch.
+		if (values.url !== undefined || values.token !== undefined) {
+			this.cache.delete(id);
+			this.inFlightManifests.delete(id);
+		}
 
 		return this.toView(updated);
 	}
@@ -139,6 +145,7 @@ class PluginCatalogService {
 
 		await pluginCatalogRepositoryData.delete(id);
 		this.cache.delete(id);
+		this.inFlightManifests.delete(id);
 	}
 
 	async refreshRepository(id: string): Promise<PluginRepository> {
@@ -324,10 +331,33 @@ class PluginCatalogService {
 		}
 	}
 
-	private async fetchManifest(row: RepositoryRow, options: { force: boolean }): Promise<CachedManifest> {
+	private fetchManifest(row: RepositoryRow, options: { force: boolean }): Promise<CachedManifest> {
 		const cached = this.cache.get(row.id);
-		if (!options.force && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) return cached;
+		if (!options.force && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) return Promise.resolve(cached);
 
+		// Concurrent cold callers for one repository share a single load — and
+		// its cache set and lastRefreshedAt write — instead of each fetching.
+		// The slot is freed when the load settles (identity-checked, so a load
+		// started after an invalidation keeps its slot), so a failed load never
+		// poisons the next caller into joining a settled rejection.
+		const inFlight = this.inFlightManifests.get(row.id);
+		if (inFlight) return inFlight;
+
+		const slot: { promise?: Promise<CachedManifest> | undefined } = {};
+		const promise = (async () => {
+			try {
+				return await this.loadManifest(row, cached);
+			} finally {
+				if (this.inFlightManifests.get(row.id) === slot.promise) this.inFlightManifests.delete(row.id);
+			}
+		})();
+		slot.promise = promise;
+		this.inFlightManifests.set(row.id, promise);
+
+		return promise;
+	}
+
+	private async loadManifest(row: RepositoryRow, cached: CachedManifest | null): Promise<CachedManifest> {
 		try {
 			const token = this.tokenFor(row);
 			// Repository URLs are admin-configured, but a compromised/redirecting

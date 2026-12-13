@@ -4,6 +4,7 @@ import { pluginRepositoriesRepository } from "@/repositories/plugins/plugin-repo
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { pluginCatalogService } from "./plugin-catalog.service";
 
 // The network reads that feed `fetchManifest` and the archive download are mocked;
@@ -111,6 +112,94 @@ describe("pluginCatalogService manifest cache", () => {
 
 		const second = await pluginCatalogService.getCatalog();
 		expect(second.plugins.map((entry) => entry.id)).toEqual(["plugin-second"]);
+	});
+});
+
+describe("pluginCatalogService concurrent manifest loads", () => {
+	test("fetches the manifest once for concurrent cold catalog reads", async () => {
+		const row = await pluginRepositoriesRepository.create({ name: "repo-shared", url: "https://example.com/shared.json" });
+		let installedReads = 0;
+		activeStubs.push(
+			stubMethod(pluginManager, "getInstalledRecords", () => {
+				installedReads++;
+
+				return Promise.resolve([]);
+			}),
+		);
+		let fetches = 0;
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		fetchImpl = async () => {
+			fetches++;
+			await gate;
+
+			return new Response(JSON.stringify({ apiVersion: 1, name: "Test", plugins: [manifestEntry("plugin-shared")] }));
+		};
+
+		const pending = Promise.all(Array.from({ length: 20 }, () => pluginCatalogService.getCatalog()));
+		// All 20 readers are past the install-state read and the first fetch is parked on the gate.
+		await waitFor(() => installedReads === 20 && fetches >= 1);
+		release();
+		const results = await pending;
+
+		for (const catalog of results) {
+			expect(catalog.plugins.map((entry) => entry.id)).toEqual(["plugin-shared"]);
+			expect(catalog.unavailableRepositories).toEqual([]);
+		}
+		expect(fetches).toBe(1);
+
+		const stored = await pluginRepositoriesRepository.findById(row.id);
+		expect(stored?.lastError).toBeNull();
+		expect(stored?.lastRefreshedAt).toBeInstanceOf(Date);
+	});
+
+	test("retries the manifest fetch after a shared failed load", async () => {
+		const row = await pluginRepositoriesRepository.create({ name: "repo-shared-fail", url: "https://example.com/shared-fail.json" });
+		let installedReads = 0;
+		activeStubs.push(
+			stubMethod(pluginManager, "getInstalledRecords", () => {
+				installedReads++;
+
+				return Promise.resolve([]);
+			}),
+		);
+		let fetches = 0;
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		fetchImpl = async () => {
+			fetches++;
+			await gate;
+
+			return new Response("unavailable", { status: 503 });
+		};
+
+		const pending = Promise.all(Array.from({ length: 3 }, () => pluginCatalogService.getCatalog()));
+		await waitFor(() => installedReads === 3 && fetches >= 1);
+		release();
+		const results = await pending;
+
+		for (const catalog of results) {
+			expect(catalog.plugins).toEqual([]);
+			expect(catalog.unavailableRepositories).toEqual([
+				{ repositoryId: row.id, repositoryName: "repo-shared-fail", errorCode: "plugin.repository_fetch_failed" },
+			]);
+		}
+		expect(fetches).toBe(1);
+
+		fetchImpl = () => {
+			fetches++;
+
+			return Promise.resolve(new Response(JSON.stringify({ apiVersion: 1, name: "Test", plugins: [manifestEntry("plugin-retried")] })));
+		};
+		const retry = await pluginCatalogService.getCatalog();
+
+		expect(retry.plugins.map((entry) => entry.id)).toEqual(["plugin-retried"]);
+		expect(retry.unavailableRepositories).toEqual([]);
+		expect(fetches).toBe(2);
 	});
 });
 
