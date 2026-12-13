@@ -96,9 +96,10 @@ export class RecommendationKeywordConcentrationBuilder {
 	addKeyed(key: string, concentration: number): boolean {
 		if (!key.startsWith(KEYWORD_KEY_PREFIX)) return false;
 
-		// A sliced id keeps its whole prefixed key string alive for the life of
-		// the census; rebuilding it code point by code point retains only the id.
-		this.add(key.slice(KEYWORD_KEY_PREFIX.length).split("").join(""), concentration);
+		// A sliced id keeps its whole prefixed key string alive for the life
+		// of the census; structuredClone materializes a string holding only
+		// the id, with every code unit preserved.
+		this.add(structuredClone(key.slice(KEYWORD_KEY_PREFIX.length)), concentration);
 
 		return true;
 	}

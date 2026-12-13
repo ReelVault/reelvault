@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **Census snapshot loading stops rebuilding every feature id** – **90.3 → 40.4 ms** per process load (−50 ms) with a flat heap footprint and byte-identical keys.
 - **Census snapshot saves in yielded chunks** – the longest synchronous span drops from **17.5 ms to ~2.1 ms** (background total +3–5 ms, accepted), with byte-identical snapshot files.
 - **The recommendation vector builder weights fresh features in place** – **−4.3…−9.2%** per build in paired rounds (audit class ≈2.9%), with 10,204 byte-identical vectors.
 - **The Kodi sidecar writer fills crew in one pass** – **−22%** per document build (≈2.0 ms per 5,102-title rebuild), with 18 byte-identical documents including unicode and duplicate members.

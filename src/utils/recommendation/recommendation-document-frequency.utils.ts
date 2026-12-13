@@ -153,16 +153,10 @@ export class RecommendationDocumentFrequencyBuilder {
 		const kindCode = kindCodeOfPrefix(key.slice(0, separatorIndex));
 		if (kindCode === -1) return false;
 
-		// A sliced id keeps its whole prefixed key string alive for the life of
-		// the census; rebuilding it code point by code point retains only the id.
-		this.addByCode(
-			kindCode,
-			key
-				.slice(separatorIndex + 1)
-				.split("")
-				.join(""),
-			df,
-		);
+		// A sliced id keeps its whole prefixed key string alive for the life
+		// of the census; structuredClone materializes a string holding only
+		// the id, with every code unit preserved.
+		this.addByCode(kindCode, structuredClone(key.slice(separatorIndex + 1)), df);
 
 		return true;
 	}

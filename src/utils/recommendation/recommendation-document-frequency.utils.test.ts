@@ -97,3 +97,38 @@ describe("recommendation document frequency", () => {
 		expect(documentFrequency.size).toBe(1);
 	});
 });
+
+describe("recommendation document frequency persisted keys", () => {
+	test("reads persisted keys with empty, separator-bearing and surrogate ids", () => {
+		const builder = new RecommendationDocumentFrequencyBuilder();
+
+		expect(builder.addKeyed("genre\u0000", 11)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000\u0000", 20)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000\u0000a", 21)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000a", 12)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000a\u0000", 22)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000a\u0000b", 13)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000ab", 14)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000a🎬b", 15)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000x\uD83Cy", 16)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000\uD83C", 17)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000🎬", 18)).toBeTrue();
+		expect(builder.addKeyed("genre\u0000\uDFAC", 19)).toBeTrue();
+
+		const documentFrequency = builder.build();
+		expect([...documentFrequency]).toEqual([
+			["genre\u0000", 11],
+			["genre\u0000\u0000", 20],
+			["genre\u0000\u0000a", 21],
+			["genre\u0000a", 12],
+			["genre\u0000a\u0000", 22],
+			["genre\u0000a\u0000b", 13],
+			["genre\u0000ab", 14],
+			["genre\u0000a🎬b", 15],
+			["genre\u0000x\uD83Cy", 16],
+			["genre\u0000\uD83C", 17],
+			["genre\u0000🎬", 18],
+			["genre\u0000\uDFAC", 19],
+		]);
+	});
+});

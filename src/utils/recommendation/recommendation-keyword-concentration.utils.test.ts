@@ -104,3 +104,35 @@ describe("recommendation keyword concentration", () => {
 		expect(concentration.get("keyword\u0000a\u0000b")).toBe(0.125);
 	});
 });
+
+describe("recommendation keyword concentration persisted keys", () => {
+	test("reads persisted keys with empty, separator-bearing and surrogate ids", () => {
+		const builder = new RecommendationKeywordConcentrationBuilder();
+
+		expect(builder.addKeyed("keyword\u0000", 0.11)).toBeTrue();
+		expect(builder.addKeyed("keyword\u0000a", 0.12)).toBeTrue();
+		expect(builder.addKeyed("keyword\u0000ab", 0.13)).toBeTrue();
+		expect(builder.addKeyed("keyword\u0000a\u0000b", 0.14)).toBeTrue();
+		expect(builder.addKeyed("keyword\u0000🎬", 0.15)).toBeTrue();
+		expect(builder.addKeyed("keyword\u0000x\uD83Cy", 0.16)).toBeTrue();
+		expect(builder.addKeyed("keyword\u0000\uD83C", 0.17)).toBeTrue();
+		expect(builder.addKeyed("keyword\u0000\uDFAC", 0.18)).toBeTrue();
+		expect(builder.addKeyed("keyword\u0000\u0000a", 0.22)).toBeTrue();
+		expect(builder.addKeyed("keyword\u0000a\u0000", 0.23)).toBeTrue();
+		expect(builder.addKeyed("keyword\u0000🎬", 0.99)).toBeTrue();
+
+		const concentration = builder.build();
+		expect([...concentration]).toEqual([
+			["keyword\u0000", 0.11],
+			["keyword\u0000a", 0.12],
+			["keyword\u0000ab", 0.13],
+			["keyword\u0000a\u0000b", 0.14],
+			["keyword\u0000🎬", 0.99],
+			["keyword\u0000x\uD83Cy", 0.16],
+			["keyword\u0000\uD83C", 0.17],
+			["keyword\u0000\uDFAC", 0.18],
+			["keyword\u0000\u0000a", 0.22],
+			["keyword\u0000a\u0000", 0.23],
+		]);
+	});
+});
