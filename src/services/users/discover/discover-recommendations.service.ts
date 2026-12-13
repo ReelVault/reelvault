@@ -87,7 +87,12 @@ interface CachedItemVector {
 	generation: number;
 }
 
-const VECTOR_SLOT_BYTES = 96;
+/**
+ * Measured 2026-12-13 (Bun.gc heap delta, real builder + shared interner, scored
+ * mirror populated): 14.4 KiB/vector at 39 features, 4.4 KiB at 10, against
+ * 7.4 KiB weighed at 96 B/slot. 192 B/slot keeps weighed within ~9% of real.
+ */
+const VECTOR_SLOT_BYTES = 192;
 const VECTOR_ENTRY_OVERHEAD_BYTES = 256;
 
 export function weighRecommendationItemVector(cached: CachedItemVector): number {

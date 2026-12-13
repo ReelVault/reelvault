@@ -1289,11 +1289,39 @@ describe("item vector cache budget", () => {
 	});
 
 	test("charges both feature maps to the cached vector", () => {
-		expect(weighRecommendationItemVector(cachedVector("a", 1))).toBe(256 + 3 * 96);
+		expect(weighRecommendationItemVector(cachedVector("a", 1))).toBe(256 + 3 * 192);
+	});
+
+	test("charges only the entry overhead for a vector with no features", () => {
+		const empty = {
+			vector: {
+				metadataId: "a",
+				weights: new Map<string, number>(),
+				norm: 0,
+				features: new Map<string, WeightedRecommendationFeature>(),
+			},
+			generation: 1,
+		};
+
+		expect(weighRecommendationItemVector(empty)).toBe(256);
+	});
+
+	test("charges one measured slot per feature and weight entry", () => {
+		const single = {
+			vector: {
+				metadataId: "a",
+				weights: new Map([["genre\u0000genre-x", 1]]),
+				norm: 1,
+				features: new Map([["genre\u0000genre-x", feature]]),
+			},
+			generation: 1,
+		};
+
+		expect(weighRecommendationItemVector(single)).toBe(256 + 2 * 192);
 	});
 
 	test("evicts the oldest vector once the byte budget is spent and keeps the newest one", () => {
-		const cache = createRecommendationItemVectorCache({ maxWeight: 500, maxSize: -1 });
+		const cache = createRecommendationItemVectorCache({ maxWeight: 256 + 3 * 192, maxSize: -1 });
 		const second = cachedVector("b", 1);
 		cache.set("a", cachedVector("a", 1));
 		cache.set("b", second);

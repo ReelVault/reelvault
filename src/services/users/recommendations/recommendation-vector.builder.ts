@@ -41,16 +41,18 @@ export interface RecommendationItemVector {
 function featureWeight(
 	feature: RecommendationFeatureRow,
 	stats: RecommendationFeatureStats,
+	metadataId: string,
 	interner?: RecommendationFeatureInterner,
 ): WeightedRecommendationFeature {
-	const key = recommendationFeatureKey(feature.kind, feature.id);
+	const rawKey = recommendationFeatureKey(feature.kind, feature.id);
+	const key = interner ? interner.canonicalKey(rawKey) : rawKey;
 	const idf = inverseDocumentFrequency(stats.totalTitles, stats.documentFrequency.get(key) ?? 0);
 	const concentration = feature.kind === "keyword" ? (stats.keywordConcentration?.get(key) ?? 1) : 1;
 	const roleWeight = feature.kind === "credit" ? (stats.roleWeights?.get(feature.role ?? "") ?? 0) : 1;
 	const multiplier = feature.kind === "keyword" ? 0.55 + 0.45 * concentration : roleWeight;
 
 	return {
-		metadataId: feature.metadataId,
+		metadataId,
 		kind: feature.kind,
 		id: feature.id,
 		label: feature.label,
@@ -116,7 +118,7 @@ export function buildRecommendationItemVector(
 	const unique = new Map<string, WeightedRecommendationFeature>();
 
 	for (const feature of features) {
-		const weighted = featureWeight(feature, stats, interner);
+		const weighted = featureWeight(feature, stats, metadataId, interner);
 		if (weighted.idf <= 0 || weighted.weight <= 0) continue;
 
 		// One person can hold several jobs on a title; the strongest one describes the credit.

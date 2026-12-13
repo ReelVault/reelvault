@@ -67,9 +67,12 @@ export interface RecommendationVector {
  * ever compared within that generation); it only grows, and ids are stable
  * for its lifetime. Probing reuses stamped scratch arrays owned here: a
  * `stamp` followed by `probe`s is one synchronous unit with no interleaving.
+ * It also retains the canonical key string of each distinct key, so vectors
+ * built under it share that string instead of one copy per title.
  */
 export class RecommendationFeatureInterner {
 	private readonly idsByKey = new Map<string, number>();
+	private readonly keysById: string[] = [];
 	private stampedValues = new Float64Array(0);
 	private stampEpochs = new Int32Array(0);
 	private epoch = 0;
@@ -80,7 +83,15 @@ export class RecommendationFeatureInterner {
 
 		const id = this.idsByKey.size;
 		this.idsByKey.set(key, id);
+		this.keysById[id] = key;
 		return id;
+	}
+
+	/** The stored key string for `key`, interning it first: one string object per distinct key. */
+	canonicalKey(key: string): string {
+		const id = this.intern(key);
+
+		return this.keysById[id] ?? key;
 	}
 
 	/** Stamps `values` by `ids` for immediate probing; the next stamp overwrites them. */

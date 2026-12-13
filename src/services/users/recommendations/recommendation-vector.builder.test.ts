@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	keywordGenreConcentration,
+	RecommendationFeatureInterner,
 	type RecommendationFeatureRow,
 	type RecommendationFeatureStats,
 	recommendationFeatureKey,
@@ -219,6 +220,35 @@ describe("keyword genre concentration", () => {
 		expect(spread.features.get(cyberpunk)?.concentration).toBe(0);
 		expect(spread.features.get(cyberpunk)?.specificity).toBeCloseTo(0.7662024614, 8);
 		expect(spreadRatio / concentratedRatio).toBeCloseTo(0.55, 10);
+	});
+});
+
+describe("shared strings in an item vector", () => {
+	test("stamps the builder title id on every feature", () => {
+		const drama = recommendationFeatureKey("genre", "drama");
+		const stats = catalogStats(new Map([[drama, 3]]));
+		const row: RecommendationFeatureRow = { metadataId: "row-title", kind: "genre", id: "drama", label: "Drama" };
+
+		const vector = buildRecommendationItemVector("builder-title", [row], stats);
+
+		expect(vector.metadataId).toBe("builder-title");
+		expect(vector.features.get(drama)?.metadataId).toBe("builder-title");
+	});
+
+	test("reuses the first dense id for a repeated feature within a generation", () => {
+		const interner = new RecommendationFeatureInterner();
+		const shared = recommendationFeatureKey("keyword", "shared-keyword");
+		const stats = catalogStats(new Map([[shared, 2]]));
+		const row = (): RecommendationFeatureRow => ({ metadataId: "title", kind: "keyword", id: "shared-keyword", label: "shared-keyword" });
+
+		const first = buildRecommendationItemVector("one", [row()], stats, interner);
+		const second = buildRecommendationItemVector("two", [row()], stats, interner);
+
+		expect(first.features.get(shared)?.key).toBe("keyword\u0000shared-keyword");
+		expect(first.features.get(shared)?.featureId).toBe(0);
+		expect(second.features.get(shared)?.key).toBe("keyword\u0000shared-keyword");
+		expect(second.features.get(shared)?.featureId).toBe(0);
+		expect([...second.weights.keys()][0]).toBe("keyword\u0000shared-keyword");
 	});
 });
 
