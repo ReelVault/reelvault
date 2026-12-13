@@ -164,6 +164,7 @@
 
 ### Performance
 
+- **A series progress transfer updates rows in 100-row CASE statements** – 2,000 rows **707 → 16.3 ms** for progress (−97.7%) and **332 → 11.3 ms** for history (−96.6%), 500 rows −55%, with identical rows and errors.
 - **Path normalization checks for a rewrite with native scans** – clean paths **74 → 34.3 ns** per call (−54%, ~0.8 ms per 20k-file scan), with identical results on fuzzed inputs.
 - **An atomic write or download no longer unlinks a temp file it already renamed away** – `writeFileAtomic` **30.3 → 19.0 µs** (−37%), download finalize **34.7 → 22.2 µs** (−36%); failure paths still clean up.
 - **A cache lookup reads the clock only for entries that can expire** – never-expiring entries go from **37.8 → 21.1 ns** per get/peek (−44%).

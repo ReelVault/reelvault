@@ -4,6 +4,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+import { chunk } from "@/utils/array/array.utils";
 
 export interface TransferProgressRow {
 	id: string;
@@ -40,6 +41,27 @@ export interface NewHistoryRow {
 	durationWatched: number | null;
 	isFullWatch: boolean;
 	watchedAt: Date;
+}
+
+/**
+ * Rows per `CASE` statement in {@link updateProgressRows} and
+ * {@link updateHistoryRows}. SQLite evaluates the `WHEN` chain for every
+ * row, so a statement's cost grows with rows × branches: measured per-row
+ * cost scales with the chunk cap (a 2000-row update at the generic cap
+ * took ~12× the per-row time of the ≤100-row shape, with no difference at
+ * or below 100 rows), as in `updateManyFieldsById` and
+ * `playlistItemsRepository.setPositions`.
+ */
+const CASE_UPDATE_CHUNK_SIZE = 100;
+
+/** Collapses duplicate ids the way one `CASE` statement resolved them: the first entry per id wins. */
+function mergeDuplicateUpdates<T>(updates: ReadonlyArray<{ id: string; values: T }>): Array<{ id: string; values: T }> {
+	const byId = new Map<string, { id: string; values: T }>();
+	for (const update of updates) {
+		if (!byId.has(update.id)) byId.set(update.id, update);
+	}
+
+	return [...byId.values()];
 }
 
 /** Assigns a different literal to every row id of one chunk in a single statement. */
@@ -81,7 +103,7 @@ export async function findProgressRows(
 ): Promise<TransferProgressRow[]> {
 	if (mediaFileIds.length === 0) return [];
 
-	return await mapChunked([...mediaFileIds], (chunk) =>
+	return await mapChunked([...mediaFileIds], (chunkIds) =>
 		databaseFactory
 			.getClient({ tx })
 			.select({
@@ -97,7 +119,7 @@ export async function findProgressRows(
 				updatedAt: schema.playbackProgress.updatedAt,
 			})
 			.from(schema.playbackProgress)
-			.where(and(eq(schema.playbackProgress.profileId, profileId), inArray(schema.playbackProgress.mediaFileId, chunk))),
+			.where(and(eq(schema.playbackProgress.profileId, profileId), inArray(schema.playbackProgress.mediaFileId, chunkIds))),
 	);
 }
 
@@ -108,7 +130,7 @@ export async function findHistoryRows(
 ): Promise<TransferHistoryRow[]> {
 	if (mediaFileIds.length === 0) return [];
 
-	return await mapChunked([...mediaFileIds], (chunk) =>
+	return await mapChunked([...mediaFileIds], (chunkIds) =>
 		databaseFactory
 			.getClient({ tx })
 			.select({
@@ -119,7 +141,7 @@ export async function findHistoryRows(
 				watchedAt: schema.watchedHistory.watchedAt,
 			})
 			.from(schema.watchedHistory)
-			.where(and(eq(schema.watchedHistory.profileId, profileId), inArray(schema.watchedHistory.mediaFileId, chunk))),
+			.where(and(eq(schema.watchedHistory.profileId, profileId), inArray(schema.watchedHistory.mediaFileId, chunkIds))),
 	);
 }
 
@@ -158,27 +180,35 @@ export async function updateProgressRows(
 	if (rows.length === 0) return;
 
 	const client = databaseFactory.getClient({ tx });
-	await forEachChunked(rows, (chunk) => {
-		const values = <T extends keyof NewProgressRow>(field: T) => chunk.map((row) => ({ id: row.id, value: row.values[field] }));
-		const completed = values("completed").map((row) => ({ id: row.id, value: row.value ? 1 : 0 }));
+	// Duplicate resolution stays per `queryChunkSize` block, so a duplicate in
+	// a later block still overwrites an earlier one exactly as the sequential
+	// statements did; only the execution chunk shrinks. Merging first makes
+	// the result independent of that smaller chunk. Inside a caller's
+	// transaction every statement stays in it; otherwise each execution
+	// chunk autocommits.
+	await forEachChunked(rows, async (block) => {
+		for (const chunkRows of chunk(mergeDuplicateUpdates(block), CASE_UPDATE_CHUNK_SIZE)) {
+			const values = <T extends keyof NewProgressRow>(field: T) => chunkRows.map((row) => ({ id: row.id, value: row.values[field] }));
+			const completed = values("completed").map((row) => ({ id: row.id, value: row.value ? 1 : 0 }));
 
-		return client
-			.update(schema.playbackProgress)
-			.set({
-				mediaFileId: caseById(schema.playbackProgress.mediaFileId, schema.playbackProgress.id, values("mediaFileId")),
-				position: caseById(schema.playbackProgress.position, schema.playbackProgress.id, values("position")),
-				duration: caseById(schema.playbackProgress.duration, schema.playbackProgress.id, values("duration")),
-				completed: caseById(schema.playbackProgress.completed, schema.playbackProgress.id, completed),
-				audioStreamIndex: caseById(schema.playbackProgress.audioStreamIndex, schema.playbackProgress.id, values("audioStreamIndex")),
-				subtitleId: caseById(schema.playbackProgress.subtitleId, schema.playbackProgress.id, values("subtitleId")),
-				updatedAt: now,
-			})
-			.where(
-				inArray(
-					schema.playbackProgress.id,
-					chunk.map((row) => row.id),
-				),
-			);
+			await client
+				.update(schema.playbackProgress)
+				.set({
+					mediaFileId: caseById(schema.playbackProgress.mediaFileId, schema.playbackProgress.id, values("mediaFileId")),
+					position: caseById(schema.playbackProgress.position, schema.playbackProgress.id, values("position")),
+					duration: caseById(schema.playbackProgress.duration, schema.playbackProgress.id, values("duration")),
+					completed: caseById(schema.playbackProgress.completed, schema.playbackProgress.id, completed),
+					audioStreamIndex: caseById(schema.playbackProgress.audioStreamIndex, schema.playbackProgress.id, values("audioStreamIndex")),
+					subtitleId: caseById(schema.playbackProgress.subtitleId, schema.playbackProgress.id, values("subtitleId")),
+					updatedAt: now,
+				})
+				.where(
+					inArray(
+						schema.playbackProgress.id,
+						chunkRows.map((row) => row.id),
+					),
+				);
+		}
 	});
 }
 
@@ -215,26 +245,34 @@ export async function updateHistoryRows(
 	if (rows.length === 0) return;
 
 	const client = databaseFactory.getClient({ tx });
-	await forEachChunked(rows, (chunk) => {
-		const values = <T extends keyof NewHistoryRow>(field: T) => chunk.map((row) => ({ id: row.id, value: row.values[field] }));
-		const fullWatch = values("isFullWatch").map((row) => ({ id: row.id, value: row.value ? 1 : 0 }));
-		const watchedAt = values("watchedAt").map((row) => ({ id: row.id, value: Math.floor(row.value.getTime() / 1000) }));
+	// Duplicate resolution stays per `queryChunkSize` block, so a duplicate in
+	// a later block still overwrites an earlier one exactly as the sequential
+	// statements did; only the execution chunk shrinks. Merging first makes
+	// the result independent of that smaller chunk. Inside a caller's
+	// transaction every statement stays in it; otherwise each execution
+	// chunk autocommits.
+	await forEachChunked(rows, async (block) => {
+		for (const chunkRows of chunk(mergeDuplicateUpdates(block), CASE_UPDATE_CHUNK_SIZE)) {
+			const values = <T extends keyof NewHistoryRow>(field: T) => chunkRows.map((row) => ({ id: row.id, value: row.values[field] }));
+			const fullWatch = values("isFullWatch").map((row) => ({ id: row.id, value: row.value ? 1 : 0 }));
+			const watchedAt = values("watchedAt").map((row) => ({ id: row.id, value: Math.floor(row.value.getTime() / 1000) }));
 
-		return client
-			.update(schema.watchedHistory)
-			.set({
-				mediaFileId: caseById(schema.watchedHistory.mediaFileId, schema.watchedHistory.id, values("mediaFileId")),
-				durationWatched: caseById(schema.watchedHistory.durationWatched, schema.watchedHistory.id, values("durationWatched")),
-				isFullWatch: caseById(schema.watchedHistory.isFullWatch, schema.watchedHistory.id, fullWatch),
-				watchedAt: caseById(schema.watchedHistory.watchedAt, schema.watchedHistory.id, watchedAt),
-				updatedAt: now,
-			})
-			.where(
-				inArray(
-					schema.watchedHistory.id,
-					chunk.map((row) => row.id),
-				),
-			);
+			await client
+				.update(schema.watchedHistory)
+				.set({
+					mediaFileId: caseById(schema.watchedHistory.mediaFileId, schema.watchedHistory.id, values("mediaFileId")),
+					durationWatched: caseById(schema.watchedHistory.durationWatched, schema.watchedHistory.id, values("durationWatched")),
+					isFullWatch: caseById(schema.watchedHistory.isFullWatch, schema.watchedHistory.id, fullWatch),
+					watchedAt: caseById(schema.watchedHistory.watchedAt, schema.watchedHistory.id, watchedAt),
+					updatedAt: now,
+				})
+				.where(
+					inArray(
+						schema.watchedHistory.id,
+						chunkRows.map((row) => row.id),
+					),
+				);
+		}
 	});
 }
 
