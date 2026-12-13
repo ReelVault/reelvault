@@ -197,3 +197,19 @@ describe("notifications repository retention", () => {
 		expect(page.data.map((row) => row.id)).toEqual(["recent-read", "recent-unread"]);
 	});
 });
+
+describe("notifications repository page rows", () => {
+	test("findPageRowsForRecipient returns newest unread rows with the id tiebreaker, matching the page rows", async () => {
+		const sameInstant = new Date("2026-01-03T00:00:00.000Z");
+		await seedNotification("row-a", sameInstant);
+		await seedNotification("row-b", sameInstant);
+		await seedNotification("row-read", new Date("2026-01-04T00:00:00.000Z"), new Date("2026-01-05T00:00:00.000Z"));
+
+		const rows = await notificationsRepository.findPageRowsForRecipient({ userId: "user-1", unreadOnly: true, limit: 10, offset: 0 });
+		expect(rows.map((row) => row.id)).toEqual(["row-b", "row-a"]);
+
+		const page = await notificationsRepository.findPageForRecipient({ userId: "user-1", unreadOnly: true, limit: 10, offset: 0 });
+		expect(page.total).toBe(2);
+		expect(page.data.map((row) => row.id)).toEqual(["row-b", "row-a"]);
+	});
+});

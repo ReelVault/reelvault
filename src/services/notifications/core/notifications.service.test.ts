@@ -25,6 +25,7 @@ import {
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { notificationsService, reportChannelFailureToAdministrators } from "./notifications.service";
+import { unreadCountCache } from "./unread-count.cache";
 
 const db = useTestDatabase();
 const stubs: MethodStub[] = [];
@@ -60,6 +61,60 @@ function trackFanoutSql(): { counts: { inserts: number; preferenceSelects: numbe
 	} as typeof originalQuery);
 
 	return { counts, restore: () => querySpy.mockRestore() };
+}
+
+/** Counts the COUNT(*) statements against notifications issued while the spy is installed. */
+function trackNotificationCounts(): { count: () => number; reset: () => void; restore: () => void } {
+	const originalQuery = Database.prototype.query;
+	let counts = 0;
+	const querySpy = spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+		const lowered = sql.toLowerCase();
+		if (lowered.includes("count(*)") && lowered.includes('from "notifications"')) counts++;
+
+		return originalQuery.call(this, sql);
+	} as typeof originalQuery);
+
+	return {
+		count: () => counts,
+		reset: () => {
+			counts = 0;
+		},
+		restore: () => querySpy.mockRestore(),
+	};
+}
+
+/** Two unread rows and one read row for profile-1, oldest first. */
+async function seedCachedPageRows(): Promise<void> {
+	await insertNotifications(db.client(), [
+		{
+			id: "cached-n1",
+			userId: "user-1",
+			profileId: "profile-1",
+			type: "system",
+			title: "One",
+			data: {},
+			createdAt: new Date("2026-01-01T00:01:00.000Z"),
+		},
+		{
+			id: "cached-n2",
+			userId: "user-1",
+			profileId: "profile-1",
+			type: "new_episode",
+			title: "Two",
+			data: {},
+			createdAt: new Date("2026-01-01T00:02:00.000Z"),
+		},
+		{
+			id: "cached-n3-read",
+			userId: "user-1",
+			profileId: "profile-1",
+			type: "system",
+			title: "Read",
+			data: {},
+			readAt: new Date("2026-01-01T00:04:00.000Z"),
+			createdAt: new Date("2026-01-01T00:03:00.000Z"),
+		},
+	]);
 }
 
 const OK_PUSH_TICKET: ExpoPushTicket = { status: "ok", id: "ticket-1" };
@@ -245,6 +300,173 @@ describe("notificationsService.getPage", () => {
 		const page = await notificationsService.getPage({}, "user-1", "profile-1");
 
 		expect(page.data.map((notification) => notification.id)).toEqual(["n-report"]);
+	});
+});
+
+describe("notificationsService.getPage unread total from the unread cache", () => {
+	beforeEach(() => {
+		unreadCountCache.clear();
+	});
+
+	test("serves an empty unread page total of zero from the cache after the first read", async () => {
+		const counts = trackNotificationCounts();
+		try {
+			const first = await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1");
+			expect(first.total).toBe(0);
+			expect(first.data).toEqual([]);
+			expect(counts.count()).toBe(1);
+
+			counts.reset();
+			const second = await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1");
+			expect(second.total).toBe(0);
+			expect(second.data).toEqual([]);
+			expect(counts.count()).toBe(0);
+		} finally {
+			counts.restore();
+		}
+	});
+
+	test("serves the unread page total from the cache the unread count warmed, without another COUNT", async () => {
+		await seedCachedPageRows();
+
+		expect(await notificationsService.getUnreadCount("user-1", "profile-1")).toEqual({ count: 2 });
+
+		const counts = trackNotificationCounts();
+		try {
+			const page = await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1");
+
+			expect(page.total).toBe(2);
+			expect(page.data.map((notification) => notification.id)).toEqual(["cached-n2", "cached-n1"]);
+			expect(counts.count()).toBe(0);
+		} finally {
+			counts.restore();
+		}
+	});
+
+	test("recomputes the unread page total after mark-read drops the cached count", async () => {
+		await seedCachedPageRows();
+
+		expect((await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1")).total).toBe(2);
+
+		await notificationsService.markRead("cached-n2", "user-1", "profile-1");
+
+		const page = await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1");
+		expect(page.total).toBe(1);
+		expect(page.data.map((notification) => notification.id)).toEqual(["cached-n1"]);
+	});
+
+	test("recomputes the unread page total after a new notification arrives", async () => {
+		await seedCachedPageRows();
+
+		expect((await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1")).total).toBe(2);
+
+		const createdId = await notificationsService.create({
+			userId: "user-1",
+			profileId: "profile-1",
+			type: "system",
+			title: "Fresh",
+			data: {},
+		});
+
+		if (createdId === null) throw new Error("create returned no notification id");
+
+		const page = await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1");
+		expect(page.total).toBe(3);
+		expect(page.data.map((notification) => notification.id)).toEqual([createdId, "cached-n2", "cached-n1"]);
+	});
+});
+
+describe("notificationsService.getPage exact totals beside the unread cache", () => {
+	beforeEach(() => {
+		unreadCountCache.clear();
+	});
+
+	test("keeps exact COUNT totals for read-inclusive, type-filtered and muted pages", async () => {
+		await seedCachedPageRows();
+		const counts = trackNotificationCounts();
+		try {
+			const all = await notificationsService.getPage({}, "user-1", "profile-1");
+			expect(all.total).toBe(3);
+			expect(all.data.map((notification) => notification.id)).toEqual(["cached-n3-read", "cached-n2", "cached-n1"]);
+			expect(counts.count()).toBe(1);
+
+			counts.reset();
+			const typed = await notificationsService.getPage({ unreadOnly: true, type: "system" }, "user-1", "profile-1");
+			expect(typed.total).toBe(1);
+			expect(typed.data.map((notification) => notification.id)).toEqual(["cached-n1"]);
+			expect(counts.count()).toBe(1);
+
+			await profilePreferencesRepository.applyUpdate({
+				profileId: "profile-1",
+				body: { mutedNotificationTypes: "system" },
+			});
+			counts.reset();
+			const muted = await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1");
+			expect(muted.total).toBe(1);
+			expect(muted.data.map((notification) => notification.id)).toEqual(["cached-n2"]);
+			expect(counts.count()).toBe(1);
+		} finally {
+			counts.restore();
+		}
+	});
+
+	test("drops the profile unread page total when an account notification is marked read", async () => {
+		await insertNotifications(db.client(), [
+			{
+				id: "cached-profile",
+				userId: "user-1",
+				profileId: "profile-1",
+				type: "system",
+				title: "Profile",
+				data: {},
+				createdAt: new Date("2026-01-01T00:01:00.000Z"),
+			},
+			{
+				id: "cached-account",
+				userId: "user-1",
+				profileId: null,
+				type: "bug-report",
+				title: "Account",
+				data: {},
+				createdAt: new Date("2026-01-01T00:02:00.000Z"),
+			},
+		]);
+
+		expect((await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1")).total).toBe(2);
+
+		await notificationsService.markRead("cached-account", "user-1");
+
+		const profilePage = await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1");
+		expect(profilePage.total).toBe(1);
+		expect(profilePage.data.map((notification) => notification.id)).toEqual(["cached-profile"]);
+
+		const accountPage = await notificationsService.getPage({ unreadOnly: true }, "user-1");
+		expect(accountPage.total).toBe(0);
+		expect(accountPage.data).toEqual([]);
+	});
+
+	test("settles on the marked-read total after a concurrent page read and mark-read", async () => {
+		await seedCachedPageRows();
+		await insertNotifications(db.client(), {
+			id: "cached-n4",
+			userId: "user-1",
+			profileId: "profile-1",
+			type: "system",
+			title: "Four",
+			data: {},
+			createdAt: new Date("2026-01-01T00:05:00.000Z"),
+		});
+		expect((await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1")).total).toBe(3);
+
+		const [concurrent] = await Promise.all([
+			notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1"),
+			notificationsService.markRead("cached-n4", "user-1", "profile-1"),
+		]);
+		expect([2, 3]).toContain(concurrent.total);
+
+		const settled = await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1");
+		expect(settled.total).toBe(2);
+		expect(settled.data.map((notification) => notification.id)).toEqual(["cached-n2", "cached-n1"]);
 	});
 });
 

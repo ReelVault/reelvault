@@ -176,6 +176,7 @@
 
 ### Performance
 
+- **Unread notification pages reuse the unread count** – the page total comes from the existing count cache when the filter matches: **6.72 ms → 66 µs** at 100k notifications (171 → 85 µs at 1k), with exact counts everywhere else.
 - **Sidecar sync reads only the columns it uses** – media read **−62%** and library read **−40%** (2.37 → 0.04 ms on the catalog copy), with byte-identical sidecar trees and database rows.
 - **Sidecar negotiation stats accepted encodings in parallel** – first wildcard hit with only gzip **44.1 → 33.6 µs** (−24%) or no sidecar **40.4 → 31.9 µs** (−21%), with identical responses and error masking.
 - **The OpenAPI document is generated at startup instead of on the first request** – first fetch **51.3 → 9.7 ms** (−81%), at the cost of ~41 ms of boot; a failed prime falls back to the lazy path.

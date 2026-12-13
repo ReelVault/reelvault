@@ -287,15 +287,26 @@ class NotificationsService {
 		return await runSafely(this, "getPage", async () => {
 			assertUserId(userId);
 			const pagination = resolvePageParams(query, { defaultLimit: 25, maxLimit: 100 });
-			const result = await notificationsRepository.findPageForRecipient({
+			const filters = {
 				userId,
 				profileId,
 				unreadOnly: query.unreadOnly ?? false,
-				type: query.type,
 				excludedTypes: await this.mutedTypesFor(profileId),
 				limit: pagination.limit,
 				offset: pagination.offset,
-			});
+			};
+			// The unread cache counts exactly this filter (recipient + unread, no type or muted
+			// exclusion); every other page keeps its exact COUNT total.
+			if (filters.unreadOnly && !query.type && filters.excludedTypes.length === 0) {
+				const [total, data] = await Promise.all([
+					unreadCountCache.getOrSet(unreadCountKey(userId, profileId), () => notificationsRepository.countUnread(userId, profileId)),
+					notificationsRepository.findPageRowsForRecipient(filters),
+				]);
+
+				return createPageResponse({ total, pagination, data });
+			}
+
+			const result = await notificationsRepository.findPageForRecipient({ ...filters, type: query.type });
 
 			return createPageResponse({ total: result.total, pagination, data: result.data });
 		});
@@ -388,9 +399,10 @@ class NotificationsService {
 
 	/** Drops the unread-count entry and any cached notification bodies for the recipient. */
 	private invalidateFor(userId: string, profileId?: string): void {
-		unreadCountCache.delete(unreadCountKey(userId, profileId));
-		// Account-scoped notifications also have a cached GET /notifications body; a
-		// profile-scoped invalidation cannot reach it (its key carries no profile).
+		// Account-level rows are counted in every profile key of this user, so an
+		// account write drops the whole count cache instead of leaving profile keys stale.
+		if (profileId) unreadCountCache.delete(unreadCountKey(userId, profileId));
+		else unreadCountCache.clear();
 		if (profileId) invalidateProfileResponseBodies(profileId);
 		else invalidateResponseBodies();
 	}
@@ -400,12 +412,16 @@ class NotificationsService {
 		const profiles = new Set<string>();
 		let accountScoped = false;
 		for (const recipient of recipients) {
-			unreadCountCache.delete(unreadCountKey(recipient.userId, recipient.profileId));
-			if (recipient.profileId) profiles.add(recipient.profileId);
-			else accountScoped = true;
+			if (recipient.profileId) {
+				unreadCountCache.delete(unreadCountKey(recipient.userId, recipient.profileId));
+				profiles.add(recipient.profileId);
+			} else {
+				accountScoped = true;
+			}
 		}
 
 		if (accountScoped) {
+			unreadCountCache.clear();
 			invalidateResponseBodies();
 
 			return;

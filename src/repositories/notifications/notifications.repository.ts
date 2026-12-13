@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, ty
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
@@ -212,6 +213,34 @@ const overrides = {
 		return await notifications.findOffsetPage({
 			where,
 			orderBy: desc(notifications.table.createdAt),
+			limit,
+			offset,
+		});
+	},
+
+	/** The page rows of `findPageForRecipient` without its COUNT, for a caller that already knows the total. */
+	async findPageRowsForRecipient({
+		userId,
+		profileId,
+		unreadOnly,
+		type,
+		excludedTypes = [],
+		limit,
+		offset,
+	}: {
+		userId: string;
+		profileId?: string | undefined;
+		unreadOnly: boolean;
+		type?: string | undefined;
+		excludedTypes?: readonly string[] | undefined;
+		limit: number;
+		offset: number;
+	}): Promise<Array<typeof schema.notifications.$inferSelect>> {
+		const where = recipientConditions({ userId, profileId, unreadOnly, type, excludedTypes });
+
+		return await notifications.findMany({
+			where,
+			orderBy: withTiebreaker(desc(notifications.table.createdAt), notifications.table.id, "desc"),
 			limit,
 			offset,
 		});
