@@ -1,6 +1,5 @@
-import { PlaybackDiagnosticsSchema } from "@reelvault/sdk/common";
+import { AudioFilterReasonSchema, HdrStatusSchema, PlaybackDiagnosticsSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
-import { AudioFilterReasonSchema, HdrStatusSchema } from "./playback-session.schema";
 
 const SessionSchema = PlaybackDiagnosticsSchema.properties.session.anyOf[0];
 

@@ -1,6 +1,7 @@
 import {
 	CastUrlResponseSchema,
 	ClosedCountResponseSchema,
+	CreatePlaybackSessionSchema,
 	HeartbeatBodySchema,
 	IdempotencyKeyHeadersSchema,
 	IncludeQuerySchema,
@@ -10,11 +11,14 @@ import {
 	PlaybackCommandSchema,
 	PlaybackSessionByIdResponseSchema,
 	ProjectedResponseSchema,
+	SessionHdrStatusSchema,
 	SessionQueueResponseSchema,
 	SessionSegmentModesSchema,
 	StreamHeartbeatResponseSchema,
 	StreamSeekResponseSchema,
 	SubtitleDelayFieldSchema,
+	SwitchPlaybackSessionBodySchema,
+	SwitchPlaybackSessionResponseSchema,
 	TranscodeProgressResponseSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -25,13 +29,7 @@ import { BinaryResponseSchema, commonModel, FieldsSchema, ROUTE_ERRORS } from "@
 import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/common/route-params.schema";
 import { PlaybackViewWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
 import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback/playback-diagnostics.schema";
-import {
-	CreatePlaybackSessionWithHdrSchema,
-	SessionHdrStatusSchema,
-	SwitchPlaybackSessionBodySchema,
-	SwitchPlaybackSessionHeadersSchema,
-	SwitchPlaybackSessionResponseSchema,
-} from "@/api/schemas/playback/playback-session.schema";
+import { SwitchPlaybackSessionHeadersSchema } from "@/api/schemas/playback/playback-session.schema";
 import { assertRouteMediaAccess, assertRouteSessionAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
 import { serveSessionPlaylist, serveSessionSegment } from "@/api/utils/session-stream.utils";
@@ -147,7 +145,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		},
 		{
 			rateLimit: routeLimit("playback-session", 30),
-			body: CreatePlaybackSessionWithHdrSchema,
+			body: CreatePlaybackSessionSchema,
 			headers: IdempotencyKeyHeadersSchema,
 			response: {
 				...ROUTE_ERRORS.VALIDATED_ADMIN,
