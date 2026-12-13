@@ -140,6 +140,10 @@
 
 ### Fixes
 
+- **Library statistics no longer stall the server while counting paths** — a multi-path library's per-path counts are now tallied in small time slices, so other requests keep answering while a cold aggregation runs; the totals are unchanged.
+- **Cancelled subtitle extraction no longer reports an error** — when a client disconnects or the server shuts down mid-extraction, the track still fails as before but is logged as cancelled instead of as an extraction error.
+- **Disconnected image requests no longer report an error** — an image request abandoned while waiting for an encode slot now settles as a cancellation instead of a service error; the disconnected client still gets the same answer.
+- **Trickplay orphan scans read artifact records in pages** — the scan behind storage reports and orphan cleanup no longer loads every artifact row at once, so a large catalog cannot spike memory there; the reported orphans are unchanged.
 - **Shared in-flight responses keep the leader's cache headers** — a request that joins an identical concurrent request now receives the same Cache-Control, ETag and Vary headers instead of a bare 200.
 - **Cache keys no longer store raw credentials** — session cookie, Authorization and API key segments are kept only as SHA-256 hashes, so identical requests still share a key without the secrets lingering in cache keys.
 - **An event emitted during a replay at the buffer cap is delivered once** – it could arrive twice while one snapshot frame was skipped; it now comes after the completion marker, as documented.
