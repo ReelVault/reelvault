@@ -139,3 +139,192 @@ describe("collectionRepository poster previews", () => {
 		expect((await collectionRepository.findByIdForRead(collectionId))?.posterImages).toEqual([]);
 	});
 });
+
+const MANUAL_ORDER_COLLECTION_ID = "manual-order-collection";
+
+// Titles start at sentinel orders (900000 + index) far from every position
+// an order under test assigns, so an untouched title is visible as such.
+async function seedManualOrderTitles(factory: DatabaseFactory, titleCount: number): Promise<void> {
+	const db = factory.getClient();
+	await db
+		.insert(schema.collections)
+		.values({ id: MANUAL_ORDER_COLLECTION_ID, stableKey: MANUAL_ORDER_COLLECTION_ID, name: MANUAL_ORDER_COLLECTION_ID });
+
+	for (let start = 0; start < titleCount; start += 200) {
+		const part = Array.from({ length: Math.min(200, titleCount - start) }, (_, offset) => {
+			const index = start + offset;
+			return {
+				id: `manual-${index}`,
+				stableKey: `manual-${index}`,
+				title: `Manual ${index}`,
+				type: "movie" as const,
+				releaseDate: "2001-01-01",
+				overview: "Overview",
+			};
+		});
+		await db.insert(schema.metadata).values(part);
+		await db
+			.insert(schema.metadataCollections)
+			.values(
+				part.map((row, offset) => ({ metadataId: row.id, collectionId: MANUAL_ORDER_COLLECTION_ID, sortOrder: 900000 + start + offset })),
+			);
+	}
+}
+
+/** Stored sort orders by metadata id for the seeded manual-order collection. */
+async function readManualOrderSortOrders(factory: DatabaseFactory): Promise<Record<string, number>> {
+	const rows = await factory.getClient().select().from(schema.metadataCollections);
+	return Object.fromEntries(
+		rows.filter((row) => row.collectionId === MANUAL_ORDER_COLLECTION_ID).map((row) => [row.metadataId, row.sortOrder]),
+	);
+}
+
+const manualInOrder = (count: number): string[] => Array.from({ length: count }, (_, index) => `manual-${index}`);
+const manualReversedOrder = (count: number): string[] => Array.from({ length: count }, (_, index) => `manual-${count - 1 - index}`);
+
+describe("collectionRepository manual order", () => {
+	let tempDir: string;
+	let factory: DatabaseFactory;
+	const spies: Array<{ mockRestore(): void }> = [];
+
+	beforeEach(() => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-manual-order-"));
+		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
+		factory.migrate();
+		spies.push(
+			spyOn(databaseFactory, "getClient").mockImplementation((options) => factory.getClient(options)),
+			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => factory.transaction(callback, options)),
+			spyOn(databaseFactory, "runWrite").mockImplementation((write) => factory.runWrite(write)),
+		);
+	});
+
+	afterEach(() => {
+		for (const spy of spies.splice(0)) spy.mockRestore();
+		factory.shutdown();
+		removeTreeSync(tempDir);
+	});
+
+	test("writes nothing for an empty order", async () => {
+		await seedManualOrderTitles(factory, 3);
+
+		await collectionRepository.updateManualOrder({ collectionId: MANUAL_ORDER_COLLECTION_ID, metadataIds: [] });
+
+		expect(await readManualOrderSortOrders(factory)).toEqual({ "manual-0": 900000, "manual-1": 900001, "manual-2": 900002 });
+	});
+
+	test("writes the single listed title at position zero", async () => {
+		await seedManualOrderTitles(factory, 3);
+
+		await collectionRepository.updateManualOrder({ collectionId: MANUAL_ORDER_COLLECTION_ID, metadataIds: ["manual-1"] });
+
+		expect(await readManualOrderSortOrders(factory)).toEqual({ "manual-0": 900000, "manual-1": 0, "manual-2": 900002 });
+	});
+
+	test("writes every title in a 101-title order across the chunk boundary", async () => {
+		await seedManualOrderTitles(factory, 102);
+
+		await collectionRepository.updateManualOrder({ collectionId: MANUAL_ORDER_COLLECTION_ID, metadataIds: manualReversedOrder(101) });
+
+		const orders = await readManualOrderSortOrders(factory);
+		expect(orders["manual-0"]).toBe(100);
+		expect(orders["manual-1"]).toBe(99);
+		expect(orders["manual-99"]).toBe(1);
+		expect(orders["manual-100"]).toBe(0);
+		expect(orders["manual-101"]).toBe(900101);
+	});
+
+	test("keeps the first position for a title repeated within one block", async () => {
+		await seedManualOrderTitles(factory, 3);
+
+		await collectionRepository.updateManualOrder({
+			collectionId: MANUAL_ORDER_COLLECTION_ID,
+			metadataIds: ["manual-2", "manual-0", "manual-2", "manual-1", "manual-0"],
+		});
+
+		expect(await readManualOrderSortOrders(factory)).toEqual({ "manual-0": 1, "manual-1": 3, "manual-2": 0 });
+	});
+});
+
+describe("collectionRepository manual order blocks and transactions", () => {
+	let tempDir: string;
+	let factory: DatabaseFactory;
+	const spies: Array<{ mockRestore(): void }> = [];
+
+	beforeEach(() => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-manual-order-"));
+		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
+		factory.migrate();
+		spies.push(
+			spyOn(databaseFactory, "getClient").mockImplementation((options) => factory.getClient(options)),
+			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => factory.transaction(callback, options)),
+			spyOn(databaseFactory, "runWrite").mockImplementation((write) => factory.runWrite(write)),
+		);
+	});
+
+	afterEach(() => {
+		for (const spy of spies.splice(0)) spy.mockRestore();
+		factory.shutdown();
+		removeTreeSync(tempDir);
+	});
+
+	test("keeps the first position for a title repeated past the first 100 entries", async () => {
+		await seedManualOrderTitles(factory, 102);
+
+		await collectionRepository.updateManualOrder({
+			collectionId: MANUAL_ORDER_COLLECTION_ID,
+			metadataIds: [...manualInOrder(101), "manual-0"],
+		});
+
+		const orders = await readManualOrderSortOrders(factory);
+		expect(orders["manual-0"]).toBe(0);
+		expect(orders["manual-100"]).toBe(100);
+		expect(orders["manual-101"]).toBe(900101);
+	});
+
+	test("lets a title repeated in a later 2000-title block overwrite its earlier position", async () => {
+		await seedManualOrderTitles(factory, 2000);
+
+		await collectionRepository.updateManualOrder({
+			collectionId: MANUAL_ORDER_COLLECTION_ID,
+			metadataIds: [...manualInOrder(2000), "manual-0"],
+		});
+
+		const orders = await readManualOrderSortOrders(factory);
+		expect(orders["manual-0"]).toBe(2000);
+		expect(orders["manual-1"]).toBe(1);
+		expect(orders["manual-1999"]).toBe(1999);
+	});
+
+	test("applies a 101-title order committed by the caller's transaction", async () => {
+		await seedManualOrderTitles(factory, 101);
+
+		await factory.transaction(async (tx) => {
+			await collectionRepository.updateManualOrder({ collectionId: MANUAL_ORDER_COLLECTION_ID, metadataIds: manualReversedOrder(101), tx });
+		});
+
+		const orders = await readManualOrderSortOrders(factory);
+		expect(orders["manual-0"]).toBe(100);
+		expect(orders["manual-99"]).toBe(1);
+		expect(orders["manual-100"]).toBe(0);
+	});
+
+	test("rolls back a 101-title order when the caller's transaction fails", async () => {
+		await seedManualOrderTitles(factory, 101);
+		const boom = new Error("boom");
+
+		await expect(
+			factory.transaction(async (tx) => {
+				await collectionRepository.updateManualOrder({
+					collectionId: MANUAL_ORDER_COLLECTION_ID,
+					metadataIds: manualReversedOrder(101),
+					tx,
+				});
+				throw boom;
+			}),
+		).rejects.toBe(boom);
+
+		const orders = await readManualOrderSortOrders(factory);
+		expect(orders["manual-0"]).toBe(900000);
+		expect(orders["manual-100"]).toBe(900100);
+	});
+});

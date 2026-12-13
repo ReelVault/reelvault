@@ -11,7 +11,6 @@ import type {
 } from "@reelvault/sdk/common";
 import type { ProviderResultCollection } from "@reelvault/sdk/plugin";
 import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
-import { serverConstants } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -28,6 +27,7 @@ import {
 	resolveSortOrder,
 } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
+import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
@@ -38,7 +38,7 @@ import { metadataRepository } from "@/repositories/catalog/metadata/metadata.rep
 import { findOrCreateByNameKey } from "@/repositories/catalog/named-entity-repository.factory";
 import { processNamedEntities, upsertNamedEntities } from "@/repositories/catalog/provider-entity-sync.writer";
 import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
-import { groupBy, toMap, unique } from "@/utils/array/array.utils";
+import { chunk, groupBy, toMap, unique } from "@/utils/array/array.utils";
 import { findQualifyingCollectionPage } from "./listing.reader";
 import { loadMetadataPreviews } from "./previews.reader";
 
@@ -48,6 +48,28 @@ const collections = defineTableAccess("collections", {
 const collectionProviders = defineTableAccess("collectionProviders", {
 	primaryKeyColumn: "collectionId",
 });
+
+/**
+ * Rows per `CASE` statement in `updateManualOrder`. SQLite evaluates the
+ * `WHEN` chain for every row, so a statement's cost grows with rows ×
+ * branches: measured per-row cost scales with the chunk cap (a 2000-row
+ * update at the generic cap took ~12× the per-row time of the ≤100-row
+ * shape, with no difference at or below 100 rows), as in
+ * `updateManyFieldsById`.
+ */
+const CASE_UPDATE_CHUNK_SIZE = 100;
+
+/** Collapses duplicate ids the way one `CASE` statement resolved them: the first sort order per id wins. */
+function mergeDuplicateOrders(
+	entries: ReadonlyArray<{ metadataId: string; sortOrder: number }>,
+): Array<{ metadataId: string; sortOrder: number }> {
+	const byId = new Map<string, { metadataId: string; sortOrder: number }>();
+	for (const entry of entries) {
+		if (!byId.has(entry.metadataId)) byId.set(entry.metadataId, entry);
+	}
+
+	return [...byId.values()];
+}
 
 export const collectionQueryMap: QueryMap<CollectionFilters, CollectionSorting> = {
 	filters: {
@@ -192,18 +214,35 @@ const overrides = {
 
 		await runInTransaction(tx, async (targetTx) => {
 			const client = databaseFactory.getClient({ tx: targetTx });
-			// Chunk the update: a large manually-ordered collection can exceed SQLite's
-			// bound-variable limit (both the CASE list and the inArray).
-			for (let start = 0; start < metadataIds.length; start += serverConstants.database.queryChunkSize) {
-				const idChunk = metadataIds.slice(start, start + serverConstants.database.queryChunkSize);
-				const sqlCases = idChunk.map((id, index) => sql`WHEN ${schema.metadataCollections.metadataId} = ${id} THEN ${start + index}`);
-				await client
-					.update(schema.metadataCollections)
-					.set({
-						sortOrder: sql`CASE ${sql.join(sqlCases, sql` `)} ELSE ${schema.metadataCollections.sortOrder} END`,
-					})
-					.where(and(eq(schema.metadataCollections.collectionId, collectionId), inArray(schema.metadataCollections.metadataId, idChunk)));
-			}
+			const entries = metadataIds.map((metadataId, sortOrder) => ({ metadataId, sortOrder }));
+			// Duplicate resolution stays per `queryChunkSize` block, so a duplicate in
+			// a later block still overwrites an earlier one exactly as the sequential
+			// statements did; only the execution chunk shrinks. Merging first makes
+			// the result independent of that smaller chunk, and `sortOrder` carries
+			// the original index so merged duplicates keep their first position.
+			// Every statement stays in the transaction `runInTransaction` opened
+			// or joined.
+			await forEachChunked(entries, async (block) => {
+				for (const chunkEntries of chunk(mergeDuplicateOrders(block), CASE_UPDATE_CHUNK_SIZE)) {
+					const sqlCases = chunkEntries.map(
+						(entry) => sql`WHEN ${schema.metadataCollections.metadataId} = ${entry.metadataId} THEN ${entry.sortOrder}`,
+					);
+					await client
+						.update(schema.metadataCollections)
+						.set({
+							sortOrder: sql`CASE ${sql.join(sqlCases, sql` `)} ELSE ${schema.metadataCollections.sortOrder} END`,
+						})
+						.where(
+							and(
+								eq(schema.metadataCollections.collectionId, collectionId),
+								inArray(
+									schema.metadataCollections.metadataId,
+									chunkEntries.map((entry) => entry.metadataId),
+								),
+							),
+						);
+				}
+			});
 		});
 	},
 
