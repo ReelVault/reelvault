@@ -6,6 +6,8 @@ import {
 	IncludeQuerySchema,
 	MediaChaptersResponseSchema,
 	MyPlaybackSessionsResponseSchema,
+	PlaybackSessionByIdResponseSchema,
+	ProjectedResponseSchema,
 	SessionQueueResponseSchema,
 	SessionSegmentModesSchema,
 	StreamHeartbeatResponseSchema,
@@ -17,7 +19,7 @@ import { Elysia, t } from "elysia";
 import { API_ROUTER_PREFIX } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { BinaryResponseSchema, commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/common/route-params.schema";
 import { PlaybackViewWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
 import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback/playback-diagnostics.schema";
@@ -71,6 +73,12 @@ function castPlaylistUrl(requestUrl: string, sessionId: string, link: string): s
 
 	return `${origin}${API_ROUTER_PREFIX}/playback-sessions/${sessionId}/cast/${link}/playlist`;
 }
+
+const PLAYBACK_SESSION_INCLUDES = ["transcode", "diagnostics"] as const;
+const PLAYBACK_SESSION_INCLUDE_NAMES: ReadonlySet<string> = new Set(PLAYBACK_SESSION_INCLUDES);
+
+/** `GET /:sessionId` query: `fields` plus the named fragments; an unknown name is refused by the handler (400), not the schema. */
+const PlaybackSessionByIdQuerySchema = t.Composite([FieldsSchema, IncludeQuerySchema]);
 
 export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions", tags: ["Playback Sessions"] })
 	.use(commonModel)
@@ -249,6 +257,52 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			body: t.Object({ position: t.Optional(t.Nullable(t.Number())) }),
 			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: StreamSeekResponseSchema },
 			detail: { description: "Seek the active session to a position; restarts the ffmpeg process when the target is not buffered." },
+		},
+	)
+	.get(
+		"/:sessionId",
+		async ({ params, query, user, profile }) => {
+			// An unknown include is refused here, before any read runs.
+			const included = parseMetadataIncludes(query.include, PLAYBACK_SESSION_INCLUDE_NAMES);
+
+			try {
+				await assertRouteSessionAccess({ user, profile }, params.sessionId);
+			} catch (error) {
+				// A session of another profile (or an admin-terminated one) must not be
+				// distinguishable from a missing session on this read.
+				if (error instanceof DomainError && (error.code === "stream.session_not_owned" || error.code === "stream.session_terminated")) {
+					throw new DomainError("not_found", `Playback session not found: ${params.sessionId}`, {
+						code: "stream.session_not_found",
+						cause: error,
+					});
+				}
+				throw error;
+			}
+
+			const core = sessionLifecycleService.getPlaybackSessionById(params.sessionId, query.fields);
+			if (!core) {
+				throw new DomainError("not_found", `Playback session not found: ${params.sessionId}`, { code: "stream.session_not_found" });
+			}
+
+			const [transcode, diagnostics] = await Promise.all([
+				included.has("transcode") ? diagnosticsService.getTranscodeProgress(params.sessionId) : Promise.resolve(),
+				included.has("diagnostics") ? diagnosticsService.getDiagnostics(params.sessionId) : Promise.resolve(),
+			]);
+
+			return {
+				...core,
+				...(transcode === undefined ? {} : { transcode }),
+				...(diagnostics === undefined ? {} : { diagnostics }),
+			};
+		},
+		{
+			params: SessionIdParams,
+			query: PlaybackSessionByIdQuerySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: ProjectedResponseSchema(PlaybackSessionByIdResponseSchema) },
+			detail: {
+				description:
+					"Retrieve one playback session as a resource. The response is the stored session core by default; `include` adds its transcode progress (`transcode`) or its buffer and segment diagnostics (`diagnostics`), exactly as the standalone routes answer them. An unknown include value answers 400 `validation.invalid_include`. A session of another profile answers the same 404 as a missing session.",
+			},
 		},
 	)
 	.get(

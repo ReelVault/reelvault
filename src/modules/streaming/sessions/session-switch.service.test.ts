@@ -105,6 +105,7 @@ function createService(mediaFileId: string, options: SwitchOptions = {}) {
 		setSessionContext: (sessionId, context) => {
 			contexts.set(sessionId, context);
 		},
+		getSession: () => undefined,
 		waitForPlaylist: (sessionId) => {
 			calls.waited.push(sessionId);
 

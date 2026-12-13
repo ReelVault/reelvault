@@ -80,7 +80,17 @@ describe("playback of revoked users", () => {
 				decision,
 				inputPath: "/media/a.mkv",
 			});
-			streamingManager.setSessionContext(sessionId, { userId, input: {}, signature: "sig" });
+			streamingManager.setSessionContext(sessionId, {
+				userId,
+				input: {},
+				signature: "sig",
+				subtitleLanguage: null,
+				subtitlesEnabled: false,
+				forcedSubtitlesOnly: false,
+				subtitleId: null,
+				subtitleStreamIndex: null,
+				subtitleType: null,
+			});
 		}
 
 		await revokeUserSessions(["user-1"]);

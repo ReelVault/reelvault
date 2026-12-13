@@ -344,6 +344,10 @@ class StreamingManager {
 		return this.store.getContext(sessionId);
 	}
 
+	getSession(sessionId: string): StreamingSession | undefined {
+		return this.store.get(sessionId);
+	}
+
 	registerSession(
 		sessionId: string,
 		access: { mediaFileId: string; profileId: string; decision: PlaybackDecision; inputPath: string; durationMs?: number | null },

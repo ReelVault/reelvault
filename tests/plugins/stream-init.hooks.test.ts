@@ -96,6 +96,7 @@ function createService(liveMediaFileId?: string) {
 			setSessionContext: (sessionId, context) => {
 				contexts.set(sessionId, context);
 			},
+			getSession: () => undefined,
 			waitForPlaylist: async () => undefined,
 			releaseSessionReservation: () => undefined,
 			discardSession: () => Promise.resolve(),

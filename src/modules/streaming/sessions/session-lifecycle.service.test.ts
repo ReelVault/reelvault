@@ -158,6 +158,7 @@ function createService(
 			getSessionPosition: () => 0,
 			getSessionContext: () => undefined,
 			setSessionContext: () => undefined,
+			getSession: () => undefined,
 			waitForPlaylist: async () => undefined,
 			releaseSessionReservation: (sessionId: string) => {
 				calls.releasedReservations.push(sessionId);

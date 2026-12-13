@@ -1,10 +1,12 @@
-import type { PlaybackMode, SessionLifecycleState, StreamingSession } from "@reelvault/sdk/common";
+import type { PlaybackMode, PlaybackSession, SessionLifecycleState, StreamingSession } from "@reelvault/sdk/common";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { type AudioFilterReason, isAudioFilterReason } from "@/integrations/ffmpeg/args/ffmpeg.transcode-args";
 import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import type { DetectedHwaccel } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import type { ToneMappingMethod } from "@/integrations/ffmpeg/capabilities/tone-mapping.resolver";
 import { type HdrStatus, isHdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
 import { resolveStreamEncoders } from "@/modules/streaming/diagnostics/encoder-map.resolver";
+import type { SessionContext } from "@/modules/streaming/runtime/session-state/session.store";
 import { serializeDate } from "@/utils/time/time.utils";
 
 /**
@@ -65,6 +67,33 @@ export function buildSessionDiagnostics(session: StreamingSession, environment: 
 		encodePercent: session.transcodePercent,
 		encodeSpeed: session.transcodeSpeed,
 	};
+}
+
+/**
+ * The session as creation answered it: the stored decision plus the selection the
+ * context kept verbatim. Undefined while ending or before the operation attaches.
+ */
+export function toPlaybackSession(session: StreamingSession, context: SessionContext, fields?: string): PlaybackSession | undefined {
+	if (session.state === "ending") return undefined;
+
+	const operationId = context.operationId ?? session.operationId;
+	if (!operationId) return undefined;
+
+	const row: PlaybackSession = {
+		operationId,
+		mode: session.mode,
+		sessionId: session.id,
+		reasons: session.decision.reasons ?? { video: { code: "unknown" }, audio: { code: "unknown" } },
+		audioStreamIndex: session.decision.audioStreamIndex ?? null,
+		subtitleLanguage: context.subtitleLanguage,
+		subtitlesEnabled: context.subtitlesEnabled,
+		forcedSubtitlesOnly: context.forcedSubtitlesOnly,
+		subtitleId: context.subtitleId,
+		subtitleStreamIndex: context.subtitleStreamIndex,
+		subtitleType: context.subtitleType,
+	};
+
+	return applyFields(row, parseFields({ fields }));
 }
 
 export function toProfileSessionView(session: StreamingSession): ProfileSessionView {

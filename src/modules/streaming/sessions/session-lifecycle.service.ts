@@ -1,4 +1,4 @@
-import type { PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
+import type { PlaybackDecision, PlaybackSession, StreamingSession } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
@@ -9,6 +9,7 @@ import { resolveSegmentModes, type SegmentModes } from "@/modules/streaming/deci
 import { type PlaybackSelection, resolveSessionSelection } from "@/modules/streaming/decisions/session-selection.resolver";
 import { resolveSoftwareTranscodeLimit, usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
 import type { SessionAccessInfo, SessionContext } from "@/modules/streaming/runtime/session-state/session.store";
+import { toPlaybackSession } from "@/modules/streaming/runtime/session-views.mapper";
 import type { StreamInitData } from "@/modules/streaming/runtime/stream.initializer";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
 import type {
@@ -57,6 +58,7 @@ export interface SessionLifecycleRuntime {
 	getSessionPosition(sessionId: string): number;
 	getSessionContext(sessionId: string): SessionContext | undefined;
 	setSessionContext(sessionId: string, context: SessionContext): void;
+	getSession(sessionId: string): StreamingSession | undefined;
 	waitForPlaylist(sessionId: string): Promise<void>;
 	releaseSession(sessionId: string, reason: string): Promise<SessionReleaseOutcome>;
 	listSessionsForProfile(profileId: string): Array<{ sessionId: string; mediaFileId: string }>;
@@ -270,6 +272,14 @@ export class SessionLifecycleService {
 		return this.dependencies.runtime.getSessionAccess(sessionId);
 	}
 
+	/** The session as creation answered it, from the stored session and context; undefined while ending or before its operation attaches. */
+	getPlaybackSessionById(sessionId: string, fields?: string): PlaybackSession | undefined {
+		const session = this.dependencies.runtime.getSession(sessionId);
+		const context = this.dependencies.runtime.getSessionContext(sessionId);
+
+		return session && context ? toPlaybackSession(session, context, fields) : undefined;
+	}
+
 	releasePlaybackSession(sessionId: string): void {
 		assertSafeId(sessionId, "sessionId");
 		const release = this.dependencies.runtime.releaseSession(sessionId, "client-release");
@@ -439,6 +449,8 @@ export class SessionLifecycleService {
 	}): Promise<SessionWithSegmentModes> {
 		const { runtime, publisher } = this.dependencies;
 		const { file, decision, videoCodec, audioStream, subtitle, playbackPreferences, segmentModes } = selected;
+		const selection = subtitleFields(subtitle, playbackPreferences);
+		const signature = switchSignature(decision, audioStream?.index, subtitle?.id);
 		// awaits: sequential — the queue is resolved from the reserved session's title before any stream side effect
 		await this.reserveSlot(sessionId, profileId, file.id, userId, preserveSessionId);
 		const queue = await episodeQueueService.getSessionQueue(file.metadataId, file.episodeId, profileId);
@@ -453,12 +465,10 @@ export class SessionLifecycleService {
 				durationMs: isNullish(file.duration) ? null : file.duration * 1000,
 			});
 			// A switch rebuilds the decision from the original client capabilities;
-			// keeping them lets another switch reuse the same negotiation.
-			runtime.setSessionContext(sessionId, {
-				userId,
-				input,
-				signature: switchSignature(decision, audioStream?.index, subtitle?.id),
-			});
+			// keeping them lets another switch reuse the same negotiation. The
+			// selection is stored verbatim so a later read answers the same tracks
+			// creation negotiated (a switch stores its replacement's selection here too).
+			runtime.setSessionContext(sessionId, { userId, input, signature, ...selection });
 
 			// awaits: sequential — the runtime is prepared before the operation is created
 			await runtime.prepareSession(sessionId);
@@ -484,6 +494,7 @@ export class SessionLifecycleService {
 				throw new DomainError("internal", "Streaming operation was not attached to its task", { code: "stream.start_failed" });
 
 			runtime.setSessionOperation(sessionId, task.operationId);
+			runtime.setSessionContext(sessionId, { userId, input, signature, ...selection, operationId: task.operationId });
 
 			publisher({
 				sessionId,
@@ -507,7 +518,7 @@ export class SessionLifecycleService {
 				segmentModes,
 				queue,
 				audioStreamIndex: audioStream?.index ?? null,
-				...subtitleFields(subtitle, playbackPreferences),
+				...selection,
 				heartbeatIntervalMs: systemSettingsStore.get("stream.heartbeatIntervalMs"),
 			};
 		} catch (error) {

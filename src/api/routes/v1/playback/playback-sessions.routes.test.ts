@@ -3,6 +3,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { verifyCastLink } from "@/modules/streaming/cast/cast-token.utils";
+import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
 import { playlistService } from "@/modules/streaming/playlist/playlist.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
@@ -567,4 +568,243 @@ test("switch reports the disabled feature flag with a stable code", async () => 
 
 	expect(response.status).toBe(403);
 	expect(await response.json()).toMatchObject({ code: "stream.live_switch_disabled" });
+});
+
+/** The stored session and creation context the read route rebuilds its core from. */
+function stubStoredSession(): void {
+	stubs.push(sessionOwnedBy("profile-1"));
+	stubs.push(
+		stubMethod(streamingManager, "getSession", () => ({
+			id: "session-1",
+			mediaFileId: "media-file-1",
+			profileId: "profile-1",
+			decision: {
+				mode: "direct-stream",
+				videoTranscode: false,
+				audioTranscode: false,
+				reason: "test decision",
+				reasons: {
+					video: { code: "video.copy", params: { codec: "h264" } },
+					audio: { code: "audio.copy", params: { codec: "aac" } },
+				},
+				audioStreamIndex: 1,
+			},
+			inputPath: "/media/movie.mkv",
+			mode: "direct-stream",
+			tempDir: "/tmp/session-1",
+			operationId: "operation-1",
+			createdAt: 1_700_000_000_000,
+			generation: 1,
+			process: null,
+			startTime: 120,
+			lastActivity: 1_700_000_060_000,
+			state: "active",
+			durationMs: 5_400_000,
+			transcodePositionMs: null,
+			transcodePercent: null,
+			transcodeSpeed: null,
+		})),
+	);
+	stubs.push(
+		stubMethod(streamingManager, "getSessionContext", () => ({
+			userId: "user-1",
+			input: {},
+			signature: "direct-stream|-|-| |h264|1|sub-1",
+			operationId: "operation-1",
+			subtitleLanguage: "eng",
+			subtitlesEnabled: true,
+			forcedSubtitlesOnly: false,
+			subtitleId: "sub-1",
+			subtitleStreamIndex: 3,
+			subtitleType: "embedded",
+		})),
+	);
+}
+
+function requestPlaybackSession(suffix: string): Promise<Response> {
+	return app.handle(
+		new Request(`http://localhost/playback-sessions/session-1${suffix}`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+}
+
+const CORE_KEYS = [
+	"audioStreamIndex",
+	"forcedSubtitlesOnly",
+	"mode",
+	"operationId",
+	"reasons",
+	"sessionId",
+	"subtitleId",
+	"subtitleLanguage",
+	"subtitleStreamIndex",
+	"subtitleType",
+	"subtitlesEnabled",
+];
+
+test("a session read by its owner answers only the stored core fields", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubStoredSession();
+
+	const response = await requestPlaybackSession("");
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as Record<string, unknown>;
+	expect(Object.keys(body).toSorted()).toEqual(CORE_KEYS);
+	expect(body).toEqual({
+		operationId: "operation-1",
+		mode: "direct-stream",
+		sessionId: "session-1",
+		reasons: {
+			video: { code: "video.copy", params: { codec: "h264" } },
+			audio: { code: "audio.copy", params: { codec: "aac" } },
+		},
+		audioStreamIndex: 1,
+		subtitleLanguage: "eng",
+		subtitlesEnabled: true,
+		forcedSubtitlesOnly: false,
+		subtitleId: "sub-1",
+		subtitleStreamIndex: 3,
+		subtitleType: "embedded",
+	});
+});
+
+test("a session read with fields answers only the named core fields", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubStoredSession();
+
+	const projected = await requestPlaybackSession("?fields=sessionId");
+
+	expect(projected.status).toBe(200);
+	expect(await projected.json()).toEqual({ sessionId: "session-1" });
+
+	const full = await requestPlaybackSession("");
+
+	expect(full.status).toBe(200);
+	expect(Object.keys((await full.json()) as Record<string, unknown>).toSorted()).toEqual(CORE_KEYS);
+});
+
+test("the transcode include on a session read equals the standalone transcode route body", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubStoredSession();
+	stubs.push(
+		stubMethod(diagnosticsService, "getTranscodeProgress", async () => ({
+			sessionId: "session-1",
+			mediaFileId: "media-file-1",
+			state: "completed" as const,
+			active: false,
+			segmentDuration: 6,
+			segments: 10,
+			transcodedSeconds: 60,
+			transcodedUntil: 60,
+			duration: 5400,
+			remainingSeconds: 5340,
+			progressPercent: 1.11,
+			ranges: [{ startTime: 0, endTime: 60, startSegment: 0, endSegment: 9, segmentCount: 10 }],
+		})),
+	);
+
+	const standalone = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/transcode-progress", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const response = await requestPlaybackSession("?include=transcode");
+
+	expect(standalone.status).toBe(200);
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { transcode: Record<string, unknown> };
+	expect(Object.keys(body).toSorted()).toEqual([...CORE_KEYS, "transcode"]);
+	expect(body.transcode).toEqual(await standalone.json());
+});
+
+test("the diagnostics include on a session read equals the standalone diagnostics route body", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubStoredSession();
+	stubs.push(
+		stubMethod(diagnosticsService, "getDiagnostics", async () => ({
+			mediaFileId: "media-file-1",
+			source: {
+				container: "matroska",
+				sizeBytes: 1000,
+				duration: 5400,
+				bitrateKbps: 8000,
+				videoCodec: "h264",
+				videoProfile: "High",
+				width: 1920,
+				height: 1080,
+				aspectRatio: "1920:1080",
+				frameRate: "24",
+				pixelFormat: "yuv420p",
+				colorRange: "tv",
+				audioStreamIndex: 1,
+				audioCodec: "aac",
+				audioChannels: 2,
+				audioChannelLayout: "stereo",
+				audioLanguage: "eng",
+				audioTitle: null,
+				audioBitrateKbps: 128,
+			},
+			session: {
+				operationId: "operation-1",
+				mode: "direct-stream" as const,
+				videoTranscode: false,
+				audioTranscode: false,
+				videoEncoder: "copy",
+				audioEncoder: "copy",
+				targetVideoBitrateKbps: null,
+				hwaccel: "software",
+				hdrStatus: "direct" as const,
+				audioFilters: "",
+				audioFilterReason: "none" as const,
+				reasons: {
+					video: { code: "video.copy", params: { codec: "h264" } },
+					audio: { code: "audio.copy", params: { codec: "aac" } },
+				},
+				startTime: 120,
+				startedAt: "2026-01-01T00:00:00.000Z",
+				lastActivityAt: "2026-01-01T00:01:00.000Z",
+				processId: null,
+				processExitCode: null,
+				encodePositionSeconds: null,
+				encodePercent: null,
+				encodeSpeed: null,
+			},
+			buffer: null,
+		})),
+	);
+
+	const standalone = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/diagnostics", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const response = await requestPlaybackSession("?include=diagnostics");
+
+	expect(standalone.status).toBe(200);
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { diagnostics: Record<string, unknown> };
+	expect(Object.keys(body).toSorted()).toEqual([...CORE_KEYS, "diagnostics"].toSorted());
+	expect(body.diagnostics).toEqual(await standalone.json());
+});
+
+test("a session read refuses an unknown include", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubStoredSession();
+
+	const response = await requestPlaybackSession("?include=bogus");
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
+});
+
+test("a session read answers the same not-found for another profile's session", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(sessionOwnedBy("profile-2"));
+
+	const response = await requestPlaybackSession("");
+
+	expect(response.status).toBe(404);
+	expect(await response.json()).toMatchObject({ code: "stream.session_not_found" });
 });

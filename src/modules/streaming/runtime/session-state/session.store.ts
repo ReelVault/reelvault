@@ -34,12 +34,23 @@ export interface SessionAccessInfo {
  * What a switch needs to rebuild the same session from already-probed data:
  * the viewer identity, the original client capabilities and the signature of
  * the negotiated decision. Kept here (not on the SDK session) because switches
- * are a server-local feature.
+ * are a server-local feature. It also carries the track/preference selection
+ * negotiated at creation (after hooks) plus the stream-init operation once
+ * attached, so `GET /playback-sessions/:id` can answer the session exactly as
+ * creation did, without re-deriving preferences or tracks at read time.
  */
 export interface SessionContext {
 	readonly userId: string | undefined;
 	readonly input: PlaybackSessionInput;
 	readonly signature: string;
+	/** Worker operation of the stream-init task; absent until the task is attached. */
+	readonly operationId?: string | undefined;
+	readonly subtitleLanguage: string | null;
+	readonly subtitlesEnabled: boolean;
+	readonly forcedSubtitlesOnly: boolean;
+	readonly subtitleId: string | null;
+	readonly subtitleStreamIndex: number | null;
+	readonly subtitleType: "embedded" | "external" | null;
 }
 
 /**

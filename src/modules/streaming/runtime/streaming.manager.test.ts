@@ -201,7 +201,17 @@ describe("streaming sessions of one user", () => {
 		const banned = ["session-user-a1", "session-user-a2"];
 		const other = "session-user-b1";
 		sessionIds.push(...banned, other);
-		const context = (userId: string) => ({ userId, input: {}, signature: "sig" });
+		const context = (userId: string) => ({
+			userId,
+			input: {},
+			signature: "sig",
+			subtitleLanguage: null,
+			subtitlesEnabled: false,
+			forcedSubtitlesOnly: false,
+			subtitleId: null,
+			subtitleStreamIndex: null,
+			subtitleType: null,
+		});
 		for (const [sessionId, userId] of [
 			[banned[0] as string, "user-a"],
 			[banned[1] as string, "user-a"],
