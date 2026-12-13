@@ -1,4 +1,4 @@
-import type { WorkerBackoffType } from "@reelvault/sdk/common";
+import type { WorkerFailureDetails as SDKWorkerFailureDetails, WorkerBackoffType } from "@reelvault/sdk/common";
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
 
 export type WorkerItem = typeof schema.workerJobs.$inferSelect;
@@ -7,17 +7,7 @@ export type WorkerItemSummary = Omit<WorkerItem, "data">;
 export type ActiveWorkerItem = Pick<WorkerItem, "id" | "operationId">;
 
 /** Safe, translatable description of a terminal worker failure, stored as JSON on a failed job. */
-export interface WorkerFailureDetails {
-	/** Stable machine code (a DomainError code when one was thrown). */
-	code: string;
-	/** Interpolation values for the code's translation, scrubbed of paths and secrets. */
-	params: Record<string, string | number | boolean | null>;
-	jobType: string;
-	jobId: string;
-	attempts: number;
-	/** Stable translation key an admin UI can resolve instead of showing a raw stack or message. */
-	labelKey: string;
-}
+export type WorkerFailureDetails = SDKWorkerFailureDetails;
 
 export interface WorkerItemStats {
 	workerId: string;
