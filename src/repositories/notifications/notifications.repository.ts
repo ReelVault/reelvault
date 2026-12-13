@@ -141,6 +141,35 @@ const overrides = {
 		return result;
 	},
 
+	/**
+	 * Muted-notification overrides for many profiles at once, keyed by profile id. One `IN`
+	 * query per chunk, not one per recipient; a profile without an override row is absent
+	 * from the map, which reads the same as the fixed "" default.
+	 */
+	async findMutePreferencesByProfileIds(profileIds: readonly string[]): Promise<Map<string, string>> {
+		const result = new Map<string, string>();
+		if (profileIds.length === 0) return result;
+
+		const rows = await mapChunked(
+			[...profileIds],
+			async (idChunk) =>
+				await databaseFactory
+					.getClient()
+					.select({ profileId: schema.profilePreferenceOverrides.profileId, value: schema.profilePreferenceOverrides.value })
+					.from(schema.profilePreferenceOverrides)
+					.where(
+						and(
+							inArray(schema.profilePreferenceOverrides.profileId, idChunk),
+							eq(schema.profilePreferenceOverrides.key, "mutedNotificationTypes"),
+						),
+					),
+		);
+
+		for (const row of rows) result.set(row.profileId, row.value);
+
+		return result;
+	},
+
 	async findForRecipient(userId: string, profileId?: string, unreadOnly = false, limit = 50, excludedTypes: readonly string[] = []) {
 		const where = recipientConditions({ userId, profileId, unreadOnly, excludedTypes });
 

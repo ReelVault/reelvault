@@ -495,7 +495,6 @@ class NotificationsService {
 	): Promise<void> {
 		await createForRecipientsFanout(
 			{
-				mutedTypesFor: (profileId) => this.mutedTypesFor(profileId),
 				deliverNow: (event, mutedTypes) => this.deliverNow(event, mutedTypes),
 				enqueueDelayed: (event, sourcePluginId, decision) => this.enqueueDelayed(event, sourcePluginId, decision),
 				invalidateFor: (userId, profileId) => this.invalidateFor(userId, profileId),

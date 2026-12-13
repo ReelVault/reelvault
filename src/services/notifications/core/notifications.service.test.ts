@@ -12,6 +12,7 @@ import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-st
 import {
 	insertMetadata,
 	insertNotifications,
+	insertProfilePreferenceOverrides,
 	insertProfiles,
 	insertUsers,
 	insertWatchlist,
@@ -379,6 +380,168 @@ describe("notificationsService new episode delivery", () => {
 		expect(sendToProfile.calls).toMatchObject([
 			["profile-1", "notification:created", { userId: "user-1", profileId: "profile-1", type: "new_episode", link: "/details/meta-1" }],
 		]);
+	});
+});
+
+async function seedWatchingProfile(userId: string, profileId: string, metadataId: string): Promise<void> {
+	await insertUsers(db.client(), { id: userId, name: userId, email: `${userId}@example.com`, emailVerified: true });
+	await insertProfiles(db.client(), { id: profileId, userId, name: profileId });
+	await insertWatchlist(db.client(), { profileId, metadataId });
+}
+
+async function seedShow(metadataId: string): Promise<void> {
+	await insertMetadata(db.client(), {
+		id: metadataId,
+		stableKey: metadataId,
+		title: "Fanout Show",
+		type: "tv_show",
+		releaseDate: "2020-01-01",
+	});
+}
+
+describe("notificationsService new episode fan-out muted types", () => {
+	test("stores a row for every recipient and interrupts only the profiles that have not muted the episode", async () => {
+		await seedShow("meta-fanout-mixed");
+		await seedWatchingProfile("fanout-open-user", "fanout-open", "meta-fanout-mixed");
+		await seedWatchingProfile("fanout-type-user", "fanout-type-muted", "meta-fanout-mixed");
+		await seedWatchingProfile("fanout-category-user", "fanout-category-muted", "meta-fanout-mixed");
+		await seedWatchingProfile("fanout-other-user", "fanout-other-muted", "meta-fanout-mixed");
+		await seedWatchingProfile("fanout-blank-user", "fanout-blank", "meta-fanout-mixed");
+		await profilePreferencesRepository.applyUpdate({
+			profileId: "fanout-type-muted",
+			body: { mutedNotificationTypes: " system , new_episode , system " },
+		});
+		await profilePreferencesRepository.applyUpdate({ profileId: "fanout-category-muted", body: { mutedNotificationTypes: "library" } });
+		await profilePreferencesRepository.applyUpdate({
+			profileId: "fanout-other-muted",
+			body: { mutedNotificationTypes: "system, update_available" },
+		});
+		// A stored empty override reads exactly like having no override at all.
+		await insertProfilePreferenceOverrides(db.client(), {
+			profileId: "fanout-blank",
+			key: "mutedNotificationTypes",
+			value: "",
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		});
+		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
+		stubs.push(sendToProfile);
+
+		await notificationsService.notifyNewEpisode({
+			metadataId: "meta-fanout-mixed",
+			showTitle: "Fanout Show",
+			seasonNumber: 1,
+			episodeNumber: 2,
+		});
+
+		expect((await storedNotifications()).map((row) => `${row.profileId}:${row.type}`).toSorted()).toEqual([
+			"fanout-blank:new_episode",
+			"fanout-category-muted:new_episode",
+			"fanout-open:new_episode",
+			"fanout-other-muted:new_episode",
+			"fanout-type-muted:new_episode",
+		]);
+		expect(sendToProfile.calls.map((call) => String(call[0])).toSorted()).toEqual(["fanout-blank", "fanout-open", "fanout-other-muted"]);
+	});
+
+	test("excludes a category-muted recipient from the digest while the open recipient is queued for it", async () => {
+		systemSettingsStore.setRuntimeValue("notifications.digestWindowMinutes", 60);
+		await seedShow("meta-fanout-digest");
+		await seedWatchingProfile("fanout-digest-open-user", "fanout-digest-open", "meta-fanout-digest");
+		await seedWatchingProfile("fanout-digest-muted-user", "fanout-digest-muted", "meta-fanout-digest");
+		await profilePreferencesRepository.applyUpdate({ profileId: "fanout-digest-muted", body: { mutedNotificationTypes: "library" } });
+		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
+		stubs.push(sendToProfile);
+
+		await notificationsService.notifyNewEpisode({
+			metadataId: "meta-fanout-digest",
+			showTitle: "Fanout Show",
+			seasonNumber: 1,
+			episodeNumber: 3,
+		});
+
+		expect((await storedNotifications()).map((row) => `${row.profileId}:${row.type}`).toSorted()).toEqual([
+			"fanout-digest-muted:new_episode",
+			"fanout-digest-open:new_episode",
+		]);
+		expect(sendToProfile.calls).toEqual([]);
+
+		await notificationsService.flushPendingDeliveries();
+
+		const digests = (await storedNotifications()).filter((row) => row.type === "notification_digest");
+		expect(digests.map((row) => row.userId)).toEqual(["fanout-digest-open-user"]);
+		expect(sendToProfile.calls.map((call) => call[0])).toEqual(["fanout-digest-open"]);
+	});
+});
+
+describe("notificationsService new episode fan-out at scale", () => {
+	test("reads muted types for five hundred and one recipients with one preference query", async () => {
+		await seedShow("meta-fanout-big");
+		const indexes = Array.from({ length: 501 }, (_, index) => index);
+		await insertUsers(
+			db.client(),
+			indexes.map((index) => ({
+				id: `fanout-big-user-${index}`,
+				name: `User ${index}`,
+				email: `fanout-big-user-${index}@example.com`,
+				emailVerified: true,
+			})),
+		);
+		await insertProfiles(
+			db.client(),
+			indexes.map((index) => ({ id: `fanout-big-profile-${index}`, userId: `fanout-big-user-${index}`, name: `Profile ${index}` })),
+		);
+		await insertWatchlist(
+			db.client(),
+			indexes.map((index) => ({ profileId: `fanout-big-profile-${index}`, metadataId: "meta-fanout-big" })),
+		);
+		await profilePreferencesRepository.applyUpdate({ profileId: "fanout-big-profile-250", body: { mutedNotificationTypes: "library" } });
+		await profilePreferencesRepository.applyUpdate({
+			profileId: "fanout-big-profile-500",
+			body: { mutedNotificationTypes: "new_episode" },
+		});
+		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
+		stubs.push(sendToProfile);
+		const sql = trackFanoutSql();
+		try {
+			await notificationsService.notifyNewEpisode({
+				metadataId: "meta-fanout-big",
+				showTitle: "Fanout Show",
+				seasonNumber: 1,
+				episodeNumber: 4,
+			});
+		} finally {
+			sql.restore();
+		}
+
+		expect(sql.counts).toEqual({ inserts: 1, preferenceSelects: 1 });
+		expect(await storedNotifications()).toHaveLength(501);
+		const delivered = sendToProfile.calls.map((call) => call[0]);
+		expect(delivered).toHaveLength(499);
+		expect(delivered).toContain("fanout-big-profile-0");
+		expect(delivered).not.toContain("fanout-big-profile-250");
+		expect(delivered).not.toContain("fanout-big-profile-500");
+	});
+
+	test("stores nothing and reads no preferences when nobody watches the show", async () => {
+		await seedShow("meta-fanout-empty");
+		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
+		stubs.push(sendToProfile);
+		const sql = trackFanoutSql();
+		try {
+			await notificationsService.notifyNewEpisode({
+				metadataId: "meta-fanout-empty",
+				showTitle: "Fanout Show",
+				seasonNumber: 1,
+				episodeNumber: 5,
+			});
+		} finally {
+			sql.restore();
+		}
+
+		expect(sql.counts).toEqual({ inserts: 0, preferenceSelects: 0 });
+		expect(await storedNotifications()).toEqual([]);
+		expect(sendToProfile.calls).toEqual([]);
 	});
 });
 

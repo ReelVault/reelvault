@@ -225,7 +225,6 @@ function dispatchFanout(
 
 /** Collaborators the new-episode fan-out reuses from the notification service. */
 export interface RecipientFanoutHooks {
-	mutedTypesFor(profileId?: string): Promise<string[]>;
 	deliverNow(event: FanoutEvent, mutedTypes: readonly string[]): void;
 	enqueueDelayed(event: FanoutEvent, sourcePluginId: string | null | undefined, decision: DeliveryDecision): void;
 	invalidateFor(userId: string, profileId?: string): void;
@@ -254,6 +253,13 @@ export async function createForRecipientsFanout(
 	const ids = await notificationsRepository.createBatch(items);
 	for (const recipient of recipients) hooks.invalidateFor(recipient.userId, recipient.profileId);
 
+	// Muted overrides for every recipient in one chunked query, not one read per recipient.
+	// A profile without an override row parses the same as the fixed "" default: no mutes.
+	const mutedPreferences = await notificationsRepository.findMutePreferencesByProfileIds(
+		recipients.map((recipient) => recipient.profileId),
+	);
+	const settings = readNotificationDeliverySettings();
+
 	for (let i = 0; i < ids.length; i++) {
 		const recipient = recipients[i];
 		const notifId = ids[i];
@@ -270,12 +276,12 @@ export async function createForRecipientsFanout(
 			data: notification.data,
 			sourcePluginId: null,
 		};
-		const muted = await hooks.mutedTypesFor(recipient.profileId);
+		const muted = parseMutedNotificationTypes(mutedPreferences.get(recipient.profileId));
 		const decision = decideDeliveryAction({
 			type: notification.type,
 			mutedTypes: muted,
-			settings: readNotificationDeliverySettings(),
-			now: new Date(),
+			settings,
+			now,
 		});
 		if (decision.action === "drop") continue;
 		if (decision.action === "deliver") {
