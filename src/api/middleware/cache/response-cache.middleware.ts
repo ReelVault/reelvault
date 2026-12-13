@@ -156,6 +156,23 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 					const etag = jsonEtag(body);
 					set.headers.ETag = etag;
 
+					// Byte length first: an oversized body is served but never stored,
+					// so encoding it only to discard the bytes would waste the copy.
+					// Buffer.byteLength is the exact UTF-8 length (multi-byte aware),
+					// unlike body.length.
+					const bodyByteLength = Buffer.byteLength(body, "utf8");
+					if (bodyByteLength > RESPONSE_BODY_CACHE_MAX_BYTES) {
+						return buildJsonResponse({
+							body,
+							bodyByteLength,
+							etag,
+							cacheControl,
+							vary: varyValue,
+							acceptEncoding: request.headers.get("accept-encoding") ?? "",
+							ifNoneMatch: request.headers.get("if-none-match"),
+						});
+					}
+
 					const bytes = Buffer.from(body, "utf8");
 					const entry: CachedResponseBody = {
 						etag,
@@ -165,9 +182,7 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 						encoded: new Map(),
 					};
 
-					if (bytes.byteLength <= RESPONSE_BODY_CACHE_MAX_BYTES) {
-						setCachedResponseBody(cacheKeyFor(request, resolveProfileId(context)), entry);
-					}
+					setCachedResponseBody(cacheKeyFor(request, resolveProfileId(context)), entry);
 
 					return responseFromBody(request, entry, cacheControl, varyValue);
 				},

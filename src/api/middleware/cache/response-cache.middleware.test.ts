@@ -5,6 +5,9 @@ import { responseCacheMiddleware } from "./response-cache.middleware";
 
 const ETAG_PATTERN = /^"[0-9a-f]+"$/;
 
+// {"data":"","run":N} framing is 19 bytes for a single-digit N.
+const asciiPad = (byteLength: number) => "a".repeat(byteLength - 19);
+
 function makeApp() {
 	return new Elysia()
 		.use(responseCacheMiddleware)
@@ -197,5 +200,129 @@ describe("responseCacheMiddleware anonymous and rebuilt responses", () => {
 		const response = await app.handle(new Request("http://localhost/handler-response"));
 
 		expect(response.headers.get("Vary")).toBe("Origin, Accept-Encoding, Cookie");
+	});
+});
+
+describe("responseCacheMiddleware size cap boundary", () => {
+	test("stores a body exactly at the cache cap and answers the repeat from the cache", async () => {
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.get("/at-cap", () => ({ data: asciiPad(512 * 1024), run: ++runs }), { cache: { maxAge: 60 } });
+
+		const miss = await app.handle(new Request("http://localhost/at-cap"));
+		const missBytes = new Uint8Array(await miss.arrayBuffer());
+		const hit = await app.handle(new Request("http://localhost/at-cap"));
+
+		expect(miss.headers.get("ETag")).toBe('"2ba75c4a3cbb285"');
+		expect(missBytes.byteLength).toBe(524288);
+		expect(new Uint8Array(await hit.arrayBuffer())).toEqual(missBytes);
+		expect(hit.headers.get("ETag")).toBe('"2ba75c4a3cbb285"');
+		expect(runs).toBe(1);
+	});
+
+	test("does not store a body one byte over the cap", async () => {
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.get("/cap-plus-one", () => ({ data: asciiPad(512 * 1024 + 1), run: ++runs }), { cache: { maxAge: 60 } });
+
+		const first = await app.handle(new Request("http://localhost/cap-plus-one"));
+		const second = await app.handle(new Request("http://localhost/cap-plus-one"));
+
+		expect(first.headers.get("ETag")).toBe('"96a3983a130f1300"');
+		expect((await first.arrayBuffer()).byteLength).toBe(524289);
+		expect(second.headers.get("ETag")).toBe('"d72cf7164a3c13be"');
+		expect((await second.arrayBuffer()).byteLength).toBe(524289);
+		expect(runs).toBe(2);
+	});
+
+	test("stores a multi-byte body whose UTF-8 length is exactly the cap", async () => {
+		// ł is 2 UTF-8 bytes: 262134 ł + 1 ASCII + 19 framing bytes = 524288 bytes.
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.get("/unicode-at-cap", () => ({ data: `${"ł".repeat(262134)}a`, run: ++runs }), { cache: { maxAge: 60 } });
+
+		const miss = await app.handle(new Request("http://localhost/unicode-at-cap"));
+		const hit = await app.handle(new Request("http://localhost/unicode-at-cap"));
+
+		expect(miss.headers.get("ETag")).toBe('"3cd358a07a4465e6"');
+		expect((await miss.arrayBuffer()).byteLength).toBe(524288);
+		expect(hit.headers.get("ETag")).toBe('"3cd358a07a4465e6"');
+		expect(runs).toBe(1);
+	});
+});
+
+describe("responseCacheMiddleware oversized bodies", () => {
+	test("does not store a multi-byte body one UTF-8 byte over the cap even though its string length fits", async () => {
+		// 524289 UTF-8 bytes in 262155 code units: a length-based check would wrongly store it.
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.get("/unicode-cap-plus-one", () => ({ data: `${"ł".repeat(262134)}aa`, run: ++runs }), { cache: { maxAge: 60 } });
+
+		const first = await app.handle(new Request("http://localhost/unicode-cap-plus-one"));
+		const second = await app.handle(new Request("http://localhost/unicode-cap-plus-one"));
+
+		expect(first.headers.get("ETag")).toBe('"3884766bf2754983"');
+		expect((await first.arrayBuffer()).byteLength).toBe(524289);
+		expect(second.headers.get("ETag")).toBe('"2af891667df5e68a"');
+		expect(runs).toBe(2);
+	});
+
+	test("serves an oversized body byte-identical plain and brotli-compressed without storing it", async () => {
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.get("/oversized", () => ({ data: asciiPad(600 * 1024), run: ++runs }), { cache: { maxAge: 60 } });
+
+		const plain = await app.handle(new Request("http://localhost/oversized"));
+		const compressed = await app.handle(new Request("http://localhost/oversized", { headers: { "accept-encoding": "br" } }));
+
+		expect(plain.headers.get("ETag")).toBe('"8c88a80890554a08"');
+		expect((await plain.arrayBuffer()).byteLength).toBe(614400);
+		expect(compressed.headers.get("Content-Encoding")).toBe("br");
+		expect(compressed.headers.get("ETag")).toBe('"3a734832a536a92c"');
+		expect(brotliDecompressSync(new Uint8Array(await compressed.arrayBuffer())).toString("utf-8")).toBe(
+			`{"data":"${"a".repeat(600 * 1024 - 19)}","run":2}`,
+		);
+		expect(runs).toBe(2);
+	});
+
+	test("answers 304 to a matching validator on an oversized body it never stored", async () => {
+		let runs = 0;
+		const app = new Elysia().use(responseCacheMiddleware).get(
+			"/oversized-etag",
+			() => {
+				runs++;
+				return { data: "a".repeat(600 * 1024 - 11) };
+			},
+			{ cache: { maxAge: 60 } },
+		);
+
+		const first = await app.handle(new Request("http://localhost/oversized-etag"));
+		const revalidated = await app.handle(
+			new Request("http://localhost/oversized-etag", { headers: { "if-none-match": '"7f6bd91728a99d66"' } }),
+		);
+
+		expect(first.headers.get("ETag")).toBe('"7f6bd91728a99d66"');
+		expect(revalidated.status).toBe(304);
+		expect(revalidated.headers.get("ETag")).toBe('"7f6bd91728a99d66"');
+		expect(runs).toBe(2);
+	});
+
+	test("runs the handler for HEAD instead of answering from the cache", async () => {
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.get("/head-check", () => ({ data: "head", run: ++runs }), { cache: { maxAge: 60 } });
+
+		await app.handle(new Request("http://localhost/head-check"));
+		const head = await app.handle(new Request("http://localhost/head-check", { method: "HEAD" }));
+
+		expect(head.status).toBe(200);
+		expect(head.headers.get("ETag")).toBeNull();
+		expect(runs).toBe(2);
 	});
 });
