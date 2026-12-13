@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { env } from "@/config/env.config";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto/crypto.utils";
 import { verifyProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -127,6 +128,44 @@ describe("profilesService.getById", () => {
 		await seedProfile({ id: "profile-other", userId: "user-2", name: "NotMine" });
 
 		await expect(profilesService.getById("profile-other", undefined, "user-1")).rejects.toMatchObject({
+			category: "forbidden",
+			code: "profile.not_owned",
+		});
+	});
+});
+
+describe("profilesService.getByIdWithPreferences", () => {
+	test("reads the owned profile once and returns it with its preferences", async () => {
+		await seedProfile({ id: "profile-1", userId: "user-1", name: "Alex" });
+		await insertProfilePreferenceOverrides(db.client(), [{ profileId: "profile-1", key: "theme", value: "dark" }]);
+		const original = profilesRepository.findByPrimaryId;
+		const stub = stubMethod(profilesRepository, "findByPrimaryId", (params) => original(params));
+		stubs.push(stub);
+
+		const result = await profilesService.getByIdWithPreferences("profile-1", undefined, "user-1");
+
+		expect(stub.calls).toHaveLength(1);
+		expect(result.id).toBe("profile-1");
+		expect(result.name).toBe("Alex");
+		expect(result.userId).toBe("user-1");
+		expect(result.pin).toBeNull();
+		expect(result.preferences.profileId).toBe("profile-1");
+		expect(result.preferences.theme).toBe("dark");
+		expect(result.preferences.audioLanguageMode).toBe("pinned");
+	});
+
+	test("answers entity.not_found for a missing profile", async () => {
+		await expect(profilesService.getByIdWithPreferences("profile-missing", undefined, "user-1")).rejects.toMatchObject({
+			category: "not_found",
+			code: "entity.not_found",
+			params: { entityType: "Profile", entityId: "profile-missing" },
+		});
+	});
+
+	test("refuses another account's profile with profile.not_owned", async () => {
+		await seedProfile({ id: "profile-other", userId: "user-2", name: "NotMine" });
+
+		await expect(profilesService.getByIdWithPreferences("profile-other", undefined, "user-1")).rejects.toMatchObject({
 			category: "forbidden",
 			code: "profile.not_owned",
 		});

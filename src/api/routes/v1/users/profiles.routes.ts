@@ -104,16 +104,13 @@ export const profilesRoutes = new Elysia({
 		"/:id",
 		async ({ params, query, user }) => {
 			const included = parseMetadataIncludes(query.include, PROFILE_INCLUDE_NAMES);
-			const core = await profilesService.getById(params.id, query, user?.id);
-
-			if (!included.has("preferences")) return core;
-
-			const preferences = await profilesService.getPreferences(params.id, user?.id);
 
 			// This route alone answers the core row by default, restoring the
 			// preferences fragment only on request (the service keeps its shape
 			// for other callers).
-			return { ...core, preferences };
+			if (included.has("preferences")) return await profilesService.getByIdWithPreferences(params.id, query, user?.id);
+
+			return await profilesService.getById(params.id, query, user?.id);
 		},
 		{
 			params: IdParams,

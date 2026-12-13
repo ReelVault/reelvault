@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **A profile with preferences is read once** – **69.3 → 59.5 µs** per detail request (−14%), with identical responses and not-found codes.
 - **Storage-quota and artifact byte totals peek their cache first** – hit path **−26%** and **−41%**, with the loader still invoked once per miss.
 - **Playback authorization skips the timer race when no plugin replaced the default** – **908 → 543–552 ns** per check (−39%), with identical decisions and errors.
 - **The operations bus reuses its frozen input between phases** – before+after echo **620 → 404–433 µs** (−30…−35%) per 500-item rank, only when the before chain changed nothing.

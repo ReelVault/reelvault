@@ -160,10 +160,30 @@ class ProfilesService {
 	async getById<F extends string>(profileId: string, query?: FieldsQuery<F>, userId?: string): Promise<SelectFields<ProfileRow, F>> {
 		return await runSafely(this, "getById", async () => {
 			const profile = await this.findOwnedProfile(profileId, userId);
-			const { fields } = parseStandardQuery(query);
 
-			return applyFields(this.#stripPin(profile), fields);
+			return this.#projectOwnedProfile(profile, query);
 		});
+	}
+
+	/** The owned profile with its preferences, under the one ownership check the profile read already made. */
+	async getByIdWithPreferences<F extends string>(
+		profileId: string,
+		query?: FieldsQuery<F>,
+		userId?: string,
+	): Promise<SelectFields<ProfileRow, F> & { preferences: ProfilePreferences }> {
+		return await runSafely(this, "getByIdWithPreferences", async () => {
+			const profile = await this.findOwnedProfile(profileId, userId);
+			const core = this.#projectOwnedProfile(profile, query);
+			const preferences = await readProfilePreferences(profile.id);
+
+			return { ...core, preferences };
+		});
+	}
+
+	#projectOwnedProfile<F extends string>(profile: ProfileRow, query?: FieldsQuery<F>): SelectFields<ProfileRow, F> {
+		const { fields } = parseStandardQuery(query);
+
+		return applyFields(this.#stripPin(profile), fields);
 	}
 
 	/**
