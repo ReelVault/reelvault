@@ -57,9 +57,9 @@ afterEach(() => {
 });
 
 test("keeps only the requested image kinds, whether or not the list is projected with fields", async () => {
-	const all = await get("metadataIds=m-1&hasMediaFiles=false&fields=id,images.imageType");
-	const projected = await get("metadataIds=m-1&hasMediaFiles=false&fields=id,images.imageType&imageTypes=poster,logo");
-	const unprojected = await get("metadataIds=m-1&hasMediaFiles=false&imageTypes=backdrop");
+	const all = await get("metadataIds=m-1&hasMediaFiles=false&fields=id,images.imageType&include=images");
+	const projected = await get("metadataIds=m-1&hasMediaFiles=false&fields=id,images.imageType&imageTypes=poster,logo&include=images");
+	const unprojected = await get("metadataIds=m-1&hasMediaFiles=false&imageTypes=backdrop&include=images");
 
 	expect({
 		all: all.body.data[0]?.images?.map((image) => image.imageType).toSorted(),

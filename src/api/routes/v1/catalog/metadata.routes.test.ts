@@ -354,6 +354,82 @@ test("a single title answers with only its core fields by default", async () => 
 	]);
 });
 
+test("the metadata list answers with only the core fields by default", async () => {
+	stubSignedInSession("user-1");
+	await seedTitleRelations();
+
+	const response = await app.handle(listRequest("metadataIds=show-1"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<Record<string, unknown>> };
+	expect(body.data[0]?.title).toBe("Show");
+	expect(Object.keys(body.data[0] ?? {}).toSorted()).toEqual([
+		"budget",
+		"contentRating",
+		"createdAt",
+		"hasMissingTranslation",
+		"id",
+		"latestMediaCreatedAt",
+		"matchScore",
+		"newContent",
+		"numberingMode",
+		"originCountry",
+		"originalTitle",
+		"overview",
+		"popularity",
+		"primaryProviderId",
+		"releaseDate",
+		"revenue",
+		"sortTitle",
+		"stableKey",
+		"status",
+		"tagline",
+		"title",
+		"type",
+		"updatedAt",
+	]);
+});
+
+test("the metadata list adds only the images fragment when images is requested", async () => {
+	stubSignedInSession("user-1");
+	await seedTitleRelations();
+
+	const response = await app.handle(listRequest("metadataIds=show-1&include=images"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as {
+		data: Array<{ images?: Array<{ imageType: string; data: { localPath: string } | null }> }>;
+	};
+	expect(body.data[0]?.images?.map((image) => image.imageType)).toEqual(["poster"]);
+	expect(body.data[0]?.images?.map((image) => image.data?.localPath)).toEqual(["/img/poster.jpg"]);
+	expect(body.data[0]).not.toHaveProperty("genres");
+});
+
+test("the metadata list adds only the genres fragment when genres is requested", async () => {
+	stubSignedInSession("user-1");
+	await seedTitleRelations();
+
+	const response = await app.handle(listRequest("metadataIds=show-1&include=genres"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ genres?: Array<{ name: string }> }> };
+	expect(body.data[0]?.genres?.map((genre) => genre.name)).toEqual(["Drama"]);
+	expect(body.data[0]).not.toHaveProperty("images");
+});
+
+test("the metadata list adds the caller's actions when actions is requested", async () => {
+	stubSignedInSession("user-1");
+	await seedTitleRelations();
+
+	const response = await app.handle(listRequest("metadataIds=show-1&include=actions"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ actions?: { play: { allowed: boolean } } }> };
+	expect(body.data[0]?.actions?.play).toEqual({ allowed: true });
+	expect(body.data[0]).not.toHaveProperty("genres");
+	expect(body.data[0]).not.toHaveProperty("images");
+});
+
 test("a single title adds only the attribute group its include value names", async () => {
 	stubSignedInSession("user-1");
 	await seedTitleRelations();

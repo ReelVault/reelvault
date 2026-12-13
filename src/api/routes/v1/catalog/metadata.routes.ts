@@ -17,6 +17,7 @@ import {
 	MetadataImageOptionSchema,
 	MetadataImageTypeSchema,
 	MetadataImageTypesQuerySchema,
+	MetadataListItemSchema,
 	MetadataPageFragmentSchema,
 	MetadataSchema,
 	MetadataSortingSchema,
@@ -27,6 +28,7 @@ import {
 	SelectMetadataImageSchema,
 	SuccessResponseSchema,
 	UpdateMetadataSchema,
+	type User,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
@@ -46,6 +48,9 @@ import { mediaService as mediaFilesService } from "@/services/media/media-files/
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 
 const TITLE_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_INCLUDES);
+
+/** The `include` values the list route accepts; every fragment is off by default. */
+const METADATA_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "actions", "images", "genres"]);
 
 /** The frozen core of `GET /metadata/:id`: the `Metadata` schema's own fields. */
 const METADATA_CORE_FIELDS: readonly string[] = Object.keys(MetadataSchema.properties);
@@ -80,6 +85,17 @@ function byIdFieldsMask(userFields: string | undefined, includes: ReadonlySet<st
 	if (includes.has("externalIds")) extras.push("providers");
 
 	return [...new Set([...base, ...extras])].join(",");
+}
+
+/** Drops the non-response relations and every attribute group the caller did not ask for. */
+function pruneMetadataRow<T extends object>(row: T, includes: ReadonlySet<string>): T {
+	const base = { ...row };
+	for (const relation of NON_RESPONSE_RELATIONS) Reflect.deleteProperty(base, relation);
+	for (const group of ATTRIBUTE_GROUPS) {
+		if (!includes.has(group)) Reflect.deleteProperty(base, group);
+	}
+
+	return base;
 }
 
 const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
@@ -138,17 +154,39 @@ const MetadataListQuerySchema = t.Object({
 /** Group counts travel with the page so the client never groups a full catalog list itself. */
 const MetadataListSchema = PageResponseSchema(ProjectedResponseSchema(DiscoverMetadataSchema));
 
-/** The list adds the profile's `state` to a row when `include=state` is asked for. */
-const MetadataListWithStateSchema = PageResponseSchema(
+/** The list row: the SDK list item (core plus new-content fields, with its `state` fragment) wrapped as a page. */
+const MetadataListResponseSchema = PageResponseSchema(ProjectedResponseSchema(MetadataListItemSchema));
+
+/** Similar titles ride their full row; only the profile's `state` is added on request. */
+const MetadataSimilarSchema = PageResponseSchema(
 	ProjectedResponseSchema(t.Composite([DiscoverMetadataSchema, t.Object({ state: t.Optional(MetadataStateSchema) })])),
 );
 
-async function listMetadata(query: Parameters<typeof metadataService.getAll>[0] & IncludeQuery, profileId: string | undefined) {
-	const includes = parseMetadataIncludes(query.include);
+async function listMetadata(
+	query: Parameters<typeof metadataService.getAll>[0] & IncludeQuery,
+	user: Pick<User, "role"> | null | undefined,
+	profile: { id: string } | null | undefined,
+) {
+	const includes = parseMetadataIncludes(query.include, METADATA_LIST_INCLUDE_NAMES);
+	const profileId = profile?.id;
 	const page = await metadataService.getAll(query, profileId);
-	if (!includes.has("state") || profileId === undefined) return page;
+	const prunedPage = { ...page, data: page.data.map((row) => pruneMetadataRow(row, includes)) };
 
-	return await withMetadataState(page, profileId);
+	let result = prunedPage;
+	if (includes.has("state") && profileId !== undefined) {
+		result = await withMetadataState(prunedPage, profileId);
+	}
+	if (!includes.has("actions")) return result;
+
+	const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
+	const data = await Promise.all(
+		result.data.map(async (row) => {
+			const mediaFileCounts = await mediaFilesService.getMediaFileActionCounts(row.id);
+			return withActions(row, metadataActionsFromCounts({ ...actionContext, mediaFileCounts }));
+		}),
+	);
+
+	return { ...result, data };
 }
 
 export const metadataRoutes = new Elysia({
@@ -162,12 +200,13 @@ export const metadataRoutes = new Elysia({
 		"metadata.schema": ProjectedResponseSchema(DiscoverMetadataSchema),
 		"metadata.by-id.schema": MetadataByIdRouteResponseSchema,
 		"metadata.paginated.schema": MetadataListSchema,
-		"metadata.list.schema": MetadataListWithStateSchema,
+		"metadata.list.schema": MetadataListResponseSchema,
+		"metadata.similar.schema": MetadataSimilarSchema,
 		"metadata.create.body": CreateMetadataSchema,
 		"metadata.update.body": UpdateMetadataSchema,
 	})
 	.guard({ auth: true, profileUnlessOpenAccount: true })
-	.get("/", async ({ query, profile }) => await listMetadata(query, profile?.id), {
+	.get("/", async ({ query, user, profile }) => await listMetadata(query, user, profile), {
 		query: MetadataListQuerySchema,
 		response: { ...ROUTE_ERRORS.AUTH, 200: "metadata.list.schema" },
 		...cached({ maxAge: 60, private: true }),
@@ -175,7 +214,7 @@ export const metadataRoutes = new Elysia({
 			operationId: "listMetadata",
 			summary: "List titles",
 			description:
-				"Retrieve a paginated list of metadata entries for movies and TV shows. `include=state` adds the active profile's `state` (watchlist flag and watch status) to each row that has an `id`, so a grid asks once with `metadataIds` instead of per card. `q` is the existing FTS5 prefix/title search; `groupBy=decade|genre` returns whole-result group counts in `groups` and orders the page by group, and `foldersFirst=true` orders by library path before the requested sort.",
+				"Retrieve a paginated list of metadata entries for movies and TV shows. Each row is the core title by default; `include` adds only its own fragment: `state` (the active profile's watchlist flag and watch status), `actions` (the actions the caller may run), `images` or `genres`. An unknown include value answers 400 `validation.invalid_include`. `q` is the existing FTS5 prefix/title search; `groupBy=decade|genre` returns whole-result group counts in `groups` and orders the page by group, and `foldersFirst=true` orders by library path before the requested sort.",
 		},
 	})
 	.get("/facets", async ({ query, profile }) => await metadataService.getFacets(query, profile?.id), {
@@ -255,11 +294,7 @@ export const metadataRoutes = new Elysia({
 			// every non-response relation key is dropped before assembly.
 			const firstCollectionId = includes.has("collection") ? row.collections[0]?.id : undefined;
 			const externalIds = includes.has("externalIds") ? row.providers : undefined;
-			const base = { ...row };
-			for (const relation of NON_RESPONSE_RELATIONS) Reflect.deleteProperty(base, relation);
-			for (const group of ATTRIBUTE_GROUPS) {
-				if (!includes.has(group)) Reflect.deleteProperty(base, group);
-			}
+			const base = pruneMetadataRow(row, includes);
 
 			const loadCollection = async () => {
 				if (firstCollectionId === undefined) return;
@@ -411,7 +446,7 @@ export const metadataRoutes = new Elysia({
 		{
 			params: MetadataIdParams,
 			query: t.Composite([PaginationSchema, FieldsSchema, MetadataImageTypesQuerySchema, IncludeQuerySchema]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.list.schema" },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.similar.schema" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
 				description:
