@@ -1,13 +1,20 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { removeTree } from "@/utils/filesystem/directory.utils";
-import { backupManifestPath, inspectBackupManifest, verifyWrittenBackupManifest, writeBackupManifest } from "./backup-manifest.utils";
+import {
+	backupManifestPath,
+	cachedBackupManifestInspection,
+	createManifestStatusCache,
+	inspectBackupManifest,
+	verifyWrittenBackupManifest,
+	writeBackupManifest,
+} from "./backup-manifest.utils";
 
 /** sha256 of these exact bytes, computed outside the implementation. */
 const FIXTURE_BYTES = "reelvault backup manifest fixture\n";
@@ -28,6 +35,17 @@ beforeEach(async () => {
 afterEach(async () => {
 	await removeTree(fixtureDir);
 });
+
+/** A whole-second mtime survives the write/utimes round-trip exactly, so the cache key (`path|size|mtimeMs`) still hits after the swap. */
+const WHOLE_SECOND_MTIME = new Date("2026-01-01T00:00:00.000Z");
+
+/** Flips one byte without changing the size or the (whole-second) mtime the cache key reads. */
+async function mutateSameSizePreservingMtime(path: string): Promise<void> {
+	const bytes = Buffer.from(await Bun.file(path).arrayBuffer());
+	bytes[24] = (bytes[24] ?? 0) ^ 0x01;
+	await writeFile(path, bytes);
+	await utimes(path, WHOLE_SECOND_MTIME, WHOLE_SECOND_MTIME);
+}
 
 /** Migration folder tags fixed by the files shipped with this server. */
 function shippedTags(): string[] {
@@ -165,5 +183,28 @@ describe("written backup manifest verification", () => {
 			manifest: { sha256: FIXTURE_SHA256, sizeBytes: FIXTURE_SIZE },
 		});
 		expect(await inspectBackupManifest(backupPath)).toMatchObject({ status: "invalid", reason: "checksum_mismatch" });
+	});
+});
+
+describe("cached backup manifest inspection", () => {
+	test("a same-size byte swap is re-verified once the cache TTL expires", async () => {
+		await writeBackupManifest(backupPath);
+		await utimes(backupPath, WHOLE_SECOND_MTIME, WHOLE_SECOND_MTIME);
+		const cache = createManifestStatusCache({ ttlMs: 50 });
+
+		// The fixture bytes are no database, so the full inspection stops at the
+		// migration-tags check; the checksum check runs earlier and only a
+		// re-inspection after the swap can reach it.
+		expect(await cachedBackupManifestInspection(backupPath, cache)).toMatchObject({
+			status: "invalid",
+			reason: "migration_tags_mismatch",
+		});
+
+		await mutateSameSizePreservingMtime(backupPath);
+		await new Promise((resolve) => {
+			setTimeout(resolve, 80);
+		});
+
+		expect(await cachedBackupManifestInspection(backupPath, cache)).toMatchObject({ status: "invalid", reason: "checksum_mismatch" });
 	});
 });

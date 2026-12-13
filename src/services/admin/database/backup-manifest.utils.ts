@@ -12,17 +12,27 @@ export const BACKUP_MANIFEST_FORMAT_VERSION = 1;
 
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const MANIFEST_STATUS_CACHE_MAX_ENTRIES = 64;
+/** A same-size/same-mtime byte swap must not serve a stale verdict forever; listings re-verify within this window. */
+const MANIFEST_STATUS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+export interface ManifestStatusCacheOptions {
+	readonly ttlMs?: number | undefined;
+}
 
 /**
  * Listings reuse a verification while the backup's size and mtime still describe
  * the bytes that were hashed. Download and restore call `inspectBackupManifest`
  * directly, so the swap always verifies the file in front of them.
  */
-const manifestStatusCache = new MemoryCache<BackupManifestInspection>({
-	ttlMs: -1,
-	maxSize: MANIFEST_STATUS_CACHE_MAX_ENTRIES,
-	name: "backup-manifest-status",
-});
+export function createManifestStatusCache(options: ManifestStatusCacheOptions = {}): MemoryCache<BackupManifestInspection> {
+	return new MemoryCache<BackupManifestInspection>({
+		ttlMs: options.ttlMs ?? MANIFEST_STATUS_CACHE_TTL_MS,
+		maxSize: MANIFEST_STATUS_CACHE_MAX_ENTRIES,
+		name: "backup-manifest-status",
+	});
+}
+
+const manifestStatusCache = createManifestStatusCache();
 
 /** The sidecar next to a `.sqlite` backup that describes the exact bytes in that file. */
 export interface BackupManifest {
@@ -195,10 +205,18 @@ function manifestStatusKey(backupPath: string, stats: { size: number; mtimeMs: n
  * every call. Concurrent callers share the verification in flight, so a file is hashed once however many ask at once.
  * A changed size or mtime misses the key and re-verifies, exactly as a fresh `inspectBackupManifest` would.
  */
-export async function cachedBackupManifestInspection(backupPath: string): Promise<BackupManifestInspection> {
+export async function cachedBackupManifestInspection(
+	backupPath: string,
+	cache: MemoryCache<BackupManifestInspection> = manifestStatusCache,
+): Promise<BackupManifestInspection> {
 	const stats = await statWithTimeout(backupPath);
 
-	return await manifestStatusCache.getOrSet(manifestStatusKey(backupPath, stats), async () => await inspectBackupManifest(backupPath));
+	return await cache.getOrSet(manifestStatusKey(backupPath, stats), async () => await inspectBackupManifest(backupPath));
+}
+
+/** Drops every remembered inspection of one backup, e.g. after the file is deleted and its path may be reused. */
+export function forgetBackupManifestInspection(backupPath: string): void {
+	manifestStatusCache.deleteWhere((key) => key.startsWith(`${backupPath}|`));
 }
 
 /** Status for admin listings, reusing the same remembered inspection as {@link cachedBackupManifestInspection}. */

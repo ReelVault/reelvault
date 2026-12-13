@@ -13,7 +13,13 @@ import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { statWithTimeout as actualStatWithTimeout } from "@/utils/filesystem/file.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
-import { backupManifestPath, readBackupManifestSummary } from "./backup-manifest.utils";
+import {
+	backupManifestPath,
+	cachedBackupManifestInspection,
+	readBackupManifestSummary,
+	rememberBackupManifestInspection,
+	writeBackupManifest,
+} from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
 
 const BACKUP_NAME_PATTERN = /^reelvault_backup_.+\.sqlite$/;
@@ -443,6 +449,39 @@ describe("DatabaseBackupService latest backup summary selection", () => {
 			});
 		} finally {
 			await removeSummaryBackups(["tie-a.sqlite", "tie-b.sqlite", "tie-old.sqlite"]);
+		}
+	});
+
+	it("leaves no stale manifest verdict behind when a backup path is reused after deletion", async () => {
+		await mkdir(serverConfig.paths.backups, { recursive: true });
+		const fileName = "reused-path-probe.sqlite";
+		const backupPath = join(serverConfig.paths.backups, fileName);
+		// A whole-second mtime survives the delete/recreate round-trip exactly, so
+		// the replacement file presents the same size and mtime the cache keyed on.
+		const mtime = new Date("2026-01-01T00:00:00.000Z");
+
+		try {
+			await writeFile(backupPath, "reelvault reused path probe bytes\n");
+			await utimes(backupPath, mtime, mtime);
+			const manifest = await writeBackupManifest(backupPath);
+			await rememberBackupManifestInspection(backupPath, { status: "valid", manifest });
+			const before = await stat(backupPath);
+			expect(await cachedBackupManifestInspection(backupPath)).toMatchObject({ status: "valid" });
+
+			expect(await databaseBackupService.deleteBackup(fileName)).toBe(true);
+
+			await writeFile(backupPath, "x".repeat(before.size));
+			await utimes(backupPath, mtime, mtime);
+			const after = await stat(backupPath);
+			expect(after.size).toBe(before.size);
+			expect(after.mtimeMs).toBe(before.mtimeMs);
+
+			// No sidecar follows the replacement, so a fresh inspection is legacy;
+			// a remembered verdict would still claim the deleted file was valid.
+			expect(await cachedBackupManifestInspection(backupPath)).toEqual({ status: "legacy" });
+		} finally {
+			await rm(backupPath, { force: true });
+			await rm(backupManifestPath(backupPath), { force: true });
 		}
 	});
 });

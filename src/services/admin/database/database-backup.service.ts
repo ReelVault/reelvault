@@ -24,6 +24,7 @@ import {
 	type BackupManifestStatus,
 	backupManifestPath,
 	cachedBackupManifestStatus,
+	forgetBackupManifestInspection,
 	inspectBackupManifest,
 	readBackupManifestSummary,
 	rememberBackupManifestInspection,
@@ -307,7 +308,10 @@ class DatabaseBackupService {
 			if (real.status === "missing") return false;
 
 			const deleted = await deleteFile(real.path);
-			if (deleted) await deleteFile(backupManifestPath(real.path));
+			if (deleted) {
+				await deleteFile(backupManifestPath(real.path));
+				forgetBackupManifestInspection(real.path);
+			}
 
 			return deleted;
 		});
