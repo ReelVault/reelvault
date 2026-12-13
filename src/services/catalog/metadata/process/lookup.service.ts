@@ -77,22 +77,30 @@ export async function findMetadataByIdentifiers(
 	  }
 	| undefined
 > {
-	for (const namespace of identifierNamespaces(sidecar.identifiers)) {
-		const externalId = sidecar.identifiers[namespace];
-		if (!externalId) continue;
+	const pairs = identifierNamespaces(sidecar.identifiers).flatMap((providerName) => {
+		const externalId = sidecar.identifiers[providerName];
 
-		const [row] = await metadataRepository.findByProviderExternalIds({
-			providerName: namespace,
-			entityType: type,
-			externalIds: [externalId],
-		});
-		if (!row) continue;
+		return externalId ? [{ providerName, externalId }] : [];
+	});
+	if (pairs.length === 0) return undefined;
+
+	const rows = await metadataRepository.findByProviderExternalIdPairs({ entityType: type, pairs });
+
+	for (const pair of pairs) {
+		// One provider can link several metadata rows; the previous GROUP BY
+		// returned the smallest metadata id first, so keep that winner.
+		let winner: (typeof rows)[number] | undefined;
+		for (const row of rows) {
+			if (row.providerName !== pair.providerName || row.externalId !== pair.externalId) continue;
+			if (!winner || row.metadataId < winner.metadataId) winner = row;
+		}
+		if (!winner) continue;
 
 		return {
-			metadataId: row.metadata.id,
-			stableKey: row.metadata.stableKey,
-			metadata: { externalId: row.externalId, title: row.metadata.title, releaseDate: row.metadata.releaseDate },
-			providers: [{ providerId: namespace, externalId }],
+			metadataId: winner.metadataId,
+			stableKey: winner.stableKey,
+			metadata: { externalId: winner.externalId, title: winner.title, releaseDate: winner.releaseDate },
+			providers: [{ providerId: pair.providerName, externalId: pair.externalId }],
 		};
 	}
 

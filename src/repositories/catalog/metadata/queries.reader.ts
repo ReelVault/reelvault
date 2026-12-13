@@ -10,7 +10,7 @@ import type {
 	ProviderEntityType,
 	SelectFields,
 } from "@reelvault/sdk/common";
-import { and, asc, desc, eq, gt, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, or, type SQL, sql } from "drizzle-orm";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -419,6 +419,54 @@ export async function findByProviderExternalIds({
 			)
 			.groupBy(schema.providers.externalId, schema.metadata.id),
 	);
+}
+
+/**
+ * Projected probe of metadata rows by (provider, externalId) pairs in one
+ * statement — the sidecar lookup's shape. Pairs stay paired (never a
+ * name-list × id-list cross product) and no media-file aggregate is computed:
+ * callers consume only the four projected metadata columns.
+ */
+export async function findByProviderExternalIdPairs({
+	entityType,
+	pairs,
+}: {
+	entityType: ProviderEntityType;
+	pairs: ReadonlyArray<{ providerName: string; externalId: string }>;
+}): Promise<
+	Array<{ providerName: string; externalId: string; metadataId: string; stableKey: string; title: string; releaseDate: string }>
+> {
+	const seen = new Set<string>();
+	const uniquePairs = pairs.filter((pair) => {
+		if (pair.externalId.trim().length === 0) return false;
+		const key = `${pair.providerName}\u0000${pair.externalId}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+
+		return true;
+	});
+	if (uniquePairs.length === 0) return [];
+
+	const pairConditions = uniquePairs.map((pair) =>
+		and(eq(schema.providers.name, pair.providerName), eq(schema.providers.externalId, pair.externalId)),
+	);
+	const [firstPairCondition] = pairConditions;
+	const pairCondition = pairConditions.length === 1 ? firstPairCondition : or(...pairConditions);
+
+	return await databaseFactory
+		.getClient()
+		.select({
+			providerName: schema.providers.name,
+			externalId: schema.providers.externalId,
+			metadataId: schema.metadata.id,
+			stableKey: schema.metadata.stableKey,
+			title: schema.metadata.title,
+			releaseDate: schema.metadata.releaseDate,
+		})
+		.from(schema.providers)
+		.innerJoin(schema.metadataProviders, eq(schema.metadataProviders.providerId, schema.providers.id))
+		.innerJoin(schema.metadata, eq(schema.metadataProviders.metadataId, schema.metadata.id))
+		.where(and(eq(schema.providers.entityType, entityType), pairCondition));
 }
 
 export async function getLockedFields(metadataId: string, tx?: DatabaseTransaction): Promise<string[]> {

@@ -27,6 +27,7 @@ import { findPluginMetadataPage, findPluginProviderLinks } from "./plugin-list.r
 import {
 	findById,
 	findByIdForRead,
+	findByProviderExternalIdPairs,
 	findByProviderExternalIds,
 	findContentRating,
 	findDistinctStatuses,
@@ -98,6 +99,7 @@ const overrides = {
 	findManyByIdsWithRelations,
 	findByTitleAndType,
 	findFirstProviderLink,
+	findByProviderExternalIdPairs,
 	findByProviderExternalIds,
 	flagMissingTranslation,
 	getLockedFields,

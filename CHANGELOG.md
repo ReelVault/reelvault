@@ -156,6 +156,7 @@
 
 ### Performance
 
+- **The sidecar id probe is one projected query** – instead of a full-row COUNT/GROUP BY join per namespace: **152.5 → 15.6 µs** for a one-namespace hit (10.3×), **231 → 24.6 µs** for three namespaces (9.6×), with identical matches and priority.
 - **A metadata refresh reads only the media-file paths it needs and resolves the library language once** – min-path lookup **253.5 → 58 µs** (4.4×), first-path **253.7 → 9.9 µs** (25×), instead of loading every full row per provider fetch and season sync.
 - **A sidecar tv import returns a stored episode without refetching its season or re-queueing artwork** – **234.5 → 97 µs** per call (−59%); a special with the same number still follows the old full path.
 - **Recognition reuses the library policy entries a scan already loaded** – **25.4 → 0.57 µs** per file (~45×) instead of re-querying every active library path; the unthreaded callers keep the query fallback.
