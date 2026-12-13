@@ -402,7 +402,8 @@ export class TrickplayService {
 		// nobody will read.
 		const controller = new AbortController();
 		const runSignal = linkSignals(controller.signal, signal);
-		let rendered: Array<{ file: BunFile; tileCount: number }>;
+		const inFlightWrites = new Set<Promise<unknown>>();
+		let rendered: Array<{ sprite: TrickplaySprite; artifact: TrickplayManifestArtifact }>;
 		try {
 			rendered = await mapConcurrent(
 				chunks,
@@ -414,38 +415,38 @@ export class TrickplayService {
 						});
 					}
 
-					return await this.renderSprite(job, spriteIndex, chunkTimeMs, runSignal, hooks);
+					const sprite = await this.renderSprite(job, spriteIndex, chunkTimeMs, runSignal, hooks);
+					if (runSignal.aborted) throw runSignal.reason ?? new Error("Operation aborted");
+
+					// Stored as rendered: writeFileWithRollback streams the BunFile to storage and deletes the temp source.
+					const artifactId = crypto.randomUUID();
+					const storageKey = createTrickplayStorageKey(job.storageMode, job.filePath, job.pathKey, artifactId);
+					const writeTask = writeCoreArtifact(
+						{ mediaFileId: job.mediaFileId, kind: TRICKPLAY_ARTIFACT_KIND, contentType: CONTENT_TYPE_WEBP, content: sprite.file },
+						{ reclaimedBytes: job.previousArtifactBytes, storage: { artifactId, storageKey } },
+					);
+					inFlightWrites.add(writeTask);
+					const written = await writeTask.finally(() => inFlightWrites.delete(writeTask));
+					hooks?.onProgress?.();
+
+					return {
+						sprite: { url: written.url, tileCount: sprite.tileCount },
+						artifact: { id: artifactId, contentType: CONTENT_TYPE_WEBP, storageKey },
+					};
 				},
 				runSignal,
 			);
 		} catch (error) {
 			controller.abort();
+			// awaits: sequential — in-flight writes settle before cleanup reads the artifact rows
+			await Promise.allSettled(inFlightWrites);
 
 			throw error;
 		}
 
-		const sprites: TrickplaySprite[] = [];
-		for (const sprite of rendered) {
-			// The artifact write streams the BunFile straight to its storage
-			// path (no full buffer through JS) and deletes the temp source
-			// afterwards — writeFileWithRollback owns that cleanup.
-			const artifactId = crypto.randomUUID();
-			const storageKey = createTrickplayStorageKey(job.storageMode, job.filePath, job.pathKey, artifactId);
-			const written = await writeCoreArtifact(
-				{
-					mediaFileId: job.mediaFileId,
-					kind: TRICKPLAY_ARTIFACT_KIND,
-					contentType: CONTENT_TYPE_WEBP,
-					content: sprite.file,
-				},
-				{ reclaimedBytes: job.previousArtifactBytes, storage: { artifactId, storageKey } },
-			);
-			job.writtenArtifacts.push({ id: artifactId, contentType: CONTENT_TYPE_WEBP, storageKey });
-			sprites.push({ url: written.url, tileCount: sprite.tileCount });
-			hooks?.onProgress?.();
-		}
+		job.writtenArtifacts.push(...rendered.map((entry) => entry.artifact));
 
-		return sprites;
+		return rendered.map((entry) => entry.sprite);
 	}
 
 	/** Builds one grid from bounded single-frame reads into a single WebP sheet. */
