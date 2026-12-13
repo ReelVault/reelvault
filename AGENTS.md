@@ -207,6 +207,7 @@ Plugins reach data through services, never repositories — a plugin write passe
 Contract: `docs/api-design.md` (ADR 0012); 1.7.0 route migration: `docs/migration-1.7.md`; query/envelope: `docs/query-contract.md`.
 
 - An endpoint is a resource, not a view: never assemble several resources, never name one `bootstrap`, `*-view`, `dashboard` or after a client.
+- Split decision composites, not domain resources: an endpoint that glues unrelated entities into one screen payload (`details-view`, `playback-sessions/view`) becomes the individual resources, and a client loads them progressively (hero first, sections as needed) instead of blocking on one big answer. `include` joins related data of one resource that a caller needs together (`mediaFile` + `streams`); it never assembles a screen. Do not split a resource into per-field endpoints.
 - Default response is the frozen core of the resource. Never add a core field or make an `include` default; new data is a new `include` or a field outside core. Core change = breaking change + ADR.
 - Placement: `/me` caller-owned, `/admin` admin-only, `/auth` credential exchange, `/ext/:pluginId/*` plugin routes, `/lookup/*` external lookups; everything else top-level.
 - Collections return `Page<T>`; mutations return the resource (not `{ success }`); bulk is `POST /resources/bulk-<verb>`; risky routes take `dryRun` (no `/preview` routes); slow work answers `202` with a pollable resource; missing = `404`.
