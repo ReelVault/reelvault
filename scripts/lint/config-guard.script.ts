@@ -106,8 +106,12 @@ const HOST_RESOURCE_READERS = [
 	"scripts/benchmarks/",
 ] as const;
 
-/** Named imports from the `os` module — the aliased form is included. */
-const OS_NAMED_IMPORT = /\bimport\s*\{([^}]*)\}\s*from\s*"(?:node:)?os"/;
+/**
+ * Named imports from the `os` module — the aliased form is included. Matched
+ * against the whole file: Biome wraps a long named list across lines, and a
+ * per-line scan never sees the `from "node:os"` closing such an import.
+ */
+const OS_NAMED_IMPORT = /\bimport\s*\{([\s\S]*?)\}\s*from\s*"(?:node:)?os"/g;
 
 /** A default or namespace import of the `os` module — the whole module is in scope. */
 const OS_WHOLE_MODULE_IMPORT = /\bimport\s+(?:\*\s+as\s+[\w$]+|[\w$]+)\s+from\s*"(?:node:)?os"/;
@@ -293,34 +297,28 @@ function scanFileForSuppressions(file: string, content: string): Finding[] {
 	return findings;
 }
 
-/** The host resource reads one file makes. */
-function scanFileForHostResources(file: string, content: string): Finding[] {
+/**
+ * The host resource reads one file makes. Named imports are matched against the
+ * whole content (an import list may span lines); whole-module and dynamic
+ * imports are single-line forms and are checked per line.
+ */
+export function scanFileForHostResources(file: string, content: string): Finding[] {
 	const findings: Finding[] = [];
 
-	for (const [index, line] of content.split("\n").entries()) {
-		findings.push(...hostResourceFindings(file, index + 1, line));
-	}
-
-	return findings;
-}
-
-/** The host resource reads one line makes. */
-function hostResourceFindings(file: string, lineNumber: number, line: string): Finding[] {
-	const findings: Finding[] = [];
-	const location = `${file}:${lineNumber}`;
-
-	const named = OS_NAMED_IMPORT.exec(line);
-	if (named) {
-		for (const entry of (named[1] ?? "").split(",")) {
+	for (const match of content.matchAll(OS_NAMED_IMPORT)) {
+		const lineNumber = content.slice(0, match.index).split("\n").length;
+		for (const entry of (match[1] ?? "").split(",")) {
 			const name = importedName(entry);
 			if (isHostResourceFunction(name)) {
-				findings.push({ file: location, problem: `host resource read (${name})` });
+				findings.push({ file: `${file}:${lineNumber}`, problem: `host resource read (${name})` });
 			}
 		}
 	}
 
-	if (OS_WHOLE_MODULE_IMPORT.test(line) || OS_DYNAMIC_IMPORT.test(line)) {
-		findings.push({ file: location, problem: "host resource read (the whole os module)" });
+	for (const [index, line] of content.split("\n").entries()) {
+		if (OS_WHOLE_MODULE_IMPORT.test(line) || OS_DYNAMIC_IMPORT.test(line)) {
+			findings.push({ file: `${file}:${index + 1}`, problem: "host resource read (the whole os module)" });
+		}
 	}
 
 	return findings;
@@ -490,10 +488,13 @@ function checkLifecycleDocument(): Finding[] {
 	if (block === undefined) return [{ file: "src/index.ts", problem: "the shutdownSteps block was not found" }];
 
 	const document = readFileSyncText("docs/lifecycle.md");
+	const tableRows = document.split("\n").filter((line) => line.startsWith("|"));
 	const findings: Finding[] = [];
 	for (const match of block.matchAll(SHUTDOWN_STEP_NAME)) {
 		const name = match[1] ?? "";
-		if (!document.includes(`\`${name}\``)) {
+		// A prose mention is not a row: the step cell must carry the name.
+		const inTable = tableRows.some((line) => new RegExp(`\`${name}\`\\s*\\|`).test(line));
+		if (!inTable) {
 			findings.push({ file: "docs/lifecycle.md", problem: `missing row for shutdown step (${name})` });
 		}
 	}
@@ -749,4 +750,4 @@ async function main(): Promise<void> {
 	process.exit(1);
 }
 
-await main();
+if (import.meta.main) await main();
