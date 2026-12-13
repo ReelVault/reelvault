@@ -16,7 +16,7 @@ export async function mapChunked<T, R>(
 ): Promise<R[]> {
 	if (items.length === 0) return [];
 
-	const chunks = chunk([...items], serverConstants.database.queryChunkSize);
+	const chunks = chunk(items, serverConstants.database.queryChunkSize);
 	if (options?.concurrency !== undefined) {
 		return (await mapConcurrent(chunks, options.concurrency, fn)).flat();
 	}

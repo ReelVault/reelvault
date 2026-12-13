@@ -41,13 +41,18 @@ export async function withMetadataState<T extends { data: Array<{ id?: string }>
 	page: T,
 	profileId: string,
 ): Promise<T & { data: Array<T["data"][number] & { state?: MetadataState }> }> {
-	const ids = page.data.flatMap((row) => (row.id === undefined ? [] : [row.id]));
+	const ids: string[] = [];
+	for (const row of page.data) {
+		if (row.id !== undefined) ids.push(row.id);
+	}
 	const [watchlist, watch] = await Promise.all([
 		watchlistService.getStatuses(ids, profileId),
 		playbackProgressService.getWatchStatuses(ids, profileId),
 	]);
-	const inWatchlist = new Map(watchlist.statuses.map((status) => [status.metadataId, status.inWatchlist]));
-	const watchById = new Map(watch.statuses.map((status) => [status.metadataId, status]));
+	const inWatchlist = new Map<string, boolean>();
+	for (const status of watchlist.statuses) inWatchlist.set(status.metadataId, status.inWatchlist);
+	const watchById = new Map<string, (typeof watch.statuses)[number]>();
+	for (const status of watch.statuses) watchById.set(status.metadataId, status);
 
 	return {
 		...page,

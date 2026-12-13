@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **Metadata state mapping fills its maps in one loop and chunking stops copying the list** – **−10.5…−12.4 µs** per 500-row page, −2.1 µs per 2,000-id chunk, with byte-identical pages.
 - **Recommendation seeds, analytics and insights select their top K without sorting everything** – **−94%** for 5,000 seeds (324 µs), analytics top titles −95% (272 µs), ranked actors −93%, with identical order including ties.
 - **Recommendation scoring avoids per-genre objects and tiny-array sorts** – the 500-candidate scoring pass is **−22.7%** (666 µs), seed similarity −23%, vector summary −80%, bit-identical on 29,098 golden outputs.
 - **Credit sync resolves people in one pass** – **−24…−26%** of its JavaScript segment (≈39–41 ms per 5,102-title sweep), with byte-identical cast, crew and image output over 229 scenarios.
