@@ -282,12 +282,14 @@ export class QuickConnectService {
 
 			try {
 				// awaits: sequential — the login hook must refuse before the session is issued.
-				await runBeforeUserLogin({
-					userId: user.id,
-					email: user.email,
-					ip: getStampedClientIp(request.headers),
-					method: "quick-connect",
-				});
+				if (pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin)) {
+					await runBeforeUserLogin({
+						userId: user.id,
+						email: user.email,
+						ip: getStampedClientIp(request.headers),
+						method: "quick-connect",
+					});
+				}
 				// The caller already holds the user row — skip the second read.
 				const { signedToken, cookies } = await this.createSessionAndCookies(user.id, profile?.id, user, profile?.pin);
 

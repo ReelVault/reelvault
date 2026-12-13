@@ -33,19 +33,26 @@ export async function runBeforeUserRegister(input: {
 	name: string;
 	request: Request;
 }): Promise<{ email: string; name: string }> {
-	const original: UserRegistrationCandidate = {
-		email: input.email,
-		name: input.name,
-		ip: getStampedClientIp(input.request.headers),
-		headers: registrationHeaders(input.request.headers),
-	};
 	const hook = PLUGIN_HOOK_NAMES.userRegister;
-	const candidate = await pluginHookBus.run(hook, original);
-	assertHookChangesAllowed(hook, original, candidate, ["email", "name"]);
-	if (!Value.Check(RegisterRequestSchema.properties.email, candidate.email)) throw hookCandidateInvalid(hook, "email");
-	if (!Value.Check(RegisterRequestSchema.properties.username, candidate.name)) throw hookCandidateInvalid(hook, "name");
+	let email = input.email;
+	let name = input.name;
+	if (pluginHookBus.hasHandlers(hook)) {
+		const original: UserRegistrationCandidate = {
+			email: input.email,
+			name: input.name,
+			ip: getStampedClientIp(input.request.headers),
+			headers: registrationHeaders(input.request.headers),
+		};
+		const candidate = await pluginHookBus.run(hook, original);
+		assertHookChangesAllowed(hook, original, candidate, ["email", "name"]);
+		email = candidate.email;
+		name = candidate.name;
+	}
+	// Validation is not handler-only: a caller without the route schema must still be refused.
+	if (!Value.Check(RegisterRequestSchema.properties.email, email)) throw hookCandidateInvalid(hook, "email");
+	if (!Value.Check(RegisterRequestSchema.properties.username, name)) throw hookCandidateInvalid(hook, "name");
 
-	return { email: candidate.email, name: candidate.name };
+	return { email, name };
 }
 
 /**

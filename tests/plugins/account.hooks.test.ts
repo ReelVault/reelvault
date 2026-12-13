@@ -1,9 +1,19 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
+import { FormatRegistry } from "@sinclair/typebox";
 import { stubMethod } from "../helpers/method-stub.helper";
 import { insertVerifiedUser } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { waitFor } from "../helpers/wait.helper";
+
+// The SDK dev-link resolves its schemas against a second TypeBox copy, so its email format is
+// not registered on this copy; register the SDK schema's pattern (sdk/common/schema-t.ts).
+const EMAIL_PATTERN =
+	/^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
+
+if (!FormatRegistry.Has("email")) {
+	FormatRegistry.Set("email", (value) => EMAIL_PATTERN.test(value));
+}
 
 const { pluginHookBus } = await import("@/system/extensions/plugin.hooks");
 const { pluginEventBus } = await import("@/system/extensions/plugin.events");
@@ -73,6 +83,90 @@ describe("beforeUserRegister hook on self-registration", () => {
 		});
 
 		expect(seen).toEqual([{ "x-registration-invite": "invite-code" }]);
+	});
+
+	it("passes the stamped client address and visible headers to the registration hook", async () => {
+		const seen: Array<{ email: string; name: string; ip: string | null; headers: Record<string, string> }> = [];
+		unsubscribers.push(
+			pluginHookBus.register("account-plugin", "beforeUserRegister", ({ candidate }) => {
+				seen.push({ email: candidate.email, name: candidate.name, ip: candidate.ip, headers: candidate.headers });
+				return undefined;
+			}),
+		);
+
+		await runBeforeUserRegister({
+			email: "viewer@example.com",
+			name: "Viewer",
+			request: registrationRequest({
+				"x-reelvault-client-ip": "192.0.2.10",
+				"x-registration-invite": "invite-code",
+				"user-agent": "ReelVault Test/1.0",
+			}),
+		});
+
+		expect(seen).toEqual([
+			{
+				email: "viewer@example.com",
+				name: "Viewer",
+				ip: "192.0.2.10",
+				headers: {
+					"x-reelvault-client-ip": "192.0.2.10",
+					"x-registration-invite": "invite-code",
+					"user-agent": "ReelVault Test/1.0",
+				},
+			},
+		]);
+	});
+
+	it("passes a null client address to the registration hook when only a forwarded address is present", async () => {
+		const seen: Array<{ ip: string | null; headers: Record<string, string> }> = [];
+		unsubscribers.push(
+			pluginHookBus.register("account-plugin", "beforeUserRegister", ({ candidate }) => {
+				seen.push({ ip: candidate.ip, headers: candidate.headers });
+				return undefined;
+			}),
+		);
+
+		await runBeforeUserRegister({
+			email: "viewer@example.com",
+			name: "Viewer",
+			request: registrationRequest({ "x-forwarded-for": "198.51.100.4, 203.0.113.9", "x-real-ip": "198.51.100.4" }),
+		});
+
+		expect(seen).toEqual([{ ip: null, headers: { "x-forwarded-for": "198.51.100.4, 203.0.113.9", "x-real-ip": "198.51.100.4" } }]);
+	});
+});
+
+describe("beforeUserRegister hook refusals and the unregistered path", () => {
+	it("returns the submitted email and name when no registration hook is registered", async () => {
+		const account = await runBeforeUserRegister({
+			email: "viewer@example.com",
+			name: "Viewer",
+			request: registrationRequest({
+				cookie: "session=secret",
+				"x-reelvault-client-ip": "192.0.2.10",
+			}),
+		});
+
+		expect(account).toEqual({ email: "viewer@example.com", name: "Viewer" });
+	});
+
+	it("refuses a registration whose email is not an address when no registration hook is registered", async () => {
+		await expect(runBeforeUserRegister({ email: "not-an-email", name: "Viewer", request: registrationRequest({}) })).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.hook_candidate_invalid",
+			params: { hook: "beforeUserRegister", field: "email" },
+		});
+	});
+
+	it("refuses a registration whose name is too short when no registration hook is registered", async () => {
+		await expect(
+			runBeforeUserRegister({ email: "viewer@example.com", name: "ab", request: registrationRequest({}) }),
+		).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.hook_candidate_invalid",
+			params: { hook: "beforeUserRegister", field: "name" },
+		});
 	});
 
 	it("refuses a hook that returns an email which is not an email address", async () => {

@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { PluginAuthClaims, PluginAuthCompleteResult, PluginAuthProvider } from "@reelvault/sdk/plugin";
+import { type PluginAuthClaims, type PluginAuthCompleteResult, type PluginAuthProvider, rejectPluginHook } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
+import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectAccounts, selectAdminAuditLogs, selectSessions, selectUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -28,6 +29,7 @@ const issueSession = (userId: string) => {
 
 let service: AuthPluginService;
 const stubs: Array<{ restore(): void }> = [];
+const hookUnsubscribers: Array<() => void> = [];
 
 async function seedUser(id: string, email: string, extra: Record<string, unknown> = {}): Promise<void> {
 	await insertUsers(client(), {
@@ -94,6 +96,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	for (const unsubscribe of hookUnsubscribers.splice(0)) unsubscribe();
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 	systemSettingsStore.clearRuntimeValues();
 	pluginAuthProviderBus.offPlugin(PLUGIN_ID);
@@ -205,6 +208,50 @@ describe("plugin password login", () => {
 		const logs = JSON.stringify(await selectAdminAuditLogs(client()));
 		expect(logs).toContain("auth.invalid_credentials");
 		expect(logs).not.toContain("TOP-SECRET");
+	});
+});
+
+describe("plugin login hook", () => {
+	test("passes the stamped client address to the login hook before a plugin session is issued", async () => {
+		await seedUser("user-1", "alice@example.com");
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }));
+		const seen: Array<{ userId: string; email: string; ip: string | null; method: string }> = [];
+		hookUnsubscribers.push(
+			pluginHookBus.register("org.example.login-hook", "beforeUserLogin", ({ candidate }) => {
+				seen.push({ userId: candidate.userId, email: candidate.email, ip: candidate.ip, method: candidate.method });
+				return undefined;
+			}),
+		);
+		const request = new Request("http://localhost:3030/v1/auth/providers/ldap/login", {
+			headers: { "x-reelvault-client-ip": "192.0.2.10" },
+		});
+
+		const response = await service.login("ldap", { username: "alice", password: "correct" }, request);
+
+		expect(response.status).toBe(200);
+		expect(seen).toEqual([{ userId: "user-1", email: "alice@example.com", ip: "192.0.2.10", method: "plugin" }]);
+		expect(issued).toEqual([{ userId: "user-1" }]);
+	});
+
+	test("refuses a plugin login the login hook rejects before a session is issued", async () => {
+		await seedUser("user-1", "alice@example.com");
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }));
+		hookUnsubscribers.push(
+			pluginHookBus.register("org.example.login-hook", "beforeUserLogin", () => {
+				rejectPluginHook("sign-in outside allowed hours");
+			}),
+		);
+		const request = new Request("http://localhost:3030/v1/auth/providers/ldap/login", {
+			headers: { "x-reelvault-client-ip": "192.0.2.10" },
+		});
+
+		await expect(service.login("ldap", { username: "alice", password: "correct" }, request)).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.hook_rejected",
+			params: { hook: "beforeUserLogin", plugin: "org.example.login-hook" },
+		});
+		expect(issued).toEqual([]);
+		expect(await selectAccounts(client())).toEqual([]);
 	});
 });
 
