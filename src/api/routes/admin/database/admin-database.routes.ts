@@ -115,7 +115,14 @@ export const adminDatabaseRoutes = adminShell()
 	})
 	.post(
 		"/database/backups",
-		async ({ status, actor }) => {
+		async ({ body, status, actor }) => {
+			if (body?.file) {
+				const backup = await databaseBackupService.uploadBackup(body.file);
+				recordBackupCreated(backup.fileName, backup.sizeBytes, "upload", actor);
+
+				return status(201, backup);
+			}
+
 			const backup = await databaseBackupService.createBackup();
 			recordBackupCreated(backup.fileName, backup.sizeBytes, "manual", actor);
 
@@ -123,26 +130,11 @@ export const adminDatabaseRoutes = adminShell()
 		},
 		{
 			rateLimit: routeLimit("admin-db-backup", 5),
+			body: t.Optional(t.Object({ file: t.File({ maxSize: MAX_REQUEST_BODY_BYTES }) })),
 			response: { ...ROUTE_ERRORS.ADMIN, 201: AdminDatabaseBackupWithManifestSchema },
 			detail: {
-				description: "Create an online SQLite database backup immediately using VACUUM INTO.",
-			},
-		},
-	)
-	.post(
-		"/database/backups/upload",
-		async ({ body, status, actor }) => {
-			const backup = await databaseBackupService.uploadBackup(body.file);
-			recordBackupCreated(backup.fileName, backup.sizeBytes, "upload", actor);
-
-			return status(201, backup);
-		},
-		{
-			rateLimit: routeLimit("admin-db-backup-upload", 5),
-			body: t.Object({ file: t.File({ maxSize: MAX_REQUEST_BODY_BYTES }) }),
-			response: { ...ROUTE_ERRORS.ADMIN, 201: AdminDatabaseBackupWithManifestSchema },
-			detail: {
-				description: "Store an uploaded SQLite backup after a SQLite check. Refused unless system.database.backupUploadEnabled is on.",
+				description:
+					"Create an online SQLite database backup immediately using VACUUM INTO, or store an uploaded SQLite backup (multipart `file`) after a SQLite check. Uploads are refused unless system.database.backupUploadEnabled is on.",
 			},
 		},
 	)

@@ -65,7 +65,7 @@ test("advertised upload ceilings stay at the 50 MiB the transport accepts", () =
 });
 
 test("an over-limit backup upload is refused with the validation code before it reaches the handler", async () => {
-	const request = new OverLimitUploadRequest("http://localhost/admin/database/backups/upload", {
+	const request = new OverLimitUploadRequest("http://localhost/admin/database/backups", {
 		method: "POST",
 		headers: { authorization: "Bearer admin", "content-type": "multipart/form-data; boundary=----rvtest" },
 		body: "--rvtest--",

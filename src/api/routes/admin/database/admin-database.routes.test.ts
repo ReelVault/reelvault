@@ -77,7 +77,7 @@ test("uploading a valid backup returns the stored backup and records the upload"
 	const form = new FormData();
 	form.set("file", upload);
 
-	const response = await app.handle(new Request("http://localhost/admin/database/backups/upload", { method: "POST", headers, body: form }));
+	const response = await app.handle(new Request("http://localhost/admin/database/backups", { method: "POST", headers, body: form }));
 
 	expect(response.status).toBe(201);
 	const backup = (await response.json()) as { fileName: string; sizeBytes: number; manifestStatus: string };

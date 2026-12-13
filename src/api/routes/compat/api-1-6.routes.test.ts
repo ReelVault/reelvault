@@ -603,6 +603,19 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
+test("the 1.6 backup upload reaches the merged backups route as multipart", async () => {
+	const cookie = await signInLegacyAdmin("admin-upload", "profile-admin-upload", "admin-upload-test");
+	const form = new FormData();
+	form.set("file", new File(["sqlite"], "server.sqlite"));
+
+	const response = await app.handle(
+		new Request("http://localhost/v1/admin/database/backups/upload", { method: "POST", headers: { cookie }, body: form }),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "database.backup_upload_disabled" });
+});
+
 test("the 1.6 provider reads answer from the top-level providers route", async () => {
 	const cookie = await signInLegacyAdmin("admin-reads", "profile-admin-reads", "admin-reads-test");
 
