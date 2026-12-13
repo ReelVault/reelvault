@@ -344,6 +344,32 @@ test("passthrough DV profile 8 via its HDR10 base layer", () => {
 	expect(decision).toMatchObject({ mode: "direct-stream", hdrPassthrough: true });
 });
 
+test("passthrough HDR10 to a client that probes the transfer without a separate 10-bit capability", () => {
+	const decision = decidePlaybackMode(
+		{ videoCodec: "hevc", audioCodec: "aac", videoPixelFormat: "yuv420p10le", videoColorTransfer: "smpte2084" },
+		{ videoCodecs: ["h265"], audioCodecs: ["aac"], hdrTransfers: ["smpte2084"] },
+	);
+	expect(decision).toMatchObject({ mode: "direct-stream", hdrPassthrough: true });
+	expect(decision.reasons?.video.code).toBe("video.copy_hdr");
+});
+
+test("passthrough DV profile 8 to a client without a separate 10-bit capability", () => {
+	const decision = decidePlaybackMode(
+		{ videoCodec: "hevc", audioCodec: "aac", videoPixelFormat: "yuv420p10le", doviProfile: 8 },
+		{ videoCodecs: ["h265"], audioCodecs: ["aac"], hdrTransfers: ["smpte2084"] },
+	);
+	expect(decision).toMatchObject({ mode: "direct-stream", hdrPassthrough: true });
+});
+
+test("transcodes 12-bit HDR even when the client probes its transfer", () => {
+	const decision = decidePlaybackMode(
+		{ videoCodec: "hevc", audioCodec: "aac", videoPixelFormat: "yuv420p12le", videoColorTransfer: "smpte2084" },
+		{ videoCodecs: ["h265"], audioCodecs: ["aac"], hdrTransfers: ["smpte2084"] },
+	);
+	expect(decision).toMatchObject({ mode: "transcode", videoTranscode: true, tonemap: true });
+	expect(decision.hdrPassthrough).toBeUndefined();
+});
+
 test("a bitrate cap defeats HDR passthrough and keeps the tonemap", () => {
 	const decision = decidePlaybackMode(
 		{ videoCodec: "hevc", audioCodec: "aac", videoPixelFormat: "yuv420p10le", videoColorTransfer: "smpte2084", bitRate: 40_000_000 },

@@ -109,7 +109,8 @@ function judgeVideo(file: MediaFileInfo, videoCodec: string | null, capabilities
 	const isTwelveBit = TWELVE_BIT_PIXEL_FORMAT_REGEX.test(pixelFormat);
 	const isTenBit = TEN_BIT_PIXEL_FORMAT_REGEX.test(pixelFormat);
 	const reportsTenBit = videoCodec === "av1" || (videoCodec !== null && videoCodecSet.has(`${videoCodec}-10bit`));
-	const bitDepthUnsupported = isTwelveBit || (isTenBit && !reportsTenBit);
+	const tenBitUnsupported = isTenBit && !reportsTenBit;
+	const bitDepthUnsupported = isTwelveBit || tenBitUnsupported;
 	const isHighTenH264 = videoCodec === "h264" && HIGH_TEN_H264_PROFILE_REGEX.test(file.videoProfile ?? "");
 	const lowerTransfer = file.videoColorTransfer?.toLowerCase();
 	const hdrTransfer = lowerTransfer && HDR_TRANSFER_ALLOWLIST.has(lowerTransfer) ? lowerTransfer : null;
@@ -127,7 +128,9 @@ function judgeVideo(file: MediaFileInfo, videoCodec: string | null, capabilities
 	} else {
 		codecOk = file.hasVideoStream !== true;
 	}
-	const videoOk = codecOk && !bitDepthUnsupported && !isHighTenH264 && (!isHdr || hdrPassthrough);
+	// HDR passthrough already proves a 10-bit decoder (the render path), so it
+	// exempts only the 10-bit gate — 12-bit has no MSE path at all.
+	const videoOk = codecOk && !isTwelveBit && (!tenBitUnsupported || hdrPassthrough) && !isHighTenH264 && (!isHdr || hdrPassthrough);
 
 	return { videoOk, isHdr, hdrTransfer, hdrLabel, hdrPassthrough, isHighTenH264, isTwelveBit, bitDepthUnsupported };
 }
