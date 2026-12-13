@@ -50,6 +50,7 @@ import {
 	scanAllStoragePaths,
 } from "./queries.reader";
 import { findSidecarRebuildRows } from "./sidecar-rebuild.reader";
+import { findStatsByLibraryIdPathPage } from "./stats.reader";
 import {
 	createWithStreams,
 	deleteAndGetCleanup,
@@ -129,6 +130,7 @@ const overrides = {
 	findByFilePath,
 	findByFilePaths,
 	findStatsByLibraryIdPage,
+	findStatsByLibraryIdPathPage,
 	findByLibraryAndPaths,
 	deleteByLibraryAndPaths,
 	findCleanupDataByMediaFileIds,

@@ -19,6 +19,7 @@ import {
 	filterPathsWithinRoots,
 	isPathWithinRoots,
 	rootPathPrefixes,
+	rootPathRange,
 	SCAN_YIELD_CHECK_EVERY,
 	SCAN_YIELD_SLICE_MS,
 	statChangedPath,
@@ -125,6 +126,7 @@ function accumulateDiff(
 
 interface ServiceDependencies {
 	findStatsPage: typeof mediaRepository.findStatsByLibraryIdPage;
+	findStatsPathPage: typeof mediaRepository.findStatsByLibraryIdPathPage;
 	findStatsByPaths: (libraryId: string, filePaths: string[]) => Promise<ScanStatRow[]>;
 	/** Bounded stat of one changed path; `null` means the path is gone. */
 	statChangedPath: (filePath: string) => Promise<{ size: number; mtimeMs: number; isFile: boolean } | null>;
@@ -136,6 +138,7 @@ interface ServiceDependencies {
 
 const defaultDependencies: ServiceDependencies = {
 	findStatsPage: (libraryId, cursor, limit) => mediaRepository.findStatsByLibraryIdPage(libraryId, cursor, limit),
+	findStatsPathPage: (query) => mediaRepository.findStatsByLibraryIdPathPage(query),
 	findStatsByPaths: async (libraryId, filePaths) => await mediaRepository.findByLibraryAndPaths({ libraryId, filePaths }),
 	statChangedPath,
 	discover: async (paths, signal) => await fileScannerService.scanWithStatsMap({ paths, signal }),
@@ -169,13 +172,39 @@ export class ScannerService {
 		// path could otherwise purge it while staying under the library-wide half.
 		const accumulator = createDiffAccumulator(roots);
 		const yieldLoop = createLoopYielder(SCAN_YIELD_SLICE_MS);
-		await collectKeysetPages({
-			pageSize: SCAN_DB_PAGE_SIZE,
-			beforePage: () => throwIfAborted(signal),
-			fetchPage: (cursor) => this.dependencies.findStatsPage(libraryId, cursor, SCAN_DB_PAGE_SIZE),
-			onPage: (rows) => accumulateDiff(accumulator, rows, statsByPath),
-			betweenPages: () => yieldLoop(),
-		});
+		const root = roots.length === 1 ? roots[0] : undefined;
+		const range = root === undefined ? undefined : rootPathRange(root);
+		if (range) {
+			// Single-root scans read only the rows under the root, by `file_path`
+			// range; the JS root filter in accumulateDiff still decides which of
+			// those rows count as existing, exactly as the whole-library walk did.
+			let afterFilePath: string | undefined;
+			let afterId: string | undefined;
+			for (;;) {
+				throwIfAborted(signal);
+				const rows = await this.dependencies.findStatsPathPage({ libraryId, ...range, afterFilePath, afterId, limit: SCAN_DB_PAGE_SIZE });
+				if (rows.length === 0) break;
+
+				accumulateDiff(accumulator, rows, statsByPath);
+				if (rows.length < SCAN_DB_PAGE_SIZE) break;
+
+				const last = rows.at(-1);
+				if (!last) break;
+
+				afterFilePath = last.filePath;
+				afterId = last.id;
+				const handedBack = yieldLoop();
+				if (handedBack) await handedBack;
+			}
+		} else {
+			await collectKeysetPages({
+				pageSize: SCAN_DB_PAGE_SIZE,
+				beforePage: () => throwIfAborted(signal),
+				fetchPage: (cursor) => this.dependencies.findStatsPage(libraryId, cursor, SCAN_DB_PAGE_SIZE),
+				onPage: (rows) => accumulateDiff(accumulator, rows, statsByPath),
+				betweenPages: () => yieldLoop(),
+			});
+		}
 
 		return accumulator.diff;
 	}

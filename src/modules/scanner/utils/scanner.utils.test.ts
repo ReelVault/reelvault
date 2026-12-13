@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
-import { boundScanMaxDepth, filterPathsWithinRoots, isMassRemoval, statChangedPath } from "./scanner.utils";
+import { boundScanMaxDepth, filterPathsWithinRoots, isMassRemoval, rootPathRange, statChangedPath } from "./scanner.utils";
 
 const tempDir = useTempDir("reelvault-scanner-utils-");
 
@@ -25,6 +25,14 @@ describe("filterPathsWithinRoots", () => {
 				["/library/movies"],
 			),
 		).toEqual(["/library/movies/one.mkv"]);
+	});
+});
+
+describe("rootPathRange", () => {
+	it("bounds a root between its slash prefix and the sibling prefix above it", () => {
+		expect(rootPathRange("/library/tv")).toEqual(sep === "/" ? { lowerBound: "/library/tv/", upperBound: "/library/tv0" } : undefined);
+		expect(rootPathRange("/library/tv/")).toEqual(sep === "/" ? { lowerBound: "/library/tv/", upperBound: "/library/tv0" } : undefined);
+		expect(rootPathRange("/")).toEqual(sep === "/" ? { lowerBound: "/", upperBound: "0" } : undefined);
 	});
 });
 

@@ -169,6 +169,7 @@
 
 ### Performance
 
+- **Single-root scans read only their root's rows** – a file-path range instead of paging the whole library: a 962-file path scan **7.0 → 0.68 ms** (~10×) on a 12,606-file library, with identical added/removed/changed sets.
 - **Static assets reuse their response headers** – **1,246 → 565 ns** per asset (−55%), 304 revalidations **854 → 320 ns** (−63%), with byte-identical headers and bodies.
 - **The OpenAPI document is cached for clients that accept compression** – warm fetches **5–8 ms → 0.03–0.06 ms** for every encoding, with ETag, Cache-Control and 304 restored and byte-identical bodies.
 - **TV scans parse an episode range only for names that can carry one** – **11.2 → 1.5 ms** over 12,606 existing files (−87%), with identical range files.

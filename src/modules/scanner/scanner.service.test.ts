@@ -148,6 +148,11 @@ function countingScanner(counters: ScanCounters): ScannerService {
 
 			return await mediaRepository.findStatsByLibraryIdPage(libraryId, cursor, limit);
 		},
+		findStatsPathPage: async (query) => {
+			counters.pageScans++;
+
+			return await mediaRepository.findStatsByLibraryIdPathPage(query);
+		},
 		findStatsByPaths: async (libraryId, filePaths) => {
 			counters.pathQueries++;
 
@@ -271,6 +276,27 @@ describe("ScannerService.scanPaths against the library rows", () => {
 		expect(result.newFilePaths).toEqual([newFile]);
 		expect(result.removedFilePaths).toEqual([]);
 		expect(await remainingMediaIds(client, libraryId)).toEqual(ids.toSorted());
+	});
+});
+
+describe("ScannerService.scanPaths single-root range", () => {
+	test("leaves rows under a sibling root sharing the scanned root's string prefix untouched", async () => {
+		const client = db.client();
+		const scannedRoot = join(workDir, "tv");
+		const siblingRoot = join(workDir, "tv2");
+		await mkdir(scannedRoot);
+		await mkdir(siblingRoot);
+		const survivor = join(scannedRoot, "survivor.mkv");
+		await writeFile(survivor, "video");
+		const survivorId = await insertRow(client, survivor, "movie-survivor", await ingestedStats(survivor));
+		const siblingId = await insertRow(client, join(siblingRoot, "gone.mkv"), "movie-sibling-gone");
+		const libraryId = await libraryIdOf(client, survivorId);
+
+		const result = await scannerService.scanPaths(libraryId, "movie", [scannedRoot]);
+
+		expect(result.unchangedFilePaths).toEqual([survivor]);
+		expect(result.removedFilePaths).toEqual([]);
+		expect(await remainingMediaIds(client, libraryId)).toEqual([siblingId, survivorId].toSorted());
 	});
 });
 

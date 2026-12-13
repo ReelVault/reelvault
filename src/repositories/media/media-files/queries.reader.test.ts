@@ -8,6 +8,7 @@ import { useTestDatabase } from "../../../../tests/helpers/test-database.helper"
 import { findMediaFileActionCounts } from "./action-counts.reader";
 import { findFirstFilePathByMetadataId, findPathsAndLibrariesByMetadataId } from "./metadata-paths.reader";
 import { findDownloadSourceById, findIdByFilePath, findIdentityWithLibrary, findMany } from "./queries.reader";
+import { findStatsByLibraryIdPathPage } from "./stats.reader";
 
 const db = useTestDatabase();
 
@@ -370,6 +371,115 @@ describe("narrow reads of a file whose library is gone", () => {
 
 		expect(await findIdentityWithLibrary(id)).toBeUndefined();
 		expect(await findDownloadSourceById(id)).toBeUndefined();
+	});
+});
+
+describe("findStatsByLibraryIdPathPage", () => {
+	test("returns only the library rows between the path bounds, in path order", async () => {
+		const client = db.client();
+		const inRootA = await insertMovieMediaFile(client, "/tv/a.mkv", "range-a");
+		const inRootB = await insertMovieMediaFile(client, "/tv/sub/b.mkv", "range-b");
+		await insertMovieMediaFile(client, "/tv", "range-root");
+		await insertMovieMediaFile(client, "/tv2/c.mkv", "range-sibling");
+		await insertMovieMediaFile(client, "/tv0.mkv", "range-zero");
+		await insertMovieMediaFile(client, "/other/d.mkv", "range-other");
+		const otherLibrary = first(
+			await client.insert(schema.libraries).values({ name: "Range other", type: "movies" }).returning({ id: schema.libraries.id }),
+		);
+		await client
+			.insert(schema.metadata)
+			.values({ id: "range-other-meta", stableKey: "range-other-meta", title: "Other", type: "movie", releaseDate: "2020-01-01" });
+		const otherMovie = first(
+			await client
+				.insert(schema.movies)
+				.values({ stableKey: "range-other-meta", metadataId: "range-other-meta" })
+				.returning({ id: schema.movies.id }),
+		);
+		await client.insert(schema.mediaFiles).values({
+			libraryId: otherLibrary.id,
+			metadataId: "range-other-meta",
+			movieId: otherMovie.id,
+			filePath: "/tv/other-lib.mkv",
+			fileName: "other-lib.mkv",
+		});
+		const [base] = await client
+			.select({ libraryId: schema.mediaFiles.libraryId })
+			.from(schema.mediaFiles)
+			.where(eq(schema.mediaFiles.id, inRootA));
+		if (!base) throw new Error("The fixture did not insert a media file");
+
+		const rows = await findStatsByLibraryIdPathPage({ libraryId: base.libraryId, lowerBound: "/tv/", upperBound: "/tv0", limit: 5000 });
+
+		expect(rows.map((row) => row.filePath)).toEqual(["/tv/a.mkv", "/tv/sub/b.mkv"]);
+		expect(rows.map((row) => row.id)).toEqual([inRootA, inRootB]);
+	});
+
+	test("pages rows sharing one path without skipping any at a page boundary", async () => {
+		const client = db.client();
+		const library = first(
+			await client.insert(schema.libraries).values({ name: "Range shows", type: "tv_shows" }).returning({ id: schema.libraries.id }),
+		);
+		await client
+			.insert(schema.metadata)
+			.values({ id: "range-show", stableKey: "range-show", title: "Show", type: "tv_show", releaseDate: "2020-01-01" });
+		const season = first(
+			await client
+				.insert(schema.seasons)
+				.values({ stableKey: "range-show-s1", metadataId: "range-show", seasonNumber: 1 })
+				.returning({ id: schema.seasons.id }),
+		);
+		const duplicateIds: string[] = [];
+		for (const episodeNumber of [1, 2, 3]) {
+			const episode = first(
+				await client
+					.insert(schema.episodes)
+					.values({ stableKey: `range-show-s1e${episodeNumber}`, seasonId: season.id, episodeNumber })
+					.returning({ id: schema.episodes.id }),
+			);
+			const [row] = await client
+				.insert(schema.mediaFiles)
+				.values({
+					libraryId: library.id,
+					metadataId: "range-show",
+					episodeId: episode.id,
+					filePath: "/tv/range.mkv",
+					fileName: "range.mkv",
+				})
+				.returning({ id: schema.mediaFiles.id });
+			if (!row) throw new Error("The fixture did not insert a media file");
+			duplicateIds.push(row.id);
+		}
+		const tail = first(
+			await client
+				.insert(schema.episodes)
+				.values({ stableKey: "range-show-s1e4", seasonId: season.id, episodeNumber: 4 })
+				.returning({ id: schema.episodes.id }),
+		);
+		const [tailRow] = await client
+			.insert(schema.mediaFiles)
+			.values({ libraryId: library.id, metadataId: "range-show", episodeId: tail.id, filePath: "/tv/z.mkv", fileName: "z.mkv" })
+			.returning({ id: schema.mediaFiles.id });
+		if (!tailRow) throw new Error("The fixture did not insert a media file");
+
+		const sortedDuplicateIds = duplicateIds.toSorted();
+		const firstPage = await findStatsByLibraryIdPathPage({ libraryId: library.id, lowerBound: "/tv/", upperBound: "/tv0", limit: 2 });
+		const lastOnFirstPage = firstPage[1];
+		if (!lastOnFirstPage) throw new Error("Expected a full first page");
+		const secondPage = await findStatsByLibraryIdPathPage({
+			libraryId: library.id,
+			lowerBound: "/tv/",
+			upperBound: "/tv0",
+			afterFilePath: lastOnFirstPage.filePath,
+			afterId: lastOnFirstPage.id,
+			limit: 2,
+		});
+
+		const [firstDuplicateId, secondDuplicateId, thirdDuplicateId] = sortedDuplicateIds;
+		if (!(firstDuplicateId && secondDuplicateId && thirdDuplicateId)) throw new Error("Expected three duplicate-path rows");
+
+		expect(firstPage.map((row) => row.id)).toEqual([firstDuplicateId, secondDuplicateId]);
+		expect(secondPage.map((row) => row.id)).toEqual([thirdDuplicateId, tailRow.id]);
+		expect(secondPage.map((row) => row.filePath)).toEqual(["/tv/range.mkv", "/tv/z.mkv"]);
 	});
 });
 

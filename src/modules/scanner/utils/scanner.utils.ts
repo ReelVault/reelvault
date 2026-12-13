@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import { getFileLinkStats, getFileStats } from "@/utils/filesystem/file.utils";
 import { isCanonicalAbsolutePath, normalizePath } from "@/utils/filesystem/path.utils";
 
@@ -35,6 +35,26 @@ export function rootPathPrefixes(roots: readonly string[]): string[] {
 
 		return resolved.endsWith("/") ? resolved : `${resolved}/`;
 	});
+}
+
+/**
+ * The raw `file_path` range covering every stored path under one scan root,
+ * or `undefined` when no range can be trusted. POSIX only (`sep === "/"`):
+ * every writer stores the resolved native-separator path discovery produced,
+ * so on POSIX the stored prefix is exactly `resolve(root)`. On Windows the
+ * stored paths use `\` while the JS root test normalizes both sides to `/`,
+ * so a forward-slash range would miss every row. Bounds: `<root>/` itself
+ * sorts first under the root, and `<root>0` sorts after every `<root>/...`
+ * (`/` < `0`) but before a sibling such as `<root>2/...`; the filesystem
+ * root's own prefix is `/`, so its upper bound is `0`.
+ */
+export function rootPathRange(root: string): { lowerBound: string; upperBound: string } | undefined {
+	if (sep !== "/") return undefined;
+
+	const resolved = resolve(root);
+	if (resolved === "/") return { lowerBound: "/", upperBound: "0" };
+
+	return { lowerBound: `${resolved}/`, upperBound: `${resolved}0` };
 }
 
 export function isPathWithinRoots(filePath: string, rootPrefixes: readonly string[]): boolean {

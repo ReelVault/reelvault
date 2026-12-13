@@ -68,12 +68,26 @@ databaseFactory.migrate();
 
 const { rows, statsByPath } = buildScanFixture(args.rows);
 
+const sortedRows = rows.toSorted((a, b) => a.filePath.localeCompare(b.filePath) || a.id.localeCompare(b.id));
+
 const scanner = new ScannerService({
 	findStatsPage: (_libraryId, cursor, limit) => {
 		const start = cursor ? rows.findIndex((row) => row.id > cursor) : 0;
 		if (start === -1) return Promise.resolve([]);
 
 		return Promise.resolve(rows.slice(start, start + limit));
+	},
+	findStatsPathPage: (query) => {
+		const inRange = sortedRows.filter(
+			(row) =>
+				row.filePath >= query.lowerBound &&
+				row.filePath < query.upperBound &&
+				(query.afterFilePath === undefined ||
+					row.filePath > query.afterFilePath ||
+					(row.filePath === query.afterFilePath && query.afterId !== undefined && row.id > query.afterId)),
+		);
+
+		return Promise.resolve(inRange.slice(0, query.limit));
 	},
 	discover: () => Promise.resolve(statsByPath),
 	findStatsByPaths: () => Promise.resolve([]),
