@@ -12,11 +12,13 @@ import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/he
 import { buildWebStaticRoutes, type WebStaticRouteHandler, webStaticPlugin } from "./web-static.plugin";
 
 let statCalls = 0;
+let statFailureSuffix: string | undefined;
 const realGetFileStats = getFileStats;
 
 mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	getFileStats: async (path: string) => {
 		statCalls += 1;
+		if (statFailureSuffix && path.endsWith(statFailureSuffix)) throw new Error("stat failure sentinel");
 
 		return await realGetFileStats(path);
 	},
@@ -66,6 +68,7 @@ afterEach(() => {
 
 	env.APP_WEB_DIST = undefined;
 	env.APP_SECURE = undefined;
+	statFailureSuffix = undefined;
 });
 
 afterAll(() => {
@@ -256,6 +259,17 @@ describe("webStaticPlugin precompressed sidecars", () => {
 		expect(gunzipSync(bytes).toString()).toBe(JS);
 	});
 
+	test("serves a brotli sidecar when the build wrote no gzip sidecar", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: false });
+
+		const response = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br, gzip" });
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Encoding")).toBe("br");
+		expect(response.headers.get("ETag")).toContain('-br"');
+		expect(brotliDecompressSync(Buffer.from(await response.arrayBuffer())).toString()).toBe(CSS);
+	});
+
 	test("serves identity bytes when the client accepts no encoding", async () => {
 		seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
 
@@ -349,6 +363,29 @@ describe("webStaticPlugin conditional requests with sidecars", () => {
 		const html = await response.text();
 		expect(html).toContain('meta name="reelvault-api-origin" content="same-origin"');
 		expect(html).toContain("ReelVault SPA");
+	});
+});
+
+describe("webStaticPlugin sidecar stat failures", () => {
+	test("serves brotli when the gzip sidecar stat fails", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		statFailureSuffix = ".css.gz";
+
+		const response = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br, gzip" });
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Encoding")).toBe("br");
+		expect(brotliDecompressSync(Buffer.from(await response.arrayBuffer())).toString()).toBe(CSS);
+	});
+
+	test("refuses to serve gzip when the brotli sidecar stat fails", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		statFailureSuffix = ".css.br";
+
+		const response = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br, gzip" });
+
+		expect(response.status).toBe(500);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
 	});
 });
 

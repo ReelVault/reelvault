@@ -186,36 +186,59 @@ async function resolveServableEntry(root: string, segments: string[]): Promise<S
 	return { filePath, relativePath, isHtmlEntry, entryStat };
 }
 
+/** One accepted sidecar's stat outcome, in preference order. */
+interface SidecarStat {
+	candidate: StaticEncoding;
+	path: string;
+	stat: FileStatView | null;
+}
+
 /**
  * A range addresses identity bytes (a client cannot map an offset onto a
  * compressed representation), and the HTML entry is transformed in memory —
- * neither negotiates a sidecar. Otherwise try br, then gzip, and keep the first
- * one the client accepts and the build actually wrote.
+ * neither negotiates a sidecar. Otherwise start the stat of every accepted
+ * sidecar at once, then await them in preference order (br, then gzip) and
+ * keep the first the build actually wrote; awaiting in order (rather than
+ * all at once) lets a br hit answer without waiting on the gzip stat, which
+ * still settles in the background. A rejected stat rethrows at its own
+ * position, so it masks exactly the candidates the sequential walk would
+ * have masked: a failure below a hit never surfaces, and a failure above a
+ * hit still does.
  */
 async function selectRepresentation(entry: ServableEntry, request: Request): Promise<ServedRepresentation> {
 	const rangeHeader = request.headers.get("range");
 	const acceptEncoding = request.headers.get("accept-encoding");
-	let path = entry.filePath;
-	let stat = entry.entryStat;
-	let encoding: StaticEncoding | null = null;
+	const identity: ServedRepresentation = { path: entry.filePath, stat: entry.entryStat, encoding: null, rangeHeader };
 
-	if (!(entry.isHtmlEntry || rangeHeader)) {
-		for (const candidate of STATIC_ENCODING_PREFERENCE) {
-			if (!acceptsStaticEncoding(acceptEncoding, candidate)) continue;
+	if (entry.isHtmlEntry || rangeHeader) return identity;
 
-			// Vite names the gzip sidecar `.gz`, not `.gzip`.
-			const sidecarPath = `${entry.filePath}.${candidate === "br" ? "br" : "gz"}`;
-			const sidecarStat = await statServableFile(sidecarPath);
-			if (!sidecarStat) continue;
+	const accepted = STATIC_ENCODING_PREFERENCE.filter((candidate) => acceptsStaticEncoding(acceptEncoding, candidate));
+	if (accepted.length === 0) return identity;
 
-			path = sidecarPath;
-			stat = sidecarStat;
-			encoding = candidate;
-			break;
+	// Start every accepted stat before awaiting any of them (see above); each
+	// settles into a result instead of rejecting, so a loser that finishes
+	// after an early hit can never surface as an unhandled rejection.
+	const started = accepted.map(async (candidate): Promise<PromiseSettledResult<SidecarStat>> => {
+		// Vite names the gzip sidecar `.gz`, not `.gzip`.
+		const sidecarPath = `${entry.filePath}.${candidate === "br" ? "br" : "gz"}`;
+		try {
+			return { status: "fulfilled", value: { candidate, path: sidecarPath, stat: await statServableFile(sidecarPath) } };
+		} catch (error) {
+			return { status: "rejected", reason: error };
 		}
+	});
+
+	for (const pending of started) {
+		const settled = await pending;
+		if (settled.status === "rejected") throw settled.reason;
+
+		const { candidate, path: sidecarPath, stat: sidecarStat } = settled.value;
+		if (!sidecarStat) continue;
+
+		return { path: sidecarPath, stat: sidecarStat, encoding: candidate, rangeHeader };
 	}
 
-	return { path, stat, encoding, rangeHeader };
+	return identity;
 }
 
 /** Compressed bytes are a different representation: they get their own validator. */
