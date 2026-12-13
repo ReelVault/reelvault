@@ -14,7 +14,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { applyMetadataStatsChange, applyMissingTranslationDelta, readMetadataStatsRow } from "./metadata-stats.repository";
 import { findMetadataProvider, logger, metadataProviders, metadataTable, normalizeProviderLinks } from "./metadata-tables.utils";
 import { findById, getLockedFields } from "./queries.reader";
-import { changedRefreshColumns, type MetadataRefreshValues } from "./refresh-values.utils";
+import { changedRefreshColumns, type MetadataRefreshValues, type StoredRefreshValues } from "./refresh-values.utils";
 import { refreshSortKeys } from "./sort-key.writer";
 
 /** The scalar values a metadata row is written with. */
@@ -145,8 +145,22 @@ export async function updateAndRead<F extends string>(
  * Writes the provider values of a refresh that differ from the stored row and
  * names only those columns in the update, so a refresh that finds nothing new
  * (the common case) costs one read. Returns whether a row was rewritten.
+ *
+ * `storedSnapshot` is the row as loaded when the refresh started. When the
+ * provider values match it, nothing is written and no transaction is opened.
+ * Race: an admin edit made after that load is preserved in that case — the
+ * refresh had nothing to write when it loaded the row, so it does not clobber
+ * the edit. When the values differ from the snapshot, the transaction below
+ * re-reads the current row and recomputes the diff against it, so a changed
+ * refresh writes and reports stats exactly as without a snapshot.
  */
-export async function updateChangedValues(metadataId: string, values: MetadataRefreshValues): Promise<boolean> {
+export async function updateChangedValues(
+	metadataId: string,
+	values: MetadataRefreshValues,
+	storedSnapshot?: StoredRefreshValues,
+): Promise<boolean> {
+	if (storedSnapshot && !hasEntry(changedRefreshColumns(storedSnapshot, values))) return false;
+
 	return await databaseFactory.transaction(async (tx) => {
 		const client = databaseFactory.getClient({ tx });
 		const [stored] = await client

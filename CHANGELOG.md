@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **An unchanged metadata refresh skips its write transaction** – **12.5 → 0.3 µs** per refresh (−97%), and a concurrent admin edit is no longer overwritten.
 - **Person images enqueue in one batch when a title is created** – **4.93 → 0.59 ms** per 25 persons (−88%), with identical job rows under an operation.
 - **Derived columns are refreshed only when their sources changed** – unchanged refresh **−16%**, crew-only −7.7 µs, two statements fewer, with identical stored rows.
 - **Season sync loads only the episodes it can process** – the biggest show **816 → 601 µs** (−26%, −91% with a single-season payload), with identical synced rows.

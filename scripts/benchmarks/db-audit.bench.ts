@@ -228,7 +228,7 @@ task("db-audit: WAL bytes per write that changes nothing", async () => {
 	const rounds = 2000;
 	const rows: string[][] = [];
 	const metrics: Record<string, ReturnType<typeof metric>> = {};
-	const cases: Array<[string, () => Promise<void>]> = [
+	const cases: Array<[string, () => Promise<unknown>]> = [
 		["refresh write, provider values unchanged", async () => await updateRefreshedMetadata(TITLE_ID, currentRefreshValues())],
 		["refreshRuntimeSeconds, value already right", async () => await refreshRuntimeSeconds([TITLE_ID])],
 		["markLatestMediaCreatedAt, stamp already newer", async () => await markLatestMediaCreatedAt(TITLE_ID, new Date(1_000_000_000))],

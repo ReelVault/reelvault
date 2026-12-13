@@ -40,7 +40,7 @@ export const METADATA_REFRESH_COLUMNS = [
  */
 export const POPULARITY_REFRESH_TOLERANCE = 0.01;
 
-export type StoredRefreshValues = { [Column in MetadataRefreshColumn]?: NonNullable<MetadataRefreshValues[Column]> | null };
+export type StoredRefreshValues = { [Column in MetadataRefreshColumn]?: NonNullable<MetadataRefreshValues[Column]> | null | undefined };
 
 function popularityChanged(stored: number | null | undefined, next: number): boolean {
 	if (stored === null || stored === undefined) return true;

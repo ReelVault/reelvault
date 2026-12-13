@@ -3,6 +3,7 @@ import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { mergeProviderMetadata, type ProviderContribution } from "@/plugins/capabilities/metadata-aggregator.service";
+import type { StoredRefreshValues } from "@/repositories/catalog/metadata/refresh-values.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { limitPersonImages, processPersonImages } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { applyMetadataCandidate, toMetadataCandidate } from "@/services/catalog/metadata/providers/metadata-normalization.mapper";
@@ -21,6 +22,17 @@ export interface RefreshableMetadata {
 	type: "movie" | "tv_show";
 	providers: ReadonlyArray<{ name: string; externalId: string }>;
 	primaryProviderId?: string | null | undefined;
+	/** Stored refresh columns loaded with the title; the refresh diffs provider values against them. Absent when a caller did not load them. */
+	title?: string | null | undefined;
+	originalTitle?: string | null | undefined;
+	overview?: string | null | undefined;
+	tagline?: string | null | undefined;
+	releaseDate?: string | null | undefined;
+	status?: string | null | undefined;
+	budget?: number | null | undefined;
+	revenue?: number | null | undefined;
+	popularity?: number | null | undefined;
+	hasMissingTranslation?: boolean | null | undefined;
 }
 
 export type RefreshedMetadataValues = Pick<
@@ -55,7 +67,7 @@ export interface MetadataRefreshDependencies {
 		language?: string,
 	): Promise<ProviderMetadataResult | undefined>;
 	transformMetadata(candidate: MetadataCandidate): Promise<MetadataCandidate>;
-	updateMetadata(metadataId: string, values: Partial<RefreshedMetadataValues>): Promise<void>;
+	updateMetadata(metadataId: string, values: Partial<RefreshedMetadataValues>, storedSnapshot?: StoredRefreshValues): Promise<unknown>;
 	syncCredits?(
 		metadataId: string,
 		providerName: string,
@@ -165,7 +177,7 @@ export class MetadataRefreshService {
 				options.signal?.throwIfAborted();
 				const refreshedValues = toRefreshedMetadataValues(metadata, lockedSet);
 				if (hasEntry(refreshedValues)) {
-					await this.dependencies.updateMetadata(existing.id, refreshedValues);
+					await this.dependencies.updateMetadata(existing.id, refreshedValues, storedRefreshValuesOf(existing));
 				}
 
 				if (this.dependencies.syncMetadataRelations) {
@@ -335,6 +347,22 @@ export class MetadataRefreshService {
 
 function isAutomaticRefresh(trigger: MetadataRefreshTrigger | undefined): boolean {
 	return trigger === "scan" || trigger === "scheduled" || trigger === "bulk";
+}
+
+/** The stored columns of the loaded title, for the update's unchanged fast path. Missing columns read as undefined and never match a provider value. */
+function storedRefreshValuesOf(existing: RefreshableMetadata): StoredRefreshValues {
+	return {
+		title: existing.title,
+		originalTitle: existing.originalTitle,
+		overview: existing.overview,
+		tagline: existing.tagline,
+		releaseDate: existing.releaseDate,
+		status: existing.status,
+		budget: existing.budget,
+		revenue: existing.revenue,
+		popularity: existing.popularity,
+		hasMissingTranslation: existing.hasMissingTranslation,
+	};
 }
 
 /** The first file of a title locates its library path; an empty title keeps the default policy. */

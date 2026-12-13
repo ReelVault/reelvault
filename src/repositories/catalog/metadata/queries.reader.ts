@@ -326,7 +326,15 @@ export async function findPage<F extends string>(
 export const findByIdForRead = defineFindByIdForRead<MetadataWithRelation>((params) => findById(params));
 
 export async function findProviderDetails(metadataId: string) {
-	return await findById({ primaryId: metadataId, fields: parseFields({ fields: "id,type,primaryProviderId,providers" }) });
+	// The refresh columns ride along in the same root select: the refresh diffs
+	// provider values against this snapshot instead of re-reading the row.
+	return await findById({
+		primaryId: metadataId,
+		fields: parseFields({
+			fields:
+				"id,type,primaryProviderId,providers,title,originalTitle,overview,tagline,releaseDate,status,budget,revenue,popularity,hasMissingTranslation",
+		}),
+	});
 }
 
 /**

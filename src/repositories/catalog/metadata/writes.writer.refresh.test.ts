@@ -16,6 +16,30 @@ const providerValues = {
 	popularity: 100,
 };
 
+/** The stored row as the refresh loaded it: the inserted values plus the column defaults. */
+const storedSnapshot = {
+	title: "Dune",
+	originalTitle: "Dune",
+	overview: "A duke's son.",
+	tagline: null,
+	releaseDate: "2021-10-22",
+	status: "Released",
+	budget: null,
+	revenue: null,
+	popularity: 100,
+	hasMissingTranslation: false,
+};
+
+const ADMIN_STAMP_SECONDS = STAMP_SECONDS + 10;
+
+function adminEditOverview(overview: string): void {
+	db.sqlite().prepare("UPDATE metadata SET overview = ?, updated_at = ? WHERE id = 'm-1'").run(overview, ADMIN_STAMP_SECONDS);
+}
+
+function adminEditTitle(title: string): void {
+	db.sqlite().prepare("UPDATE metadata SET title = ?, updated_at = ? WHERE id = 'm-1'").run(title, ADMIN_STAMP_SECONDS);
+}
+
 async function insertTitle(): Promise<void> {
 	const stamp = new Date(STAMP_SECONDS * 1_000);
 	await db
@@ -81,5 +105,43 @@ describe("updateChangedValues", () => {
 
 	test("reports false for a title that does not exist", async () => {
 		expect(await updateChangedValues("missing", providerValues)).toBe(false);
+	});
+
+	test("keeps an admin overview edit made after the snapshot when provider values match that snapshot", async () => {
+		await insertTitle();
+		adminEditOverview("Admin overview");
+
+		const written = await updateChangedValues("m-1", providerValues, storedSnapshot);
+
+		expect(written).toBe(false);
+		expect(stored().overview).toBe("Admin overview");
+		expect(stored().updated_at).toBe(ADMIN_STAMP_SECONDS);
+	});
+
+	test("leaves the row untouched when an admin edit already carries the provider's new overview", async () => {
+		await insertTitle();
+		adminEditOverview("A duke's son on Arrakis.");
+
+		const written = await updateChangedValues("m-1", { ...providerValues, overview: "A duke's son on Arrakis." }, storedSnapshot);
+
+		expect(written).toBe(false);
+		expect(stored().overview).toBe("A duke's son on Arrakis.");
+		expect(stored().updated_at).toBe(ADMIN_STAMP_SECONDS);
+	});
+
+	test("restores the provider title alongside a changed overview when an admin renamed the title after the snapshot", async () => {
+		await insertTitle();
+		adminEditTitle("Admin title");
+
+		const written = await updateChangedValues("m-1", { ...providerValues, overview: "A duke's son on Arrakis." }, storedSnapshot);
+
+		expect(written).toBe(true);
+		expect(stored().title).toBe("Dune");
+		expect(stored().overview).toBe("A duke's son on Arrakis.");
+		expect(stored().updated_at).toBeGreaterThan(ADMIN_STAMP_SECONDS);
+	});
+
+	test("reports false for a missing title when the provider values differ from the snapshot", async () => {
+		expect(await updateChangedValues("missing", { overview: "Other overview" }, storedSnapshot)).toBe(false);
 	});
 });

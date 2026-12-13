@@ -1,6 +1,7 @@
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
+import type { StoredRefreshValues } from "@/repositories/catalog/metadata/refresh-values.utils";
 import { mapProviderLinks, seasonEpisodesFetcher } from "@/services/catalog/catalog.utils";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -9,9 +10,17 @@ import { enqueueImageProcessing, enqueueManyImageProcessing } from "@/workers/de
 import { MetadataRefreshService, type RefreshedMetadataValues } from "./metadata-refresh.service";
 import { syncSeasonsAndEpisodes } from "./season-sync.utils";
 
-/** Writes the provider values of one refresh that differ from the stored title; an unchanged refresh stays a single read. */
-export async function updateRefreshedMetadata(metadataId: string, values: Partial<RefreshedMetadataValues>): Promise<void> {
-	await metadataRepository.updateChangedValues(metadataId, values);
+/**
+ * Writes the provider values of one refresh that differ from the stored title
+ * and reports whether a row was rewritten. With `storedSnapshot` (the row as
+ * loaded for this refresh) an unchanged refresh opens no transaction at all.
+ */
+export async function updateRefreshedMetadata(
+	metadataId: string,
+	values: Partial<RefreshedMetadataValues>,
+	storedSnapshot?: StoredRefreshValues,
+): Promise<boolean> {
+	return await metadataRepository.updateChangedValues(metadataId, values, storedSnapshot);
 }
 
 export const metadataRefreshService = new MetadataRefreshService({
