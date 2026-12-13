@@ -196,6 +196,7 @@
 
 ### Performance
 
+- **Seek, download-queue and profile hooks skip candidate work when no handler is registered** – **−42…−45%** per call, with 32 byte-identical behavior scenarios.
 - **Genre and library facets skip the metadata join when unfiltered** – genre facets **6.8×** faster, library facets **8.1×**, with identical buckets and counts.
 - **Stream facets count each title once per bucket** – subtitle-language **−19%**, audio-language **−22…−24%**, resolution −15…−16% on unfiltered facet reads, with identical buckets and counts.
 - **The metadata list only loads the relations it returns** – default page relations **0.233 → 0.004 ms** at 24 rows and **3.171 → 0.054 ms** at 500 (5 → 2 statements), with 20 identical route scenarios.

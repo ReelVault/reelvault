@@ -77,6 +77,24 @@ describe("beforeSeek hook on seek", () => {
 		});
 		expect(seekTargets).toEqual([]);
 	});
+
+	it("seeks to the requested position when no hook is registered", async () => {
+		const { service, seekTargets } = createService();
+
+		const result = await service.seek("session-1", 120);
+
+		expect(result.position).toBe(120);
+		expect(seekTargets).toEqual([120]);
+	});
+
+	it("leaves a beyond-duration position to the core clamp when no hook is registered", async () => {
+		const { service, seekTargets } = createService();
+
+		const result = await service.seek("session-1", 900);
+
+		expect(result.position).toBe(599);
+		expect(seekTargets).toEqual([900]);
+	});
 });
 
 describe("playback.seeked event", () => {

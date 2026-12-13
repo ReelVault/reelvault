@@ -77,6 +77,24 @@ describe("beforeProfileCreate hook on self-service profile creation", () => {
 		});
 		expect(await storedNames("user-1")).toEqual([]);
 	});
+
+	it("stores the requested profile name when no hook is registered", async () => {
+		await seedViewer();
+
+		await profilesService.create({ name: "Kids" }, undefined, "user-1");
+
+		expect(await storedNames("user-1")).toEqual(["Kids"]);
+	});
+
+	it("refuses an empty profile name when no hook is registered", async () => {
+		await seedViewer();
+
+		await expect(profilesService.create({ name: "" }, undefined, "user-1")).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.hook_candidate_invalid",
+		});
+		expect(await storedNames("user-1")).toEqual([]);
+	});
 });
 
 describe("beforeProfileCreate hook on administrator profile creation", () => {

@@ -121,6 +121,18 @@ describe("beforeDownloadQueue hook on prepare", () => {
 		});
 		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
 	});
+
+	it("queues the requested quality when no hook is registered", async () => {
+		const job = await downloadsService.prepare("profile-1", "file-1", "1080p-high");
+
+		expect(job.quality).toBe("1080p-high");
+	});
+
+	it("queues the default quality for an unknown requested quality when no hook is registered", async () => {
+		const job = await downloadsService.prepare("profile-1", "file-1", "8k-lossless");
+
+		expect(job.quality).toBe("720p-mobile");
+	});
 });
 
 describe("download events", () => {

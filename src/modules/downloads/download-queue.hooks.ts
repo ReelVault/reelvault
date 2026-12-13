@@ -9,6 +9,9 @@ import { DEFAULT_DOWNLOAD_QUALITY, isDownloadQuality } from "./download-quality.
  */
 export async function runBeforeDownloadQueue(original: DownloadQueueCandidate): Promise<DownloadQuality> {
 	const hook = PLUGIN_HOOK_NAMES.downloadQueue;
+	if (!pluginHookBus.hasHandlers(hook)) {
+		return isDownloadQuality(original.quality) ? original.quality : DEFAULT_DOWNLOAD_QUALITY;
+	}
 	const candidate = await pluginHookBus.run(hook, original);
 	assertHookChangesAllowed(hook, original, candidate, ["quality"]);
 	if (candidate.quality !== original.quality && !isDownloadQuality(candidate.quality)) throw hookCandidateInvalid(hook, "quality");

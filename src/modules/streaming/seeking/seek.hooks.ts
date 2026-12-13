@@ -8,6 +8,8 @@ import { isFiniteNumber } from "@/utils/types/type.utils";
  */
 export async function runBeforeSeek(sessionId: string, position: number, duration: number | null): Promise<number> {
 	const hook = PLUGIN_HOOK_NAMES.seek;
+	// NaN falls through: it never equals itself, so the unchanged-request return below never applied to it.
+	if (!(pluginHookBus.hasHandlers(hook) || Number.isNaN(position))) return position;
 	const original: SeekCandidate = { sessionId, position };
 	const candidate = await pluginHookBus.run(hook, original);
 	assertHookChangesAllowed(hook, original, candidate, ["position"]);
