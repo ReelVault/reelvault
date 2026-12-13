@@ -1,5 +1,7 @@
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
+import type { WorkerOperationRecord } from "@/repositories/workers/worker-operation.types";
 import { workerOperationsService } from "./worker-operations.service";
 
 interface WorkerOperationInput {
@@ -80,13 +82,31 @@ export async function enqueueWithOperation<T>(
 	options: EnqueueWithOperationOptions<T> = {},
 ): Promise<{ operationId: string; result: T }> {
 	const created = options.operationId === undefined;
-	const operationId = options.operationId ?? (await workerOperationsService.create(input)).id;
+	let createdOperation: WorkerOperationRecord | undefined;
+	let operationId: string;
+	if (options.operationId === undefined) {
+		createdOperation = await workerOperationsService.create(input);
+		operationId = createdOperation.id;
+	} else {
+		operationId = options.operationId;
+	}
 
 	try {
 		const result = await enqueue(operationId);
 
+		let orphaned = false;
 		if (created && options.isAttached && !options.isAttached(result, operationId)) {
 			await removeOperationBestEffort(operationId);
+			orphaned = true;
+		}
+
+		// The row (and its jobs) are committed, so an admin refetching on this frame finds them.
+		if (createdOperation && !orphaned) {
+			realtimeService.broadcastToAdmins("worker:operation:created", {
+				operationId: createdOperation.id,
+				type: createdOperation.type,
+				status: createdOperation.status,
+			});
 		}
 
 		return { operationId, result };

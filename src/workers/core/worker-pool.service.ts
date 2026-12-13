@@ -323,6 +323,12 @@ export class WorkerExecutionPoolService {
 				await workerJobRepository.fail(item.id, this.runnerId, errorMsg, item.claimToken ?? undefined, { details, schedule });
 			}
 			adminFailureNotificationService.notifyWorkerFailed(details);
+			realtimeService.broadcastToAdmins("worker:job:failed", {
+				jobId: item.id,
+				workerId: item.workerId,
+				type: item.workerId,
+				errorCode: details.code,
+			});
 		}
 	}
 

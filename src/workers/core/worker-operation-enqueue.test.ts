@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { enqueueWithOperation } from "./worker-operation.service";
 import { workerOperationsService } from "./worker-operations.service";
@@ -72,6 +74,32 @@ describe("enqueueWithOperation failure cleanup", () => {
 
 		expect(result).toBe("queued-job");
 		expect(await workerOperationRepository.findById(operationId)).toMatchObject({ id: operationId, type: "test-worker" });
+	});
+
+	test("announces a created operation to administrators once its row exists", async () => {
+		const frames: Array<{ event: string; payload: { operationId: string; type: string; status: string } }> = [];
+		const stub = stubMethod(
+			realtimeService,
+			"broadcastToAdmins",
+			(event: string, payload: { operationId: string; type: string; status: string }) => {
+				frames.push({ event, payload });
+			},
+		);
+
+		try {
+			const { operationId } = await enqueueWithOperation({ type: "test-worker" }, async (id) => {
+				await insertJob(id);
+			});
+
+			expect(await workerOperationRepository.findById(operationId)).toMatchObject({
+				id: operationId,
+				type: "test-worker",
+				status: "pending",
+			});
+			expect(frames).toEqual([{ event: "worker:operation:created", payload: { operationId, type: "test-worker", status: "pending" } }]);
+		} finally {
+			stub.restore();
+		}
 	});
 
 	test("removes a fresh operation whose enqueue deduped onto another one", async () => {

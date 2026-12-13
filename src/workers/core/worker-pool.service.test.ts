@@ -209,6 +209,38 @@ describe("worker execution pool: outcomes", () => {
 	});
 });
 
+describe("worker execution pool: failure reporting", () => {
+	test("reports a permanently failed job to administrators with its error code", async () => {
+		await insertPendingJob(1);
+		const frames: Array<{ event: string; payload: { jobId: string; workerId: string; type: string; errorCode: string } }> = [];
+		activeStubs.push(
+			stubMethod(
+				realtimeService,
+				"broadcastToAdmins",
+				(event: string, payload: { jobId: string; workerId: string; type: string; errorCode: string }) => {
+					frames.push({ event, payload });
+				},
+			),
+		);
+
+		pool.start(
+			makeDefinition(() => {
+				throw new Error("boom");
+			}),
+			await claimJob(),
+		);
+		await pool.drain();
+
+		expect(await jobRow()).toMatchObject({ status: "failed", error: "boom" });
+		expect(frames).toEqual([
+			{
+				event: "worker:job:failed",
+				payload: { jobId: JOB_ID, workerId: WORKER_ID, type: WORKER_ID, errorCode: "worker.execution_failed" },
+			},
+		]);
+	});
+});
+
 describe("worker execution pool: failure details", () => {
 	test("publishes and stores only stable failure details when a handler throws a DomainError", async () => {
 		await seedAdmin();
