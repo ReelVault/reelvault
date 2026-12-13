@@ -1,5 +1,4 @@
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
-import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
@@ -10,6 +9,7 @@ import { FULL_PROBE_BUDGET, probeBudgetForFormat } from "@/integrations/ffprobe/
 import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";
 import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
+import type { StreamingSession } from "@/modules/streaming/streaming.types";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory, deleteTemporaryDirectory, directoryExists } from "@/utils/filesystem/directory.utils";

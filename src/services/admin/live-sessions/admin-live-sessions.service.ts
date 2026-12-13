@@ -6,7 +6,6 @@ import type {
 	BulkTerminateSessions,
 	BulkTerminateSessionsResult,
 } from "@reelvault/sdk/common";
-import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
@@ -14,6 +13,7 @@ import type { DetectedHwaccel } from "@/integrations/ffmpeg/capabilities/hwaccel
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { ENDED_SESSION_HISTORY_LIMIT, type EndedLiveSession, endedSessionHistory } from "@/modules/streaming/runtime/ended-session.history";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+import type { StreamingSession } from "@/modules/streaming/streaming.types";
 import { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";

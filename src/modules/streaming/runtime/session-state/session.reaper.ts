@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/process/ffmpeg.process";
@@ -8,7 +7,7 @@ import type { ProcessManager } from "@/modules/streaming/ffmpeg/process.manager"
 import type { PlaylistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import { transcodeProgressMonitor } from "@/modules/streaming/runtime/transcode-progress.monitor";
 import type { SessionSeeker } from "@/modules/streaming/seeking/session.seeker";
-import type { StreamingLifecycleCallbacks } from "@/modules/streaming/streaming.types";
+import type { StreamingLifecycleCallbacks, StreamingSession } from "@/modules/streaming/streaming.types";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { detach, mapConcurrent } from "@/utils/async/promise.utils";
 import { RecurringTimer } from "@/utils/async/recurring-timer.utils";

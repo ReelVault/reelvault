@@ -1,5 +1,4 @@
 import type { PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
-import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
@@ -17,6 +16,7 @@ import type {
 	CreatePlaybackSessionWithHdr,
 	PlaybackSessionInput,
 	SessionReleaseOutcome,
+	StreamingSession,
 	TerminatedSessionEntry,
 } from "@/modules/streaming/streaming.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";

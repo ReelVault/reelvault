@@ -1,13 +1,12 @@
 import { join } from "node:path";
 import type { TranscodeProgressResponse } from "@reelvault/sdk/common";
-import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import type { FFmpegProgress } from "@/integrations/ffmpeg/args/ffmpeg.builder";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { buildTranscodeProgressResponse } from "@/modules/streaming/buffer/hls-buffer.utils";
 import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
-import type { HlsBufferAnalysis } from "@/modules/streaming/streaming.types";
+import type { HlsBufferAnalysis, StreamingSession } from "@/modules/streaming/streaming.types";
 import { PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
