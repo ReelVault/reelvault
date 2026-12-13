@@ -219,6 +219,97 @@ describe("writeFileIfChanged", () => {
 	});
 });
 
+describe("writeFileIfChanged payloads", () => {
+	test("writes an empty payload to a missing file and skips an identical empty rewrite", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "empty.txt");
+
+		expect(await writeFileIfChanged(target, "")).toBeTrue();
+		expect(await Bun.file(target).text()).toBe("");
+		expect(await writeFileIfChanged(target, "")).toBeFalse();
+		expect(await writeFileIfChanged(target, "x")).toBeTrue();
+		expect(await Bun.file(target).text()).toBe("x");
+		expect(await writeFileIfChanged(target, "")).toBeTrue();
+		expect(await Bun.file(target).text()).toBe("");
+	});
+
+	test("writes Buffer bytes to a missing file and skips an identical Buffer rewrite", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "payload.bin");
+
+		expect(await writeFileIfChanged(target, Buffer.from([0, 1, 2, 255, 254, 10, 13]))).toBeTrue();
+		expect([...(await Bun.file(target).bytes())]).toEqual([0, 1, 2, 255, 254, 10, 13]);
+		expect(await writeFileIfChanged(target, Buffer.from([0, 1, 2, 255, 254, 10, 13]))).toBeFalse();
+		expect(await writeFileIfChanged(target, Buffer.from([0, 1, 2, 255, 254, 10, 12]))).toBeTrue();
+		expect([...(await Bun.file(target).bytes())]).toEqual([0, 1, 2, 255, 254, 10, 12]);
+	});
+
+	test("writes a Uint8Array view by its viewed bytes and skips an identical rewrite", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "view.bin");
+		const backing = new Uint8Array([9, 9, 1, 2, 255, 9]);
+
+		expect(await writeFileIfChanged(target, backing.subarray(2, 5))).toBeTrue();
+		expect([...(await Bun.file(target).bytes())]).toEqual([1, 2, 255]);
+		expect(await writeFileIfChanged(target, new Uint8Array([1, 2, 255]))).toBeFalse();
+		expect(await writeFileIfChanged(target, new Uint8Array([1, 2, 254]))).toBeTrue();
+		expect([...(await Bun.file(target).bytes())]).toEqual([1, 2, 254]);
+	});
+
+	test("writes an ArrayBuffer payload to a missing file and skips an identical Buffer rewrite", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "buffer.bin");
+
+		expect(await writeFileIfChanged(target, new Uint8Array([104, 105, 0, 33]).buffer)).toBeTrue();
+		expect([...(await Bun.file(target).bytes())]).toEqual([104, 105, 0, 33]);
+		expect(await writeFileIfChanged(target, Buffer.from([104, 105, 0, 33]))).toBeFalse();
+		expect(await writeFileIfChanged(target, new Uint8Array([104, 105, 0, 34]).buffer)).toBeTrue();
+		expect([...(await Bun.file(target).bytes())]).toEqual([104, 105, 0, 34]);
+	});
+
+	test("writes a unicode string payload to a missing file and skips an identical rewrite", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "unicode.txt");
+
+		expect(await writeFileIfChanged(target, "héllo 🌍 é")).toBeTrue();
+		expect(await Bun.file(target).text()).toBe("héllo 🌍 é");
+		expect(await writeFileIfChanged(target, "héllo 🌍 é")).toBeFalse();
+		expect(await writeFileIfChanged(target, "héllo 🌍 e")).toBeTrue();
+		expect(await Bun.file(target).text()).toBe("héllo 🌍 e");
+	});
+
+	test("writes a large payload to a missing file and skips an identical large rewrite", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "large.txt");
+		const largePayload = "L".repeat(102_400);
+		const differentPayload = "M".repeat(102_400);
+
+		expect(await writeFileIfChanged(target, largePayload)).toBeTrue();
+		expect(await Bun.file(target).text()).toBe(largePayload);
+		expect(await writeFileIfChanged(target, largePayload)).toBeFalse();
+		expect(await writeFileIfChanged(target, differentPayload)).toBeTrue();
+		expect(await Bun.file(target).text()).toBe(differentPayload);
+	});
+
+	test("refuses to overwrite an existing file when noOverwrite is set", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "sidecar.nfo");
+
+		expect(await writeFileIfChanged(target, "orig", { noOverwrite: true })).toBeTrue();
+		expect(await writeFileIfChanged(target, "changed", { noOverwrite: true })).toBeFalse();
+		expect(await Bun.file(target).text()).toBe("orig");
+		expect(await writeFileIfChanged(target, "orig", { noOverwrite: true })).toBeFalse();
+		expect(await Bun.file(target).text()).toBe("orig");
+	});
+});
+
 describe("withTempPath", () => {
 	test("removes the temp file after the producer finishes", async () => {
 		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));

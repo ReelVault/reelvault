@@ -408,12 +408,13 @@ export async function writeFileIfChanged(
 	content: string | Buffer | ArrayBuffer | Uint8Array,
 	options?: WriteFileIfChangedOptions,
 ): Promise<boolean> {
-	const incoming = toBuffer(content);
 	const existingStats = await getFileStats(path);
 	if (existingStats && options?.noOverwrite === true) return false;
 
 	// A missing or unreadable target is written; a huge one is replaced without
-	// buffering it first (atomic rename, not an in-place read/compare).
+	// buffering it first (atomic rename, not an in-place read/compare). The
+	// payload is only encoded to bytes when a compare against the existing
+	// bytes is actually needed, so a first write passes it straight through.
 	if (existingStats) {
 		let previous: Buffer | undefined;
 		if (existingStats.size <= MAX_COMPARE_BYTES) {
@@ -421,7 +422,7 @@ export async function writeFileIfChanged(
 				.arrayBuffer()
 				.catch(() => null);
 			if (existing) previous = Buffer.from(existing);
-			if (previous?.equals(incoming)) return false;
+			if (previous?.equals(toBuffer(content))) return false;
 		}
 
 		if (options?.backupExisting === true) {
