@@ -16,6 +16,7 @@ import {
 	rebuildMediaStats,
 	resetCatalogMediaStatsCache,
 } from "@/repositories/media/media-stats.repository";
+import { recommendationCensusStore } from "@/repositories/users/discover/recommendation-census.store";
 import { profilePoliciesService } from "@/services/admin/access/profile-policies.service";
 import { adminFailureNotificationService } from "@/services/admin/dashboard/admin-failure-notification.service";
 import { consumeRestoreMarker } from "@/services/admin/database/database-restore.service";
@@ -175,6 +176,16 @@ async function prepareDatabaseState(): Promise<void> {
 	await backfillDerivedColumns();
 	await buildMediaStatsIfMissing();
 	await buildMetadataStatsIfMissing();
+
+	// Parse the persisted census snapshot now, before the listener accepts
+	// requests, so the first Discover read hits the memo instead of paying
+	// the cold parse. A failure is logged and boot continues, exactly like
+	// the other best-effort seeds above.
+	try {
+		recommendationCensusStore.warm();
+	} catch (error) {
+		logger.warn("Recommendation census warm-up failed", { error });
+	}
 
 	// Better Auth's own user writes create the first profile; registered before any user can be created.
 	registerAuthListeners();

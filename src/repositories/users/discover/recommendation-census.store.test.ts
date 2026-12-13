@@ -154,6 +154,21 @@ describe("recommendation census disk store", () => {
 	});
 });
 
+describe("recommendation census snapshot warm-up", () => {
+	test("warming a fresh store loads the persisted snapshot", async () => {
+		const stats = censusStats();
+		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(stats, NOW);
+
+		const warmed = new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).warm();
+
+		expect(warmed).toEqual({ stats, generatedAt: NOW, stale: false });
+	});
+
+	test("treats warming with no persisted snapshot as a miss", () => {
+		expect(new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).warm()).toBeNull();
+	});
+});
+
 describe("recommendation census snapshot keyword concentration", () => {
 	test("keeps the last value when persisted keyword concentration keys repeat out of order", async () => {
 		const file = {

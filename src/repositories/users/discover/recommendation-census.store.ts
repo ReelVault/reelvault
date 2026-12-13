@@ -213,6 +213,15 @@ export class RecommendationCensusStore {
 		}
 	}
 
+	/**
+	 * Parses the persisted snapshot once, at boot, so the first request-path
+	 * load hits the memo instead of paying the cold parse. A miss stays a
+	 * miss: `load` already turns every read failure into one.
+	 */
+	warm(): PersistedRecommendationCensus | null {
+		return this.load();
+	}
+
 	/** Synchronous read so `findRecommendationCensus` can stay synchronous on the request path. */
 	load(): PersistedRecommendationCensus | null {
 		try {

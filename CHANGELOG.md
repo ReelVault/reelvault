@@ -216,6 +216,7 @@
 
 ### Performance
 
+- **The recommendation census snapshot is parsed at startup instead of on the first Discover request** – the first request after a restart no longer waits on the snapshot parse; a missing or unusable snapshot still counts as a miss and startup continues.
 - **URL parsing no longer shares cached mutable objects** – a warm hit costs ~60 ns more but distinct-URL churn is **−96 ns** faster, and a caller can no longer pollute another's parsed URL; 40 input classes unchanged.
 - **Streaming durations are read from the row instead of a 30-minute cache** – a direct duration write is visible immediately (previously stale up to 30 minutes) and eight scattered invalidation sites disappear; the read costs one indexed lookup (18 µs, stated).
 - **Image source versions are read fresh instead of cached** – an in-place rewrite is now detected immediately (previously invisible for 5 minutes); the warm descriptor path pays one bounded stat (+12.4 µs, stated), with pinned variant etags.
