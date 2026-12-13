@@ -269,7 +269,9 @@ async function attachImage<F extends string>(
  * unchanged row would still fire the people FTS update trigger (`name` is in
  * the SET list) and rewrite its indexes. An omitted popularity/gender
  * upserts as the column default (0 / NULL), so those effective values are
- * what the guard compares.
+ * what the guard compares. Rows whose name, gender or provider changed take
+ * the full SET; popularity-only rows take a SET without `name`/`gender`, so
+ * the FTS update trigger does not fire for them.
  */
 async function upsertChangedPeople(
 	peopleValues: Array<{
@@ -305,19 +307,26 @@ async function upsertChangedPeople(
 			),
 	);
 	const existingByStableKey = toMap(existingPeople, (person) => person.stableKey);
-	const changedPeople = peopleValues.filter((value) => {
+	// A later duplicate wins, as it did when both rows reached the upsert in order.
+	const uniqueValues = [...toMap(peopleValues, (value) => value.stableKey).values()];
+	const fullSetPeople: typeof uniqueValues = [];
+	const popularityOnlyPeople: typeof uniqueValues = [];
+	for (const value of uniqueValues) {
 		const existing = existingByStableKey.get(value.stableKey);
-
-		return (
-			!existing ||
-			existing.name !== value.name ||
-			existing.popularity !== (value.popularity ?? 0) ||
-			existing.gender !== (value.gender ?? null) ||
-			existing.providerName !== value.providerName ||
-			existing.providerExternalId !== value.providerExternalId
-		);
-	});
-	await forEachChunked(changedPeople, (values) =>
+		if (!existing) {
+			fullSetPeople.push(value);
+			continue;
+		}
+		const nameChanged = existing.name !== value.name;
+		const genderChanged = existing.gender !== (value.gender ?? null);
+		const providerChanged = existing.providerName !== value.providerName || existing.providerExternalId !== value.providerExternalId;
+		if (nameChanged || genderChanged || providerChanged) {
+			fullSetPeople.push(value);
+		} else if (existing.popularity !== (value.popularity ?? 0)) {
+			popularityOnlyPeople.push(value);
+		}
+	}
+	await forEachChunked(fullSetPeople, (values) =>
 		people.upsert({
 			values,
 			target: people.table.stableKey,
@@ -327,6 +336,21 @@ async function upsertChangedPeople(
 				gender: sql`excluded.gender`,
 				providerName: sql`excluded.provider_name`,
 				providerExternalId: sql`excluded.provider_external_id`,
+				updatedAt: new Date(),
+			},
+			tx,
+		}),
+	);
+	// Popularity-only rows keep `name` and `gender` out of the SET: SQLite fires
+	// the people FTS update trigger for a column merely named there, so an
+	// unchanged `name` in the SET rewrites its FTS entry for no content change.
+	// The partitions run sequentially because they may share the caller's transaction.
+	await forEachChunked(popularityOnlyPeople, (values) =>
+		people.upsert({
+			values,
+			target: people.table.stableKey,
+			set: {
+				popularity: sql`excluded.popularity`,
 				updatedAt: new Date(),
 			},
 			tx,

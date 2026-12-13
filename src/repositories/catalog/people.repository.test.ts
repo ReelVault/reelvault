@@ -35,6 +35,40 @@ async function processCredits(): Promise<void> {
 	});
 }
 
+async function storedPerson(externalId: string) {
+	const person = (await selectPeople(client())).find((row) => row.providerExternalId === externalId);
+	if (!person) throw new Error(`Expected a stored person with provider external id ${externalId}`);
+
+	return person;
+}
+
+/** Counts rows an UPDATE naming `name` rewrites — the people_fts_update trigger fires on exactly those. */
+function trackNameUpdates(): void {
+	sqlite().run("CREATE TABLE people_name_updates (n INTEGER NOT NULL)");
+	sqlite().run("INSERT INTO people_name_updates VALUES (0)");
+	sqlite().run(
+		"CREATE TRIGGER people_name_updates_track AFTER UPDATE OF name ON people BEGIN UPDATE people_name_updates SET n = n + 1; END",
+	);
+}
+
+function nameUpdateCount(): number {
+	const [row] = sqlite().query<{ n: number }, []>("SELECT n FROM people_name_updates").all();
+	if (!row) throw new Error("Expected the name-update counter row");
+
+	return row.n;
+}
+
+function peopleFtsMatch(term: string): string[] {
+	return sqlite()
+		.query<{ id: string }, [string]>("SELECT id FROM people_fts WHERE people_fts MATCH ? ORDER BY id")
+		.all(term)
+		.map((row) => row.id);
+}
+
+function pinUpdatedAt(personId: string): void {
+	sqlite().run("UPDATE people SET updated_at = ? WHERE id = ?", [946_684_800, personId]);
+}
+
 describe("peopleRepository.processMetadataCredits", () => {
 	test("stores the provider name and external id on the person row and writes no provider rows", async () => {
 		await processCredits();
@@ -73,7 +107,125 @@ describe("peopleRepository.processMetadataCredits", () => {
 		expect(person?.providerExternalId).toBe("42");
 		expect(person?.updatedAt.getTime()).toBe(946_684_800_000);
 	});
+});
 
+describe("peopleRepository.processMetadataCredits upsert partitions", () => {
+	test("a popularity-only drift updates popularity and updated_at without naming name in the SET", async () => {
+		await processCredits();
+		const stored = await storedPerson("42");
+		pinUpdatedAt(stored.id);
+		trackNameUpdates();
+
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [{ ...CAST_CREDIT, popularity: 3.5 }],
+			crew: [CREW_CREDIT],
+		});
+
+		const person = await storedPerson("42");
+		expect(person.name).toBe("Ann Example");
+		expect(person.popularity).toBe(3.5);
+		expect(person.gender).toBe("female");
+		expect(person.updatedAt.getTime()).not.toBe(946_684_800_000);
+		expect(nameUpdateCount()).toBe(0);
+		expect(peopleFtsMatch("ann")).toEqual([stored.id]);
+	});
+
+	test("a name change updates the row, fires the name update once and reindexes the new name", async () => {
+		await processCredits();
+		const stored = await storedPerson("42");
+		trackNameUpdates();
+
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [{ ...CAST_CREDIT, name: "Ann Renamed" }],
+			crew: [CREW_CREDIT],
+		});
+
+		const person = await storedPerson("42");
+		expect(person.name).toBe("Ann Renamed");
+		expect(person.popularity).toBe(2.5);
+		expect(person.gender).toBe("female");
+		expect(nameUpdateCount()).toBe(1);
+		expect(peopleFtsMatch("renamed")).toEqual([stored.id]);
+	});
+
+	test("a gender-only change updates gender through the full SET", async () => {
+		await processCredits();
+		trackNameUpdates();
+
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [{ ...CAST_CREDIT, gender: "other" as const }],
+			crew: [CREW_CREDIT],
+		});
+
+		const person = await storedPerson("42");
+		expect(person.name).toBe("Ann Example");
+		expect(person.popularity).toBe(2.5);
+		expect(person.gender).toBe("other");
+		expect(nameUpdateCount()).toBe(1);
+	});
+
+	test("a mixed batch applies each partition and inserts the new person", async () => {
+		await processCredits();
+		const ann = await storedPerson("42");
+		const ben = await storedPerson("77");
+		trackNameUpdates();
+
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [
+				{ ...CAST_CREDIT, popularity: 9.5 },
+				{ id: "77", name: "Ben Renamed", role: "Actor", character: "Hero", order: 1, popularity: 1.5, gender: "male" as const },
+				{ id: "99", name: "Cara New", role: "Actor", character: "Hero", order: 2, popularity: 1.25, gender: "female" as const },
+			],
+		});
+
+		const storedAnn = await storedPerson("42");
+		expect(storedAnn.name).toBe("Ann Example");
+		expect(storedAnn.popularity).toBe(9.5);
+		expect(storedAnn.gender).toBe("female");
+		const storedBen = await storedPerson("77");
+		expect(storedBen.id).toBe(ben.id);
+		expect(storedBen.name).toBe("Ben Renamed");
+		expect(storedBen.popularity).toBe(1.5);
+		const cara = await storedPerson("99");
+		expect(cara.name).toBe("Cara New");
+		expect(cara.popularity).toBe(1.25);
+		expect(cara.gender).toBe("female");
+		expect(ann.id).toBe(storedAnn.id);
+		expect(nameUpdateCount()).toBe(1);
+		expect(peopleFtsMatch("renamed")).toEqual([ben.id]);
+		expect(peopleFtsMatch("cara")).toEqual([cara.id]);
+	});
+
+	test("a duplicate credit in one batch leaves the stored person at the first entry's values", async () => {
+		await processCredits();
+		const stored = await storedPerson("42");
+		pinUpdatedAt(stored.id);
+		trackNameUpdates();
+
+		await peopleRepository.processMetadataCredits({
+			metadataId: "title-1",
+			providerName: "tmdb",
+			cast: [CAST_CREDIT, { ...CAST_CREDIT, name: "Ann Other", popularity: 8.5 }],
+			crew: [CREW_CREDIT],
+		});
+
+		const person = await storedPerson("42");
+		expect(person.name).toBe("Ann Example");
+		expect(person.popularity).toBe(2.5);
+		expect(person.updatedAt.getTime()).toBe(946_684_800_000);
+		expect(nameUpdateCount()).toBe(0);
+	});
+});
+
+describe("peopleRepository.processMetadataCredits local people", () => {
 	test("a local person has no provider name or external id", async () => {
 		await insertPeople(client(), { id: "local-1", stableKey: "person:local", name: "Local Person" });
 

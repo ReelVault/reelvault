@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **A popularity-only person update no longer rewrites the name or the FTS index** – WAL **1,231,912 → 622,152 bytes** per 140-row statement (−49.5%), with byte-identical rows and search content.
 - **An oversized body is served without being encoded for a cache that refuses it** – **80.9 → 39.7 µs** per 600 KB miss (−51%), unicode −46%, with identical responses.
 - **A compressible ETag miss encodes its body once** – paired saving **3–4.4 µs** at 10 KB and **8.5–11.4 µs** at 200 KB (gzip), with identical ETags and bytes.
 - **Cached JSON responses reuse their Headers** – cache hit **721 → 281 ns** (−61%), 304 revalidation **585 → 215 ns** (−63%), with identical headers in identical order.
