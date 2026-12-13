@@ -29,7 +29,7 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { includeFieldSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { PluginArchiveUpload, PluginIdParams, RepositoryIdParams } from "@/api/schemas/common/route-params.schema";
 import { adminPluginCatalogService } from "@/services/admin/plugins/admin-plugin-catalog.service";
 import {
@@ -68,26 +68,13 @@ const UninstallPluginPreviewSchema = t.Object({
 const PLUGIN_INCLUDES = ["contributions", "config", "grant"] as const;
 const PLUGIN_INCLUDE_NAMES: ReadonlySet<string> = new Set(PLUGIN_INCLUDES);
 
-const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
-
 /**
  * `GET /:pluginId` query: `include` with at most three names. The names
  * themselves are checked by the handler against `PLUGIN_INCLUDES`, so an
  * unknown one answers `validation.invalid_include` instead of a schema error.
  */
 const PluginByIdQuerySchema = t.Object({
-	include: t.Optional(
-		t.Union([
-			t.String({
-				minLength: 1,
-				maxLength: PLUGIN_INCLUDES.length * 64 + (PLUGIN_INCLUDES.length - 1),
-				pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${PLUGIN_INCLUDES.length - 1}}$`,
-			}),
-			t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
-				maxItems: PLUGIN_INCLUDES.length,
-			}),
-		]),
-	),
+	include: includeFieldSchema(PLUGIN_INCLUDES.length),
 });
 
 /** The fragments the by-id read does not already carry: contributions, config and grant, each only when asked for. */

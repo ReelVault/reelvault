@@ -19,7 +19,7 @@ import { Elysia, t } from "elysia";
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { commonModel, FieldsSchema, includeFieldSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { IdParams } from "@/api/schemas/common/route-params.schema";
 import { PROFILE_AVATAR_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
@@ -35,8 +35,6 @@ function profileCookieOptions(secure: boolean, domain: string | undefined, maxAg
 const PROFILE_INCLUDES = ["preferences"] as const;
 const PROFILE_INCLUDE_NAMES: ReadonlySet<string> = new Set(PROFILE_INCLUDES);
 
-const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
-
 /**
  * `GET /:id` query: `fields` plus `include` with at most one name. The name
  * itself is checked by the handler against `PROFILE_INCLUDES`, so an unknown
@@ -45,18 +43,7 @@ const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
 const ProfileByIdQuerySchema = t.Composite([
 	FieldsSchema,
 	t.Object({
-		include: t.Optional(
-			t.Union([
-				t.String({
-					minLength: 1,
-					maxLength: PROFILE_INCLUDES.length * 64 + (PROFILE_INCLUDES.length - 1),
-					pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${PROFILE_INCLUDES.length - 1}}$`,
-				}),
-				t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
-					maxItems: PROFILE_INCLUDES.length,
-				}),
-			]),
-		),
+		include: includeFieldSchema(PROFILE_INCLUDES.length),
 	}),
 ]);
 

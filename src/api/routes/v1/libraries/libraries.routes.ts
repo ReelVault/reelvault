@@ -19,7 +19,14 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cacheControlFor, cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { BinaryNotModifiedSchema, commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import {
+	BinaryNotModifiedSchema,
+	commonModel,
+	FieldsSchema,
+	includeFieldSchema,
+	listQuerySchema,
+	ROUTE_ERRORS,
+} from "@/api/schemas/common/common.schema";
 import { LibraryIdParams, LibraryPathParams } from "@/api/schemas/common/route-params.schema";
 import { LibraryScanProgressWithCountersSchema } from "@/api/schemas/libraries/library-scan.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
@@ -70,26 +77,13 @@ function pruneLibraryRow(row: Record<string, unknown>, requested: ReadonlySet<st
 	for (const key of ALWAYS_DROPPED_LIBRARY_KEYS) Reflect.deleteProperty(row, key);
 }
 
-const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
-
 /**
  * The shared `include` query: at most four names. The names themselves are
  * checked by the handler against `LIBRARY_INCLUDES`, so an unknown one answers
  * `validation.invalid_include` instead of a schema error.
  */
 const LibraryIncludeQuerySchema = t.Object({
-	include: t.Optional(
-		t.Union([
-			t.String({
-				minLength: 1,
-				maxLength: LIBRARY_INCLUDES.length * 64 + (LIBRARY_INCLUDES.length - 1),
-				pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${LIBRARY_INCLUDES.length - 1}}$`,
-			}),
-			t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
-				maxItems: LIBRARY_INCLUDES.length,
-			}),
-		]),
-	),
+	include: includeFieldSchema(LIBRARY_INCLUDES.length),
 });
 
 /** `GET /:libraryId` query: `fields` plus the shared `include`. */

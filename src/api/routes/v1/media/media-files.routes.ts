@@ -22,7 +22,14 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { BinaryResponseSchema, commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import {
+	BinaryResponseSchema,
+	commonModel,
+	FieldsSchema,
+	includeFieldSchema,
+	listQuerySchema,
+	ROUTE_ERRORS,
+} from "@/api/schemas/common/common.schema";
 import { MediaFileArtifactParams, MediaFileIdParams } from "@/api/schemas/common/route-params.schema";
 import {
 	MediaFileByIdWithTechnicalStreamsSchema,
@@ -53,24 +60,13 @@ const MEDIA_FILE_INCLUDE_NAMES: ReadonlySet<string> = new Set(MEDIA_FILE_INCLUDE
 /** The stream rows that ride only under `include=streams`; the stream counts are fields-driven, so a projection may add them without the rows. */
 const STREAM_KEYS = ["videoStreams", "audioStreams", "subtitles"] as const;
 
-const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
-
 /**
  * The shared `include` query: at most five names. The names themselves are
  * checked by the handler against `MEDIA_FILE_INCLUDES`, so an unknown one
  * answers `validation.invalid_include` instead of a schema error.
  */
 const MediaFileIncludeQuerySchema = t.Object({
-	include: t.Optional(
-		t.Union([
-			t.String({
-				minLength: 1,
-				maxLength: MEDIA_FILE_INCLUDES.length * 64 + (MEDIA_FILE_INCLUDES.length - 1),
-				pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${MEDIA_FILE_INCLUDES.length - 1}}$`,
-			}),
-			t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), { maxItems: MEDIA_FILE_INCLUDES.length }),
-		]),
-	),
+	include: includeFieldSchema(MEDIA_FILE_INCLUDES.length),
 });
 
 /** `GET /:mediaFileId` query: `fields` plus the shared `include`. */

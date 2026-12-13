@@ -19,7 +19,7 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { includeFieldSchema, PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { SessionIdParams, UserIdParams, UserProfileIdParams } from "@/api/schemas/common/route-params.schema";
 import { revokeSessionsForAdministration } from "@/services/admin/users/admin-user-sessions.service";
 import { adminUsersService } from "@/services/admin/users/admin-users.service";
@@ -52,26 +52,13 @@ const RevokeSessionsPreviewResultSchema = t.Object({
 const USER_INCLUDES = ["profiles", "sessions"] as const;
 const USER_INCLUDE_NAMES: ReadonlySet<string> = new Set(USER_INCLUDES);
 
-const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
-
 /**
  * `GET /users/:userId` query: `include` with at most two names. The names
  * themselves are checked by the handler against `USER_INCLUDES`, so an
  * unknown one answers `validation.invalid_include` instead of a schema error.
  */
 const UserByIdQuerySchema = t.Object({
-	include: t.Optional(
-		t.Union([
-			t.String({
-				minLength: 1,
-				maxLength: USER_INCLUDES.length * 64 + (USER_INCLUDES.length - 1),
-				pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${USER_INCLUDES.length - 1}}$`,
-			}),
-			t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
-				maxItems: USER_INCLUDES.length,
-			}),
-		]),
-	),
+	include: includeFieldSchema(USER_INCLUDES.length),
 });
 
 /** The fragments the by-id read does not already carry: profiles and the first active-sessions page, each only when asked for. */

@@ -11,7 +11,14 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, cursorListQuerySchema, FieldsSchema, type PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import {
+	commonModel,
+	cursorListQuerySchema,
+	FieldsSchema,
+	includeFieldSchema,
+	type PaginationSchema,
+	ROUTE_ERRORS,
+} from "@/api/schemas/common/common.schema";
 import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
@@ -129,24 +136,14 @@ export interface CatalogResourceRoutesOptions<TFilters extends TSchema, TSorting
 	listIncludes?: ListIncludes | undefined;
 }
 
-const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
-
 /**
  * The `include` field of a resource with includes: at most as many names as
  * the resource declares. The names themselves are checked by the handler, so
  * an unknown one answers `validation.invalid_include` instead of a schema error.
  */
 function includeObjectSchema(names: readonly string[]) {
-	const maxNames = Math.max(1, names.length);
-	const maxLength = maxNames * 64 + (maxNames - 1);
-
 	return t.Object({
-		include: t.Optional(
-			t.Union([
-				t.String({ minLength: 1, maxLength, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${maxNames - 1}}$` }),
-				t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), { maxItems: maxNames }),
-			]),
-		),
+		include: includeFieldSchema(Math.max(1, names.length)),
 	});
 }
 

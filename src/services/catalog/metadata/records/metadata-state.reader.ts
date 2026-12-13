@@ -1,7 +1,7 @@
 import type { IncludeQuery, MetadataState } from "@reelvault/sdk/common";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { watchlistService } from "@/services/users/watchlist/watchlist.service";
-import { DomainError } from "@/utils/errors/domain.errors";
+import { parseIncludes } from "@/utils/http/include.utils";
 
 const INCLUDE_NAMES: ReadonlySet<string> = new Set(["state"]);
 
@@ -24,16 +24,7 @@ export function pruneMetadataRow<T extends object>(row: T, includes: ReadonlySet
 
 /** The list's `include` names, validated; an unknown name is refused rather than silently ignored. */
 export function parseMetadataIncludes(include: IncludeQuery["include"], allowed: ReadonlySet<string> = INCLUDE_NAMES): ReadonlySet<string> {
-	const names = (Array.isArray(include) ? include : (include ?? "").split(","))
-		.map((name) => name.trim())
-		.filter((name) => name.length > 0);
-	for (const name of names) {
-		if (!allowed.has(name)) {
-			throw new DomainError("validation", "Unknown include", { code: "validation.invalid_include", params: { include: name } });
-		}
-	}
-
-	return new Set(names);
+	return parseIncludes(include, allowed);
 }
 
 /** Adds the profile's watchlist flag and watch status to every row that carries an `id`. */

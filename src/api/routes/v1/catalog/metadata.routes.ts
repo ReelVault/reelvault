@@ -39,7 +39,14 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, cursorListQuerySchema, FieldsSchema, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import {
+	commonModel,
+	cursorListQuerySchema,
+	FieldsSchema,
+	includeFieldSchema,
+	PaginationSchema,
+	ROUTE_ERRORS,
+} from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { MediaFileWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
@@ -95,8 +102,6 @@ function byIdFieldsMask(userFields: string | undefined, includes: ReadonlySet<st
 	return [...new Set([...base, ...extras])].join(",");
 }
 
-const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
-
 /**
  * `GET /:metadataId` query: `fields` plus `include` with at most 12 names. The
  * names themselves are checked by the handler against `METADATA_INCLUDES`, so an
@@ -105,12 +110,7 @@ const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
 const MetadataByIdQuerySchema = t.Composite([
 	FieldsSchema,
 	t.Object({
-		include: t.Optional(
-			t.Union([
-				t.String({ minLength: 1, maxLength: 791, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,11}$` }),
-				t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), { maxItems: 12 }),
-			]),
-		),
+		include: includeFieldSchema(12, 791),
 	}),
 ]);
 

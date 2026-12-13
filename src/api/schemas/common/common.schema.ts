@@ -72,6 +72,25 @@ export const FieldsSchema = t.Object({
 	fields: t.Optional(t.String({ maxLength: 2048 })),
 });
 
+const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+const INCLUDE_NAME_MAX_LENGTH = 64;
+
+/**
+ * The shared `include` field: at most `maxNames` names, comma-separated or repeated. The names are
+ * checked by the handler against the route's own set, so an unknown one answers
+ * `validation.invalid_include` instead of a schema error.
+ */
+export function includeFieldSchema(maxNames: number, maxLength: number = maxNames * INCLUDE_NAME_MAX_LENGTH + (maxNames - 1)) {
+	return t.Optional(
+		t.Union([
+			t.String({ minLength: 1, maxLength, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${maxNames - 1}}$` }),
+			t.Array(t.String({ minLength: 1, maxLength: INCLUDE_NAME_MAX_LENGTH, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
+				maxItems: maxNames,
+			}),
+		]),
+	);
+}
+
 /**
  * The response schema for a handler that returns a `Response` rather than
  * JSON. Elysia sends such a body as-is and never schema-validates it, so the
