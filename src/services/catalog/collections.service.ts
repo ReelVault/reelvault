@@ -4,10 +4,13 @@ import type {
 	CollectionWithRelations,
 	CreateCollection,
 	FieldsQuery,
+	Image,
 	SelectFields,
 	UpdateCollection,
 } from "@reelvault/sdk/common";
+import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
+import { imageRepository } from "@/repositories/images/images.repository";
 import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { collectionActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
@@ -39,6 +42,31 @@ class CollectionsService extends DictionaryCrudService<
 			assertFound(collection, "Collection", collectionId);
 
 			return withActions(collection, actionContext && collectionActions(actionContext));
+		});
+	}
+
+	/**
+	 * The collection's images for `include=images`: its ranked member posters
+	 * (the same previews the list rows carry), in the attribute-group shape a
+	 * title's images use. A collection without member posters carries no entries.
+	 */
+	async getImages(collectionId: string): Promise<Array<{ imageType: string; data: Image | null }>> {
+		return await runSafely(this, "getImages", async () => {
+			const collection = await collectionRepository.findByIdForRead(collectionId);
+			assertFound(collection, "Collection", collectionId);
+
+			return await Promise.all(
+				collection.posterImages.map(async (poster) => {
+					const image = await imageRepository.findById({
+						primaryId: poster.imageId,
+						fields: parseFields({
+							fields: "id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt",
+						}),
+					});
+
+					return { imageType: "poster", data: image ?? null };
+				}),
+			);
 		});
 	}
 
