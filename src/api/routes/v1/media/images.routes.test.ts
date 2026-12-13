@@ -86,6 +86,20 @@ test("answers 304 when a client revalidates an image with its etag on the dedupe
 	expect(await response.text()).toBe("");
 });
 
+test("answers 304 when the etag header name arrives in upper case", async () => {
+	await seedImage();
+	const first = await getImage("route-image-1");
+	const etag = first.headers.get("etag") ?? "";
+	expect(first.status).toBe(200);
+	expect(await first.text()).toBe(IMAGE_BODY);
+
+	const response = await getImage("route-image-1", { "IF-NONE-MATCH": etag });
+
+	expect(response.status).toBe(304);
+	expect(response.headers.get("etag")).toBe(etag);
+	expect(await response.text()).toBe("");
+});
+
 test("keeps the accept-encoding vary on the not-found answer for a missing image on the dedupe-only route", async () => {
 	await seedImage();
 

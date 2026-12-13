@@ -160,11 +160,16 @@ test("PUT /libraries/:id/image returns the stored image id and DELETE removes it
 	expect(removed.status).toBe(204);
 });
 
-function libraryIconRequest(libraryId: string, method: "GET" | "PUT" | "DELETE", body?: FormData): Promise<Response> {
+function libraryIconRequest(
+	libraryId: string,
+	method: "GET" | "PUT" | "DELETE",
+	body?: FormData,
+	headers: Record<string, string> = {},
+): Promise<Response> {
 	return createHttpApp().handle(
 		new Request(`http://localhost:3030/v1/libraries/${libraryId}/icon`, {
 			method,
-			headers: { authorization: "Bearer test" },
+			headers: { authorization: "Bearer test", ...headers },
 			...(body === undefined ? {} : { body }),
 		}),
 	);
@@ -193,7 +198,7 @@ test("PUT /libraries/:id/icon stores a PNG, and GET serves its bytes to a signed
 	expect(served.headers.get("content-type")).toBe("image/png");
 	expect(served.headers.get("x-content-type-options")).toBe("nosniff");
 	expect(served.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
-	expect(served.headers.get("cache-control")).toBe("private, max-age=0");
+	expect(served.headers.get("cache-control")).toBe("private, no-cache");
 	expect(Buffer.from(await served.arrayBuffer())).toEqual(PNG_ICON);
 });
 
@@ -223,6 +228,48 @@ test("DELETE /libraries/:id/icon clears the uploaded icon, and a later GET answe
 	expect(removed.status).toBe(204);
 	expect(afterRemoval.status).toBe(404);
 	expect(await afterRemoval.json()).toMatchObject({ code: "library.icon_not_found" });
+});
+
+test("answers 304 when a client revalidates a library icon with its etag", async () => {
+	const [library] = await insertLibraries(db.client(), { name: "Revalidated icon", type: "movies" });
+	if (!library) throw new Error("Expected the library insert to return a row");
+	const admin = stubSignedInSession("admin-1", "admin");
+
+	await libraryIconRequest(library.id, "PUT", iconForm(PNG_ICON, "image/png"));
+	admin.restore();
+	stubs.push(stubSignedInSession("viewer-1", "user"));
+	const first = await libraryIconRequest(library.id, "GET");
+	const etag = first.headers.get("etag") ?? "";
+	expect(first.status).toBe(200);
+	expect(Buffer.from(await first.arrayBuffer())).toEqual(PNG_ICON);
+
+	const revalidated = await libraryIconRequest(library.id, "GET", undefined, { "if-none-match": etag });
+
+	expect(revalidated.status).toBe(304);
+	expect(revalidated.headers.get("etag")).toBe(etag);
+	expect(revalidated.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
+	expect(await revalidated.text()).toBe("");
+});
+
+test("answers 304 when a client revalidates a library icon by its last-modified time alone", async () => {
+	const [library] = await insertLibraries(db.client(), { name: "Dated icon", type: "movies" });
+	if (!library) throw new Error("Expected the library insert to return a row");
+	const admin = stubSignedInSession("admin-1", "admin");
+
+	await libraryIconRequest(library.id, "PUT", iconForm(PNG_ICON, "image/png"));
+	admin.restore();
+	stubs.push(stubSignedInSession("viewer-1", "user"));
+	const first = await libraryIconRequest(library.id, "GET");
+	const lastModified = first.headers.get("last-modified") ?? "";
+	const etag = first.headers.get("etag") ?? "";
+	expect(first.status).toBe(200);
+	expect(Buffer.from(await first.arrayBuffer())).toEqual(PNG_ICON);
+
+	const revalidated = await libraryIconRequest(library.id, "GET", undefined, { "if-modified-since": lastModified });
+
+	expect(revalidated.status).toBe(304);
+	expect(revalidated.headers.get("etag")).toBe(etag);
+	expect(await revalidated.text()).toBe("");
 });
 
 interface LibraryBody {

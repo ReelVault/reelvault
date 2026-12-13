@@ -468,16 +468,16 @@ export const librariesRoutes = new Elysia({
 	)
 	.get(
 		"/:libraryId/icon",
-		async ({ params, headers, set }) => {
+		async ({ params, request, set }) => {
 			const icon = await librariesService.getIcon(params.libraryId);
 
 			const responseHeaders = headersFromRecord(set.headers);
 			responseHeaders.set("Content-Security-Policy", LIBRARY_ICON_CSP);
 			responseHeaders.set("X-Content-Type-Options", "nosniff");
 
-			return binaryFileResponse(icon.file, icon.contentType, LIBRARY_ICON_CACHE_CONTROL, headers["if-none-match"], {
+			return binaryFileResponse(icon.file, icon.contentType, LIBRARY_ICON_CACHE_CONTROL, request.headers.get("if-none-match"), {
 				headers: responseHeaders,
-				ifModifiedSince: headers["if-modified-since"],
+				ifModifiedSince: request.headers.get("if-modified-since"),
 				lastModifiedMs: icon.file.lastModified,
 			});
 		},

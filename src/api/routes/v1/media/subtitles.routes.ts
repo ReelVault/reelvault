@@ -88,7 +88,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 	})
 	.get(
 		"/:id/content",
-		async ({ params, headers, request, user, profile, set }) => {
+		async ({ params, request, user, profile, set }) => {
 			// The response-cache macro seeded this private Vary before the handler
 			// ran (its cache never stores binary Responses); keep it identical.
 			set.headers.vary = mergeVary(set.headers.vary, "Accept-Encoding, Cookie");
@@ -102,7 +102,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			await assertRouteMediaAccess({ user, profile }, mediaFileId, "subtitle");
 			const content = await subtitlesService.getContent(params.id, request.signal);
 
-			return binaryFileResponse(content.file, content.contentType, SUBTITLE_CACHE_CONTROL, headers["if-none-match"], {
+			return binaryFileResponse(content.file, content.contentType, SUBTITLE_CACHE_CONTROL, request.headers.get("if-none-match"), {
 				headers: set.headers,
 			});
 		},

@@ -28,7 +28,7 @@ export const imagesRoutes = new Elysia({
 	// model changes.
 	.get(
 		"/:imageId",
-		async ({ params, query, headers, request, set }) => {
+		async ({ params, query, request, set }) => {
 			// The response-cache macro seeded this Vary before the handler ran
 			// (its cache never stores binary Responses); keep the header identical.
 			set.headers.vary = mergeVary(set.headers.vary, "Accept-Encoding");
@@ -40,11 +40,11 @@ export const imagesRoutes = new Elysia({
 			const imageQuery: ImageQuery = { width, height, quality };
 			const image = await imagesService.getOptimizedById(params.imageId, imageQuery, request.signal);
 
-			return binaryFileResponse(image.file, image.contentType, IMAGE_CACHE_CONTROL, headers["if-none-match"], {
+			return binaryFileResponse(image.file, image.contentType, IMAGE_CACHE_CONTROL, request.headers.get("if-none-match"), {
 				headers: set.headers,
 				etag: image.etag,
 				lastModifiedMs: image.lastModifiedMs,
-				ifModifiedSince: headers["if-modified-since"],
+				ifModifiedSince: request.headers.get("if-modified-since"),
 			});
 		},
 		{
