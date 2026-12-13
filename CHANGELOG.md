@@ -151,6 +151,7 @@
 
 ### Performance
 
+- **Login skips the user lookup when no plugin hook is registered** – one statement fewer per password sign-in and 2FA verify (**1 → 0**), quick-connect redeem **2 → 1**, with identical hook candidates.
 - **Resolved profile policies are reused until their row or the rule registry changes** – unrestricted **132 → 8.6 ns**, restricted **229 → 9.6 ns** per resolution, with identical policies.
 - **Revoking the other sessions of a user is one statement** – the delete returns the ended ids instead of selecting them first: **3 → 2** statements per call, ~69 → ~60–63 µs, with the same rows, sockets and events.
 - **Better Auth reuses its trusted origin list per settings revision** – instead of rebuilding it on every call: **~2,050 → ~2 ns** per call with trust off and **~320 → ~2 ns** with trust on, with identical lists.

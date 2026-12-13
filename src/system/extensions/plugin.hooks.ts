@@ -137,6 +137,11 @@ export class PluginHookBus {
 		return table.register(pluginId, hook);
 	}
 
+	/** Whether any hook is registered for `name`; callers can skip work whose only purpose is feeding the hook. */
+	hasHandlers(name: PluginHookName): boolean {
+		return this.tables[name].size > 0;
+	}
+
 	/** Hook points this plugin registered on, in declaration order; no handler is exposed. */
 	listHookNames(pluginId: string): PluginHookName[] {
 		const names: PluginHookName[] = [];

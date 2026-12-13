@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Profile, User } from "@reelvault/sdk/common";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { QuickConnectService } from "./quick-connect.service";
@@ -14,10 +16,21 @@ const TV_ADDRESS = "192.0.2.10";
 const { client } = useTestDatabase();
 
 const hookUnsubscribers: Array<() => void> = [];
+const stubs: Array<{ restore(): void }> = [];
 
 afterEach(() => {
 	for (const unsubscribe of hookUnsubscribers.splice(0)) unsubscribe();
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 });
+
+/** Delegates to the real repository while recording lookups, so a skipped lookup is directly observable. */
+function countingUserLookups() {
+	const realFindById = usersRepository.findById.bind(usersRepository);
+	const lookups = stubMethod(usersRepository, "findById", (userId: Parameters<typeof realFindById>[0]) => realFindById(userId));
+	stubs.push(lookups);
+
+	return lookups;
+}
 
 const mockUser: User = {
 	id: "qc-user-123",
@@ -379,5 +392,65 @@ describe("quickConnectService login hook", () => {
 
 		for (const unsubscribe of hookUnsubscribers.splice(0)) unsubscribe();
 		expect(await service.authorize(pair.code, mockUser, requestFrom(TV_ADDRESS), mockProfile)).toEqual({ success: true });
+	});
+
+	test("redeem skips the login-hook user lookup when no login hook is registered", async () => {
+		const lookups = countingUserLookups();
+		const service = new QuickConnectService(mockIssueSession);
+		const voucher = await service.generate(mockUser, mockProfile);
+
+		const redeemed = await service.redeem(voucher.code, requestFrom(TV_ADDRESS));
+		const body = (await redeemed.json()) as { token: string; user: { id: string } };
+
+		expect(redeemed.status).toBe(200);
+		expect(body.token).toBe("mock-token.sig");
+		expect(body.user.id).toBe(mockUser.id);
+		// The one remaining lookup loads the user the new session is issued for.
+		expect(lookups.calls).toEqual([[mockUser.id]]);
+	});
+
+	test("redeem passes the stored user to the login hook before a session is issued", async () => {
+		const lookups = countingUserLookups();
+		const seen: Array<{ userId: string; email: string; ip: string | null; method: string }> = [];
+		hookUnsubscribers.push(
+			pluginHookBus.register("quick-connect-plugin", "beforeUserLogin", ({ candidate }) => {
+				seen.push({ userId: candidate.userId, email: candidate.email, ip: candidate.ip, method: candidate.method });
+				return undefined;
+			}),
+		);
+		const service = new QuickConnectService(mockIssueSession);
+		const voucher = await service.generate(mockUser, mockProfile);
+
+		const redeemed = await service.redeem(voucher.code, requestFrom(TV_ADDRESS));
+		const body = (await redeemed.json()) as { token: string; user: { id: string } };
+
+		expect(redeemed.status).toBe(200);
+		expect(body.user.id).toBe(mockUser.id);
+		expect(seen).toEqual([{ userId: mockUser.id, email: mockUser.email, ip: TV_ADDRESS, method: "quick-connect" }]);
+		// The hook lookup, then the lookup that loads the session user.
+		expect(lookups.calls).toEqual([[mockUser.id], [mockUser.id]]);
+	});
+
+	test("redeem refuses the session when the login hook rejects it", async () => {
+		const lookups = countingUserLookups();
+		const issued: string[] = [];
+		hookUnsubscribers.push(
+			pluginHookBus.register("quick-connect-plugin", "beforeUserLogin", () => {
+				rejectPluginHook("sign-in outside allowed hours");
+			}),
+		);
+		const service = new QuickConnectService((userId) => {
+			issued.push(userId);
+
+			return Promise.resolve({ signedToken: "mock-token.sig", cookies: [] as string[] });
+		});
+		const voucher = await service.generate(mockUser, mockProfile);
+
+		await expect(service.redeem(voucher.code, requestFrom(TV_ADDRESS))).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.hook_rejected",
+		});
+		expect(issued).toEqual([]);
+		expect(lookups.calls).toEqual([[mockUser.id]]);
 	});
 });

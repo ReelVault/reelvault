@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
+import { stubMethod } from "../helpers/method-stub.helper";
 import { insertVerifiedUser } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { waitFor } from "../helpers/wait.helper";
@@ -8,14 +9,26 @@ const { pluginHookBus } = await import("@/system/extensions/plugin.hooks");
 const { pluginEventBus } = await import("@/system/extensions/plugin.events");
 const { runBeforeUserRegister, runBeforeUserCreate } = await import("@/services/auth/auth.hooks");
 const { afterSessionLogin, beforeSessionLogin } = await import("@/services/auth/auth.hooks");
+const { usersRepository } = await import("@/repositories/users/users.repository");
 
 const db = useTestDatabase();
 
 const unsubscribers: Array<() => void> = [];
+const stubs: Array<{ restore(): void }> = [];
 
 afterEach(() => {
 	for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 });
+
+/** Delegates to the real repository while recording lookups, so a skipped lookup is directly observable. */
+function countingUserLookups() {
+	const realFindById = usersRepository.findById.bind(usersRepository);
+	const lookups = stubMethod(usersRepository, "findById", (userId: Parameters<typeof realFindById>[0]) => realFindById(userId));
+	stubs.push(lookups);
+
+	return lookups;
+}
 
 function registrationRequest(headers: Record<string, string>): Request {
 	return new Request("http://localhost/v1/auth/register", { method: "POST", headers });
@@ -147,6 +160,30 @@ describe("beforeUserLogin hook on a password sign-in", () => {
 		);
 
 		await expect(beforeSessionLogin({ userId: "user-1", path: "/sign-in/email", headers: undefined })).resolves.toBeUndefined();
+	});
+
+	it("skips the user lookup before a password sign-in when no login hook is registered", async () => {
+		await insertVerifiedUser(db.client(), "user-1", "Viewer");
+		const lookups = countingUserLookups();
+
+		await expect(beforeSessionLogin({ userId: "user-1", path: "/sign-in/email", headers: undefined })).resolves.toBeUndefined();
+		expect(lookups.calls).toEqual([]);
+	});
+
+	it("passes the stored user to the login hook before a two-factor verification", async () => {
+		await insertVerifiedUser(db.client(), "user-1", "Viewer");
+		const lookups = countingUserLookups();
+		const seen: Array<{ userId: string; email: string; ip: string | null; method: string }> = [];
+		unsubscribers.push(
+			pluginHookBus.register("account-plugin", "beforeUserLogin", ({ candidate }) => {
+				seen.push({ userId: candidate.userId, email: candidate.email, ip: candidate.ip, method: candidate.method });
+				return undefined;
+			}),
+		);
+
+		await expect(beforeSessionLogin({ userId: "user-1", path: "/two-factor/verify-totp", headers: undefined })).resolves.toBeUndefined();
+		expect(seen).toEqual([{ userId: "user-1", email: "user-1@example.com", ip: null, method: "password" }]);
+		expect(lookups.calls).toEqual([["user-1"]]);
 	});
 
 	it("does not run the login hook for a session created by sign-up", async () => {

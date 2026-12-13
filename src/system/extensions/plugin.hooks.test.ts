@@ -121,6 +121,18 @@ describe("plugin hook bus", () => {
 });
 
 describe("plugin hook bus without transformations", () => {
+	test("reports a hook point as handled only while a plugin is registered on it", () => {
+		const bus = new PluginHookBus();
+		expect(bus.hasHandlers("beforeUserLogin")).toBeFalse();
+
+		const unsubscribe = bus.register("login-plugin", "beforeUserLogin", () => undefined);
+		expect(bus.hasHandlers("beforeUserLogin")).toBeTrue();
+		expect(bus.hasHandlers("beforeMetadataSave")).toBeFalse();
+
+		unsubscribe();
+		expect(bus.hasHandlers("beforeUserLogin")).toBeFalse();
+	});
+
 	test("returns the candidate itself when no hook is registered", async () => {
 		const bus = new PluginHookBus();
 
