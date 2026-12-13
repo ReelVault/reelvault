@@ -1,20 +1,10 @@
-import { LibraryScanProgressSchema, WorkerOperationSchema } from "@reelvault/sdk/common";
+import { LibraryScanProgressSchema, ScanPhaseSchema, WorkerOperationSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
 
 /**
  * Additive to the SDK scan-progress contract: the persisted phase and counters.
  * The original `status` and `progressPercent` fields stay unchanged.
  */
-export const ScanPhaseSchema = t.Union([
-	t.Literal("queued"),
-	t.Literal("discovering"),
-	t.Literal("enqueueing"),
-	t.Literal("completed"),
-	t.Literal("failed"),
-	t.Literal("cancelled"),
-	t.Literal("timed_out"),
-]);
-
 export const ScanCountersSchema = t.Object({
 	totalFiles: t.Integer({ minimum: 0 }),
 	analyzedFiles: t.Integer({ minimum: 0 }),

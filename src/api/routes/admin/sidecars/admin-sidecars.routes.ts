@@ -1,8 +1,10 @@
 import {
 	DeletedOrphanSidecarsResponseSchema,
 	MovedOrphanSidecarsResponseSchema,
+	OrphanSidecarSchema,
 	PaginatedResponseSchema,
 	ProjectedResponseSchema,
+	SidecarTypeSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -11,22 +13,6 @@ import { BinaryResponseSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schem
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { orphanSidecarsService } from "@/services/admin/sidecars/orphan-sidecars/orphan-sidecars.service";
 import { sidecarRebuildService } from "@/services/admin/sidecars/sidecar-rebuild/sidecar-rebuild.service";
-
-const SidecarTypeSchema = t.Union([t.Literal("nfo"), t.Literal("subtitle"), t.Literal("artwork")]);
-const SidecarActionSchema = t.Union([t.Literal("delete"), t.Literal("move"), t.Literal("export")]);
-
-const OrphanSidecarSchema = t.Object(
-	{
-		/** Path relative to the library root, with `/` separators. */
-		path: t.String(),
-		type: SidecarTypeSchema,
-		size: t.Integer({ minimum: 0 }),
-		modifiedAt: t.String({ format: "date-time" }),
-		library: t.Object({ id: t.String(), name: t.String() }),
-		actions: t.Array(SidecarActionSchema),
-	},
-	{ description: "One ReelVault-managed sidecar with no owning media file." },
-);
 
 /** Shared query envelope for the list and the export: paging, projection, filters and sorting. */
 const OrphanSidecarsQuerySchema = listQuerySchema({
