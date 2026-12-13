@@ -186,6 +186,7 @@
 
 ### Performance
 
+- **The host allow-list parses the host in one pass** – match **−21%**, no-match −27%, malformed ports −41% when allowed hosts are configured, with 30,116 identical decisions.
 - **Compat path filling splits its template once** – **−53%** per moved request with one parameter, −47% with two, over 161 legacy routes, with identical encoded paths.
 - **Origin decisions are memoized across requests** – same-URL warm checks **−52%**, distinct-query URLs **−70%**, no-Origin requests **−71%**, invalidated on any settings write with 154 identical verdict rows.
 - **Compression decides synchronously when it does not compress** – small responses **−64…−204 ns**, returned `Response` bails −46…−307 ns, with a byte-identical 25-case header/body matrix; deduplicated followers now clone the shared response before the leader is finalized.

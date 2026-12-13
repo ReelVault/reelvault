@@ -24,53 +24,54 @@ function isValidPort(value: string, start: number): boolean {
 	return true;
 }
 
-function hasRefusedHostChar(value: string): boolean {
-	for (let index = 0; index < value.length; index++) {
-		const code = value.charCodeAt(index);
-		if (code <= 32 || code === 35 || code === 47 || code === 63 || code === 64 || code === 92) return true;
+/** Whether the tail after the host span is empty, or `:` plus a valid port (bracketed form also needs a non-empty host span). */
+function hasValidHostTail(value: string, bracketed: boolean, end: number): boolean {
+	const length = value.length;
+	if (bracketed) {
+		if (end === length || end <= 1) return false;
+
+		return end + 1 === length || (value.charCodeAt(end + 1) === 58 && isValidPort(value, end + 2));
 	}
 
-	return false;
-}
-
-/** The `[start, end)` span of the host name inside a Host header: inside IPv6 brackets, else before the port colon. */
-function hostBounds(value: string): { start: number; end: number } | undefined {
-	if (value.charCodeAt(0) === 91) {
-		const close = value.indexOf("]");
-		if (close <= 1) return undefined;
-		if (close + 1 < value.length && (value.charCodeAt(close + 1) !== 58 || !isValidPort(value, close + 2))) return undefined;
-
-		return { start: 1, end: close };
-	}
-
-	const colon = value.indexOf(":");
-	if (colon === -1) return { start: 0, end: value.length };
-	if (!isValidPort(value, colon + 1)) return undefined;
-
-	return colon === 0 ? undefined : { start: 0, end: colon };
+	return end !== 0 && (end === length || isValidPort(value, end + 1));
 }
 
 /**
  * The host name a Host header names: no port, no IPv6 brackets, lower case.
- * Parsed by index scan instead of `new URL` per request. Space and the URL
- * delimiters `/ ? # \` and userinfo `@` are refused, as are a malformed
- * bracket pair and a non-numeric or out-of-range port — the cases `new URL`
- * threw on. A trailing dot is kept, like the URL hostname.
+ * One scan over the host span — to the closing bracket in bracketed form,
+ * else to the port colon — checks refused chars, stray brackets and upper
+ * case together. Refused chars in the tail need no separate check: the
+ * bracket suffix must be `:` plus a valid port and the plain tail must be a
+ * valid port, and every refused char is a non-digit there. Parsed by index
+ * scan instead of `new URL` per request. Space and the URL delimiters
+ * `/ ? # \` and userinfo `@` are refused, as are a malformed bracket pair
+ * and a non-numeric or out-of-range port — the cases `new URL` threw on.
+ * A trailing dot is kept, like the URL hostname.
  */
 function hostNameOfHeader(value: string): string | undefined {
-	if (value.length === 0 || hasRefusedHostChar(value)) return undefined;
+	const length = value.length;
+	if (length === 0) return undefined;
 
-	const bounds = hostBounds(value);
-	if (!bounds) return undefined;
+	const bracketed = value.charCodeAt(0) === 91;
+	const start = bracketed ? 1 : 0;
+	const terminator = bracketed ? 93 : 58;
 
+	let end = length;
 	let hasUpperCase = false;
-	for (let index = bounds.start; index < bounds.end; index++) {
+	for (let index = start; index < length; index++) {
 		const code = value.charCodeAt(index);
-		if (code === 91 || code === 93) return undefined;
+		if (code === terminator) {
+			end = index;
+			break;
+		}
+		if (code <= 32 || code === 35 || code === 47 || code === 63 || code === 64 || code === 92 || code === 91 || code === 93)
+			return undefined;
 		if (code >= 65 && code <= 90) hasUpperCase = true;
 	}
 
-	const hostName = value.slice(bounds.start, bounds.end);
+	if (!hasValidHostTail(value, bracketed, end)) return undefined;
+
+	const hostName = value.slice(start, end);
 
 	return hasUpperCase ? hostName.toLowerCase() : hostName;
 }
