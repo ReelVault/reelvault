@@ -122,6 +122,32 @@ describe("RealtimeService delivery", () => {
 	});
 });
 
+describe("RealtimeService shutdown", () => {
+	test("shutdown closes every live connection and leaves none registered", () => {
+		const first = recordingSocket();
+		const second = recordingSocket();
+		service.register({ connectionId: "conn-1", userId: "user-1", socket: first.socket });
+		service.register({ connectionId: "conn-2", userId: "user-2", socket: second.socket });
+
+		service.shutdown();
+
+		expect(first.closes).toEqual([{ code: 1001, reason: "Server shutdown" }]);
+		expect(second.closes).toEqual([{ code: 1001, reason: "Server shutdown" }]);
+		expect(service.getConnectedCount()).toBe(0);
+	});
+
+	test("a connection registered after shutdown is refused before it is tracked", () => {
+		const late = recordingSocket();
+		service.shutdown();
+
+		service.register({ connectionId: "conn-late", userId: "user-1", socket: late.socket });
+
+		expect(late.closes).toEqual([{ code: 1001, reason: "Server shutdown" }]);
+		expect(late.messages).toEqual([]);
+		expect(service.getConnectedCount()).toBe(0);
+	});
+});
+
 describe("RealtimeService presence", () => {
 	test("isUserOnline reflects live connections and drops with the last socket", () => {
 		const first = recordingSocket();

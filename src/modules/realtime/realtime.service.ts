@@ -101,6 +101,7 @@ export class RealtimeService {
 	private sweepTimer: RecurringTimer | null = null;
 	private authorizer: ConnectionAuthorizer | null = null;
 	private sweepTicks = 0;
+	private shuttingDown = false;
 
 	/**
 	 * `now` is a seam for the bounded replay window; production uses the wall
@@ -114,6 +115,8 @@ export class RealtimeService {
 	}
 
 	register(input: ClientConnectionInput): void {
+		if (this.shuttingDown) input.socket.close?.(1001, "Server shutdown");
+		if (this.shuttingDown) return;
 		// A socket over the cap is closed before it enters any index. Rejecting
 		// here is cheaper than tracking an unbounded number of connections.
 		if (this.registry.count() >= MAX_REALTIME_CONNECTIONS || this.registry.countByUser(input.userId) >= MAX_REALTIME_CONNECTIONS_PER_USER) {
@@ -407,12 +410,10 @@ export class RealtimeService {
 	}
 
 	shutdown(): void {
+		this.shuttingDown = true;
 		this.sweepTimer?.stop();
 		this.sweepTimer = null;
-
-		for (const conn of this.registry.getAll()) {
-			conn.close(1001, "Server shutdown");
-		}
+		this.disconnectWhere([...this.registry.getAll()], "Server shutdown", 1001);
 	}
 
 	/** Control frames use the same wire shape as before; only `seq` varies by caller. */
@@ -591,10 +592,10 @@ export class RealtimeService {
 		this.sendOne(connection, this.resyncFrame("resync.reset", connection.lastReplayedSeq, "gap"), at);
 	}
 
-	private disconnectWhere(connections: ClientConnection[], reason: string): number {
+	private disconnectWhere(connections: ClientConnection[], reason: string, code = 4001): number {
 		let closed = 0;
 		for (const conn of connections) {
-			conn.close(4001, reason);
+			conn.close(code, reason);
 			this.unregister(conn.connectionId);
 			closed++;
 		}
