@@ -3,7 +3,7 @@ import type { GenreFilters, GenreSorting } from "@reelvault/sdk/common";
 import { desc, eq, isNotNull } from "drizzle-orm";
 import { serverConstants } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { findOffsetPage, findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
@@ -130,6 +130,33 @@ describe("findPageWithQueryMap", () => {
 			queryMap: genreQueryMap,
 			query: { limit: 2, page: 1, fields: "name" },
 			findMany: (params) => genres.findMany(params),
+		});
+
+		expect(page).toEqual({
+			page: 1,
+			limit: 2,
+			total: 9,
+			totalPages: 5,
+			data: [{ name: "Genre 01" }, { name: "Genre 02" }],
+			hasMore: true,
+			nextCursor: "eyJ2IjoxLCJpZCI6ImcyIn0",
+		});
+	});
+
+	test("projects each row through the offset fields and strips the cursor id", async () => {
+		await seedGenres();
+
+		const all = Array.from({ length: 9 }, (_, index) => ({
+			id: `g${index + 1}`,
+			name: `Genre ${String(index + 1).padStart(2, "0")}`,
+			stableKey: `gs${index + 1}`,
+		}));
+		const page = await findPageWithQueryMap({
+			access: genres,
+			queryMap: genreQueryMap,
+			query: { limit: 2, page: 1, fields: "name" },
+			findMany: async (params) =>
+				all.slice(params.offset ?? 0, (params.offset ?? 0) + (params.limit ?? all.length)).map((row) => applyFields(row, params.fields)),
 		});
 
 		expect(page).toEqual({

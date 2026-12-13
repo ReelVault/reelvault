@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyFields, includesField, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, includesField, type ParsedFieldsConfig, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { checkProperty, custom } from "../../../../../tests/helpers/property.helper";
 
 describe("parseFields limits", () => {
@@ -96,6 +96,37 @@ describe("parseFields reserved names", () => {
 	);
 });
 
+describe("applyFields with a maskless config", () => {
+	test("reuses the mask it builds for the next row", () => {
+		const config: ParsedFieldsConfig<"title,genres.id,id"> = {
+			fields: ["title", "genres.id", "id"],
+			relations: { genres: ["id"] },
+			__original: undefined,
+		};
+
+		expect(
+			applyFields({ id: "m1", title: "Matrix", overview: "hidden", genres: [{ id: "g1", name: "Sci-Fi", slug: "sci-fi" }] }, config),
+		).toEqual({ title: "Matrix", genres: [{ id: "g1" }], id: "m1" });
+		expect(config._mask).toEqual({ title: true, genres: { id: true }, id: true });
+
+		const mask = config._mask;
+		expect(
+			applyFields({ id: "m2", title: "Alien", overview: "hidden", genres: [{ id: "g2", name: "Horror", slug: "horror" }] }, config),
+		).toEqual({
+			title: "Alien",
+			genres: [{ id: "g2" }],
+			id: "m2",
+		});
+		expect(config._mask).toBe(mask);
+	});
+
+	test("returns the row untouched for an empty config", () => {
+		const config: ParsedFieldsConfig = { fields: [], relations: {}, __original: undefined };
+
+		expect(applyFields({ id: "m1", title: "Matrix" }, config)).toEqual({ id: "m1", title: "Matrix" });
+	});
+});
+
 describe("includesField", () => {
 	test("loads all relations when no projection was requested", () => {
 		expect(includesField(undefined, "genres")).toBeTrue();
@@ -106,6 +137,18 @@ describe("includesField", () => {
 
 		expect(includesField(fields, "genres")).toBeTrue();
 		expect(includesField(fields, "images")).toBeFalse();
+	});
+
+	test("reuses the field set it builds for a setless config", () => {
+		const config: ParsedFieldsConfig = { fields: ["id", "genres.id"], relations: { genres: ["id"] }, __original: undefined };
+
+		expect(includesField(config, "genres")).toBeTrue();
+		expect([...(config._fieldSet ?? [])].toSorted()).toEqual(["genres.*", "genres.id", "id"]);
+
+		const fieldSet = config._fieldSet;
+		expect(includesField(config, "images")).toBeFalse();
+		expect(includesField(config, "id")).toBeTrue();
+		expect(config._fieldSet).toBe(fieldSet);
 	});
 });
 

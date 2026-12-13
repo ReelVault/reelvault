@@ -120,7 +120,15 @@ export function applyFields(data: object, config?: ParsedFieldsConfig): unknown 
 	// No fields defined — return the original (SDK default behaviour)
 	if (!config?.fields || config.fields.length === 0) return data;
 
-	const mask = config._mask ?? buildFieldMask(config.fields.map((field) => field.split(".")));
+	// A maskless config (an offset page gains `id` after parsing) memoises
+	// its mask back so later rows on the same page reuse it. Parsed
+	// wrappers are per-call and parsed configs always carry a mask, so
+	// this write never reaches the shared cache entry.
+	let mask = config._mask;
+	if (!mask) {
+		mask = buildFieldMask(config.fields.map((field) => field.split(".")));
+		config._mask = mask;
+	}
 
 	return pickData(data, mask);
 }
@@ -128,7 +136,12 @@ export function applyFields(data: object, config?: ParsedFieldsConfig): unknown 
 export function includesField<F extends string>(config: ParsedFieldsConfig<F> | undefined, field: string): boolean {
 	if (!config?.fields.length) return true;
 
-	const fieldSet = config._fieldSet instanceof Set ? config._fieldSet : buildFieldSet(config.fields);
+	// Same memo as applyFields: a setless config keeps the set built here.
+	let fieldSet = config._fieldSet;
+	if (!(fieldSet instanceof Set)) {
+		fieldSet = buildFieldSet(config.fields);
+		config._fieldSet = fieldSet;
+	}
 
 	return fieldSet.has(field) || fieldSet.has(`${field}.*`);
 }
