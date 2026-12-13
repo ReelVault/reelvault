@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BunFile, file, write } from "bun";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
+import { CancellationError } from "./cancellation.utils";
 import { createSemaphore, mapConcurrent, PromiseTimeoutError, raceWithAbort, waitForFile, withTimeoutIfThenable } from "./promise.utils";
 
 describe("mapConcurrent", () => {
@@ -481,7 +482,7 @@ describe("createSemaphore", () => {
 		const queued = sem.acquire(controller.signal);
 		controller.abort();
 
-		await expect(queued).rejects.toMatchObject({ name: "CancellationError" });
+		await expect(queued).rejects.toThrow(CancellationError);
 		sem.release();
 	});
 
@@ -490,7 +491,7 @@ describe("createSemaphore", () => {
 		const controller = new AbortController();
 		controller.abort();
 
-		await expect(sem.acquire(controller.signal)).rejects.toMatchObject({ name: "CancellationError" });
+		await expect(sem.acquire(controller.signal)).rejects.toThrow(CancellationError);
 		expect(sem.activeCount).toBe(0);
 	});
 
