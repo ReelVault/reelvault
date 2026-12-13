@@ -2,6 +2,7 @@ import type { PaginationQuery } from "@reelvault/sdk/common";
 import { and, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
 import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
@@ -121,10 +122,13 @@ export const sessionsRepository = {
 	},
 
 	/** Ends every session of the user except the caller's; returns the ids of the unexpired sessions ended, for revocation events. Expired rows are deleted too but not returned: they can no longer authenticate, so no socket is told about them. */
-	async deleteOtherSessions({ userId, currentSessionId }: { userId: string; currentSessionId: string }): Promise<string[]> {
+	async deleteOtherSessions(
+		{ userId, currentSessionId }: { userId: string; currentSessionId: string },
+		tx?: DatabaseTransaction,
+	): Promise<string[]> {
 		const now = new Date();
 		const deleted = await databaseFactory
-			.getClient()
+			.getClient({ tx })
 			.delete(sessionsRepository.table)
 			.where(and(eq(sessionsRepository.table.userId, userId), ne(sessionsRepository.table.id, currentSessionId)))
 			.returning({ id: sessionsRepository.table.id, expiresAt: sessionsRepository.table.expiresAt });
@@ -162,9 +166,9 @@ export const sessionsRepository = {
 	},
 
 	/** Ends one session of a user; false when the user has no such session. */
-	async deleteForUser({ userId, sessionId }: { userId: string; sessionId: string }): Promise<boolean> {
+	async deleteForUser({ userId, sessionId }: { userId: string; sessionId: string }, tx?: DatabaseTransaction): Promise<boolean> {
 		const deleted = await databaseFactory
-			.getClient()
+			.getClient({ tx })
 			.delete(sessionsRepository.table)
 			.where(and(eq(sessionsRepository.table.id, sessionId), eq(sessionsRepository.table.userId, userId)))
 			.returning({ id: sessionsRepository.table.id });
@@ -173,11 +177,11 @@ export const sessionsRepository = {
 	},
 
 	/** Ends every session of the listed users; returns how many were ended. */
-	async deleteForUsers(userIds: readonly string[]): Promise<number> {
+	async deleteForUsers(userIds: readonly string[], tx?: DatabaseTransaction): Promise<number> {
 		if (userIds.length === 0) return 0;
 
 		const deleted = await databaseFactory
-			.getClient()
+			.getClient({ tx })
 			.delete(sessionsRepository.table)
 			.where(inArray(sessionsRepository.table.userId, [...userIds]))
 			.returning({ id: sessionsRepository.table.id });

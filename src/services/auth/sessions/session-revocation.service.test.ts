@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
 import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../../tests/helpers/rows.fixture";
@@ -15,7 +17,14 @@ import {
 
 const db = useTestDatabase();
 
+const stubs: Array<{ restore(): void }> = [];
+
+function restoreStubs(): void {
+	for (const stub of stubs.splice(0)) stub.restore();
+}
+
 afterEach(() => {
+	restoreStubs();
 	unregisterSocketDoubles();
 	invalidateSessionCache();
 });
@@ -253,5 +262,79 @@ describe("ending the sessions of a password change", () => {
 		await getOrSetSession("token-2", readSession);
 
 		expect(reads).toBe(2);
+	});
+});
+
+describe("failed push device removal during revocation", () => {
+	test("ending every session of a user leaves the sessions in place when the push devices cannot be removed", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), { id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) });
+		await insertPushDevices(db.client(), pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"));
+		const failure = new Error("push devices unavailable");
+		stubs.push(
+			stubMethod(pushDevicesRepository, "deleteForUsers", () => {
+				throw failure;
+			}),
+		);
+
+		await expect(revokeUserSessions(["user-1"])).rejects.toBe(failure);
+
+		expect((await selectSessions(db.client())).map((row) => row.id)).toEqual(["s-1"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a"]);
+
+		restoreStubs();
+		await revokeUserSessions(["user-1"]);
+
+		expect(await selectSessions(db.client())).toEqual([]);
+		expect(await selectPushDevices(db.client())).toEqual([]);
+	});
+
+	test("ending the other sessions of a user leaves them in place when the push devices cannot be removed", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), [
+			{ id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) },
+			{ id: "s-2", userId: "user-1", token: "token-2", expiresAt: new Date(Date.now() + 60_000) },
+		]);
+		await insertPushDevices(db.client(), pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"));
+		const failure = new Error("push devices unavailable");
+		stubs.push(
+			stubMethod(pushDevicesRepository, "deleteForUsers", () => {
+				throw failure;
+			}),
+		);
+
+		await expect(revokeOtherUserSessions({ userId: "user-1", currentSessionId: "s-1" })).rejects.toBe(failure);
+
+		expect((await selectSessions(db.client())).map((row) => row.id).toSorted()).toEqual(["s-1", "s-2"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a"]);
+
+		restoreStubs();
+		await revokeOtherUserSessions({ userId: "user-1", currentSessionId: "s-1" });
+
+		expect((await selectSessions(db.client())).map((row) => row.id)).toEqual(["s-1"]);
+		expect(await selectPushDevices(db.client())).toEqual([]);
+	});
+
+	test("ending one session of a user leaves it in place when the push devices cannot be removed", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), { id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) });
+		await insertPushDevices(db.client(), pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"));
+		const failure = new Error("push devices unavailable");
+		stubs.push(
+			stubMethod(pushDevicesRepository, "deleteForUsers", () => {
+				throw failure;
+			}),
+		);
+
+		await expect(revokeUserSession("user-1", "s-1")).rejects.toBe(failure);
+
+		expect((await selectSessions(db.client())).map((row) => row.id)).toEqual(["s-1"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a"]);
+
+		restoreStubs();
+
+		expect(await revokeUserSession("user-1", "s-1")).toBe(true);
+		expect(await selectSessions(db.client())).toEqual([]);
+		expect(await selectPushDevices(db.client())).toEqual([]);
 	});
 });

@@ -72,11 +72,11 @@ export const pushDevicesRepository = {
 	},
 
 	/** Removes every device of the listed accounts. Returns how many were removed. */
-	async deleteForUsers(userIds: readonly string[]): Promise<number> {
+	async deleteForUsers(userIds: readonly string[], tx?: DatabaseTransaction): Promise<number> {
 		if (userIds.length === 0) return 0;
 
 		const deleted = await databaseFactory
-			.getClient()
+			.getClient({ tx })
 			.delete(pushDevices)
 			.where(inArray(pushDevices.userId, [...userIds]))
 			.returning({ id: pushDevices.id });

@@ -3,6 +3,7 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 
 /**
@@ -14,7 +15,12 @@ import { apiKeysService } from "@/services/admin/access/api-keys.service";
  * its device goes with the session.
  */
 export async function revokeUserSessions(userIds: string[]): Promise<number> {
-	const [revoked] = await Promise.all([sessionsRepository.deleteForUsers(userIds), pushDevicesRepository.deleteForUsers(userIds)]);
+	const revoked = await unitOfWorkRepository.run(async (tx) => {
+		const ended = await sessionsRepository.deleteForUsers(userIds, tx);
+		await pushDevicesRepository.deleteForUsers(userIds, tx);
+
+		return ended;
+	});
 	invalidateSessionCache();
 	apiKeysService.invalidateAuthenticateCache();
 	// A stream outlives the cookie that started it: a cast receiver holding a link keeps pulling segments
@@ -35,10 +41,12 @@ export async function revokeUserSessions(userIds: string[]): Promise<number> {
  * The user's push devices go too, the caller's included: the phones behind the ended sessions cannot be told apart from it.
  */
 export async function revokeOtherUserSessions({ userId, currentSessionId }: { userId: string; currentSessionId: string }): Promise<void> {
-	const [revokedSessionIds] = await Promise.all([
-		sessionsRepository.deleteOtherSessions({ userId, currentSessionId }),
-		pushDevicesRepository.deleteForUsers([userId]),
-	]);
+	const revokedSessionIds = await unitOfWorkRepository.run(async (tx) => {
+		const ended = await sessionsRepository.deleteOtherSessions({ userId, currentSessionId }, tx);
+		await pushDevicesRepository.deleteForUsers([userId], tx);
+
+		return ended;
+	});
 	cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds: revokedSessionIds });
 }
 
@@ -88,8 +96,12 @@ function cleanUpEndedSessions({
  * go only when a session was actually ended, for the same reason as in {@link revokeOtherUserSessions}.
  */
 export async function revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
-	const revoked = await sessionsRepository.deleteForUser({ userId, sessionId });
-	if (revoked) await pushDevicesRepository.deleteForUsers([userId]);
+	const revoked = await unitOfWorkRepository.run(async (tx) => {
+		const ended = await sessionsRepository.deleteForUser({ userId, sessionId }, tx);
+		if (ended) await pushDevicesRepository.deleteForUsers([userId], tx);
+
+		return ended;
+	});
 	invalidateSessionCache();
 	realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
 	realtimeService.disconnectAuthSession(sessionId);
