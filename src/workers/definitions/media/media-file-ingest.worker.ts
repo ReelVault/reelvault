@@ -71,6 +71,30 @@ async function recordIngestSkip(
 	};
 }
 
+interface LibraryPolicyArrays {
+	entries: LibraryPathPolicies[];
+	paths: string[];
+}
+
+/**
+ * Policy arrays cached per library object identity. Production libraries come
+ * from the identity-stable ingest cache, so every ingest task on one library
+ * reuses the same arrays (and the processor's dedupe tokens) instead of
+ * rebuilding them per file; a freshly loaded library is a new object and
+ * rebuilds. The library object itself is never mutated by these reads.
+ */
+const policyArraysByLibrary = new WeakMap<LocalLibraryWithRelations, LibraryPolicyArrays>();
+
+function libraryPolicyArrays(library: LocalLibraryWithRelations): LibraryPolicyArrays {
+	let cached = policyArraysByLibrary.get(library);
+	if (!cached) {
+		cached = { entries: libraryPathPolicyEntries(library), paths: library.paths.map((path) => path.path) };
+		policyArraysByLibrary.set(library, cached);
+	}
+
+	return cached;
+}
+
 /**
  * The policy fields of this task's already-loaded library, in the shape
  * recognition and the NFO locator resolve per file. Snapshot semantics: taken
@@ -109,12 +133,13 @@ export async function ingestMediaFileTask(
 		assertFound(library, "Library", data.libraryId);
 
 		const taskScheduling = toTaskSchedulingOptions(orchestration);
+		const policyArrays = libraryPolicyArrays(library);
 		const mediaFile = await dependencies.processFile(data.libraryType, data.filePath, true, {
 			signal: context.signal,
 			scheduling: taskScheduling,
 			libraryId: data.libraryId,
-			libraryPaths: library.paths.map((path) => path.path),
-			pathPolicyEntries: libraryPathPolicyEntries(library),
+			libraryPaths: policyArrays.paths,
+			pathPolicyEntries: policyArrays.entries,
 		});
 		if (!mediaFile) {
 			if (data.fromFinding) await dependencies.deleteScanFinding(data.libraryId, data.filePath);

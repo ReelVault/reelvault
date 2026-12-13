@@ -287,6 +287,81 @@ describe("media-file-ingest worker: threaded policy entries", () => {
 	});
 });
 
+describe("media-file-ingest worker: cached policy arrays", () => {
+	test("tasks on the same loaded library reuse the same policy and path arrays", async () => {
+		const capturedEntries: unknown[] = [];
+		const capturedPaths: unknown[] = [];
+		const library = createMockLibrary({
+			recognitionStrategy: "movies_first",
+			nfoLookupDepth: 4,
+			paths: [
+				{
+					id: "path-1",
+					libraryId: "library-1",
+					stableKey: "stable-1",
+					path: "/media/movies",
+					isActive: true,
+					metadataStorageMode: null,
+					recognitionStrategy: "name_only",
+					nfoLookupDepth: 2,
+					createdAt: new Date(0),
+					updatedAt: new Date(0),
+				},
+				{
+					id: "path-2",
+					libraryId: "library-1",
+					stableKey: "stable-2",
+					path: "/media/disabled",
+					isActive: false,
+					metadataStorageMode: null,
+					createdAt: new Date(0),
+					updatedAt: new Date(0),
+				},
+			],
+		});
+		const dependencies: MediaFileIngestTaskDependencies = {
+			findLibrary: () => Promise.resolve(library),
+			processFile: (_type, _filePath, _skipExistingLookup, options) => {
+				capturedEntries.push(options?.pathPolicyEntries);
+				capturedPaths.push(options?.libraryPaths);
+
+				return Promise.resolve(createMockProcessedFile({ metadataId: "metadata-1" }));
+			},
+			upsertScanFinding: () => Promise.resolve(),
+			deleteScanFinding: () => Promise.resolve(),
+			createMediaFile: () => Promise.resolve({ mediaFile: { id: "media-1" }, created: true }),
+			findMediaByPaths: () => Promise.resolve([]),
+			saveSidecars: () => Promise.resolve(),
+			emitMediaDiscovered: () => Promise.resolve(),
+			emitMediaIdentified: () => Promise.resolve(),
+			enqueueAnalysis: () => Promise.resolve({ id: "analysis-1" }),
+			enqueueTrickplayGeneration: () => Promise.resolve({ id: "trickplay-1" }),
+		};
+
+		// awaits: sequential — the second task must observe the first task's cached arrays
+		await ingestMediaFileTask({ libraryId: "library-1", libraryType: "movie", filePath: "/media/movies/movie.mkv" }, {}, dependencies);
+		await ingestMediaFileTask({ libraryId: "library-1", libraryType: "movie", filePath: "/media/movies/other.mkv" }, {}, dependencies);
+
+		expect(capturedEntries[1]).toBe(capturedEntries[0]);
+		expect(capturedPaths[1]).toBe(capturedPaths[0]);
+		expect(capturedPaths[0]).toEqual(["/media/movies", "/media/disabled"]);
+		expect(capturedEntries[0]).toEqual([
+			{
+				id: "path-1",
+				libraryId: "library-1",
+				path: "/media/movies",
+				isActive: true,
+				recognitionStrategy: "name_only",
+				nfoLookupDepth: 2,
+				nfoCaseInsensitive: null,
+				libraryRecognitionStrategy: "movies_first",
+				libraryNfoLookupDepth: 4,
+				libraryNfoCaseInsensitive: null,
+			},
+		]);
+	});
+});
+
 describe("media-file-ingest worker: scan finding on failure", () => {
 	test("keeps the scan finding when the media file cannot be persisted", async () => {
 		const harness = createMultiEpisodeHarness();
