@@ -6,6 +6,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
 import { mediaFilesRefreshAllWorker } from "@/workers/definitions/media/media-files-refresh-all.worker";
 import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { workerService } from "@/workers/worker.service";
@@ -601,6 +602,16 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(response.status).toBe(200);
 	expect(response.headers.get("deprecation")).toBe("true");
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
+});
+
+test("the 1.6 trickplay generate answers from the media-file path", async () => {
+	const cookie = await signInLegacyAdmin("admin-trickplay", "profile-admin-trickplay", "admin-trickplay-test");
+	stubs.push(stubMethod(trickplayAdminService, "enqueueGeneration", async () => ({ operationId: "op-legacy" })));
+
+	const response = await legacy("POST", "/admin/trickplay/generate/m-1", undefined, cookie);
+
+	expect(response.status).toBe(202);
+	expect(await response.json()).toMatchObject({ operationId: "op-legacy" });
 });
 
 test("the 1.6 backup upload reaches the merged backups route as multipart", async () => {

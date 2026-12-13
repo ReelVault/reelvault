@@ -1,6 +1,5 @@
 import {
 	DerivativesSummarySchema,
-	OperationQueuedResponseSchema,
 	PluginArtifactStatsSchema,
 	TrickplayDeleteResultSchema,
 	TrickplayOrphanDeleteRequestSchema,
@@ -16,7 +15,7 @@ import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
 import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
-import { MediaFileIdParams, OperationIdParams } from "@/api/schemas/common/route-params.schema";
+import { OperationIdParams } from "@/api/schemas/common/route-params.schema";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
@@ -46,30 +45,6 @@ export const adminTrickplayRoutes = adminShell()
 		},
 		detail: { description: "Artifact rows per owner (core or plugin) and kind, for the storage overview." },
 	})
-	.delete(
-		"/media-files/:mediaFileId/trickplay",
-		async ({ params, actor }) => {
-			const result = { ...(await trickplayAdminService.deletePreviews([params.mediaFileId])), dryRun: false };
-			recordAuditSafe(
-				{
-					action: "delete",
-					resourceType: "trickplay",
-					resourceId: params.mediaFileId,
-					summary: `${result.artifacts} trickplay artifact(s) removed`,
-					context: actor,
-				},
-				trickplayAuditLogger,
-			);
-
-			return result;
-		},
-		{
-			rateLimit: routeLimit("admin-trickplay-media-delete", 10),
-			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayDeleteResultSchema },
-			detail: { description: "Remove the core trickplay previews of one media file. Files without previews are left alone." },
-		},
-	)
 	.post(
 		"/trickplay/bulk-delete",
 		async ({ body, actor }) => {
@@ -99,23 +74,6 @@ export const adminTrickplayRoutes = adminShell()
 			}),
 			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayDeleteResultSchema },
 			detail: { description: "Remove the core trickplay previews of up to 500 media files at once." },
-		},
-	)
-	.post(
-		"/media-files/:mediaFileId/trickplay",
-		async ({ params, status }) => {
-			const { operationId } = await trickplayAdminService.enqueueGeneration(params.mediaFileId);
-
-			return status(202, { success: true, operationId, status: "pending" as const });
-		},
-		{
-			rateLimit: routeLimit("admin-trickplay-generate", 10),
-			params: MediaFileIdParams,
-			response: {
-				...ROUTE_ERRORS.ADMIN,
-				202: OperationQueuedResponseSchema,
-			},
-			detail: { description: "Enqueue trickplay generation for a single media file." },
 		},
 	)
 	.post(

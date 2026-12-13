@@ -6,6 +6,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { mediaService } from "@/services/media/media-files/media-files.service";
+import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { mediaFilesRefreshAllWorker } from "@/workers/definitions/media/media-files-refresh-all.worker";
 import { workerService } from "@/workers/worker.service";
@@ -361,4 +362,34 @@ test("a media file list refuses an unknown include name with validation.invalid_
 
 	expect(response.status).toBe(400);
 	expect(body.code).toBe("validation.invalid_include");
+});
+
+test("trickplay generation is queued from the media file path", async () => {
+	await signInAdmin("admin-trickplay", "profile-admin-trickplay");
+	stubs.push(stubMethod(trickplayAdminService, "enqueueGeneration", async () => ({ operationId: "op-trickplay" })));
+
+	const response = await app.handle(
+		new Request("http://localhost/media-files/m-1/trickplay", {
+			method: "POST",
+			headers: { authorization: "Bearer admin-trickplay-token", "x-profile-id": "profile-admin-trickplay" },
+		}),
+	);
+
+	expect(response.status).toBe(202);
+	expect(await response.json()).toEqual({ success: true, operationId: "op-trickplay", status: "pending" });
+});
+
+test("trickplay previews are removed from the media file path", async () => {
+	await signInAdmin("admin-trickplay-del", "profile-admin-trickplay-del");
+	stubs.push(stubMethod(trickplayAdminService, "deletePreviews", async () => ({ mediaFiles: 1, artifacts: 2 })));
+
+	const response = await app.handle(
+		new Request("http://localhost/media-files/m-1/trickplay", {
+			method: "DELETE",
+			headers: { authorization: "Bearer admin-trickplay-del-token", "x-profile-id": "profile-admin-trickplay-del" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ mediaFiles: 1, artifacts: 2, dryRun: false });
 });

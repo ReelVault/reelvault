@@ -15,6 +15,7 @@ import {
 	PlaybackArtifactSchema,
 	ReassignMediaFileSchema,
 	SetMediaMarkersSchema,
+	TrickplayDeleteResultSchema,
 	UpdateMediaFileSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -30,6 +31,7 @@ import {
 } from "@/api/schemas/media/media-file-technical.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import {
 	mediaFileActions,
 	type ResourceActionContext,
@@ -38,8 +40,12 @@ import {
 import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
 import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
+const trickplayAuditLogger = createLogger("MediaFilesTrickplayRoutes");
 
 const MEDIA_FILE_INCLUDES = ["state", "actions", "streams", "artifacts", "chapters"] as const;
 const MEDIA_FILE_INCLUDE_NAMES: ReadonlySet<string> = new Set(MEDIA_FILE_INCLUDES);
@@ -229,6 +235,49 @@ export const mediaFilesRoutes = new Elysia({
 				description:
 					"Queue a technical refresh for up to 50 media files in one request, each id reporting whether it was queued, or for all media files with `{ all: true }`, which answers the queued operation instead.",
 			},
+		},
+	)
+	.post(
+		"/:mediaFileId/trickplay",
+		async ({ params, status }) => {
+			const { operationId } = await trickplayAdminService.enqueueGeneration(params.mediaFileId);
+
+			return status(202, { success: true, operationId, status: "pending" as const });
+		},
+		{
+			adminOnly: true,
+			rateLimit: routeLimit("admin-trickplay-generate", 10),
+			params: MediaFileIdParams,
+			response: {
+				...ROUTE_ERRORS.ADMIN,
+				202: OperationQueuedResponseSchema,
+			},
+			detail: { description: "Enqueue trickplay generation for a single media file." },
+		},
+	)
+	.delete(
+		"/:mediaFileId/trickplay",
+		async ({ params, user, request }) => {
+			const result = { ...(await trickplayAdminService.deletePreviews([params.mediaFileId])), dryRun: false };
+			recordAuditSafe(
+				{
+					action: "delete",
+					resourceType: "trickplay",
+					resourceId: params.mediaFileId,
+					summary: `${result.artifacts} trickplay artifact(s) removed`,
+					context: actorContext({ user, request }),
+				},
+				trickplayAuditLogger,
+			);
+
+			return result;
+		},
+		{
+			adminOnly: true,
+			rateLimit: routeLimit("admin-trickplay-media-delete", 10),
+			params: MediaFileIdParams,
+			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayDeleteResultSchema },
+			detail: { description: "Remove the core trickplay previews of one media file. Files without previews are left alone." },
 		},
 	)
 	.get(
