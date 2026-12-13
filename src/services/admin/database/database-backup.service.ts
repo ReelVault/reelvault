@@ -1,4 +1,4 @@
-import { readdir, rename } from "node:fs/promises";
+import { rename } from "node:fs/promises";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -12,7 +12,7 @@ import { backupTargetsService } from "@/services/admin/database/backup-targets/b
 import { resolveConfinedPath } from "@/services/admin/filesystem/admin-files.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
-import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { createDirectory, readDirectoryEntries } from "@/utils/filesystem/directory.utils";
 import { deleteFile, isRegularFile, restrictToOwnerSync, statWithTimeout } from "@/utils/filesystem/file.utils";
 import { resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -20,6 +20,7 @@ import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import {
 	type AdminBackupWithManifest,
 	type BackupManifest,
+	type BackupManifestInspection,
 	type BackupManifestStatus,
 	backupManifestPath,
 	cachedBackupManifestStatus,
@@ -136,8 +137,8 @@ class DatabaseBackupService {
 		return await runSafely(this, "listBackups", async () => {
 			// awaits: sequential — the backups directory exists before it is read
 			await createDirectory(serverConfig.paths.backups);
-			const entries = await readdir(serverConfig.paths.backups, { withFileTypes: true });
-			const sqliteEntries = entries.filter((entry) => entry.isFile() && entry.name.endsWith(".sqlite"));
+			const entries = await readDirectoryEntries(serverConfig.paths.backups);
+			const sqliteEntries = entries.filter((entry) => entry.isFile && entry.name.endsWith(".sqlite"));
 			const backups = await mapConcurrent(sqliteEntries, systemResourcesService.getIoConcurrency(), async (entry) => {
 				const fullPath = join(serverConfig.paths.backups, entry.name);
 				// A retention sweep can delete a backup between readdir and stat; that file is just gone.
@@ -178,8 +179,8 @@ class DatabaseBackupService {
 	async getLatestBackupSummary(): Promise<{ createdAt: string; status: BackupManifestStatus } | null> {
 		// awaits: sequential — the backups directory exists before it is read
 		await createDirectory(serverConfig.paths.backups);
-		const entries = await readdir(serverConfig.paths.backups, { withFileTypes: true });
-		const sqliteEntries = entries.filter((entry) => entry.isFile() && entry.name.endsWith(".sqlite"));
+		const entries = await readDirectoryEntries(serverConfig.paths.backups);
+		const sqliteEntries = entries.filter((entry) => entry.isFile && entry.name.endsWith(".sqlite"));
 		const ioConcurrency = systemResourcesService.getIoConcurrency();
 		let latest: { path: string; mtimeMs: number } | undefined;
 		// Stats run in bounded waves; a wave's failures replay in entry order before
@@ -194,11 +195,15 @@ class DatabaseBackupService {
 
 					return { path, mtimeMs: stats.mtimeMs };
 				} catch (error) {
+					// A retention sweep can delete a backup between readdir and stat; that file is just gone.
+					if (isMissingFile(error)) return null;
+
 					return { error };
 				}
 			});
 
 			for (const result of probed) {
+				if (result === null) continue;
 				if ("error" in result) throw result.error;
 				if (!latest || result.mtimeMs > latest.mtimeMs) latest = result;
 			}
@@ -250,10 +255,18 @@ class DatabaseBackupService {
 		});
 	}
 
-	/** The backup file behind a download link. Names and symlinks that could leave the backups folder are refused. */
-	async findBackupFile(
-		fileName: string,
-	): Promise<{ fileName: string; path: string; sizeBytes: number; manifestStatus: BackupManifestStatus }> {
+	/**
+	 * The backup file behind a download link, with its one full manifest
+	 * inspection. Names and symlinks that could leave the backups folder are refused.
+	 */
+	async findBackupFile(fileName: string): Promise<{
+		fileName: string;
+		path: string;
+		sizeBytes: number;
+		createdAt: string;
+		manifestStatus: BackupManifestStatus;
+		inspection: BackupManifestInspection;
+	}> {
 		return await runSafely(this, "findBackupFile", async () => {
 			const fullPath = resolveBackupPath(fileName, { requireSqliteSuffix: true });
 			const real = await resolveConfinedRealPath(fullPath, [serverConfig.paths.backups]);
@@ -266,9 +279,16 @@ class DatabaseBackupService {
 
 			// awaits: sequential — the status is inspected only after the path is confined and the file is verified
 			const stats = await statWithTimeout(real.path);
-			const { status } = await inspectBackupManifest(real.path);
+			const inspection = await inspectBackupManifest(real.path);
 
-			return { fileName, path: real.path, sizeBytes: stats.size, manifestStatus: status };
+			return {
+				fileName,
+				path: real.path,
+				sizeBytes: stats.size,
+				createdAt: stats.mtime.toISOString(),
+				manifestStatus: inspection.status,
+				inspection,
+			};
 		});
 	}
 
@@ -292,8 +312,8 @@ class DatabaseBackupService {
 	private async listBackupFilesNewestFirst(): Promise<Array<{ fileName: string }>> {
 		// awaits: sequential — the backups directory exists before it is read
 		await createDirectory(serverConfig.paths.backups);
-		const entries = await readdir(serverConfig.paths.backups, { withFileTypes: true });
-		const sqliteEntries = entries.filter((entry) => entry.isFile() && entry.name.endsWith(".sqlite"));
+		const entries = await readDirectoryEntries(serverConfig.paths.backups);
+		const sqliteEntries = entries.filter((entry) => entry.isFile && entry.name.endsWith(".sqlite"));
 		const files = await mapConcurrent(sqliteEntries, systemResourcesService.getIoConcurrency(), async (entry) => {
 			try {
 				const stats = await statWithTimeout(join(serverConfig.paths.backups, entry.name));

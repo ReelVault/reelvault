@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
@@ -9,6 +10,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports } from "../../../../tests/helpers/module-mock.helper";
 import { useRestoreEnvironment } from "../../../../tests/helpers/restore-environment.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { writeBackupManifest } from "./backup-manifest.utils";
@@ -16,6 +18,20 @@ import { databaseBackupService } from "./database-backup.service";
 import { DatabaseRestoreService } from "./database-restore.service";
 
 useRestoreEnvironment();
+
+const requireModule = createRequire(import.meta.url);
+const realHashBackupFile = (requireModule("@/services/admin/database/backup-file-hash.utils") as typeof import("./backup-file-hash.utils"))
+	.hashBackupFile;
+let hashCalls = 0;
+
+// The hash is the expensive step a preview must pay only for the selected backup. Count it without changing what it computes.
+mockModuleWithRealExports("@/services/admin/database/backup-file-hash.utils", {
+	hashBackupFile: (path: string) => {
+		hashCalls++;
+
+		return realHashBackupFile(path);
+	},
+});
 
 const db = useTestDatabase();
 const stubs: Array<{ restore(): void }> = [];
@@ -30,7 +46,7 @@ let restoreRoot = "";
 function service(activeStreams = 0): DatabaseRestoreService {
 	return new DatabaseRestoreService(
 		() => activeStreams,
-		() => FREE_BYTES,
+		async () => FREE_BYTES,
 	);
 }
 
@@ -83,6 +99,13 @@ async function seedBackup(
 	await writeBackupManifest(backupPath, { migrationTags });
 
 	return BACKUP_NAME;
+}
+
+/** A second retained backup, with its own manifest, that a preview of the first must never need to hash. */
+async function seedSecondBackup(): Promise<void> {
+	const otherPath = join(backupsDir, "other.sqlite");
+	db.sqlite().run(`VACUUM INTO '${otherPath}'`);
+	await writeBackupManifest(otherPath, {});
 }
 
 async function corruptChecksum(fileName: string): Promise<void> {
@@ -235,6 +258,40 @@ describe("DatabaseRestoreService.preview", () => {
 		await expect(
 			service().preview(fileName, backupsDir, "reelvault.sqlite", { pathRemap: [{ from: "old/movies", to: "/new" }] }),
 		).rejects.toMatchObject({ code: "database.restore_invalid_path_mapping", params: { reason: "not_absolute" } });
+	});
+});
+
+describe("DatabaseRestoreService.preview hashing and free space", () => {
+	test("previews the selected backup without hashing the other retained backups", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+		await seedSecondBackup();
+		const hashesBefore = hashCalls;
+
+		const preview = await service().preview(fileName, backupsDir, "reelvault.sqlite");
+
+		expect(preview.fileName).toBe(fileName);
+		expect(hashCalls - hashesBefore).toBe(1);
+	});
+
+	test("refuses a preview whose free-space reading never settles at the deadline", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+		const hanging = new DatabaseRestoreService(
+			() => 0,
+			() =>
+				new Promise<never>(() => {
+					// Never settles: the deadline must cut the reading off.
+				}),
+			20,
+		);
+
+		await expect(hanging.preview(fileName, backupsDir, "reelvault.sqlite")).rejects.toMatchObject({
+			category: "internal",
+			cause: { name: "PromiseTimeoutError" },
+		});
 	});
 });
 

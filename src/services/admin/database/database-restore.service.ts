@@ -1,4 +1,3 @@
-import { statfsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AdminDatabaseRestoreResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
@@ -8,12 +7,13 @@ import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { detachedSpawn } from "@/services/updates/install/restart.scheduler";
 import { requestApplicationRestart } from "@/system/shutdown.service";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { statfsWithTimeout, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
-import { type BackupManifestInspection, inspectBackupManifest } from "./backup-manifest.utils";
+import type { BackupManifestInspection } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
 import { databaseMaintenanceService } from "./database-maintenance.service";
 import { publishMaintenanceProgress } from "./maintenance-progress.publisher";
@@ -151,8 +151,11 @@ interface RestoreValidation {
 	pathRemap: RestorePreview["pathRemap"];
 }
 
-function freeBytesAt(path: string): number {
-	const stats = statfsSync(path);
+/** One free-space reading's deadline: a dead mount must not wedge preview or freeze the event loop. */
+const RESTORE_STATFS_TIMEOUT_MS = 2_000;
+
+async function freeBytesAt(path: string): Promise<number> {
+	const stats = await statfsWithTimeout(path, RESTORE_STATFS_TIMEOUT_MS);
 
 	return stats.bavail * stats.bsize;
 }
@@ -178,14 +181,17 @@ export class DatabaseRestoreService {
 	readonly logger = createLogger("DatabaseRestoreService");
 
 	private readonly countActiveStreams: () => number;
-	private readonly getFreeBytes: (path: string) => number;
+	private readonly getFreeBytes: (path: string) => Promise<number>;
+	private readonly freeBytesTimeoutMs: number;
 
 	constructor(
 		countActiveStreams: () => number = () => streamingManager.getAllActiveSessions().length,
-		getFreeBytes: (path: string) => number = freeBytesAt,
+		getFreeBytes: (path: string) => Promise<number> = freeBytesAt,
+		freeBytesTimeoutMs: number = RESTORE_STATFS_TIMEOUT_MS,
 	) {
 		this.countActiveStreams = countActiveStreams;
 		this.getFreeBytes = getFreeBytes;
+		this.freeBytesTimeoutMs = freeBytesTimeoutMs;
 	}
 
 	/** Read-only report of what a restore would do; the live database is never opened for writing. */
@@ -329,9 +335,21 @@ export class DatabaseRestoreService {
 		dbPath: string,
 		options: RestoreOptions & { enforceGuards?: boolean | undefined },
 	): Promise<RestoreValidation> {
-		const backups = await databaseBackupService.listBackups();
-		const backup = backups.find((item) => item.fileName === fileName);
-		if (!backup) throw new DomainError("not_found", "Database backup not found", { code: "database.backup_not_found" });
+		// One confined lookup with its one full inspection, instead of the admin
+		// listing (which hashes every retained backup on a cold status cache)
+		// followed by a second inspection of the chosen file.
+		let located: Awaited<ReturnType<typeof databaseBackupService.findBackupFile>>;
+		try {
+			located = await databaseBackupService.findBackupFile(fileName);
+		} catch (error) {
+			if (error instanceof DomainError && (error.code === "admin.backup_not_found" || error.code === "admin.invalid_backup_name")) {
+				throw new DomainError("not_found", "Database backup not found", { code: "database.backup_not_found", cause: error });
+			}
+
+			throw error;
+		}
+		const backup = { fileName: located.fileName, filePath: located.path, sizeBytes: located.sizeBytes, createdAt: located.createdAt };
+		const inspection = located.inspection;
 
 		const activeStreams = this.countActiveStreams();
 		const blockedByStreams = activeStreams > 0 && options.force !== true;
@@ -344,7 +362,6 @@ export class DatabaseRestoreService {
 
 		// The manifest is checked before any file is staged or swapped. Checksum, size and migration tags
 		// must all describe the backup as it exists now; a legacy backup falls back to SQLite's check.
-		const inspection = await inspectBackupManifest(backup.filePath);
 		if (inspection.status === "invalid") {
 			throw new DomainError("validation", "Backup manifest does not match the backup file", {
 				code: "database.restore_invalid_manifest",
@@ -386,7 +403,13 @@ export class DatabaseRestoreService {
 		const mappings = validatePathRemap(options.pathRemap ?? []);
 		const plan = planPathRemap(contents.libraryRoots, mappings);
 		const requiredBytes = backup.sizeBytes * 2;
-		const availableBytes = Math.min(this.getFreeBytes(dirname(dbPath)), this.getFreeBytes(serverConfig.paths.backups));
+		// Bounded here as well as in the default reader, so an injected reader
+		// that never settles cannot wedge the preview (mirrors the other statfs seams).
+		const [dbFreeBytes, backupsFreeBytes] = await Promise.all([
+			withTimeout(this.getFreeBytes(dirname(dbPath)), this.freeBytesTimeoutMs, `statfs ${dirname(dbPath)}`),
+			withTimeout(this.getFreeBytes(serverConfig.paths.backups), this.freeBytesTimeoutMs, `statfs ${serverConfig.paths.backups}`),
+		]);
+		const availableBytes = Math.min(dbFreeBytes, backupsFreeBytes);
 
 		return {
 			backup,

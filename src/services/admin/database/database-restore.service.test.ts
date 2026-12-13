@@ -26,7 +26,14 @@ afterEach(async () => {
 	}
 });
 
-const BACKUP = { fileName: "nightly.sqlite", filePath: "/backups/nightly.sqlite", sizeBytes: 1024, createdAt: "2026-10-09T10:00:00.000Z" };
+const LOCATED_BACKUP = {
+	fileName: "nightly.sqlite",
+	path: "/backups/nightly.sqlite",
+	sizeBytes: 1024,
+	createdAt: "2026-10-09T10:00:00.000Z",
+	manifestStatus: "valid" as const,
+	inspection: { status: "valid" as const },
+};
 
 /** Creates a real backup with a real manifest and stubs only the process-level restart side effects. */
 async function validBackup(): Promise<string> {
@@ -55,7 +62,7 @@ async function restore(fileName: string): Promise<unknown> {
 
 describe("DatabaseRestoreService.restore", () => {
 	test("refuses to restore while streams are active, naming how many", async () => {
-		stubs.push(stubMethod(databaseBackupService, "listBackups", () => Promise.resolve([BACKUP])));
+		stubs.push(stubMethod(databaseBackupService, "findBackupFile", () => Promise.resolve(LOCATED_BACKUP)));
 		const service = new DatabaseRestoreService(() => 2);
 
 		await expect(service.restore("nightly.sqlite", "/root", "reelvault.sqlite", "/cwd")).rejects.toMatchObject({

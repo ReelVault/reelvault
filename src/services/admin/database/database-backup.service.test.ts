@@ -293,12 +293,24 @@ describe("DatabaseBackupService latest backup summary failures", () => {
 		).resolves.toBe(timeoutFailure);
 	});
 
-	it("throws when a listed backup vanishes before its stat", async () => {
+	it("skips a listed backup that vanishes before its stat and summarizes the newest remaining one", async () => {
+		await writeSummaryBackup("vanish-old.sqlite", new Date("2026-01-01T03:04:05.000Z"));
+		const newestPath = await writeSummaryBackup("vanish-new.sqlite", new Date("2026-01-02T03:04:05.000Z"));
 		const missingFailure = Object.assign(new Error("ENOENT: no such file or directory, stat 'vanish.sqlite'"), { code: "ENOENT" });
+		statBehavior = async (path) => {
+			if (path !== newestPath) throw missingFailure;
 
-		await expect(
-			captureSummaryStatOutcome(["vanish-a.sqlite", "vanish-b.sqlite", "vanish-c.sqlite"], [{ rank: 1, error: missingFailure }]),
-		).resolves.toBe(missingFailure);
+			return await realStatWithTimeout(path);
+		};
+
+		try {
+			await expect(databaseBackupService.getLatestBackupSummary()).resolves.toEqual({
+				createdAt: "2026-01-02T03:04:05.000Z",
+				status: "legacy",
+			});
+		} finally {
+			await removeSummaryBackups(["vanish-old.sqlite", "vanish-new.sqlite"]);
+		}
 	});
 
 	it("throws the first listed backup's failure when a later backup also fails immediately", async () => {
