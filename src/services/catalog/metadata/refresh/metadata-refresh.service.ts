@@ -4,7 +4,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { mergeProviderMetadata, type ProviderContribution } from "@/plugins/capabilities/metadata-aggregator.service";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { processPersonImages } from "@/services/catalog/metadata/providers/metadata-create.utils";
+import { limitPersonImages, processPersonImages } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { applyMetadataCandidate, toMetadataCandidate } from "@/services/catalog/metadata/providers/metadata-normalization.mapper";
 import { resolveMetadataRefreshPolicy } from "@/services/policies/library-policy.service";
 import { hasEntry } from "@/utils/array/array.utils";
@@ -82,6 +82,8 @@ export interface MetadataRefreshDependencies {
 	): Promise<void>;
 	publishRefreshed(metadataId: string, correlationId?: string): void;
 	enqueueImages?: (data: ImageProcessingData, options?: { operationId?: string | undefined }) => Promise<unknown>;
+	/** Batched person-image enqueue for one refresh; absent means person images go one by one through `enqueueImages`. */
+	enqueueManyImages?: (entries: ImageProcessingData[], options?: { operationId?: string | undefined }) => Promise<unknown>;
 }
 
 interface RefreshImageScope {
@@ -225,9 +227,18 @@ export class MetadataRefreshService {
 
 		if (this.dependencies.syncCredits) {
 			const personImages = await this.dependencies.syncCredits(existing.id, providerId, metadata, lockedFields);
-			await processPersonImages(personImages, ({ personId, url }) =>
-				enqueueImages({ kind: "person", personId, urls: url }, { operationId }),
-			);
+			const enqueueManyImages = this.dependencies.enqueueManyImages;
+			if (enqueueManyImages) {
+				const limited = limitPersonImages(personImages);
+				if (limited.length > 0) {
+					const entries: ImageProcessingData[] = limited.map(({ personId, url }) => ({ kind: "person", personId, urls: url }));
+					await enqueueManyImages(entries, { operationId });
+				}
+			} else {
+				await processPersonImages(personImages, ({ personId, url }) =>
+					enqueueImages({ kind: "person", personId, urls: url }, { operationId }),
+				);
+			}
 		}
 
 		if (existing.type === "tv_show" && this.dependencies.syncSeasonsAndEpisodes) {

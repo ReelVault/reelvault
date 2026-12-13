@@ -106,3 +106,6 @@ const imageProcessingEnqueue = defineWorkerEnqueue<ImageProcessingData>(imagePro
 });
 
 export const enqueueImageProcessing = imageProcessingEnqueue.enqueue;
+
+/** Batched variant of {@link enqueueImageProcessing} — one INSERT batch instead of one per image. */
+export const enqueueManyImageProcessing = imageProcessingEnqueue.enqueueMany;

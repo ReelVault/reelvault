@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { MetadataCandidate } from "@reelvault/sdk/common";
 import { type MetadataRefreshDependencies, MetadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.service";
+import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
 
 function createDependencies(): MetadataRefreshDependencies {
 	return {
@@ -247,6 +248,109 @@ describe("metadata refresh service: child image operation", () => {
 				options: { operationId: "op-explicit-123" },
 			},
 		]);
+	});
+});
+
+describe("metadata refresh service: batched person images", () => {
+	async function refreshCrediting(credits: Array<{ personId: string; url: string }>) {
+		const batches: Array<{ entries: ImageProcessingData[]; options: { operationId?: string | undefined } | undefined }> = [];
+		const singles: unknown[] = [];
+		const dependencies = createDependencies();
+		dependencies.findMetadata = async () => ({
+			id: "movie-1",
+			type: "movie",
+			providers: [{ name: "active-provider", externalId: "m-ext-1" }],
+		});
+		dependencies.fetchProviderDetails = async (_providerId, _type, externalId) => ({
+			externalId,
+			title: "Movie",
+			releaseDate: "2024-01-01",
+		});
+		dependencies.syncCredits = async () => credits;
+		dependencies.enqueueImages = (data, options) => {
+			singles.push({ data, options });
+
+			return Promise.resolve();
+		};
+		dependencies.enqueueManyImages = (entries, options) => {
+			batches.push({ entries, options });
+
+			return Promise.resolve();
+		};
+
+		await new MetadataRefreshService(dependencies).refresh("movie-1", { correlationId: "corr-batch" });
+
+		return { batches, singles };
+	}
+
+	test("enqueues no person image when a refresh credits nobody", async () => {
+		const { batches, singles } = await refreshCrediting([]);
+
+		expect(batches).toEqual([]);
+		expect(singles).toEqual([]);
+	});
+
+	test("enqueues one credited person's image as a one-entry batch under the refresh operation", async () => {
+		const { batches, singles } = await refreshCrediting([{ personId: "person-1", url: "/actor.jpg" }]);
+
+		expect(batches).toEqual([
+			{
+				entries: [{ kind: "person", personId: "person-1", urls: "/actor.jpg" }],
+				options: { operationId: "corr-batch" },
+			},
+		]);
+		expect(singles).toEqual([]);
+	});
+
+	test("enqueues 25 credited people's images in one batch in credit order", async () => {
+		const credits = Array.from({ length: 25 }, (_, index) => ({
+			personId: `person-${index + 1}`,
+			url: `/p${index + 1}.jpg`,
+		}));
+
+		const { batches, singles } = await refreshCrediting(credits);
+
+		expect(batches).toHaveLength(1);
+		expect(batches[0]?.options).toEqual({ operationId: "corr-batch" });
+		expect(batches[0]?.entries).toHaveLength(25);
+		expect(batches[0]?.entries[0]).toEqual({ kind: "person", personId: "person-1", urls: "/p1.jpg" });
+		expect(batches[0]?.entries[12]).toEqual({ kind: "person", personId: "person-13", urls: "/p13.jpg" });
+		expect(batches[0]?.entries[24]).toEqual({ kind: "person", personId: "person-25", urls: "/p25.jpg" });
+		expect(singles).toEqual([]);
+	});
+
+	test("caps batched person images at 25 when 30 people are credited", async () => {
+		const credits = Array.from({ length: 30 }, (_, index) => ({
+			personId: `person-${index + 1}`,
+			url: `/p${index + 1}.jpg`,
+		}));
+
+		const { batches, singles } = await refreshCrediting(credits);
+
+		expect(batches).toHaveLength(1);
+		expect(batches[0]?.entries).toHaveLength(25);
+		expect(batches[0]?.entries[24]).toEqual({ kind: "person", personId: "person-25", urls: "/p25.jpg" });
+		expect(singles).toEqual([]);
+	});
+
+	test("enqueues a twice-credited person's image twice in the batch", async () => {
+		const { batches, singles } = await refreshCrediting([
+			{ personId: "person-1", url: "/actor.jpg" },
+			{ personId: "person-1", url: "/actor.jpg" },
+			{ personId: "person-2", url: "/actress.jpg" },
+		]);
+
+		expect(batches).toEqual([
+			{
+				entries: [
+					{ kind: "person", personId: "person-1", urls: "/actor.jpg" },
+					{ kind: "person", personId: "person-1", urls: "/actor.jpg" },
+					{ kind: "person", personId: "person-2", urls: "/actress.jpg" },
+				],
+				options: { operationId: "corr-batch" },
+			},
+		]);
+		expect(singles).toEqual([]);
 	});
 });
 

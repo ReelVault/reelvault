@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { serverConfig } from "@/config/server/server.config";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { enqueueImageProcessing, imageProcessingWorker, processImageTask } from "./image-processing.worker";
+import { enqueueImageProcessing, enqueueManyImageProcessing, imageProcessingWorker, processImageTask } from "./image-processing.worker";
 
 // The enqueue test reads the queued row back from the migrated test database.
 useTestDatabase();
@@ -100,5 +102,98 @@ describe("image-processing worker", () => {
 			referenceId: "person-1",
 			priority: priorities.person,
 		});
+	});
+});
+
+describe("image-processing worker: batched person enqueue", () => {
+	test("stores a batched person enqueue under one operation with each person's dedupe key, reference, priority and payload", async () => {
+		const priorities = serverConfig.workers.definitions.imageProcessing.priorities;
+		await workerOperationRepository.create({ id: "op-batch", type: "test" });
+
+		const batch = await enqueueManyImageProcessing(
+			[
+				{ kind: "person", personId: "person-1", urls: "/p1.jpg" },
+				{ kind: "person", personId: "person-2", urls: "/p2.jpg" },
+			],
+			{ operationId: "op-batch" },
+		);
+
+		expect(
+			batch.map((item) => ({
+				workerId: item.workerId,
+				operationId: item.operationId,
+				status: item.status,
+				dedupeKey: item.dedupeKey,
+				referenceType: item.referenceType,
+				referenceId: item.referenceId,
+				priority: item.priority,
+				data: item.data,
+			})),
+		).toEqual([
+			{
+				workerId: "image-processing",
+				operationId: "op-batch",
+				status: "pending",
+				dedupeKey: "image-processing_person:person-1",
+				referenceType: "person",
+				referenceId: "person-1",
+				priority: priorities.person,
+				data: '{"kind":"person","personId":"person-1","urls":"/p1.jpg"}',
+			},
+			{
+				workerId: "image-processing",
+				operationId: "op-batch",
+				status: "pending",
+				dedupeKey: "image-processing_person:person-2",
+				referenceType: "person",
+				referenceId: "person-2",
+				priority: priorities.person,
+				data: '{"kind":"person","personId":"person-2","urls":"/p2.jpg"}',
+			},
+		]);
+		expect((await workerOperationRepository.findById("op-batch"))?.totalItems).toBe(2);
+	});
+
+	test("keeps one stored job for a person credited twice in one batch", async () => {
+		await workerOperationRepository.create({ id: "op-batch", type: "test" });
+
+		await enqueueManyImageProcessing(
+			[
+				{ kind: "person", personId: "person-1", urls: "/p1.jpg" },
+				{ kind: "person", personId: "person-1", urls: "/p1.jpg" },
+				{ kind: "person", personId: "person-2", urls: "/p2.jpg" },
+			],
+			{ operationId: "op-batch" },
+		);
+
+		const listed = await workerJobRepository.listItems({ workerId: "image-processing", limit: 10, offset: 0 });
+		expect(listed.items).toHaveLength(2);
+		expect(listed.items.map((item) => item.dedupeKey ?? "").toSorted((a, b) => a.localeCompare(b))).toEqual([
+			"image-processing_person:person-1",
+			"image-processing_person:person-2",
+		]);
+		expect((await workerOperationRepository.findById("op-batch"))?.totalItems).toBe(2);
+	});
+
+	test("keeps the already-pending person job and its payload when a batch re-enqueues that person", async () => {
+		await workerOperationRepository.create({ id: "op-pre", type: "test" });
+		await workerOperationRepository.create({ id: "op-batch", type: "test" });
+		const pre = await enqueueImageProcessing({ kind: "person", personId: "person-2", urls: "/pre2.jpg" }, { operationId: "op-pre" });
+
+		await enqueueManyImageProcessing(
+			[
+				{ kind: "person", personId: "person-1", urls: "/new1.jpg" },
+				{ kind: "person", personId: "person-2", urls: "/new2.jpg" },
+				{ kind: "person", personId: "person-3", urls: "/new3.jpg" },
+			],
+			{ operationId: "op-batch" },
+		);
+
+		const storedPre = await workerJobRepository.findItem(pre.id);
+		expect(storedPre?.operationId).toBe("op-pre");
+		expect(storedPre?.status).toBe("pending");
+		expect(storedPre?.data).toBe('{"kind":"person","personId":"person-2","urls":"/pre2.jpg"}');
+		expect((await workerJobRepository.listItems({ workerId: "image-processing", limit: 10, offset: 0 })).items).toHaveLength(3);
+		expect((await workerOperationRepository.findById("op-batch"))?.totalItems).toBe(2);
 	});
 });

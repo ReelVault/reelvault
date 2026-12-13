@@ -45,11 +45,17 @@ export async function createFromProvider({
 	};
 }
 
+/** Person portraits of one title, capped at the configured per-refresh limit. */
+export function limitPersonImages(
+	personImages: ReadonlyArray<{ personId: string; url: string }>,
+): Array<{ personId: string; url: string }> {
+	return personImages.slice(0, serverConfig.application.metadataPersonImageLimit);
+}
+
 /** Fans person portraits out through the caller's processor, bounded by the configured limit and enqueue concurrency. */
 export async function processPersonImages(
 	personImages: ReadonlyArray<{ personId: string; url: string }>,
 	process: (image: { personId: string; url: string }) => Promise<unknown>,
 ): Promise<void> {
-	const limited = personImages.slice(0, serverConfig.application.metadataPersonImageLimit);
-	await mapConcurrent(limited, serverConfig.application.metadataImageEnqueueConcurrency, process);
+	await mapConcurrent(limitPersonImages(personImages), serverConfig.application.metadataImageEnqueueConcurrency, process);
 }

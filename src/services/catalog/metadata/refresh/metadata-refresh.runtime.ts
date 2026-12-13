@@ -5,7 +5,7 @@ import { mapProviderLinks, seasonEpisodesFetcher } from "@/services/catalog/cata
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { enqueueImageProcessing } from "@/workers/definitions/images/image-processing.worker";
+import { enqueueImageProcessing, enqueueManyImageProcessing } from "@/workers/definitions/images/image-processing.worker";
 import { MetadataRefreshService, type RefreshedMetadataValues } from "./metadata-refresh.service";
 import { syncSeasonsAndEpisodes } from "./season-sync.utils";
 
@@ -34,5 +34,8 @@ export const metadataRefreshService = new MetadataRefreshService({
 	publishRefreshed: (metadataId, correlationId) => pluginEventBus.publish("metadata.refreshed", { metadataId, correlationId }),
 	enqueueImages: async (data, scheduling) => {
 		await enqueueImageProcessing(data, scheduling);
+	},
+	enqueueManyImages: async (entries, scheduling) => {
+		await enqueueManyImageProcessing(entries, scheduling);
 	},
 });
