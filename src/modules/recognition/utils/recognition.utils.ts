@@ -319,8 +319,15 @@ export function extractPathProviderIds(
 	providerIds: readonly string[] = currentProviderIds(),
 ): Record<string, string> {
 	const ids: Record<string, string> = {};
-	const pattern = providerIdTagPattern(providerIds);
-	for (const part of parts.toReversed()) {
+	let pattern: RegExp | undefined;
+	// Nearest part first (reverse index order, no reversed copy). A part
+	// without an opening bracket cannot match — the tag pattern requires one
+	// of `[{(` — so it skips both the matchAll scan and the pattern build.
+	for (let index = parts.length - 1; index >= 0; index--) {
+		const part = parts[index];
+		if (part === undefined || !PROVIDER_TAG_OPEN_PATTERN.test(part)) continue;
+
+		pattern ??= providerIdTagPattern(providerIds);
 		for (const match of part.matchAll(pattern)) {
 			const provider = match.groups?.provider?.toLowerCase();
 			const id = match.groups?.id ?? "";

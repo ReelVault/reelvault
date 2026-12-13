@@ -86,7 +86,8 @@ export class FileScannerService {
 			options,
 			(path, extensions, maxDepth, signal) => scanFilesWithStats(path, extensions, maxDepth, signal),
 			(entry) => entry.filePath,
-			(entry, filePath) => ({ ...entry, filePath }),
+			// The resolved path is usually the globbed one; only copy when it differs.
+			(entry, filePath) => (entry.filePath === filePath ? entry : { ...entry, filePath }),
 		);
 	}
 

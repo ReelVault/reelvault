@@ -14,7 +14,6 @@ import {
 	type ConfinedRealPathResolver,
 	createConfinedRealPathResolver,
 	isCanonicalAbsolutePath,
-	isNormalizedRelativePath,
 	isVideoFile,
 } from "./path.utils";
 
@@ -445,19 +444,42 @@ function globJoinedPrefix(basePath: string): string | undefined {
 	return isCanonicalAbsolutePath(basePath) ? basePath : undefined;
 }
 
-/** Depth of a globbed relative path, from its separator count. */
-function globRelativeDepth(file: string): number {
+/**
+ * Depth of a globbed relative path (separator count + 1) and whether it is
+ * already normalized, from one scan: the depth test runs per file and the
+ * normalized test before the join, and both walk every character. Depth
+ * counts `/` only (the glob output separator); normalized splits on either
+ * separator, exactly as `isNormalizedRelativePath` does.
+ */
+export function globRelativeScan(file: string): { depth: number; normalized: boolean } {
 	let depth = 1;
-	for (let i = 0; i < file.length; i++) {
-		if (file.charCodeAt(i) === 47) depth++;
+	let normalized = true;
+	let start = 0;
+	for (let index = 0; index <= file.length; index++) {
+		if (index < file.length) {
+			const code = file.charCodeAt(index);
+			if (code === 47 /* / */) depth++;
+			else if (code !== 92 /* \ */) continue;
+		}
+
+		if (normalized && isUnnormalizedSegment(file, start, index - start)) normalized = false;
+		start = index + 1;
 	}
 
-	return depth;
+	return { depth, normalized };
+}
+
+/** True when the segment `file[start .. start+length)` is empty or a `.`/`..` segment. */
+function isUnnormalizedSegment(file: string, start: number, length: number): boolean {
+	if (length === 0) return true;
+	if (length === 1) return file.charCodeAt(start) === 46 /* . */;
+
+	return length === 2 && file.charCodeAt(start) === 46 /* . */ && file.charCodeAt(start + 1) === 46 /* . */;
 }
 
 /** Joins one globbed relative path under the scan root (see {@link globJoinedPrefix}). */
-function joinGlobbedPath(basePath: string, joinedPrefix: string | undefined, file: string): string {
-	if (joinedPrefix !== undefined && isNormalizedRelativePath(file)) return `${joinedPrefix}/${file}`;
+function joinGlobbedPath(basePath: string, joinedPrefix: string | undefined, file: string, normalized: boolean): string {
+	if (joinedPrefix !== undefined && normalized) return `${joinedPrefix}/${file}`;
 
 	return join(basePath, file);
 }
@@ -490,9 +512,10 @@ function startDotDotMatchPump(
 			for await (const file of glob.scan({ cwd: basePath, onlyFiles: true, dot: false, followSymlinks: true })) {
 				if (pump.stopped) break;
 				signal?.throwIfAborted();
-				if (globRelativeDepth(file) > maxDepth) continue;
+				const scan = globRelativeScan(file);
+				if (scan.depth > maxDepth) continue;
 
-				pump.matches.push(joinGlobbedPath(basePath, joinedPrefix, file));
+				pump.matches.push(joinGlobbedPath(basePath, joinedPrefix, file, scan.normalized));
 			}
 		} catch (error) {
 			pump.error = error;
@@ -549,9 +572,10 @@ async function* iterateGlob(
 		for await (const file of primaryGlob.scan({ cwd: basePath, onlyFiles: true, dot, followSymlinks: true })) {
 			if (signal?.aborted) throw signal.reason ?? new Error("Operation aborted");
 
-			if (globRelativeDepth(file) > maxDepth) continue;
+			const scan = globRelativeScan(file);
+			if (scan.depth > maxDepth) continue;
 
-			batch.push(joinGlobbedPath(basePath, joinedPrefix, file));
+			batch.push(joinGlobbedPath(basePath, joinedPrefix, file, scan.normalized));
 			if (batch.length >= CONFINEMENT_BATCH_SIZE) {
 				const admitted = await admitBatch(batch, admission);
 				batch = [];

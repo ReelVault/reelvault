@@ -495,6 +495,58 @@ describe("createConfinedRealPathResolver", () => {
 	});
 });
 
+describe("createConfinedRealPathResolver root spellings", () => {
+	let tempDir = "";
+	afterEach(() => {
+		if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+		tempDir = "";
+	});
+
+	test("confines files under a root spelled with a trailing slash across repeated checks", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-spelled-"));
+		const root = join(tempDir, "root");
+		mkdirSync(root);
+		writeFileSync(join(root, "first.mkv"), "first");
+		writeFileSync(join(root, "second.mkv"), "second");
+
+		const resolveConfined = createConfinedRealPathResolver([`${root}/`]);
+
+		expect(await resolveConfined(join(root, "first.mkv"))).toEqual({ status: "confined", path: realpathSync(join(root, "first.mkv")) });
+		expect(await resolveConfined(join(root, "second.mkv"))).toEqual({ status: "confined", path: realpathSync(join(root, "second.mkv")) });
+	});
+
+	test("confines a file under the second of two roots and refuses one under neither", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-two-roots-"));
+		const first = join(tempDir, "first-root");
+		const second = join(tempDir, "second-root");
+		const outside = join(tempDir, "outside");
+		mkdirSync(first);
+		mkdirSync(second);
+		mkdirSync(outside);
+		writeFileSync(join(second, "movie.mkv"), "video");
+		writeFileSync(join(outside, "secret.txt"), "outside");
+
+		const resolveConfined = createConfinedRealPathResolver([first, second]);
+
+		expect(await resolveConfined(join(second, "movie.mkv"))).toEqual({ status: "confined", path: realpathSync(join(second, "movie.mkv")) });
+		expect(await resolveConfined(join(outside, "secret.txt"))).toEqual({
+			status: "escaped",
+			path: realpathSync(join(outside, "secret.txt")),
+		});
+	});
+
+	test("confines every existing file under a filesystem-root root", async () => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-path-fs-root-"));
+		const root = join(tempDir, "root");
+		mkdirSync(root);
+		writeFileSync(join(root, "movie.mkv"), "video");
+
+		const resolveConfined = createConfinedRealPathResolver(["/"]);
+
+		expect(await resolveConfined(join(root, "movie.mkv"))).toEqual({ status: "confined", path: realpathSync(join(root, "movie.mkv")) });
+	});
+});
+
 describe("resolveConfinedRealPath root cache staleness", () => {
 	let tempDir = "";
 	afterEach(() => {

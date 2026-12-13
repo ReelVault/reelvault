@@ -25,6 +25,29 @@ describe("extractPathProviderIds", () => {
 	test("returns nothing when the path carries no provider tag", () => {
 		expect(extractPathProviderIds(["Movies", "Jurassic Park (1993).mkv"])).toEqual({});
 	});
+
+	test("falls back to a folder tag when the file's bracketed text names no provider", () => {
+		expect(extractPathProviderIds(["Show [tmdbid-77]", "Show (2020) S01E01.mkv"])).toEqual({ tmdb: "77" });
+	});
+
+	test("falls back to a folder tag when the file's nearest tag carries an invalid id", () => {
+		expect(extractPathProviderIds(["Show [tmdbid-77]", "Show [tmdbid-abc].mkv"])).toEqual({ tmdb: "77" });
+	});
+
+	test("takes the nearest valid tag per provider across the whole path", () => {
+		expect(extractPathProviderIds(["A [tmdbid-1]", "B [tmdbid-2] [imdb-tt3]"])).toEqual({ imdb: "tt3", tmdb: "2" });
+	});
+
+	test("reads every bracket pairing and refuses an unclosed tag", () => {
+		expect(extractPathProviderIds(["Film {tmdbid-42}"])).toEqual({ tmdb: "42" });
+		expect(extractPathProviderIds(["Film (tmdbid=42)"])).toEqual({ tmdb: "42" });
+		expect(extractPathProviderIds(["Film [tmdbid-42"])).toEqual({});
+	});
+
+	test("returns nothing for bracket-only and empty path parts", () => {
+		expect(extractPathProviderIds(["[", "(", "{", ""])).toEqual({});
+		expect(extractPathProviderIds([])).toEqual({});
+	});
 });
 
 function identity(title: string, year?: number): MediaIdentity {

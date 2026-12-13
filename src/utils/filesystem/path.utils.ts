@@ -215,6 +215,47 @@ async function resolveConfinedRootsCached(roots: readonly string[]): Promise<rea
 }
 
 /**
+ * A root prepared once for a batch of confinement checks, so the parent side
+ * of {@link isSubpath} (the canonical test, and on the fallback path the
+ * resolved prefix) is computed once instead of per file.
+ */
+interface PreparedConfinedRoot {
+	parentDir: string;
+	/** The canonical fast path applies: POSIX with a root or canonical parent. */
+	fastPath: boolean;
+	/** `resolve(parentDir)` plus its separator, computed on first fallback use. */
+	resolvedPrefix: string | undefined;
+}
+
+function prepareConfinedRoot(parentDir: string): PreparedConfinedRoot {
+	return {
+		parentDir,
+		fastPath: sep === "/" && (parentDir === "/" || isCanonicalAbsolutePath(parentDir)),
+		resolvedPrefix: undefined,
+	};
+}
+
+/** `isSubpath` against a prepared root; `candidateFast` is the candidate's canonical test, computed once per candidate. */
+function isSubpathOfPreparedRoot(candidatePath: string, candidateFast: boolean, prepared: PreparedConfinedRoot): boolean {
+	if (prepared.fastPath && candidateFast) {
+		if (prepared.parentDir === "/") return true;
+
+		return (
+			candidatePath.length > prepared.parentDir.length &&
+			candidatePath.startsWith(prepared.parentDir) &&
+			candidatePath.charCodeAt(prepared.parentDir.length) === 47 /* / */
+		);
+	}
+
+	if (prepared.resolvedPrefix === undefined) {
+		const resolvedParent = resolve(prepared.parentDir);
+		prepared.resolvedPrefix = resolvedParent.endsWith(sep) ? resolvedParent : `${resolvedParent}${sep}`;
+	}
+
+	return resolve(candidatePath).startsWith(prepared.resolvedPrefix);
+}
+
+/**
  * Creates a confinement checker that resolves `roots` once — lazily, on the
  * first candidate that exists — and reuses that resolution for every check:
  * a directory scan checks tens of thousands of files against one root, so
@@ -230,6 +271,7 @@ async function resolveConfinedRootsCached(roots: readonly string[]): Promise<rea
 export function createConfinedRealPathResolver(roots: readonly string[]): ConfinedRealPathResolver {
 	const rootSnapshot = [...roots];
 	let realRoots: Promise<readonly string[]> | undefined;
+	let preparedRoots: PreparedConfinedRoot[] | undefined;
 	const resolveRoots = (): Promise<readonly string[]> => {
 		realRoots ??= resolveRootPaths(rootSnapshot);
 
@@ -241,8 +283,11 @@ export function createConfinedRealPathResolver(roots: readonly string[]): Confin
 		if (!realFilePath) return { status: "missing" };
 
 		const resolvedRoots = await resolveRoots();
-		for (const realRoot of resolvedRoots) {
-			if (isSubpath(realFilePath, realRoot)) return { status: "confined", path: realFilePath };
+		// Roots resolve once per checker, so their prepared form does too.
+		preparedRoots ??= resolvedRoots.map((root) => prepareConfinedRoot(root));
+		const candidateFast = sep === "/" && (realFilePath === "/" || isCanonicalAbsolutePath(realFilePath));
+		for (const preparedRoot of preparedRoots) {
+			if (isSubpathOfPreparedRoot(realFilePath, candidateFast, preparedRoot)) return { status: "confined", path: realFilePath };
 		}
 
 		return { status: "escaped", path: realFilePath };

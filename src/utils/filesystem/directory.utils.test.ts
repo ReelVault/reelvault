@@ -9,6 +9,7 @@ import {
 	deleteDirectory,
 	deleteTemporaryDirectory,
 	directoryExists,
+	globRelativeScan,
 	listDirectoryEntries,
 	listDirectoryEntriesCached,
 	readDirectoryEntries,
@@ -57,6 +58,35 @@ describe("listDirectoryEntriesCached", () => {
 			readdirSpy.mockRestore();
 			await removeTree(root);
 		}
+	});
+});
+
+describe("globRelativeScan", () => {
+	test("gives the separator depth and normalization of a globbed relative path", () => {
+		const cases: Array<[string, { depth: number; normalized: boolean }]> = [
+			["movie.mkv", { depth: 1, normalized: true }],
+			["Season 01/Show.S01E01.mkv", { depth: 2, normalized: true }],
+			["a/b/c/movie.mkv", { depth: 4, normalized: true }],
+			["..foo/movie.mkv", { depth: 2, normalized: true }],
+			[".hidden/movie.mkv", { depth: 2, normalized: true }],
+			[".../movie.mkv", { depth: 2, normalized: true }],
+			["[tmdbid-1]/movie.mkv", { depth: 2, normalized: true }],
+			[String.raw`nested\movie.mkv`, { depth: 1, normalized: true }],
+			[String.raw`a\b/c.mkv`, { depth: 2, normalized: true }],
+			["", { depth: 1, normalized: false }],
+			[".", { depth: 1, normalized: false }],
+			["..", { depth: 1, normalized: false }],
+			["./movie.mkv", { depth: 2, normalized: false }],
+			["nested/./movie.mkv", { depth: 3, normalized: false }],
+			["nested/../movie.mkv", { depth: 3, normalized: false }],
+			["nested//movie.mkv", { depth: 3, normalized: false }],
+			["movie.mkv/", { depth: 2, normalized: false }],
+			["/movie.mkv", { depth: 2, normalized: false }],
+			[String.raw`..\movie.mkv`, { depth: 1, normalized: false }],
+			[String.raw`a/b\../c.mkv`, { depth: 3, normalized: false }],
+		];
+
+		for (const [path, expected] of cases) expect(globRelativeScan(path)).toEqual(expected);
 	});
 });
 

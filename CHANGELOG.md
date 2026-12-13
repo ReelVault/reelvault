@@ -178,6 +178,7 @@
 
 ### Performance
 
+- **Discovery skips four repeated steps** – canonical entries reused, the confinement root prepared once, one glob scan, and provider tags read only from bracketed parts: **8.3–8.8 → 5.0–5.5 ms** per 20,000 files (−38%), with identical results.
 - **The legacy details view computes actions once** – no second dispatch: **0.72 → 0.40 ms** per miss (−42%) and **0.31 → 0.064 ms** per cached hit (−79%), with byte-identical bodies.
 - **Unread notification pages reuse the unread count** – the page total comes from the existing count cache when the filter matches: **6.72 ms → 66 µs** at 100k notifications (171 → 85 µs at 1k), with exact counts everywhere else.
 - **Sidecar sync reads only the columns it uses** – media read **−62%** and library read **−40%** (2.37 → 0.04 ms on the catalog copy), with byte-identical sidecar trees and database rows.
