@@ -1,10 +1,55 @@
 import type { RealtimePayload } from "@reelvault/sdk/common";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
+import type { CoalesceOutcome } from "@/services/notifications/coalescer/notification-coalescer.types";
 import type { BufferedNotification } from "@/services/notifications/delivery/notification-delivery.buffer";
 
 /** Stable, human-readable digest sample entry, e.g. `S01E02`. */
 export function episodeLabel(season: number, episode: number): string {
 	return `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
+}
+
+export interface NewEpisodeRef {
+	seasonNumber: number;
+	episodeNumber: number;
+	episodeTitle?: string | undefined;
+}
+
+/** The notification for one coalesced new-episodes outcome: a single event, or one digest for many episodes. */
+export function newEpisodeNotification(
+	input: { metadataId: string; showTitle: string; episodes: readonly NewEpisodeRef[] },
+	outcome: Exclude<CoalesceOutcome, { status: "suppressed" }>,
+): { type: string; title: string; link: string; data: Record<string, unknown> } | undefined {
+	if (outcome.status === "single") {
+		const episode = input.episodes[0];
+		if (!episode) return undefined;
+
+		return {
+			type: "new_episode",
+			title: "notification.new_episode",
+			link: `/details/${input.metadataId}`,
+			data: {
+				metadataId: input.metadataId,
+				seasonNumber: episode.seasonNumber,
+				episodeNumber: episode.episodeNumber,
+				showTitle: input.showTitle,
+				episodeTitle: episode.episodeTitle ?? null,
+			},
+		};
+	}
+
+	return {
+		type: "new_episode_digest",
+		title: "notification.new_episode_digest",
+		link: `/details/${input.metadataId}`,
+		data: {
+			code: "notification.new_episode_digest",
+			metadataId: input.metadataId,
+			showTitle: input.showTitle,
+			count: outcome.count,
+			counts: outcome.counts,
+			sample: outcome.sample,
+		},
+	};
 }
 
 /** The one created-notification shape the plugin bus, delivery channels and realtime derive from. */

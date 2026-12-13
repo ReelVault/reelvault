@@ -70,6 +70,9 @@ async function notifyChanges(input: LibraryChangeInput): Promise<void> {
 			recipients,
 		});
 	} catch (error) {
+		// The write failed, so the items were never reported: forget them, or the
+		// coalescer suppresses the same scan result for the rest of the window.
+		notificationCoalescer.forgetOutcome(`library_added:${input.libraryId}`, outcome);
 		logger.warn("Could not notify administrators about library changes", { libraryId: input.libraryId, error });
 	}
 }

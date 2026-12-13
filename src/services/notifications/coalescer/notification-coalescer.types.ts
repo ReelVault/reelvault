@@ -8,4 +8,4 @@ export interface CoalesceItem {
 export type CoalesceOutcome =
 	| { status: "suppressed" }
 	| { status: "single"; item: CoalesceItem }
-	| { status: "digest"; count: number; counts: Record<string, number>; sample: string[] };
+	| { status: "digest"; count: number; counts: Record<string, number>; sample: string[]; itemKeys: string[] };

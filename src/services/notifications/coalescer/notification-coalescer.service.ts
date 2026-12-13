@@ -68,6 +68,22 @@ export class NotificationCoalescer {
 		this.recent.clear();
 	}
 
+	/**
+	 * Drops item keys remembered from a coalesce whose delivery then failed, so the
+	 * next report of the same items is fresh again instead of suppressed for the
+	 * rest of the window. Keys already delivered earlier stay remembered.
+	 */
+	forget(idempotencyKey: string, itemKeys: Iterable<string>): void {
+		const seen = this.recent.get(idempotencyKey);
+		if (!seen) return;
+		for (const itemKey of itemKeys) seen.delete(itemKey);
+	}
+
+	/** Forgets the fresh item keys of a delivered-nowhere outcome (single or digest). */
+	forgetOutcome(idempotencyKey: string, outcome: Exclude<CoalesceOutcome, { status: "suppressed" }>): void {
+		this.forget(idempotencyKey, outcome.status === "single" ? [outcome.item.itemKey] : outcome.itemKeys);
+	}
+
 	coalesce(idempotencyKey: string, items: Iterable<CoalesceItem>): CoalesceOutcome {
 		const seen = this.recent.get(idempotencyKey) ?? new Set<string>();
 		const fresh: CoalesceItem[] = [];
@@ -83,7 +99,7 @@ export class NotificationCoalescer {
 		if (!first) return { status: "suppressed" };
 		if (fresh.length === 1) return { status: "single", item: first };
 
-		return { status: "digest", ...summarizeCoalescedItems(fresh) };
+		return { status: "digest", ...summarizeCoalescedItems(fresh), itemKeys: fresh.map((item) => item.itemKey) };
 	}
 }
 

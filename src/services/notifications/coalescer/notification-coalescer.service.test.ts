@@ -27,6 +27,7 @@ describe("NotificationCoalescer", () => {
 			count: 100,
 			counts: { added: 100 },
 			sample: ["title-0.mkv", "title-1.mkv", "title-2.mkv", "title-3.mkv", "title-4.mkv"],
+			itemKeys: additions(100).map((item) => item.itemKey),
 		});
 	});
 
@@ -66,6 +67,7 @@ describe("NotificationCoalescer", () => {
 			count: 2,
 			counts: { added: 2 },
 			sample: ["title-0.mkv", "title-1.mkv"],
+			itemKeys: ["/media/title-0.mkv", "/media/title-1.mkv"],
 		});
 	});
 
@@ -96,6 +98,7 @@ describe("NotificationCoalescer per-key cap", () => {
 			count: 999,
 			counts: { added: 999 },
 			sample: ["title-0.mkv", "title-1.mkv", "title-2.mkv", "title-3.mkv", "title-4.mkv"],
+			itemKeys: additions(999).map((item) => item.itemKey),
 		});
 		expect(coalescer.itemCount("library_added:below-cap")).toBe(999);
 	});
@@ -110,6 +113,7 @@ describe("NotificationCoalescer per-key cap", () => {
 			count: 1000,
 			counts: { added: 1000 },
 			sample: ["title-0.mkv", "title-1.mkv", "title-2.mkv", "title-3.mkv", "title-4.mkv"],
+			itemKeys: additions(1000).map((item) => item.itemKey),
 		});
 		expect(coalescer.itemCount("library_added:at-cap")).toBe(1000);
 	});
@@ -124,6 +128,7 @@ describe("NotificationCoalescer per-key cap", () => {
 			count: 1000,
 			counts: { added: 1000 },
 			sample: ["title-0.mkv", "title-1.mkv", "title-2.mkv", "title-3.mkv", "title-4.mkv"],
+			itemKeys: additions(1000).map((item) => item.itemKey),
 		});
 		expect(coalescer.itemCount("library_added:over-cap")).toBe(1000);
 	});
@@ -147,6 +152,7 @@ describe("NotificationCoalescer generator feeds", () => {
 			count: 1000,
 			counts: { added: 1000 },
 			sample: ["item-0", "item-1", "item-2", "item-3", "item-4"],
+			itemKeys: Array.from({ length: 1000 }, (_, index) => `item-${index}`),
 		});
 		// The 1001st pull is the first fresh item past the cap; the loop breaks on it.
 		expect(pulled).toBe(1001);
@@ -185,6 +191,7 @@ describe("NotificationCoalescer generator feeds", () => {
 			count: 400,
 			counts: { added: 400 },
 			sample: ["/media/fresh-0.mkv", "/media/fresh-1.mkv", "/media/fresh-2.mkv", "/media/fresh-3.mkv", "/media/fresh-4.mkv"],
+			itemKeys: Array.from({ length: 400 }, (_, index) => `new:/media/fresh-${index}.mkv`),
 		});
 		// 600 repeats skipped, 400 fresh admitted, the 401st fresh breaks the loop:
 		// the changed items behind it are never pulled.
@@ -215,6 +222,51 @@ describe("NotificationCoalescer generator feeds", () => {
 		expect(outcome).toEqual({ status: "suppressed" });
 		expect(pulled).toBe(20_000);
 		expect(coalescer.itemCount("library_added:all-repeats")).toBe(2);
+	});
+});
+
+describe("NotificationCoalescer forgotten keys", () => {
+	test("reports the same items again after their keys are forgotten following a failed delivery", () => {
+		const coalescer = createNotificationCoalescer();
+		const items = additions(2);
+
+		const first = coalescer.coalesce("library_added:failed-delivery", items);
+		expect(first.status).toBe("digest");
+		if (first.status !== "digest") return;
+		coalescer.forget("library_added:failed-delivery", first.itemKeys);
+
+		const second = coalescer.coalesce("library_added:failed-delivery", items);
+
+		expect(second).toEqual({
+			status: "digest",
+			count: 2,
+			counts: { added: 2 },
+			sample: ["title-0.mkv", "title-1.mkv"],
+			itemKeys: ["/media/title-0.mkv", "/media/title-1.mkv"],
+		});
+	});
+
+	test("keeps suppressing repeats when delivery succeeded and nothing was forgotten", () => {
+		const coalescer = createNotificationCoalescer();
+		const items = additions(2);
+		coalescer.coalesce("library_added:delivered", items);
+
+		expect(coalescer.coalesce("library_added:delivered", items)).toEqual({ status: "suppressed" });
+	});
+
+	test("forgetting a digest leaves keys delivered in an earlier window remembered", () => {
+		const coalescer = createNotificationCoalescer();
+		coalescer.coalesce("library_added:two-windows", [{ itemKey: "new:/media/old.mkv", label: "old.mkv", group: "added" }]);
+
+		const second = coalescer.coalesce("library_added:two-windows", additions(2));
+		expect(second.status).toBe("digest");
+		if (second.status !== "digest") return;
+		coalescer.forget("library_added:two-windows", second.itemKeys);
+
+		expect(coalescer.coalesce("library_added:two-windows", [{ itemKey: "new:/media/old.mkv", label: "old.mkv", group: "added" }])).toEqual({
+			status: "suppressed",
+		});
+		expect(coalescer.coalesce("library_added:two-windows", additions(2)).status).toBe("digest");
 	});
 });
 

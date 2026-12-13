@@ -51,6 +51,7 @@ import { runBeforeNotificationCreate } from "./notification-create.hooks";
 import {
 	episodeLabel,
 	type NotificationEvent,
+	newEpisodeNotification,
 	toNotificationEvent,
 	toPluginNotificationCreatedPayload,
 	toRealtimePayload,
@@ -480,38 +481,15 @@ class NotificationsService {
 			const outcome = notificationCoalescer.coalesce(`new_episode:${input.metadataId}`, candidates);
 			if (outcome.status === "suppressed") return;
 
-			if (outcome.status === "single") {
-				const episode = input.episodes[0];
-				if (!episode) return;
-				await this.createForRecipients(recipients, {
-					type: "new_episode",
-					title: "notification.new_episode",
-					link: `/details/${input.metadataId}`,
-					data: {
-						metadataId: input.metadataId,
-						seasonNumber: episode.seasonNumber,
-						episodeNumber: episode.episodeNumber,
-						showTitle: input.showTitle,
-						episodeTitle: episode.episodeTitle ?? null,
-					},
-				});
-
-				return;
+			const notification = newEpisodeNotification(input, outcome);
+			if (!notification) return;
+			try {
+				await this.createForRecipients(recipients, notification);
+			} catch (error) {
+				// Never delivered: forget the keys or the window suppresses them.
+				notificationCoalescer.forgetOutcome(`new_episode:${input.metadataId}`, outcome);
+				throw error;
 			}
-
-			await this.createForRecipients(recipients, {
-				type: "new_episode_digest",
-				title: "notification.new_episode_digest",
-				link: `/details/${input.metadataId}`,
-				data: {
-					code: "notification.new_episode_digest",
-					metadataId: input.metadataId,
-					showTitle: input.showTitle,
-					count: outcome.count,
-					counts: outcome.counts,
-					sample: outcome.sample,
-				},
-			});
 		});
 	}
 
