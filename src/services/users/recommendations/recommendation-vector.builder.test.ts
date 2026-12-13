@@ -7,7 +7,12 @@ import {
 	recommendationFeatureKey,
 	recommendationFeatureSpecificity,
 } from "@/utils/recommendation/recommendation-feature.utils";
-import { buildRecommendationItemVector } from "./recommendation-vector.builder";
+import {
+	buildRecommendationItemVector,
+	type RecommendationItemVector,
+	topRecommendationFeatures,
+	type WeightedRecommendationFeature,
+} from "./recommendation-vector.builder";
 
 const CATALOG_SIZE = 100;
 
@@ -249,6 +254,87 @@ describe("shared strings in an item vector", () => {
 		expect(second.features.get(shared)?.key).toBe("keyword\u0000shared-keyword");
 		expect(second.features.get(shared)?.featureId).toBe(0);
 		expect([...second.weights.keys()][0]).toBe("keyword\u0000shared-keyword");
+	});
+});
+
+describe("strongest features of a profile", () => {
+	function profileWith(entries: ReadonlyArray<readonly [string, number]>): RecommendationItemVector {
+		const features = new Map<string, WeightedRecommendationFeature>();
+		for (const [id, weight] of entries) {
+			features.set(recommendationFeatureKey("keyword", id), {
+				metadataId: "profile",
+				kind: "keyword",
+				id,
+				label: id,
+				role: null,
+				key: recommendationFeatureKey("keyword", id),
+				idf: 1,
+				specificity: 1,
+				concentration: 1,
+				roleWeight: 1,
+				weight,
+			});
+		}
+
+		return { metadataId: "profile", weights: new Map(), norm: 1, features };
+	}
+
+	test("keeps the earliest feature when weights tie at the limit boundary", () => {
+		const profile = profileWith([
+			["alpha", 5],
+			["beta", 3],
+			["gamma", 3],
+			["delta", 1],
+		]);
+
+		expect(topRecommendationFeatures(profile, 2).map((feature) => feature.id)).toEqual(["alpha", "beta"]);
+	});
+
+	test("keeps profile order when every weight ties", () => {
+		const profile = profileWith([
+			["alpha", 7],
+			["beta", 7],
+			["gamma", 7],
+			["delta", 7],
+			["epsilon", 7],
+		]);
+
+		expect(topRecommendationFeatures(profile, 3).map((feature) => feature.id)).toEqual(["alpha", "beta", "gamma"]);
+	});
+
+	test("returns the whole profile strongest-first when the limit covers it", () => {
+		const profile = profileWith([
+			["alpha", 1],
+			["beta", 3],
+			["gamma", 2],
+		]);
+
+		expect(topRecommendationFeatures(profile, 3).map((feature) => feature.id)).toEqual(["beta", "gamma", "alpha"]);
+		expect(topRecommendationFeatures(profile, 80).map((feature) => feature.id)).toEqual(["beta", "gamma", "alpha"]);
+	});
+
+	test("ranks a zero weight above negatives and keeps the earlier tied negative", () => {
+		const profile = profileWith([
+			["alpha", -1],
+			["beta", -5],
+			["gamma", 0],
+			["delta", -1],
+		]);
+
+		expect(topRecommendationFeatures(profile, 3).map((feature) => feature.id)).toEqual(["gamma", "alpha", "delta"]);
+	});
+
+	test("returns nothing for an empty profile", () => {
+		expect(topRecommendationFeatures(profileWith([]), 80)).toEqual([]);
+	});
+
+	test("returns nothing when the limit is zero", () => {
+		const profile = profileWith([
+			["alpha", 5],
+			["beta", 1],
+		]);
+
+		expect(topRecommendationFeatures(profile, 0)).toEqual([]);
 	});
 });
 

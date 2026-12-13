@@ -1,3 +1,4 @@
+import { topBy } from "@/utils/array/array.utils";
 import {
 	inverseDocumentFrequency,
 	normalizeRecommendationVector,
@@ -207,5 +208,5 @@ export function combineRecommendationVectors(
 
 /** Strongest features of a profile, used to generate candidates. */
 export function topRecommendationFeatures(vector: RecommendationItemVector, limit: number): WeightedRecommendationFeature[] {
-	return [...vector.features.values()].toSorted((left, right) => right.weight - left.weight).slice(0, limit);
+	return topBy(vector.features.values(), limit, (feature) => feature.weight);
 }
