@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Season and episode image jobs enqueue in one batch** – **8.5 → 0.62 ms** per 47 tasks (−93%), with identical job rows and totals.
 - **Credit sync resolves each person once and compares rows without stringifying** – compute **170.7 → 109.0 µs** per 140 credits (−36%), equality **−63%**, with byte-identical rows.
 - **A popularity-only person update no longer rewrites the name or the FTS index** – WAL **1,231,912 → 622,152 bytes** per 140-row statement (−49.5%), with byte-identical rows and search content.
 - **An oversized body is served without being encoded for a cache that refuses it** – **80.9 → 39.7 µs** per 600 KB miss (−51%), unicode −46%, with identical responses.

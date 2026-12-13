@@ -197,3 +197,64 @@ describe("image-processing worker: batched person enqueue", () => {
 		expect((await workerOperationRepository.findById("op-batch"))?.totalItems).toBe(2);
 	});
 });
+
+describe("image-processing worker: batched season and episode enqueue", () => {
+	test("stores a batched season and episode enqueue under one operation with each task's dedupe key, reference, priority and payload", async () => {
+		const priorities = serverConfig.workers.definitions.imageProcessing.priorities;
+		await workerOperationRepository.create({ id: "op-batch", type: "test" });
+
+		const batch = await enqueueManyImageProcessing(
+			[
+				{ kind: "season", metadataId: "metadata-1", seasonId: "season-1", seasonNumber: "1", urls: "/s1.jpg" },
+				{ kind: "episode", metadataId: "metadata-1", episodeId: "episode-1", seasonNumber: "1", episodeNumber: "2", urls: "/e2.jpg" },
+				{ kind: "season", metadataId: "metadata-1", seasonId: "season-2", seasonNumber: "2", urls: "/s2.jpg" },
+			],
+			{ operationId: "op-batch" },
+		);
+
+		expect(
+			batch.map((item) => ({
+				workerId: item.workerId,
+				operationId: item.operationId,
+				status: item.status,
+				dedupeKey: item.dedupeKey,
+				referenceType: item.referenceType,
+				referenceId: item.referenceId,
+				priority: item.priority,
+				data: item.data,
+			})),
+		).toEqual([
+			{
+				workerId: "image-processing",
+				operationId: "op-batch",
+				status: "pending",
+				dedupeKey: "image-processing_season:season-1",
+				referenceType: "season",
+				referenceId: "season-1",
+				priority: priorities.season,
+				data: '{"kind":"season","metadataId":"metadata-1","seasonId":"season-1","seasonNumber":"1","urls":"/s1.jpg"}',
+			},
+			{
+				workerId: "image-processing",
+				operationId: "op-batch",
+				status: "pending",
+				dedupeKey: "image-processing_episode:episode-1",
+				referenceType: "episode",
+				referenceId: "episode-1",
+				priority: priorities.episode,
+				data: '{"kind":"episode","metadataId":"metadata-1","episodeId":"episode-1","seasonNumber":"1","episodeNumber":"2","urls":"/e2.jpg"}',
+			},
+			{
+				workerId: "image-processing",
+				operationId: "op-batch",
+				status: "pending",
+				dedupeKey: "image-processing_season:season-2",
+				referenceType: "season",
+				referenceId: "season-2",
+				priority: priorities.season,
+				data: '{"kind":"season","metadataId":"metadata-1","seasonId":"season-2","seasonNumber":"2","urls":"/s2.jpg"}',
+			},
+		]);
+		expect((await workerOperationRepository.findById("op-batch"))?.totalItems).toBe(3);
+	});
+});

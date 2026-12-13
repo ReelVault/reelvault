@@ -21,6 +21,57 @@ function createDependencies(): MetadataRefreshDependencies {
 	};
 }
 
+type TvImageTask =
+	| { kind: "season"; metadataId: string; seasonId: string; seasonNumber: string; urls: string }
+	| { kind: "episode"; metadataId: string; episodeId: string; seasonNumber: string; episodeNumber: string; urls: string };
+
+const seasonTask = (index: number) => ({
+	kind: "season" as const,
+	metadataId: "tv-1",
+	seasonId: `s-${index}`,
+	seasonNumber: String(index),
+	urls: `/s${index}.jpg`,
+});
+const episodeTask = (index: number) => ({
+	kind: "episode" as const,
+	metadataId: "tv-1",
+	episodeId: `e-${index}`,
+	seasonNumber: "1",
+	episodeNumber: String(index),
+	urls: `/e${index}.jpg`,
+});
+
+async function refreshTv(tasks: TvImageTask[]) {
+	const batches: Array<{ entries: ImageProcessingData[]; options: { operationId?: string | undefined } | undefined }> = [];
+	const singles: unknown[] = [];
+	const dependencies = createDependencies();
+	dependencies.findMetadata = async () => ({
+		id: "tv-1",
+		type: "tv_show",
+		providers: [{ name: "active-provider", externalId: "tv-ext-1" }],
+	});
+	dependencies.fetchProviderDetails = async (_providerId, _type, externalId) => ({
+		externalId,
+		title: "TV Show",
+		releaseDate: "2024-01-01",
+	});
+	dependencies.syncSeasonsAndEpisodes = async () => tasks;
+	dependencies.enqueueImages = (data, options) => {
+		singles.push({ data, options });
+
+		return Promise.resolve();
+	};
+	dependencies.enqueueManyImages = (entries, options) => {
+		batches.push({ entries, options });
+
+		return Promise.resolve();
+	};
+
+	await new MetadataRefreshService(dependencies).refresh("tv-1", { correlationId: "corr-batch" });
+
+	return { batches, singles };
+}
+
 describe("metadata refresh service: provider fetch and persistence", () => {
 	test("refreshes from a linked provider, runs the hook and publishes after persistence", async () => {
 		const calls: string[] = [];
@@ -346,6 +397,93 @@ describe("metadata refresh service: batched person images", () => {
 					{ kind: "person", personId: "person-1", urls: "/actor.jpg" },
 					{ kind: "person", personId: "person-1", urls: "/actor.jpg" },
 					{ kind: "person", personId: "person-2", urls: "/actress.jpg" },
+				],
+				options: { operationId: "corr-batch" },
+			},
+		]);
+		expect(singles).toEqual([]);
+	});
+});
+
+describe("metadata refresh service: batched season and episode images", () => {
+	test("enqueues no season or episode image when a refresh syncs no tasks", async () => {
+		const { batches, singles } = await refreshTv([]);
+
+		expect(batches).toEqual([]);
+		expect(singles).toEqual([]);
+	});
+
+	test("enqueues one season image as a one-entry batch under the refresh operation", async () => {
+		const { batches, singles } = await refreshTv([seasonTask(1)]);
+
+		expect(batches).toEqual([
+			{
+				entries: [{ kind: "season", metadataId: "tv-1", seasonId: "s-1", seasonNumber: "1", urls: "/s1.jpg" }],
+				options: { operationId: "corr-batch" },
+			},
+		]);
+		expect(singles).toEqual([]);
+	});
+
+	test("enqueues mixed season and episode images in one batch in sync order", async () => {
+		const { batches, singles } = await refreshTv([episodeTask(1), seasonTask(1), episodeTask(2)]);
+
+		expect(batches).toEqual([
+			{
+				entries: [
+					{ kind: "episode", metadataId: "tv-1", episodeId: "e-1", seasonNumber: "1", episodeNumber: "1", urls: "/e1.jpg" },
+					{ kind: "season", metadataId: "tv-1", seasonId: "s-1", seasonNumber: "1", urls: "/s1.jpg" },
+					{ kind: "episode", metadataId: "tv-1", episodeId: "e-2", seasonNumber: "1", episodeNumber: "2", urls: "/e2.jpg" },
+				],
+				options: { operationId: "corr-batch" },
+			},
+		]);
+		expect(singles).toEqual([]);
+	});
+
+	test("enqueues 47 season and episode images in one batch in sync order", async () => {
+		const tasks = [
+			...Array.from({ length: 7 }, (_, index) => seasonTask(index + 1)),
+			...Array.from({ length: 40 }, (_, index) => episodeTask(index + 1)),
+		];
+
+		const { batches, singles } = await refreshTv(tasks);
+
+		expect(batches).toHaveLength(1);
+		expect(batches[0]?.options).toEqual({ operationId: "corr-batch" });
+		expect(batches[0]?.entries).toHaveLength(47);
+		expect(batches[0]?.entries[0]).toEqual({ kind: "season", metadataId: "tv-1", seasonId: "s-1", seasonNumber: "1", urls: "/s1.jpg" });
+		expect(batches[0]?.entries[6]).toEqual({ kind: "season", metadataId: "tv-1", seasonId: "s-7", seasonNumber: "7", urls: "/s7.jpg" });
+		expect(batches[0]?.entries[7]).toEqual({
+			kind: "episode",
+			metadataId: "tv-1",
+			episodeId: "e-1",
+			seasonNumber: "1",
+			episodeNumber: "1",
+			urls: "/e1.jpg",
+		});
+		expect(batches[0]?.entries[46]).toEqual({
+			kind: "episode",
+			metadataId: "tv-1",
+			episodeId: "e-40",
+			seasonNumber: "1",
+			episodeNumber: "40",
+			urls: "/e40.jpg",
+		});
+		expect(singles).toEqual([]);
+	});
+
+	test("enqueues a twice-synced season and episode image twice in the batch", async () => {
+		const { batches, singles } = await refreshTv([seasonTask(1), episodeTask(1), seasonTask(1), episodeTask(1), seasonTask(2)]);
+
+		expect(batches).toEqual([
+			{
+				entries: [
+					{ kind: "season", metadataId: "tv-1", seasonId: "s-1", seasonNumber: "1", urls: "/s1.jpg" },
+					{ kind: "episode", metadataId: "tv-1", episodeId: "e-1", seasonNumber: "1", episodeNumber: "1", urls: "/e1.jpg" },
+					{ kind: "season", metadataId: "tv-1", seasonId: "s-1", seasonNumber: "1", urls: "/s1.jpg" },
+					{ kind: "episode", metadataId: "tv-1", episodeId: "e-1", seasonNumber: "1", episodeNumber: "1", urls: "/e1.jpg" },
+					{ kind: "season", metadataId: "tv-1", seasonId: "s-2", seasonNumber: "2", urls: "/s2.jpg" },
 				],
 				options: { operationId: "corr-batch" },
 			},

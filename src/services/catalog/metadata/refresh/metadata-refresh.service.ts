@@ -82,7 +82,7 @@ export interface MetadataRefreshDependencies {
 	): Promise<void>;
 	publishRefreshed(metadataId: string, correlationId?: string): void;
 	enqueueImages?: (data: ImageProcessingData, options?: { operationId?: string | undefined }) => Promise<unknown>;
-	/** Batched person-image enqueue for one refresh; absent means person images go one by one through `enqueueImages`. */
+	/** Batched image enqueue for one refresh (person and season/episode tasks); absent means those images go one by one through `enqueueImages`. */
 	enqueueManyImages?: (entries: ImageProcessingData[], options?: { operationId?: string | undefined }) => Promise<unknown>;
 }
 
@@ -209,7 +209,7 @@ export class MetadataRefreshService {
 		enqueueImages: NonNullable<MetadataRefreshDependencies["enqueueImages"]>,
 		scope: RefreshImageScope,
 	): Promise<void> {
-		const { existing, providerId, metadata, lockedFields, lockedSet, operationId, resolveLanguageOnce } = scope;
+		const { existing, providerId, metadata, lockedFields, lockedSet, operationId } = scope;
 		const urls: Array<{ type: CatalogImageType; url?: string }> = [];
 		const isImagesLocked = lockedSet.has("images");
 		const isPostersLocked = isImagesLocked || lockedSet.has("posters") || lockedSet.has("poster");
@@ -242,8 +242,25 @@ export class MetadataRefreshService {
 		}
 
 		if (existing.type === "tv_show" && this.dependencies.syncSeasonsAndEpisodes) {
-			const language = await resolveLanguageOnce();
-			const tvTasks = await this.dependencies.syncSeasonsAndEpisodes(existing.id, providerId, metadata, existing.providers, language);
+			await this.enqueueSeasonAndEpisodeImages(enqueueImages, scope);
+		}
+	}
+
+	private async enqueueSeasonAndEpisodeImages(
+		enqueueImages: NonNullable<MetadataRefreshDependencies["enqueueImages"]>,
+		scope: RefreshImageScope,
+	): Promise<void> {
+		const { existing, providerId, metadata, operationId, resolveLanguageOnce } = scope;
+		if (!this.dependencies.syncSeasonsAndEpisodes) return;
+
+		const language = await resolveLanguageOnce();
+		const tvTasks = await this.dependencies.syncSeasonsAndEpisodes(existing.id, providerId, metadata, existing.providers, language);
+		const enqueueManyImages = this.dependencies.enqueueManyImages;
+		if (enqueueManyImages) {
+			if (tvTasks.length > 0) {
+				await enqueueManyImages(tvTasks, { operationId });
+			}
+		} else {
 			await mapConcurrent(tvTasks, systemResourcesService.getIoConcurrency(), (task) => enqueueImages(task, { operationId }));
 		}
 	}
