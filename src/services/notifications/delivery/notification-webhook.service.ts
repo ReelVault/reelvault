@@ -1,4 +1,5 @@
 import { env } from "@/config/env.config";
+import { revisionMemo } from "@/config/settings-revision.cache";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
@@ -37,13 +38,51 @@ function parseTypes(raw: string): string[] {
 		.slice(0, MAX_ROUTED_TYPES);
 }
 
-/** The secret is never returned; only whether one is configured. */
-export function getWebhookConfig(): WebhookConfigView {
+interface MemoizedWebhookConfig {
+	url: string;
+	/** Parsed list as stored (duplicates kept) so the config view is unchanged; routing uses `typeSet`. */
+	types: string[];
+	typeSet: ReadonlySet<string>;
+	encryptedSecret: string;
+	/** Undefined until a routed dispatch decrypts it for this revision; null when no secret is configured. */
+	plaintextSecret: string | null | undefined;
+}
+
+/**
+ * One entry keyed by the settings revision: any settings write replaces it, so a
+ * decrypted secret never outlives the write that replaced it. Building the entry
+ * never decrypts — see `plaintextSecretFor`.
+ */
+const memoizedWebhookConfig = revisionMemo((): MemoizedWebhookConfig => {
+	const types = parseTypes(systemSettingsStore.get(WEBHOOK_TYPES_KEY));
 	return {
 		url: systemSettingsStore.get(WEBHOOK_URL_KEY),
-		types: parseTypes(systemSettingsStore.get(WEBHOOK_TYPES_KEY)),
-		hasSecret: systemSettingsStore.get(WEBHOOK_SECRET_KEY).length > 0,
+		types,
+		typeSet: new Set(types),
+		encryptedSecret: systemSettingsStore.get(WEBHOOK_SECRET_KEY),
+		plaintextSecret: undefined,
 	};
+});
+
+/** The secret is never returned; only whether one is configured. */
+export function getWebhookConfig(): WebhookConfigView {
+	const config = memoizedWebhookConfig();
+	return {
+		url: config.url,
+		types: [...config.types],
+		hasSecret: config.encryptedSecret.length > 0,
+	};
+}
+
+/** Decrypts once per revision, only for an event already routed to the webhook. */
+function plaintextSecretFor(config: MemoizedWebhookConfig): string | null {
+	if (config.plaintextSecret !== undefined) return config.plaintextSecret;
+	if (config.encryptedSecret.length === 0) {
+		config.plaintextSecret = null;
+		return null;
+	}
+	config.plaintextSecret = decryptSecret(config.encryptedSecret, env.BETTER_AUTH_SECRET);
+	return config.plaintextSecret;
 }
 
 /** Persists the routing configuration; an empty secret keeps the existing one. */
@@ -84,26 +123,30 @@ export async function setWebhookConfig(
 	return getWebhookConfig();
 }
 
+function shouldRouteWithSet(event: NotificationEvent, typeSet: ReadonlySet<string>): boolean {
+	if (typeSet.size === 0) return false;
+	const category = categoryForNotification(event.type, event.sourcePluginId);
+	if (isCriticalNotification(event.type, category)) return true;
+
+	return typeSet.has(event.type);
+}
+
 /**
  * Critical server notices are always routed once a webhook is enabled; a type
  * list only narrows the optional notifications. Payloads carry no `data` blob,
  * so arbitrary notification attributes cannot smuggle values to the endpoint.
  */
-export function shouldRouteToWebhook(event: NotificationEvent, types: readonly string[]): boolean {
-	if (types.length === 0) return false;
-	const category = categoryForNotification(event.type, event.sourcePluginId);
-	if (isCriticalNotification(event.type, category)) return true;
-
-	return types.includes(event.type);
+export function shouldRouteToWebhook(event: NotificationEvent, types: readonly string[] | ReadonlySet<string>): boolean {
+	if (types instanceof Set) return shouldRouteWithSet(event, types);
+	return shouldRouteWithSet(event, new Set(types));
 }
 
 /** Signed, SSRF-guarded delivery. Failures are logged with sanitized values. */
 export async function dispatchWebhook(event: NotificationEvent): Promise<void> {
-	const { url, types } = getWebhookConfig();
-	if (!shouldRouteToWebhook(event, types)) return;
+	const config = memoizedWebhookConfig();
+	if (!shouldRouteWithSet(event, config.typeSet)) return;
 
-	const encrypted = systemSettingsStore.get(WEBHOOK_SECRET_KEY);
-	const secret = encrypted.length > 0 ? decryptSecret(encrypted, env.BETTER_AUTH_SECRET) : null;
+	const secret = plaintextSecretFor(config);
 	const body = JSON.stringify({
 		id: event.id,
 		type: event.type,
@@ -123,7 +166,7 @@ export async function dispatchWebhook(event: NotificationEvent): Promise<void> {
 		headers["x-reelvault-signature"] = `sha256=${signature}`;
 	}
 
-	const response = await webhookTransport.fetch(url, {
+	const response = await webhookTransport.fetch(config.url, {
 		method: "POST",
 		headers,
 		body,

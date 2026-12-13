@@ -9,9 +9,11 @@ import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-st
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import {
 	dispatchWebhook,
+	getWebhookConfig,
 	setWebhookConfig,
 	shouldRouteToWebhook,
 	WEBHOOK_SECRET_KEY,
+	WEBHOOK_TYPES_KEY,
 	WEBHOOK_URL_KEY,
 	webhookTransport,
 } from "./notification-webhook.service";
@@ -33,6 +35,42 @@ afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	systemSettingsStore.clearRuntimeValues();
 });
+
+interface CapturedWebhookCall {
+	url: string;
+	init: RequestInit;
+}
+
+function captureWebhookCalls(): CapturedWebhookCall[] {
+	const captured: CapturedWebhookCall[] = [];
+	stubs.push(
+		stubMethod(webhookTransport, "fetch", (url: string, init: RequestInit) => {
+			captured.push({ url, init });
+			return Promise.resolve(new Response("ok", { status: 200 }));
+		}),
+	);
+	return captured;
+}
+
+function configureWebhook(input: { types: string; secret?: string | null | undefined }): void {
+	systemSettingsStore.setRuntimeValue(WEBHOOK_URL_KEY, "https://hooks.example.com/notify");
+	systemSettingsStore.setRuntimeValue(WEBHOOK_TYPES_KEY, input.types);
+	const secret = input.secret ? encryptSecret(input.secret, env.BETTER_AUTH_SECRET) : "";
+	systemSettingsStore.setRuntimeValue(WEBHOOK_SECRET_KEY, secret);
+}
+
+function bodyText(init: RequestInit | undefined): string {
+	return typeof init?.body === "string" ? init.body : "";
+}
+
+/** HMAC-SHA256 over `<timestamp>.<body>` with the given secret, per the signing scheme. */
+function signatureMatches(secret: string, init: RequestInit | undefined): boolean {
+	if (!init) return false;
+	const headers = init.headers as Record<string, string>;
+	const body = typeof init.body === "string" ? init.body : "";
+	const expected = `sha256=${new Bun.CryptoHasher("sha256", secret).update(`${headers["x-reelvault-timestamp"]}.${body}`).digest("hex")}`;
+	return headers["x-reelvault-signature"] === expected;
+}
 
 test("routing only delivers listed optional types", () => {
 	expect(shouldRouteToWebhook(event, [])).toBe(false);
@@ -108,4 +146,118 @@ test("a webhook delivery opens a fresh connection instead of reusing a pooled on
 	await dispatchWebhook(event);
 
 	expect(capturedInit?.keepalive).toBe(false);
+});
+
+test("a type Set routes listed and critical types and refuses unlisted ones", () => {
+	const types = new Set([
+		"library_added",
+		"download_completed",
+		"update_available",
+		"notification_digest",
+		"new_episode_digest",
+		"library_added_digest",
+		"playback_started",
+		"custom_alpha",
+		"custom_beta",
+		"custom_gamma",
+		"custom_delta",
+		"new_episode",
+	]);
+
+	expect(shouldRouteToWebhook(event, types)).toBe(true);
+	expect(shouldRouteToWebhook({ ...event, type: "download_failed" }, types)).toBe(false);
+	expect(shouldRouteToWebhook(event, new Set<string>())).toBe(false);
+	expect(shouldRouteToWebhook({ ...event, type: "backup_stale" }, new Set<string>())).toBe(false);
+	expect(shouldRouteToWebhook({ ...event, type: "backup_stale" }, new Set(["library_added"]))).toBe(true);
+});
+
+test("a dispatch delivers the sixty-fourth listed type and refuses the sixty-fifth", async () => {
+	const stored = [...Array.from({ length: 63 }, (_, index) => `t${index}`), "new_episode", "overflow_type"].join(",");
+	configureWebhook({ types: stored, secret: null });
+	const captured = captureWebhookCalls();
+
+	await dispatchWebhook(event);
+	expect(captured).toHaveLength(1);
+	expect(captured[0]?.url).toBe("https://hooks.example.com/notify");
+	expect(bodyText(captured[0]?.init)).toContain('"type":"new_episode"');
+	expect(getWebhookConfig().types).toHaveLength(64);
+	expect(getWebhookConfig().types[63]).toBe("new_episode");
+
+	await dispatchWebhook({ ...event, type: "overflow_type" });
+	expect(captured).toHaveLength(1);
+});
+
+test("a changed signing secret signs the next routed dispatch", async () => {
+	configureWebhook({ types: "new_episode", secret: "first-secret" });
+	const captured = captureWebhookCalls();
+
+	await dispatchWebhook(event);
+	expect(signatureMatches("first-secret", captured[0]?.init)).toBe(true);
+	expect(signatureMatches("second-secret", captured[0]?.init)).toBe(false);
+
+	systemSettingsStore.setRuntimeValue(WEBHOOK_SECRET_KEY, encryptSecret("second-secret", env.BETTER_AUTH_SECRET));
+	await dispatchWebhook(event);
+	expect(captured).toHaveLength(2);
+	expect(signatureMatches("second-secret", captured[1]?.init)).toBe(true);
+	expect(signatureMatches("first-secret", captured[1]?.init)).toBe(false);
+});
+
+test("an unrelated settings write forces a re-read on the next routed dispatch", async () => {
+	configureWebhook({ types: "new_episode", secret: "first-secret" });
+	const captured = captureWebhookCalls();
+	await dispatchWebhook(event);
+
+	const realGet = systemSettingsStore.get.bind(systemSettingsStore);
+	const getStub = stubMethod(systemSettingsStore, "get", (key: string) => realGet(key));
+	stubs.push(getStub);
+	systemSettingsStore.setRuntimeValue("stream.maxSessions", 7);
+	await dispatchWebhook(event);
+
+	expect(captured).toHaveLength(2);
+	expect(signatureMatches("first-secret", captured[1]?.init)).toBe(true);
+	expect(getStub.calls.map((call) => String(call[0])).toSorted()).toEqual([
+		"notifications.webhookSecretEncrypted",
+		"notifications.webhookTypes",
+		"notifications.webhookUrl",
+	]);
+});
+
+test("an unrouted dispatch leaves a malformed signing secret untouched", async () => {
+	configureWebhook({ types: "new_episode", secret: null });
+	systemSettingsStore.setRuntimeValue(WEBHOOK_SECRET_KEY, "garbage-not-encrypted");
+	const captured = captureWebhookCalls();
+	const unrouted: NotificationEvent = { ...event, type: "library_added" };
+
+	await expect(dispatchWebhook(unrouted)).resolves.toBeUndefined();
+	expect(captured).toEqual([]);
+	expect(getWebhookConfig()).toEqual({
+		url: "https://hooks.example.com/notify",
+		types: ["new_episode"],
+		hasSecret: true,
+	});
+	await expect(dispatchWebhook(event)).rejects.toMatchObject({ category: "internal", code: "secret.unsupported_payload" });
+	expect(captured).toEqual([]);
+	await expect(dispatchWebhook(unrouted)).resolves.toBeUndefined();
+	await expect(dispatchWebhook(event)).rejects.toMatchObject({ category: "internal", code: "secret.unsupported_payload" });
+});
+
+test("a malformed stored type list appears parsed in the config view", () => {
+	configureWebhook({ types: "  new_episode ,, library_added , ,new_episode,  backup_stale  ,", secret: null });
+
+	expect(getWebhookConfig()).toEqual({
+		url: "https://hooks.example.com/notify",
+		types: ["new_episode", "library_added", "new_episode", "backup_stale"],
+		hasSecret: false,
+	});
+});
+
+test("a unicode signing secret signs the routed payload", async () => {
+	configureWebhook({ types: "new_episode", secret: "sëcrèt-🔐-秘密-✓" });
+	const captured = captureWebhookCalls();
+
+	await dispatchWebhook({ ...event, title: "Épisode 🔐 秘密", message: "メッセージ ✓" });
+
+	expect(captured).toHaveLength(1);
+	expect(signatureMatches("sëcrèt-🔐-秘密-✓", captured[0]?.init)).toBe(true);
+	expect(bodyText(captured[0]?.init)).toContain("メッセージ ✓");
 });
