@@ -372,6 +372,10 @@ class MediaArtifactsService {
 
 	/** Stored bytes for one owner (cached; computed by stat'ing its files on a miss). */
 	async getStoredBytes(ownerId: string): Promise<number> {
+		// Warm hit (a cached 0 included): return it without a getOrSet promise.
+		const cached = this.ownerByteTotals.peek(ownerId);
+		if (cached !== undefined) return cached;
+
 		return await this.ownerByteTotals.getOrSet(ownerId, async () => await this.computeOwnerByteTotal(ownerId));
 	}
 

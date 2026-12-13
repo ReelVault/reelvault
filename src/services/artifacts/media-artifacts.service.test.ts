@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -59,6 +59,27 @@ async function onlyArtifact() {
 
 function storedPath(storageKey: string): string {
 	return join(serverConfig.paths.artifacts, storageKey);
+}
+
+/** Stores one artifact row and blob directly, bypassing the service (and its byte-total cache). */
+async function seedArtifactDirectly(ownerId: string, mediaFileId: string, artifactId: string, content: string): Promise<string> {
+	const storageKey = `${mediaFileId}/${artifactId}`;
+	await mkdir(dirname(storedPath(storageKey)), { recursive: true });
+	await writeFile(storedPath(storageKey), content);
+	await db
+		.client()
+		.insert(schema.mediaArtifacts)
+		.values({
+			id: artifactId,
+			stableKey: `seeded-${artifactId}`,
+			mediaFileId,
+			pluginId: ownerId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			storageKey,
+		});
+
+	return storageKey;
 }
 
 describe("mediaArtifactsService.write validation", () => {
@@ -248,6 +269,50 @@ describe("mediaArtifactsService byte totals", () => {
 
 		// Two 10-byte artifacts were removed, so only the new one counts. A stale cached total would report 30.
 		expect(seenTotals).toEqual([10, 20, 10]);
+	});
+
+	test("serves the cached byte total after the stored file is removed outside the service", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.peek-hit";
+		await mediaArtifactsService.write(ownerId, {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("0123456789"),
+		});
+		const row = await onlyArtifact();
+		await rm(storedPath(row.storageKey), { force: true });
+
+		// A recomputation would stat the missing file and report 0; the cached total is 10.
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(10);
+	});
+
+	test("serves a cached zero byte total after an artifact is stored outside the service", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.peek-zero";
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(0);
+
+		await seedArtifactDirectly(ownerId, mediaFileId, "peek-zero-artifact", "0123456789");
+
+		// The cached 0 is a hit: a recomputation would find the seeded 10 bytes.
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(0);
+	});
+
+	test("concurrent cold checks return the computed byte total and serve it from cache afterwards", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.peek-miss";
+		const storageKey = await seedArtifactDirectly(ownerId, mediaFileId, "peek-miss-artifact", "0123456789");
+
+		expect(
+			await Promise.all([
+				mediaArtifactsService.getStoredBytes(ownerId),
+				mediaArtifactsService.getStoredBytes(ownerId),
+				mediaArtifactsService.getStoredBytes(ownerId),
+			]),
+		).toEqual([10, 10, 10]);
+
+		await rm(storedPath(storageKey), { force: true });
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(10);
 	});
 });
 

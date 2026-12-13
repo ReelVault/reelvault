@@ -52,6 +52,11 @@ async function loadPluginStorageBytes(pluginId: string, tx: DatabaseTransaction 
  * transaction later commits or rolls back.
  */
 export async function getPluginStorageBytes(pluginId: string, tx?: DatabaseTransaction): Promise<PluginStorageByteEntry> {
+	// Warm hit: return the cached total without a promise from getOrSet. Entries
+	// are never undefined, so a peek miss falls through to getOrSet.
+	const cached = pluginStorageByteTotals.peek(pluginId);
+	if (cached !== undefined) return cached;
+
 	return await pluginStorageByteTotals.getOrSet(pluginId, async () => await loadPluginStorageBytes(pluginId, tx));
 }
 
