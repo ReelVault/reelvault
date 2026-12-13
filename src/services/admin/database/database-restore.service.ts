@@ -277,9 +277,11 @@ export class DatabaseRestoreService {
 				const failedMarker = JSON.stringify({ ...marker, outcome: "failed" });
 
 				// The swap is now inevitable: no cancellation checks past this point.
+				// Same-directory rename first (atomic, no copy); cp only if the rename fails.
+				// The writability test keeps a read-only target on the old cp error path.
 				const helperScript = [
 					'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done',
-					String.raw`if cp "$2" "$3" && rm -f "$2" "$3-wal" "$3-shm"; then printf "%s\n" "$6" > "$5"; else printf "%s\n" "$7" > "$5"; fi`,
+					String.raw`if ( [ ! -e "$3" ] || [ -w "$3" ] ) && mv "$2" "$3" || cp "$2" "$3" && rm -f "$2" "$3-wal" "$3-shm"; then printf "%s\n" "$6" > "$5"; else printf "%s\n" "$7" > "$5"; fi`,
 					'cd "$4" && exec ./start.sh',
 				].join("; ");
 
