@@ -1,4 +1,3 @@
-import { readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
 	KODI_SEASON_SUFFIX,
@@ -19,7 +18,7 @@ import {
 	resolveNfoCaseInsensitive,
 	resolveNfoLookupDepth,
 } from "@/services/policies/library-policy.service";
-import { MemoryCache } from "@/utils/cache/memory.cache";
+import { type DirectoryEntry, invalidateDirectoryListingCache, listDirectoryEntriesCached } from "@/utils/filesystem/directory.utils";
 import { fileExists } from "@/utils/filesystem/file.utils";
 import { getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
 
@@ -63,7 +62,7 @@ export function buildDirectoryNames(names: readonly string[]): DirectoryNames {
 }
 
 /**
- * Heap weight of one cached directory listing: each retained name at 2 bytes
+ * Heap weight of one retained directory name index: each name at 2 bytes
  * per code unit (the UTF-16 width a non-ASCII name takes) plus its Set/Map
  * slot. Folded keys are new lowercase strings, so they are weighed when the
  * folded map exists; the exact spellings they point at are already counted.
@@ -80,58 +79,56 @@ export function weighDirectoryNames(names: DirectoryNames): number {
 
 const DEFAULT_SERIES_LOOKUP_DEPTH = 3;
 const MAX_SERIES_LOOKUP_DEPTH = 10;
-const DIRECTORY_CACHE_TTL_MS = 60_000;
-const DIRECTORY_CACHE_MAX_ENTRIES = 512;
-/** ~4 MiB of weighed listing heap on top of the 512-directory entry cap. */
-const DIRECTORY_CACHE_MAX_WEIGHT_BYTES = 4 * 1024 * 1024;
-/** One readdir per directory replaces the 13 per-candidate stats a video used to cost. */
-const directoryEntries = new MemoryCache<DirectoryNames>({
-	ttlMs: DIRECTORY_CACHE_TTL_MS,
-	maxSize: DIRECTORY_CACHE_MAX_ENTRIES,
-	maxWeight: DIRECTORY_CACHE_MAX_WEIGHT_BYTES,
-	weigh: weighDirectoryNames,
-	name: "local-nfo-directories",
-});
+
+/**
+ * Exact/folded name indexes over the shared cached listing of a directory,
+ * keyed by the listing array itself: the index lives exactly as long as the
+ * cached listing it was built from (the same pattern the subtitle index
+ * uses), so the locator keeps no second listing cache of its own. One
+ * readdir per directory — bounded by the storage-health deadline — replaces
+ * the 13 per-candidate stats a video used to cost, and a directory already
+ * listed for subtitles costs no second read here. Entry types are ignored:
+ * any listed name matches, as the raw readdir names did.
+ */
+const directoryNamesByListing = new WeakMap<DirectoryEntry[], DirectoryNames>();
+
+function directoryNamesFor(entries: DirectoryEntry[]): DirectoryNames {
+	let names = directoryNamesByListing.get(entries);
+	if (!names) {
+		names = buildDirectoryNames(entries.map((entry) => entry.name));
+		directoryNamesByListing.set(entries, names);
+	}
+
+	return names;
+}
 
 /** Drops one directory's listing, or every listing when no directory is given. */
 export function invalidateLocalNfoDirectoryCache(directory?: string): void {
-	if (directory === undefined) directoryEntries.clear();
-	else directoryEntries.delete(directory);
+	invalidateDirectoryListingCache(directory);
 }
 
 /**
- * Names of the files in `directory`, cached for the TTL. A failed readdir
- * returns undefined for this call only — a transient EACCES/ENOENT must not
- * poison the cache with an empty listing for the whole TTL.
+ * Names of the files in `directory`, from the shared listing cache. A failed
+ * listing returns undefined for this call only — a transient EACCES/ENOENT
+ * must not poison the cache with an empty listing for the whole TTL.
  */
 async function listDirectoryNames(directory: string): Promise<DirectoryNames | undefined> {
-	const cached = directoryEntries.get(directory);
-	if (cached !== null) return cached;
+	const entries = await listDirectoryEntriesCached(directory);
+	if (entries === undefined) return undefined;
 
-	let names: string[];
-	try {
-		names = await readdir(directory, { withFileTypes: false });
-	} catch {
-		return undefined;
-	}
-	const listing = buildDirectoryNames(names);
-	directoryEntries.set(directory, listing);
-
-	return listing;
+	return directoryNamesFor(entries);
 }
 
 /**
- * The folded name map of a directory, built and cached on first use. Building
- * retains a second string per entry, so the listing is re-set to refresh its
- * cache weight now that the map exists.
+ * The folded name map of a directory, built and retained on first use for as
+ * long as the listing it derives from stays cached.
  */
-function foldedNames(directory: string, names: DirectoryNames): Map<string, string> {
+function foldedNames(names: DirectoryNames): Map<string, string> {
 	if (names.folded) return names.folded;
 
 	const folded = new Map<string, string>();
 	for (const name of names.exact) folded.set(name.toLowerCase(), name);
 	names.folded = folded;
-	directoryEntries.set(directory, names);
 
 	return folded;
 }
@@ -146,7 +143,7 @@ function resolveListedEntry(directory: string, names: DirectoryNames, candidate:
 	if (names.exact.has(name)) return candidate;
 	if (!caseInsensitive) return undefined;
 
-	const actual = foldedNames(directory, names).get(name.toLowerCase());
+	const actual = foldedNames(names).get(name.toLowerCase());
 
 	return actual === undefined ? undefined : join(directory, actual);
 }

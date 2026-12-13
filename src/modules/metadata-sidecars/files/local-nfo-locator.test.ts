@@ -1,9 +1,23 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { listDirectoryEntriesCached } from "@/utils/filesystem/directory.utils";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { buildDirectoryNames, invalidateLocalNfoDirectoryCache, locateLocalNfoChain, weighDirectoryNames } from "./local-nfo.locator";
+
+const realListDirectoryEntriesCached = listDirectoryEntriesCached;
+let listingUnavailable = false;
+
+mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
+	listDirectoryEntriesCached: (directory: string) =>
+		listingUnavailable ? Promise.resolve(undefined) : realListDirectoryEntriesCached(directory),
+});
+
+afterAll(() => {
+	restoreModuleMocks();
+});
 
 // The locator resolves path policies from the database; give it a migrated DB.
 useTestDatabase();
@@ -14,6 +28,7 @@ let seriesDir: string;
 let seasonDir: string;
 
 beforeEach(() => {
+	listingUnavailable = false;
 	root = tempDir();
 	movieDir = join(root, "Backrooms (2026)");
 	seriesDir = join(root, "Alien Earth (2025)");
@@ -40,6 +55,20 @@ describe("locateLocalNfoChain", () => {
 		const chain = await locateLocalNfoChain(join(dir, "basename.2026.mkv"), "movie");
 
 		expect(chain.movieDocument).toBe(join(dir, "basename.2026.nfo"));
+	});
+
+	test("prefers basename.nfo over movie.nfo and both snapshots when every candidate is present", async () => {
+		const dir = join(root, "Every Candidate (2026)");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "every.candidate.mkv"), "x");
+		writeFileSync(join(dir, "every.candidate.nfo"), "x");
+		writeFileSync(join(dir, "movie.nfo"), "x");
+		writeFileSync(join(dir, "every.candidate.reelvault.nfo"), "x");
+		writeFileSync(join(dir, "movie.reelvault.nfo"), "x");
+
+		const chain = await locateLocalNfoChain(join(dir, "every.candidate.mkv"), "movie");
+
+		expect(chain.movieDocument).toBe(join(dir, "every.candidate.nfo"));
 	});
 
 	test("falls back to movie.nfo", async () => {
@@ -185,6 +214,34 @@ describe("locateLocalNfoChain name matching and caching", () => {
 		writeFileSync(join(dir, "movie.nfo"), "x");
 
 		expect((await locateLocalNfoChain(video, "movie")).movieDocument).toBe(join(dir, "movie.nfo"));
+	});
+
+	test("finds movie.nfo through per-candidate exists checks when the listing is unavailable", async () => {
+		const dir = join(root, "Unlisted Movie (2026)");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "unlisted.mkv"), "x");
+		writeFileSync(join(dir, "movie.nfo"), "x");
+		listingUnavailable = true;
+
+		expect((await locateLocalNfoChain(join(dir, "unlisted.mkv"), "movie")).movieDocument).toBe(join(dir, "movie.nfo"));
+	});
+
+	test("does not fold case through per-candidate exists checks when the listing is unavailable", async () => {
+		const dir = join(root, "Unlisted Case (2026)");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "unlisted.case.mkv"), "x");
+		writeFileSync(join(dir, "MOVIE.NFO"), "x");
+		listingUnavailable = true;
+
+		expect((await locateLocalNfoChain(join(dir, "unlisted.case.mkv"), "movie", { caseInsensitive: true })).movieDocument).toBeUndefined();
+	});
+
+	test("locates a directory entry named movie.nfo", async () => {
+		const dir = join(root, "Directory Entry (2026)");
+		mkdirSync(join(dir, "movie.nfo"), { recursive: true });
+		writeFileSync(join(dir, "entry.mkv"), "x");
+
+		expect((await locateLocalNfoChain(join(dir, "entry.mkv"), "movie")).movieDocument).toBe(join(dir, "movie.nfo"));
 	});
 
 	test("serves a deleted sidecar from the directory cache until it is invalidated", async () => {

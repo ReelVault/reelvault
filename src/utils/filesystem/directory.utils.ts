@@ -134,6 +134,12 @@ export async function listDirectoryEntriesCached(directory: string): Promise<Dir
 	return result;
 }
 
+/** Drops one cached directory listing, or every listing when no directory is given. */
+export function invalidateDirectoryListingCache(directory?: string): void {
+	if (directory === undefined) directoryListingCache.clear();
+	else directoryListingCache.delete(directory);
+}
+
 export async function directoryExists(path: string): Promise<boolean> {
 	try {
 		const stats = await statWithTimeout(path);
