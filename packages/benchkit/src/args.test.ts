@@ -20,6 +20,14 @@ describe("parseBenchmarkArgs", () => {
 		});
 	});
 
+	test("a value keeps every '=' past the first separator", () => {
+		withArgv(["--json=/tmp/a=b/out.json", "--save-baseline=/tmp/a=b/base.json"], () => {
+			const args = parseBenchmarkArgs();
+			expect(args.json).toBe("/tmp/a=b/out.json");
+			expect(args.saveBaseline).toBe("/tmp/a=b/base.json");
+		});
+	});
+
 	test("inline values and concurrency lists", () => {
 		withArgv(["--duration=500", "--concurrency=2,4"], () => {
 			const args = parseBenchmarkArgs();

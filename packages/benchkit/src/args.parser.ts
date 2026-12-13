@@ -198,7 +198,10 @@ export function parseBenchmarkArgs(extraFlags: ReadonlySet<string> = new Set()):
 			continue;
 		}
 
-		const [key = "", inlineValue] = token.slice(2).split("=", 2);
+		const body = token.slice(2);
+		const separatorIndex = body.indexOf("=");
+		const key = separatorIndex === -1 ? body : body.slice(0, separatorIndex);
+		const inlineValue = separatorIndex === -1 ? undefined : body.slice(separatorIndex + 1);
 		const value = inlineValue ?? (BOOLEAN_FLAGS.has(key) ? undefined : argv[++index]);
 		if (applyFlag(args, key, value)) continue;
 
