@@ -30,6 +30,14 @@ function schedulePeriodMs(triggers: readonly TaskTrigger[]): number | null {
 }
 
 /**
+ * The last verified backup discovered while the latest run had not succeeded,
+ * keyed by that run's start. A new run overwrites the heartbeat, which drops
+ * the entry; a backup copied in from outside is then picked up at the next run
+ * instead of within a minute.
+ */
+let discoveredLastSuccess: { lastRunAt: string; lastSuccessAt: string | null } | null = null;
+
+/**
  * Runs on scheduler ticks. A backup that has not been verified within twice its
  * schedule is stale; without any verified backup the first attempted run is the
  * anchor, so a fresh server never reports a stale backup before it has tried one.
@@ -40,11 +48,17 @@ async function checkStale(now: Date, triggers: readonly TaskTrigger[]): Promise<
 
 	const heartbeat = databaseBackupService.getHeartbeat();
 	if (heartbeat.lastRunAt === null) return;
+	const lastRunAt = heartbeat.lastRunAt;
 
 	let lastSuccessAt = heartbeat.lastSuccessAt;
 	if (lastSuccessAt === null) {
-		const backups = await databaseBackupService.listBackups();
-		lastSuccessAt = backups.find((backup) => backup.manifestStatus === "valid")?.createdAt ?? null;
+		if (discoveredLastSuccess?.lastRunAt === lastRunAt) {
+			lastSuccessAt = discoveredLastSuccess.lastSuccessAt;
+		} else {
+			const backups = await databaseBackupService.listBackups();
+			lastSuccessAt = backups.find((backup) => backup.manifestStatus === "valid")?.createdAt ?? null;
+			discoveredLastSuccess = { lastRunAt, lastSuccessAt };
+		}
 	}
 
 	const successMs = lastSuccessAt === null ? Number.NaN : Date.parse(lastSuccessAt);

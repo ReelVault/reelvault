@@ -153,6 +153,7 @@
 
 ### Performance
 
+- **Backup staleness checks stop rescanning the backups directory after a failed run** – the discovered anchor is reused until a new run: **~56 → ~0.4 µs** per minute tick (~140×), with identical stale verdicts and alerts.
 - **The Cookie header is scanned once per request** – the scheme middleware passes its pieces to the auth derive: mismatch **~678 → ~415 ns**, match **~335 → ~192 ns** (mostly a shared session-decode fast path), with identical extracted cookies.
 - **A library scan normalizes its blocked paths once per pass** – instead of per file, and filters the discovered list only once: **2.6 → 1.53 ms** per 20k-path pass with one blocked path (18 → 3.3 ms with ten, 77.7 → 9.2 ms with fifty), with identical results including `..` entries.
 - **2FA, backup-code count and logout reads reuse the 5 s session cache** – primed 2FA resolve **~280 µs → 0.9 µs**, backup-code count **~315 → ~44 µs**, logout one statement fewer, with expiry still re-checked on every hit.
