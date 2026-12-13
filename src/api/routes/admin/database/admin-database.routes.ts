@@ -79,7 +79,10 @@ const confirmedRestorePreviewSchema = t.Object({
 /** Re-derives the state a preview described, so a token cannot outlive a change to the backup. */
 async function restoreFingerprint(preview: RestorePreview, force: boolean): Promise<string> {
 	const backup = await databaseBackupService.findBackupFile(preview.fileName);
-	const { sha256 } = await hashBackupFile(backup.path);
+	// For a valid manifest the fresh inspection already hashed the bytes and matched the manifest, so its
+	// digest is the fingerprint. A legacy backup has no manifest to reuse and is hashed here.
+	const manifestSha256 = backup.inspection.status === "valid" ? backup.inspection.manifest?.sha256 : undefined;
+	const sha256 = manifestSha256 ?? (await hashBackupFile(backup.path)).sha256;
 
 	return JSON.stringify({
 		fileName: preview.fileName,
