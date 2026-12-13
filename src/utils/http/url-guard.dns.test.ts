@@ -21,6 +21,13 @@ const { guardedFetch } = await import("./url-guard.utils");
 
 const originalFetch = globalThis.fetch;
 
+function requestedUrl(input: RequestInfo | URL): string {
+	if (input instanceof URL) return input.href;
+	if (typeof input === "string") return input;
+
+	return input.url;
+}
+
 afterEach(() => {
 	globalThis.fetch = originalFetch;
 	resolvedAddresses = [];
@@ -138,5 +145,38 @@ describe("guardedFetch resolution", () => {
 
 		expect(calls.map((call) => call.url)).toEqual(["https://8.8.8.8/file"]);
 		expect(lookupCount).toBe(2);
+	});
+});
+
+describe("guardedFetch address fallback", () => {
+	test("falls back to the next vetted address when the pinned connection is refused", async () => {
+		resolvedAddresses = ["8.8.8.8", "1.1.1.1"];
+		const urls: string[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			urls.push(requestedUrl(input));
+			if (urls.length === 1) return Promise.reject(new Error("connect ECONNREFUSED"));
+
+			return Promise.resolve(new Response("ok"));
+		}) as typeof fetch;
+
+		const response = await guardedFetch("https://multi.example/file");
+
+		expect(response.status).toBe(200);
+		expect(urls).toEqual(["https://8.8.8.8/file", "https://1.1.1.1/file"]);
+	});
+
+	test("returns an error status from the pinned address without trying the next address", async () => {
+		resolvedAddresses = ["8.8.8.8", "1.1.1.1"];
+		const urls: string[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			urls.push(requestedUrl(input));
+
+			return Promise.resolve(new Response("broken", { status: 500 }));
+		}) as typeof fetch;
+
+		const response = await guardedFetch("https://multi.example/file");
+
+		expect(response.status).toBe(500);
+		expect(urls).toEqual(["https://8.8.8.8/file"]);
 	});
 });

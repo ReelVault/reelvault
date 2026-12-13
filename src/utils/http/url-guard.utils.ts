@@ -133,7 +133,8 @@ function isPublicIp(address: string): boolean {
 
 interface ResolvedTarget {
 	url: URL;
-	address: string;
+	/** Every vetted address, IPv4 first as before; a dead record must not sink the request while siblings stand. */
+	addresses: string[];
 }
 
 /** Bracketed IPv6 literals are valid URL hostnames but not valid lookup names. */
@@ -196,8 +197,8 @@ async function resolveHostAddresses(hostname: string, dnsCache: MemoryCache<stri
 }
 
 /**
- * Validates + resolves a URL to a single public address. Returning the address
- * lets callers PIN the connection to the vetted IP, closing the DNS-rebinding
+ * Validates + resolves a URL to its public addresses. Returning them lets
+ * callers PIN the connection to a vetted IP, closing the DNS-rebinding
  * TOCTOU window between validation and `fetch()`.
  */
 async function resolvePublicTarget(rawUrl: string, options: GuardedFetchOptions): Promise<ResolvedTarget> {
@@ -237,12 +238,12 @@ async function resolvePublicTarget(rawUrl: string, options: GuardedFetchOptions)
 		throw new DomainError("validation", "Download host resolves to a non-public address", { code: "download.host_blocked" });
 	}
 
-	const chosen = addresses.find((address) => !address.includes(":")) ?? addresses[0];
-	if (!chosen) {
+	const ordered = [...addresses.filter((address) => !address.includes(":")), ...addresses.filter((address) => address.includes(":"))];
+	if (ordered.length === 0) {
 		throw new DomainError("validation", "Download host resolves to a non-public address", { code: "download.host_blocked" });
 	}
 
-	return { url: parsed, address: chosen };
+	return { url: parsed, addresses: ordered };
 }
 
 /** Rewrites a URL to connect to a specific (already-vetted) IP address. */
@@ -251,6 +252,30 @@ export function pinUrlToAddress(url: URL, address: string): string {
 	const port = url.port ? `:${url.port}` : "";
 
 	return `${url.protocol}//${host}${port}${url.pathname}${url.search}`;
+}
+
+/**
+ * One hop against the vetted addresses in order. A rejected connection tries
+ * the next address; any HTTP response — even an error status — is the answer
+ * and comes back without retrying. The last connection error wins when every
+ * address refuses.
+ */
+async function fetchAtVettedAddress(target: ResolvedTarget, init: RequestInit, headers: Headers): Promise<Response> {
+	let lastError: unknown;
+	for (const address of target.addresses) {
+		try {
+			return await fetch(pinUrlToAddress(target.url, address), {
+				...init,
+				headers,
+				redirect: "manual",
+				tls: { serverName: target.url.hostname },
+			});
+		} catch (error) {
+			lastError = error;
+		}
+	}
+
+	throw lastError;
 }
 
 /**
@@ -277,12 +302,7 @@ export async function guardedFetch(url: string, options: GuardedFetchOptions = {
 		const pinnedHeaders = new Headers(headers ?? undefined);
 		pinnedHeaders.set("Host", current.url.host);
 
-		const response = await fetch(pinUrlToAddress(current.url, current.address), {
-			...currentInit,
-			headers: pinnedHeaders,
-			redirect: "manual",
-			tls: { serverName: current.url.hostname },
-		});
+		const response = await fetchAtVettedAddress(current, currentInit, pinnedHeaders);
 		if (!REDIRECT_STATUS.has(response.status)) return response;
 
 		const location = response.headers.get("location");
