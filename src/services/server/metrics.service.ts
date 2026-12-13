@@ -17,13 +17,13 @@ const logger = createLogger("MetricsService");
 const LABEL_ESCAPE_PATTERN = /[\\"\n]/g;
 
 /** One scrape must not fail because a single source is unavailable; that source is simply omitted. */
-async function read<T>(source: string, load: () => Promise<T>, fallback?: T): Promise<T | undefined> {
+async function read<T>(source: string, load: () => Promise<T>): Promise<T | undefined> {
 	try {
 		return await load();
 	} catch (error) {
 		logger.warn("Metrics source unavailable", { source, error });
 
-		return fallback;
+		return undefined;
 	}
 }
 
@@ -95,7 +95,7 @@ export const metricsService = {
 			read("libraries", async () => await librariesRepository.count()),
 			read("media stats", async () => await adminStatsRepository.getMediaStats()),
 			read("metadata stats", async () => await adminStatsRepository.getMetadataStats()),
-			read("worker stats", async () => await workerJobRepository.getStats(), [] as WorkerItemStats[]),
+			read("worker stats", async () => await workerJobRepository.getStats()),
 			read("oldest pending job", async () => await workerJobRepository.getOldestPendingCreatedAt()),
 			read("latest backup", async () => await databaseBackupService.getLatestBackupSummary()),
 			read("playback events", async () => await playbackEventsRepository.count()),
@@ -126,12 +126,14 @@ export const metricsService = {
 			lines.push(gauge("reelvault_playback_events_stored", "Recorded playback events kept in the database.", playbackEventCount));
 		}
 
-		const queueRows = workerRows ?? [];
-		lines.push(
-			gauge("reelvault_worker_queue_pending", "Worker jobs waiting for a slot.", countByStatus(queueRows, "pending")),
-			gauge("reelvault_worker_queue_running", "Worker jobs currently running.", countByStatus(queueRows, "running")),
-			gauge("reelvault_worker_queue_failed", "Worker jobs in the failed state.", countByStatus(queueRows, "failed")),
-		);
+		// Like every other source: a failed read omits its series instead of reporting an empty queue.
+		if (workerRows !== undefined) {
+			lines.push(
+				gauge("reelvault_worker_queue_pending", "Worker jobs waiting for a slot.", countByStatus(workerRows, "pending")),
+				gauge("reelvault_worker_queue_running", "Worker jobs currently running.", countByStatus(workerRows, "running")),
+				gauge("reelvault_worker_queue_failed", "Worker jobs in the failed state.", countByStatus(workerRows, "failed")),
+			);
+		}
 		if (oldestPending !== undefined) {
 			lines.push(
 				gauge(
