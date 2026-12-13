@@ -645,3 +645,67 @@ describe("metadata refresh service: locked fields", () => {
 		expect(fetched).toEqual([]);
 	});
 });
+
+describe("metadata refresh service: metadata save hook gate", () => {
+	test("stores the provider title without the transform when no metadata save handler is registered", async () => {
+		const dependencies = createDependencies();
+		dependencies.hasMetadataSaveHandlers = () => false;
+		let persisted: { metadataId: string; values: unknown } | undefined;
+		dependencies.updateMetadata = (metadataId, values) => {
+			persisted = { metadataId, values };
+
+			return Promise.resolve();
+		};
+
+		await new MetadataRefreshService(dependencies).refresh("metadata-1");
+
+		expect(persisted).toEqual({
+			metadataId: "metadata-1",
+			values: {
+				title: " Provider title ",
+				originalTitle: undefined,
+				overview: undefined,
+				tagline: undefined,
+				releaseDate: "2024-01-01",
+				status: undefined,
+				budget: undefined,
+				revenue: undefined,
+				popularity: 11,
+				hasMissingTranslation: false,
+			},
+		});
+	});
+
+	test("stores the transformed title when a metadata save handler is registered", async () => {
+		const dependencies = createDependencies();
+		dependencies.hasMetadataSaveHandlers = () => true;
+		let persistedTitle: unknown;
+		dependencies.updateMetadata = (_metadataId, values) => {
+			persistedTitle = values.title;
+
+			return Promise.resolve();
+		};
+
+		await new MetadataRefreshService(dependencies).refresh("metadata-1");
+
+		expect(persistedTitle).toBe("Plugin title");
+	});
+
+	test("refuses a whitespace provider title without writing when no metadata save handler is registered", async () => {
+		const dependencies = createDependencies();
+		dependencies.hasMetadataSaveHandlers = () => false;
+		dependencies.fetchProviderDetails = async (_providerId, _type, externalId) => ({ externalId, title: "   ", releaseDate: "2024-01-01" });
+		let updated = false;
+		dependencies.updateMetadata = () => {
+			updated = true;
+
+			return Promise.resolve();
+		};
+
+		await expect(new MetadataRefreshService(dependencies).refresh("metadata-1")).rejects.toMatchObject({
+			category: "validation",
+			code: "metadata.invalid_candidate",
+		});
+		expect(updated).toBeFalse();
+	});
+});

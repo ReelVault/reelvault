@@ -4,7 +4,7 @@ import type { AggregatedProviderLink } from "@/plugins/capabilities/metadata-agg
 import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { mapConcurrent } from "@/utils/async/promise.utils";
-import { applyMetadataCandidate, toMetadataCandidate } from "./metadata-normalization.mapper";
+import { applyMetadataCandidate, toMetadataCandidate, validatedProviderMetadata } from "./metadata-normalization.mapper";
 
 export interface CreatedProviderMetadata {
 	metadataId: string;
@@ -32,8 +32,13 @@ export async function createFromProvider({
 	matchScore?: number | undefined;
 	providers?: readonly AggregatedProviderLink[] | undefined;
 }): Promise<CreatedProviderMetadata> {
-	const candidate = await pluginHookBus.run(PLUGIN_HOOK_NAMES.metadataSave, toMetadataCandidate(type, providerName, providerMetadata));
-	const metadata = applyMetadataCandidate(type, providerName, providerMetadata, candidate);
+	let metadata: ProviderMetadataResult;
+	if (pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.metadataSave)) {
+		const candidate = await pluginHookBus.run(PLUGIN_HOOK_NAMES.metadataSave, toMetadataCandidate(type, providerName, providerMetadata));
+		metadata = applyMetadataCandidate(type, providerName, providerMetadata, candidate);
+	} else {
+		metadata = validatedProviderMetadata(providerMetadata);
+	}
 	const result = await metadataPersistenceRepository.createProviderMetadata({ type, providerName, providers, metadata, matchScore });
 
 	return {

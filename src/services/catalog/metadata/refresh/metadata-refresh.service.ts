@@ -6,7 +6,11 @@ import { mergeProviderMetadata, type ProviderContribution } from "@/plugins/capa
 import type { StoredRefreshValues } from "@/repositories/catalog/metadata/refresh-values.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { limitPersonImages, processPersonImages } from "@/services/catalog/metadata/providers/metadata-create.utils";
-import { applyMetadataCandidate, toMetadataCandidate } from "@/services/catalog/metadata/providers/metadata-normalization.mapper";
+import {
+	applyMetadataCandidate,
+	toMetadataCandidate,
+	validatedProviderMetadata,
+} from "@/services/catalog/metadata/providers/metadata-normalization.mapper";
 import { resolveMetadataRefreshPolicy } from "@/services/policies/library-policy.service";
 import { hasEntry } from "@/utils/array/array.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
@@ -67,6 +71,8 @@ export interface MetadataRefreshDependencies {
 		language?: string,
 	): Promise<ProviderMetadataResult | undefined>;
 	transformMetadata(candidate: MetadataCandidate): Promise<MetadataCandidate>;
+	/** Whether any beforeMetadataSave handler is registered. Present and false skips the candidate build and apply, keeping only the provider-value validation; absent always runs the transform. */
+	hasMetadataSaveHandlers?(): boolean;
 	updateMetadata(metadataId: string, values: Partial<RefreshedMetadataValues>, storedSnapshot?: StoredRefreshValues): Promise<unknown>;
 	syncCredits?(
 		metadataId: string,
@@ -171,8 +177,15 @@ export class MetadataRefreshService {
 					return { metadataId: existing.id, providerId: existing.primaryProviderId ?? "" };
 				}
 
-				const candidate = await this.dependencies.transformMetadata(toMetadataCandidate(existing.type, source.providerId, source.metadata));
-				const metadata = applyMetadataCandidate(existing.type, source.providerId, source.metadata, candidate);
+				let metadata: ProviderMetadataResult;
+				if (this.dependencies.hasMetadataSaveHandlers?.() === false) {
+					metadata = validatedProviderMetadata(source.metadata);
+				} else {
+					const candidate = await this.dependencies.transformMetadata(
+						toMetadataCandidate(existing.type, source.providerId, source.metadata),
+					);
+					metadata = applyMetadataCandidate(existing.type, source.providerId, source.metadata, candidate);
+				}
 
 				options.signal?.throwIfAborted();
 				const refreshedValues = toRefreshedMetadataValues(metadata, lockedSet);

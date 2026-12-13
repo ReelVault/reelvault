@@ -29,7 +29,8 @@ export const metadataRefreshService = new MetadataRefreshService({
 	resolveLanguage: async (metadataId) => await resolveMetadataLanguage(metadataId),
 	fetchProviderDetails: async (providerId, type, externalId, _metadataId, language) =>
 		await providerService.fetchDetailsByProvider(providerId, type, externalId, { language }),
-	transformMetadata: async (candidate) => await pluginHookBus.run(PLUGIN_HOOK_NAMES.metadataSave, candidate),
+	transformMetadata: (candidate) => pluginHookBus.run(PLUGIN_HOOK_NAMES.metadataSave, candidate),
+	hasMetadataSaveHandlers: () => pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.metadataSave),
 	updateMetadata: updateRefreshedMetadata,
 	syncCredits: (metadataId, providerName, metadata, lockedFields) => {
 		return metadataPersistenceRepository.syncCredits(metadataId, providerName, metadata, lockedFields);

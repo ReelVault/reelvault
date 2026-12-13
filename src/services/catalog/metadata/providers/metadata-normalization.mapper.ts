@@ -23,6 +23,37 @@ export function toMetadataCandidate(type: "movie" | "tv_show", providerId: strin
 	};
 }
 
+/**
+ * The no-hook result for provider values: the candidate round-trip would only
+ * validate the title and artwork URLs and drop empty artwork strings, so do
+ * exactly that and keep the provider object itself.
+ */
+export function validatedProviderMetadata(metadata: ProviderMetadataResult): ProviderMetadataResult {
+	if (!metadata.title.trim()) {
+		throw new DomainError("validation", "beforeMetadataSave returned an invalid metadata candidate", {
+			code: "metadata.invalid_candidate",
+		});
+	}
+
+	if (metadata.posterPath && !metadata.posterPath.trim())
+		throw new DomainError("validation", "beforeMetadataSave returned artwork without a URL", { code: "metadata.artwork_without_url" });
+	if (metadata.backdropPath && !metadata.backdropPath.trim())
+		throw new DomainError("validation", "beforeMetadataSave returned artwork without a URL", { code: "metadata.artwork_without_url" });
+	if (metadata.logoPath && !metadata.logoPath.trim())
+		throw new DomainError("validation", "beforeMetadataSave returned artwork without a URL", { code: "metadata.artwork_without_url" });
+
+	if (metadata.posterPath === "" || metadata.backdropPath === "" || metadata.logoPath === "") {
+		const validated: ProviderMetadataResult = { ...metadata };
+		if (validated.posterPath === "") validated.posterPath = undefined;
+		if (validated.backdropPath === "") validated.backdropPath = undefined;
+		if (validated.logoPath === "") validated.logoPath = undefined;
+
+		return validated;
+	}
+
+	return metadata;
+}
+
 export function applyMetadataCandidate(
 	type: "movie" | "tv_show",
 	providerId: string,
