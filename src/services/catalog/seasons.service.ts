@@ -1,10 +1,39 @@
-import type { Season, SeasonFilters, SeasonSorting } from "@reelvault/sdk/common";
+import type { Image, Season, SeasonFilters, SeasonSorting } from "@reelvault/sdk/common";
+import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
+import { imageRepository } from "@/repositories/images/images.repository";
+import { assertFound } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { DictionaryReadService } from "./dictionary-crud.service";
 
 class SeasonsService extends DictionaryReadService<Season, SeasonFilters, SeasonSorting, typeof seasonsRepository> {
 	constructor() {
 		super("SeasonsService", "Season", seasonsRepository);
+	}
+
+	/**
+	 * The season row's own images for `include=images`: its one poster (`imageId`),
+	 * in the attribute-group shape a title's images use. A season with no poster
+	 * carries no entries.
+	 */
+	async getImages(seasonId: string): Promise<Array<{ imageType: string; data: Image | null }>> {
+		return await runSafely(this, "getImages", async () => {
+			const season = await seasonsRepository.findByPrimaryId({
+				primaryId: seasonId,
+				fields: parseFields({ fields: "id,imageId" }),
+			});
+			assertFound(season, "Season", seasonId);
+			if (season.imageId === null) return [];
+
+			const image = await imageRepository.findById({
+				primaryId: season.imageId,
+				fields: parseFields({
+					fields: "id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt",
+				}),
+			});
+
+			return [{ imageType: "poster", data: image ?? null }];
+		});
 	}
 }
 
