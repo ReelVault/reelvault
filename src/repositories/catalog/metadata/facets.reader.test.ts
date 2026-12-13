@@ -299,6 +299,113 @@ test("an empty library leaves the genre facet empty", async () => {
 	});
 });
 
+/**
+ * Three titles for the stream facets: Alpha has three files repeating and
+ * crossing buckets (two 1080p-bucket heights, a 720p file, EN/en audio and
+ * subtitle rows across files), Beta shares Alpha's 720p and en buckets, and
+ * Gamma alone carries 2160p and fr and has no poster.
+ */
+async function seedStreamCatalog(): Promise<void> {
+	const client = db.client();
+	await insertLibraries(client, [{ id: "lib-s", name: "Films", type: "movies" }]);
+	await insertMetadata(client, [
+		{ id: "m-s1", stableKey: "m-s1", title: "Alpha", type: "movie", releaseDate: "2024-01-01", status: "Released", hasPoster: true },
+		{ id: "m-s2", stableKey: "m-s2", title: "Beta", type: "movie", releaseDate: "2024-01-01", status: "Released", hasPoster: true },
+		{ id: "m-s3", stableKey: "m-s3", title: "Gamma", type: "movie", releaseDate: "2024-01-01", status: "Released", hasPoster: false },
+	]);
+	await client.insert(schema.movies).values([
+		{ id: "movie-s1", stableKey: "m-s1", metadataId: "m-s1" },
+		{ id: "movie-s2", stableKey: "m-s2", metadataId: "m-s2" },
+		{ id: "movie-s3", stableKey: "m-s3", metadataId: "m-s3" },
+	]);
+	await insertMediaFiles(client, [
+		{ id: "f-s1", libraryId: "lib-s", metadataId: "m-s1", movieId: "movie-s1", filePath: "/films/alpha-1.mkv", fileName: "alpha-1.mkv" },
+		{ id: "f-s2", libraryId: "lib-s", metadataId: "m-s1", movieId: "movie-s1", filePath: "/films/alpha-2.mkv", fileName: "alpha-2.mkv" },
+		{ id: "f-s3", libraryId: "lib-s", metadataId: "m-s1", movieId: "movie-s1", filePath: "/films/alpha-3.mkv", fileName: "alpha-3.mkv" },
+		{ id: "f-s4", libraryId: "lib-s", metadataId: "m-s2", movieId: "movie-s2", filePath: "/films/beta.mkv", fileName: "beta.mkv" },
+		{ id: "f-s5", libraryId: "lib-s", metadataId: "m-s3", movieId: "movie-s3", filePath: "/films/gamma.mkv", fileName: "gamma.mkv" },
+	]);
+	await client.insert(schema.mediaFileVideoStreams).values([
+		{ mediaFileId: "f-s1", index: 0, codecName: "h264", width: 1920, height: 1080 },
+		{ mediaFileId: "f-s2", index: 0, codecName: "hevc", width: 2560, height: 1440 },
+		{ mediaFileId: "f-s3", index: 0, codecName: "h264", width: 1280, height: 720 },
+		{ mediaFileId: "f-s4", index: 0, codecName: "h264", width: 1280, height: 720 },
+		{ mediaFileId: "f-s5", index: 0, codecName: "hevc", width: 3840, height: 2160 },
+	]);
+	await client.insert(schema.mediaFileAudioStreams).values([
+		{ mediaFileId: "f-s1", index: 0, codecName: "aac", channels: 2, language: "en" },
+		{ mediaFileId: "f-s2", index: 0, codecName: "aac", channels: 2, language: "EN" },
+		{ mediaFileId: "f-s3", index: 0, codecName: "aac", channels: 2, language: "pl" },
+		{ mediaFileId: "f-s3", index: 1, codecName: "ac3", channels: 2, language: "pl" },
+		{ mediaFileId: "f-s4", index: 0, codecName: "aac", channels: 2, language: "en" },
+		{ mediaFileId: "f-s5", index: 0, codecName: "aac", channels: 2, language: null },
+	]);
+	await client.insert(schema.subtitles).values([
+		{ mediaFileId: "f-s1", language: "en", format: "srt", type: "embedded", streamIndex: 0 },
+		{ mediaFileId: "f-s1", language: "en", format: "ass", type: "embedded", streamIndex: 1 },
+		{ mediaFileId: "f-s2", language: "EN", format: "srt", type: "embedded", streamIndex: 0 },
+		{ mediaFileId: "f-s3", language: "de", format: "srt", type: "embedded", streamIndex: 0 },
+		{ mediaFileId: "f-s4", language: "en", format: "srt", type: "embedded", streamIndex: 0 },
+		{ mediaFileId: "f-s5", language: "fr", format: "srt", type: "embedded", streamIndex: 0 },
+	]);
+}
+
+test("stream facets count a title once per bucket when its files repeat the bucket", async () => {
+	await seedStreamCatalog();
+
+	const facets = await readMetadataFacets({}, ["resolution", "subtitleLanguage", "audioLanguage"]);
+
+	expect(facets).toEqual({
+		resolution: {
+			"720p": { value: "720p", count: 2, exhaustive: true },
+			"1080p": { value: "1080p", count: 1, exhaustive: true },
+			"2160p": { value: "2160p", count: 1, exhaustive: true },
+		},
+		subtitleLanguage: {
+			en: { value: "en", count: 2, exhaustive: true },
+			de: { value: "de", count: 1, exhaustive: true },
+			fr: { value: "fr", count: 1, exhaustive: true },
+		},
+		audioLanguage: {
+			en: { value: "en", count: 2, exhaustive: true },
+			pl: { value: "pl", count: 1, exhaustive: true },
+		},
+	});
+	expect(Object.keys(facets.resolution ?? {})).toEqual(["720p", "1080p", "2160p"]);
+	expect(Object.keys(facets.subtitleLanguage ?? {})).toEqual(["en", "de", "fr"]);
+	expect(Object.keys(facets.audioLanguage ?? {})).toEqual(["en", "pl"]);
+});
+
+test("stream facets honour a title filter while counting a title once per bucket", async () => {
+	await seedStreamCatalog();
+
+	const facets = await readMetadataFacets({ hasPoster: true }, ["resolution", "subtitleLanguage", "audioLanguage"]);
+
+	expect(facets).toEqual({
+		resolution: {
+			"720p": { value: "720p", count: 2, exhaustive: true },
+			"1080p": { value: "1080p", count: 1, exhaustive: true },
+		},
+		subtitleLanguage: {
+			en: { value: "en", count: 2, exhaustive: true },
+			de: { value: "de", count: 1, exhaustive: true },
+		},
+		audioLanguage: {
+			en: { value: "en", count: 2, exhaustive: true },
+			pl: { value: "pl", count: 1, exhaustive: true },
+		},
+	});
+	expect(Object.keys(facets.resolution ?? {})).toEqual(["720p", "1080p"]);
+});
+
+test("stream facets are empty over an empty catalog", async () => {
+	const facets = await readMetadataFacets({}, ["resolution", "subtitleLanguage", "audioLanguage"]);
+	const filtered = await readMetadataFacets({ hasPoster: true }, ["resolution", "subtitleLanguage", "audioLanguage"]);
+
+	expect(facets).toEqual({ resolution: {}, subtitleLanguage: {}, audioLanguage: {} });
+	expect(filtered).toEqual({ resolution: {}, subtitleLanguage: {}, audioLanguage: {} });
+});
+
 test("the fused metadata facets are empty when no title matches the filters", async () => {
 	await seedCatalog();
 

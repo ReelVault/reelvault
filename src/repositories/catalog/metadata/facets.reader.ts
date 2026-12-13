@@ -164,12 +164,18 @@ async function streamFacet(
 	if (where === undefined) {
 		// No title predicate: media_files.metadata_id is the same unique title
 		// id and every row has a file, so the metadata join only adds a scan.
-		const rows = await client
-			.select({ value, count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`.mapWith(Number) })
+		// Deduping (metadata_id, value) pairs first lets the outer group count
+		// rows instead of paying for count(distinct …) over every stream row.
+		const deduped = client
+			.selectDistinct({ metadataId: schema.mediaFiles.metadataId, value: sql<string>`${value}`.as("value") })
 			.from(table)
 			.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, table.mediaFileId))
 			.where(and(...conditions))
-			.groupBy(value);
+			.as("stream_title_values");
+		const rows = await client
+			.select({ value: deduped.value, count: sql<number>`count(*)`.mapWith(Number) })
+			.from(deduped)
+			.groupBy(deduped.value);
 
 		return toFacetResult(rows);
 	}
