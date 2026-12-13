@@ -77,7 +77,7 @@ The exact core field list of each resource is fixed in its OpenAPI schema descri
 | `/admin/users/:id`                 | `profiles`, `sessions`                                                                                                                                                                  |
 | `/admin/plugins/:id`               | `contributions`, `config`, `grant`                                                                                                                                                      |
 
-`include=state` returns one `state` object: `watchlist`, `watched`, `progress`, `rating` and a `history` summary. `include=actions` returns the actions the caller may run. Both are off by default.
+`include=state` returns one `state` object: `watchlist`, `watched`, `progress`, `rating` and a `history` summary. `include=actions` returns the actions the caller may run. Both are off by default. For `/discover/recommendations`, the list row's core is the full `DiscoverMetadata` (title metadata plus new-content fields), so relations are not pruned and `include` only adds `state`/`reasons`.
 
 ## OpenAPI and documentation
 
