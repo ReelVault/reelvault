@@ -1,23 +1,41 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Elysia } from "elysia";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.middleware";
+import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
+import { env } from "@/config/env.config";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { hashProfilePin } from "@/utils/crypto/crypto.utils";
+import { profilePinFingerprint, signProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
+import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { isAdminRealtimeSocket } from "./events.routes";
+import { eventsRoutes, isAdminRealtimeSocket } from "./events.routes";
 
 const { client } = useTestDatabase();
+const handshakeApp = new Elysia().use(cookieSchemeMiddleware).use(domainErrorsMiddleware).use(eventsRoutes);
+const stubs: MethodStub[] = [];
+let validUnlock = "";
 
 beforeEach(async () => {
 	await insertUsers(client(), { id: "user-admin", name: "Admin", email: "admin@example.test", emailVerified: true, role: "admin" });
 	await insertProfilePolicies(client(), { id: "policy-locked", name: "Locked", rules: { "profiles.lockSwitching": true } });
+	const pin = (await hashProfilePin("1234")) ?? "";
 	await insertProfiles(client(), [
 		{ id: "profile-locked", userId: "user-admin", name: "Locked", policyId: "policy-locked" },
 		{ id: "profile-open", userId: "user-admin", name: "Open" },
+		{ id: "profile-pin", userId: "user-admin", name: "Pin", pin },
 	]);
+	validUnlock = signProfileUnlock("profile-pin", env.BETTER_AUTH_SECRET, profilePinFingerprint(pin));
 });
 
 afterEach(() => {
+	for (const stub of stubs.splice(0)) stub.restore();
+	clearRateLimitBuckets();
 	profilesRepository.invalidateCached("profile-locked");
 	profilesRepository.invalidateCached("profile-open");
+	profilesRepository.invalidateCached("profile-pin");
 });
 
 test("an administrator on a profile whose policy locks switching gets no admin-only realtime events", async () => {
@@ -30,4 +48,99 @@ test("an administrator on an unrestricted profile gets admin-only realtime event
 
 test("a read-only API key gets no admin-only realtime events for an administrator", async () => {
 	expect(await isAdminRealtimeSocket("admin", "profile-open", "read_only")).toBe(false);
+});
+
+const SESSION_COOKIE = "better-auth.session_token=events-handshake-token";
+const PIN_QUERY = "/events/ws?profileId=profile-pin";
+const OPEN_QUERY = "/events/ws?profileId=profile-open";
+
+/** A handshake through the real router and guards, signed in as the seeded administrator. Past the guard, `handle` has no server to upgrade to, so Elysia answers 400 — the marker that the handshake was not refused. */
+async function handshake(path: string, cookie: string): Promise<Response> {
+	stubs.push(stubSignedInSession("user-admin"));
+	clearRateLimitBuckets();
+	return await handshakeApp.handle(new Request(`http://localhost${path}`, { headers: { upgrade: "websocket", cookie } }));
+}
+
+test("a handshake naming a PIN-locked profile without an unlock cookie is refused as locked", async () => {
+	const response = await handshake(PIN_QUERY, SESSION_COOKIE);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.profile_locked" });
+});
+
+test("a handshake naming a PIN-locked profile with an invalid unlock cookie is refused as locked", async () => {
+	const response = await handshake(PIN_QUERY, `${SESSION_COOKIE}; profile_unlock=bogus`);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.profile_locked" });
+});
+
+test("a handshake naming a PIN-locked profile with its valid unlock cookie is not refused as locked", async () => {
+	const response = await handshake(PIN_QUERY, `${SESSION_COOKIE}; profile_unlock=${validUnlock}`);
+
+	expect(response.status).toBe(400);
+	expect(await response.text()).toBe("Expected a websocket connection");
+});
+
+test("a handshake with a percent-encoded valid unlock cookie is not refused as locked", async () => {
+	const response = await handshake(PIN_QUERY, `${SESSION_COOKIE}; profile_unlock=${validUnlock.replaceAll(".", "%2E")}`);
+
+	expect(response.status).toBe(400);
+	expect(await response.text()).toBe("Expected a websocket connection");
+});
+
+test("a handshake with a spaced valid unlock cookie is not refused as locked", async () => {
+	const response = await handshake(PIN_QUERY, `${SESSION_COOKIE}; profile_unlock = ${validUnlock} `);
+
+	expect(response.status).toBe(400);
+	expect(await response.text()).toBe("Expected a websocket connection");
+});
+
+test("a handshake with a JSON unlock cookie is refused as locked", async () => {
+	const response = await handshake(PIN_QUERY, `${SESSION_COOKIE}; profile_unlock={"x":1}`);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.profile_locked" });
+});
+
+test("a handshake with a malformed-escape unlock cookie is refused as locked", async () => {
+	const response = await handshake(PIN_QUERY, `${SESSION_COOKIE}; profile_unlock=%ZZ`);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.profile_locked" });
+});
+
+test("the first unlock cookie wins on a handshake for a PIN-locked profile", async () => {
+	const response = await handshake(PIN_QUERY, `${SESSION_COOKIE}; profile_unlock=bogus; profile_unlock=${validUnlock}`);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.profile_locked" });
+});
+
+test("a handshake with a valid unlock cookie and no profile query is not refused as locked", async () => {
+	const response = await handshake("/events/ws", `${SESSION_COOKIE}; profile_unlock=${validUnlock}`);
+
+	expect(response.status).toBe(400);
+	expect(await response.text()).toBe("Expected a websocket connection");
+});
+
+test("a handshake whose profile already resolved ignores an invalid unlock cookie", async () => {
+	const response = await handshake(PIN_QUERY, `${SESSION_COOKIE}; current_profile_id=profile-open; profile_unlock=bogus`);
+
+	expect(response.status).toBe(400);
+	expect(await response.text()).toBe("Expected a websocket connection");
+});
+
+test("a handshake for a locked current profile with no profile query is not refused as locked", async () => {
+	const response = await handshake("/events/ws", `${SESSION_COOKIE}; current_profile_id=profile-pin`);
+
+	expect(response.status).toBe(400);
+	expect(await response.text()).toBe("Expected a websocket connection");
+});
+
+test("a handshake naming an unlocked profile without an unlock cookie is not refused as locked", async () => {
+	const response = await handshake(OPEN_QUERY, SESSION_COOKIE);
+
+	expect(response.status).toBe(400);
+	expect(await response.text()).toBe("Expected a websocket connection");
 });

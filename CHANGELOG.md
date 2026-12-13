@@ -221,6 +221,7 @@
 - **Streaming durations are read from the row instead of a 30-minute cache** – a direct duration write is visible immediately (previously stale up to 30 minutes) and eight scattered invalidation sites disappear; the read costs one indexed lookup (18 µs, stated).
 - **Plugin route bodies are read natively when the length is declared** – dispatch at 512 KB drops **141 → 83 µs** (−41%), 64 KB −38%, with byte-identical bodies and cap errors.
 - **Binary routes read only the conditional header they need** – ~**210 ns** fewer per image/subtitle request (replica), ~100 ns for library icons, with byte-identical 304/200 decisions.
+- **WebSocket handshakes parse cookies only when the unlock is needed** – **−2.6 µs** per handshake in the isolated measurement, with 18 identical lock/unlock outcomes.
 - **Image source versions are read fresh instead of cached** – an in-place rewrite is now detected immediately (previously invisible for 5 minutes); the warm descriptor path pays one bounded stat (+12.4 µs, stated), with pinned variant etags.
 - **Compat preview bodies get `dryRun` inserted as text** – **−42%** at 34 KB (82 → 49 µs) and −11…−14% at 225 B, falling back to the old parse path whenever the shape is not provable, with 32 identical inner values.
 - **New-content badges are hoisted per page and skipped where they would be stripped** – the by-ids card pipeline drops **80.6 → 37.8 µs** per 500-row page (−43 µs), list pages −5 µs, with identical badge output.

@@ -1,6 +1,7 @@
 import type { ApiKeyScope } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { extractAuthCookiesForRequest } from "@/api/middleware/auth/auth-cookies.utils";
 import { assertWebSocketRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
 import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel } from "@/api/schemas/common/common.schema";
@@ -34,12 +35,13 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 			/** Opt in to the compact envelope: `data`/`timestamp` only, no legacy aliases. */
 			compact: t.Optional(t.Literal("1")),
 		}),
-		async beforeHandle({ request, query, profile, user, cookie }) {
+		async beforeHandle({ request, query, profile, user }) {
 			assertWebSocketRequestOrigin(request);
 			if (!user) throw new DomainError("unauthorized", "Authentication required to connect to websocket", { code: "auth.required" });
 			if (profile || !query.profileId) return;
 
-			const unlockToken = typeof cookie.profile_unlock?.value === "string" ? cookie.profile_unlock.value : undefined;
+			const profileUnlock = extractAuthCookiesForRequest(request).profileUnlock;
+			const unlockToken = typeof profileUnlock === "string" ? profileUnlock : undefined;
 			await wsProtocol.assertHandshakeProfile(user.id, query.profileId, unlockToken);
 		},
 		async open(ws) {
