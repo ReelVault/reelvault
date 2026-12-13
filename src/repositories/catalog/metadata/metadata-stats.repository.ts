@@ -75,15 +75,25 @@ async function readCatalogMetadataStatsPresence(tx?: DatabaseTransaction): Promi
 	return rows.length > 0;
 }
 
-/** True after the boot backfill created the row; before that writers and reads use the live aggregate. */
+/**
+ * True after the boot backfill created the row; before that writers and reads use the live aggregate.
+ * A non-transactional answer is pinned, so the boot sequence's follow-up
+ * {@link initializeCatalogMetadataStatsCache} does not re-read the row; a
+ * transactional read sees uncommitted state and pins nothing.
+ */
 export async function hasCatalogMetadataStats(tx?: DatabaseTransaction): Promise<boolean> {
 	if (catalogMetadataStatsPresent !== undefined) return catalogMetadataStatsPresent;
 
-	return await readCatalogMetadataStatsPresence(tx);
+	const present = await readCatalogMetadataStatsPresence(tx);
+	if (!tx) catalogMetadataStatsPresent = present;
+
+	return present;
 }
 
-/** Pins the boot answer once, so per-write delta checks no longer probe the row. */
+/** Pins the boot answer once if no read already did, so per-write delta checks no longer probe the row. */
 export async function initializeCatalogMetadataStatsCache(): Promise<void> {
+	if (catalogMetadataStatsPresent !== undefined) return;
+
 	catalogMetadataStatsPresent = await readCatalogMetadataStatsPresence();
 }
 

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { metadataRepository } from "./metadata.repository";
@@ -10,6 +11,8 @@ import {
 	applyMetadataStats,
 	findMetadataStatsDrift,
 	getCatalogMetadataStats,
+	hasCatalogMetadataStats,
+	initializeCatalogMetadataStatsCache,
 	rebuildMetadataStats,
 	resetCatalogMetadataStatsCache,
 } from "./metadata-stats.repository";
@@ -61,6 +64,51 @@ describe("catalog metadata statistics presence and rebuild", () => {
 		await rebuildMetadataStats();
 
 		expect(await getCatalogMetadataStats()).toEqual(EXPECTED_SEED_SUMMARY);
+	});
+
+	test("probes the summary row once across the boot check when the summary is absent", async () => {
+		const sqlite = db.sqlite();
+		const originalQuery = sqlite.query.bind(sqlite);
+		const queries = stubMethod(sqlite, "query", (sql: string) => originalQuery(sql));
+		let present: boolean;
+		try {
+			present = await hasCatalogMetadataStats();
+			await initializeCatalogMetadataStatsCache();
+			expect(await hasCatalogMetadataStats()).toBe(false);
+		} finally {
+			queries.restore();
+		}
+
+		expect(present).toBe(false);
+		const presenceSelects = queries.calls.filter(([sql]) => {
+			const statement = String(sql).toLowerCase();
+			return statement.startsWith("select") && statement.includes("catalog_metadata_stats");
+		});
+		expect(presenceSelects.length).toBe(1);
+	});
+
+	test("probes the summary row once across the boot check when the summary is present", async () => {
+		await rebuildMetadataStats();
+		resetCatalogMetadataStatsCache();
+
+		const sqlite = db.sqlite();
+		const originalQuery = sqlite.query.bind(sqlite);
+		const queries = stubMethod(sqlite, "query", (sql: string) => originalQuery(sql));
+		let present: boolean;
+		try {
+			present = await hasCatalogMetadataStats();
+			await initializeCatalogMetadataStatsCache();
+			expect(await hasCatalogMetadataStats()).toBe(true);
+		} finally {
+			queries.restore();
+		}
+
+		expect(present).toBe(true);
+		const presenceSelects = queries.calls.filter(([sql]) => {
+			const statement = String(sql).toLowerCase();
+			return statement.startsWith("select") && statement.includes("catalog_metadata_stats");
+		});
+		expect(presenceSelects.length).toBe(1);
 	});
 
 	test("rebuilds every counter from the current metadata rows", async () => {

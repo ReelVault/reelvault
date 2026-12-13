@@ -8,6 +8,7 @@ import {
 	applyMediaFileSizeDelta,
 	getCatalogMediaStats,
 	getLibraryMediaStats,
+	hasCatalogMediaStats,
 	initializeCatalogMediaStatsCache,
 	rebuildMediaStats,
 	resetCatalogMediaStatsCache,
@@ -163,6 +164,54 @@ describe("catalog summary presence cache", () => {
 			episodeCount: 0,
 			qualityCount: 0,
 		});
+	});
+
+	test("probes the summary row once across the boot check when the summary is absent", async () => {
+		await seedTargets();
+
+		const sqlite = db.sqlite();
+		const originalQuery = sqlite.query.bind(sqlite);
+		const queries = stubMethod(sqlite, "query", (sql: string) => originalQuery(sql));
+		let present: boolean;
+		try {
+			present = await hasCatalogMediaStats();
+			await initializeCatalogMediaStatsCache();
+			expect(await hasCatalogMediaStats()).toBe(false);
+		} finally {
+			queries.restore();
+		}
+
+		expect(present).toBe(false);
+		const presenceSelects = queries.calls.filter(([sql]) => {
+			const statement = String(sql).toLowerCase();
+			return statement.startsWith("select") && statement.includes("catalog_media_stats");
+		});
+		expect(presenceSelects.length).toBe(1);
+	});
+
+	test("probes the summary row once across the boot check when the summary is present", async () => {
+		await seedTargets();
+		await rebuildMediaStats();
+		resetCatalogMediaStatsCache();
+
+		const sqlite = db.sqlite();
+		const originalQuery = sqlite.query.bind(sqlite);
+		const queries = stubMethod(sqlite, "query", (sql: string) => originalQuery(sql));
+		let present: boolean;
+		try {
+			present = await hasCatalogMediaStats();
+			await initializeCatalogMediaStatsCache();
+			expect(await hasCatalogMediaStats()).toBe(true);
+		} finally {
+			queries.restore();
+		}
+
+		expect(present).toBe(true);
+		const presenceSelects = queries.calls.filter(([sql]) => {
+			const statement = String(sql).toLowerCase();
+			return statement.startsWith("select") && statement.includes("catalog_media_stats");
+		});
+		expect(presenceSelects.length).toBe(1);
 	});
 
 	test("applies deltas after a rebuild without re-reading the summary row", async () => {

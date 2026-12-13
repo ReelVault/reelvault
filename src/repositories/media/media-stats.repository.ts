@@ -95,15 +95,25 @@ async function readCatalogMediaStatsPresence(tx?: DatabaseTransaction): Promise<
 	return rows.length > 0;
 }
 
-/** True after the boot backfill created the catalog row; before that reads and writes use the live scan. */
+/**
+ * True after the boot backfill created the catalog row; before that reads and writes use the live scan.
+ * A non-transactional answer is pinned, so the boot sequence's follow-up
+ * {@link initializeCatalogMediaStatsCache} does not re-read the row; a
+ * transactional read sees uncommitted state and pins nothing.
+ */
 export async function hasCatalogMediaStats(tx?: DatabaseTransaction): Promise<boolean> {
 	if (catalogStatsPresent !== undefined) return catalogStatsPresent;
 
-	return await readCatalogMediaStatsPresence(tx);
+	const present = await readCatalogMediaStatsPresence(tx);
+	if (!tx) catalogStatsPresent = present;
+
+	return present;
 }
 
-/** Pins the boot answer once, so per-write delta checks no longer re-read the row. */
+/** Pins the boot answer once if no read already did, so per-write delta checks no longer re-read the row. */
 export async function initializeCatalogMediaStatsCache(): Promise<void> {
+	if (catalogStatsPresent !== undefined) return;
+
 	catalogStatsPresent = await readCatalogMediaStatsPresence();
 }
 

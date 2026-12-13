@@ -30,16 +30,31 @@ export class PluginLoadBatches {
 		this.host = host;
 	}
 
-	/** Reads every manifest up front so the dependency graph sees the full loadable set. */
-	async readManifests(names: readonly string[]): Promise<Map<string, PluginManifest | undefined>> {
-		const manifests = new Map<string, PluginManifest | undefined>();
-		for (const name of names) {
+	/**
+	 * Reads every manifest up front so the dependency graph sees the full loadable set.
+	 * Names the directory index already read are reused as-is; the rest are read
+	 * concurrently, as everywhere else on this path.
+	 */
+	async readManifests(
+		names: readonly string[],
+		preloaded?: ReadonlyMap<string, PluginManifest | undefined>,
+	): Promise<Map<string, PluginManifest | undefined>> {
+		const missing = names.filter((name) => !(preloaded?.has(name) ?? false));
+		const read = await mapConcurrent(missing, serverConfig.plugins.lifecycle.loadConcurrency, async (name) => {
+			let manifest: PluginManifest | undefined;
 			try {
-				manifests.set(name, await loadPluginManifest(join(this.host.pluginsDirectory, name)));
+				manifest = await loadPluginManifest(join(this.host.pluginsDirectory, name));
 			} catch {
 				// A broken plugin.json is reported by load(), not silently dropped here.
-				manifests.set(name, undefined);
 			}
+
+			return manifest;
+		});
+		const readByName = new Map(missing.map((name, index) => [name, read[index]] as const));
+
+		const manifests = new Map<string, PluginManifest | undefined>();
+		for (const name of names) {
+			manifests.set(name, preloaded?.has(name) ? preloaded.get(name) : readByName.get(name));
 		}
 
 		return manifests;

@@ -104,3 +104,41 @@ describe("PluginDirectoryIndex", () => {
 		await expect(index.resolve("org.reelvault.renamed", pluginsDirectory)).resolves.toBe("renamed-dir");
 	});
 });
+
+describe("PluginDirectoryIndex refresh manifests", () => {
+	test("refresh returns the manifests it read keyed by directory name, with unreadable ones undefined", async () => {
+		const pluginsDirectory = await createPluginsRoot();
+		await writePlugin(pluginsDirectory, "pkg-a", "org.reelvault.a");
+		await writePlugin(pluginsDirectory, "pkg-b", "org.reelvault.b");
+		await mkdir(join(pluginsDirectory, "pkg-broken"), { recursive: true });
+		await writeFile(join(pluginsDirectory, "pkg-broken", "plugin.json"), JSON.stringify({ name: "NoId", version: "1.0.0" }));
+		await mkdir(join(pluginsDirectory, "stray"), { recursive: true });
+
+		const index = new PluginDirectoryIndex();
+		const result = await index.refresh(pluginsDirectory);
+
+		expect(result.directories.toSorted()).toEqual(["pkg-a", "pkg-b", "pkg-broken", "stray"]);
+		expect(result.manifests.get("pkg-a")?.id).toBe("org.reelvault.a");
+		expect(result.manifests.get("pkg-a")?.version).toBe("1.0.0");
+		expect(result.manifests.get("pkg-b")?.id).toBe("org.reelvault.b");
+		expect(result.manifests.has("pkg-broken")).toBe(true);
+		expect(result.manifests.get("pkg-broken")).toBeUndefined();
+		expect(result.manifests.has("stray")).toBe(true);
+		expect(result.manifests.get("stray")).toBeUndefined();
+	});
+
+	test("refresh omits already-indexed directories from the manifests it returns", async () => {
+		const pluginsDirectory = await createPluginsRoot();
+		await writePlugin(pluginsDirectory, "pkg-a", "org.reelvault.a");
+		const index = new PluginDirectoryIndex();
+		await index.refresh(pluginsDirectory);
+		await writePlugin(pluginsDirectory, "pkg-a", "org.reelvault.changed");
+
+		const result = await index.refresh(pluginsDirectory);
+
+		expect(result.directories).toEqual(["pkg-a"]);
+		expect(result.manifests.has("pkg-a")).toBe(false);
+		expect(index.get("org.reelvault.a")).toBe("pkg-a");
+		expect(index.get("org.reelvault.changed")).toBeUndefined();
+	});
+});

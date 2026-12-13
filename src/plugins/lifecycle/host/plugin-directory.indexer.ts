@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
 import { mapConcurrent } from "@/utils/async/promise.utils";
@@ -42,22 +43,28 @@ export class PluginDirectoryIndex {
 	/**
 	 * Reads every plugin manifest once to build the id→directory index used by
 	 * id-based lookups. Returns the plugin directories it found, so the caller
-	 * does not scan the plugins root a second time.
+	 * does not scan the plugins root a second time, together with the manifests
+	 * it read (keyed by directory name; `undefined` when unreadable) so the
+	 * caller does not read them again. Directories already indexed are skipped
+	 * and absent from the map — the caller reads those itself.
 	 */
-	async refresh(pluginsDirectory: string): Promise<string[]> {
+	async refresh(pluginsDirectory: string): Promise<{ directories: string[]; manifests: Map<string, PluginManifest | undefined> }> {
 		const dirNames = (await listDirectories(pluginsDirectory)).filter((name) => isPluginDirectoryName(name));
 		const knownDirectories = new Set(this.entries.values());
+		const manifests = new Map<string, PluginManifest | undefined>();
 		await mapConcurrent(dirNames, serverConfig.plugins.lifecycle.loadConcurrency, async (dirName) => {
 			if (knownDirectories.has(dirName)) return;
 
 			try {
 				const manifest = await loadPluginManifest(join(pluginsDirectory, dirName));
+				manifests.set(dirName, manifest);
 				this.entries.set(manifest.id, dirName);
 			} catch {
+				manifests.set(dirName, undefined);
 				// Not a loadable plugin directory — ignore.
 			}
 		});
 
-		return dirNames;
+		return { directories: dirNames, manifests };
 	}
 }

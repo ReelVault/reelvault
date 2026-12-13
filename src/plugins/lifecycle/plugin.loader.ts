@@ -39,7 +39,6 @@ import { createPluginHost } from "./host/plugin-host.factory";
 import { assertRuntimeContributions } from "./manifest/plugin-contributions.validator";
 import { validatePluginUiManifest } from "./manifest/ui.validator";
 import type { PluginConfig } from "./plugin.config";
-import { PluginInstaller } from "./plugin.installer";
 import { loadPluginManifest, resolvePluginEntry, resolvePluginUiSchemas, validatePluginConfig } from "./plugin.manifest";
 import type { PluginRegistry } from "./plugin.registry";
 import { PluginLoadBatches } from "./plugin-loader.batches";
@@ -133,8 +132,9 @@ export class PluginLoader {
 			pluginBlobsService.purgeExpired(),
 		]);
 		// The index scans the plugins root and reads the manifests; it hands back
-		// the directory names, so the root is not scanned a second time.
-		const pluginNames = await this.directoryIndex.refresh(this.pluginsDirectory);
+		// the directory names and the manifests it read, so neither the root scan
+		// nor the manifest reads happen a second time.
+		const { directories: pluginNames, manifests: indexedManifests } = await this.directoryIndex.refresh(this.pluginsDirectory);
 		if (pluginNames.length === 0) {
 			this.logger.info("No plugins found");
 
@@ -143,10 +143,11 @@ export class PluginLoader {
 
 		// Disabled plugins persist that state in the lockfile (keyed by id); resolve ids
 		// to directory names through the index (identity is the installer fallback).
-		const disabledIds = await new PluginInstaller(this.pluginsDirectory).getDisabledIds();
+		// Read through this loader's cached lockfile store, not a fresh installer.
+		const lockfile = await this.lockfileStore.read();
 		const disabledDirectoryNames = new Set<string>();
-		for (const id of disabledIds) {
-			disabledDirectoryNames.add(this.directoryIndex.get(id) ?? id);
+		for (const [id, record] of Object.entries(lockfile.plugins)) {
+			if (record.disabled === true) disabledDirectoryNames.add(this.directoryIndex.get(id) ?? id);
 		}
 
 		const loadableNames = pluginNames.filter((name) => !disabledDirectoryNames.has(name));
@@ -166,7 +167,7 @@ export class PluginLoader {
 		// Manifests are read once, before any module is imported, so the dependency
 		// graph reflects the whole loadable set. An unreadable manifest is left for
 		// `load()` to report in the first batch, exactly as before.
-		const manifests = await this.batches.readManifests(loadableNames);
+		const manifests = await this.batches.readManifests(loadableNames, indexedManifests);
 		const plan = planPluginLoads(loadableNames.map((name) => ({ name, manifest: manifests.get(name) })));
 		const failedIds = this.batches.recordBlocked(plan.blocked);
 

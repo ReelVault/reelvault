@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { utimesSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,6 +45,22 @@ describe("PluginLockfileStore", () => {
 		});
 		const leftovers = await Array.fromAsync(new Bun.Glob("*.tmp*").scan({ cwd: pluginsDirectory }));
 		expect(leftovers).toEqual([]);
+	});
+
+	test("serves an unchanged lockfile from its cache on a second read", async () => {
+		const lockfilePath = join(pluginsDirectory, "plugins.lock.json");
+		const contents = (version: string) =>
+			JSON.stringify({ version: 1, plugins: { "org.reelvault.a": { ...createRecord("org.reelvault.a"), version } } });
+		// A whole-second mtime survives the rewrite exactly, so size+mtime match.
+		const fixedMtime = new Date("2026-01-01T00:00:00.000Z");
+		await writeFile(lockfilePath, contents("1.0.0"));
+		utimesSync(lockfilePath, fixedMtime, fixedMtime);
+		expect((await store.read()).plugins["org.reelvault.a"]?.version).toBe("1.0.0");
+
+		await writeFile(lockfilePath, contents("2.0.0"));
+		utimesSync(lockfilePath, fixedMtime, fixedMtime);
+
+		expect((await store.read()).plugins["org.reelvault.a"]?.version).toBe("1.0.0");
 	});
 
 	test("writeRecord refuses to replace an installed plugin unless replace is set", async () => {
