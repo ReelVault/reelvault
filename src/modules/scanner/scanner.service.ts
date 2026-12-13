@@ -31,6 +31,18 @@ const SCAN_DB_PAGE_SIZE = 5000;
 export const MAX_CHANGED_SCAN_PATHS = 256;
 
 /**
+ * Superset gate for `episodeRangeSpan(parseFileName(name))`: a span requires an
+ * `episodeEnd`, which the parser reads only from the range tail of
+ * `SERIES_PATTERN`'s marker — `s\d+e\d+`/`\d+x\d+` plus a `-e?`/`[._ ]{1,2}e`/`e`
+ * separator and digits (first alternative). `parseFileName` can also join a
+ * marker and its tail across a stripped provider tag, which only happens when
+ * a `[`/`{`/`(` is present (second alternative); its extension strip removes
+ * only a suffix, so it joins nothing. Names that fail the gate therefore have
+ * no span; names that pass are parsed exactly as before.
+ */
+const EPISODE_RANGE_PREFILTER = /(?:(?:s\d{1,4}e\d{1,4}|\d{1,2}x\d{1,2})(?:-e?|[._ ]{1,2}e|e)\d|[[{(])/i;
+
+/**
  * One pass over the on-disk list: unknown paths are new, and a TV range file
  * that owns fewer rows than its name spans is re-ingested so the missing
  * episodes get their rows (idempotent: existing rows conflict-do-nothing). Uses
@@ -49,8 +61,11 @@ async function collectNewFiles(
 		if (rowCount === undefined) {
 			newFiles.push(filePath);
 		} else if (type === "tv_show") {
-			const span = episodeRangeSpan(parseFileName(basename(filePath)));
-			if (span !== undefined && span > rowCount) newFiles.push(filePath);
+			const name = basename(filePath);
+			if (EPISODE_RANGE_PREFILTER.test(name)) {
+				const span = episodeRangeSpan(parseFileName(name));
+				if (span !== undefined && span > rowCount) newFiles.push(filePath);
+			}
 		}
 
 		const handedBack = yieldLoop();

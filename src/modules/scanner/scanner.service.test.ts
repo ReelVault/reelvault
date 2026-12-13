@@ -331,6 +331,29 @@ describe("ScannerService.scanPaths range files", () => {
 
 		expect(result.newFilePaths).toEqual([]);
 	});
+
+	// Every range-tail shape the parser produces must survive the prefilter in
+	// collectNewFiles: one row for a multi-episode file is never enough.
+	test.each([
+		"Show.S1E1-E5.mkv",
+		"Show.S01E01-05.mkv",
+		"Show.S01E01E02.mkv",
+		"Show.S01E01.E03.mkv",
+		"Show.S01E01_E03.mkv",
+		"Show S01E01 E03.mkv",
+		"show.s01e01-e03.1080p.mkv",
+		"Show 1x01-05.mkv",
+		"Show.S01E01 [tmdbid-123]-E05.mkv",
+	])("re-ingests the under-rowed range file %s", async (name) => {
+		const client = db.client();
+		const show = await seedShow(client);
+		const rangeFile = await writeVideo(name);
+		await insertEpisodeFile(client, show, rangeFile, 1);
+
+		const result = await scannerService.scanPaths(show.libraryId, "tv_show", [libraryRoot]);
+
+		expect(result.newFilePaths).toEqual([rangeFile]);
+	});
 });
 
 describe("ScannerService.scanChangedPaths", () => {
