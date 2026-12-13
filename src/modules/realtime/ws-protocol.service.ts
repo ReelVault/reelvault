@@ -116,7 +116,7 @@ export const wsProtocol = {
 
 		clientStates.set(ws.raw, { connectionId, profileId: input.profileId, readOnly: input.readOnly === true });
 
-		realtimeService.register({
+		const registered = realtimeService.register({
 			connectionId,
 			userId: input.userId,
 			profileId: input.profileId,
@@ -129,6 +129,11 @@ export const wsProtocol = {
 			socket: ws.raw,
 			...(typeof input.since === "number" ? { resync: { since: input.since, scope: input.scope } } : {}),
 		});
+
+		// `register` already closed a refused socket; drop the protocol state so
+		// frames arriving before the close lands are not handled for a connection
+		// that never entered the registry.
+		if (!registered) clientStates.delete(ws.raw);
 	},
 
 	async onMessage(ws: ProtocolSocket, message: unknown, userId: string | undefined): Promise<void> {
@@ -177,6 +182,10 @@ export const wsProtocol = {
 	onClose(ws: ProtocolSocket): void {
 		const wsState = clientStates.get(ws.raw);
 		if (wsState) {
+			// Free the rate-limit bucket with the connection: connection churn
+			// must not fill the limiter to its cap and pool live clients into
+			// the shared overflow bucket.
+			wsMessageLimiter.reset(wsState.connectionId);
 			realtimeService.unregister(wsState.connectionId);
 			clientStates.delete(ws.raw);
 		}

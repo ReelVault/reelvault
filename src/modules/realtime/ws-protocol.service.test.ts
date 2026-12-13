@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { serverConfig } from "@/config/server/server.config";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { realtimeService } from "./realtime.service";
 import { type ProtocolSocket, wsProtocol } from "./ws-protocol.service";
@@ -102,6 +103,38 @@ describe("wsProtocol handshake resync", () => {
 		expect(sent).toEqual([]);
 		expect(closes).toEqual([{ code: 1008, reason: "Resync scope rejected" }]);
 	});
+
+	test("does not answer a frame from a handshake the registry refused", async () => {
+		const { socket, sent } = connect({ since: 0, scope: "profile:profile-2" });
+		sent.length = 0;
+
+		await wsProtocol.onMessage(socket, "ping", "user-1");
+
+		expect(sent).toEqual([]);
+	});
+});
+
+describe("wsProtocol connection cleanup", () => {
+	test("closing churned connections frees their rate-limit buckets for live clients", async () => {
+		// One ping per churned connection: without the close-time release these
+		// buckets fill the limiter past its cap and a fresh client is pooled
+		// into the shared overflow bucket, whose budget earlier churn spent.
+		const churned = serverConfig.api.rateLimit.maxBuckets + 300;
+		for (let index = 0; index < churned; index++) {
+			const { socket, sent } = connect();
+			await wsProtocol.onMessage(socket, "ping", "user-1");
+			expect(sent.map((message) => JSON.parse(message).type)).toEqual(["pong"]);
+			wsProtocol.onClose(socket);
+		}
+
+		const first = connect();
+		for (let index = 0; index < 240; index++) await wsProtocol.onMessage(first.socket, "ping", "user-1");
+		const second = connect();
+		await wsProtocol.onMessage(second.socket, "ping", "user-1");
+
+		expect(first.sent).toHaveLength(240);
+		expect(second.sent.map((message) => JSON.parse(message).type)).toEqual(["pong"]);
+	});
 });
 
 describe("wsProtocol playback commands", () => {
@@ -169,6 +202,11 @@ test("a read-only key is refused every valid playback command, while a normal co
 			const normalFrames = normal.sent.map((message) => JSON.parse(message) as Record<string, unknown>);
 			expect(normalFrames).toHaveLength(1);
 			expect(normalFrames[0]).toMatchObject({ type: "playback_command_error", sessionId: "missing-session", error: "not_found" });
+
+			// Per-user connection cap is far below 100 runs: close each pair so
+			// the next run registers instead of being refused at the cap.
+			wsProtocol.onClose(readOnly.socket);
+			wsProtocol.onClose(normal.socket);
 		},
 		{ runs: 100, seed: 0x57535052 },
 	);

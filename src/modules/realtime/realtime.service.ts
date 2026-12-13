@@ -77,16 +77,16 @@ export class RealtimeService {
 		this.startStaleSweep();
 	}
 
-	register(input: ClientConnectionInput): void {
+	register(input: ClientConnectionInput): boolean {
 		if (this.shuttingDown) input.socket.close?.(1001, "Server shutdown");
-		if (this.shuttingDown) return;
+		if (this.shuttingDown) return false;
 		// A socket over the cap is closed before it enters any index. Rejecting
 		// here is cheaper than tracking an unbounded number of connections.
 		if (this.registry.count() >= MAX_REALTIME_CONNECTIONS || this.registry.countByUser(input.userId) >= MAX_REALTIME_CONNECTIONS_PER_USER) {
 			this.logger.warn("Realtime connection limit reached", { userId: input.userId });
 			input.socket.close?.(WS_CLOSE_TRY_AGAIN_LATER, "Too many realtime connections");
 
-			return;
+			return false;
 		}
 
 		const connection = new ClientConnection(input);
@@ -101,6 +101,10 @@ export class RealtimeService {
 			totalConnections: this.registry.count(),
 		});
 		if (input.resync) this.resync(input.connectionId, input.resync);
+
+		// A resync from another scope closes and unregisters the connection above,
+		// so presence in the registry is the final word on acceptance.
+		return this.registry.get(input.connectionId) !== undefined;
 	}
 
 	/**
