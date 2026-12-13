@@ -1,5 +1,4 @@
 import { summarizeCoalescedItems } from "@/services/notifications/coalescer/notification-coalescer.service";
-import type { CoalesceItem } from "@/services/notifications/coalescer/notification-coalescer.types";
 import type { NotificationCategory } from "@/services/notifications/preferences/notification-categories.policy";
 import type { DeliveryDecision } from "./notification-delivery.policy";
 
@@ -135,8 +134,7 @@ export class NotificationDeliveryBuffer {
 	private flush(key: string, pending: PendingDelivery): void {
 		this.discard(key);
 		if (pending.digest) {
-			const items: CoalesceItem[] = pending.items.map((item) => ({ itemKey: item.itemKey, label: item.label, group: item.type }));
-			const summary = summarizeCoalescedItems(items);
+			const summary = summarizeCoalescedItems(pending.items);
 			const [first] = pending.items;
 			if (!first) return;
 

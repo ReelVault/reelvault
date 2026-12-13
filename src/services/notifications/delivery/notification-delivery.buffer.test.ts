@@ -114,6 +114,123 @@ describe("notification delivery digest window", () => {
 	});
 });
 
+describe("notification delivery digest payload", () => {
+	test("returns a one-item digest for a single buffered notification", () => {
+		const { buffer, digests } = capture();
+		buffer.enqueue(item("n1", "S01E01"), DIGEST, NOW);
+
+		buffer.flushDue(new Date(NOW.getTime() + 60_000));
+
+		expect(digests).toEqual([
+			{
+				userId: "user-1",
+				profileId: "profile-1",
+				category: "library",
+				type: "notification_digest",
+				title: "notification.digest",
+				link: "/details/meta-1",
+				data: {
+					code: "notification.digest",
+					category: "library",
+					count: 1,
+					counts: { new_episode: 1 },
+					sample: ["S01E01"],
+				},
+			},
+		]);
+	});
+
+	test("counts a thousand mixed-type notifications by type with the first five labels sampled", () => {
+		const { buffer, digests } = capture();
+		const mixedTypes = ["new_episode", "library_added", "download_failed"];
+		for (let index = 0; index < 1_000; index++) {
+			buffer.enqueue({ ...item(`m${index}`, `label-${index}`, mixedTypes[index % 3]), link: `/details/${index}` }, DIGEST, NOW);
+		}
+
+		buffer.flushDue(new Date(NOW.getTime() + 60_000));
+
+		expect(digests).toEqual([
+			{
+				userId: "user-1",
+				profileId: "profile-1",
+				category: "library",
+				type: "notification_digest",
+				title: "notification.digest",
+				link: "/details/0",
+				data: {
+					code: "notification.digest",
+					category: "library",
+					count: 1_000,
+					counts: { new_episode: 334, library_added: 333, download_failed: 333 },
+					sample: ["label-0", "label-1", "label-2", "label-3", "label-4"],
+				},
+			},
+		]);
+	});
+
+	test("aggregates non-consecutive notifications of the same type under one count", () => {
+		const { buffer, digests } = capture();
+		buffer.enqueue(item("n1", "S01E01"), DIGEST, NOW);
+		buffer.enqueue(item("n2", "NewFile", "library_added"), DIGEST, NOW);
+		buffer.enqueue(item("n3", "S01E02"), DIGEST, NOW);
+
+		buffer.flushDue(new Date(NOW.getTime() + 60_000));
+
+		expect(digests).toEqual([
+			{
+				userId: "user-1",
+				profileId: "profile-1",
+				category: "library",
+				type: "notification_digest",
+				title: "notification.digest",
+				link: "/details/meta-1",
+				data: {
+					code: "notification.digest",
+					category: "library",
+					count: 3,
+					counts: { new_episode: 2, library_added: 1 },
+					sample: ["S01E01", "NewFile", "S01E02"],
+				},
+			},
+		]);
+	});
+
+	test("carries a missing profile and link into the digest", () => {
+		const { buffer, digests } = capture();
+		buffer.enqueue({ ...item("n1", "OnlyLabel"), profileId: undefined, link: null, message: null }, DIGEST, NOW);
+		buffer.enqueue({ ...item("n2", "Second"), profileId: undefined, link: null, message: null }, DIGEST, NOW);
+
+		buffer.flushDue(new Date(NOW.getTime() + 60_000));
+
+		expect(digests).toEqual([
+			{
+				userId: "user-1",
+				profileId: undefined,
+				category: "library",
+				type: "notification_digest",
+				title: "notification.digest",
+				link: null,
+				data: {
+					code: "notification.digest",
+					category: "library",
+					count: 2,
+					counts: { new_episode: 2 },
+					sample: ["OnlyLabel", "Second"],
+				},
+			},
+		]);
+	});
+
+	test("emits no digest for an empty buffer", () => {
+		const { buffer, digests, queued } = capture();
+
+		buffer.flushAll();
+
+		expect(digests).toEqual([]);
+		expect(queued).toEqual([]);
+	});
+});
+
 describe("notification delivery shutdown flush", () => {
 	test("flushAll delivers windows that have not reached their deadline and leaves nothing for the timer", () => {
 		const { buffer, digests, queued } = capture();

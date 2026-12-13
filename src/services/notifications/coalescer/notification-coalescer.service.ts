@@ -15,11 +15,16 @@ export interface CoalesceSummary {
 	sample: string[];
 }
 
-/** The digest shape shared by bulk-source coalescing and the delivery-window digest. */
-export function summarizeCoalescedItems(items: readonly CoalesceItem[]): CoalesceSummary {
+/**
+ * The digest shape shared by bulk-source coalescing and the delivery-window digest.
+ * Delivery items carry their group as `type` instead of `group`, so both read directly.
+ */
+export function summarizeCoalescedItems(
+	items: ReadonlyArray<{ label: string; group?: string | undefined; type?: string | undefined }>,
+): CoalesceSummary {
 	const counts: Record<string, number> = {};
 	for (const item of items) {
-		const group = item.group ?? DEFAULT_COALESCE_GROUP;
+		const group = item.group ?? item.type ?? DEFAULT_COALESCE_GROUP;
 		counts[group] = (counts[group] ?? 0) + 1;
 	}
 

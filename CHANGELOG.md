@@ -151,6 +151,8 @@
 
 ### Performance
 
+- **The digest flush summarizes buffered items directly** – no temporary objects per item: **13,325 → 5,139 ns** per 1,000-item flush (−61%), with byte-identical digest payloads.
+- **Notification inserts return only the id** – callers never used the other columns: a 500-row fan-out insert drops from ~3.6 to ~2.7 µs per row (−25–28%, ~0.5 ms per fan-out); stored rows are unchanged.
 - **Webhook dispatch reuses its routing config and decrypts the secret once per settings revision** – routed event **2,858 → 1,111 ns** (−61%), unrouted **437 → 60 ns** (−86%); routing decisions and signatures are byte-identical, including after a secret change.
 - **Muted notification types come from the cached preference rows alone** – instead of rebuilding every preference field: **~1,088 → ~253 ns** per resolution (4.3×), and the per-item cost of a 1,000-item quiet-hours flush drops from ~1.1 ms to ~0.25–0.34 ms.
 - **New-episode fanout loads mute preferences in one query** – instead of one per recipient: cold fanout statements **51 → 2** at 50 recipients (**502 → 2** at 501), wall **−52%** at R=50; 8 golden scenarios identical (a warm 5-recipient call is ~17% slower, reported).
