@@ -5,6 +5,7 @@ import {
 	deleteProgressForFiles,
 	dismissContinueWatching,
 	findEpisodeProgressData,
+	findEpisodesProgressData,
 	findExistingMediaFileIds,
 	findMediaFileWithMetadata,
 	findProgressUpdateData,
@@ -30,6 +31,8 @@ export const playbackRepository = {
 	findProgressRows,
 	/** One episode's season title probe and progress rows, for the episode state fragment. */
 	findEpisodeProgressData,
+	/** Many episodes' lean progress rows in one statement per chunk, for the episode list's state fragment. */
+	findEpisodesProgressData,
 	findSeasonsMetadataIds,
 	findPlaybackProgressAndSmartPlayData,
 	findSmartPlayData,

@@ -146,15 +146,22 @@ export type EpisodeProgressRow = Pick<
 	"mediaFileId" | "position" | "duration" | "completed" | "updatedAt"
 >;
 
-/** Season id -> title id, for a page of episodes that needs each one's title. */
-export async function findSeasonsMetadataIds(seasonIds: readonly string[]): Promise<Array<{ id: string; metadataId: string }>> {
+/**
+ * Season id -> title id and title type, for a page of episodes that needs
+ * each one's title. The type is null when the title row is missing (left
+ * join), so the caller can tell a dangling season from a movie or series.
+ */
+export async function findSeasonsMetadataIds(
+	seasonIds: readonly string[],
+): Promise<Array<{ id: string; metadataId: string; metadataType: string | null }>> {
 	if (seasonIds.length === 0) return [];
 
 	const client = databaseFactory.getClient();
 
 	return await client
-		.select({ id: schema.seasons.id, metadataId: schema.seasons.metadataId })
+		.select({ id: schema.seasons.id, metadataId: schema.seasons.metadataId, metadataType: schema.metadata.type })
 		.from(schema.seasons)
+		.leftJoin(schema.metadata, eq(schema.metadata.id, schema.seasons.metadataId))
 		.where(inArray(schema.seasons.id, [...new Set(seasonIds)]));
 }
 
@@ -203,6 +210,54 @@ export async function findEpisodeProgressData(
 		.orderBy(asc(schema.mediaFiles.createdAt), sql`${schema.mediaFiles}.rowid ASC`);
 
 	return { season, rows };
+}
+
+/** One progress row of {@link findEpisodesProgressData}: {@link EpisodeProgressRow} plus its episode and episode's title. */
+export type EpisodeProgressBatchRow = EpisodeProgressRow & { episodeId: string; metadataId: string };
+
+/**
+ * The lean inputs of many episodes' watch states in one statement per chunk:
+ * the profile's progress rows on the given episodes' files of the given
+ * titles, in media-file creation order, so each episode's rows keep the
+ * order {@link findEpisodeProgressData} returns them in. An episode belongs
+ * to a title through its season and a file counts only under the title it
+ * is catalogued under, exactly as the single-episode read scopes both; the
+ * caller drops rows whose episode title is not the title it asked about.
+ */
+export async function findEpisodesProgressData(
+	episodeIds: readonly string[],
+	metadataIds: readonly string[],
+	profileId: string,
+): Promise<EpisodeProgressBatchRow[]> {
+	if (episodeIds.length === 0 || metadataIds.length === 0) return [];
+
+	const metadataIdList = [...new Set(metadataIds)];
+
+	return await mapChunked([...new Set(episodeIds)], (chunkIds) =>
+		databaseFactory
+			.getClient()
+			.select({
+				episodeId: schema.episodes.id,
+				metadataId: schema.seasons.metadataId,
+				mediaFileId: schema.playbackProgress.mediaFileId,
+				position: schema.playbackProgress.position,
+				duration: schema.playbackProgress.duration,
+				completed: schema.playbackProgress.completed,
+				updatedAt: schema.playbackProgress.updatedAt,
+			})
+			.from(schema.episodes)
+			.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
+			.innerJoin(
+				schema.mediaFiles,
+				and(eq(schema.mediaFiles.episodeId, schema.episodes.id), eq(schema.mediaFiles.metadataId, schema.seasons.metadataId)),
+			)
+			.innerJoin(
+				schema.playbackProgress,
+				and(eq(schema.playbackProgress.mediaFileId, schema.mediaFiles.id), eq(schema.playbackProgress.profileId, profileId)),
+			)
+			.where(and(inArray(schema.episodes.id, chunkIds), inArray(schema.seasons.metadataId, metadataIdList)))
+			.orderBy(asc(schema.mediaFiles.createdAt), sql`${schema.mediaFiles}.rowid ASC`),
+	);
 }
 
 /** The ids among `fileIds` that exist as media files. */

@@ -478,7 +478,7 @@ export function episodeStateFromItem(item: PlaybackItemStatus | undefined): Epis
 }
 
 /** Whether two rows share the newest `updatedAt`, where the latest-wins pick depends on file scan order. */
-function sharesLatestUpdatedAt(rows: ReadonlyArray<{ updatedAt: Date }>): boolean {
+export function sharesLatestUpdatedAt(rows: ReadonlyArray<{ updatedAt: Date }>): boolean {
 	let latest = Number.NEGATIVE_INFINITY;
 	let tied = false;
 	for (const row of rows) {
