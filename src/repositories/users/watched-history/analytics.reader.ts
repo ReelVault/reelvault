@@ -242,8 +242,20 @@ interface DistributionGroup {
 	dayOfWeek: number;
 	hour: number;
 	day: string;
+	dayNumber: number;
 	seconds: number;
 	playCount: number;
+}
+
+/** Days from 1970-01-01 to the civil date, so one local day has one integer key regardless of DST. */
+function daysFromCivil(year: number, month: number, day: number): number {
+	const shiftedYear = month <= 2 ? year - 1 : year;
+	const era = Math.floor((shiftedYear >= 0 ? shiftedYear : shiftedYear - 399) / 400);
+	const yearOfEra = shiftedYear - era * 400;
+	const dayOfYear = Math.floor((153 * (month > 2 ? month - 3 : month + 9) + 2) / 5) + day - 1;
+	const dayOfEra = yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear;
+
+	return era * 146097 + dayOfEra - 719468;
 }
 
 /** Admin dashboard figures over finished titles and interrupted sessions since `since`, computed in one pass. */
@@ -265,7 +277,7 @@ export async function findGlobalAnalytics({
 	const activeProfiles = new Set<string>();
 	const profileTotals = new Map<string, ProfileTotal>();
 	const titleTotals = new Map<string, TitleTotal>();
-	const distribution = new Map<string, DistributionGroup>();
+	const distribution = new Map<number, DistributionGroup>();
 	for (const play of plays) {
 		const seconds = play.durationWatched ?? 0;
 		totalSeconds += seconds;
@@ -273,11 +285,14 @@ export async function findGlobalAnalytics({
 		if (play.isFullWatch) completedPlays += 1;
 		activeProfiles.add(play.profileId);
 
-		const day = formatDateOnly(play.watchedAt);
-		const groupKey = `${play.watchedAt.getDay()}|${play.watchedAt.getHours()}|${day}`;
+		const watchedAt = play.watchedAt;
+		const dayOfWeek = watchedAt.getDay();
+		const hour = watchedAt.getHours();
+		const dayNumber = daysFromCivil(watchedAt.getFullYear(), watchedAt.getMonth() + 1, watchedAt.getDate());
+		const groupKey = (dayNumber * 7 + dayOfWeek) * 24 + hour;
 		let group = distribution.get(groupKey);
 		if (!group) {
-			group = { dayOfWeek: play.watchedAt.getDay(), hour: play.watchedAt.getHours(), day, seconds: 0, playCount: 0 };
+			group = { dayOfWeek, hour, day: formatDateOnly(watchedAt), dayNumber, seconds: 0, playCount: 0 };
 			distribution.set(groupKey, group);
 		}
 		group.seconds += seconds;
@@ -421,9 +436,9 @@ async function buildRecentPlays(plays: AnalyticsPlay[], profileById: Map<string,
 }
 
 /** Minutes and plays grouped by weekday/hour and by local day, merged from the per-(weekday, hour, day) groups. */
-function buildDistribution(groups: Map<string, DistributionGroup>) {
-	const hourlyBySlot = new Map<string, { dayOfWeek: number; hour: number; minutes: number }>();
-	const dailyByDay = new Map<string, { day: string; minutes: number; playCount: number }>();
+function buildDistribution(groups: Map<number, DistributionGroup>) {
+	const hourlyBySlot: Array<{ dayOfWeek: number; hour: number; minutes: number } | undefined> = [];
+	const dailyByDay = new Map<number, { day: string; minutes: number; playCount: number }>();
 	const ordered = [...groups.values()].toSorted((left, right) => {
 		if (left.dayOfWeek !== right.dayOfWeek) return left.dayOfWeek - right.dayOfWeek;
 		if (left.hour !== right.hour) return left.hour - right.hour;
@@ -432,21 +447,21 @@ function buildDistribution(groups: Map<string, DistributionGroup>) {
 	});
 	for (const group of ordered) {
 		const minutes = group.seconds / 60;
-		const slotKey = `${group.dayOfWeek}:${group.hour}`;
-		const slot = hourlyBySlot.get(slotKey);
+		const slotIndex = group.dayOfWeek * 24 + group.hour;
+		const slot = hourlyBySlot[slotIndex];
 		if (slot) slot.minutes += minutes;
-		else hourlyBySlot.set(slotKey, { dayOfWeek: group.dayOfWeek, hour: group.hour, minutes });
+		else hourlyBySlot[slotIndex] = { dayOfWeek: group.dayOfWeek, hour: group.hour, minutes };
 
-		const dayRow = dailyByDay.get(group.day);
+		const dayRow = dailyByDay.get(group.dayNumber);
 		if (dayRow) {
 			dayRow.minutes += minutes;
 			dayRow.playCount += group.playCount;
 		} else {
-			dailyByDay.set(group.day, { day: group.day, minutes, playCount: group.playCount });
+			dailyByDay.set(group.dayNumber, { day: group.day, minutes, playCount: group.playCount });
 		}
 	}
 
-	const hourlyRows = [...hourlyBySlot.values()].map((slot) => ({ ...slot, minutes: Math.round(slot.minutes) }));
+	const hourlyRows = hourlyBySlot.flatMap((slot) => (slot ? [{ ...slot, minutes: Math.round(slot.minutes) }] : []));
 	const dailyRows = [...dailyByDay.values()]
 		.map((row) => ({ ...row, minutes: Math.round(row.minutes) }))
 		.toSorted((left, right) => left.day.localeCompare(right.day));

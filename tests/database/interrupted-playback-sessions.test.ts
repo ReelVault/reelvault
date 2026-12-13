@@ -10,6 +10,7 @@ import { interruptedPlaybackSessionRepository } from "@/repositories/playback/in
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { insertMovieMediaFile, seedTitle } from "../helpers/media.fixture";
+import { useTimeZone } from "../helpers/time-zone.helper";
 
 // Fixed, so the timestamps the rows store (second precision) can be written as literals.
 const NOW = Date.parse("2026-01-15T12:00:00.123Z");
@@ -291,5 +292,104 @@ describe("global analytics distribution", () => {
 		expect(result.dailyRows[0]).toEqual({ day: "2026-01-01", minutes: 1, playCount: 1 });
 		expect(result.dailyRows[31]).toEqual({ day: "2026-02-01", minutes: 1, playCount: 1 });
 		expect(result.dailyRows[364]).toEqual({ day: "2026-12-31", minutes: 1, playCount: 1 });
+	});
+});
+
+describe("global analytics distribution calendar edges", () => {
+	// America/New_York springs forward on 2026-03-08 and falls back on 2026-11-01.
+	useTimeZone("America/New_York");
+
+	function calendarPlay(id: string, watchedAt: Date, durationWatched: number) {
+		return { id, profileId: "profile-1", mediaFileId: "mf-1", durationWatched, isFullWatch: false, watchedAt };
+	}
+
+	test("returns no distribution rows when the window has no plays", async () => {
+		await seedTitle(factory.getClient());
+
+		const result = await watchedHistoryRepository.findGlobalAnalytics({ since: new Date(2026, 0, 1), minInterruptedSeconds: 60 });
+
+		expect(result.hourlyRows).toEqual([]);
+		expect(result.dailyRows).toEqual([]);
+	});
+
+	test("rounds a single half-minute play up in both buckets", async () => {
+		await seedTitle(factory.getClient());
+		await factory
+			.getClient()
+			.insert(schema.watchedHistory)
+			.values([calendarPlay("wh-single", new Date(2026, 0, 15, 11), 30)]);
+
+		const result = await watchedHistoryRepository.findGlobalAnalytics({ since: new Date(2026, 0, 1), minInterruptedSeconds: 60 });
+
+		expect(result.hourlyRows).toEqual([{ dayOfWeek: 4, hour: 11, minutes: 1 }]);
+		expect(result.dailyRows).toEqual([{ day: "2026-01-15", minutes: 1, playCount: 1 }]);
+	});
+
+	test("merges the repeated fall-back hour into one local day", async () => {
+		await seedTitle(factory.getClient());
+		await factory
+			.getClient()
+			.insert(schema.watchedHistory)
+			.values([
+				calendarPlay("wh-fall-edt", new Date("2026-11-01T05:30:00Z"), 3_600),
+				calendarPlay("wh-fall-est", new Date("2026-11-01T06:30:00Z"), 1_800),
+				calendarPlay("wh-fall-after", new Date("2026-11-01T07:30:00Z"), 60),
+			]);
+
+		const result = await watchedHistoryRepository.findGlobalAnalytics({ since: new Date(2026, 10, 1), minInterruptedSeconds: 60 });
+
+		expect(result.hourlyRows).toEqual([
+			{ dayOfWeek: 0, hour: 1, minutes: 90 },
+			{ dayOfWeek: 0, hour: 2, minutes: 1 },
+		]);
+		expect(result.dailyRows).toEqual([{ day: "2026-11-01", minutes: 91, playCount: 3 }]);
+	});
+
+	test("lands the spring-forward gap play in the hour after the skipped hour", async () => {
+		await seedTitle(factory.getClient());
+		await factory
+			.getClient()
+			.insert(schema.watchedHistory)
+			.values([
+				calendarPlay("wh-spring-before", new Date(2026, 2, 8, 1, 30), 3_600),
+				calendarPlay("wh-spring-gap", new Date(2026, 2, 8, 2, 30), 1_800),
+				calendarPlay("wh-spring-after", new Date(2026, 2, 8, 3, 30), 60),
+			]);
+
+		const result = await watchedHistoryRepository.findGlobalAnalytics({ since: new Date(2026, 2, 1), minInterruptedSeconds: 60 });
+
+		expect(result.hourlyRows).toEqual([
+			{ dayOfWeek: 0, hour: 1, minutes: 60 },
+			{ dayOfWeek: 0, hour: 3, minutes: 31 },
+		]);
+		expect(result.dailyRows).toEqual([{ day: "2026-03-08", minutes: 91, playCount: 3 }]);
+	});
+
+	test("keeps leap day and the year boundary on their own local days", async () => {
+		await seedTitle(factory.getClient());
+		await factory
+			.getClient()
+			.insert(schema.watchedHistory)
+			.values([
+				calendarPlay("wh-leap", new Date(2024, 1, 29, 10), 30),
+				calendarPlay("wh-after-leap", new Date(2024, 2, 1, 10), 60),
+				calendarPlay("wh-year-end", new Date(2025, 11, 31, 23), 3_600),
+				calendarPlay("wh-year-start", new Date(2026, 0, 1, 0), 61),
+			]);
+
+		const result = await watchedHistoryRepository.findGlobalAnalytics({ since: new Date(2024, 0, 1), minInterruptedSeconds: 60 });
+
+		expect(result.hourlyRows).toEqual([
+			{ dayOfWeek: 3, hour: 23, minutes: 60 },
+			{ dayOfWeek: 4, hour: 0, minutes: 1 },
+			{ dayOfWeek: 4, hour: 10, minutes: 1 },
+			{ dayOfWeek: 5, hour: 10, minutes: 1 },
+		]);
+		expect(result.dailyRows).toEqual([
+			{ day: "2024-02-29", minutes: 1, playCount: 1 },
+			{ day: "2024-03-01", minutes: 1, playCount: 1 },
+			{ day: "2025-12-31", minutes: 60, playCount: 1 },
+			{ day: "2026-01-01", minutes: 1, playCount: 1 },
+		]);
 	});
 });

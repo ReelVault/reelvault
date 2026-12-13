@@ -242,6 +242,7 @@
 - **Compat GET rewrites no longer materialize the outer body** – **−173…−367 ns** per bodyless GET, and legacy image uploads now parse the form once (they previously failed with "Body already used" and never reached the inner route; 8 MiB uploads use one copy less).
 - **Legacy admin refresh routes decide access from the resolved session** – **236 → 142 µs** per refresh call (−40%), with identical refusal envelopes.
 - **Legacy raw uploads are streamed instead of buffered** – a 64 MiB upload peaks at **~38 MiB instead of ~350 MiB** and takes half the time (94–101 → 47–50 ms); an aborted upload now settles instead of hanging.
+- **Watch analytics group plays by integer day/hour keys** – the per-play aggregation drops **8.5–9.4 → 2.3–2.6 ms** (−70…−74%) and distribution building −39…−47%, bit-identical across 215 corpora in two time zones.
 - **Image source versions are read fresh instead of cached** – an in-place rewrite is now detected immediately (previously invisible for 5 minutes); the warm descriptor path pays one bounded stat (+12.4 µs, stated), with pinned variant etags.
 - **Compat preview bodies get `dryRun` inserted as text** – **−42%** at 34 KB (82 → 49 µs) and −11…−14% at 225 B, falling back to the old parse path whenever the shape is not provable, with 32 identical inner values.
 - **New-content badges are hoisted per page and skipped where they would be stripped** – the by-ids card pipeline drops **80.6 → 37.8 µs** per 500-row page (−43 µs), list pages −5 µs, with identical badge output.
