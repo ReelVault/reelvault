@@ -87,8 +87,10 @@ function byIdFieldsMask(userFields: string | undefined, includes: ReadonlySet<st
 	for (const group of ATTRIBUTE_GROUPS) {
 		if (includes.has(group)) extras.push(group);
 	}
-	if (includes.has("collection")) extras.push("collections");
+	if (includes.has("collection") || includes.has("collections")) extras.push("collections");
 	if (includes.has("externalIds")) extras.push("providers");
+	if (includes.has("crew")) extras.push("crew");
+	if (includes.has("rating")) extras.push("rating");
 
 	return [...new Set([...base, ...extras])].join(",");
 }

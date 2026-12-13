@@ -1181,3 +1181,35 @@ test("provider linking moved to /metadata/:id/provider-links", async () => {
 	// Registered but admin-only answers 403; the retired path is not routed at all.
 	expect([renamed.status, old.status]).toEqual([403, 404]);
 });
+
+test("a single title carries crew, rating and collections when they are requested", async () => {
+	stubSignedInSession("user-1");
+	await insertCollections(client(), { id: "collection-1", stableKey: "collection-1", name: "Shelf" });
+	await client().insert(schema.metadataCollections).values({ metadataId: "show-1", collectionId: "collection-1", sortOrder: 0 });
+
+	const response = await app.handle(titleRequest("fields=id&include=crew,rating,collections"));
+	const body = (await response.json()) as {
+		id: string;
+		crew?: unknown[];
+		rating?: { avgScore: number; scores: unknown[] };
+		collections?: Array<{ id: string }>;
+	};
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe("show-1");
+	expect(body.crew).toEqual([]);
+	expect(body.rating).toEqual({ avgScore: 0, scores: [] });
+	expect(body.collections?.map((row) => row.id)).toEqual(["collection-1"]);
+});
+
+test("a single title leaves crew, rating and collections out unless they are asked for", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(titleRequest("fields=id"));
+	const body = (await response.json()) as Record<string, unknown>;
+
+	expect(response.status).toBe(200);
+	expect(body).not.toHaveProperty("crew");
+	expect(body).not.toHaveProperty("rating");
+	expect(body).not.toHaveProperty("collections");
+});
