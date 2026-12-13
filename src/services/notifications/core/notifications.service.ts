@@ -8,7 +8,11 @@ import type {
 import { serverConfig } from "@/config/server/server.config";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
-import { dispatchNotificationToChannels, type NotificationChannelFailure } from "@/plugins/runtime/notification-channel.registry";
+import {
+	dispatchNotificationToChannels,
+	hasNotificationChannels,
+	type NotificationChannelFailure,
+} from "@/plugins/runtime/notification-channel.registry";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
@@ -44,7 +48,7 @@ import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { runBeforeNotificationCreate } from "./notification-create.hooks";
-import { episodeLabel, type NotificationEvent, toRealtimePayload } from "./notification-event.utils";
+import { episodeLabel, type NotificationEvent, toPluginNotificationCreatedPayload, toRealtimePayload } from "./notification-event.utils";
 import { unreadCountCache, unreadCountKey } from "./unread-count.cache";
 
 export type { NotificationEvent } from "./notification-event.utils";
@@ -524,23 +528,17 @@ class NotificationsService {
 	 * new-episode path predates it.
 	 */
 	private emitNotificationCreated(notification: NotificationEvent): void {
-		pluginEventBus.publish("notification.created", {
-			notificationId: notification.id,
-			userId: notification.userId,
-			profileId: notification.profileId,
-			type: notification.type,
-			title: notification.title,
-			message: notification.message,
-			link: notification.link,
-			data: notification.data,
-			...(notification.sourcePluginId === undefined ? {} : { sourcePluginId: notification.sourcePluginId }),
-		});
+		if (pluginEventBus.hasSubscribers("notification.created")) {
+			pluginEventBus.publish("notification.created", toPluginNotificationCreatedPayload(notification));
+		}
 
 		// External channels are best-effort: delivery runs detached so a slow
 		// webhook never delays the API response (registry contains per-channel
 		// error isolation).
-		const { id, userId, profileId, type, title, message, link, data } = notification;
-		detach(dispatchNotificationToChannels({ id, userId, profileId, type, title, message, link, data }));
+		if (hasNotificationChannels()) {
+			const { id, userId, profileId, type, title, message, link, data } = notification;
+			detach(dispatchNotificationToChannels({ id, userId, profileId, type, title, message, link, data }));
+		}
 		dispatchWebhookCatching(notification);
 	}
 

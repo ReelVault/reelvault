@@ -267,6 +267,11 @@ async function applyErrorTicket(deviceId: string, ticket: Extract<ExpoPushTicket
  * logged and never raised, so a push failure cannot fail the action that created the notification.
  */
 export function dispatchPushCatching(event: PushNotificationEvent, preloadedTargets?: readonly PushDeliveryTarget[]): void {
+	// Disabled push and a known-empty target list dispatch nothing, mirroring deliverPushNotification's
+	// guards; enabled delivery below keeps its caught-error logging.
+	if (!systemSettingsStore.get("notifications.pushEnabled")) return;
+	if (preloadedTargets?.length === 0) return;
+
 	detachCatching(deliverPushNotification(event, preloadedTargets), (error) => {
 		logger.warn("Push delivery failed", { error: sanitizeLogValue(error), type: event.type });
 	});

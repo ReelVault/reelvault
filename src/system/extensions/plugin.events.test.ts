@@ -84,6 +84,18 @@ describe("plugin event bus", () => {
 		stopFirst();
 		expect(bus.listEventNames("subscriber")).toEqual(["media.file.ready", "plugin.disabled"]);
 	});
+
+	it("reports a subscriber only for the event it subscribed to until it unsubscribes", () => {
+		const bus = new PluginEventBus();
+
+		expect(bus.hasSubscribers("media.file.ready")).toBeFalse();
+		const stop = bus.on("sole", "media.file.ready", () => undefined);
+		expect(bus.hasSubscribers("media.file.ready")).toBeTrue();
+		expect(bus.hasSubscribers("notification.created")).toBeFalse();
+
+		stop();
+		expect(bus.hasSubscribers("media.file.ready")).toBeFalse();
+	});
 });
 
 describe("plugin event bus sole subscriber", () => {

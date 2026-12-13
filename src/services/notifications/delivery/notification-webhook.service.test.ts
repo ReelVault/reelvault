@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { sleep } from "bun";
 import { eq } from "drizzle-orm";
 import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -7,8 +8,10 @@ import type { NotificationEvent } from "@/services/notifications/core/notificati
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import {
 	dispatchWebhook,
+	dispatchWebhookCatching,
 	getWebhookConfig,
 	setWebhookConfig,
 	shouldRouteToWebhook,
@@ -249,6 +252,29 @@ test("a malformed stored type list appears parsed in the config view", () => {
 		types: ["new_episode", "library_added", "new_episode", "backup_stale"],
 		hasSecret: false,
 	});
+});
+
+test("a catching dispatch with no routed types sends nothing", async () => {
+	configureWebhook({ types: "", secret: null });
+	const captured = captureWebhookCalls();
+
+	dispatchWebhookCatching(event);
+	await sleep(10);
+
+	expect(captured).toEqual([]);
+});
+
+test("a catching dispatch with routed types and an empty URL still attempts the delivery to the empty URL", async () => {
+	systemSettingsStore.setRuntimeValue(WEBHOOK_URL_KEY, "");
+	systemSettingsStore.setRuntimeValue(WEBHOOK_TYPES_KEY, "new_episode");
+	const captured = captureWebhookCalls();
+
+	dispatchWebhookCatching(event);
+	await waitFor(() => captured.length > 0);
+
+	expect(captured[0]?.url).toBe("");
+	expect(captured[0]?.init.method).toBe("POST");
+	expect(bodyText(captured[0]?.init)).toContain('"type":"new_episode"');
 });
 
 test("a unicode signing secret signs the routed payload", async () => {

@@ -4,7 +4,12 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { notificationChannelLimiter } from "@/services/notifications/delivery/notification-channel.limiter";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
-import { dispatchNotificationToChannels, onNotificationChannelFailure, registerNotificationChannel } from "./notification-channel.registry";
+import {
+	dispatchNotificationToChannels,
+	hasNotificationChannels,
+	onNotificationChannelFailure,
+	registerNotificationChannel,
+} from "./notification-channel.registry";
 
 function channel(id: string, calls: OutgoingNotification[], failure?: Error) {
 	return {
@@ -41,6 +46,16 @@ afterEach(() => {
 });
 
 describe("notification channel registry", () => {
+	test("reports a channel only while one is registered", () => {
+		expect(hasNotificationChannels()).toBeFalse();
+
+		const stop = registerChannel("plugin-gate", channel("c1", []));
+		expect(hasNotificationChannels()).toBeTrue();
+
+		stop();
+		expect(hasNotificationChannels()).toBeFalse();
+	});
+
 	test("dispatches to every registered channel with an isolated payload", async () => {
 		const seen: OutgoingNotification[] = [];
 		registerChannel("plugin-a", {

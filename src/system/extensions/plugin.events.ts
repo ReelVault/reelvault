@@ -42,6 +42,13 @@ export class PluginEventBus {
 		if (handlers.size === 0) this.handlersByEvent.delete(event);
 	}
 
+	/** Whether any plugin subscribes to `event`; callers can skip work whose only purpose is feeding the bus. */
+	hasSubscribers(event: PluginEventName): boolean {
+		const table = this.handlersByEvent.get(event);
+
+		return table !== undefined && table.size > 0;
+	}
+
 	/** Event names this plugin subscribed to, deduplicated and sorted; no handler is exposed. */
 	listEventNames(pluginId: string): PluginEventName[] {
 		const names: PluginEventName[] = [];

@@ -51,6 +51,11 @@ export function registerNotificationChannel(pluginId: string, channel: PluginNot
 	};
 }
 
+/** Whether any external channel is registered; callers can skip building a dispatch for nobody. */
+export function hasNotificationChannels(): boolean {
+	return channels.size > 0;
+}
+
 function reportChannelFailure(key: string, entry: { pluginId: string; channel: PluginNotificationChannel }, error: unknown): void {
 	if (failingChannels.has(key)) return;
 

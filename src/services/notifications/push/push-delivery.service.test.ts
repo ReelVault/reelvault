@@ -1,5 +1,7 @@
 // awaits: sequential-file — the devices are written before each delivery reads them
+
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { sleep } from "bun";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { type ExpoPushMessage, type ExpoPushTicket, expoPushTransport } from "@/integrations/expo-push/expo-push.adapter";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
@@ -7,9 +9,11 @@ import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-st
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import { insertProfiles, insertPushDevices, insertUsers, selectPushDevices, type TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import {
 	createPushDeliveryBatch,
 	deliverPushNotification,
+	dispatchPushCatching,
 	flushPushDeliveryBatch,
 	type PushNotificationEvent,
 	preloadPushDeliveryTargets,
@@ -403,4 +407,35 @@ test("a failed Expo request leaves every device registered", async () => {
 	await deliverPushNotification(ACCOUNT_EVENT);
 
 	expect((await selectPushDevices(client())).map((row) => row.id)).toEqual(["device-a", "device-b", "device-c"]);
+});
+
+test("a catching dispatch sends nothing while push is off to a registered device", async () => {
+	await insertPushDevices(client(), pushDeviceSeed("device-a", "user-1", "ExponentPushToken[device-a]", "profile-1"));
+	systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", false);
+	const batches = stubExpo(answerEvery(OK_TICKET));
+
+	dispatchPushCatching(PROFILE_EVENT);
+	await sleep(10);
+
+	expect(batches).toEqual([]);
+});
+
+test("a catching dispatch with empty preloaded targets sends nothing to a registered device", async () => {
+	await insertPushDevices(client(), pushDeviceSeed("device-a", "user-1", "ExponentPushToken[device-a]", "profile-1"));
+	const batches = stubExpo(answerEvery(OK_TICKET));
+
+	dispatchPushCatching(PROFILE_EVENT, []);
+	await sleep(10);
+
+	expect(batches).toEqual([]);
+});
+
+test("a catching dispatch with preloaded targets sends only to those devices", async () => {
+	await seedThreeDevices(client());
+	const batches = stubExpo(answerEvery(OK_TICKET));
+
+	dispatchPushCatching(PROFILE_EVENT, [{ id: "device-b", token: "ExponentPushToken[device-b]" }]);
+	await waitFor(() => batches.length > 0);
+
+	expect(batches).toEqual([["ExponentPushToken[device-b]"]]);
 });

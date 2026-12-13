@@ -1,13 +1,17 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { OutgoingNotification, PluginEventPayload } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { type ExpoPushMessage, type ExpoPushTicket, expoPushTransport } from "@/integrations/expo-push/expo-push.adapter";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
+import { webhookTransport } from "@/services/notifications/delivery/notification-webhook.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { getCachedResponseBody, responseBodyEpoch, responseCacheKey, setCachedResponseBody } from "@/utils/cache/response-body.cache";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -24,6 +28,7 @@ import {
 	selectPushDevices,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { notificationsService, reportChannelFailureToAdministrators } from "./notifications.service";
 import { unreadCountCache } from "./unread-count.cache";
 
@@ -1001,6 +1006,110 @@ describe("notificationsService fan-out push guards", () => {
 			["device-a", 0],
 			["device-b", 0],
 		]);
+	});
+});
+
+describe("notificationsService created-event dispatch", () => {
+	test("a created notification with every dispatch unconfigured stores the row and reaches no external transport", async () => {
+		systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", false);
+		await insertPushDevices(db.client(), [pushDeviceSeed("device-a", "user-1", "ExponentPushToken[a]", "profile-1")]);
+		const batches = stubExpoPush();
+		const webhookUrls: string[] = [];
+		stubs.push(
+			stubMethod(webhookTransport, "fetch", (url: string) => {
+				webhookUrls.push(url);
+
+				return Promise.resolve(new Response("ok", { status: 200 }));
+			}),
+		);
+
+		await notificationsService.create({
+			userId: "user-1",
+			profileId: "profile-1",
+			type: "new_episode",
+			title: "New episode",
+			message: "Ready",
+			link: "/details/show-1",
+			data: { showTitle: "Show" },
+		});
+		await Bun.sleep(10);
+
+		const rows = await storedNotifications();
+		expect(rows.map((row) => [row.userId, row.profileId, row.type, row.title])).toEqual([
+			["user-1", "profile-1", "new_episode", "New episode"],
+		]);
+		expect(batches).toEqual([]);
+		expect(webhookUrls).toEqual([]);
+	});
+
+	test("a created notification reaches the plugin subscriber, channel, webhook and push when all are configured", async () => {
+		systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", true);
+		systemSettingsStore.setRuntimeValue("notifications.webhookUrl", "https://hooks.example.com/notify");
+		systemSettingsStore.setRuntimeValue("notifications.webhookTypes", "new_episode");
+		await insertPushDevices(db.client(), [pushDeviceSeed("device-a", "user-1", "ExponentPushToken[a]", "profile-1")]);
+		const batches = stubExpoPush();
+		const pluginPayloads: Array<PluginEventPayload<"notification.created">> = [];
+		const stopPlugin = pluginEventBus.on("emit-test", "notification.created", (payload) => {
+			pluginPayloads.push(payload);
+		});
+		const channelPayloads: OutgoingNotification[] = [];
+		const stopChannel = registerNotificationChannel("emit-test-plugin", {
+			id: "chan-1",
+			deliver: (notification) => {
+				channelPayloads.push(structuredClone(notification));
+
+				return Promise.resolve();
+			},
+		});
+		const webhookCalls: Array<{ url: string; body: string }> = [];
+		stubs.push(
+			stubMethod(webhookTransport, "fetch", (url: string, init: RequestInit) => {
+				webhookCalls.push({ url, body: typeof init.body === "string" ? init.body : "" });
+
+				return Promise.resolve(new Response("ok", { status: 200 }));
+			}),
+		);
+
+		try {
+			await notificationsService.create({
+				userId: "user-1",
+				profileId: "profile-1",
+				type: "new_episode",
+				title: "New episode",
+				message: "Ready",
+				link: "/details/show-1",
+				data: { showTitle: "Show" },
+			});
+			await waitFor(() => pluginPayloads.length > 0 && channelPayloads.length > 0 && webhookCalls.length > 0);
+			await waitForPushMessages(batches, 1);
+		} finally {
+			stopPlugin();
+			stopChannel();
+		}
+
+		const [stored] = await storedNotifications();
+		const payload = pluginPayloads[0];
+		expect(payload?.notificationId).toBe(stored?.id);
+		expect(payload?.userId).toBe("user-1");
+		expect(payload?.profileId).toBe("profile-1");
+		expect(payload?.type).toBe("new_episode");
+		expect(payload?.title).toBe("New episode");
+		expect(payload?.message).toBe("Ready");
+		expect(payload?.link).toBe("/details/show-1");
+		expect(payload?.data).toEqual({ showTitle: "Show" });
+		expect(payload?.payloadVersion).toBe(1);
+
+		expect(channelPayloads[0]?.id).toBe(stored?.id);
+		expect(channelPayloads[0]?.title).toBe("New episode");
+		expect(channelPayloads[0]?.type).toBe("new_episode");
+
+		const webhookBody = JSON.parse(webhookCalls[0]?.body ?? "{}") as Record<string, unknown>;
+		expect(webhookCalls[0]?.url).toBe("https://hooks.example.com/notify");
+		expect(webhookBody.id).toBe(stored?.id);
+		expect(webhookBody.type).toBe("new_episode");
+		expect(webhookBody.title).toBe("New episode");
+
+		expect(batches.flat().map((message) => message.to)).toEqual(["ExponentPushToken[a]"]);
 	});
 });
 

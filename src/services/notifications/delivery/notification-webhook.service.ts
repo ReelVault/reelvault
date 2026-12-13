@@ -185,6 +185,10 @@ export async function dispatchWebhook(event: NotificationEvent): Promise<void> {
 
 /** Best-effort fire-and-forget wrapper with redacted logging. */
 export function dispatchWebhookCatching(event: NotificationEvent): void {
+	// An empty type list (the default) routes nothing: skip the async dispatch. Only the empty
+	// list gates here — a routed event with an empty URL must still be attempted so its failure logs.
+	if (memoizedWebhookConfig().typeSet.size === 0) return;
+
 	detachCatching(dispatchWebhook(event), (error) => {
 		logger.warn("Notification webhook delivery failed", { error: sanitizeLogValue(error), type: event.type });
 	});
