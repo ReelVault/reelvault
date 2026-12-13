@@ -11,6 +11,7 @@ import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 export const SUBTITLE_UPLOAD_ROOT = "by-upload";
 const UPLOAD_MANIFEST_VERSION = 1;
@@ -75,10 +76,6 @@ export function uploadManifestName(subtitleId: string): string {
 export async function writeSubtitleUploadManifest(directory: string, manifest: SubtitleUploadManifest): Promise<void> {
 	const manifestPath = join(directory, uploadManifestName(manifest.subtitleId));
 	await writeFileIfChanged(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { durable: true });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isText(value: unknown): value is string {

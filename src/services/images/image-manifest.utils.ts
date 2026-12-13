@@ -9,6 +9,7 @@ import { createHash } from "@/utils/crypto/crypto.utils";
 import { createDirectory, listDirectoryEntries } from "@/utils/filesystem/directory.utils";
 import { getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 export const IMAGE_MANIFEST_VERSION = 1;
 export const IMAGE_MANIFEST_DIR = ".manifests";
@@ -44,10 +45,6 @@ export function resolveImageManifestPath(root: string, ownerStableKey: string): 
 
 export function serializeImageManifest(manifest: ImageManifest): string {
 	return `${JSON.stringify(manifest, null, 2)}\n`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isText(value: unknown): value is string {
