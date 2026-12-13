@@ -90,12 +90,23 @@ async function setBatchReadState(ids: string[], where: SQL | undefined, read: bo
 	});
 }
 
+/** Inserts rows and returns only their ids: every caller keeps only the id, so a full-row RETURNING would parse the JSON data and hydrate timestamps for nothing. */
+async function insertReturningIds(values: Array<typeof schema.notifications.$inferInsert>, tx?: DatabaseTransaction): Promise<string[]> {
+	const rows = await databaseFactory
+		.getClient({ tx })
+		.insert(schema.notifications)
+		.values(values)
+		.returning({ id: schema.notifications.id });
+
+	return rows.map((row) => row.id);
+}
+
 const overrides = {
 	async create(values: typeof schema.notifications.$inferInsert, tx?: DatabaseTransaction): Promise<string> {
-		const [notification] = await notifications.insertReturning({ values, tx });
-		if (!notification) throw new DomainError("internal", "Notification was not created", { code: "notifications.create_failed" });
+		const [id] = await insertReturningIds([values], tx);
+		if (!id) throw new DomainError("internal", "Notification was not created", { code: "notifications.create_failed" });
 
-		return notification.id;
+		return id;
 	},
 
 	async createBatch(items: Array<typeof schema.notifications.$inferInsert>, tx?: DatabaseTransaction): Promise<string[]> {
@@ -104,11 +115,7 @@ const overrides = {
 		// A new-episode fan-out can reach every viewer of a show. Chunk the
 		// multi-row INSERT so a large recipient list cannot exceed SQLite's
 		// bound-variable limit and lose the whole batch.
-		return await mapChunked(items, async (chunkItems) => {
-			const results = await notifications.insertReturning({ values: chunkItems, tx });
-
-			return results.map((row) => row.id);
-		});
+		return await mapChunked(items, async (chunkItems) => await insertReturningIds(chunkItems, tx));
 	},
 
 	/**
