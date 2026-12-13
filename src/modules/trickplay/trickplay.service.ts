@@ -16,7 +16,7 @@ import {
 import { isStorageBudgetError, resolveCoreArtifactsBudgetBytes } from "@/modules/artifacts/artifacts-budget.utils";
 import { isCoreTrickplayArtifact, TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import { StorageBudgetTracker } from "@/modules/trickplay/trickplay-budget.tracker";
-import { padLastChunk, resolveTrickplayLayout, type TrickplayLayout } from "@/modules/trickplay/trickplay-layout.utils";
+import { resolveTrickplayLayout, type TrickplayLayout, writeFillerFrames } from "@/modules/trickplay/trickplay-layout.utils";
 import { scaleTrickplayConcurrency } from "@/modules/trickplay/trickplay-limits.utils";
 import {
 	computeTrickplayPathKey,
@@ -252,7 +252,6 @@ export class TrickplayService {
 	): Promise<TrickplayGenerationResult> {
 		const { layout, mediaFileId } = job;
 		const chunks = chunk(timestampsMs, layout.tilesPerSprite);
-		padLastChunk(chunks, layout.tilesPerSprite);
 
 		this.logger.info("Trickplay generation started", {
 			mediaFileId,
@@ -501,7 +500,8 @@ export class TrickplayService {
 				throw new DomainError("internal", "Trickplay extraction produced no usable frames", { code: "trickplay_no_frames" });
 			}
 
-			const rows = Math.ceil(chunkTimeMs.length / layout.columns);
+			await writeFillerFrames(frames, layout.tilesPerSprite);
+			const rows = Math.ceil(layout.tilesPerSprite / layout.columns);
 			const command = buildSpriteTileCommand(join(framesDir, "frame_%04d.webp"), layout.columns, rows, "webp", spritePath);
 			const result = await this.runFfmpeg(
 				job,

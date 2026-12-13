@@ -650,13 +650,49 @@ describe("trickplayService.generateForMediaFile: batched extraction", () => {
 		const result = await trickplayService.generateForMediaFile(mediaFileId);
 
 		const batches = fake.spawns.filter((args) => args.includes("-map"));
-		// 600 s at a 10 s interval is 60 cues; each grid pads its last chunk to
-		// 25 tiles, so 75 frames are staged: 15 batches of five, plus three tiles.
-		expect(batches).toHaveLength(15);
-		expect(batches.flatMap(webpOutputs)).toHaveLength(75);
-		expect(fake.spawns).toHaveLength(18);
+		// 600 s at a 10 s interval is 60 cues: 25 + 25 + 10 real frames are
+		// staged, so 12 batches of five, plus three tiles.
+		expect(batches).toHaveLength(12);
+		expect(batches.flatMap(webpOutputs)).toHaveLength(60);
+		expect(fake.spawns).toHaveLength(15);
 		expect(fake.placeholderSpawns).toBe(0);
 		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+	});
+
+	test.each([
+		["a one-frame file", 10, 1, ["tile=layout=5x5"], [1]],
+		["frames filling exactly one row", 50, 5, ["tile=layout=5x5"], [5]],
+		["an incomplete last row", 70, 7, ["tile=layout=5x5"], [5, 2]],
+		["an incomplete last sprite", 300, 30, ["tile=layout=5x5", "tile=layout=5x5"], [5, 5, 5, 5, 5, 5]],
+	])("sprite grids for %s keep the full grid from copied filler frames", async (_label, duration, frames, layouts, batchSizes) => {
+		const mediaFileId = await seedMediaFile(`grid-${frames}`, duration);
+		const fake = installFakeFfmpeg([]);
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		const batches = fake.spawns.filter((args) => args.includes("-map"));
+		expect(batches.flatMap(webpOutputs)).toHaveLength(frames);
+		expect(batches.map((args) => webpOutputs(args).length).toSorted((a, b) => b - a)).toEqual(batchSizes);
+		const tileLayouts = fake.spawns
+			.filter((args) => args.some((arg) => arg.startsWith("tile=layout=")))
+			.map((args) => args.find((arg) => arg.startsWith("tile=layout=")))
+			.toSorted((a, b) => (a ?? "").localeCompare(b ?? ""));
+		expect(tileLayouts).toEqual(layouts);
+		// The last sprite's final slot holds a copy of its last real frame, staged without a decode.
+		expect(bytesAt(fake, `frames_${Math.floor((frames - 1) / 25)}/frame_0024.webp`)).toEqual(new Uint8Array(SPRITE_BYTES));
+		expect(result).toEqual({ mediaFileId, frames, sprites: layouts.length });
+		expect((await cueTrack(mediaFileId)).split("\n\n").slice(1)).toHaveLength(frames);
+	});
+
+	test("copies the placeholder into the uncued slots when the last frame of an incomplete sprite is unreadable", async () => {
+		const mediaFileId = await seedMediaFile("filler-placeholder", 70);
+		const fake = installFakeFfmpeg([join("frames_0", "frame_0006.webp")]);
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 7, sprites: 1 });
+		expect(bytesAt(fake, "frames_0/frame_0006.webp")).toEqual(PLACEHOLDER_BYTES);
+		expect(bytesAt(fake, "frames_0/frame_0024.webp")).toEqual(PLACEHOLDER_BYTES);
 	});
 
 	test("keeps the four readable frames when one output in a batch is unreadable", async () => {
@@ -686,9 +722,9 @@ describe("trickplayService.generateForMediaFile: batched retry of failed frames"
 		const result = await trickplayService.generateForMediaFile(mediaFileId);
 
 		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
-		// 15 initial batches, one batched retry for the single failed frame, three tiles.
-		expect(fake.spawns).toHaveLength(19);
-		expect(fake.spawns.filter((args) => args.includes("-map"))).toHaveLength(16);
+		// 12 initial batches, one batched retry for the single failed frame, three tiles.
+		expect(fake.spawns).toHaveLength(16);
+		expect(fake.spawns.filter((args) => args.includes("-map"))).toHaveLength(13);
 		expect(bytesAt(fake, "frames_0/frame_0000.webp")).toEqual(new Uint8Array(SPRITE_BYTES));
 		expect(fake.placeholderSpawns).toBe(0);
 	});
@@ -709,10 +745,10 @@ describe("trickplayService.generateForMediaFile: batched retry of failed frames"
 		const result = await trickplayService.generateForMediaFile(mediaFileId);
 
 		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
-		// 15 initial batches, one batched retry carrying all five failed outputs, three tiles.
-		expect(fake.spawns).toHaveLength(19);
+		// 12 initial batches, one batched retry carrying all five failed outputs, three tiles.
+		expect(fake.spawns).toHaveLength(16);
 		const retries = fake.spawns.filter((args) => args.includes("-map"));
-		expect(retries).toHaveLength(16);
+		expect(retries).toHaveLength(13);
 		// The failed batch's five outputs are carried by exactly two batch spawns: its first read and its one retry.
 		const batchCarryingFailedFrame = fake.spawns.filter((args) => {
 			const outputs = webpOutputs(args);
@@ -732,8 +768,8 @@ describe("trickplayService.generateForMediaFile: batched retry of failed frames"
 		const result = await trickplayService.generateForMediaFile(mediaFileId);
 
 		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
-		// 15 initial batches, one batched retry for the two failed outputs, three tiles, one placeholder render.
-		expect(fake.spawns).toHaveLength(20);
+		// 12 initial batches, one batched retry for the two failed outputs, three tiles, one placeholder render.
+		expect(fake.spawns).toHaveLength(17);
 		expect(bytesAt(fake, "frames_0/frame_0000.webp")).toEqual(PLACEHOLDER_BYTES);
 		for (const name of ["frame_0001", "frame_0002", "frame_0003", "frame_0004"]) {
 			expect(bytesAt(fake, `frames_0/${name}.webp`)).toEqual(new Uint8Array(SPRITE_BYTES));
@@ -787,17 +823,17 @@ describe("trickplayService.generateForMediaFile: batched retry outcomes", () => 
 
 	test("retries every staged frame that failed once with one batched spawn per batch", async () => {
 		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
-		// Every frame output ends in .webp: all 75 staged frames fail their first attempt.
+		// Every frame output ends in .webp: all 60 staged frames fail their first attempt.
 		const fake = installFakeFfmpeg([], [".webp"], "unreadable frame");
 
 		const result = await trickplayService.generateForMediaFile(mediaFileId);
 
 		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
-		// 15 initial batches, 15 batched retries (one per batch of five), three tiles.
-		expect(fake.spawns).toHaveLength(33);
-		expect(fake.spawns.filter((args) => args.includes("-map"))).toHaveLength(30);
+		// 12 initial batches, 12 batched retries (one per batch of five), three tiles.
+		expect(fake.spawns).toHaveLength(27);
+		expect(fake.spawns.filter((args) => args.includes("-map"))).toHaveLength(24);
 		expect(fake.placeholderSpawns).toBe(0);
-		for (const name of ["frames_0/frame_0000.webp", "frames_0/frame_0024.webp", "frames_2/frame_0024.webp"]) {
+		for (const name of ["frames_0/frame_0000.webp", "frames_0/frame_0024.webp", "frames_2/frame_0009.webp"]) {
 			expect(bytesAt(fake, name)).toEqual(new Uint8Array(SPRITE_BYTES));
 		}
 	});
