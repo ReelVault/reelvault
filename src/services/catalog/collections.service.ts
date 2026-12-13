@@ -53,7 +53,11 @@ class CollectionsService extends DictionaryCrudService<
 		return await runSafely(this, "getById", async () => {
 			let relations: { includeProviders: boolean; includeMetadataCount: boolean; includePosterImages: boolean } | undefined;
 			if (included !== undefined) {
-				relations = { includeProviders: false, includeMetadataCount: false, includePosterImages: included.has("images") };
+				relations = {
+					includeProviders: included.has("providers"),
+					includeMetadataCount: included.has("metadataCount"),
+					includePosterImages: included.has("images"),
+				};
 			}
 			const collection = await collectionRepository.findByIdForRead(collectionId, query, relations);
 			assertFound(collection, "Collection", collectionId);

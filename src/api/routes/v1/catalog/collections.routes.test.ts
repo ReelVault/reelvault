@@ -177,3 +177,14 @@ test("a non-admin is refused the collection writes", async () => {
 
 	expect(response.status).toBe(403);
 });
+
+test("include=providers,metadataCount adds the provider links and the member count", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(collectionRequest("collection-1", "?include=providers,metadataCount"));
+	const body = (await response.json()) as { providers?: unknown[]; metadataCount?: number };
+
+	expect(response.status).toBe(200);
+	expect(body.providers).toEqual([]);
+	expect(body.metadataCount).toBe(1);
+});
