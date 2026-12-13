@@ -59,6 +59,13 @@ export interface DetailIncludeContext {
 	actionContext: ResourceActionContext;
 }
 
+/** The fragments one row's includes asked for, synchronously or asynchronously. */
+type IncludeAugment = (
+	row: unknown,
+	included: ReadonlySet<string>,
+	context: DetailIncludeContext,
+) => Record<string, unknown> | Promise<Record<string, unknown>>;
+
 /**
  * Opt-in fragments for the by-id route: the route accepts `include`, an unknown
  * name answers 400 `validation.invalid_include`, and `augment` supplies the
@@ -73,7 +80,7 @@ export interface DetailIncludes {
 	/** Detail response schema (core plus the optional fragments) replacing `entity` for the by-id read. */
 	response?: TSchema | undefined;
 	/** The fragments to merge into the pruned entity for the includes that were asked for. */
-	augment: (entity: unknown, included: ReadonlySet<string>, context: DetailIncludeContext) => Promise<Record<string, unknown>>;
+	augment: IncludeAugment;
 }
 
 /**
@@ -90,7 +97,7 @@ export interface ListIncludes {
 	/** List-row response schema (core plus the optional fragments) replacing `entity` for the list read. */
 	response: TSchema;
 	/** The fragments to merge into each pruned row for the includes that were asked for. */
-	augment?: ((row: unknown, included: ReadonlySet<string>, context: DetailIncludeContext) => Promise<Record<string, unknown>>) | undefined;
+	augment?: IncludeAugment | undefined;
 }
 
 export interface CatalogResourceRoutesOptions<TFilters extends TSchema, TSorting extends TSchema> {
@@ -144,28 +151,41 @@ function listIncludeQuerySchema<TFilters extends TSchema, TSorting extends TSche
 	return t.Composite([cursorListQuerySchema({ filters, sorting }), includeObjectSchema(names)]);
 }
 
-/** Prunes one entity row and merges the fragments its includes asked for. */
-async function withRowIncludes(
+/** True when a value performs the Promise protocol — a plain fragment record does not. */
+function isThenable(value: Record<string, unknown> | Promise<Record<string, unknown>>): value is Promise<Record<string, unknown>> {
+	return typeof Reflect.get(value, "then") === "function";
+}
+
+/** Merges the fragments into the pruned base, skipping the second object when the augment added nothing. */
+function mergeFragments(base: Record<string, unknown>, fragments: Record<string, unknown>): Record<string, unknown> {
+	if (Object.keys(fragments).length === 0) return base;
+
+	return { ...base, ...fragments };
+}
+
+/** Prunes one entity row and merges the fragments its includes asked for, synchronously when the augment is synchronous. */
+function withRowIncludes(
 	row: Record<string, unknown>,
 	includes: {
 		prune?: readonly string[] | undefined;
-		augment?:
-			| ((row: unknown, included: ReadonlySet<string>, context: DetailIncludeContext) => Promise<Record<string, unknown>>)
-			| undefined;
+		augment?: IncludeAugment | undefined;
 	},
 	included: ReadonlySet<string>,
 	context: DetailIncludeContext,
-): Promise<Record<string, unknown>> {
+): Record<string, unknown> | Promise<Record<string, unknown>> {
 	const base: Record<string, unknown> = { ...row };
 	for (const key of includes.prune ?? []) {
 		if (!included.has(key)) Reflect.deleteProperty(base, key);
 	}
-	let fragments: Record<string, unknown> = {};
-	if (includes.augment) {
-		fragments = await includes.augment(row, included, context);
+	const augment = includes.augment;
+	if (!augment) return base;
+
+	const fragments = augment(row, included, context);
+	if (isThenable(fragments)) {
+		return fragments.then((resolved) => mergeFragments(base, resolved));
 	}
 
-	return { ...base, ...fragments };
+	return mergeFragments(base, fragments);
 }
 
 /** The raw `include` value of a detail query, narrowed without assuming the route's inferred query type. */
@@ -218,10 +238,19 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 				const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
 				const context: DetailIncludeContext = { profileId: profile?.id, actionContext };
 				const data = await Promise.all(
-					page.data.map(async (row: unknown) => {
+					page.data.map((row: unknown) => {
 						if (!isRecord(row)) return row;
 
-						return await withRowIncludes(row, listIncludes, included, context);
+						try {
+							return withRowIncludes(row, listIncludes, included, context);
+						} catch (error) {
+							// A synchronous failure joins the list as a rejected row, like an
+							// asynchronous one: every row's augment still runs and the page
+							// is refused with the first failure.
+							return Promise.try(() => {
+								throw error;
+							});
+						}
 					}),
 				);
 

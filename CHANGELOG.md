@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Catalog lists merge their includes without an async hop per row** – people-style assembly **286 → 55 ns** per row (−81%), **143 → 28 µs** per 500-row page, with identical bodies.
 - **Collection detail reads only what it serves** – **18.5 → 7.8 µs** without images (−58%), **59.5 → 28.7 µs** with them (−52%), byte-identical responses.
 - **Narrow-fields pages skip building relations they exclude** – **16–26 ns** saved per row at each site (~8–13 µs per 500-row page), with byte-identical responses.
 - **Explicit projections build their keys and column sets once** – key build **526 → 12 ns**, per-relation column selection **415 → 20 ns**, image-type parsing −42…44%, with identical rows.

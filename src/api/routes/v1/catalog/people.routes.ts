@@ -9,8 +9,8 @@ const PEOPLE_INCLUDES = ["image"] as const;
  * The image already rides on the entity, and the prune step keeps it exactly
  * when `include=image` was asked for — the fragment adds nothing.
  */
-function augmentPersonImage(): Promise<Record<string, unknown>> {
-	return Promise.resolve({});
+function augmentPersonImage(): Record<string, unknown> {
+	return {};
 }
 
 export const peopleRoutes = createRefreshableCatalogResourceRoutes({
