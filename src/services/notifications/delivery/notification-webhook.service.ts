@@ -147,6 +147,7 @@ export async function dispatchWebhook(event: NotificationEvent): Promise<void> {
 	if (!shouldRouteWithSet(event, config.typeSet)) return;
 
 	const secret = plaintextSecretFor(config);
+	const now = new Date();
 	const body = JSON.stringify({
 		id: event.id,
 		type: event.type,
@@ -156,11 +157,11 @@ export async function dispatchWebhook(event: NotificationEvent): Promise<void> {
 		userId: event.userId,
 		profileId: event.profileId ?? null,
 		sourcePluginId: event.sourcePluginId ?? null,
-		sentAt: new Date().toISOString(),
+		sentAt: now.toISOString(),
 	});
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	if (secret) {
-		const timestamp = String(Date.now());
+		const timestamp = String(now.getTime());
 		const signature = createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
 		headers["x-reelvault-timestamp"] = timestamp;
 		headers["x-reelvault-signature"] = `sha256=${signature}`;

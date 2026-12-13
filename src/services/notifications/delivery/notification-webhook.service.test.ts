@@ -75,6 +75,29 @@ function signatureMatches(secret: string, init: RequestInit | undefined): boolea
 	return headers["x-reelvault-signature"] === expected;
 }
 
+const RealDate = Date;
+
+/** Replaces the clock with one advancing one millisecond per read, so a second read lands on the next millisecond. */
+function installAdvancingClock(values: readonly number[]): void {
+	let index = 0;
+	const next = (): number => values[Math.min(index++, values.length - 1)] ?? 0;
+	class AdvancingDate extends RealDate {
+		constructor(...args: [] | [number]) {
+			super(args[0] ?? next());
+		}
+		static override now(): number {
+			return next();
+		}
+	}
+	Reflect.set(globalThis, "Date", AdvancingDate);
+	stubs.push({
+		calls: [],
+		restore: () => {
+			Reflect.set(globalThis, "Date", RealDate);
+		},
+	});
+}
+
 test("routing only delivers listed optional types", () => {
 	expect(shouldRouteToWebhook(event, [])).toBe(false);
 	expect(shouldRouteToWebhook(event, ["new_episode"])).toBe(true);
@@ -286,4 +309,32 @@ test("a unicode signing secret signs the routed payload", async () => {
 	expect(captured).toHaveLength(1);
 	expect(signatureMatches("sëcrèt-🔐-秘密-✓", captured[0]?.init)).toBe(true);
 	expect(bodyText(captured[0]?.init)).toContain("メッセージ ✓");
+});
+
+test("the sentAt field and the signature timestamp name the same instant when the clock crosses a millisecond between reads", async () => {
+	configureWebhook({ types: "new_episode", secret: "signing-secret" });
+	const captured = captureWebhookCalls();
+	installAdvancingClock([1735689599999, 1735689600000]);
+
+	await dispatchWebhook(event);
+
+	expect(captured).toHaveLength(1);
+	const headers = captured[0]?.init.headers as Record<string, string>;
+	expect(headers["x-reelvault-timestamp"]).toBe("1735689599999");
+	expect(bodyText(captured[0]?.init)).toContain('"sentAt":"2024-12-31T23:59:59.999Z"');
+	expect(signatureMatches("signing-secret", captured[0]?.init)).toBe(true);
+});
+
+test("the sentAt field and the signature timestamp carry the pinned instant on a steady clock", async () => {
+	configureWebhook({ types: "new_episode", secret: "signing-secret" });
+	const captured = captureWebhookCalls();
+	installAdvancingClock([1735689600000]);
+
+	await dispatchWebhook(event);
+
+	expect(captured).toHaveLength(1);
+	const headers = captured[0]?.init.headers as Record<string, string>;
+	expect(headers["x-reelvault-timestamp"]).toBe("1735689600000");
+	expect(bodyText(captured[0]?.init)).toContain('"sentAt":"2025-01-01T00:00:00.000Z"');
+	expect(signatureMatches("signing-secret", captured[0]?.init)).toBe(true);
 });
