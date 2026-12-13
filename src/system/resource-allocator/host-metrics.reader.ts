@@ -49,11 +49,12 @@ export function resolveAvailableMemoryKiB(totalKiB: number, availableKiB: number
 /** Container memory when a cgroup limit is set, otherwise the host's `/proc/meminfo`, otherwise `os` totals. */
 export function getMemoryInfo(): MemoryReading {
 	const cgroupLimitKiB = readCgroupMemoryLimitKiB();
-	const cgroupUsageKiB = readCgroupMemoryUsageKiB();
 
 	if (cgroupLimitKiB !== undefined) {
 		const totalMb = Math.round(cgroupLimitKiB / KIB);
-		if (totalMb > 0) return memoryReading(totalMb, Math.round((cgroupUsageKiB ?? 0) / KIB));
+		// Usage is only reported against a limit; reading it when unlimited paid a
+		// sync cgroup read on every snapshot for a value nobody used.
+		if (totalMb > 0) return memoryReading(totalMb, Math.round((readCgroupMemoryUsageKiB() ?? 0) / KIB));
 	}
 
 	// Reuse the shared /proc/meminfo readers instead of re-parsing the file here.

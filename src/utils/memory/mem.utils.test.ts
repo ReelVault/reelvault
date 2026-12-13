@@ -1,14 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
 	BatchGarbageCollector,
 	capTotalMemoryKiB,
 	deferGarbagePurge,
+	getZfsArcReclaimableKiB,
 	isMemoryCacheEntryFresh,
 	parseCgroupLimitKiB,
 	parseCgroupUsageKiB,
 	parseMeminfoKiB,
 	parseZfsArcReclaimableKiB,
 	readCgroupMemoryLimitKiB,
+	resetZfsArcState,
 } from "./mem.utils";
 
 const MEMINFO = ["MemTotal:       16384000 kB", "MemFree:         1234567 kB", "MemAvailable:    8192000 kB"].join("\n");
@@ -150,6 +152,74 @@ describe("parseZfsArcReclaimableKiB", () => {
 
 	test("reports nothing when the counters are missing", () => {
 		expect(parseZfsArcReclaimableKiB("name type data\nhits 4 100")).toBeUndefined();
+	});
+});
+
+describe("getZfsArcReclaimableKiB", () => {
+	const ARC_AT_MINIMUM = ["size 4 2097152", "c_min 4 2097152"].join("\n");
+	const ARC_WITH_RECLAIMABLE = ["size 4 8388608", "c_min 4 2097152"].join("\n");
+
+	beforeEach(() => {
+		resetZfsArcState();
+	});
+
+	afterEach(() => {
+		resetZfsArcState();
+	});
+
+	test("reports the reclaimable ARC on repeated snapshots from a present arcstats file", () => {
+		let reads = 0;
+		const readArcStats = () => {
+			reads++;
+
+			return ARC_WITH_RECLAIMABLE;
+		};
+
+		expect(getZfsArcReclaimableKiB(readArcStats)).toBe(6144);
+		expect(getZfsArcReclaimableKiB(readArcStats)).toBe(6144);
+		// A present file stays live: the ARC size changes between snapshots.
+		expect(reads).toBe(2);
+	});
+
+	test("reports nothing on repeated snapshots after the ARC file is absent, reading it once", () => {
+		let reads = 0;
+		const readArcStats = (): string => {
+			reads++;
+			throw new Error("ENOENT: no such file or directory");
+		};
+
+		expect(getZfsArcReclaimableKiB(readArcStats)).toBeUndefined();
+		expect(getZfsArcReclaimableKiB(readArcStats)).toBeUndefined();
+		expect(reads).toBe(1);
+	});
+
+	test("keeps reporting nothing when the ARC file appears after an absent first read", () => {
+		let reads = 0;
+		const readArcStats = (): string => {
+			reads++;
+			if (reads === 1) throw new Error("ENOENT: no such file or directory");
+
+			return ARC_WITH_RECLAIMABLE;
+		};
+
+		expect(getZfsArcReclaimableKiB(readArcStats)).toBeUndefined();
+		// Documented difference from re-probing: a late-loaded ZFS module is
+		// only seen after a restart, so the absence stays memoized.
+		expect(getZfsArcReclaimableKiB(readArcStats)).toBeUndefined();
+		expect(reads).toBe(1);
+	});
+
+	test("re-reads a present ARC file that is at its minimum until it grows", () => {
+		let reads = 0;
+		const readArcStats = () => {
+			reads++;
+
+			return reads === 1 ? ARC_AT_MINIMUM : ARC_WITH_RECLAIMABLE;
+		};
+
+		expect(getZfsArcReclaimableKiB(readArcStats)).toBeUndefined();
+		expect(getZfsArcReclaimableKiB(readArcStats)).toBe(6144);
+		expect(reads).toBe(2);
 	});
 });
 

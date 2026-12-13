@@ -192,6 +192,13 @@ export function getAvailableMemoryKiB(): number | undefined {
 	}
 }
 
+let zfsArcFileAbsent = false;
+
+/** Forgets the memoized ZFS absence, so a test starts from the same state as a fresh process. */
+export function resetZfsArcState(): void {
+	zfsArcFileAbsent = false;
+}
+
 /**
  * Reclaimable ZFS ARC in KiB, or undefined when this host does not run ZFS.
  *
@@ -199,11 +206,22 @@ export function getAvailableMemoryKiB(): number | undefined {
  * box reports most of its RAM as used even when the ARC would release it under
  * pressure. The ARC can always be reduced to `c_min`; the difference is the
  * part a memory-hungry workload can actually take back.
+ *
+ * A failed read is memoized for the life of the process: on a non-ZFS host the
+ * kstat path is absent and every snapshot would otherwise pay a throwing read.
+ * A ZFS module loaded after boot is then only seen after a restart — accepted,
+ * because the module loads at boot on real ZFS hosts and this adjustment only
+ * refines a reported figure. A present file is re-read every time: an ARC at
+ * its minimum today can grow later.
  */
-export function getZfsArcReclaimableKiB(): number | undefined {
+export function getZfsArcReclaimableKiB(readArcStats: () => string = () => readFileSync(ZFS_ARCSTATS_PATH, "utf8")): number | undefined {
+	if (zfsArcFileAbsent) return undefined;
+
 	try {
-		return parseZfsArcReclaimableKiB(readFileSync(ZFS_ARCSTATS_PATH, "utf8"));
+		return parseZfsArcReclaimableKiB(readArcStats());
 	} catch {
+		zfsArcFileAbsent = true;
+
 		return undefined;
 	}
 }
