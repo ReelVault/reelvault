@@ -212,6 +212,7 @@
 - **Re-adopting a stored artifact no longer inflates the owner's storage total** – 200 retries leave the total at its true 10 bytes instead of 2,010, so storage-budget rejections stop firing falsely; an aborted recovery sweep now also drops cached byte totals.
 - **Backup hashing no longer stalls the server** – hashing a large backup hands the event loop back by elapsed time while streaming, so requests keep answering; the digest and byte count are unchanged.
 - **The daily statistics pass yields between connections** – each connection's ANALYZE now runs in its own tick, so a large catalog cannot stall requests for both walks at once; the statistics are unchanged.
+- **Image requests can be tuned past the default limit** – the image-optimization budget now accepts an administrator override like other read-only routes, capped at ten times the default; the default is unchanged.
 
 ### Performance
 

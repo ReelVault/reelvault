@@ -21,6 +21,7 @@ export const TUNABLE_RATE_LIMIT_BUCKETS: ReadonlySet<string> = new Set([
 	"admin-workers-jobs-list",
 	"admin-workers-operations-list",
 	"admin-workers-watchdog",
+	"image-optimization",
 	"subtitle-content",
 ]);
 

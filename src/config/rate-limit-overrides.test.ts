@@ -49,6 +49,16 @@ describe("tunedRouteMax", () => {
 		expect(tunedRouteMax("admin-analytics", 100)).toBe(7);
 	});
 
+	test("tunes the image-optimization bucket, capped at ten times its default", () => {
+		systemSettingsStore.setRuntimeValue("network.rateLimit.routeOverrides", "image-optimization=500");
+
+		expect(rateLimitOverrideIssues("image-optimization=500")).toEqual({ malformed: [], untunable: [] });
+		expect(tunedRouteMax("image-optimization", 250)).toBe(500);
+
+		systemSettingsStore.setRuntimeValue("network.rateLimit.routeOverrides", "image-optimization=99999");
+		expect(tunedRouteMax("image-optimization", 250)).toBe(2500);
+	});
+
 	test("ignores an entry with extra equals signs, which the save check also refuses", () => {
 		systemSettingsStore.setRuntimeValue("network.rateLimit.routeOverrides", "admin-analytics=5=6");
 
