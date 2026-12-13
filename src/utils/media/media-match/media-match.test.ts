@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { checkProperty, custom, stringOf } from "../../../../tests/helpers/property.helper";
 import { seededRandom } from "../../../../tests/helpers/random.helper";
 import { bigramDice, writeBigramCodes } from "./bigram.utils";
@@ -12,8 +14,14 @@ import {
 import { extractYear, normalizeForFuzzy, normalizeTitle, WHITESPACE_COLLAPSE } from "./normalize.utils";
 import { generateQueryVariants } from "./query-variants.utils";
 import { pickBestMatch, pickBestMatchFromScored, rankCandidates } from "./ranking.utils";
-import { isSequelMismatch, prepareTitleCached, scoreCandidate } from "./score.matcher";
-import { normalizeSearchText, prepareSearchNeedle, titlePrefixPatterns, titleSearchRelevancePrepared } from "./search-relevance.utils";
+import { isSequelMismatch, preparedTitleCacheMaxSize, prepareTitleCached, scoreCandidate } from "./score.matcher";
+import {
+	normalizeSearchText,
+	normalizeSearchTextCacheMaxSize,
+	prepareSearchNeedle,
+	titlePrefixPatterns,
+	titleSearchRelevancePrepared,
+} from "./search-relevance.utils";
 
 /** Independent multiset-intersection Dice coefficient — the value the hash table must reproduce. */
 function referenceBigramDice(a: readonly number[], b: readonly number[]): number {
@@ -62,6 +70,11 @@ test("scores a transliterated provider title as a confident match", () => {
 
 	expect(result.titleScore).toBe(1);
 	expect(result.score).toBeCloseTo(0.903905982465371, 10);
+});
+
+test("halves the prepared-title cache at 1 GiB and floors it when RAM is unknown", () => {
+	expect(budgetsFromMemory(preparedTitleCacheMaxSize, [1, 2, 32])).toEqual([1_024, 2_048, 2_048]);
+	expect(preparedTitleCacheMaxSize(new SystemResourcesService({ totalMemoryKiB: () => undefined }))).toBe(1_024);
 });
 
 describe("boundedLevenshtein", () => {
@@ -385,6 +398,11 @@ test("isSequelMismatch correctly respects originalTitle for The Fate of the Furi
 describe("normalizeSearchText", () => {
 	test("folds diacritics, whitespace and punctuation into space-separated words", () => {
 		expect(normalizeSearchText("  Dom!\tŻółć ")).toBe("dom zolc");
+	});
+
+	test("halves its cache at 1 GiB and floors it when RAM is unknown", () => {
+		expect(budgetsFromMemory(normalizeSearchTextCacheMaxSize, [1, 2, 32])).toEqual([5_000, 10_000, 10_000]);
+		expect(normalizeSearchTextCacheMaxSize(new SystemResourcesService({ totalMemoryKiB: () => undefined }))).toBe(4_000);
 	});
 });
 

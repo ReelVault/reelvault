@@ -1,12 +1,22 @@
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { normalizeForFuzzy } from "./normalize.utils";
 
 const NON_WORD_SEQUENCE = /[^\p{L}\p{N}]+/gu;
 
+/** Entries scale with installed RAM: 5,000 at 1 GiB, 10,000 from 2 GiB, 4,000 when RAM is unknown. */
+export function normalizeSearchTextCacheMaxSize(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(5_000, 4_000, 10_000);
+}
+
 // Pure function, so a cached result is always the right result. Search ranks
 // the same titles across keystrokes and searches; without this the regex
 // collapse and trim below repeat per candidate even when the fold is cached.
-const normalizeSearchCache = new MemoryCache<string>({ ttlMs: -1, maxSize: 10_000, name: "normalize-search" });
+const normalizeSearchCache = new MemoryCache<string>({
+	ttlMs: -1,
+	maxSize: normalizeSearchTextCacheMaxSize(systemResourcesService),
+	name: "normalize-search",
+});
 
 function capitalize(word: string): string {
 	return word.charAt(0).toUpperCase() + word.slice(1);

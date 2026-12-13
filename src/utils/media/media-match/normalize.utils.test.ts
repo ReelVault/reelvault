@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { type Arbitrary, checkProperty, custom } from "../../../../tests/helpers/property.helper";
-import { extractYear, normalizeForFuzzy, normalizeTitle, releaseYear } from "./normalize.utils";
+import { extractYear, normalizeForFuzzy, normalizeTitle, normalizeTitleCacheMaxSize, releaseYear } from "./normalize.utils";
 
 const COMBINING_MARK = /\p{M}/u;
 
@@ -218,6 +220,11 @@ const CORPUS_DATES: Array<string | undefined> = [
 	"202a",
 	"02020",
 ];
+
+test("halves the title cache at 1 GiB and floors it when RAM is unknown", () => {
+	expect(budgetsFromMemory(normalizeTitleCacheMaxSize, [1, 2, 32])).toEqual([5_000, 10_000, 10_000]);
+	expect(normalizeTitleCacheMaxSize(new SystemResourcesService({ totalMemoryKiB: () => undefined }))).toBe(4_000);
+});
 
 test("title normalization reproduces the previous pipeline on the real and unicode corpus", () => {
 	for (const value of CORPUS_TITLES) expect(normalizeTitle(value)).toBe(referenceNormalizeTitle(value));

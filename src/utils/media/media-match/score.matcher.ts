@@ -1,3 +1,4 @@
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { bigramDice, writeBigramCodes } from "./bigram.utils";
 import { extractYear, normalizeTitle, splitToSet } from "./normalize.utils";
@@ -58,9 +59,18 @@ function prepareTitle(norm: string): PreparedTitle {
 	return { norm, bigramCodes, tokens: splitToSet(norm), sequel: extractSequelNumber(norm) };
 }
 
+/** Entries scale with installed RAM: 1,024 at 1 GiB, 2,048 from 2 GiB, 1,024 when RAM is unknown. */
+export function preparedTitleCacheMaxSize(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(1_024, 1_024, 2_048);
+}
+
 // Bounded cache keyed by the raw title: a hit skips normalization *and* bigram/
 // token rebuilding. Provider results repeat heavily across searches.
-const preparedTitleCache = new MemoryCache<PreparedTitle>({ ttlMs: -1, maxSize: 2048, name: "prepared-title" });
+const preparedTitleCache = new MemoryCache<PreparedTitle>({
+	ttlMs: -1,
+	maxSize: preparedTitleCacheMaxSize(systemResourcesService),
+	name: "prepared-title",
+});
 
 /** The title prepared for comparison, from the cache when the raw title was seen before. */
 export function prepareTitleCached(rawTitle: string): PreparedTitle {

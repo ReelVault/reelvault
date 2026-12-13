@@ -1,4 +1,5 @@
 import type { MediaIdentity } from "@reelvault/sdk/common";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import type { RecognitionResult } from "@/modules/recognition/recognition.types";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { RESOLUTION_NOISE, SCENE_NOISE } from "@/utils/release/release-tags.constants";
@@ -44,7 +45,17 @@ function cleanTitle(str: string): string {
  * callers get a shallow copy so they can never mutate the cached entry.
  */
 const NO_MATCH = Symbol("NO_MATCH");
-const parseCache = new MemoryCache<MediaIdentity | typeof NO_MATCH>({ ttlMs: -1, maxSize: 10_000, name: "parse" });
+
+/** Entries scale with installed RAM: 5,000 at 1 GiB, 10,000 from 2 GiB, 4,000 when RAM is unknown. */
+export function parseFileNameCacheMaxSize(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(5_000, 4_000, 10_000);
+}
+
+const parseCache = new MemoryCache<MediaIdentity | typeof NO_MATCH>({
+	ttlMs: -1,
+	maxSize: parseFileNameCacheMaxSize(systemResourcesService),
+	name: "parse",
+});
 
 let providerIdSource: () => readonly string[] = () => CORE_PROVIDER_IDS;
 
@@ -182,6 +193,11 @@ function parseMovieWithYear(name: string): { identity: MediaIdentity | null; hea
 	return { identity: { title, type: "movie", year: Number.parseInt(lastYear.groups.year, 10) }, head };
 }
 
+/** Entries scale with installed RAM: 5,000 at 1 GiB, 10,000 from 2 GiB, 4,000 when RAM is unknown. */
+export function extractSeasonEpisodeCacheMaxSize(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(5_000, 4_000, 10_000);
+}
+
 /**
  * Season/episode numbers extracted straight from a file name via
  * `EPISODE_FILE_PATTERN` — the single number parser, used by `parseFileName`
@@ -194,7 +210,7 @@ function parseMovieWithYear(name: string): { identity: MediaIdentity | null; hea
  */
 const extractCache = new MemoryCache<{ season?: number; episode?: number; episodeEnd?: number }>({
 	ttlMs: -1,
-	maxSize: 10_000,
+	maxSize: extractSeasonEpisodeCacheMaxSize(systemResourcesService),
 	name: "extract-episode",
 });
 

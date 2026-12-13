@@ -1,3 +1,4 @@
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { EDITION_NOISE } from "@/utils/release/release-tags.constants";
 
@@ -111,10 +112,22 @@ const ROMAN_NUMERALS: Record<string, string> = {
 	x: "10",
 };
 
-// Bounded cache keyed by the raw title: provider results repeat heavily across searches.
+/**
+ * Entries scale with installed RAM: 5,000 at 1 GiB, 10,000 from 2 GiB, and a
+ * 4,000 floor when RAM is unknown. The 1 GiB tier still covers the 5k-title
+ * set that thrashed a 2k bound; a miss only recomputes a pure normalization.
+ */
+export function normalizeTitleCacheMaxSize(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(5_000, 4_000, 10_000);
+}
+
 // Bounded cache keyed by the raw title: provider results repeat heavily across searches,
-// and a library scan normalizes every title it sees (a 2k bound thrashed on a 5k-title set).
-const normalizeTitleCache = new MemoryCache<string>({ ttlMs: -1, maxSize: 10_000, name: "normalize-title" });
+// and a library scan normalizes every title it sees.
+const normalizeTitleCache = new MemoryCache<string>({
+	ttlMs: -1,
+	maxSize: normalizeTitleCacheMaxSize(systemResourcesService),
+	name: "normalize-title",
+});
 
 /** Whether the token `value[start..end)` equals `word`, ignoring ASCII case. */
 function tokenEqualsWord(value: string, start: number, end: number, word: string): boolean {

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { MediaIdentity } from "@reelvault/sdk/common";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { checkProperty, custom } from "../../../../tests/helpers/property.helper";
 import { seededRandom } from "../../../../tests/helpers/random.helper";
 import {
@@ -7,7 +9,9 @@ import {
 	episodeRangeTargets,
 	extractPathProviderIds,
 	extractSeasonEpisode,
+	extractSeasonEpisodeCacheMaxSize,
 	parseFileName,
+	parseFileNameCacheMaxSize,
 	readSeasonFolderNumber,
 	resolveEpisodeNumbers,
 	resolveShowTitle,
@@ -47,6 +51,17 @@ describe("extractPathProviderIds", () => {
 	test("returns nothing for bracket-only and empty path parts", () => {
 		expect(extractPathProviderIds(["[", "(", "{", ""])).toEqual({});
 		expect(extractPathProviderIds([])).toEqual({});
+	});
+});
+
+describe("file-name cache budgets", () => {
+	test("halves both caches at 1 GiB and floors them when RAM is unknown", () => {
+		expect(budgetsFromMemory(parseFileNameCacheMaxSize, [1, 2, 32])).toEqual([5_000, 10_000, 10_000]);
+		expect(budgetsFromMemory(extractSeasonEpisodeCacheMaxSize, [1, 2, 32])).toEqual([5_000, 10_000, 10_000]);
+
+		const unknownRam = new SystemResourcesService({ totalMemoryKiB: () => undefined });
+		expect(parseFileNameCacheMaxSize(unknownRam)).toBe(4_000);
+		expect(extractSeasonEpisodeCacheMaxSize(unknownRam)).toBe(4_000);
 	});
 });
 
