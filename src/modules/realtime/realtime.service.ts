@@ -167,12 +167,28 @@ export class RealtimeService {
 		// Snapshot: a send handler may emit a new event, which belongs to the live
 		// side of the replay boundary, not to the replay itself.
 		const snapshotLength = this.replayBuffer.length;
-		for (let index = 0; index < snapshotLength; index++) {
+		// Seqs are stamped in order and trim only drops from the front, so the
+		// buffer is seq-nondecreasing (duplicate seqs from a multi-scope fan-out
+		// stay adjacent). Lower-bound the first seq > since instead of scanning
+		// every skipped entry; the snapshot bound still keeps events emitted
+		// during replay on the live side of the boundary.
+		let low = 0;
+		let high = snapshotLength;
+		while (low < high) {
+			const mid = (low + high) >>> 1;
+			const midEvent = this.replayBuffer[mid];
+			if (!midEvent || midEvent.seq <= request.since) {
+				low = mid + 1;
+			} else {
+				high = mid;
+			}
+		}
+		for (let index = low; index < snapshotLength; index++) {
 			// An overflow during replay already reset the client; nothing else in
 			// this replay may be sent or the client would see a partial stream.
 			if (!connection.isResyncPending) return;
 			const event = this.replayBuffer[index];
-			if (!event || event.seq <= request.since || !authorized.has(event.scope)) continue;
+			if (!(event && authorized.has(event.scope))) continue;
 			connection.lastReplayedSeq = event.seq;
 			this.sendOne(connection, connection.compact ? event.wire.compact : this.buildLegacyEnvelope(event.wire), at);
 		}

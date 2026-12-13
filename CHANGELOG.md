@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **Resync starts at the first missing event** – a brief disconnect near the head **1,302 → 407 ns** (−69%), with identical replayed frames.
 - **Packet probes stat their file once** – the caller's signature is reused: keyframe probes **−7…−8 µs**, 3-stream audio offsets **−9…−13 µs**, with identical results and cache keys.
 - **Admin and global realtime fanouts stop copying their connection lists** – admin event at 1,000 connections **17.2 → 0.39 µs** (−98%), global broadcast −72…−77%, with identical frames.
 - **Transcode progress parses each stats line once** – the gate returns the parsed values the callback consumes: **213 → 70 ns** per due line (−67%), with identical writes.

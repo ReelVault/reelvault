@@ -991,6 +991,33 @@ describe("RealtimeService resync gaps", () => {
 			{ type: "resync.reset", version: 1, seq: 2, reason: "gap", occurredAt: "2023-11-14T22:18:20.001Z" },
 		]);
 	});
+
+	test("replays the oldest retained frame when the cursor is one before it", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		for (let index = 0; index < 501; index++) service.broadcast("system:ping", {});
+
+		const replay = recordingSocket();
+		service.register({
+			connectionId: "conn-oldest",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 1, scope: "profile:profile-1" },
+		});
+
+		const frames = replay.messages.map((message) => JSON.parse(message));
+		expect(frames).toHaveLength(501);
+		expect(frames[0]).toEqual({
+			version: 1,
+			type: "system:ping",
+			seq: 2,
+			timestamp: FIXED_TIMESTAMP,
+			data: {},
+			payload: {},
+			occurredAt: FIXED_TIMESTAMP,
+		});
+		expect(frames.at(-1)).toEqual({ type: "resync.complete", version: 1, seq: 501, occurredAt: FIXED_TIMESTAMP });
+	});
 });
 
 describe("RealtimeService replay boundary", () => {
@@ -1042,6 +1069,114 @@ describe("RealtimeService replay boundary", () => {
 
 		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
 			{ type: "resync.complete", version: 1, seq: 1, occurredAt: FIXED_TIMESTAMP },
+		]);
+	});
+});
+
+describe("RealtimeService resync duplicate-sequence boundary", () => {
+	test("resync skips every frame stamped with the cursor sequence after a multi-scope fan-out", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.broadcast("system:ping", {});
+		service.sendSerializedToUsers(["user-1", "user-2", "user-3"], "plugin:org.example:room", ROOM_PLAY);
+		service.sendToUser("user-1", "notification:created", { id: "mid" });
+		service.sendSerializedToUsers(["user-1", "user-2"], "plugin:org.example:room", ROOM_CHAT);
+		service.sendToProfile("profile-1", "notification:created", { id: "own" });
+
+		const atDuplicate2 = recordingSocket();
+		service.register({
+			connectionId: "conn-dup-2",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: atDuplicate2.socket,
+			resync: { since: 2, scope: "profile:profile-1" },
+		});
+		const atDuplicate4 = recordingSocket();
+		service.register({
+			connectionId: "conn-dup-4",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: atDuplicate4.socket,
+			resync: { since: 4, scope: "profile:profile-1" },
+		});
+
+		expect(atDuplicate2.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 3,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "mid" },
+				payload: { id: "mid" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{
+				version: 1,
+				type: "plugin:org.example:room",
+				seq: 4,
+				timestamp: FIXED_TIMESTAMP,
+				data: { roomId: "watch-1", type: "chat", data: { text: "hi" } },
+				payload: { roomId: "watch-1", type: "chat", data: { text: "hi" } },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 5,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "own" },
+				payload: { id: "own" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{ type: "resync.complete", version: 1, seq: 5, occurredAt: FIXED_TIMESTAMP },
+		]);
+		expect(atDuplicate4.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 5,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "own" },
+				payload: { id: "own" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{ type: "resync.complete", version: 1, seq: 5, occurredAt: FIXED_TIMESTAMP },
+		]);
+	});
+
+	test("resync sends only the completion marker when the cursor is the final multi-scope sequence", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.sendSerializedToUsers(["user-1", "user-2"], "plugin:org.example:room", ROOM_PLAY);
+		service.sendSerializedToUsers(["user-1", "user-2", "user-3"], "plugin:org.example:room", ROOM_CHAT);
+
+		const atHead = recordingSocket();
+		service.register({
+			connectionId: "conn-dup-head",
+			userId: "user-1",
+			socket: atHead.socket,
+			resync: { since: 2, scope: "user:user-1" },
+		});
+		const beforeHead = recordingSocket();
+		service.register({
+			connectionId: "conn-dup-before-head",
+			userId: "user-1",
+			socket: beforeHead.socket,
+			resync: { since: 1, scope: "user:user-1" },
+		});
+
+		expect(atHead.messages.map((message) => JSON.parse(message))).toEqual([
+			{ type: "resync.complete", version: 1, seq: 2, occurredAt: FIXED_TIMESTAMP },
+		]);
+		expect(beforeHead.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "plugin:org.example:room",
+				seq: 2,
+				timestamp: FIXED_TIMESTAMP,
+				data: { roomId: "watch-1", type: "chat", data: { text: "hi" } },
+				payload: { roomId: "watch-1", type: "chat", data: { text: "hi" } },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{ type: "resync.complete", version: 1, seq: 2, occurredAt: FIXED_TIMESTAMP },
 		]);
 	});
 });
