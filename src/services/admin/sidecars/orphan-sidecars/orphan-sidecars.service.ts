@@ -70,15 +70,34 @@ function sortValue(record: OrphanSidecarRecord, field: NonNullable<OrphanSidecar
 
 function sortRecords(records: readonly OrphanSidecarRecord[], query: OrphanSidecarsQuery): OrphanSidecarRecord[] {
 	const field = query.sortBy ?? "path";
+
+	// The detector returns records sorted by relative path and filtering preserves that order.
+	if (field === "path" && query.sortOrder !== "desc") return [...records];
+
 	const direction = query.sortOrder === "desc" ? -1 : 1;
+	const decorated: Array<{ key: string | number; path: string; record: OrphanSidecarRecord }> = [];
+	for (const record of records) {
+		decorated.push({ key: sortValue(record, field), path: record.relativePath, record });
+	}
 
-	return records.toSorted((a, b) => {
-		const left = sortValue(a, field);
-		const right = sortValue(b, field);
-		const order = typeof left === "number" && typeof right === "number" ? left - right : String(left).localeCompare(String(right));
+	decorated.sort((a, b) => {
+		let order: number;
+		if (typeof a.key === "number" && typeof b.key === "number") {
+			order = a.key - b.key;
+		} else {
+			order = String(a.key).localeCompare(String(b.key));
+		}
+		if (order === 0) return a.path.localeCompare(b.path);
 
-		return order === 0 ? a.relativePath.localeCompare(b.relativePath) : order * direction;
+		return order * direction;
 	});
+
+	const sorted: OrphanSidecarRecord[] = [];
+	for (const entry of decorated) {
+		sorted.push(entry.record);
+	}
+
+	return sorted;
 }
 
 function toEntry(record: OrphanSidecarRecord): OrphanSidecarEntry {

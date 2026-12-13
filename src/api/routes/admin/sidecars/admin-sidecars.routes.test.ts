@@ -210,6 +210,92 @@ describe("orphan sidecar list query contract", () => {
 	});
 });
 
+describe("orphan sidecar list sorting", () => {
+	test("path order reverses only for a descending path sort", async () => {
+		await place("a-tie.nfo", 10);
+		await place("b-tie.nfo", 10);
+		await writeFile(join(secondRoot, "c-tie.en.srt"), "x".repeat(10));
+		await place("d-other.nfo", 5);
+
+		expect((await list("")).data.map((row) => row.path)).toEqual(["a-tie.nfo", "b-tie.nfo", "c-tie.en.srt", "d-other.nfo"]);
+		expect((await list("sortBy=path&sortOrder=asc")).data.map((row) => row.path)).toEqual([
+			"a-tie.nfo",
+			"b-tie.nfo",
+			"c-tie.en.srt",
+			"d-other.nfo",
+		]);
+		expect((await list("sortBy=path&sortOrder=desc")).data.map((row) => row.path)).toEqual([
+			"d-other.nfo",
+			"c-tie.en.srt",
+			"b-tie.nfo",
+			"a-tie.nfo",
+		]);
+	});
+
+	test("ties on the primary field keep ascending path order in both sort directions", async () => {
+		await place("a-tie.nfo", 10);
+		await place("b-tie.nfo", 10);
+		await writeFile(join(secondRoot, "c-tie.en.srt"), "x".repeat(10));
+		await place("d-other.nfo", 5);
+		const jan1 = new Date("2026-01-01T00:00:00Z");
+		const jan2 = new Date("2026-01-02T00:00:00Z");
+		const jan3 = new Date("2026-01-03T00:00:00Z");
+		await utimes(join(root, "a-tie.nfo"), jan1, jan1);
+		await utimes(join(root, "b-tie.nfo"), jan1, jan1);
+		await utimes(join(secondRoot, "c-tie.en.srt"), jan3, jan3);
+		await utimes(join(root, "d-other.nfo"), jan2, jan2);
+
+		expect((await list("sortBy=size&sortOrder=asc")).data.map((row) => row.path)).toEqual([
+			"d-other.nfo",
+			"a-tie.nfo",
+			"b-tie.nfo",
+			"c-tie.en.srt",
+		]);
+		expect((await list("sortBy=size&sortOrder=desc")).data.map((row) => row.path)).toEqual([
+			"a-tie.nfo",
+			"b-tie.nfo",
+			"c-tie.en.srt",
+			"d-other.nfo",
+		]);
+		expect((await list("sortBy=type&sortOrder=asc")).data.map((row) => row.path)).toEqual([
+			"a-tie.nfo",
+			"b-tie.nfo",
+			"d-other.nfo",
+			"c-tie.en.srt",
+		]);
+		expect((await list("sortBy=type&sortOrder=desc")).data.map((row) => row.path)).toEqual([
+			"c-tie.en.srt",
+			"a-tie.nfo",
+			"b-tie.nfo",
+			"d-other.nfo",
+		]);
+		expect((await list("sortBy=library&sortOrder=asc")).data.map((row) => row.path)).toEqual([
+			"a-tie.nfo",
+			"b-tie.nfo",
+			"d-other.nfo",
+			"c-tie.en.srt",
+		]);
+		expect((await list("sortBy=library&sortOrder=desc")).data.map((row) => row.path)).toEqual([
+			"c-tie.en.srt",
+			"a-tie.nfo",
+			"b-tie.nfo",
+			"d-other.nfo",
+		]);
+		expect((await list("sortBy=modifiedAt&sortOrder=asc")).data.map((row) => row.path)).toEqual([
+			"a-tie.nfo",
+			"b-tie.nfo",
+			"d-other.nfo",
+			"c-tie.en.srt",
+		]);
+		expect((await list("sortBy=modifiedAt&sortOrder=desc")).data.map((row) => row.path)).toEqual([
+			"c-tie.en.srt",
+			"d-other.nfo",
+			"a-tie.nfo",
+			"b-tie.nfo",
+		]);
+	});
+});
+
 describe("orphan sidecar delete", () => {
 	test("delete requires confirmation, removes one or many orphans and writes an audit entry", async () => {
 		await place("one.nfo");

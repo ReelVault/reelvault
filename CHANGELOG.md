@@ -230,6 +230,7 @@
 - **The strongest profile features are selected without a full sort** – **0.456 → 0.039 ms** (12×) at full profile size, 3.6× at 1,000 features, with identical choices across 3,026 cases.
 - **Watch analytics group by numeric tuples instead of collated strings** – **14.6 → 2.4 ms** (−84%) at 8,760 groups, −83% at 18,250, with identical buckets, sums and rounded minutes.
 - **Episode ordering reads precomputed ranks instead of map lookups** – **−27…−31%** on the aligned manual branch (−10…11% shuffled), at a stated +1.5 µs on fully reversed manual lists, with byte-identical order across 463 cases.
+- **Orphan sidecar lists reuse the detector's order by default** – the sort stage drops **0.375 → 0.041 ms** (−89%) for 10k records, with 37 identical orderings.
 - **Image source versions are read fresh instead of cached** – an in-place rewrite is now detected immediately (previously invisible for 5 minutes); the warm descriptor path pays one bounded stat (+12.4 µs, stated), with pinned variant etags.
 - **Compat preview bodies get `dryRun` inserted as text** – **−42%** at 34 KB (82 → 49 µs) and −11…−14% at 225 B, falling back to the old parse path whenever the shape is not provable, with 32 identical inner values.
 - **New-content badges are hoisted per page and skipped where they would be stripped** – the by-ids card pipeline drops **80.6 → 37.8 µs** per 500-row page (−43 µs), list pages −5 µs, with identical badge output.
