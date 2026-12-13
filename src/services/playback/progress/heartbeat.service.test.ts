@@ -476,6 +476,86 @@ describe("heartbeat pending position flush", () => {
 	});
 });
 
+describe("heartbeat shutdown flush failure", () => {
+	test("shutdown rejects with the write failure as cause and stays subscribed when pending positions cannot be written", async () => {
+		const failure = new Error("progress write failed");
+		let failWrites = true;
+		let unsubscribed = false;
+		const persisted: Array<number | null | undefined> = [];
+		let nowMs = 0;
+		const service = new HeartbeatService({
+			requireSession: () => ({ mediaFileId: "file-1", profileId: "profile-1" }),
+			keepAlive: () => undefined,
+			getSessionState: () => ({ state: "active", generation: 1 }),
+			updatePlaybackProgress: (_fileId, body) => {
+				if (failWrites) return Promise.reject(failure);
+
+				persisted.push(body.position);
+
+				return Promise.resolve({ success: true });
+			},
+			now: () => nowMs,
+			activeSessionCount: () => 1,
+			isSessionActive: () => true,
+			registerSessionEndFlush: () => () => {
+				unsubscribed = true;
+			},
+		});
+
+		await service.execute("s-shutdown-fails", { position: 90 });
+		nowMs = 10_000;
+		await service.execute("s-shutdown-fails", { position: 95 });
+
+		await expect(service.shutdown()).rejects.toMatchObject({
+			category: "internal",
+			code: "playback.progress_flush_failed",
+			cause: failure,
+		});
+		expect(unsubscribed).toBe(false);
+		expect(persisted).toEqual([]);
+
+		failWrites = false;
+		await service.flushAll();
+		expect(persisted).toEqual([95]);
+
+		await service.shutdown();
+		expect(unsubscribed).toBe(true);
+	});
+
+	test("shutdown resolves when the retry pass persists the pending position", async () => {
+		let failNextFlushWrite = false;
+		const persisted: Array<number | null | undefined> = [];
+		let nowMs = 0;
+		const service = new HeartbeatService({
+			requireSession: () => ({ mediaFileId: "file-1", profileId: "profile-1" }),
+			keepAlive: () => undefined,
+			getSessionState: () => ({ state: "active", generation: 1 }),
+			updatePlaybackProgress: (_fileId, body) => {
+				if (failNextFlushWrite) {
+					failNextFlushWrite = false;
+
+					return Promise.reject(new Error("progress write failed"));
+				}
+
+				persisted.push(body.position);
+
+				return Promise.resolve({ success: true });
+			},
+			now: () => nowMs,
+			activeSessionCount: () => 1,
+			isSessionActive: () => true,
+		});
+
+		await service.execute("s-shutdown-retry", { position: 90 });
+		nowMs = 10_000;
+		await service.execute("s-shutdown-retry", { position: 100 });
+		failNextFlushWrite = true;
+
+		await expect(service.shutdown()).resolves.toBeUndefined();
+		expect(persisted).toEqual([90, 100]);
+	});
+});
+
 describe("heartbeat timing settings", () => {
 	afterEach(() => systemSettingsStore.clearRuntimeValues());
 

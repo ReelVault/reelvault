@@ -8,6 +8,7 @@ import type { RequireSession } from "@/modules/streaming/streaming.types";
 import { isCompleted } from "@/modules/streaming/utils/playback-position.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { detach } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isFiniteNumber, isNullish } from "@/utils/types/type.utils";
 import { type PlaybackCompletionContext, playbackProgressService } from "./playback-progress.service";
@@ -139,6 +140,8 @@ export class HeartbeatService {
 	private readonly inFlightFlushes = new Set<Promise<void>>();
 	private lastPrunedAtMs = Number.NEGATIVE_INFINITY;
 	private sessionEndUnsubscribe: (() => void) | undefined;
+	/** The most recent flush failure, kept as the `cause` when a shutdown flush gives up. */
+	private lastFlushError: unknown = undefined;
 
 	constructor(dependencies: ServiceDependencies = defaultDependencies) {
 		this.dependencies = dependencies;
@@ -275,19 +278,34 @@ export class HeartbeatService {
 			// Keep the value so a later heartbeat or shutdown can retry the flush. A heartbeat that
 			// arrived while this write was in flight holds a newer position, which must win.
 			if (!this.pending.has(pending.sessionId)) this.pending.set(pending.sessionId, pending);
+			this.lastFlushError = error;
 			this.logger.error("Flushing pending heartbeat progress failed", error, { sessionId: pending.sessionId });
 		}
 	}
 
-	/** Flushes every pending position before the database closes. */
+	/**
+	 * Flushes every pending position before the database closes. Positions that
+	 * still cannot be written after both passes are reported by throwing (with
+	 * the last write failure as `cause`) instead of silently losing the resume
+	 * point: at shutdown this flush is the last chance to persist them.
+	 */
 	async flushAll(): Promise<void> {
 		for (const sessionId of new Set(this.pending.keys())) await this.flushSession(sessionId);
 		// A session-end handler may have removed its entry and started a write just
 		// before this snapshot; wait for it, then retry anything it put back.
 		await Promise.allSettled(this.inFlightFlushes);
 		for (const sessionId of new Set(this.pending.keys())) await this.flushSession(sessionId);
+
+		if (this.pending.size > 0) {
+			throw new DomainError("internal", "Pending playback progress could not be flushed before shutdown", {
+				cause: this.lastFlushError,
+				code: "playback.progress_flush_failed",
+				params: { pendingSessions: this.pending.size },
+			});
+		}
 	}
 
+	/** Unsubscribes the session-end flush only after every pending position is persisted. */
 	async shutdown(): Promise<void> {
 		await this.flushAll();
 		this.sessionEndUnsubscribe?.();
