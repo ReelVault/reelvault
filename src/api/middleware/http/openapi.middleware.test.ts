@@ -5,7 +5,7 @@ import Elysia from "elysia";
 import { apiRouter } from "@/api/routes/api.routes";
 import { serverConfig } from "@/config/server/server.config";
 import { compressionMiddleware } from "./compression.middleware";
-import { openApiDocumentation, openapiMiddleware } from "./openapi.middleware";
+import { createOpenApiSpecCache, openApiDocumentation, openapiMiddleware } from "./openapi.middleware";
 
 const specUrl = `http://localhost${serverConfig.api.openapi.path}/json`;
 const STRONG_ETAG_PATTERN = /^"[0-9a-f]{64}"$/;
@@ -133,5 +133,60 @@ describe("published OpenAPI document", () => {
 		const dynamic = await dynamicApp().handle(new Request(specUrl));
 
 		expect(await cached.json()).toEqual(await dynamic.json());
+	});
+});
+
+describe("primed OpenAPI document", () => {
+	test("priming a fresh cache captures the published document and freezes it against later routes", () => {
+		const cache = createOpenApiSpecCache();
+		const app: Elysia = new Elysia();
+		app.use(compressionMiddleware);
+		app.use(openapiMiddleware);
+		app.use(apiRouter);
+
+		expect(cache.prime(app)).toBe(true);
+		app.get("/openapi-prime-probe", () => "probe");
+		expect(cache.prime(app)).toBe(true);
+
+		const primed = cache.current();
+		expect(primed?.etag).toMatch(STRONG_ETAG_PATTERN);
+		expect(primed?.body.includes('"/v1/health/live"')).toBe(true);
+		expect(primed?.body.includes('"operationId":"getV1HealthLive"')).toBe(true);
+		expect(primed?.body.includes('"/openapi-prime-probe"')).toBe(false);
+	});
+
+	test("priming returns false when the spec handler throws, leaving the cache cold for the lazy path", () => {
+		const cache = createOpenApiSpecCache();
+		const app = {
+			routes: [
+				{
+					method: "GET",
+					path: `${serverConfig.api.openapi.path}/json`,
+					handler: () => {
+						throw new Error("spec generation exploded");
+					},
+				},
+			],
+		};
+
+		expect(cache.prime(app)).toBe(false);
+		expect(cache.current()).toBeUndefined();
+	});
+
+	test("priming refuses an empty document so a racing registration cannot freeze an incomplete spec", () => {
+		const cache = createOpenApiSpecCache();
+		const app = {
+			routes: [{ method: "GET", path: `${serverConfig.api.openapi.path}/json`, handler: () => ({ paths: {} }) }],
+		};
+
+		expect(cache.prime(app)).toBe(false);
+		expect(cache.current()).toBeUndefined();
+	});
+
+	test("priming returns false when the app has no spec route", () => {
+		const cache = createOpenApiSpecCache();
+
+		expect(cache.prime({ routes: [] })).toBe(false);
+		expect(cache.current()).toBeUndefined();
 	});
 });

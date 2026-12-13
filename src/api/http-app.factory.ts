@@ -7,7 +7,7 @@ import { compressionMiddleware } from "@/api/middleware/http/compression.middlew
 import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.middleware";
 import { corsCredentialsMiddleware } from "@/api/middleware/http/cors-credentials.middleware";
 import { hostAllowListMiddleware } from "@/api/middleware/http/host-allow-list.middleware";
-import { openapiMiddleware } from "@/api/middleware/http/openapi.middleware";
+import { openapiMiddleware, primeOpenApiSpec } from "@/api/middleware/http/openapi.middleware";
 import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
 import { requestBodyLimitMiddleware } from "@/api/middleware/http/request-body-limit.middleware";
 import { requestDedupMiddleware } from "@/api/middleware/http/request-dedup.middleware";
@@ -132,6 +132,11 @@ export function createHttpApp(): HttpApp {
 				}
 				if (Object.keys(wrapped).length > 0) app.config.serve = { routes: wrapped };
 			}
+
+			// Prime the spec synchronously at boot (direct handler call, no
+			// synthetic request); failure is logged by the primer and the
+			// lazy capture path remains the fallback.
+			primeOpenApiSpec(app);
 
 			app.listen(options, callback);
 		},

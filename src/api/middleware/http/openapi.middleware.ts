@@ -3,7 +3,10 @@ import Elysia from "elysia";
 import { buildJsonResponse } from "@/api/utils/etag.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { createHash } from "@/utils/crypto/crypto.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
+const logger = createLogger("OpenApiMiddleware");
 
 /** The spec is immutable for a running server: one serialize, one validator, one hour of reuse. */
 const OPENAPI_CACHE_CONTROL = "public, max-age=3600";
@@ -14,6 +17,80 @@ interface SerializedSpec {
 	byteLength: number;
 	etag: string;
 	encoded: Map<string, Uint8Array<ArrayBuffer>>;
+}
+
+const specPath = `${serverConfig.api.openapi.path}/json`;
+
+/** The assembled host app, structurally: only its route table is read. */
+interface RouteHolder {
+	readonly routes: object;
+}
+
+/** The plugin's spec handler ignores its context argument and returns the document synchronously. */
+type SpecRouteHandler = () => unknown;
+
+function isSpecRouteHandler(value: unknown): value is SpecRouteHandler {
+	return typeof value === "function";
+}
+
+interface OpenApiSpecCache {
+	/** Captures a published document; returns it only when this call captured it. */
+	capture(responseValue: unknown): SerializedSpec | undefined;
+	current(): SerializedSpec | undefined;
+	/** Invokes the assembled app's spec handler directly; never throws. */
+	prime(app: RouteHolder): boolean;
+}
+
+/**
+ * One serialized spec per cache: the first published document wins, so the
+ * request path and boot-time priming share one capture routine and the
+ * served bytes stay identical either way.
+ */
+export function createOpenApiSpecCache(): OpenApiSpecCache {
+	let serializedSpec: SerializedSpec | undefined;
+
+	const capture = (responseValue: unknown): SerializedSpec | undefined => {
+		if (serializedSpec) return undefined;
+		// A spec request that races route registration can see an empty document;
+		// caching it would keep `/openapi/json` at `{}` for the process lifetime.
+		const isPublishedSpec = isRecord(responseValue) && isRecord(responseValue.paths) && Object.keys(responseValue.paths).length > 0;
+		if (!isPublishedSpec) return undefined;
+		const body = JSON.stringify(responseValue);
+		serializedSpec = {
+			body,
+			byteLength: Buffer.byteLength(body),
+			etag: `"${createHash("sha256").update(body).digest("hex")}"`,
+			encoded: new Map(),
+		};
+		return serializedSpec;
+	};
+
+	const prime = (app: RouteHolder): boolean => {
+		if (serializedSpec) return true;
+		let captured = false;
+		try {
+			for (const route of Object.values(app.routes)) {
+				if (!isRecord(route)) continue;
+				const { method, path, handler } = route;
+				if (typeof method !== "string" || method.toUpperCase() !== "GET" || path !== specPath || !isSpecRouteHandler(handler)) continue;
+				captured = capture(handler()) !== undefined;
+				break;
+			}
+		} catch (error) {
+			logger.warn("Failed to prime the OpenAPI spec at boot; the first request will generate it", { error });
+		}
+
+		return captured;
+	};
+
+	return { capture, current: () => serializedSpec, prime };
+}
+
+const openApiSpecCache = createOpenApiSpecCache();
+
+/** Primes the singleton cache from the assembled host app; the lazy request path stays intact as the fallback. */
+export function primeOpenApiSpec(app: RouteHolder): boolean {
+	return openApiSpecCache.prime(app);
 }
 
 /** Shared with the published-document parity test; the plugin consumes the same object. */
@@ -79,8 +156,6 @@ export const openapiMiddleware = new Elysia({ name: "OpenAPI" });
 
 if (serverConfig.api.openapi.enabled) {
 	const { default: openapi } = await import("@elysiajs/openapi");
-	const specPath = `${serverConfig.api.openapi.path}/json`;
-	let serializedSpec: SerializedSpec | undefined;
 
 	const respond = async (request: Request, spec: SerializedSpec): Promise<Response> =>
 		await buildJsonResponse({
@@ -109,31 +184,19 @@ if (serverConfig.api.openapi.enabled) {
 			new Elysia({ name: "OpenApiSpecCache" })
 				.onBeforeHandle(async ({ path, request }) => {
 					let cached: Response | undefined;
-					if (request.method === "GET" && path === specPath && serializedSpec) {
-						cached = await respond(request, serializedSpec);
+					const cachedSpec = openApiSpecCache.current();
+					if (request.method === "GET" && path === specPath && cachedSpec) {
+						cached = await respond(request, cachedSpec);
 					}
 
 					return cached;
 				})
 				.onAfterHandle(async ({ path, request, responseValue }) => {
 					let generated: Response | undefined;
-					// A spec request that races route registration can see an empty document;
-					// caching it would keep `/openapi/json` at `{}` for the process lifetime.
-					const isPublishedSpec =
-						request.method === "GET" &&
-						path === specPath &&
-						isRecord(responseValue) &&
-						isRecord(responseValue.paths) &&
-						Object.keys(responseValue.paths).length > 0;
-					if (isPublishedSpec && !serializedSpec) {
-						const body = JSON.stringify(responseValue);
-						serializedSpec = {
-							body,
-							byteLength: Buffer.byteLength(body),
-							etag: `"${createHash("sha256").update(body).digest("hex")}"`,
-							encoded: new Map(),
-						};
-						generated = await respond(request, serializedSpec);
+					const isSpecRequest = request.method === "GET" && path === specPath;
+					const captured = isSpecRequest ? openApiSpecCache.capture(responseValue) : undefined;
+					if (captured) {
+						generated = await respond(request, captured);
 					}
 
 					return generated;
