@@ -52,8 +52,9 @@ async function findMetadata({
 		.limit(limit);
 
 	const windowDays = systemSettingsStore.get("catalog.newContentWindowDays");
+	const nowMs = Date.now();
 
-	return rows.map((row) => withNewContentFields(row.metadata, row.metadata, windowDays));
+	return rows.map((row) => withNewContentFields(row.metadata, row.metadata, windowDays, nowMs));
 }
 
 export const companiesRepository = { ...repository, findMetadata };

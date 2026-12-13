@@ -42,7 +42,7 @@ import {
 } from "@/repositories/catalog/metadata-filters.utils";
 import { loadRelations, withRelations } from "@/repositories/catalog/metadata-relations/metadata-relations.repository";
 import { loadMergedDetailRow } from "@/repositories/catalog/metadata-relations/relations.loader";
-import { withNewContentFields } from "@/repositories/catalog/new-content.mapper";
+import { type NewContentFieldSelection, newContentFieldSelection, withNewContentFields } from "@/repositories/catalog/new-content.mapper";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
 import { toMap } from "@/utils/array/array.utils";
 import { assertPaginationMode } from "@/utils/http/pagination.utils";
@@ -124,9 +124,7 @@ async function selectMetadata({
 }
 
 export async function findMany<F extends string>(args: MetadataSelectArgs<F>): Promise<Array<SelectFields<MetadataWithRelation, F>>> {
-	const data = await selectMetadata(args);
-
-	return await hydrateRows(data, args.fields, args.tx, args.relations);
+	return await hydrateRows(await selectMetadata(args), args.fields, args.tx, args.relations, args.badgeSelection);
 }
 
 export async function findManyWithCursor<F extends string>(
@@ -142,7 +140,7 @@ export async function findManyWithCursor<F extends string>(
 	const pageRows = pageSize === undefined ? data : data.slice(0, pageSize);
 
 	return {
-		data: await hydrateRows(pageRows, args.fields, args.tx, args.relations),
+		data: await hydrateRows(pageRows, args.fields, args.tx, args.relations, args.badgeSelection),
 		hasMore: data.length > pageRows.length,
 		...(cursorRow ? { cursor: makeCursor(cursorRow) } : {}),
 	};
@@ -154,6 +152,7 @@ async function hydrateRows<F extends string>(
 	fields?: FieldsConfig<F>,
 	tx?: DatabaseTransaction,
 	relationNames?: ReadonlySet<string>,
+	badgeSelection: NewContentFieldSelection | undefined = newContentFieldSelection(),
 ): Promise<Array<SelectFields<MetadataWithRelation, F>>> {
 	const relations = await loadRelations(
 		data.map((metadata) => metadata.id),
@@ -161,13 +160,11 @@ async function hydrateRows<F extends string>(
 		fields,
 		relationNames,
 	);
-	const windowDays = systemSettingsStore.get("catalog.newContentWindowDays");
+	const [windowDays, nowMs] = [systemSettingsStore.get("catalog.newContentWindowDays"), Date.now()];
 
-	return data.map((item) => {
-		const row = applyFields(withRelations(item, relations.get(item.id)), fields);
-
-		return withNewContentFields(row, item, windowDays);
-	});
+	return data.map((item) =>
+		withNewContentFields(applyFields(withRelations(item, relations.get(item.id)), fields), item, windowDays, nowMs, badgeSelection),
+	);
 }
 
 /**
@@ -397,8 +394,10 @@ export async function findManyByIdsWithRelations(
 		}
 	}
 
+	const badgeSelection = newContentFieldSelection(fields);
+
 	return await mapChunked([...metadataIds], (idChunk) =>
-		findMany({ where: inArray(schema.metadata.id, idChunk), tx, fields, requiredFields, relations: options?.relations }),
+		findMany({ where: inArray(schema.metadata.id, idChunk), tx, fields, requiredFields, relations: options?.relations, badgeSelection }),
 	);
 }
 
@@ -616,7 +615,7 @@ export async function findRecentlyAddedByTypes(
 
 	const rowsById = toMap(await metadataTable.selectMany({ where: inArray(schema.metadata.id, ids) }), (row) => row.id);
 	const relations = await loadRelations(ids);
-	const windowDays = systemSettingsStore.get("catalog.newContentWindowDays");
+	const [days, now] = [systemSettingsStore.get("catalog.newContentWindowDays"), Date.now()];
 
 	for (const [index, type] of types.entries()) {
 		const group = idGroups[index] ?? [];
@@ -625,7 +624,7 @@ export async function findRecentlyAddedByTypes(
 			group.flatMap((id) => {
 				const row = rowsById.get(id);
 
-				return row ? [withNewContentFields(withRelations(row, relations.get(id)), row, windowDays)] : [];
+				return row ? [withNewContentFields(withRelations(row, relations.get(id)), row, days, now)] : [];
 			}),
 		);
 	}

@@ -65,14 +65,27 @@ interface ProjectedNewContentSelection {
 	newContentNeedsMaskOrder: boolean;
 }
 
+/** Badge fields one page must compute; resolved once per page, never per row. Passed only by callers that project away every badge outside the selection. */
+export interface NewContentFieldSelection {
+	keepLatestMediaCreatedAt: boolean;
+	keepNewContent: boolean;
+}
+
+/** Resolves which badge fields a fields config keeps; an absent or empty config keeps both. */
+export function newContentFieldSelection(config?: ParsedFieldsConfig): NewContentFieldSelection {
+	return {
+		keepLatestMediaCreatedAt: includesField(config, "latestMediaCreatedAt"),
+		keepNewContent: includesField(config, "newContent"),
+	};
+}
+
 /** Resolves the badge selection for one parsed fields config; an absent selection keeps both badges. */
 function projectedNewContentSelection(config: ParsedFieldsConfig | undefined): ProjectedNewContentSelection {
 	if (!config?.fields.length) {
 		return { keepLatestMediaCreatedAt: true, keepNewContent: true, newContentNeedsMaskOrder: false };
 	}
 
-	const keepLatestMediaCreatedAt = includesField(config, "latestMediaCreatedAt");
-	const keepNewContent = includesField(config, "newContent");
+	const { keepLatestMediaCreatedAt, keepNewContent } = newContentFieldSelection(config);
 
 	// The mask orders keys by first occurrence, so a top-level field after
 	// `newContent` (by any path) puts the appended-last badge out of order.
@@ -155,11 +168,34 @@ export function withNewContentFields<TRow extends object>(
 	row: TRow,
 	source: NewContentSource,
 	windowDays: number,
+	nowMs?: number,
+): TRow & MetadataNewContentFields;
+export function withNewContentFields<TRow extends object>(
+	row: TRow,
+	source: NewContentSource,
+	windowDays: number,
+	nowMs: number,
+	selection: NewContentFieldSelection,
+): TRow & Partial<MetadataNewContentFields>;
+export function withNewContentFields<TRow extends object>(
+	row: TRow,
+	source: NewContentSource,
+	windowDays: number,
 	nowMs: number = Date.now(),
-): TRow & MetadataNewContentFields {
-	return {
-		...row,
-		latestMediaCreatedAt: source.latestMediaCreatedAt?.toISOString() ?? null,
-		newContent: newContentBadge(source, windowDays, nowMs),
-	};
+	selection?: NewContentFieldSelection,
+): TRow & Partial<MetadataNewContentFields> {
+	const result: TRow & Partial<MetadataNewContentFields> = { ...row };
+
+	if (selection?.keepLatestMediaCreatedAt ?? true) {
+		result.latestMediaCreatedAt = source.latestMediaCreatedAt?.toISOString() ?? null;
+	} else {
+		Reflect.deleteProperty(result, "latestMediaCreatedAt");
+	}
+	if (selection?.keepNewContent ?? true) {
+		result.newContent = newContentBadge(source, windowDays, nowMs);
+	} else {
+		Reflect.deleteProperty(result, "newContent");
+	}
+
+	return result;
 }

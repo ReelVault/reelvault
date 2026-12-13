@@ -108,7 +108,7 @@ export async function buildDiscoverFallback(profileId: string, globals: Discover
 }
 
 /** Discover rows come from several readers; the card call-outs must be present on every section. */
-function decorateDiscoverRows(rows: MetadataWithRelation[], windowDays: number): MetadataWithRelation[] {
+function decorateDiscoverRows(rows: MetadataWithRelation[], windowDays: number, nowMs: number): MetadataWithRelation[] {
 	return rows.map((row) => {
 		const source = row as { createdAt?: Date | string; latestMediaCreatedAt?: Date | string | null };
 		const createdAt = source.createdAt instanceof Date ? source.createdAt : new Date(source.createdAt ?? 0);
@@ -117,7 +117,7 @@ function decorateDiscoverRows(rows: MetadataWithRelation[], windowDays: number):
 		if (latest instanceof Date) latestMediaCreatedAt = latest;
 		else if (typeof latest === "string") latestMediaCreatedAt = new Date(latest);
 
-		return withNewContentFields(row, { ...row, createdAt, latestMediaCreatedAt }, windowDays);
+		return withNewContentFields(row, { ...row, createdAt, latestMediaCreatedAt }, windowDays, nowMs);
 	});
 }
 
@@ -193,7 +193,8 @@ export async function buildDiscoverFullView(
 	});
 
 	const windowDays = systemSettingsStore.get("catalog.newContentWindowDays");
-	const decorate = (rows: MetadataWithRelation[]) => decorateDiscoverRows(rows, windowDays);
+	const nowMs = Date.now();
+	const decorate = (rows: MetadataWithRelation[]) => decorateDiscoverRows(rows, windowDays, nowMs);
 
 	return {
 		recentlyAddedMovies: decorate(shared.recentlyAddedMovies),
