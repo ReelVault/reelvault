@@ -1,5 +1,5 @@
 import type { PlaybackArtifactKind } from "@reelvault/sdk/common";
-import { and, asc, count, desc, eq, gt, inArray, type SQL } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq, gt, inArray, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
@@ -104,6 +104,32 @@ const overrides = {
 			.from(mediaArtifacts.table)
 			.groupBy(mediaArtifacts.table.pluginId, mediaArtifacts.table.kind)
 			.orderBy(asc(mediaArtifacts.table.pluginId), asc(mediaArtifacts.table.kind));
+	},
+
+	/**
+	 * One-row fingerprint of one owner's artifacts of one kind: row and file counts, storage-key bytes and the
+	 * newest stored `updated_at`, aggregated in SQLite so a caller can compare catalogs without hydrating rows.
+	 */
+	async fingerprintByPluginIdAndKind(pluginId: string, kind: PlaybackArtifactKind) {
+		const [row] = await databaseFactory
+			.getClient()
+			.select({
+				count: count(),
+				mediaFiles: countDistinct(mediaArtifacts.table.mediaFileId),
+				// length()/max() have no query-builder form; both stay schema-bound and return plain integers.
+				storageKeyBytes: sql<bigint>`coalesce(sum(length(${mediaArtifacts.table.storageKey})), 0)`,
+				latestUpdatedAt: sql<bigint>`coalesce(max(${mediaArtifacts.table.updatedAt}), 0)`,
+			})
+			.from(mediaArtifacts.table)
+			.where(and(eq(mediaArtifacts.table.pluginId, pluginId), eq(mediaArtifacts.table.kind, kind)));
+
+		return {
+			count: row?.count ?? 0,
+			mediaFiles: row?.mediaFiles ?? 0,
+			// The raw driver answers aggregates as bigint; the fingerprint compares plain numbers.
+			storageKeyBytes: Number(row?.storageKeyBytes ?? 0),
+			latestUpdatedAt: Number(row?.latestUpdatedAt ?? 0),
+		};
 	},
 
 	async findById(id: string, tx?: DatabaseTransaction) {

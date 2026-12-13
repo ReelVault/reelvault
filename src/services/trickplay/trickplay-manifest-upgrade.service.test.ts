@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
+import { SERVER_VERSION } from "@/config/version.constants";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import {
@@ -13,9 +14,11 @@ import {
 	TRICKPLAY_MANIFEST_FILE,
 	trickplayManifestFileName,
 } from "@/modules/trickplay/trickplay-storage.utils";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { upgradeTrickplayManifests } from "@/services/trickplay/trickplay-manifest-upgrade.service";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 
 const db = useTestDatabase();
@@ -58,6 +61,16 @@ async function seedGeneration(name: string, cues: number): Promise<SeededVideo> 
 
 async function readOwnManifest(video: SeededVideo) {
 	return parseTrickplayManifest(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(video.pathKey))).text());
+}
+
+async function upgradeMarkerValues(): Promise<string[]> {
+	const rows = await db
+		.client()
+		.select({ value: schema.systemSettings.value })
+		.from(schema.systemSettings)
+		.where(eq(schema.systemSettings.key, "system.trickplayManifestUpgradeMarker"));
+
+	return rows.map((row) => row.value);
 }
 
 beforeEach(async () => {
@@ -116,22 +129,73 @@ describe("upgradeTrickplayManifests", () => {
 		expect(await Bun.file(join(sidecarDirectory, TRICKPLAY_MANIFEST_FILE)).exists()).toBe(false);
 	});
 
-	test("a second run finds every generation covered and writes nothing", async () => {
-		await seedGeneration("movie-theatrical", 1);
-		await seedGeneration("movie-bluray", 2);
+	test("a second run with an unchanged catalog writes nothing and leaves every manifest alone", async () => {
+		const theatrical = await seedGeneration("movie-theatrical", 1);
+		const bluray = await seedGeneration("movie-bluray", 2);
 		await upgradeTrickplayManifests();
 
-		expect(await upgradeTrickplayManifests()).toEqual({ current: 2, written: 0, skipped: 0 });
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 0, skipped: 0 });
+		expect(await readOwnManifest(theatrical)).toMatchObject({ filePath: theatrical.filePath, frames: 1 });
+		expect(await readOwnManifest(bluray)).toMatchObject({ filePath: bluray.filePath, frames: 2 });
 	});
 
-	test("leaves a generation whose cue track is unreadable alone", async () => {
+	test("records the upgrade marker for a catalog that has none yet", async () => {
+		await seedGeneration("movie-theatrical", 1);
+		expect(await upgradeMarkerValues()).toEqual([]);
+
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 1, skipped: 0 });
+
+		const [marker] = await upgradeMarkerValues();
+		expect(marker?.startsWith(`${SERVER_VERSION}:1:2:1:`)).toBe(true);
+	});
+
+	test("does not rewrite a missing manifest while the artifact catalog is unchanged", async () => {
+		const video = await seedGeneration("movie-theatrical", 1);
+		await upgradeTrickplayManifests();
+		await rm(join(sidecarDirectory, trickplayManifestFileName(video.pathKey)));
+
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 0, skipped: 0 });
+		expect(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(video.pathKey))).exists()).toBe(false);
+	});
+
+	test("upgrades a generation stored after the upgrade marker was recorded", async () => {
+		const theatrical = await seedGeneration("movie-theatrical", 1);
+		await upgradeTrickplayManifests();
+		const bluray = await seedGeneration("movie-bluray", 2);
+
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 1, written: 1, skipped: 0 });
+		expect(await readOwnManifest(theatrical)).toMatchObject({ filePath: theatrical.filePath, frames: 1 });
+		expect(await readOwnManifest(bluray)).toMatchObject({ filePath: bluray.filePath, frames: 2 });
+	});
+
+	test("does not record the upgrade marker when reading the catalog fails", async () => {
+		await seedGeneration("movie-theatrical", 1);
+		const failure = new Error("paths read failed");
+		const stub = stubMethod(mediaRepository, "findPathsByIds", () => {
+			throw failure;
+		});
+		try {
+			await expect(upgradeTrickplayManifests()).rejects.toBe(failure);
+		} finally {
+			stub.restore();
+		}
+
+		expect(await upgradeMarkerValues()).toEqual([]);
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 1, skipped: 0 });
+	});
+
+	test("retries a generation whose cue track was unreadable once it is readable again", async () => {
 		const broken = await seedGeneration("movie-broken", 1);
-		await writeFile(
-			resolveArtifactPath(createTrickplayStorageKey("sidecar", broken.filePath, broken.pathKey, "movie-broken-vtt")),
-			"not a cue track",
-		);
+		const cueTrack = resolveArtifactPath(createTrickplayStorageKey("sidecar", broken.filePath, broken.pathKey, "movie-broken-vtt"));
+		await writeFile(cueTrack, "not a cue track");
 
 		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 0, skipped: 1 });
 		expect(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(broken.pathKey))).exists()).toBe(false);
+		expect(await upgradeMarkerValues()).toEqual([]);
+
+		await writeFile(cueTrack, "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nmovie-broken-sprite#xywh=0,0,320,180\n");
+
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 1, skipped: 0 });
+		expect(await readOwnManifest(broken)).toMatchObject({ filePath: broken.filePath, frames: 1 });
 	});
 });

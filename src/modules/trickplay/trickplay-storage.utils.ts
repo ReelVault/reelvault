@@ -16,7 +16,7 @@ const SIDECAR_PREFIX = "trickplay/sidecar/";
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 const BUCKET_PATTERN = /^[0-9a-f]{2}$/;
 const PATH_KEY_PATTERN = /^[0-9a-f]{64}$/;
-const MANIFEST_VERSION = 1;
+export const MANIFEST_VERSION = 1;
 
 export interface TrickplayManifestArtifact {
 	readonly id: string;

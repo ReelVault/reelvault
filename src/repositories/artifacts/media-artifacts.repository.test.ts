@@ -30,6 +30,48 @@ function readArtifacts() {
 		.all();
 }
 
+interface FingerprintRow {
+	readonly id: string;
+	readonly mediaFileId: string;
+	readonly pluginId: string;
+	readonly kind: string;
+	readonly storageKey: string;
+	readonly updatedAt: number;
+}
+
+function insertFingerprintRow(row: FingerprintRow): void {
+	sqlite().run(
+		"INSERT INTO media_artifacts (id, stable_key, media_file_id, plugin_id, kind, content_type, storage_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'image/webp', ?, ?, ?)",
+		[row.id, `stable-${row.id}`, row.mediaFileId, row.pluginId, row.kind, row.storageKey, row.updatedAt, row.updatedAt],
+	);
+}
+
+describe("mediaArtifactsRepository.fingerprintByPluginIdAndKind", () => {
+	test("sums only the rows of the named owner and kind", async () => {
+		insertFingerprintRow({ id: "a", mediaFileId: "mf-1", pluginId: "core", kind: "trickplay", storageKey: "k1", updatedAt: 100 });
+		insertFingerprintRow({ id: "b", mediaFileId: "mf-1", pluginId: "core", kind: "trickplay", storageKey: "k22", updatedAt: 300 });
+		insertFingerprintRow({ id: "c", mediaFileId: "mf-2", pluginId: "core", kind: "trickplay", storageKey: "k333", updatedAt: 200 });
+		insertFingerprintRow({ id: "d", mediaFileId: "mf-2", pluginId: "core", kind: "chapters", storageKey: "k4444", updatedAt: 999 });
+		insertFingerprintRow({ id: "e", mediaFileId: "mf-3", pluginId: "other", kind: "trickplay", storageKey: "k55555", updatedAt: 888 });
+
+		expect(await mediaArtifactsRepository.fingerprintByPluginIdAndKind("core", "trickplay")).toEqual({
+			count: 3,
+			mediaFiles: 2,
+			storageKeyBytes: 9,
+			latestUpdatedAt: 300,
+		});
+	});
+
+	test("answers zeros when the owner and kind hold no artifacts", async () => {
+		expect(await mediaArtifactsRepository.fingerprintByPluginIdAndKind("core", "trickplay")).toEqual({
+			count: 0,
+			mediaFiles: 0,
+			storageKeyBytes: 0,
+			latestUpdatedAt: 0,
+		});
+	});
+});
+
 describe("mediaArtifactsRepository.updateStorage", () => {
 	test("assigns each artifact its new storage and stable keys", async () => {
 		insertArtifact("artifact-a", "old/storage-a.webp", "old-stable-a");
