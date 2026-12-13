@@ -139,12 +139,8 @@ const overrides = {
 		const outdated = or(isNull(schema.images.optimizationVersion), lt(schema.images.optimizationVersion, currentVersion));
 		// Probe first: the version index answers "any outdated?" without the ordered
 		// keyset sweep walking the PK index over a library where nothing matches.
-		const [probe] = await databaseFactory
-			.getClient()
-			.select({ count: sql<number>`count(*)`.mapWith(Number) })
-			.from(schema.images)
-			.where(outdated);
-		if ((probe?.count ?? 0) === 0) return [];
+		const [probe] = await databaseFactory.getClient().select({ one: sql`1` }).from(schema.images).where(outdated).limit(1);
+		if (!probe) return [];
 
 		// Keyset-paged sweep — the optimization worker only needs the id list, but a
 		// single SELECT over a huge library would pin the event loop.
@@ -245,6 +241,14 @@ const overrides = {
 		);
 
 		return new Set(existing.map((row) => row.id));
+	},
+
+	/** The image rows of the given ids, for a list answering many owners' images in one read. */
+	async findManyByIds(imageIds: readonly string[]) {
+		return await images.findByIds({
+			ids: [...new Set(imageIds)],
+			fields: parseFields({ fields: "id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt" }),
+		});
 	},
 
 	async getMetadataTarget(metadataId: string, type: CatalogImageType): Promise<ImageOwnerTarget> {

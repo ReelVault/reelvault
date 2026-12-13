@@ -489,3 +489,31 @@ test("include=images adds the episode's thumbnail", async () => {
 	expect(response.status).toBe(200);
 	expect(body.images?.map((entry) => [entry.imageType, entry.data?.id])).toEqual([["thumbnail", "img-ep"]]);
 });
+
+test("the episode list answers artwork and watch state with include, and prunes media files", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await client()
+		.insert(schema.images)
+		.values({ id: "img-list", stableKey: "img-list", localPath: "/img/list.jpg", contentType: "image/jpeg" });
+	await client().update(schema.episodes).set({ imageId: "img-list" }).where(eq(schema.episodes.id, "e-1"));
+
+	const response = await app.handle(
+		new Request("http://localhost/episodes?include=images,state", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const body = (await response.json()) as {
+		data: Array<{
+			id: string;
+			images?: Array<{ imageType: string; data: { id: string } | null }>;
+			state?: { status: string };
+			mediaFiles?: unknown;
+		}>;
+	};
+
+	expect(response.status).toBe(200);
+	const row = body.data.find((item) => item.id === "e-1");
+	expect(row?.images?.map((entry) => [entry.imageType, entry.data?.id])).toEqual([["thumbnail", "img-list"]]);
+	expect(row?.state?.status).toBe("unwatched");
+	expect(row).not.toHaveProperty("mediaFiles");
+});

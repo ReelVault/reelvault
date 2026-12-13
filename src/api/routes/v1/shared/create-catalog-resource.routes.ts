@@ -98,7 +98,20 @@ export interface ListIncludes {
 	response: TSchema;
 	/** The fragments to merge into each pruned row for the includes that were asked for. */
 	augment?: IncludeAugment | undefined;
+	/**
+	 * One batch read for the whole page: fragments keyed by row id, merged in before the
+	 * per-row `augment`. Resources use it for includes that would otherwise cost a query
+	 * per row (state of many episodes, images of many rows).
+	 */
+	batchAugment?: BatchIncludeAugment | undefined;
 }
+
+/** The fragments of a whole page, keyed by row id. */
+type BatchIncludeAugment = (
+	rows: ReadonlyArray<Record<string, unknown>>,
+	included: ReadonlySet<string>,
+	context: DetailIncludeContext,
+) => Promise<Map<string, Record<string, unknown>>>;
 
 export interface CatalogResourceRoutesOptions<TFilters extends TSchema, TSorting extends TSchema> {
 	prefix: string;
@@ -237,12 +250,17 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 
 				const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
 				const context: DetailIncludeContext = { profileId: profile?.id, actionContext };
+				let batched: Map<string, Record<string, unknown>> | undefined;
+				if (listIncludes.batchAugment) {
+					batched = await listIncludes.batchAugment(page.data.filter(isRecord), included, context);
+				}
 				const data = await Promise.all(
 					page.data.map((row: unknown) => {
 						if (!isRecord(row)) return row;
+						const extra = typeof row.id === "string" ? batched?.get(row.id) : undefined;
 
 						try {
-							return withRowIncludes(row, listIncludes, included, context);
+							return withRowIncludes(extra === undefined ? row : { ...row, ...extra }, listIncludes, included, context);
 						} catch (error) {
 							// A synchronous failure joins the list as a rejected row, like an
 							// asynchronous one: every row's augment still runs and the page

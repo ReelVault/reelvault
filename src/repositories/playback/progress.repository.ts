@@ -146,6 +146,18 @@ export type EpisodeProgressRow = Pick<
 	"mediaFileId" | "position" | "duration" | "completed" | "updatedAt"
 >;
 
+/** Season id -> title id, for a page of episodes that needs each one's title. */
+export async function findSeasonsMetadataIds(seasonIds: readonly string[]): Promise<Array<{ id: string; metadataId: string }>> {
+	if (seasonIds.length === 0) return [];
+
+	const client = databaseFactory.getClient();
+
+	return await client
+		.select({ id: schema.seasons.id, metadataId: schema.seasons.metadataId })
+		.from(schema.seasons)
+		.where(inArray(schema.seasons.id, [...new Set(seasonIds)]));
+}
+
 /**
  * The lean inputs of one episode's watch state: its season's title probe
  * (`metadataId` plus the title type, `undefined` when the season is missing,

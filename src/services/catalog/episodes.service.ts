@@ -96,6 +96,22 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 		});
 	}
 
+	/** The artwork of many episodes at once: one image read for the whole page, keyed by episode id. */
+	async getImagesMany(episodeIds: readonly string[]): Promise<Map<string, Array<{ imageType: string; data: Image | null }>>> {
+		const artwork = new Map<string, Array<{ imageType: string; data: Image | null }>>();
+		if (episodeIds.length === 0) return artwork;
+
+		const episodes = await episodesRepository.findByIds({ ids: [...new Set(episodeIds)], fields: parseFields({ fields: "id,imageId" }) });
+		const images = await imageRepository.findManyByIds(episodes.flatMap((episode) => (episode.imageId === null ? [] : [episode.imageId])));
+		const byId = new Map(images.map((image) => [image.id, image]));
+
+		for (const episode of episodes) {
+			artwork.set(episode.id, episode.imageId === null ? [] : [{ imageType: "thumbnail", data: byId.get(episode.imageId) ?? null }]);
+		}
+
+		return artwork;
+	}
+
 	async refreshImage(episodeId: string) {
 		return await this.refresh(episodeId, { forceImage: true });
 	}

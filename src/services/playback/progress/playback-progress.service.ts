@@ -467,7 +467,7 @@ async function getPlaybackProgress<F extends string = string>(
 }
 
 /** The episode fragment from one episode's status: only an in-progress episode carries a percent. */
-function episodeStateFromItem(item: PlaybackItemStatus | undefined): EpisodeState {
+export function episodeStateFromItem(item: PlaybackItemStatus | undefined): EpisodeState {
 	if (item?.status !== "in_progress" || item.progress === null) {
 		return { status: item?.status ?? "unwatched", progressPercent: null };
 	}
