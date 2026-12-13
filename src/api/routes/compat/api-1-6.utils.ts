@@ -408,9 +408,31 @@ const FILL_PARAM = /:(\w+)/g;
  */
 const BODY_METHODS: ReadonlySet<LegacyMethod> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+/** Templates memoized by `fillPathSegments`; the 161 moved routes are the working set, extras evict oldest-first. */
+const MAX_FILL_PATH_TEMPLATES = 512;
+
+/** A template split once into literal, name, literal, name… pieces (`String.split` with the capture kept). */
+const fillPathSegments = new Map<string, string[]>();
+
 /** `/admin/users/:id` with `:id` replaced by the matching (encoded) path parameter of the request. */
 function fillPath(template: string, parts: RequestParts): string {
-	return template.replaceAll(FILL_PARAM, (_, name: string) => enc(parts.params[name] ?? ""));
+	let segments = fillPathSegments.get(template);
+	if (segments === undefined) {
+		segments = template.split(FILL_PARAM);
+		if (fillPathSegments.size >= MAX_FILL_PATH_TEMPLATES) {
+			const oldest = fillPathSegments.keys().next().value;
+			if (oldest !== undefined) fillPathSegments.delete(oldest);
+		}
+		fillPathSegments.set(template, segments);
+	}
+
+	let path = segments[0] ?? "";
+	for (let i = 1; i < segments.length; i += 2) {
+		path += enc(parts.params[segments[i] ?? ""] ?? "");
+		path += segments[i + 1] ?? "";
+	}
+
+	return path;
 }
 
 /**

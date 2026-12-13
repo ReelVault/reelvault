@@ -186,6 +186,7 @@
 
 ### Performance
 
+- **Compat path filling splits its template once** – **−53%** per moved request with one parameter, −47% with two, over 161 legacy routes, with identical encoded paths.
 - **Origin decisions are memoized across requests** – same-URL warm checks **−52%**, distinct-query URLs **−70%**, no-Origin requests **−71%**, invalidated on any settings write with 154 identical verdict rows.
 - **Compression decides synchronously when it does not compress** – small responses **−64…−204 ns**, returned `Response` bails −46…−307 ns, with a byte-identical 25-case header/body matrix; deduplicated followers now clone the shared response before the leader is finalized.
 - **Client IP resolution skips impossible work** – rate-limit keys avoid an IP parse for dotted addresses (**−19 ns**, dotted hostnames −55 ns) and the forwarded-for header is only read when a trusted proxy is configured (**−15…−18 ns**), with identical results for 83 inputs.
