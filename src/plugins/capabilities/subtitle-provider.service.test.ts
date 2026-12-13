@@ -149,7 +149,7 @@ describe("subtitle provider downloads", () => {
 			),
 		]);
 
-		const subtitleId = await subtitleProviderService.download("provider-1", { mediaFileId, subtitleId: "candidate-1" });
+		const subtitleId = await subtitleProviderService.download({ mediaFileId, providerId: "provider-1", resultId: "candidate-1" });
 
 		const [row] = await db.client().select().from(schema.subtitles).where(eq(schema.subtitles.id, subtitleId));
 		expect(row).toMatchObject({ mediaFileId, language: "pl", label: "Polish", format: "vtt", type: "external" });
@@ -174,10 +174,10 @@ describe("subtitle provider downloads", () => {
 				},
 			),
 		]);
-		const firstId = await subtitleProviderService.download("provider-1", { mediaFileId, subtitleId: "candidate-1" });
+		const firstId = await subtitleProviderService.download({ mediaFileId, providerId: "provider-1", resultId: "candidate-1" });
 		const [first] = await storedSubtitles();
 
-		const secondId = await subtitleProviderService.download("provider-1", { mediaFileId, subtitleId: "candidate-1" });
+		const secondId = await subtitleProviderService.download({ mediaFileId, providerId: "provider-1", resultId: "candidate-1" });
 
 		const stored = await storedSubtitles();
 		expect(secondId).toBe(firstId);
@@ -203,7 +203,9 @@ describe("subtitle provider downloads", () => {
 			),
 		]);
 
-		await expect(subtitleProviderService.download("provider-1", { mediaFileId, subtitleId: "candidate-1" })).rejects.toMatchObject({
+		await expect(
+			subtitleProviderService.download({ mediaFileId, providerId: "provider-1", resultId: "candidate-1" }),
+		).rejects.toMatchObject({
 			code: "plugin.subtitle.too_large",
 		});
 		expect(await storedSubtitles()).toEqual([]);
@@ -213,7 +215,7 @@ describe("subtitle provider downloads", () => {
 		registerProviders([createProvider("off", async () => [])]);
 		await subtitleProviderService.setEnabled("off", false);
 
-		await expect(subtitleProviderService.download("off", { mediaFileId, subtitleId: "candidate-1" })).rejects.toMatchObject({
+		await expect(subtitleProviderService.download({ mediaFileId, providerId: "off", resultId: "candidate-1" })).rejects.toMatchObject({
 			code: "plugin.subtitle.provider_disabled",
 		});
 		expect(await storedSubtitles()).toEqual([]);

@@ -26,6 +26,17 @@ import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/conten
 const SUBTITLE_CONTENT_CACHE_OPTIONS: CacheOptions = { maxAge: 300, private: true };
 const SUBTITLE_CACHE_CONTROL = cacheControlFor(SUBTITLE_CONTENT_CACHE_OPTIONS);
 
+/** The multipart member of the merged write body: one file plus the track it becomes. */
+const SubtitleUploadBodySchema = t.Object(
+	{
+		mediaFileId: t.String({ minLength: 1 }),
+		language: t.String({ minLength: 2, maxLength: 16 }),
+		label: t.Optional(t.String({ maxLength: 100 })),
+		file: t.File({ maxSize: SUBTITLE_UPLOAD_MAX_SIZE }),
+	},
+	{ $id: "SubtitleUploadBody" },
+);
+
 export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtitles"] })
 	.use(commonModel)
 	.use(authMiddleware)
@@ -37,16 +48,33 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 	})
 	.guard({ auth: true, profileUnlessOpenAccount: true })
 	.post(
-		"/providers/:providerId/download",
-		async ({ params, body }) => await subtitlesService.downloadFromProvider(params.providerId, body),
+		"/",
+		async ({ body, status }) => {
+			if ("file" in body) {
+				return status(
+					201,
+					await subtitlesService.upload(
+						{
+							mediaFileId: body.mediaFileId,
+							language: body.language,
+							...(body.label === undefined ? {} : { label: body.label }),
+						},
+						body.file,
+					),
+				);
+			}
+			if ("providerId" in body) return await subtitlesService.downloadFromProvider(body);
+
+			return status(201, await subtitlesService.create(body));
+		},
 		{
-			rateLimit: routeLimit("subtitle-provider-download", 30),
+			rateLimit: routeLimit("subtitle-write", 30),
 			adminOnly: true,
-			params: ProviderIdParams,
-			body: SubtitleProviderDownloadRequestSchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "subtitle.schema" },
+			body: t.Union([CreateSubtitleRequestSchema, SubtitleProviderDownloadRequestSchema, SubtitleUploadBodySchema]),
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "subtitle.schema", 201: "subtitle.schema" },
 			detail: {
-				description: "Download a subtitle through an installed provider into core-managed storage.",
+				description:
+					"Create a subtitle record (JSON), store an uploaded SRT, WebVTT or ASS file (multipart `file`, up to 1 MB), or download one through an installed provider (JSON `{ mediaFileId, providerId, resultId }`).",
 			},
 		},
 	)
@@ -56,44 +84,6 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		...cached({ maxAge: 60, private: true }),
 		detail: {
 			description: "Retrieve a paginated list of subtitles.",
-		},
-	})
-	.post(
-		"/upload",
-		async ({ body, status }) =>
-			status(
-				201,
-				await subtitlesService.upload(
-					{
-						mediaFileId: body.mediaFileId,
-						language: body.language,
-						...(body.label === undefined ? {} : { label: body.label }),
-					},
-					body.file,
-				),
-			),
-		{
-			adminOnly: true,
-			rateLimit: routeLimit("subtitle-upload", 30),
-			body: t.Object({
-				mediaFileId: t.String({ minLength: 1 }),
-				language: t.String({ minLength: 2, maxLength: 16 }),
-				label: t.Optional(t.String({ maxLength: 100 })),
-				file: t.File({ maxSize: SUBTITLE_UPLOAD_MAX_SIZE }),
-			}),
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "subtitle.schema" },
-			detail: {
-				description: "Store an SRT, WebVTT or ASS file (up to 1 MB) as an external subtitle track of a media file.",
-			},
-		},
-	)
-	.post("/", async ({ body, status }) => status(201, await subtitlesService.create(body)), {
-		rateLimit: routeLimit("subtitle-create", 30),
-		adminOnly: true,
-		body: "subtitle.create.body",
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "subtitle.schema" },
-		detail: {
-			description: "Create a new subtitle record.",
 		},
 	})
 	.get(

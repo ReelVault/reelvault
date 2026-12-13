@@ -75,6 +75,55 @@ test("POST /subtitles answers 201 with the created subtitle", async () => {
 	expect(await response.json()).toMatchObject({ mediaFileId, language: "pl", format: "subrip", type: "embedded", streamIndex: 3 });
 });
 
+test("POST /subtitles stores a multipart upload", async () => {
+	stubs.push(stubSignedInSession("user-1", "admin"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/subtitle-upload.mkv", "meta-subtitle-upload");
+	const form = new FormData();
+	form.set("mediaFileId", mediaFileId);
+	form.set("language", "pl");
+	form.set("file", new File(["1\n00:00:01,000 --> 00:00:02,000\nCzesc\n"], "upload.srt"));
+
+	const response = await app.handle(
+		new Request("http://localhost/subtitles", { method: "POST", headers: { authorization: "Bearer test" }, body: form }),
+	);
+
+	expect(response.status).toBe(201);
+	expect(await response.json()).toMatchObject({ mediaFileId, language: "pl" });
+});
+
+test("POST /subtitles routes a provider download body to the provider instead of create", async () => {
+	stubs.push(stubSignedInSession("user-1", "admin"));
+
+	const response = await app.handle(
+		new Request("http://localhost/subtitles", {
+			method: "POST",
+			headers: { authorization: "Bearer test", "content-type": "application/json" },
+			body: JSON.stringify({ mediaFileId: "mf-1", providerId: "no-such-provider", resultId: "r-1" }),
+		}),
+	);
+
+	// The create branch would have refused the missing language/format; the provider branch runs instead.
+	expect(response.status).toBe(404);
+	expect(await response.json()).toMatchObject({ code: "plugin.subtitle.provider_not_found" });
+});
+
+test("the retired subtitle write paths answer 404", async () => {
+	stubs.push(stubSignedInSession("user-1", "admin"));
+
+	const upload = await app.handle(
+		new Request("http://localhost/subtitles/upload", { method: "POST", headers: { authorization: "Bearer test" } }),
+	);
+	const download = await app.handle(
+		new Request("http://localhost/subtitles/providers/provider-1/download", {
+			method: "POST",
+			headers: { authorization: "Bearer test", "content-type": "application/json" },
+			body: JSON.stringify({ mediaFileId: "mf-1", subtitleId: "sub-1" }),
+		}),
+	);
+
+	expect([upload.status, download.status]).toEqual([404, 404]);
+});
+
 test("serves subtitle content to an allowed profile when its info is not cached", async () => {
 	await seedContentWorld();
 

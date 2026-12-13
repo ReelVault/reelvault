@@ -880,6 +880,20 @@ test("the 1.6 bulk-refresh-images route refreshes the artwork synchronously and 
 	expect(await response.json()).toEqual({ results: [{ id: MOVIE_ID, ok: true }] });
 });
 
+test("the 1.6 provider subtitle download reaches the merged subtitles write", async () => {
+	const cookie = await signInLegacyAdmin("admin-subtitles", "profile-admin-subtitles", "admin-subtitles-test");
+
+	const response = await legacy(
+		"POST",
+		"/subtitles/providers/no-such-provider/download",
+		{ mediaFileId: "mf-1", subtitleId: "sub-9" },
+		cookie,
+	);
+
+	expect(response.status).toBe(404);
+	expect(await response.json()).toMatchObject({ code: "plugin.subtitle.provider_not_found" });
+});
+
 test("the 1.6 merge preview answers from the top-level merge route", async () => {
 	const cookie = await signInLegacyAdmin("admin-merge", "profile-admin-merge", "admin-merge-test");
 	await seedMovie();

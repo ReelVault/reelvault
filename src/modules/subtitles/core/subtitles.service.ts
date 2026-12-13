@@ -107,9 +107,9 @@ export class SubtitlesService {
 		return await runSafely(this, "searchProviders", async () => await subtitleProviderService.search(body));
 	}
 
-	async downloadFromProvider(providerId: string, body: SubtitleProviderDownloadRequest): Promise<Subtitle> {
+	async downloadFromProvider(body: SubtitleProviderDownloadRequest): Promise<Subtitle> {
 		return await runSafely(this, "downloadFromProvider", async () => {
-			const subtitleId = await subtitleProviderService.download(providerId, body);
+			const subtitleId = await subtitleProviderService.download(body);
 			const downloaded = await this.loadSubtitle(subtitleId, () => findSubtitle(subtitleId));
 			invalidateResponseBodies();
 

@@ -463,7 +463,7 @@ test("downloadFromProvider returns the downloaded subtitle as the public contrac
 		.values({ id: "sub-1", mediaFileId, language: "pl", format: "vtt", type: "external", filePath: "/data/subtitles/movie.pl.vtt" });
 	stubs.push(stubMethod(subtitleProviderService, "download", () => Promise.resolve("sub-1")));
 
-	const result = await subtitlesService.downloadFromProvider("provider-1", { mediaFileId, subtitleId: "p-sub-1" });
+	const result = await subtitlesService.downloadFromProvider({ mediaFileId, providerId: "provider-1", resultId: "p-sub-1" });
 
 	expect(result).toMatchObject({ id: "sub-1", mediaFileId, type: "external", language: "pl" });
 });
@@ -471,7 +471,10 @@ test("downloadFromProvider returns the downloaded subtitle as the public contrac
 test("downloadFromProvider throws not found when the download has no subtitle row", async () => {
 	stubs.push(stubMethod(subtitleProviderService, "download", () => Promise.resolve("gone")));
 
-	await expect(subtitlesService.downloadFromProvider("provider-1", { mediaFileId: "file-1", subtitleId: "p-sub-1" })).rejects.toMatchObject(
-		{ category: "not_found", code: "entity.not_found" },
-	);
+	await expect(
+		subtitlesService.downloadFromProvider({ mediaFileId: "file-1", providerId: "provider-1", resultId: "p-sub-1" }),
+	).rejects.toMatchObject({
+		category: "not_found",
+		code: "entity.not_found",
+	});
 });

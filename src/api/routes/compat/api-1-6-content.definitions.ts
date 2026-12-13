@@ -210,6 +210,21 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 		from: "/libraries/:libraryId/image",
 		to: (p) => ({ method: "PUT", path: `/libraries/${enc(param(p, "libraryId"))}/image`, raw: true }),
 	},
+	// One subtitles write: create, multipart upload or provider download.
+	{ method: "POST", from: "/subtitles/upload", to: () => ({ method: "POST", path: "/subtitles", raw: true }) },
+	{
+		method: "POST",
+		from: "/subtitles/providers/:providerId/download",
+		to: (p) => ({
+			method: "POST",
+			path: "/subtitles",
+			body: {
+				mediaFileId: bodyField(p.body, "mediaFileId"),
+				providerId: param(p, "providerId"),
+				resultId: bodyField(p.body, "subtitleId"),
+			},
+		}),
+	},
 	// Subtitle providers got a top-level collection of their own.
 	{ method: "GET", from: "/subtitles/providers", to: () => ({ method: "GET", path: "/subtitle-providers" }) },
 	{

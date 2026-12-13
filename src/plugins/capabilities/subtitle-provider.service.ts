@@ -78,7 +78,8 @@ class SubtitleProviderService {
 		);
 	}
 
-	async download(providerId: string, request: SubtitleProviderDownloadRequest): Promise<string> {
+	async download(request: SubtitleProviderDownloadRequest): Promise<string> {
+		const providerId = request.providerId;
 		const provider = pluginManager.getSubtitleProvider(providerId);
 		if (!provider)
 			throw new DomainError("not_found", `Subtitle provider ${providerId} was not found`, { code: "plugin.subtitle.provider_not_found" });
@@ -90,12 +91,12 @@ class SubtitleProviderService {
 		await this.getMediaItem(request.mediaFileId);
 
 		const download = await withTimeout(
-			provider.download(request.subtitleId),
+			provider.download(request.resultId),
 			serverConfig.plugins.providers.requestTimeoutMs,
 			`subtitle provider ${providerId} download`,
 		);
 		if (!download)
-			throw new DomainError("not_found", `Subtitle ${request.subtitleId} was not found in provider ${providerId}`, {
+			throw new DomainError("not_found", `Subtitle ${request.resultId} was not found in provider ${providerId}`, {
 				code: "plugin.subtitle.not_found",
 			});
 
