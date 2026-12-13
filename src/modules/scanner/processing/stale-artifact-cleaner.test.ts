@@ -142,6 +142,43 @@ describe("StaleArtifactCleaner failed removals", () => {
 		expect(emitted).toEqual([{ libraryId, mediaFileId: removedId }]);
 	});
 
+	test("keeps the media record when an extracted VTT rendition cannot be removed and retries it on the next scan", async () => {
+		const client = db.client();
+		const removedId = await insertMovieMediaFile(client, "/media/gone.mkv", "movie-gone");
+		const libraryId = await libraryIdOf(client, removedId);
+		// A directory where the path-keyed VTT rendition belongs: its unlink refuses, like a permission failure would.
+		const blockedPath = subtitleVttPathFor("global", "/media/gone.mkv", "sub-vtt-blocked", subtitlesRoot);
+		await createDirectory(dirname(blockedPath));
+		await mkdir(blockedPath);
+		await client.insert(schema.subtitles).values({
+			id: "sub-vtt-blocked",
+			mediaFileId: removedId,
+			language: "en",
+			format: "vtt",
+			type: "embedded",
+			streamIndex: 1,
+		});
+		const emitted: Array<{ libraryId: string; mediaFileId: string }> = [];
+		const cleaner = createCleaner((input) => {
+			emitted.push({ libraryId: input.libraryId, mediaFileId: input.mediaFileId });
+
+			return Promise.resolve();
+		});
+
+		await cleaner.cleanup(libraryId, ["/media/gone.mkv"]);
+
+		expect(await remainingMediaIds(client, libraryId)).toEqual([removedId]);
+		expect(emitted).toEqual([]);
+
+		await removeTree(blockedPath);
+		await writeFile(blockedPath, "WEBVTT\n");
+		await cleaner.cleanup(libraryId, ["/media/gone.mkv"]);
+
+		expect(await remainingMediaIds(client, libraryId)).toEqual([]);
+		expect(await Bun.file(blockedPath).exists()).toBeFalse();
+		expect(emitted).toEqual([{ libraryId, mediaFileId: removedId }]);
+	});
+
 	test("removes the clean media records while another removal fails", async () => {
 		const client = db.client();
 		const blockedId = await insertMovieMediaFile(client, "/media/blocked.mkv", "movie-blocked");

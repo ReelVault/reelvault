@@ -121,12 +121,13 @@ export class StaleArtifactCleaner {
 			item.cleanup.subtitleMediaFilePaths.map((reference) => [reference.subtitleId, reference.mediaFilePath]),
 		);
 		for (const id of item.cleanup.subtitleIds) {
-			await deleteSubtitleVttArtifacts({
+			const removedVtt = await deleteSubtitleVttArtifacts({
 				subtitlesRoot,
 				subtitleId: id,
 				mediaFilePath: mediaPathBySubtitleId.get(id),
 				deleteFile,
 			});
+			if (!removedVtt) allRemoved = false;
 		}
 
 		return allRemoved;
