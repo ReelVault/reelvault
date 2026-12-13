@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 import { MAX_REQUEST_BODY_BYTES, PROFILE_AVATAR_UPLOAD_MAX_SIZE, SUBTITLE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
+import { LIBRARY_ICON_MAX_BYTES } from "@/services/libraries/library-icon.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
@@ -26,6 +27,7 @@ export const REQUEST_BODY_LIMIT_POLICIES: readonly RequestBodyLimitPolicy[] = [
 	{ method: "POST", path: /^\/v1\/subtitles\/upload\/?$/, limitBytes: SUBTITLE_UPLOAD_MAX_SIZE },
 	{ method: "POST", path: /^\/v1\/metadata\/[^/]+\/images\/upload\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
 	{ method: "PUT", path: /^\/v1\/libraries\/[^/]+\/image\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
+	{ method: "PUT", path: /^\/v1\/libraries\/[^/]+\/icon\/?$/, limitBytes: LIBRARY_ICON_MAX_BYTES },
 	{ method: "PUT", path: /^\/v1\/me\/profiles\/[^/]+\/avatar\/?$/, limitBytes: PROFILE_AVATAR_UPLOAD_MAX_SIZE },
 ];
 

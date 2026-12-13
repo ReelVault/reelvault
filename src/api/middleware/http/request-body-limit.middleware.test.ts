@@ -9,6 +9,7 @@ const UPLOAD_BODY_LIMIT_BYTES = 50 * 1024 * 1024;
 function createHarness() {
 	let loginCalls = 0;
 	let uploadCalls = 0;
+	let iconCalls = 0;
 	const app = new Elysia()
 		.use(domainErrorsMiddleware)
 		.use(requestBodyLimitMiddleware)
@@ -21,9 +22,14 @@ function createHarness() {
 			uploadCalls += 1;
 
 			return { ok: true };
+		})
+		.put("/v1/libraries/:libraryId/icon", () => {
+			iconCalls += 1;
+
+			return { ok: true };
 		});
 
-	return { app, loginCalls: () => loginCalls, uploadCalls: () => uploadCalls };
+	return { app, loginCalls: () => loginCalls, uploadCalls: () => uploadCalls, iconCalls: () => iconCalls };
 }
 
 function declaredBodyRequest(path: string, contentLength: number): Request {
@@ -115,6 +121,46 @@ test("an avatar or library image upload gets the upload limit under its PUT rout
 	expect(requestBodyLimitFor("PUT", "/v1/me/profiles/p1/avatar")).toBe(2 * 1024 * 1024);
 	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/image")).toBe(UPLOAD_BODY_LIMIT_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/me/profiles/p1/avatar")).toBe(DEFAULT_BODY_LIMIT_BYTES);
+});
+
+test("a library icon upload gets its 256 KiB limit under its PUT route", () => {
+	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/icon")).toBe(256 * 1024);
+	expect(requestBodyLimitFor("POST", "/v1/libraries/lib-1/icon")).toBe(DEFAULT_BODY_LIMIT_BYTES);
+	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/icon/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
+});
+
+test("a chunked library icon upload reaches the handler instead of the length-required refusal", async () => {
+	const harness = createHarness();
+	const request = new Request("http://localhost/v1/libraries/lib-1/icon", {
+		method: "PUT",
+		headers: { "content-type": "application/json", "transfer-encoding": "chunked" },
+		body: "{}",
+	});
+
+	const response = await harness.app.handle(request);
+
+	expect(response.status).toBe(200);
+	expect(harness.iconCalls()).toBe(1);
+});
+
+test("a declared library icon upload above 256 KiB is refused before the handler runs", async () => {
+	const harness = createHarness();
+	const receivedBytes = 256 * 1024 + 1;
+	const request = new Request("http://localhost/v1/libraries/lib-1/icon", {
+		method: "PUT",
+		headers: { "content-type": "multipart/form-data; boundary=x", "content-length": String(receivedBytes) },
+		body: "{}",
+	});
+
+	const response = await harness.app.handle(request);
+
+	expect(response.status).toBe(413);
+	expect(await response.json()).toMatchObject({
+		statusCode: 413,
+		code: "validation.payload_too_large",
+		params: { limitBytes: 256 * 1024, receivedBytes },
+	});
+	expect(harness.iconCalls()).toBe(0);
 });
 
 test("a chunked body is refused on an ordinary route before the handler runs and left to the backstop on an upload route", async () => {
