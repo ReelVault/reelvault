@@ -5,6 +5,23 @@ import { DomainError } from "@/utils/errors/domain.errors";
 
 const INCLUDE_NAMES: ReadonlySet<string> = new Set(["state"]);
 
+/** Attribute groups of the title row; each rides a list/by-id row only when its `include` name is asked for. */
+const ATTRIBUTE_GROUPS = ["images", "genres", "companies", "keywords", "cast"] as const;
+
+/** Relation keys that never ride a pruned title row. */
+const NON_RESPONSE_RELATIONS = ["collections", "crew", "rating", "providers", "lockedFields"] as const;
+
+/** Drops the non-response relations and every attribute group the caller did not ask for, leaving the core plus the requested fragments. */
+export function pruneMetadataRow<T extends object>(row: T, includes: ReadonlySet<string>): T {
+	const base = { ...row };
+	for (const relation of NON_RESPONSE_RELATIONS) Reflect.deleteProperty(base, relation);
+	for (const group of ATTRIBUTE_GROUPS) {
+		if (!includes.has(group)) Reflect.deleteProperty(base, group);
+	}
+
+	return base;
+}
+
 /** The list's `include` names, validated; an unknown name is refused rather than silently ignored. */
 export function parseMetadataIncludes(include: IncludeQuery["include"], allowed: ReadonlySet<string> = INCLUDE_NAMES): ReadonlySet<string> {
 	const names = (Array.isArray(include) ? include : (include ?? "").split(","))

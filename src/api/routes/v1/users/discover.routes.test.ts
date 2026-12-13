@@ -177,6 +177,8 @@ async function storeDiscoverCard(): Promise<string> {
 		.insert(schema.metadataImages)
 		.values(kinds.map((kind) => ({ metadataId: "movie-state", imageId: `img-${kind}`, imageType: kind })));
 	await db.client().update(schema.metadata).set({ latestMediaCreatedAt: new Date() }).where(eq(schema.metadata.id, "movie-state"));
+	await insertGenres(db.client(), { id: "genre-state", stableKey: "genre:state", name: "Drama" });
+	await db.client().insert(schema.metadataGenres).values({ metadataId: "movie-state", genreId: "genre-state" });
 	const [card] = (await metadataRepository.findRecentlyAddedByTypes(["movie"], 1)).get("movie") ?? [];
 	if (card === undefined) throw new Error("Expected the seeded movie");
 	await discoverSnapshotStore.put(
@@ -207,8 +209,35 @@ interface DiscoverRow {
 	id: string;
 	title: string;
 	images?: Array<{ imageType: string }>;
+	genres?: Array<{ name: string }>;
 	state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
 }
+
+const CORE_ROW_KEYS = [
+	"budget",
+	"contentRating",
+	"createdAt",
+	"hasMissingTranslation",
+	"id",
+	"latestMediaCreatedAt",
+	"matchScore",
+	"newContent",
+	"numberingMode",
+	"originCountry",
+	"originalTitle",
+	"overview",
+	"popularity",
+	"primaryProviderId",
+	"releaseDate",
+	"revenue",
+	"sortTitle",
+	"stableKey",
+	"status",
+	"tagline",
+	"title",
+	"type",
+	"updatedAt",
+] as const;
 
 interface PopularBody {
 	items: Array<{ metadata: DiscoverRow }>;
@@ -667,6 +696,74 @@ test("leaves watch state out of every discover list unless it is asked for", asy
 	}
 });
 
+test("returns exactly the core keys on every discover list by default", async () => {
+	signIn();
+	const directory = await storeDiscoverCard();
+
+	try {
+		for (const path of ["recommendations", "trending", "recently-added?type=movie"]) {
+			const { status, body } = await getDiscoverList(path);
+
+			expect(status).toBe(200);
+			expect(body.data[0]?.id).toBe("movie-state");
+			expect(Object.keys(body.data[0] ?? {}).toSorted()).toEqual([...CORE_ROW_KEYS]);
+		}
+	} finally {
+		restoreDiscoverSnapshot(directory);
+	}
+});
+
+test("adds exactly the images fragment with include=images and exactly the genres fragment with include=genres", async () => {
+	signIn();
+	const directory = await storeDiscoverCard();
+
+	try {
+		for (const path of ["recommendations", "trending", "recently-added?type=movie"]) {
+			const separator = path.includes("?") ? "&" : "?";
+			const withImages = await getDiscoverList(`${path}${separator}include=images`);
+			const withGenres = await getDiscoverList(`${path}${separator}include=genres`);
+
+			expect(withImages.status).toBe(200);
+			expect(Object.keys(withImages.body.data[0] ?? {}).toSorted()).toEqual([...CORE_ROW_KEYS, "images"].toSorted());
+			expect(withImages.body.data[0]?.images?.map((image) => image.imageType).toSorted()).toEqual(["backdrop", "poster"]);
+			expect(withGenres.status).toBe(200);
+			expect(Object.keys(withGenres.body.data[0] ?? {}).toSorted()).toEqual([...CORE_ROW_KEYS, "genres"].toSorted());
+			expect(withGenres.body.data[0]?.genres?.map((genre) => genre.name)).toEqual(["Drama"]);
+		}
+	} finally {
+		restoreDiscoverSnapshot(directory);
+	}
+});
+
+test("refuses an unknown include on the discover and popular lists", async () => {
+	signIn();
+	const directory = await storeDiscoverCard();
+
+	try {
+		const list = await getDiscoverList("recommendations?include=cast");
+		const trending = await getDiscoverList("trending?include=reasons");
+		const popular = await getPopular("popular?include=cast");
+
+		expect({
+			listStatus: list.status,
+			listCode: list.body.code,
+			trendingStatus: trending.status,
+			trendingCode: trending.body.code,
+			popularStatus: popular.status,
+			popularCode: popular.body.code,
+		}).toEqual({
+			listStatus: 400,
+			listCode: "validation.invalid_include",
+			trendingStatus: 400,
+			trendingCode: "validation.invalid_include",
+			popularStatus: 400,
+			popularCode: "validation.invalid_include",
+		});
+	} finally {
+		restoreDiscoverSnapshot(directory);
+	}
+});
+
 test("recommendations carry reasons alongside watch state when both are requested", async () => {
 	signIn();
 	const directory = await storeDiscoverCard();
@@ -688,12 +785,12 @@ test("keeps only the requested image kinds on every discover list", async () => 
 	const directory = await storeDiscoverCard();
 
 	try {
-		const paths = ["recommendations", "trending", "recently-added?type=movie"];
+		const paths = ["recommendations?include=images", "trending?include=images", "recently-added?type=movie&include=images"];
 		const kindsByPath: Record<string, string[] | undefined> = {};
 		const posterKindsByPath: Record<string, string[] | undefined> = {};
 		for (const path of paths) {
 			const all = await getDiscoverList(path);
-			const posterOnly = await getDiscoverList(`${path}${path.includes("?") ? "&" : "?"}imageTypes=poster`);
+			const posterOnly = await getDiscoverList(`${path}&imageTypes=poster`);
 
 			expect({ allStatus: all.status, posterStatus: posterOnly.status }).toEqual({ allStatus: 200, posterStatus: 200 });
 			kindsByPath[path] = all.body.data[0]?.images?.map((image) => image.imageType).toSorted();
@@ -701,11 +798,15 @@ test("keeps only the requested image kinds on every discover list", async () => 
 		}
 
 		expect(kindsByPath).toEqual({
-			recommendations: ["backdrop", "poster"],
-			trending: ["backdrop", "poster"],
-			"recently-added?type=movie": ["backdrop", "poster"],
+			"recommendations?include=images": ["backdrop", "poster"],
+			"trending?include=images": ["backdrop", "poster"],
+			"recently-added?type=movie&include=images": ["backdrop", "poster"],
 		});
-		expect(posterKindsByPath).toEqual({ recommendations: ["poster"], trending: ["poster"], "recently-added?type=movie": ["poster"] });
+		expect(posterKindsByPath).toEqual({
+			"recommendations?include=images": ["poster"],
+			"trending?include=images": ["poster"],
+			"recently-added?type=movie&include=images": ["poster"],
+		});
 	} finally {
 		restoreDiscoverSnapshot(directory);
 	}
@@ -740,8 +841,11 @@ test("keeps only the requested image kinds on the popular list", async () => {
 		createdAt: new Date(),
 	});
 
-	const all = await getPopular("popular");
-	const posterOnly = await getPopular("popular?imageTypes=poster");
+	const plain = await getPopular("popular");
+	const all = await getPopular("popular?include=images");
+	const posterOnly = await getPopular("popular?include=images&imageTypes=poster");
+
+	expect(plain.body.items[0]?.metadata).not.toHaveProperty("images");
 
 	expect({
 		allStatus: all.status,

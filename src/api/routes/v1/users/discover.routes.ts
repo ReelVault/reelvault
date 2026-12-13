@@ -1,17 +1,14 @@
 import { ProjectedResponseSchema } from "@reelvault/sdk";
 import {
 	DiscoverListQuerySchema,
-	DiscoverMetadataSchema,
 	type DiscoverSection,
 	type DiscoverTitles,
 	DiscoverTitlesSchema,
 	type IncludeQuery,
 	IncludeQuerySchema,
 	MetadataImageTypesQuerySchema,
-	MetadataStateSchema,
 	RandomPickQuerySchema,
 	RandomPickSchema,
-	Top10ItemSchema,
 	Top10QuerySchema,
 	Top10ResponseSchema,
 	UpcomingPageSchema,
@@ -23,31 +20,15 @@ import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
-import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
+import { parseMetadataIncludes, pruneMetadataRow, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { pickRandom } from "@/services/users/discover/discover-random.service";
 import { discoverTop10Service, TOP10_CACHE_MAX_AGE_SECONDS } from "@/services/users/discover/discover-top10.service";
 import { getUpcomingPage } from "@/services/users/discover/discover-upcoming.service";
 
-const DISCOVER_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state"]);
-const RECOMMENDATION_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "reasons"]);
-
-/** The discover lists add the profile's `state` to a row when `include=state` is asked for. */
-const DiscoverTitlesWithStateSchema = t.Object({
-	...DiscoverTitlesSchema.properties,
-	data: t.Array(t.Composite([DiscoverMetadataSchema, t.Object({ state: t.Optional(MetadataStateSchema) })])),
-});
-
-/** Top 10 carries the same `state` on each item's metadata card. */
-const Top10WithStateSchema = t.Object({
-	...Top10ResponseSchema.properties,
-	items: t.Array(
-		t.Object({
-			...Top10ItemSchema.properties,
-			metadata: t.Composite([DiscoverMetadataSchema, t.Object({ state: t.Optional(MetadataStateSchema) })]),
-		}),
-	),
-});
+/** The row fragments every discover list accepts; each is off by default, so a row is the title core unless asked. */
+const DISCOVER_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "images", "genres"]);
+const RECOMMENDATION_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "images", "genres", "reasons"]);
 
 interface SectionQuery {
 	limit?: number | undefined;
@@ -91,7 +72,8 @@ async function listSection(
 	);
 	if (result.stale) set.headers["X-Discover-Stale"] = "1";
 	const rows = wanted.flatMap((section) => result.view[section] ?? []);
-	const data = Array.isArray(sections) ? mergeRecent(rows, query.limit) : rows;
+	const merged = Array.isArray(sections) ? mergeRecent(rows, query.limit) : rows;
+	const data = merged.map((row) => pruneMetadataRow(row, includes));
 	const page = includes.has("reasons") ? { data, reasons: result.view.recommendationReasons ?? [] } : { data };
 
 	if (!includes.has("state") || profileId === undefined) return page;
@@ -116,8 +98,8 @@ export const discoverRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"discover.titles.response": ProjectedResponseSchema(DiscoverTitlesWithStateSchema),
-		"discover.top10.response": ProjectedResponseSchema(Top10WithStateSchema),
+		"discover.titles.response": ProjectedResponseSchema(DiscoverTitlesSchema),
+		"discover.top10.response": ProjectedResponseSchema(Top10ResponseSchema),
 	})
 	.guard({ auth: true, profileRequired: true })
 	.get(
@@ -132,7 +114,7 @@ export const discoverRoutes = new Elysia({
 				operationId: "listRecommendations",
 				summary: "List recommended titles",
 				description:
-					"Titles recommended to the active profile, best first. `type` limits the list to movies or shows; `include=reasons` adds one reason per title and `include=state` adds the active profile's `state` to each row. A list built from a stale snapshot carries `X-Discover-Stale: 1`.",
+					"Titles recommended to the active profile, best first. Rows are the title core by default; `type` limits the list to movies or shows, `include=images`/`genres` add that fragment and `include=state` the active profile's `state` to each row, and `include=reasons` adds one reason per title. A list built from a stale snapshot carries `X-Discover-Stale: 1`.",
 			},
 		},
 	)
@@ -145,7 +127,7 @@ export const discoverRoutes = new Elysia({
 			operationId: "listTrendingTitles",
 			summary: "List trending titles",
 			description:
-				"Titles most reached by viewers on this server, visible to the active profile. `include=state` adds the active profile's `state` to each row.",
+				"Titles most reached by viewers on this server, visible to the active profile. Rows are the title core by default; `include=images`/`genres` add that fragment and `include=state` the active profile's `state` to each row.",
 		},
 	})
 	.get(
@@ -160,7 +142,7 @@ export const discoverRoutes = new Elysia({
 				operationId: "listRecentlyAddedTitles",
 				summary: "List recently added titles",
 				description:
-					"Titles whose media was added most recently, with `newContent` and `latestMediaCreatedAt` call-outs. `type` limits the list to movies or shows; both kinds are merged, newest first, when omitted. `include=state` adds the active profile's `state` to each row.",
+					"Titles whose media was added most recently, with `newContent` and `latestMediaCreatedAt` call-outs. Rows are the title core by default; `type` limits the list to movies or shows, both kinds are merged newest first when omitted, and `include=images`/`genres` add that fragment while `include=state` adds the active profile's `state` to each row.",
 			},
 		},
 	)
@@ -173,12 +155,16 @@ export const discoverRoutes = new Elysia({
 				undefined,
 				profile?.id,
 			);
-			if (!includes.has("state") || profile?.id === undefined) return result;
+			const pruned = {
+				...result,
+				items: result.items.map((item) => ({ ...item, metadata: pruneMetadataRow(item.metadata, includes) })),
+			};
+			if (!includes.has("state") || profile?.id === undefined) return pruned;
 
-			const withState = await withMetadataState({ data: result.items.map((item) => item.metadata) }, profile.id);
-			const items = result.items.map((item, index) => ({ ...item, metadata: withState.data[index] ?? item.metadata }));
+			const withState = await withMetadataState({ data: pruned.items.map((item) => item.metadata) }, profile.id);
+			const items = pruned.items.map((item, index) => ({ ...item, metadata: withState.data[index] ?? item.metadata }));
 
-			return { ...result, items };
+			return { ...pruned, items };
 		},
 		{
 			rateLimit: routeLimit("discover-top10", 30),
@@ -194,7 +180,7 @@ export const discoverRoutes = new Elysia({
 				operationId: "listPopularTitles",
 				summary: "List the most played titles",
 				description:
-					"Server-wide top 10 by completed plays in the trailing week or month, with metadata cards visible to the active profile. `fields` projects each card; `include=state` adds the active profile's `state` to each card.",
+					"Server-wide top 10 by completed plays in the trailing week or month, with metadata cards visible to the active profile. Cards are the title core by default; `fields` projects each card, and `include=images`/`genres` add that fragment while `include=state` adds the active profile's `state` to each card.",
 			},
 		},
 	)

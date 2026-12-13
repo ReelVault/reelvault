@@ -42,7 +42,7 @@ import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { metadataActionsFromCounts, toResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { collectionsService } from "@/services/catalog/collections.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
-import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
+import { parseMetadataIncludes, pruneMetadataRow, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { seasonsService } from "@/services/catalog/seasons.service";
 import { mediaService as mediaFilesService } from "@/services/media/media-files/media-files.service";
@@ -59,9 +59,6 @@ const METADATA_CORE_FIELDS: readonly string[] = Object.keys(MetadataSchema.prope
 
 /** Attribute groups of the title row; each is loaded only when its `include` name is asked for. */
 const ATTRIBUTE_GROUPS = ["images", "genres", "companies", "keywords", "cast"] as const;
-
-/** Relation keys that never ride the by-id response under their row names. */
-const NON_RESPONSE_RELATIONS = ["collections", "crew", "rating", "providers", "lockedFields"] as const;
 
 /**
  * The fields mask handed to the by-id read: the caller's `fields` projection when
@@ -87,17 +84,6 @@ function byIdFieldsMask(userFields: string | undefined, includes: ReadonlySet<st
 	if (includes.has("externalIds")) extras.push("providers");
 
 	return [...new Set([...base, ...extras])].join(",");
-}
-
-/** Drops the non-response relations and every attribute group the caller did not ask for. */
-function pruneMetadataRow<T extends object>(row: T, includes: ReadonlySet<string>): T {
-	const base = { ...row };
-	for (const relation of NON_RESPONSE_RELATIONS) Reflect.deleteProperty(base, relation);
-	for (const group of ATTRIBUTE_GROUPS) {
-		if (!includes.has(group)) Reflect.deleteProperty(base, group);
-	}
-
-	return base;
 }
 
 const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
