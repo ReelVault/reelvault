@@ -401,7 +401,7 @@ export class PluginLoader {
 		const pluginLogger = createLogger(`Plugin:${manifest.id}`);
 		scope.setDeclaredCapabilities(manifest.capabilities);
 		// A v2 manifest's hosts and quotas are consent-bound; v1 manifests have neither.
-		scope.setHttpHosts(manifest.apiVersion === 2 ? (manifest.hosts ?? []) : []);
+		scope.setHttpHosts(manifest.apiVersion === 2 ? (manifest.hosts ?? []) : undefined);
 		scope.setQuotas(manifest.apiVersion === 2 ? manifest.quotas : undefined);
 		// Bind the id before setup(): host capabilities usable during setup
 		// (notification channels) need the namespace, not just lifecycle hooks.

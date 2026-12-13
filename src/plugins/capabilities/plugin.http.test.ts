@@ -51,8 +51,8 @@ describe("isHostAllowed", () => {
 });
 
 describe("isDeclaredHostAllowed", () => {
-	it("leaves the fetch unrestricted when the manifest declares no hosts", () => {
-		expect(isDeclaredHostAllowed(new URL("http://api.example.com:8080/x"), [])).toBeTrue();
+	it("denies every host for an empty declared list while a legacy manifest without a list stays unrestricted", () => {
+		expect(isDeclaredHostAllowed(new URL("http://api.example.com:8080/x"), [])).toBeFalse();
 		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), undefined)).toBeTrue();
 	});
 
@@ -231,6 +231,13 @@ describe("guardedPluginFetch", () => {
 
 	it("refuses a host outside the manifest's declared list", async () => {
 		await expect(guardedPluginFetch("http://undeclared.example/x", undefined, ["1.1.1.1"])).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.http.host_not_declared",
+		});
+	});
+
+	it("refuses every host when the manifest declares an empty host list", async () => {
+		await expect(guardedPluginFetch("http://1.1.1.1/media", undefined, [])).rejects.toMatchObject({
 			category: "forbidden",
 			code: "plugin.http.host_not_declared",
 		});

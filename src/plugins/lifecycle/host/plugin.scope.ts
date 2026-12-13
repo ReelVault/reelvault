@@ -100,7 +100,7 @@ export class PluginScope {
 	/** Set once teardown starts; every capability use after that is refused. */
 	private disposed = false;
 	private uiManifestData?: PluginUiManifest | undefined;
-	private httpHosts: readonly string[] = [];
+	private httpHosts: readonly string[] | undefined = undefined;
 	private quotas: PluginManifest["quotas"];
 	private pluginId?: string | undefined;
 	private runtimeDirectory?: string | undefined;
@@ -117,12 +117,16 @@ export class PluginScope {
 		this.declaredCapabilities = new Set(capabilities);
 	}
 
-	/** The outbound hosts a v2 manifest declares; an empty list leaves the fetch unrestricted by the manifest. */
-	setHttpHosts(hosts: readonly string[]): void {
+	/**
+	 * The outbound hosts the manifest declares. A v2 manifest without hosts sets
+	 * an empty list, which grants no host; `undefined` (a legacy v1 manifest, or
+	 * no declaration at all) leaves the fetch unrestricted by the manifest.
+	 */
+	setHttpHosts(hosts: readonly string[] | undefined): void {
 		this.httpHosts = hosts;
 	}
 
-	getHttpHosts(): readonly string[] {
+	getHttpHosts(): readonly string[] | undefined {
 		return this.httpHosts;
 	}
 

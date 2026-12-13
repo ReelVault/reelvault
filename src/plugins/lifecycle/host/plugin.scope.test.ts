@@ -335,9 +335,11 @@ describe("PluginScope accessors", () => {
 	});
 
 	test("carries the manifest's declared outbound hosts and quotas", () => {
-		expect(scope.getHttpHosts()).toEqual([]);
+		expect(scope.getHttpHosts()).toBeUndefined();
 		scope.setHttpHosts(["api.example"]);
 		expect(scope.getHttpHosts()).toEqual(["api.example"]);
+		scope.setHttpHosts(undefined);
+		expect(scope.getHttpHosts()).toBeUndefined();
 
 		expect(scope.getQuotas()).toBeUndefined();
 		scope.setQuotas({ storageBytes: 1024, httpRequestsPerMinute: 60 });
@@ -421,5 +423,36 @@ describe("PluginScope provider HTTP", () => {
 			category: "forbidden",
 			code: "plugin.http.host_not_declared",
 		});
+	});
+
+	test("a provider cannot fetch any host when its manifest declared an empty host list", async () => {
+		scope.setDeclaredCapabilities(["httpFetch"]);
+		scope.setHttpHosts([]);
+		scope.addProvider(providerFetching("https://api.example/catalog"));
+
+		await expect(scope.initializeProviders({})).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.http.host_not_declared",
+		});
+	});
+
+	test("a provider without declared hosts fetches through the legacy unrestricted path", async () => {
+		scope.setDeclaredCapabilities(["httpFetch"]);
+		let status = 0;
+		const fetchStub = stubMethod(globalThis, "fetch", () => Promise.resolve(new Response("ok")));
+		scope.addProvider({
+			...createProvider("legacy-fetcher"),
+			initialize: async ({ http }) => {
+				status = (await http("http://1.1.1.1/catalog")).status;
+			},
+		});
+
+		try {
+			await scope.initializeProviders({});
+		} finally {
+			fetchStub.restore();
+		}
+
+		expect(status).toBe(200);
 	});
 });

@@ -174,9 +174,14 @@ function parsedDeclaredHosts(declaredHosts: readonly string[]): Array<DeclaredHo
  * request's, while an omitted one keeps the documented any-scheme/any-port
  * meaning. The manifest validator guarantees the entry syntax; a malformed
  * entry that slips through simply grants nothing.
+ *
+ * Absent declarations (`undefined`, a legacy v1 manifest) keep the historical
+ * unrestricted read; an explicitly empty list — a v2 manifest that declared no
+ * hosts — grants nothing.
  */
 export function isDeclaredHostAllowed(url: URL, declaredHosts: readonly string[] | undefined): boolean {
-	if (declaredHosts === undefined || declaredHosts.length === 0) return true;
+	if (declaredHosts === undefined) return true;
+	if (declaredHosts.length === 0) return false;
 
 	const hostname = normalizeLower(url.hostname);
 	const protocol = url.protocol;
@@ -255,7 +260,7 @@ export function guardedPluginFetch(input: RequestInfo | URL, init?: RequestInit,
 export interface PluginHttpGate {
 	useCapability(capability: PluginCapabilityName): void;
 	getQuotas(): PluginManifest["quotas"];
-	getHttpHosts(): readonly string[];
+	getHttpHosts(): readonly string[] | undefined;
 }
 
 /**
