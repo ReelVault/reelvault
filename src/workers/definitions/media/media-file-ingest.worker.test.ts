@@ -212,6 +212,81 @@ describe("media-file-ingest worker", () => {
 	});
 });
 
+describe("media-file-ingest worker: threaded policy entries", () => {
+	test("threads the loaded library's recognition and NFO policy fields with inactive paths dropped", async () => {
+		const captured: unknown[] = [];
+		const library = createMockLibrary({
+			recognitionStrategy: "movies_first",
+			nfoLookupDepth: 4,
+			nfoCaseInsensitive: true,
+			paths: [
+				{
+					id: "path-1",
+					libraryId: "library-1",
+					stableKey: "stable-1",
+					path: "/media/movies",
+					isActive: true,
+					metadataStorageMode: null,
+					recognitionStrategy: "name_only",
+					nfoLookupDepth: 2,
+					nfoCaseInsensitive: false,
+					createdAt: new Date(0),
+					updatedAt: new Date(0),
+				},
+				{
+					id: "path-2",
+					libraryId: "library-1",
+					stableKey: "stable-2",
+					path: "/media/disabled",
+					isActive: false,
+					metadataStorageMode: null,
+					recognitionStrategy: "series_first",
+					createdAt: new Date(0),
+					updatedAt: new Date(0),
+				},
+			],
+		});
+		const dependencies: MediaFileIngestTaskDependencies = {
+			findLibrary: () => Promise.resolve(library),
+			processFile: (_type, _filePath, _skipExistingLookup, options) => {
+				captured.push(options?.pathPolicyEntries);
+
+				return Promise.resolve(createMockProcessedFile({ metadataId: "metadata-1" }));
+			},
+			upsertScanFinding: () => Promise.resolve(),
+			deleteScanFinding: () => Promise.resolve(),
+			createMediaFile: () => Promise.resolve({ mediaFile: { id: "media-1" }, created: true }),
+			findMediaByPaths: () => Promise.resolve([]),
+			saveSidecars: () => Promise.resolve(),
+			emitMediaDiscovered: () => Promise.resolve(),
+			emitMediaIdentified: () => Promise.resolve(),
+			enqueueAnalysis: () => Promise.resolve({ id: "analysis-1" }),
+			enqueueTrickplayGeneration: () => Promise.resolve({ id: "trickplay-1" }),
+		};
+
+		await expect(
+			ingestMediaFileTask({ libraryId: "library-1", libraryType: "movie", filePath: "/media/movies/movie.mkv" }, {}, dependencies),
+		).resolves.toMatchObject({ mediaFileId: "media-1", created: true });
+
+		expect(captured).toEqual([
+			[
+				{
+					id: "path-1",
+					libraryId: "library-1",
+					path: "/media/movies",
+					isActive: true,
+					recognitionStrategy: "name_only",
+					nfoLookupDepth: 2,
+					nfoCaseInsensitive: false,
+					libraryRecognitionStrategy: "movies_first",
+					libraryNfoLookupDepth: 4,
+					libraryNfoCaseInsensitive: true,
+				},
+			],
+		]);
+	});
+});
+
 describe("media-file-ingest worker: scan finding on failure", () => {
 	test("keeps the scan finding when the media file cannot be persisted", async () => {
 		const harness = createMultiEpisodeHarness();

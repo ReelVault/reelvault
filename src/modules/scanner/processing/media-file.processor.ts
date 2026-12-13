@@ -46,9 +46,14 @@ export interface ProcessRunOptions {
 	libraryPaths?: readonly string[] | undefined;
 	/**
 	 * Library-path policy entries the caller loaded once for the batch, threaded
-	 * into the NFO lookup so it pays no per-file policy query. A batch snapshot:
-	 * an admin policy change mid-scan applies to the next scan. Omit and the
-	 * processor loads the entries once for this file's NFO lookup.
+	 * into recognition and the NFO lookup so neither pays a per-file policy
+	 * query. A batch snapshot: an admin policy change mid-scan applies to the
+	 * next scan. Omit and recognition/NFO each load the entries per file.
+	 * Caveat: threaded entries are this library's paths only (the ingest worker
+	 * maps its loaded library), so with roots nested across libraries the
+	 * longest-match pick sees this library alone instead of every active
+	 * library — the same divergence the NFO lookup already accepted when its
+	 * entries were threaded.
 	 */
 	pathPolicyEntries?: readonly LibraryPathPolicies[] | undefined;
 }
@@ -250,7 +255,7 @@ class MediaFileProcessor {
 				return await this.processLocalVideo(filePath, fileName, signal, options.libraryPaths);
 			}
 
-			const recognition = await recognizeWithPluginHooks(filePath);
+			const recognition = await recognizeWithPluginHooks(filePath, options.pathPolicyEntries);
 			throwIfAborted(signal);
 			if (!recognition) {
 				this.logger.warn("Unknown file structure", { fileName });

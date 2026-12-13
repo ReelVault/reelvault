@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { insertLibraries, insertLibraryPaths } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { artworkPolicyForPath, nfoCaseInsensitiveForPath, nfoLookupDepthForPath, resolveDownloadsPolicy } from "./library-policy.service";
+import {
+	artworkPolicyForPath,
+	nfoCaseInsensitiveForPath,
+	nfoLookupDepthForPath,
+	recognitionStrategyForPath,
+	resolveDownloadsPolicy,
+	resolveRecognitionStrategy,
+} from "./library-policy.service";
 
-useTestDatabase();
+const db = useTestDatabase();
 
 afterEach(() => {
 	systemSettingsStore.clearRuntimeValues();
@@ -135,6 +143,101 @@ describe("nfoCaseInsensitiveForPath", () => {
 		];
 
 		expect(nfoCaseInsensitiveForPath(entries, "/media/film/movie.mkv")).toBe(false);
+	});
+});
+
+describe("recognitionStrategyForPath", () => {
+	test("a path-level movies_first strategy wins over a library-level auto strategy", () => {
+		const entries = [
+			{
+				id: "p1",
+				libraryId: "l1",
+				path: "/media",
+				isActive: true,
+				recognitionStrategy: "movies_first" as const,
+				libraryRecognitionStrategy: "auto" as const,
+			},
+		];
+
+		expect(recognitionStrategyForPath(entries, "/media/Series/Show/S01E01.mkv")).toBe("movies_first");
+	});
+
+	test("a library-level name_only strategy applies when the path strategy is unset", () => {
+		const entries = [{ id: "p1", libraryId: "l1", path: "/media", isActive: true, libraryRecognitionStrategy: "name_only" as const }];
+
+		expect(recognitionStrategyForPath(entries, "/media/Series/Show/S01E01.mkv")).toBe("name_only");
+	});
+
+	test("an explicit path-level inherit falls back to auto instead of the library strategy", () => {
+		const entries = [
+			{
+				id: "p1",
+				libraryId: "l1",
+				path: "/media",
+				isActive: true,
+				recognitionStrategy: "inherit" as const,
+				libraryRecognitionStrategy: "name_only" as const,
+			},
+		];
+
+		expect(recognitionStrategyForPath(entries, "/media/Series/Show/S01E01.mkv")).toBe("auto");
+	});
+
+	test("inherit at both levels, an unmatched path and no entries all fall back to auto", () => {
+		const entries = [
+			{
+				id: "p1",
+				libraryId: "l1",
+				path: "/media",
+				isActive: true,
+				recognitionStrategy: "inherit" as const,
+				libraryRecognitionStrategy: "inherit" as const,
+			},
+		];
+
+		expect(recognitionStrategyForPath(entries, "/media/Series/Show/S01E01.mkv")).toBe("auto");
+		expect(recognitionStrategyForPath(entries, "/elsewhere/S01E01.mkv")).toBe("auto");
+		expect(recognitionStrategyForPath([], "/media/Series/Show/S01E01.mkv")).toBe("auto");
+	});
+
+	test("the longest matching library path wins across nested roots", () => {
+		const entries = [
+			{ id: "p1", libraryId: "l1", path: "/media", isActive: true, recognitionStrategy: "auto" as const },
+			{ id: "p2", libraryId: "l2", path: "/media/tv", isActive: true, recognitionStrategy: "name_only" as const },
+		];
+
+		expect(recognitionStrategyForPath(entries, "/media/tv/Series/Show/S01E01.mkv")).toBe("name_only");
+		expect(recognitionStrategyForPath(entries, "/media/Series/Show/S01E01.mkv")).toBe("auto");
+	});
+});
+
+describe("resolveRecognitionStrategy", () => {
+	test("reads the strategy of the seeded active path when no entries are threaded", async () => {
+		await insertLibraries(db.client(), { id: "lib-1", name: "Movies", type: "movies", recognitionStrategy: null });
+		await insertLibraryPaths(db.client(), {
+			id: "path-1",
+			libraryId: "lib-1",
+			stableKey: "stable-1",
+			path: "/media",
+			isActive: true,
+			recognitionStrategy: "name_only",
+		});
+
+		await expect(resolveRecognitionStrategy("/media/Series/Show/S01E01.mkv")).resolves.toBe("name_only");
+	});
+
+	test("ignores a disabled path when no entries are threaded", async () => {
+		await insertLibraries(db.client(), { id: "lib-1", name: "Movies", type: "movies", recognitionStrategy: null });
+		await insertLibraryPaths(db.client(), {
+			id: "path-1",
+			libraryId: "lib-1",
+			stableKey: "stable-1",
+			path: "/media",
+			isActive: false,
+			recognitionStrategy: "name_only",
+		});
+
+		await expect(resolveRecognitionStrategy("/media/Series/Show/S01E01.mkv")).resolves.toBe("auto");
 	});
 });
 

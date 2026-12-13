@@ -1,5 +1,6 @@
 import type { MediaRecognitionCandidate } from "@reelvault/sdk/plugin";
-import { resolveRecognitionStrategy } from "@/services/policies/library-policy.service";
+import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
+import { recognitionStrategyForPath, resolveRecognitionStrategy } from "@/services/policies/library-policy.service";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -67,8 +68,16 @@ function createPathContext(filePath: string): PathContext | null {
  * candidate; a candidate a hook made invalid (wrong type, blank title, negative or
  * missing numbers) drops the recognition.
  */
-export async function recognizeWithPluginHooks(filePath: string): Promise<RecognitionResult | null> {
-	const strategy = await resolveRecognitionStrategy(filePath);
+export async function recognizeWithPluginHooks(
+	filePath: string,
+	pathPolicyEntries?: readonly LibraryPathPolicies[],
+): Promise<RecognitionResult | null> {
+	let strategy: RecognitionStrategyName;
+	if (pathPolicyEntries) {
+		strategy = recognitionStrategyForPath(pathPolicyEntries, filePath);
+	} else {
+		strategy = await resolveRecognitionStrategy(filePath);
+	}
 	const result = recognitionService.recognize(filePath, strategy);
 	if (!result) return null;
 

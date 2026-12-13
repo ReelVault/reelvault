@@ -121,8 +121,13 @@ export async function resolveMetadataRefreshPolicy(filePath: string): Promise<"a
 	return policy === "inherit" ? "auto" : policy;
 }
 
-export async function resolveRecognitionStrategy(filePath: string): Promise<"auto" | "movies_first" | "series_first" | "name_only"> {
-	const policy = await resolvePathPolicy<RecognitionStrategy>(
+/** Recognition strategy for one path against entries loaded once; a loaded-once failure reads as the auto fallback. */
+export function recognitionStrategyForPath(
+	entries: readonly LibraryPathPolicies[],
+	filePath: string,
+): "auto" | "movies_first" | "series_first" | "name_only" {
+	const policy = pickPathPolicy<RecognitionStrategy>(
+		entries,
 		filePath,
 		"auto",
 		(entry) => entry.recognitionStrategy,
@@ -130,6 +135,10 @@ export async function resolveRecognitionStrategy(filePath: string): Promise<"aut
 	);
 
 	return policy === "inherit" ? "auto" : policy;
+}
+
+export async function resolveRecognitionStrategy(filePath: string): Promise<"auto" | "movies_first" | "series_first" | "name_only"> {
+	return recognitionStrategyForPath(await loadPathPolicyEntries(), filePath);
 }
 
 /** Artwork policy for one path against entries loaded once; a loaded-once failure reads as the download fallback. */

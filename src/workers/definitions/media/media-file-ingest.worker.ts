@@ -72,12 +72,15 @@ async function recordIngestSkip(
 }
 
 /**
- * The NFO policy fields of this task's already-loaded library, in the shape the
- * locator resolves per file. Snapshot semantics: taken from the library as
- * loaded here, so a policy change after this load applies from the next scan.
- * Inactive paths are dropped, matching findActiveLibraryPaths.
+ * The policy fields of this task's already-loaded library, in the shape
+ * recognition and the NFO locator resolve per file. Snapshot semantics: taken
+ * from the library as loaded here, so a policy change after this load applies
+ * from the next scan. Inactive paths are dropped, matching
+ * findActiveLibraryPaths. This-library-only: with roots nested across
+ * libraries, the longest-match pick sees this library alone — the divergence
+ * the NFO threading already accepted.
  */
-function nfoPathPolicyEntries(library: LocalLibraryWithRelations): LibraryPathPolicies[] {
+function libraryPathPolicyEntries(library: LocalLibraryWithRelations): LibraryPathPolicies[] {
 	return library.paths
 		.filter((path) => path.isActive)
 		.map((path) => ({
@@ -85,8 +88,10 @@ function nfoPathPolicyEntries(library: LocalLibraryWithRelations): LibraryPathPo
 			libraryId: path.libraryId,
 			path: path.path,
 			isActive: path.isActive,
+			recognitionStrategy: path.recognitionStrategy ?? null,
 			nfoLookupDepth: path.nfoLookupDepth ?? null,
 			nfoCaseInsensitive: path.nfoCaseInsensitive ?? null,
+			libraryRecognitionStrategy: library.recognitionStrategy ?? null,
 			libraryNfoLookupDepth: library.nfoLookupDepth ?? null,
 			libraryNfoCaseInsensitive: library.nfoCaseInsensitive ?? null,
 		}));
@@ -109,7 +114,7 @@ export async function ingestMediaFileTask(
 			scheduling: taskScheduling,
 			libraryId: data.libraryId,
 			libraryPaths: library.paths.map((path) => path.path),
-			pathPolicyEntries: nfoPathPolicyEntries(library),
+			pathPolicyEntries: libraryPathPolicyEntries(library),
 		});
 		if (!mediaFile) {
 			if (data.fromFinding) await dependencies.deleteScanFinding(data.libraryId, data.filePath);

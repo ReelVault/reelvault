@@ -44,6 +44,18 @@ describe("recognition strategy orderings", () => {
 		});
 	});
 
+	test("recognizeWithPluginHooks reads the name_only strategy from threaded entries instead of the database", async () => {
+		mockModuleWithRealExports("@/services/policies/library-policy.service", {
+			resolveRecognitionStrategy: () => Promise.resolve("movies_first"),
+		});
+		const entries = [{ id: "p1", libraryId: "l1", path: "/media", isActive: true, recognitionStrategy: "name_only" as const }];
+
+		await expect(recognizeWithPluginHooks(EPISODE_PATH, entries)).resolves.toMatchObject({
+			type: "movie",
+			identity: { title: "S02E01" },
+		});
+	});
+
 	test("recognizeWithPluginHooks uses the strategy resolved for the media path", async () => {
 		mockModuleWithRealExports("@/services/policies/library-policy.service", {
 			resolveRecognitionStrategy: () => Promise.resolve("name_only"),

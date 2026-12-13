@@ -107,6 +107,20 @@ describe("mediaFileProcessor.process skip outcomes", () => {
 		});
 	});
 
+	test("reports type_mismatch when a threaded name_only entry recognizes an episode file as a movie", async () => {
+		const entries = [{ id: "p1", libraryId: "l1", path: "/media", isActive: true, recognitionStrategy: "name_only" as const }];
+
+		await expect(
+			mediaFileProcessor.process("tv_show", "/media/Series/Breaking Bad (2008)/Season 02/S02E01.mkv", true, {
+				pathPolicyEntries: entries,
+			}),
+		).resolves.toEqual({
+			skipReason: "type_mismatch",
+			fileName: "S02E01.mkv",
+		});
+		expect(checkMetadataCalls).toEqual([]);
+	});
+
 	test("reports no_metadata_match when metadata resolution yields no id", async () => {
 		stubPhysicalFile();
 		stubMetadata(() => undefined);
