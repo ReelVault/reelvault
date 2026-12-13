@@ -83,6 +83,12 @@ async function seedArtifactDirectly(ownerId: string, mediaFileId: string, artifa
 	return storageKey;
 }
 
+/** Writes one stored blob for adoptStored, without a row. */
+async function seedStoredBlob(storageKey: string, content: string): Promise<void> {
+	await mkdir(dirname(storedPath(storageKey)), { recursive: true });
+	await writeFile(storedPath(storageKey), content);
+}
+
 describe("mediaArtifactsService.write validation", () => {
 	test("rejects a non-object artifact payload", async () => {
 		await expect(mediaArtifactsService.write("core", malformed('"nope"'))).rejects.toMatchObject({
@@ -354,6 +360,66 @@ describe("mediaArtifactsService byte totals", () => {
 
 		await rm(storedPath(storageKey), { force: true });
 		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(10);
+	});
+});
+
+describe("mediaArtifactsService.adoptStored byte totals", () => {
+	test("re-adopting the same stored artifact leaves the owner's byte total at the stored bytes", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.adopt-retry";
+		const storageKey = `${mediaFileId}/adopt-retry-1`;
+		await seedStoredBlob(storageKey, "0123456789");
+		const spec = { id: "adopt-retry-1", mediaFileId, kind: "chapters" as const, contentType: "text/vtt", storageKey };
+
+		const first = await mediaArtifactsService.adoptStored(ownerId, [spec]);
+		const second = await mediaArtifactsService.adoptStored(ownerId, [spec]);
+
+		expect(first.map((artifact) => artifact.id)).toEqual(["adopt-retry-1"]);
+		expect(second).toEqual([]);
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(10);
+
+		const seenTotals: number[] = [];
+		await mediaArtifactsService.write(
+			ownerId,
+			{ mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("0123456789") },
+			{
+				assertWithinQuota: (_owner, bytesAfterWrite) => {
+					seenTotals.push(bytesAfterWrite);
+				},
+			},
+		);
+
+		// The re-adopted 10 bytes are still counted once, so the write reports 20, not 30.
+		expect(seenTotals).toEqual([20]);
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(20);
+	});
+
+	test("a partly re-adopted batch counts only the artifacts that were newly stored", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.adopt-partial";
+		const firstSpec = {
+			id: "adopt-partial-1",
+			mediaFileId,
+			kind: "chapters" as const,
+			contentType: "text/vtt",
+			storageKey: `${mediaFileId}/adopt-partial-1`,
+		};
+		const secondSpec = {
+			id: "adopt-partial-2",
+			mediaFileId,
+			kind: "chapters" as const,
+			contentType: "text/vtt",
+			storageKey: `${mediaFileId}/adopt-partial-2`,
+		};
+		await seedStoredBlob(firstSpec.storageKey, "0123456789");
+		await seedStoredBlob(secondSpec.storageKey, "0123456789");
+
+		await mediaArtifactsService.adoptStored(ownerId, [firstSpec]);
+		const second = await mediaArtifactsService.adoptStored(ownerId, [firstSpec, secondSpec]);
+
+		expect(second.map((artifact) => artifact.id)).toEqual(["adopt-partial-2"]);
+		expect((await storedArtifacts()).length).toBe(2);
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(20);
 	});
 });
 

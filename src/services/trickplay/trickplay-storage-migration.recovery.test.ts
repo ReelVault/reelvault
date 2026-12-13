@@ -343,3 +343,42 @@ test("recovers into sidecar storage beside the video", async () => {
 	expect(rows.every((row) => row.storageKey.startsWith("trickplay/sidecar/"))).toBe(true);
 	expect(await Bun.file(legacy.vtt).exists()).toBe(false);
 });
+
+test("an aborted recovery sweep drops the cached byte totals", async () => {
+	const libraryRoot = await mkdtemp(join(tmpdir(), "rv-trickplay-recover-abort-"));
+	cleanupPaths.push(libraryRoot);
+	const filePath = join(libraryRoot, "movie.mkv");
+	const mediaFileId = await seedCurrentMovie(filePath, "recover-abort-movie");
+	const oldMediaFileId = "abort-old-file-id";
+	const legacy = await seedLegacyGeneration(oldMediaFileId);
+	const backupPath = await writeLegacyBackup(
+		[{ id: oldMediaFileId, filePath, size: 1_000, mtimeMs: 1_700_000_000_000 }],
+		legacyArtifacts(oldMediaFileId),
+	);
+
+	// Warm the core owner's cached total at 0, then store an artifact outside the service.
+	expect(await mediaArtifactsService.getStoredBytes(CORE_ARTIFACTS_OWNER)).toBe(0);
+	const staleKey = `${mediaFileId}/stale-1`;
+	const staleDirectory = join(serverConfig.paths.artifacts, mediaFileId);
+	cleanupPaths.push(staleDirectory);
+	await mkdir(staleDirectory, { recursive: true });
+	await writeFile(join(serverConfig.paths.artifacts, staleKey), "0123456789");
+	await db.client().insert(schema.mediaArtifacts).values({
+		id: "stale-1",
+		stableKey: "stale-1",
+		mediaFileId,
+		pluginId: CORE_ARTIFACTS_OWNER,
+		kind: "chapters",
+		contentType: "text/vtt",
+		storageKey: staleKey,
+	});
+	expect(await mediaArtifactsService.getStoredBytes(CORE_ARTIFACTS_OWNER)).toBe(0);
+
+	await expect(recoverLegacyTrickplayGenerations({ backupPath, signal: AbortSignal.abort() })).rejects.toMatchObject({
+		name: "CancellationError",
+	});
+
+	// The aborted sweep invalidated the totals, so the stored 10 bytes are counted again.
+	expect(await mediaArtifactsService.getStoredBytes(CORE_ARTIFACTS_OWNER)).toBe(10);
+	expect(await Bun.file(legacy.vtt).exists()).toBe(true);
+});

@@ -380,9 +380,12 @@ export async function recoverLegacyTrickplayGenerations(options: TrickplayRecove
 		}
 	} finally {
 		backup.close();
+		// An aborted sweep rethrows out of the loop (and a failed generation
+		// deleted rows directly), so the totals must be dropped here, not only
+		// on the success path below.
+		mediaArtifactsService.invalidateByteTotals();
 	}
 
-	mediaArtifactsService.invalidateByteTotals();
 	const recovered = items.filter((item) => item.status === "recovered");
 
 	return {

@@ -202,6 +202,10 @@
 - **SFTP backup targets can no longer take the server down** — an early-exiting `sftp` client (bad host or key) settles the batch as unreachable instead of throwing an uncaught pipe error, transfers get a size-derived timeout instead of a fixed 30 s, retention hash-verifies the newest copy before pruning, and a retention run uses one SSH session instead of one per file.
 - **Identical CJK or emoji titles no longer score as unrelated** — bigram codes overflowed 32-bit integers for characters at or above U+8000, so the hash could never match them. Identical Korean, emoji and mixed titles now score 1 instead of 0 / 0.69 / 0.5; ASCII scores are bit-identical.
 
+### Fixes
+
+- **Re-adopting a stored artifact no longer inflates the owner's storage total** – 200 retries leave the total at its true 10 bytes instead of 2,010, so storage-budget rejections stop firing falsely; an aborted recovery sweep now also drops cached byte totals.
+
 ### Performance
 
 - **Streaming durations are read from the row instead of a 30-minute cache** – a direct duration write is visible immediately (previously stale up to 30 minutes) and eight scattered invalidation sites disappear; the read costs one indexed lookup (18 µs, stated).

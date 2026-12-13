@@ -232,6 +232,7 @@ class MediaArtifactsService {
 
 		return await this.writeLocks.runExclusive(ownerId, async () => {
 			let incomingBytes = 0;
+			const specSizesById = new Map<string, number>();
 			for (const spec of specs) {
 				if (!toArtifactKind(spec.kind)) {
 					throw new DomainError("validation", `Artifact owner '${ownerId}' adoption failed: invalid kind '${spec.kind}'.`, {
@@ -249,9 +250,11 @@ class MediaArtifactsService {
 					});
 				}
 				incomingBytes += stats.size;
+				if (!specSizesById.has(spec.id)) specSizesById.set(spec.id, stats.size);
 			}
 
-			const bytesAfterWrite = (await this.getStoredBytes(ownerId)) + incomingBytes;
+			const baseBytes = await this.getStoredBytes(ownerId);
+			const bytesAfterWrite = baseBytes + incomingBytes;
 			// awaits: sequential — the quota gate must pass before any row is inserted
 			await options?.assertWithinQuota?.(ownerId, bytesAfterWrite, incomingBytes, this.storagePath(specs[0]?.storageKey ?? ""));
 
@@ -267,7 +270,11 @@ class MediaArtifactsService {
 				})),
 				onConflict: "doNothing",
 			});
-			this.ownerByteTotals.set(ownerId, bytesAfterWrite);
+			// Only rows actually inserted added bytes: a retry/re-adopt whose rows
+			// already exist inserts nothing and must not inflate the cached total.
+			let insertedBytes = 0;
+			for (const row of rows) insertedBytes += specSizesById.get(row.id) ?? 0;
+			this.ownerByteTotals.set(ownerId, baseBytes + insertedBytes);
 			this.ownerKindCounts.clear();
 
 			return rows.map((row) => this.toPublicArtifact(row));
