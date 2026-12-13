@@ -201,7 +201,9 @@ describe("database mmap refresh via optimize", () => {
 
 		expect(pragmaValue(factory, "mmap_size")).toBe(67_108_864);
 	});
+});
 
+describe("database shutdown", () => {
 	// bun:sqlite tolerates a repeated close(), so "closes nothing again" is the invariant
 	// that distinguishes an idempotent shutdown from a merely unthrowing one.
 	test("a second shutdown closes nothing again", () => {
@@ -213,5 +215,47 @@ describe("database mmap refresh via optimize", () => {
 
 		expect(closeSpy).toHaveBeenCalledTimes(1);
 		closeSpy.mockRestore();
+	});
+
+	// A failed first close must neither skip the transaction connection nor
+	// consume the one shutdown: the retry closes both, and only then is a
+	// later shutdown a no-op. The close calls themselves are the invariant.
+	test("a failed first close still closes the transaction connection and allows a retry", async () => {
+		const factory = createFactory(1_024 * 1_024);
+		let txClient: Database | undefined;
+		await factory.transaction((tx) => {
+			txClient = tx.$client;
+
+			return Promise.resolve();
+		});
+		if (!txClient) throw new Error("Expected a transaction connection");
+		const failure = new Error("main connection close failed");
+		const mainClose = spyOn(factory.sqlite, "close").mockImplementationOnce(() => {
+			throw failure;
+		});
+		const txClose = spyOn(txClient, "close");
+
+		let caught: unknown;
+		try {
+			factory.shutdown();
+		} catch (error) {
+			caught = error;
+		}
+		const firstMainCloses = mainClose.mock.calls.length;
+		const firstTxCloses = txClose.mock.calls.length;
+		const retryResult = factory.shutdown();
+		const totalMainCloses = mainClose.mock.calls.length;
+		const totalTxCloses = txClose.mock.calls.length;
+		const thirdResult = factory.shutdown();
+		mainClose.mockRestore();
+		txClose.mockRestore();
+
+		expect(caught).toBe(failure);
+		expect(firstMainCloses).toBe(1);
+		expect(firstTxCloses).toBe(1);
+		expect(retryResult).toBeUndefined();
+		expect(totalMainCloses).toBe(2);
+		expect(totalTxCloses).toBe(2);
+		expect(thirdResult).toBeUndefined();
 	});
 });

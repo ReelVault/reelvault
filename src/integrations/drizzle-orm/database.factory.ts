@@ -152,7 +152,7 @@ export class DatabaseFactory {
 	private readonly memoryOverrideKiB: number | undefined;
 	private readonly databaseSizeOverrideBytes: number | undefined;
 	private txSqlite: Database | null = null;
-	/** Set before the connections close so a second `shutdown()` (e.g. a test helper's `afterEach` after a manual close) is a no-op. */
+	/** Set only once both connections have closed, so a failed `shutdown()` can be retried and a successful one is a no-op afterwards. */
 	private closed = false;
 	private txDb: DatabaseType | null = null;
 	private readonly als = new AsyncLocalStorage<TransactionContext>();
@@ -782,7 +782,6 @@ export class DatabaseFactory {
 
 	shutdown() {
 		if (this.closed) return;
-		this.closed = true;
 
 		try {
 			// SQLite's recommended shutdown hook: refreshes statistics for tables
@@ -792,8 +791,14 @@ export class DatabaseFactory {
 			// Never block shutdown on an optimization failure.
 		}
 
-		this.sqlite.close();
-		this.txSqlite?.close();
+		// Both connections are attempted even when the first close fails; `closed` is set only
+		// after both succeed, so a failed shutdown can be retried instead of abandoning one.
+		try {
+			this.sqlite.close();
+		} finally {
+			this.txSqlite?.close();
+		}
+		this.closed = true;
 	}
 
 	private configureConnection(connection: Database) {

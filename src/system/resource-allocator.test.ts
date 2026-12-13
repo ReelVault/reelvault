@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { resourceMetricsRepository } from "@/repositories/admin/resource-metrics.repository";
 import type { SystemPressure } from "@/system/server-rescue.service";
 import { stubMethod } from "../../tests/helpers/method-stub.helper";
 import { checkProperty, custom } from "../../tests/helpers/property.helper";
@@ -295,6 +296,53 @@ describe("ResourceAllocator shutdown", () => {
 		await initializing;
 
 		expect(allocator.getCurrentSnapshot()).toBeUndefined();
+		expect(allocator.getRecentAlerts()).toEqual([]);
+		expect(published).toEqual([]);
+	});
+
+	test("a snapshot flushed while shutdown begins is stored but raises no alert", async () => {
+		let releaseFlush: () => void = () => {
+			// Replaced by the gate promise's resolver below.
+		};
+		let signalFlushEntered: () => void = () => {
+			// Replaced by the gate promise's resolver below.
+		};
+		const flushGate = new Promise<void>((resolve) => {
+			releaseFlush = resolve;
+		});
+		const flushEntered = new Promise<void>((resolve) => {
+			signalFlushEntered = resolve;
+		});
+		let createCalls = 0;
+		stubs.push(
+			stubMethod(resourceMetricsRepository, "create", async () => {
+				createCalls++;
+				if (createCalls === 1) {
+					signalFlushEntered();
+					await flushGate;
+				}
+			}),
+		);
+
+		const allocator = allocatorWith(metricsAt(50, 96, 50));
+		const published: string[] = [];
+		allocator.registerAlertListener((alert) => {
+			published.push(alert.code);
+		});
+
+		systemSettingsStore.setRuntimeValue("system.resources.monitoringEnabled", true);
+		const initializing = allocator.initialize();
+		await flushEntered;
+
+		// Shutdown begins while the snapshot's flush is gated: its own forced
+		// flush is the second create, which resolves at once. Releasing the
+		// gate afterwards must not turn the stored snapshot into alerts.
+		const shuttingDown = allocator.shutdown();
+		releaseFlush();
+		await initializing;
+		await shuttingDown;
+
+		expect(allocator.getCurrentSnapshot()?.pressure).toBe("critical");
 		expect(allocator.getRecentAlerts()).toEqual([]);
 		expect(published).toEqual([]);
 	});
