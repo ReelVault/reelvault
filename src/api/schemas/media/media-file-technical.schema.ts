@@ -1,5 +1,6 @@
 import {
 	MediaFileAudioStreamSchema,
+	MediaFileByIdResponseSchema,
 	MediaFileVideoStreamSchema,
 	MediaFileWithRelationSchema,
 	PlaybackViewResponseSchema,
@@ -43,6 +44,16 @@ const mediaFileWithTechnicalStreams = t.Object({
 
 /** Media-file reads and playback view own these stream fields before the SDK contract catches up. */
 export const MediaFileWithTechnicalStreamsSchema = ProjectedResponseSchema(mediaFileWithTechnicalStreams);
+
+/** The by-id response: the SDK core-plus-includes shape, with streams in their technical form. */
+export const MediaFileByIdWithTechnicalStreamsSchema = ProjectedResponseSchema(
+	t.Object({
+		...MediaFileByIdResponseSchema.properties,
+		videoStreams: t.Optional(t.Array(videoStreamSchema)),
+		audioStreams: t.Optional(t.Array(audioStreamSchema)),
+		subtitles: t.Optional(t.Array(subtitleEntityWithFlags)),
+	}),
+);
 
 /** The player's initial payload: full file rows plus the server-only subtitle flags. */
 export const PlaybackViewWithTechnicalStreamsSchema = t.Object({

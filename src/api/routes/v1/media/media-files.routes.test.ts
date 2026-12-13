@@ -3,12 +3,14 @@ import { Elysia } from "elysia";
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
+import { insertPlaybackProgress } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { mediaFilesRoutes } from "./media-files.routes";
 
@@ -53,7 +55,7 @@ test("the media file response exposes the probed color range of each video strea
 		]);
 
 	const response = await app.handle(
-		new Request(`http://localhost/media-files/${mediaFileId}?fields=videoStreams`, {
+		new Request(`http://localhost/media-files/${mediaFileId}?include=streams&fields=videoStreams`, {
 			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
 		}),
 	);
@@ -95,4 +97,143 @@ test("a repeated media-files list is served from the short response cache until 
 	invalidateResponseBodies();
 	await list();
 	expect(listReads).toBe(2);
+});
+
+function mediaFileRequest(mediaFileId: string, query = ""): Request {
+	return new Request(`http://localhost/media-files/${mediaFileId}${query}`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
+interface MediaFileBody {
+	id: string;
+	fileName: string;
+	state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
+	actions?: { play?: { allowed: boolean }; edit?: { allowed: boolean; reason?: string } };
+	videoStreams?: Array<{ codecName: string }>;
+	audioStreams?: Array<{ codecName: string }>;
+	subtitles?: unknown[];
+	artifacts?: Array<{ id: string; pluginId: string; kind: string; contentType: string }>;
+	chapters?: Array<{ title: string | null; startSeconds: number; endSeconds: number; index: number }>;
+}
+
+test("a media file answers exactly its core row without streams, artifacts, chapters, state or actions", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/core-only.mkv");
+	await client().insert(schema.mediaFileVideoStreams).values({ mediaFileId, index: 0, codecName: "h264", width: 1920, height: 1080 });
+
+	const response = await app.handle(mediaFileRequest(mediaFileId));
+	const body = (await response.json()) as MediaFileBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe(
+		"bitRate,createdAt,duration,edition,episodeId,fileName,filePath,formatName,id,isDefault,isEnabled,libraryId,metadataId,movieId,qualityTag,size,source,sourceMtimeMs,updatedAt",
+	);
+	expect(body.fileName).toBe("core-only.mkv");
+});
+
+test("include=streams adds only the file's video, audio and subtitle tracks", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/with-streams.mkv");
+	await client().insert(schema.mediaFileVideoStreams).values({ mediaFileId, index: 0, codecName: "h264", width: 1920, height: 1080 });
+	await client().insert(schema.mediaFileAudioStreams).values({ mediaFileId, index: 1, codecName: "aac", channels: 2 });
+
+	const response = await app.handle(mediaFileRequest(mediaFileId, "?include=streams"));
+	const body = (await response.json()) as MediaFileBody;
+
+	expect(response.status).toBe(200);
+	expect(body.videoStreams?.map((stream) => stream.codecName)).toEqual(["h264"]);
+	expect(body.audioStreams?.map((stream) => stream.codecName)).toEqual(["aac"]);
+	expect(body.subtitles).toEqual([]);
+	expect(body).not.toHaveProperty("library");
+	expect(body).not.toHaveProperty("artifacts");
+	expect(body).not.toHaveProperty("chapters");
+	expect(body).not.toHaveProperty("state");
+	expect(body).not.toHaveProperty("actions");
+});
+
+test("include=actions adds the play decision and refuses editing without the permission", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/with-actions.mkv");
+
+	const response = await app.handle(mediaFileRequest(mediaFileId, "?include=actions"));
+	const body = (await response.json()) as MediaFileBody;
+
+	expect(response.status).toBe(200);
+	expect(body.actions?.play).toEqual({ allowed: true });
+	expect(body.actions?.edit?.allowed).toBe(false);
+	expect(body.actions?.edit?.reason).toBe("permission.denied");
+	expect(body).not.toHaveProperty("videoStreams");
+	expect(body).not.toHaveProperty("state");
+});
+
+test("include=state adds the title's in-progress state at half the movie", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/with-state.mkv");
+	await insertPlaybackProgress(client(), { profileId: "profile-1", mediaFileId, position: 500, duration: 1000, completed: false });
+
+	const response = await app.handle(mediaFileRequest(mediaFileId, "?include=state"));
+	const body = (await response.json()) as MediaFileBody;
+
+	expect(response.status).toBe(200);
+	expect(body.state).toEqual({ inWatchlist: false, status: "in_progress", progressPercent: 50 });
+	expect(body).not.toHaveProperty("videoStreams");
+	expect(body).not.toHaveProperty("actions");
+});
+
+test("include=chapters adds only the file's container chapters in playback order", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/with-chapters.mkv");
+	await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, [
+		{ title: "Second", startSeconds: 600, endSeconds: 1200, index: 1 },
+		{ title: "First", startSeconds: 0, endSeconds: 600, index: 0 },
+	]);
+
+	const response = await app.handle(mediaFileRequest(mediaFileId, "?include=chapters"));
+	const body = (await response.json()) as MediaFileBody;
+
+	expect(response.status).toBe(200);
+	expect(body.chapters?.map((chapter) => ({ title: chapter.title, startSeconds: chapter.startSeconds }))).toEqual([
+		{ title: "First", startSeconds: 0 },
+		{ title: "Second", startSeconds: 600 },
+	]);
+	expect(body).not.toHaveProperty("artifacts");
+	expect(body).not.toHaveProperty("videoStreams");
+});
+
+test("include=artifacts adds only the file's generated artifacts", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/with-artifacts.mkv");
+	await client()
+		.insert(schema.mediaArtifacts)
+		.values({
+			id: "artifact-1",
+			stableKey: "artifact-1",
+			mediaFileId,
+			pluginId: "core",
+			kind: "trickplay",
+			contentType: "image/webp",
+			storageKey: `${mediaFileId}/artifact-1`,
+		});
+
+	const response = await app.handle(mediaFileRequest(mediaFileId, "?include=artifacts"));
+	const body = (await response.json()) as MediaFileBody;
+
+	expect(response.status).toBe(200);
+	expect(body.artifacts?.map((artifact) => ({ id: artifact.id, pluginId: artifact.pluginId, kind: artifact.kind }))).toEqual([
+		{ id: "artifact-1", pluginId: "core", kind: "trickplay" },
+	]);
+	expect(body).not.toHaveProperty("chapters");
+	expect(body).not.toHaveProperty("videoStreams");
+});
+
+test("an unknown include name is refused with validation.invalid_include", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/unknown-include.mkv");
+
+	const response = await app.handle(mediaFileRequest(mediaFileId, "?include=secrets"));
+	const body = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(400);
+	expect(body.code).toBe("validation.invalid_include");
 });

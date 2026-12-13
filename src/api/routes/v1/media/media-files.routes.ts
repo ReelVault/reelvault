@@ -11,6 +11,7 @@ import {
 	MediaFileSortingSchema,
 	MediaMarkerFiltersSchema,
 	MediaMarkerSchema,
+	type MetadataState,
 	OperationQueuedResponseSchema,
 	PaginatedResponseSchema,
 	PlaybackArtifactSchema,
@@ -23,16 +24,101 @@ import { LIBRARY_REFRESH_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { BinaryResponseSchema, ClampedNumeric, commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import {
+	BinaryResponseSchema,
+	ClampedNumeric,
+	commonModel,
+	FieldsSchema,
+	listQuerySchema,
+	ROUTE_ERRORS,
+} from "@/api/schemas/common/common.schema";
 import { MediaFileArtifactParams, MediaFileIdParams } from "@/api/schemas/common/route-params.schema";
-import { MediaFileWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
+import {
+	MediaFileByIdWithTechnicalStreamsSchema,
+	MediaFileWithTechnicalStreamsSchema,
+} from "@/api/schemas/media/media-file-technical.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
+import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
+import { isRecord } from "@/utils/types/type.utils";
+
+const MEDIA_FILE_INCLUDES = ["state", "actions", "streams", "artifacts", "chapters"] as const;
+const MEDIA_FILE_INCLUDE_NAMES: ReadonlySet<string> = new Set(MEDIA_FILE_INCLUDES);
+
+/** The relation keys the by-id read loads that ride only under `include=streams` (plus the stream counts a projection may add). */
+const STREAM_KEYS = ["videoStreams", "audioStreams", "subtitles", "audioStreamCount", "subtitleCount"] as const;
+
+const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+
+/**
+ * `GET /:mediaFileId` query: `fields` plus `include` with at most five names. The
+ * names themselves are checked by the handler against `MEDIA_FILE_INCLUDES`, so an
+ * unknown one answers `validation.invalid_include` instead of a schema error.
+ */
+const MediaFileByIdQuerySchema = t.Composite([
+	FieldsSchema,
+	t.Object({
+		include: t.Optional(
+			t.Union([
+				t.String({
+					minLength: 1,
+					maxLength: MEDIA_FILE_INCLUDES.length * 64 + (MEDIA_FILE_INCLUDES.length - 1),
+					pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${MEDIA_FILE_INCLUDES.length - 1}}$`,
+				}),
+				t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), { maxItems: MEDIA_FILE_INCLUDES.length }),
+			]),
+		),
+	}),
+]);
+
+function stringField(entity: unknown, key: string): string | undefined {
+	if (!isRecord(entity)) return undefined;
+
+	const value = entity[key];
+
+	return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * The active profile's state of the file's title — the same `state` a title
+ * carries — read from the file's `metadataId`. Without a profile (or a
+ * projection that dropped `metadataId`) no state can be reported.
+ */
+async function mediaFileState(entity: unknown, profileId: string | undefined): Promise<MetadataState | undefined> {
+	if (profileId === undefined) return undefined;
+
+	const metadataId = stringField(entity, "metadataId");
+	if (metadataId === undefined) return undefined;
+
+	const page = await withMetadataState({ data: [{ id: metadataId }] }, profileId);
+
+	return page.data[0]?.state;
+}
+
+/** The fragments the by-id read does not already carry: artifacts, chapters and state, each only when asked for. */
+async function mediaFileFragments(
+	mediaFileId: string,
+	entity: unknown,
+	included: ReadonlySet<string>,
+	profileId: string | undefined,
+): Promise<Record<string, unknown>> {
+	const fragment: Record<string, unknown> = {};
+
+	if (included.has("artifacts")) fragment.artifacts = await mediaService.listArtifacts(mediaFileId);
+	if (included.has("chapters")) fragment.chapters = await mediaService.listChapters(mediaFileId);
+	if (included.has("state")) {
+		const state = await mediaFileState(entity, profileId);
+
+		if (state !== undefined) fragment.state = state;
+	}
+
+	return fragment;
+}
 
 export const mediaFilesRoutes = new Elysia({
 	prefix: "/media-files",
@@ -43,6 +129,7 @@ export const mediaFilesRoutes = new Elysia({
 	.model({
 		// Keep requested relation fields (e.g. audioStreams, colorRange) in the serialized response.
 		"media-file.schema": MediaFileWithTechnicalStreamsSchema,
+		"media-file.by-id.schema": MediaFileByIdWithTechnicalStreamsSchema,
 		"media-files.paginated.schema": PaginatedResponseSchema(MediaFileWithTechnicalStreamsSchema),
 		"media-files.create.body": CreateMediaFileSchema,
 		"media-files.update.body": UpdateMediaFileSchema,
@@ -251,16 +338,39 @@ export const mediaFilesRoutes = new Elysia({
 	.get(
 		"/:mediaFileId",
 		async ({ params, query, user, profile }) => {
-			await assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId);
+			const included = parseMetadataIncludes(query.include, MEDIA_FILE_INCLUDE_NAMES);
 
-			return await mediaService.getById(params.mediaFileId, query, toResourceActionContext(user, profile, serverCapabilitiesService.get()));
+			// awaits: sequential — visibility is checked before the file and its fragments are read
+			await assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId);
+			const entity = await mediaService.getById(
+				params.mediaFileId,
+				query,
+				toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+			);
+
+			if (!isRecord(entity)) return entity;
+
+			// The service read keeps its full relation shape for every other caller; this
+			// route alone answers the core row, restoring each fragment only on request.
+			const result: Record<string, unknown> = { ...entity };
+
+			Reflect.deleteProperty(result, "library");
+			if (!included.has("streams")) {
+				for (const key of STREAM_KEYS) Reflect.deleteProperty(result, key);
+			}
+			if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
+
+			const fragments = await mediaFileFragments(params.mediaFileId, entity, included, profile?.id);
+
+			return { ...result, ...fragments };
 		},
 		{
 			params: MediaFileIdParams,
-			query: "fields.schema",
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "media-file.schema" },
+			query: MediaFileByIdQuerySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "media-file.by-id.schema" },
 			detail: {
-				description: "Retrieve technical details about a specific media file by its ID.",
+				description:
+					"Retrieve technical details about a specific media file by its ID. The response is the media file row by default; `fields` projects the row, and `include` adds its video, audio and subtitle tracks (`streams`), its generated artifacts (`artifacts`), its container chapters (`chapters`), the active profile's title state (`state`) or the actions the caller may run (`actions`). An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)
