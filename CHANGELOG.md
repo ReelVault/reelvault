@@ -21,6 +21,7 @@
 - **The title playback progress projects its fields** - `GET /me/playback-progress` accepts `fields`, so a client asks for just the progress keys it shows; without it the aggregate is unchanged.
 - **One download job projects its fields** - `GET /me/downloads/:jobId` accepts `fields`, so a client asks for just the job columns it shows; without it the job is unchanged.
 - **The title list is core by default** - `GET /metadata` returns the core row and adds images, genres, state or actions only when `include` asks for them.
+- **The people list is core by default** - `GET /people` returns each person row and adds the image only when `include` asks for it.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
 - **The watchlist reports its per-type totals** - `GET /me/watchlist` carries `counts` with the movie and show totals of the filtered list.

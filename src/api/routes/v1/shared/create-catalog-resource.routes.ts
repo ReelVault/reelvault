@@ -70,6 +70,23 @@ export interface DetailIncludes {
 	augment: (entity: unknown, included: ReadonlySet<string>, context: DetailIncludeContext) => Promise<Record<string, unknown>>;
 }
 
+/**
+ * Opt-in fragments for the list route: the route accepts `include`, an unknown
+ * name answers 400 `validation.invalid_include`, and each row is pruned and
+ * augmented like the by-id route. Resources that do not declare this keep the
+ * plain list query and the full-row list model.
+ */
+export interface ListIncludes {
+	/** The `include` names the list route accepts. */
+	names: readonly string[];
+	/** Entity keys removed from each row unless the matching include was asked for. */
+	prune?: readonly string[] | undefined;
+	/** List-row response schema (core plus the optional fragments) replacing `entity` for the list read. */
+	response: TSchema;
+	/** The fragments to merge into each pruned row for the includes that were asked for. */
+	augment?: ((row: unknown, included: ReadonlySet<string>, context: DetailIncludeContext) => Promise<Record<string, unknown>>) | undefined;
+}
+
 export interface CatalogResourceRoutesOptions<TFilters extends TSchema, TSorting extends TSchema> {
 	prefix: string;
 	tag: string;
@@ -83,31 +100,66 @@ export interface CatalogResourceRoutesOptions<TFilters extends TSchema, TSorting
 	cacheMaxAge: { list: number; detail: number };
 	descriptions: { list: string; detail: string };
 	detailIncludes?: DetailIncludes | undefined;
+	listIncludes?: ListIncludes | undefined;
 }
 
 const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
 
 /**
- * The by-id query of a resource with detail includes: `fields` plus `include`
- * with at most as many names as the resource declares. The names themselves are
- * checked by the handler, so an unknown one answers `validation.invalid_include`
- * instead of a schema error.
+ * The `include` field of a resource with includes: at most as many names as
+ * the resource declares. The names themselves are checked by the handler, so
+ * an unknown one answers `validation.invalid_include` instead of a schema error.
  */
-function detailIncludeQuerySchema(names: readonly string[]) {
+function includeObjectSchema(names: readonly string[]) {
 	const maxNames = Math.max(1, names.length);
 	const maxLength = maxNames * 64 + (maxNames - 1);
 
-	return t.Composite([
-		FieldsSchema,
-		t.Object({
-			include: t.Optional(
-				t.Union([
-					t.String({ minLength: 1, maxLength, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${maxNames - 1}}$` }),
-					t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), { maxItems: maxNames }),
-				]),
-			),
-		}),
-	]);
+	return t.Object({
+		include: t.Optional(
+			t.Union([
+				t.String({ minLength: 1, maxLength, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${maxNames - 1}}$` }),
+				t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), { maxItems: maxNames }),
+			]),
+		),
+	});
+}
+
+/** The by-id query of a resource with detail includes: `fields` plus `include`. */
+function detailIncludeQuerySchema(names: readonly string[]) {
+	return t.Composite([FieldsSchema, includeObjectSchema(names)]);
+}
+
+/** The list query of a resource with list includes: the cursor list query plus `include`. */
+function listIncludeQuerySchema<TFilters extends TSchema, TSorting extends TSchema>(
+	names: readonly string[],
+	filters: TFilters,
+	sorting: TSorting,
+) {
+	return t.Composite([cursorListQuerySchema({ filters, sorting }), includeObjectSchema(names)]);
+}
+
+/** Prunes one entity row and merges the fragments its includes asked for. */
+async function withRowIncludes(
+	row: Record<string, unknown>,
+	includes: {
+		prune?: readonly string[] | undefined;
+		augment?:
+			| ((row: unknown, included: ReadonlySet<string>, context: DetailIncludeContext) => Promise<Record<string, unknown>>)
+			| undefined;
+	},
+	included: ReadonlySet<string>,
+	context: DetailIncludeContext,
+): Promise<Record<string, unknown>> {
+	const base: Record<string, unknown> = { ...row };
+	for (const key of includes.prune ?? []) {
+		if (!included.has(key)) Reflect.deleteProperty(base, key);
+	}
+	let fragments: Record<string, unknown> = {};
+	if (includes.augment) {
+		fragments = await includes.augment(row, included, context);
+	}
+
+	return { ...base, ...fragments };
 }
 
 /** The raw `include` value of a detail query, narrowed without assuming the route's inferred query type. */
@@ -136,21 +188,46 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 	const detailIncludes = options.detailIncludes;
 	const detailIncludeNames = detailIncludes ? new Set(detailIncludes.names) : undefined;
 	const detailIncludeQuery = detailIncludes ? detailIncludeQuerySchema(detailIncludes.names) : undefined;
+	const listIncludes = options.listIncludes;
+	const listIncludeNames = listIncludes ? new Set(listIncludes.names) : undefined;
+	const listIncludeQuery = listIncludes ? listIncludeQuerySchema(listIncludes.names, options.filters, options.sorting) : undefined;
 
 	return new Elysia({ prefix: options.prefix, tags: [options.tag] })
 		.use(commonModel)
 		.use(authMiddleware)
 		.model({
 			[detailModel]: ProjectedResponseSchema(detailIncludes?.response ?? options.entity),
-			[paginatedModel]: PaginatedResponseSchema(ProjectedResponseSchema(options.entity)),
+			[paginatedModel]: PaginatedResponseSchema(ProjectedResponseSchema(listIncludes?.response ?? options.entity)),
 		})
 		.guard({ auth: true })
-		.get("/", async ({ query }) => await options.service.getAll(query), {
-			query: cursorListQuerySchema({ filters: options.filters, sorting: options.sorting }),
-			response: { ...ROUTE_ERRORS.AUTH, 200: paginatedModel },
-			...cached({ maxAge: options.cacheMaxAge.list, private: true }),
-			detail: { description: options.descriptions.list },
-		})
+		.get(
+			"/",
+			async ({ query, user, profile }) => {
+				if (!listIncludes) return await options.service.getAll(query);
+
+				const included = parseMetadataIncludes(includeNamesOf(query), listIncludeNames);
+				const page = await options.service.getAll(query);
+				if (!(isRecord(page) && Array.isArray(page.data))) return page;
+
+				const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
+				const context: DetailIncludeContext = { profileId: profile?.id, actionContext };
+				const data = await Promise.all(
+					page.data.map(async (row: unknown) => {
+						if (!isRecord(row)) return row;
+
+						return await withRowIncludes(row, listIncludes, included, context);
+					}),
+				);
+
+				return { ...page, data };
+			},
+			{
+				query: listIncludeQuery ?? cursorListQuerySchema({ filters: options.filters, sorting: options.sorting }),
+				response: { ...(listIncludes ? ROUTE_ERRORS.VALIDATED : ROUTE_ERRORS.AUTH), 200: paginatedModel },
+				...cached({ maxAge: options.cacheMaxAge.list, private: true }),
+				detail: { description: options.descriptions.list },
+			},
+		)
 		.get(
 			`/:${paramKey}`,
 			async ({ params, query, user, profile }) => {
@@ -162,13 +239,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 
 				if (!detailIncludes || included === undefined || !isRecord(entity)) return entity;
 
-				const base: Record<string, unknown> = { ...entity };
-				for (const key of detailIncludes.prune ?? []) {
-					if (!included.has(key)) Reflect.deleteProperty(base, key);
-				}
-				const fragments = await detailIncludes.augment(entity, included, { profileId: profile?.id, actionContext });
-
-				return { ...base, ...fragments };
+				return await withRowIncludes(entity, detailIncludes, included, { profileId: profile?.id, actionContext });
 			},
 			{
 				params: options.params,

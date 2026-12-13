@@ -29,6 +29,12 @@ function personRequest(personId = "p-1", query = ""): Request {
 	});
 }
 
+function peopleRequest(query = ""): Request {
+	return new Request(`http://localhost/people${query}`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
 interface PersonBody {
 	id: string;
 	name: string;
@@ -70,6 +76,52 @@ test("an unknown include name is refused with validation.invalid_include", async
 	stubSignedInSession("user-1");
 
 	const response = await app.handle(personRequest("p-1", "?include=secrets"));
+	const body = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(400);
+	expect(body.code).toBe("validation.invalid_include");
+});
+
+test("a person in the list answers exactly its core row without the image", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(peopleRequest());
+	const body = (await response.json()) as { data: PersonBody[] };
+
+	expect(response.status).toBe(200);
+	expect(body.data.length).toBe(1);
+	expect(
+		Object.keys(body.data[0] ?? {})
+			.toSorted()
+			.join(","),
+	).toBe("biography,birthday,createdAt,gender,id,imageId,knownCredits,name,popularity,stableKey,updatedAt");
+	expect(body.data[0]?.id).toBe("p-1");
+	expect(body.data[0]?.name).toBe("Ann");
+	expect(body.data[0]?.imageId).toBe("img-1");
+});
+
+test("include=image adds exactly the person's image to each list row", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(peopleRequest("?include=image"));
+	const body = (await response.json()) as { data: PersonBody[] };
+
+	expect(response.status).toBe(200);
+	expect(body.data.length).toBe(1);
+	expect(
+		Object.keys(body.data[0] ?? {})
+			.toSorted()
+			.join(","),
+	).toBe("biography,birthday,createdAt,gender,id,image,imageId,knownCredits,name,popularity,stableKey,updatedAt");
+	expect(body.data[0]?.image?.id).toBe("img-1");
+	expect(body.data[0]?.image?.localPath).toBe("/img/ann.jpg");
+	expect(body.data[0]?.image?.contentType).toBe("image/jpeg");
+});
+
+test("an unknown list include name is refused with validation.invalid_include", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(peopleRequest("?include=secrets"));
 	const body = (await response.json()) as { code: string };
 
 	expect(response.status).toBe(400);
