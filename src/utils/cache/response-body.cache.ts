@@ -39,6 +39,18 @@ const RESPONSE_BODY_CACHE_MAX_TOTAL_BYTES = 128 * MIB;
  */
 const RESPONSE_BODY_HEAP_FACTOR_NUMERATOR = 11;
 const RESPONSE_BODY_HEAP_FACTOR_DENOMINATOR = 10;
+/**
+ * Fixed heap per entry beyond its bytes: the cache-entry and body objects, the
+ * byte-array and variants-map wrappers, the etag, and a typical retained key
+ * (path+query+cookie, held by the cache map, the entry and the profile index).
+ * Measured retention of a 220-byte body is ~790 B with a ~200-char key and
+ * ~600 B with a 16-char key — ~360 B of structures plus ~1 B per key character.
+ * `weigh` receives only the value, so the key's own length cannot be charged
+ * without changing `MemoryCache`'s weigh signature for every cache; this fixed
+ * allowance covers the structures plus a typical key instead of under-weighing
+ * tiny entries several-fold.
+ */
+const RESPONSE_BODY_ENTRY_OVERHEAD_BYTES = 512;
 /** Entry-count safety net for many small bodies; the byte budget is the real limit. */
 const RESPONSE_BODY_CACHE_MAX_ENTRIES = 8192;
 
@@ -84,7 +96,10 @@ export function weighResponseBody(entry: CachedResponseBody): number {
 	let encodedBytes = 0;
 	for (const variant of entry.encoded.values()) encodedBytes += variant.byteLength;
 
-	return Math.ceil(((entry.bodyByteLength + encodedBytes) * RESPONSE_BODY_HEAP_FACTOR_NUMERATOR) / RESPONSE_BODY_HEAP_FACTOR_DENOMINATOR);
+	return (
+		RESPONSE_BODY_ENTRY_OVERHEAD_BYTES +
+		Math.ceil(((entry.bodyByteLength + encodedBytes) * RESPONSE_BODY_HEAP_FACTOR_NUMERATOR) / RESPONSE_BODY_HEAP_FACTOR_DENOMINATOR)
+	);
 }
 
 export function responseBodyCacheBudget(resources: Pick<SystemResourcesService, "getRamScaled">): number {

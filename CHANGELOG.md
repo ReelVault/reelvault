@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Cached response bodies are weighed with their per-entry overhead** – tiny-entry heap at a 1 MiB cap **3.95 → 1.34 MB** (−66%), with identical bodies and eviction order.
 - **Five name and title caches scale their caps with RAM** – **−5.47 MiB** heap at 1 GiB (15.39 → 9.92 MiB), with identical values and the 2 GiB behavior unchanged.
 - **Three listing caches scale their budget with RAM** – 4 MiB at 1 GiB instead of 8: **~11.8 MiB** of real heap saved when full, with byte-identical behavior on large hosts.
 - **Discover vectors are weighed at their real size** – the cache now holds **7.7 MiB** of real heap where it held 16.9 MiB at the same budget, with identical recommendations.

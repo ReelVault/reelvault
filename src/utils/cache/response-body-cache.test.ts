@@ -229,14 +229,34 @@ describe("response body byte budget", () => {
 			encoded: new Map([["gzip", new Uint8Array(200)]]),
 		};
 
-		// (100 body bytes + 200 variant bytes) at the 11/10 heap factor.
-		expect(weighResponseBody(withVariants)).toBe(330);
-		expect(weighResponseBody({ ...withVariants, encoded: new Map() })).toBe(110);
+		// (100 body bytes + 200 variant bytes) at the 11/10 heap factor, plus the 512-byte per-entry charge.
+		expect(weighResponseBody(withVariants)).toBe(842);
+		expect(weighResponseBody({ ...withVariants, encoded: new Map() })).toBe(622);
+	});
+
+	test("charges a fixed per-entry overhead on top of the byte charge", () => {
+		const weigh = (bodyByteLength: number, encoded: Map<string, Uint8Array<ArrayBuffer>>): number =>
+			weighResponseBody({ etag: "e", body: new Uint8Array(bodyByteLength), bodyByteLength, expiresAt: Date.now() + 60_000, encoded });
+
+		// An empty body still retains its entry, wrappers and key: only the fixed charge remains.
+		expect(weigh(0, new Map())).toBe(512);
+		expect(weigh(2, new Map())).toBe(515);
+		expect(weigh(220, new Map())).toBe(754);
+		// (100 + 200 + 50) bytes at 11/10 is 385, plus the same fixed charge — the charge does not scale with variants.
+		expect(
+			weigh(
+				100,
+				new Map([
+					["gzip", new Uint8Array(200)],
+					["br", new Uint8Array(50)],
+				]),
+			),
+		).toBe(897);
 	});
 
 	test("evicts the oldest body once compressed variants spend the byte budget", () => {
-		// Each entry weighs (100 + 200) * 11/10 = 330, so a 500 budget holds only one.
-		const cache = createResponseBodyCache({ maxWeight: 500, name: "api.responseBody.eviction-test" });
+		// Each entry weighs (100 + 200) * 11/10 + 512 = 842, so a 900 budget holds only one.
+		const cache = createResponseBodyCache({ maxWeight: 900, name: "api.responseBody.eviction-test" });
 		const body = new TextEncoder().encode("x".repeat(100));
 		const variants = (name: string) => new Map([[name, new Uint8Array(200)]]);
 		cache.set("first", { etag: "first", body, bodyByteLength: 100, expiresAt: Date.now() + 60_000, encoded: variants("gzip") });
