@@ -27,6 +27,8 @@ export interface LibraryScanResults {
 	summary: { total: number; analyzed: number; changed: number; skipped: number };
 	/** Only set when the per-library deadline stopped the scan before its queues were drained. */
 	timedOut?: boolean | undefined;
+	/** Roots whose listing was incomplete (timeout/walk/stat failure); only set when the scan was partial. */
+	incompleteRoots?: string[] | undefined;
 	elapsedMs?: number | undefined;
 }
 
@@ -62,6 +64,8 @@ export interface ScanEnqueueState {
 	changedMediaFileIds: string[];
 	unchangedFilePaths: string[];
 	removedFilePaths: string[];
+	/** Roots the discovery could not fully list; findings under them survive pruning. */
+	incompleteRoots: string[];
 	ingestCursor: number;
 	refreshCursor: number;
 	/** Shared with the task so a terminal phase carries the last persisted counters. */
@@ -86,6 +90,7 @@ export interface LibraryScanTaskDependencies {
 		changedMediaFileIds: string[];
 		unchangedFilePaths: string[];
 		removedFilePaths: string[];
+		incompleteRoots: string[];
 	}>;
 	/** Live scan mode (default: the `scanning.scanMode` setting). */
 	getScanMode(): ScanMode;

@@ -119,7 +119,7 @@ function buildScanResult(input: {
 	const isFull = scanMode === "full";
 	const changed = state.newFilePaths.length + state.changedMediaFileIds.length;
 
-	return {
+	const result: LibraryScanResults = {
 		libraryId,
 		scannedFiles: state.scannedFiles,
 		createdFiles: state.newFilePaths.length,
@@ -134,6 +134,9 @@ function buildScanResult(input: {
 			skipped: isFull ? 0 : state.unchangedFilePaths.length,
 		},
 	};
+	if (state.incompleteRoots.length > 0) result.incompleteRoots = state.incompleteRoots;
+
+	return result;
 }
 
 /** A watcher scan diffs only its changed subset; pruning would purge findings for untouched files. */
@@ -143,6 +146,13 @@ function changedScanDependencies(dependencies: LibraryScanTaskDependencies, chan
 		scanPaths: (libraryId, type, paths, signal) => dependencies.scanPaths(libraryId, type, paths, signal, changedPaths),
 		pruneScanFindings: undefined,
 	};
+}
+
+/** Logs a partial scan once, so the terminal "completed" phase never reads as a full listing. */
+function warnIncompleteScanRoots(context: ApplicationContext, libraryId: string, incompleteRoots: readonly string[]): void {
+	if (incompleteRoots.length === 0) return;
+
+	context.logger?.warn("Library scan completed with incomplete roots — the listing was partial", { libraryId, incompleteRoots });
 }
 
 /** What a full scan re-probes versus what an incremental scan refreshes. */
@@ -211,6 +221,8 @@ async function runScanLibraryTask(
 
 		// Everything enqueued — the checkpoint has served its purpose.
 		await dependencies.deleteCheckpoint(data.libraryId);
+		warnIncompleteScanRoots(context, data.libraryId, state.incompleteRoots);
+		// awaits: sequential — the terminal phase is persisted before change notifications go out
 		await dependencies.updateScanProgress(operationId, { ...progress, phase: "completed" });
 		await dependencies.notifyLibraryChanges?.({
 			libraryId: data.libraryId,
@@ -218,7 +230,12 @@ async function runScanLibraryTask(
 			newFilePaths: state.newFilePaths,
 			changedMediaFileIds: state.changedMediaFileIds,
 		});
-		dependencies.emitScanCompleted({ libraryId: data.libraryId, scanId: operationId, errors: 0, correlationId: operationId });
+		dependencies.emitScanCompleted({
+			libraryId: data.libraryId,
+			scanId: operationId,
+			errors: state.incompleteRoots.length,
+			correlationId: operationId,
+		});
 		dependencies.notifyScanCompleted({ libraryId: data.libraryId, libraryTitle: library.name });
 		detachCatching(dependencies.enqueueSubtitlePreExtraction());
 		const result = buildScanResult({ libraryId: data.libraryId, state, progress, scanMode: mode });

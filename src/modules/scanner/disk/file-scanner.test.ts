@@ -3,8 +3,8 @@ import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
-	scanFiles as actualScanFiles,
-	scanFilesWithStats as actualScanFilesWithStats,
+	scanFilesDetailed as actualScanFilesDetailed,
+	scanFilesWithStatsDetailed as actualScanFilesWithStatsDetailed,
 	removeTreeSync,
 } from "@/utils/filesystem/directory.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
@@ -16,8 +16,8 @@ useTestDatabase();
 
 // The mock replaces the module, so the real implementations are captured before
 // it lands: a mock that called back into the module it replaces would recurse.
-const realScanFiles = actualScanFiles;
-const realScanFilesWithStats = actualScanFilesWithStats;
+const realScanFilesDetailed = actualScanFilesDetailed;
+const realScanFilesWithStatsDetailed = actualScanFilesWithStatsDetailed;
 
 // Synthetic glob entries let a test drive the ignore/resolve pass with paths
 // no real walk returns (dot segments, trailing separators, backslashes).
@@ -38,12 +38,14 @@ async function scanSyntheticEntries(entries: readonly string[], root = "/media/l
 }
 
 mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
-	scanFiles: (...args: Parameters<typeof realScanFiles>) => {
+	scanFilesDetailed: (...args: Parameters<typeof realScanFilesDetailed>) => {
 		if (args[0] === failingScanPath) return Promise.reject(syntheticRootFailure);
 
-		return syntheticScanFiles ? Promise.resolve([...syntheticScanFiles]) : realScanFiles(...args);
+		return syntheticScanFiles
+			? Promise.resolve({ entries: [...syntheticScanFiles], incomplete: false, walkFailed: false })
+			: realScanFilesDetailed(...args);
 	},
-	scanFilesWithStats: realScanFilesWithStats,
+	scanFilesWithStatsDetailed: realScanFilesWithStatsDetailed,
 });
 
 let root: string;

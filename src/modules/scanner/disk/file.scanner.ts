@@ -13,7 +13,7 @@ import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent, PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
-import { type ScannedFileEntry, scanFiles, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
+import { type ScannedFileEntry, scanFilesDetailed, scanFilesWithStatsDetailed } from "@/utils/filesystem/directory.utils";
 import { isCanonicalAbsolutePath, isNormalizedRelativePath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -22,6 +22,21 @@ interface ScanOptions {
 	extensions?: readonly string[] | undefined;
 	maxDepth?: number | undefined;
 	signal?: AbortSignal | undefined;
+}
+
+/**
+ * One root's scan outcome as `scanRoots` consumes it: the entries that were
+ * found, and whether the root's listing is incomplete (walk/stat failure).
+ */
+interface RootScan<T> {
+	entries: T[];
+	incomplete: boolean;
+}
+
+/** Stats scan result: entries by resolved path, plus the roots whose listing is incomplete. */
+export interface ScanWithStatsResult {
+	entries: Map<string, ScannedFileEntry>;
+	incompleteRoots: string[];
 }
 
 /** Applies the defaults shared by `scan` and `scanWithStats`. */
@@ -60,9 +75,9 @@ export class FileScannerService {
 	}
 
 	async scan(options: ScanOptions): Promise<string[]> {
-		const unique = await this.scanResolved(
+		const { unique } = await this.scanResolved(
 			options,
-			(path, extensions, maxDepth, signal) => scanFiles(path, extensions, maxDepth, signal),
+			(path, extensions, maxDepth, signal) => scanFilesDetailed(path, extensions, maxDepth, signal),
 			(filePath) => filePath,
 			(_entry, resolvedPath) => resolvedPath,
 		);
@@ -71,24 +86,27 @@ export class FileScannerService {
 	}
 
 	async scanWithStats(options: ScanOptions): Promise<ScannedFileEntry[]> {
-		const unique = await this.scanWithStatsMap(options);
+		const { entries } = await this.scanWithStatsDetailed(options);
 
-		return [...unique.values()];
+		return [...entries.values()];
 	}
 
 	/**
-	 * Stats keyed by resolved path. The library diff needs the map's membership
-	 * and stats, not a second array of entries plus a `Map` built from it — that
-	 * was three copies of every path on a large library.
+	 * Stats keyed by resolved path, with the roots whose listing is incomplete.
+	 * The library diff needs the map's membership and stats, not a second array
+	 * of entries plus a `Map` built from it — that was three copies of every
+	 * path on a large library.
 	 */
-	async scanWithStatsMap(options: ScanOptions): Promise<Map<string, ScannedFileEntry>> {
-		return await this.scanResolved(
+	async scanWithStatsDetailed(options: ScanOptions): Promise<ScanWithStatsResult> {
+		const { unique, incompleteRoots } = await this.scanResolved(
 			options,
-			(path, extensions, maxDepth, signal) => scanFilesWithStats(path, extensions, maxDepth, signal),
+			(path, extensions, maxDepth, signal) => scanFilesWithStatsDetailed(path, extensions, maxDepth, signal),
 			(entry) => entry.filePath,
 			// The resolved path is usually the globbed one; only copy when it differs.
 			(entry, filePath) => (entry.filePath === filePath ? entry : { ...entry, filePath }),
 		);
+
+		return { entries: unique, incompleteRoots };
 	}
 
 	/**
@@ -102,14 +120,14 @@ export class FileScannerService {
 	 */
 	private async scanResolved<T>(
 		options: ScanOptions,
-		scanRoot: (path: string, extensions: readonly string[], maxDepth: number, signal: AbortSignal | undefined) => Promise<T[]>,
+		scanRoot: (path: string, extensions: readonly string[], maxDepth: number, signal: AbortSignal | undefined) => Promise<RootScan<T>>,
 		pathOf: (entry: T) => string,
 		withResolvedPath: (entry: T, filePath: string) => T,
-	): Promise<Map<string, T>> {
+	): Promise<{ unique: Map<string, T>; incompleteRoots: string[] }> {
 		const unique = new Map<string, T>();
 		const yieldLoop = createLoopYielder(SCAN_YIELD_SLICE_MS, { checkEvery: SCAN_YIELD_CHECK_EVERY, primitive: "turn" });
 
-		await this.scanRoots(options, scanRoot, pathOf, async (entries) => {
+		const incompleteRoots = await this.scanRoots(options, scanRoot, pathOf, async (entries) => {
 			for (const entry of entries) {
 				const filePath = pathOf(entry);
 				// Globbed paths are usually already in the form `resolve` returns.
@@ -120,16 +138,16 @@ export class FileScannerService {
 			}
 		});
 
-		return unique;
+		return { unique, incompleteRoots };
 	}
 
-	/** Hands each root's filtered entries to `consume` as the root completes. */
+	/** Hands each root's filtered entries to `consume` as the root completes; returns the roots whose listing is incomplete. */
 	private async scanRoots<T>(
 		options: ScanOptions,
-		scanRoot: (path: string, extensions: readonly string[], maxDepth: number, signal: AbortSignal | undefined) => Promise<T[]>,
+		scanRoot: (path: string, extensions: readonly string[], maxDepth: number, signal: AbortSignal | undefined) => Promise<RootScan<T>>,
 		pathOf: (entry: T) => string,
 		consume: (entries: T[]) => Promise<void>,
-	): Promise<void> {
+	): Promise<string[]> {
 		const { paths, extensions, maxDepth, signal } = resolveScanOptions(options);
 
 		// One entries load per scan: every root picks its depth and ignore
@@ -138,6 +156,7 @@ export class FileScannerService {
 		const policyEntries: LibraryPathPolicies[] = [];
 		if (paths.length > 0) policyEntries.push(...(await loadPathPolicyEntries()));
 
+		const incompleteRoots: string[] = [];
 		await mapConcurrent(
 			paths,
 			systemResourcesService.getScannerConcurrency(),
@@ -154,11 +173,13 @@ export class FileScannerService {
 
 				try {
 					const scanned = await withTimeout(scanPromise, this.pathScanTimeoutMs, `Library path scan ${path}`);
-					await consume(scanned.filter((entry) => !isIgnoredPath(pathOf(entry), path, rootPrefix, patterns)));
+					if (scanned.incomplete) incompleteRoots.push(path);
+					await consume(scanned.entries.filter((entry) => !isIgnoredPath(pathOf(entry), path, rootPrefix, patterns)));
 				} catch (error) {
 					// The caller's abort must propagate; a per-path timeout only skips
 					// this path (the scan itself is expected to wind down via scanSignal).
 					if (error instanceof PromiseTimeoutError && !signal?.aborted) {
+						incompleteRoots.push(path);
 						this.logger.error("Library path scan timed out — skipping the path for this run", {
 							path,
 							timeoutMs: this.pathScanTimeoutMs,
@@ -172,6 +193,12 @@ export class FileScannerService {
 			},
 			signal,
 		);
+
+		if (incompleteRoots.length > 0) {
+			this.logger.warn("Library path scan incomplete for some roots — their listings must not be treated as complete", { incompleteRoots });
+		}
+
+		return incompleteRoots;
 	}
 }
 

@@ -10,12 +10,16 @@ const DEAD_ROOT = "/media/library";
 
 // The per-path timeout is the only thing that can end a scan whose filesystem call never settles.
 mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
-	scanFilesWithStats: (path: string) =>
+	scanFilesWithStatsDetailed: (path: string) =>
 		path === DEAD_ROOT
 			? new Promise<never>(() => {
 					// Never settles: the per-path timeout is the only thing that can end the scan.
 				})
-			: Promise.resolve([{ filePath: `${path}/movie.mkv`, size: 3, mtimeMs: 1_700_000_000_000 }]),
+			: Promise.resolve({
+					entries: [{ filePath: `${path}/movie.mkv`, size: 3, mtimeMs: 1_700_000_000_000 }],
+					incomplete: false,
+					walkFailed: false,
+				}),
 });
 
 afterAll(() => {
@@ -37,5 +41,14 @@ describe("FileScannerService path timeout", () => {
 		const entries = await scanner.scanWithStats({ paths: [DEAD_ROOT, "/media/good"], extensions: [".mkv"] });
 
 		expect(entries).toEqual([{ filePath: "/media/good/movie.mkv", size: 3, mtimeMs: 1_700_000_000_000 }]);
+	});
+
+	test("reports a timed-out root as incomplete instead of empty", async () => {
+		const scanner = new FileScannerService(20);
+
+		const result = await scanner.scanWithStatsDetailed({ paths: [DEAD_ROOT, "/media/good"], extensions: [".mkv"] });
+
+		expect(result.incompleteRoots).toEqual([DEAD_ROOT]);
+		expect([...result.entries.values()]).toEqual([{ filePath: "/media/good/movie.mkv", size: 3, mtimeMs: 1_700_000_000_000 }]);
 	});
 });

@@ -13,7 +13,7 @@ import { getFileStats } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { fileScannerService } from "./disk/file.scanner";
+import { fileScannerService, type ScanWithStatsResult } from "./disk/file.scanner";
 import { removalGuard } from "./disk/removal.guard";
 import { staleArtifactCleaner } from "./processing/stale-artifact.cleaner";
 import { ScannerService, scannerService } from "./scanner.service";
@@ -169,7 +169,7 @@ function countingScanner(counters: ScanCounters): ScannerService {
 		discover: async (paths, signal) => {
 			counters.fullWalks++;
 
-			return await fileScannerService.scanWithStatsMap({ paths, signal });
+			return await fileScannerService.scanWithStatsDetailed({ paths, signal });
 		},
 		guard: removalGuard,
 		cleaner: staleArtifactCleaner,
@@ -220,7 +220,7 @@ function overlappingScanner(
 	counters: OverlapCounters,
 	options: {
 		rows: OverlapRow[];
-		discover: (_paths: string[], signal?: AbortSignal) => Promise<Map<string, ScannedFileEntry>>;
+		discover: (_paths: string[], signal?: AbortSignal) => Promise<ScanWithStatsResult>;
 		onFetch?: ((fetchNumber: number) => Promise<void> | void) | undefined;
 	},
 ): ScannerService {
@@ -266,7 +266,14 @@ describe("ScannerService.scanPaths against the library rows", () => {
 
 		const result = await scannerService.scanPaths(libraryId, "movie", []);
 
-		expect(result).toEqual({ filePaths: [], newFilePaths: [], changedMediaFileIds: [], unchangedFilePaths: [], removedFilePaths: [] });
+		expect(result).toEqual({
+			filePaths: [],
+			newFilePaths: [],
+			changedMediaFileIds: [],
+			unchangedFilePaths: [],
+			removedFilePaths: [],
+			incompleteRoots: [],
+		});
 		expect(await remainingMediaIds(client, libraryId)).toEqual([mediaFileId]);
 	});
 
@@ -594,11 +601,14 @@ describe("ScannerService.scanPaths overlapping discovery", () => {
 			discover: async () => {
 				await firstFetch.promise;
 
-				return new Map<string, ScannedFileEntry>([
-					[unchangedPath, { filePath: unchangedPath, size: 5, mtimeMs: 1000 }],
-					[changedPath, { filePath: changedPath, size: 5, mtimeMs: 1000 }],
-					[newPath, { filePath: newPath, size: 5, mtimeMs: 1000 }],
-				]);
+				return {
+					entries: new Map<string, ScannedFileEntry>([
+						[unchangedPath, { filePath: unchangedPath, size: 5, mtimeMs: 1000 }],
+						[changedPath, { filePath: changedPath, size: 5, mtimeMs: 1000 }],
+						[newPath, { filePath: newPath, size: 5, mtimeMs: 1000 }],
+					]),
+					incompleteRoots: [],
+				};
 			},
 		});
 
@@ -611,6 +621,21 @@ describe("ScannerService.scanPaths overlapping discovery", () => {
 		expect(result.removedFilePaths).toEqual([gonePath]);
 		expect(counters.cleaned).toEqual([[gonePath]]);
 		expect(counters.fetchCount).toBe(1);
+	});
+
+	test("reports the roots discovery could not fully list as incomplete", async () => {
+		const secondRoot = join(workDir, "second-incomplete");
+		await mkdir(secondRoot);
+		const counters: OverlapCounters = { fetchCount: 0, cleaned: [], optimizations: 0 };
+		const scanner = overlappingScanner(counters, {
+			rows: [],
+			discover: async () => ({ entries: new Map<string, ScannedFileEntry>(), incompleteRoots: [secondRoot] }),
+		});
+
+		const result = await scanner.scanPaths("lib-overlap", "movie", [libraryRoot, secondRoot]);
+
+		expect(result.incompleteRoots).toEqual([secondRoot]);
+		expect(result.filePaths).toEqual([]);
 	});
 
 	test("stops buffering after the in-flight page when the caller aborts discovery", async () => {
@@ -635,7 +660,7 @@ describe("ScannerService.scanPaths overlapping discovery", () => {
 				await releaseDiscovery.promise;
 				signal?.throwIfAborted();
 
-				return new Map<string, ScannedFileEntry>();
+				return { entries: new Map<string, ScannedFileEntry>(), incompleteRoots: [] };
 			},
 		});
 
@@ -711,10 +736,12 @@ describe("ScannerService.scanPaths overlapping discovery failures", () => {
 			onFetch: (fetchNumber) => {
 				if (fetchNumber === 2) throw new Error("db boom");
 			},
-			discover: async () =>
-				new Map<string, ScannedFileEntry>([
+			discover: async () => ({
+				entries: new Map<string, ScannedFileEntry>([
 					[join(libraryRoot, "f-0.mkv"), { filePath: join(libraryRoot, "f-0.mkv"), size: 5, mtimeMs: 1000 }],
 				]),
+				incompleteRoots: [],
+			}),
 		});
 
 		let caught: unknown;
@@ -743,10 +770,12 @@ describe("ScannerService.scanPaths overlapping discovery cancellation", () => {
 			onFetch: (fetchNumber) => {
 				if (fetchNumber === 2) controller.abort();
 			},
-			discover: async () =>
-				new Map<string, ScannedFileEntry>([
+			discover: async () => ({
+				entries: new Map<string, ScannedFileEntry>([
 					[join(libraryRoot, "f-0.mkv"), { filePath: join(libraryRoot, "f-0.mkv"), size: 5, mtimeMs: 1000 }],
 				]),
+				incompleteRoots: [],
+			}),
 		});
 
 		let caught: unknown;

@@ -83,8 +83,11 @@ export async function resolveScanWorkload(
 		const ingestSet = new Set(ingestFilePaths);
 		newFilePaths = scanResult.newFilePaths.filter((filePath) => ingestSet.has(filePath));
 	}
+	// Findings are pruned only under roots this scan fully listed: an
+	// incomplete root's missing paths are unread, not gone.
+	const completeRoots = pathsToScan.filter((root) => !scanResult.incompleteRoots.includes(root));
 	// awaits: sequential — findings are pruned before the checkpoint is saved
-	await dependencies.pruneScanFindings?.(data.libraryId, scanResult.filePaths, pathsToScan);
+	await dependencies.pruneScanFindings?.(data.libraryId, scanResult.filePaths, completeRoots);
 	const failedFiles = await dependencies.countFailedFiles(data.libraryId);
 	const totalFiles = scanResult.filePaths.length;
 	Object.assign(progress, {
@@ -121,6 +124,7 @@ export async function resolveScanWorkload(
 		changedMediaFileIds: scanResult.changedMediaFileIds,
 		unchangedFilePaths: scanResult.unchangedFilePaths,
 		removedFilePaths: scanResult.removedFilePaths,
+		incompleteRoots: scanResult.incompleteRoots,
 		ingestCursor: 0,
 		refreshCursor: 0,
 		progress,

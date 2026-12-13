@@ -40,4 +40,10 @@ export interface LibraryScanResult {
 	unchangedFilePaths: string[];
 	/** Files the scan actually removed from the library (empty when removals were skipped). */
 	removedFilePaths: string[];
+	/**
+	 * Roots whose on-disk listing is incomplete (per-root timeout, walk or stat
+	 * failure). Consumers must not treat their absence from `filePaths` as
+	 * "gone" — e.g. scan-finding pruning skips these roots.
+	 */
+	incompleteRoots: string[];
 }

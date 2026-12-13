@@ -89,7 +89,7 @@ const scanner = new ScannerService({
 
 		return Promise.resolve(inRange.slice(0, query.limit));
 	},
-	discover: () => Promise.resolve(statsByPath),
+	discover: () => Promise.resolve({ entries: statsByPath, incompleteRoots: [] }),
 	findStatsByPaths: () => Promise.resolve([]),
 	statChangedPath: () => Promise.resolve(null),
 	guard: { assess: () => Promise.resolve({ removedFiles: [], storageUnavailable: false, massRemoval: false, skipRemovals: false }) },

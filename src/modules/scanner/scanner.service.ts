@@ -11,7 +11,7 @@ import { toDomainError } from "@/utils/errors/domain.errors";
 import type { ScannedFileEntry } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-import { fileScannerService } from "./disk/file.scanner";
+import { fileScannerService, type ScanWithStatsResult } from "./disk/file.scanner";
 import { type RemovalGuard, removalGuard } from "./disk/removal.guard";
 import { type StaleArtifactCleaner, staleArtifactCleaner } from "./processing/stale-artifact.cleaner";
 import type { LibraryScanResult, LibraryType } from "./scanner.types";
@@ -280,7 +280,7 @@ interface ServiceDependencies {
 	findStatsByPaths: (libraryId: string, filePaths: string[]) => Promise<ScanStatRow[]>;
 	/** Bounded stat of one changed path; `null` means the path is gone. */
 	statChangedPath: (filePath: string) => Promise<{ size: number; mtimeMs: number; isFile: boolean } | null>;
-	discover: (paths: string[], signal?: AbortSignal) => Promise<Map<string, ScannedFileEntry>>;
+	discover: (paths: string[], signal?: AbortSignal) => Promise<ScanWithStatsResult>;
 	guard: Pick<RemovalGuard, "assess">;
 	cleaner: Pick<StaleArtifactCleaner, "cleanup">;
 	optimizeDatabase: () => void;
@@ -291,7 +291,7 @@ const defaultDependencies: ServiceDependencies = {
 	findStatsPathPage: (query) => mediaRepository.findStatsByLibraryIdPathPage(query),
 	findStatsByPaths: async (libraryId, filePaths) => await mediaRepository.findByLibraryAndPaths({ libraryId, filePaths }),
 	statChangedPath,
-	discover: async (paths, signal) => await fileScannerService.scanWithStatsMap({ paths, signal }),
+	discover: async (paths, signal) => await fileScannerService.scanWithStatsDetailed({ paths, signal }),
 	guard: removalGuard,
 	cleaner: staleArtifactCleaner,
 	optimizeDatabase: () => databaseMaintenanceRepository.optimize(),
@@ -369,13 +369,14 @@ export class ScannerService {
 		libraryId: string,
 		roots: readonly string[],
 		signal: AbortSignal | undefined,
-		discovery: Promise<Map<string, ScannedFileEntry>>,
-	): Promise<{ statsByPath: Map<string, ScannedFileEntry>; diff: ScanDiff }> {
+		discovery: Promise<ScanWithStatsResult>,
+	): Promise<{ statsByPath: Map<string, ScannedFileEntry>; diff: ScanDiff; incompleteRoots: string[] }> {
 		const buffer = createBufferedScanPages();
 		const producer = bufferScanPages(buffer, (cursor, limit) => this.dependencies.findStatsPage(libraryId, cursor, limit), signal);
 		let statsByPath: Map<string, ScannedFileEntry>;
+		let incompleteRoots: string[];
 		try {
-			statsByPath = await discovery;
+			({ entries: statsByPath, incompleteRoots } = await discovery);
 		} catch (error) {
 			buffer.stop.abort();
 			await producer;
@@ -385,7 +386,7 @@ export class ScannerService {
 			throwIfAborted(signal);
 			const diff = await drainBufferedScanPages(buffer, statsByPath, roots, signal);
 
-			return { statsByPath, diff };
+			return { statsByPath, diff, incompleteRoots };
 		} catch (error) {
 			buffer.stop.abort();
 			await producer;
@@ -406,23 +407,36 @@ export class ScannerService {
 				if (effectivePaths.length === 0) {
 					this.logger.warn("No paths provided for scanning");
 
-					return { filePaths: [], newFilePaths: [], changedMediaFileIds: [], unchangedFilePaths: [], removedFilePaths: [] };
+					return {
+						filePaths: [],
+						newFilePaths: [],
+						changedMediaFileIds: [],
+						unchangedFilePaths: [],
+						removedFilePaths: [],
+						incompleteRoots: [],
+					};
 				}
 
 				let statsByPath: Map<string, ScannedFileEntry>;
 				let diff: ScanDiff;
+				let incompleteRoots: string[];
 				if (scanRootPathRange(effectivePaths)) {
 					// Single-root scans keep the sequential path-range read.
-					statsByPath = await this.dependencies.discover(effectivePaths, signal);
+					({ entries: statsByPath, incompleteRoots } = await this.dependencies.discover(effectivePaths, signal));
 					diff = await this.collectDatabaseStats(libraryId, statsByPath, effectivePaths, signal);
 				} else {
 					// Discovery starts first, so a synchronous discovery failure
 					// still reads no DB pages, as before.
 					const discovery = this.dependencies.discover(effectivePaths, signal);
-					({ statsByPath, diff } = await this.collectDatabaseStatsOverlappingDiscovery(libraryId, effectivePaths, signal, discovery));
+					({ statsByPath, diff, incompleteRoots } = await this.collectDatabaseStatsOverlappingDiscovery(
+						libraryId,
+						effectivePaths,
+						signal,
+						discovery,
+					));
 				}
 
-				return await this.finishScan({ libraryId, type, roots: effectivePaths, statsByPath, diff, signal, scanStartedAt });
+				return await this.finishScan({ libraryId, type, roots: effectivePaths, statsByPath, diff, incompleteRoots, signal, scanStartedAt });
 			},
 			{
 				customThrow: (error) => toDomainError(error, `Library scan failed: ${libraryId}`, "scan.failed"),
@@ -483,6 +497,9 @@ export class ScannerService {
 					roots,
 					statsByPath,
 					diff: accumulator.diff,
+					// A changed-paths scan stats exactly the paths it was given;
+					// a stat miss there is a deleted file, not an incomplete root.
+					incompleteRoots: [],
 					signal,
 					scanStartedAt,
 					// The untouched rows were seen on the last full scan, so they are
@@ -505,11 +522,12 @@ export class ScannerService {
 		roots: string[];
 		statsByPath: Map<string, ScannedFileEntry>;
 		diff: ScanDiff;
+		incompleteRoots: string[];
 		signal?: AbortSignal | undefined;
 		scanStartedAt: number;
 		filesOnDiskCount?: number | undefined;
 	}): Promise<LibraryScanResult> {
-		const { libraryId, type, roots, statsByPath, diff, signal, scanStartedAt } = input;
+		const { libraryId, type, roots, statsByPath, diff, incompleteRoots, signal, scanStartedAt } = input;
 		const { pathCounts, removedAll, changedFiles, unchangedPaths, existingCountInRoots } = diff;
 		const newFiles = await collectNewFiles(statsByPath.keys(), type, pathCounts);
 
@@ -562,12 +580,20 @@ export class ScannerService {
 		// (mass-removal guard / unavailable storage) removed nothing.
 		const removedFilePaths = skipRemovals ? [] : removedFiles;
 
+		if (incompleteRoots.length > 0) {
+			this.logger.warn("Library scan completed with incomplete roots — their listings are partial, not empty", {
+				libraryId,
+				incompleteRoots,
+			});
+		}
+
 		this.logger.info("Library scan processing completed", {
 			libraryId,
 			discoveredFiles: statsByPath.size,
 			newFiles: newFiles.length,
 			changedFiles: changedFiles.length,
 			removedFiles: removedFilePaths.length,
+			incompleteRoots: incompleteRoots.length,
 			durationMs: Math.round(performance.now() - scanStartedAt),
 		});
 
@@ -585,6 +611,7 @@ export class ScannerService {
 			changedMediaFileIds: changedFiles,
 			unchangedFilePaths: [...unchangedPaths],
 			removedFilePaths,
+			incompleteRoots,
 		};
 	}
 }

@@ -27,6 +27,7 @@ interface TestHarness {
 	startedNotifications: Array<{ libraryId: string; libraryTitle?: string | undefined }>;
 	progressNotifications: Array<{ libraryId: string; percent: number }>;
 	changedPathScans: Array<readonly string[] | undefined>;
+	prunedRoots: string[][];
 	getPruneCount(): number;
 	enqueueFailure: Error;
 }
@@ -38,6 +39,7 @@ function createHarness(options?: {
 		changedMediaFileIds: string[];
 		unchangedFilePaths?: string[];
 		removedFilePaths: string[];
+		incompleteRoots?: string[];
 	};
 	mode?: "full" | "incremental";
 	failIngestAt?: number;
@@ -52,6 +54,7 @@ function createHarness(options?: {
 	const startedNotifications: Array<{ libraryId: string; libraryTitle?: string | undefined }> = [];
 	const progressNotifications: Array<{ libraryId: string; percent: number }> = [];
 	const changedPathScans: Array<readonly string[] | undefined> = [];
+	const prunedRoots: string[][] = [];
 	let prunes = 0;
 	const library: LocalLibraryWithRelations = {
 		id: "library-1",
@@ -77,7 +80,11 @@ function createHarness(options?: {
 			changedPathScans.push(changedPaths);
 			const scanResult = options?.scanResult ?? { filePaths: [], newFilePaths: [], changedMediaFileIds: [], removedFilePaths: [] };
 
-			return Promise.resolve({ ...scanResult, unchangedFilePaths: scanResult.unchangedFilePaths ?? [] });
+			return Promise.resolve({
+				...scanResult,
+				unchangedFilePaths: scanResult.unchangedFilePaths ?? [],
+				incompleteRoots: scanResult.incompleteRoots ?? [],
+			});
 		},
 		getScanMode: () => options?.mode ?? "full",
 		enqueueMediaFileIngest: (data) => {
@@ -127,8 +134,9 @@ function createHarness(options?: {
 		},
 		filterBlockedPaths: (libraryId, paths) => scanBlockedPathsRepository.filterUnblocked(libraryId, paths),
 		countFailedFiles: () => Promise.resolve(options?.failedFileCount ?? 0),
-		pruneScanFindings: () => {
+		pruneScanFindings: (_libraryId, _scannedFilePaths, scannedRoots) => {
 			prunes++;
+			prunedRoots.push([...scannedRoots]);
 
 			return Promise.resolve();
 		},
@@ -144,6 +152,7 @@ function createHarness(options?: {
 		startedNotifications,
 		progressNotifications,
 		changedPathScans,
+		prunedRoots,
 		getPruneCount: () => prunes,
 		enqueueFailure,
 	};
@@ -837,6 +846,7 @@ describe("library scan deadline", () => {
 					changedMediaFileIds: [],
 					unchangedFilePaths: [],
 					removedFilePaths: [],
+					incompleteRoots: [],
 				});
 			};
 
@@ -892,5 +902,26 @@ describe("library scan watcher changes", () => {
 		await scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-full-findings" }, dependencies);
 
 		expect(getPruneCount()).toBe(1);
+	});
+
+	test("prunes findings only under completely listed roots and reports the partial scan", async () => {
+		const { dependencies, prunedRoots } = createHarness({
+			scanResult: {
+				filePaths: ["/media/good/a.mkv"],
+				newFilePaths: ["/media/good/a.mkv"],
+				changedMediaFileIds: [],
+				removedFilePaths: [],
+				incompleteRoots: ["/media/dead"],
+			},
+		});
+
+		const result = await scanLibraryTask(
+			{ libraryId: "library-1", paths: ["/media/good", "/media/dead"] },
+			{ correlationId: "scan-partial-findings" },
+			dependencies,
+		);
+
+		expect(prunedRoots).toEqual([["/media/good"]]);
+		expect(result.incompleteRoots).toEqual(["/media/dead"]);
 	});
 });

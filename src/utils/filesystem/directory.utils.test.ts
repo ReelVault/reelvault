@@ -19,7 +19,9 @@ import {
 	readDirectoryEntries,
 	removeTree,
 	scanFiles,
+	scanFilesDetailed,
 	scanFilesWithStats,
+	scanFilesWithStatsDetailed,
 	weighDirectoryEntries,
 } from "./directory.utils";
 import { readFile } from "./file.utils";
@@ -230,6 +232,37 @@ describe("DirUtils", () => {
 		try {
 			const files = await scanFiles(root, ["mp4"]);
 			expect(files).toEqual([join(root, "movie.mp4")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+});
+
+describe("detailed scan completeness", () => {
+	test("scanFilesWithStatsDetailed reports a complete listing for a readable root", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-detailed-"));
+		const videoPath = join(root, "movie.mp4");
+		await writeFile(videoPath, "video content sample");
+
+		try {
+			const outcome = await scanFilesWithStatsDetailed(root, ["mp4"]);
+			const { mtimeMs } = await stat(videoPath);
+
+			expect(outcome.incomplete).toBe(false);
+			expect(outcome.walkFailed).toBe(false);
+			expect(outcome.entries).toEqual([{ filePath: videoPath, size: "video content sample".length, mtimeMs: Math.floor(mtimeMs) }]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("scanFilesDetailed reports a failed walk as incomplete while scanFiles still returns empty", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-walkfail-"));
+		const missingRoot = join(root, "missing");
+
+		try {
+			expect(await scanFilesDetailed(missingRoot, ["mp4"])).toEqual({ entries: [], incomplete: true, walkFailed: true });
+			expect(await scanFiles(missingRoot, ["mp4"])).toEqual([]);
 		} finally {
 			await removeTree(root);
 		}

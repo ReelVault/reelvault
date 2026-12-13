@@ -199,24 +199,50 @@ export async function deleteTemporaryDirectory(path: string): Promise<boolean> {
 }
 
 /**
- * Runs a directory scan and turns a failure into an empty listing. An aborted
- * scan is rethrown: the caller asked to stop.
+ * A scan's entries plus whether the listing is the whole truth. `incomplete`
+ * is set when the walk failed or a stat failed for a reason other than the
+ * file being gone (a timeout on a slow mount must not read as "vanished") —
+ * consumers that prune or delete based on the listing must not act on an
+ * incomplete one. `walkFailed` says the walk itself failed; the legacy
+ * wrappers discard entries then, as they always did.
  */
-async function withScanErrorHandling<T>(
+export interface DetailedScanResult<T> {
+	entries: T[];
+	incomplete: boolean;
+	walkFailed: boolean;
+}
+
+function failedScan<T>(input: {
+	basePath: string;
+	extensions: readonly string[];
+	maxDepth: number;
+	signal: AbortSignal | undefined;
+	error: unknown;
+	entries: T[];
+}): DetailedScanResult<T> {
+	// An aborted scan is rethrown: the caller asked to stop.
+	if (input.signal?.aborted) throw input.error;
+
+	logger.error("Scan directory error", input.error, {
+		directoryPath: input.basePath,
+		extensions: input.extensions,
+		maxDepth: input.maxDepth,
+	});
+
+	return { entries: input.entries, incomplete: true, walkFailed: true };
+}
+
+export async function scanFilesDetailed(
 	basePath: string,
 	extensions: readonly string[],
-	maxDepth: number,
-	signal: AbortSignal | undefined,
-	run: () => Promise<T[]>,
-): Promise<T[]> {
+	maxDepth = 10,
+	signal?: AbortSignal,
+	options?: { dot?: boolean | undefined },
+): Promise<DetailedScanResult<string>> {
 	try {
-		return await run();
+		return { entries: await collectGlobPaths(basePath, extensions, maxDepth, signal, options), incomplete: false, walkFailed: false };
 	} catch (error) {
-		if (signal?.aborted) throw error;
-
-		logger.error("Scan directory error", error, { directoryPath: basePath, extensions, maxDepth });
-
-		return [];
+		return failedScan({ basePath, extensions, maxDepth, signal, error, entries: [] });
 	}
 }
 
@@ -227,25 +253,20 @@ export async function scanFiles(
 	signal?: AbortSignal,
 	options?: { dot?: boolean | undefined },
 ): Promise<string[]> {
-	return await withScanErrorHandling(
-		basePath,
-		extensions,
-		maxDepth,
-		signal,
-		async () => await collectGlobPaths(basePath, extensions, maxDepth, signal, options),
-	);
+	return (await scanFilesDetailed(basePath, extensions, maxDepth, signal, options)).entries;
 }
 
-export async function scanFilesWithStats(
+export async function scanFilesWithStatsDetailed(
 	basePath: string,
 	extensions: readonly string[],
 	maxDepth = 10,
 	signal?: AbortSignal,
 	options?: { dot?: boolean | undefined; maxBytes?: number | undefined },
-): Promise<ScannedFileEntry[]> {
-	return await withScanErrorHandling(basePath, extensions, maxDepth, signal, async () => {
+): Promise<DetailedScanResult<ScannedFileEntry>> {
+	const results: ScannedFileEntry[] = [];
+	let statFailed = false;
+	try {
 		const ioConcurrency = systemResourcesService.getIoConcurrency();
-		const results: ScannedFileEntry[] = [];
 		let batch: string[] = [];
 		let totalBytes = 0;
 
@@ -266,8 +287,12 @@ export async function scanFilesWithStats(
 							size: fileStat.size,
 							mtimeMs: Math.floor(fileStat.mtimeMs),
 						};
-					} catch {
-						// File vanished between listing and stat — skip it.
+					} catch (error) {
+						// A file that vanished between listing and stat is skipped
+						// silently; any other failure (a stat timeout on a slow
+						// mount, a permission error) means the listing is incomplete.
+						if (!(isMissingFile(error) || signal?.aborted)) statFailed = true;
+
 						return null;
 					}
 				},
@@ -295,8 +320,22 @@ export async function scanFilesWithStats(
 		}
 		if (options?.maxBytes === undefined || totalBytes < options.maxBytes) await flush();
 
-		return results;
-	});
+		return { entries: results, incomplete: statFailed, walkFailed: false };
+	} catch (error) {
+		return failedScan({ basePath, extensions, maxDepth, signal, error, entries: results });
+	}
+}
+
+export async function scanFilesWithStats(
+	basePath: string,
+	extensions: readonly string[],
+	maxDepth = 10,
+	signal?: AbortSignal,
+	options?: { dot?: boolean | undefined; maxBytes?: number | undefined },
+): Promise<ScannedFileEntry[]> {
+	const outcome = await scanFilesWithStatsDetailed(basePath, extensions, maxDepth, signal, options);
+
+	return outcome.walkFailed ? [] : outcome.entries;
 }
 
 export async function listDirectories(basePath: string): Promise<string[]> {
