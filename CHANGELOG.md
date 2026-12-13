@@ -164,6 +164,7 @@
 
 ### Performance
 
+- **Image stable keys encode their constant component once** – **444 → 298 ns** per key (−33%; short keys −36%), byte-identical keys.
 - **Dotted request paths skip the dot-segment rebuild** – a path can only contain a dot segment (or an encoded dot) when it has `%` or `/.`: dotted paths **195–290 → 21–25 ns** (−88…−91%), dot-free paths unchanged.
 - **A first write no longer encodes its payload twice** – the buffer conversion happens only when an existing file must be compared: 100 KB first write **58.7 → 49.8 µs** (−15%), unchanged writes flat.
 - **A series progress transfer updates rows in 100-row CASE statements** – 2,000 rows **707 → 16.3 ms** for progress (−97.7%) and **332 → 11.3 ms** for history (−96.6%), 500 rows −55%, with identical rows and errors.

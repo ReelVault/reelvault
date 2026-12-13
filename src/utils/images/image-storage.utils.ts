@@ -28,6 +28,8 @@ function decodeComponent(hex: string): string {
 	}
 }
 
+const IMAGE_COMPONENT_HEX = encodeComponent("image");
+
 export function createImageStableKey({
 	ownerStableKey,
 	imageType,
@@ -37,7 +39,7 @@ export function createImageStableKey({
 	imageType: string;
 	sourceHash: string;
 }): string {
-	return ["v1", "local", encodeComponent("image"), encodeComponent(`${ownerStableKey}:${imageType}:${sourceHash}`)].join(":");
+	return ["v1", "local", IMAGE_COMPONENT_HEX, encodeComponent(`${ownerStableKey}:${imageType}:${sourceHash}`)].join(":");
 }
 
 // Ordered by specificity: "avatar" must match before "profile" (people portraits).
