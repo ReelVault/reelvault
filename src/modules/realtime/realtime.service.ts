@@ -103,10 +103,7 @@ export class RealtimeService {
 	register(input: ClientConnectionInput): void {
 		// A socket over the cap is closed before it enters any index. Rejecting
 		// here is cheaper than tracking an unbounded number of connections.
-		if (
-			this.registry.count() >= MAX_REALTIME_CONNECTIONS ||
-			this.registry.findConnectionsByUser(input.userId).length >= MAX_REALTIME_CONNECTIONS_PER_USER
-		) {
+		if (this.registry.count() >= MAX_REALTIME_CONNECTIONS || this.registry.countByUser(input.userId) >= MAX_REALTIME_CONNECTIONS_PER_USER) {
 			this.logger.warn("Realtime connection limit reached", { userId: input.userId });
 			input.socket.close?.(WS_CLOSE_TRY_AGAIN_LATER, "Too many realtime connections");
 

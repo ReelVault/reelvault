@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **Realtime registry lookups stop building intermediate sets** – session lookups **−42…−69%**, the per-user cap check **260 → 11 ns** (−96%), with identical recipients and order.
 - **Hardware-acceleration verification stops at the first working encoder** – boot spawns halved when a preferred encoder passes (99 → 51 ms at width 2), a hung lower-preference driver no longer delays boot (605 → 51 ms), and GPU-less hosts keep their parallel width.
 - **Resync starts at the first missing event** – a brief disconnect near the head **1,302 → 407 ns** (−69%), with identical replayed frames.
 - **Packet probes stat their file once** – the caller's signature is reused: keyframe probes **−7…−8 µs**, 3-stream audio offsets **−9…−13 µs**, with identical results and cache keys.

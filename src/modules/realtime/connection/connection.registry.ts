@@ -111,6 +111,10 @@ export class ConnectionRegistry {
 		return this.collect(this.clientsByUser.get(userId));
 	}
 
+	countByUser(userId: string): number {
+		return this.clientsByUser.get(userId)?.size ?? 0;
+	}
+
 	findAdminConnections(): ClientConnection[] {
 		return this.collect(this.clientsByAdmin);
 	}
@@ -136,10 +140,15 @@ export class ConnectionRegistry {
 	}
 
 	/** Connections tied to a session id through either index, for general event fan-out. */
-	findConnectionsBySession(sessionId: string): ClientConnection[] {
-		const ids = new Set([...(this.clientsByAuthSession.get(sessionId) ?? []), ...(this.clientsByPlaybackSession.get(sessionId) ?? [])]);
+	findConnectionsBySession(sessionId: string): Iterable<ClientConnection> {
+		const authIds = this.clientsByAuthSession.get(sessionId);
+		const playbackIds = this.clientsByPlaybackSession.get(sessionId);
 
-		return this.collect(ids);
+		if (authIds?.size && playbackIds?.size) {
+			return [...this.collect(authIds), ...this.collect(playbackIds, authIds)];
+		}
+
+		return this.collect(authIds?.size ? authIds : playbackIds);
 	}
 
 	getStats() {
@@ -151,11 +160,12 @@ export class ConnectionRegistry {
 		};
 	}
 
-	private collect(ids?: Set<string>): ClientConnection[] {
+	private collect(ids?: Set<string>, exclude?: Set<string>): ClientConnection[] {
 		if (!ids || ids.size === 0) return [];
 
 		const result: ClientConnection[] = [];
 		for (const id of ids) {
+			if (exclude?.has(id)) continue;
 			const conn = this.clients.get(id);
 			if (conn) result.push(conn);
 		}
