@@ -102,6 +102,37 @@ describe("notification delivery digest window", () => {
 		buffer.clear();
 	});
 
+	test("keeps a queued item out of a digest window for the same recipient and category", () => {
+		const { buffer, digests, queued } = capture();
+		buffer.enqueue(item("d1", "DigestOne"), DIGEST, NOW);
+		buffer.enqueue(item("q1", "QueuedOne"), { action: "queue", delayMs: 3_600_000 }, NOW);
+
+		buffer.flushDue(new Date(NOW.getTime() + 60_000));
+
+		expect(digests.map((digest) => digest.data.sample)).toEqual([["DigestOne"]]);
+		expect(queued).toEqual([]);
+
+		buffer.flushDue(new Date(NOW.getTime() + 3_600_000));
+
+		expect(queued.map((entry) => entry.id)).toEqual(["q1"]);
+		expect(digests).toHaveLength(1);
+	});
+
+	test("keeps a digest item in its own window when a queued item arrived first", () => {
+		const { buffer, digests, queued } = capture();
+		buffer.enqueue(item("q1", "QueuedOne"), { action: "queue", delayMs: 3_600_000 }, NOW);
+		buffer.enqueue(item("d1", "DigestOne"), DIGEST, NOW);
+
+		buffer.flushDue(new Date(NOW.getTime() + 60_000));
+
+		expect(digests.map((digest) => digest.data.sample)).toEqual([["DigestOne"]]);
+		expect(queued).toEqual([]);
+
+		buffer.flushDue(new Date(NOW.getTime() + 3_600_000));
+
+		expect(queued.map((entry) => entry.id)).toEqual(["q1"]);
+	});
+
 	test("delivers quiet-hours items one by one when digests are off", () => {
 		const { buffer, digests, queued } = capture();
 		buffer.enqueue(item("n1", "S01E01"), QUEUE, NOW);

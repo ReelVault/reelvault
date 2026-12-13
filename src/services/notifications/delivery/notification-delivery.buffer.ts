@@ -49,8 +49,8 @@ interface PendingDelivery {
 	timer: ReturnType<typeof setTimeout> | undefined;
 }
 
-function bufferKey(item: Pick<BufferedNotification, "userId" | "profileId" | "category">): string {
-	return `${item.userId}:${item.profileId ?? ""}:${item.category}`;
+function bufferKey(item: Pick<BufferedNotification, "userId" | "profileId" | "category">, action: DeliveryDecision["action"]): string {
+	return `${item.userId}:${item.profileId ?? ""}:${item.category}:${action}`;
 }
 
 /**
@@ -77,7 +77,7 @@ export class NotificationDeliveryBuffer {
 	enqueue(item: BufferedNotification, decision: DeliveryDecision, now: Date): void {
 		if (decision.action !== "digest" && decision.action !== "queue") return;
 
-		const key = bufferKey(item);
+		const key = bufferKey(item, decision.action);
 		let pending = this.pending.get(key);
 		if (!pending) {
 			if (this.pending.size >= MAX_DIGEST_KEYS) {
