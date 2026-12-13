@@ -280,6 +280,15 @@ test("a failed rename falls back to copying the staged database and removes WAL 
 	});
 });
 
+test("boot continues past a restore marker whose bytes never arrive", async () => {
+	const markerPath = join(restoreRoot, RESTORE_MARKER_FILE_NAME);
+	// A FIFO with no writer: reading the marker never returns a byte.
+	await Bun.spawn(["mkfifo", markerPath]).exited;
+
+	await expect(consumeRestoreMarker(restoreRoot, 20)).resolves.toBeUndefined();
+	expect(existsSync(markerPath)).toBe(true);
+});
+
 test("a missing staged file writes the failed marker and leaves the live database untouched", async () => {
 	const fileName = await createBackupFile();
 	const operationId = "66666666-6666-4666-8666-666666666666";

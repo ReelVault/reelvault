@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import type { AdminDatabaseRestoreResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
+import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
@@ -72,17 +73,38 @@ function reportProgress(operationId: string | undefined, stage: string): void {
  * Reads and removes the swap marker left by a previous process. The terminal frame and
  * the audit entry are written here: the old process is already gone when the swap ends.
  */
-export async function consumeRestoreMarker(rootDir: string): Promise<void> {
-	const file = Bun.file(restoreMarkerPath(rootDir));
-	if (!(await file.exists())) return;
-
+export async function consumeRestoreMarker(rootDir: string, timeoutMs: number = FS_STAT_TIMEOUT_MS): Promise<void> {
+	const markerPath = restoreMarkerPath(rootDir);
+	const file = Bun.file(markerPath);
+	// One deadline for the whole read-and-remove: the marker is swap telemetry,
+	// so a storage read that never settles must not hold up boot (the database
+	// itself already opened on this same storage before the marker is read).
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(await file.text());
-	} catch {
-		parsed = undefined;
+		const consumed = await withTimeout(
+			(async (): Promise<{ present: true; parsed: unknown } | { present: false }> => {
+				if (!(await file.exists())) return { present: false };
+
+				let content: unknown;
+				try {
+					content = JSON.parse(await file.text());
+				} catch {
+					content = undefined;
+				}
+				await file.delete();
+
+				return { present: true, parsed: content };
+			})(),
+			timeoutMs,
+			`read restore marker ${markerPath}`,
+		);
+		if (!consumed.present) return;
+		parsed = consumed.parsed;
+	} catch (error) {
+		markerLogger.warn("Could not read the database restore marker; continuing boot", { error });
+
+		return;
 	}
-	await file.delete();
 
 	if (!isRestoreMarker(parsed)) {
 		markerLogger.warn("Ignoring an unreadable database restore marker");
