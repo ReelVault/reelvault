@@ -271,7 +271,8 @@ test("GET /v1/me/downloads/:jobId returns only the fields asked for and the full
 	expect(projected.status).toBe(200);
 	expect(await projected.json()).toEqual({ id: "dl-1", status: "completed" });
 	expect(full.status).toBe(200);
-	expect(Object.keys(await full.json()).toSorted()).toEqual([
+	const fullBody = (await full.json()) as { pinned?: boolean };
+	expect(Object.keys(fullBody).toSorted()).toEqual([
 		"actions",
 		"createdAt",
 		"downloadUrl",
@@ -280,12 +281,14 @@ test("GET /v1/me/downloads/:jobId returns only the fields asked for and the full
 		"id",
 		"mediaFileId",
 		"metadataId",
+		"pinned",
 		"progressPercent",
 		"quality",
 		"sizeBytes",
 		"status",
 		"updatedAt",
 	]);
+	expect(fullBody.pinned).toBe(false);
 });
 
 test("GET /v1/me/downloads/:jobId answers 401 in the standard error envelope without a session", async () => {
