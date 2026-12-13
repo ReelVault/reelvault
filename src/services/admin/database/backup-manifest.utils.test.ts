@@ -1,13 +1,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { removeTree } from "@/utils/filesystem/directory.utils";
-import { backupManifestPath, inspectBackupManifest, writeBackupManifest } from "./backup-manifest.utils";
+import { backupManifestPath, inspectBackupManifest, verifyWrittenBackupManifest, writeBackupManifest } from "./backup-manifest.utils";
 
 /** sha256 of these exact bytes, computed outside the implementation. */
 const FIXTURE_BYTES = "reelvault backup manifest fixture\n";
@@ -83,5 +83,87 @@ describe("backup manifests", () => {
 		await writeFile(manifestPath, JSON.stringify(manifest));
 
 		expect(await inspectBackupManifest(backupPath)).toMatchObject({ status: "invalid", reason: "migration_tags_mismatch" });
+	});
+});
+
+describe("written backup manifest verification", () => {
+	test("accepts a sidecar that matches the manifest just written", async () => {
+		const manifest = await writeBackupManifest(backupPath, { createdAt: "2026-11-28T10:00:00.000Z" });
+
+		expect(await verifyWrittenBackupManifest(backupPath, manifest)).toMatchObject({
+			status: "valid",
+			manifest: { sha256: FIXTURE_SHA256, sizeBytes: FIXTURE_SIZE, createdAt: "2026-11-28T10:00:00.000Z" },
+		});
+	});
+
+	test("refuses a sidecar whose size differs from the manifest just written", async () => {
+		const manifest = await writeBackupManifest(backupPath);
+		const manifestPath = backupManifestPath(backupPath);
+		const onDisk = JSON.parse(await Bun.file(manifestPath).text());
+		onDisk.sizeBytes = FIXTURE_SIZE + 1;
+		await writeFile(manifestPath, JSON.stringify(onDisk));
+
+		expect(await verifyWrittenBackupManifest(backupPath, manifest)).toMatchObject({ status: "invalid", reason: "size_mismatch" });
+	});
+
+	test("refuses a sidecar whose hash differs from the manifest just written", async () => {
+		const manifest = await writeBackupManifest(backupPath);
+		const manifestPath = backupManifestPath(backupPath);
+		const onDisk = JSON.parse(await Bun.file(manifestPath).text());
+		onDisk.sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+		await writeFile(manifestPath, JSON.stringify(onDisk));
+
+		expect(await verifyWrittenBackupManifest(backupPath, manifest)).toMatchObject({ status: "invalid", reason: "checksum_mismatch" });
+	});
+
+	test("refuses a sidecar that is not JSON", async () => {
+		const manifest = await writeBackupManifest(backupPath);
+		await writeFile(backupManifestPath(backupPath), "{not json");
+
+		expect(await verifyWrittenBackupManifest(backupPath, manifest)).toMatchObject({ status: "invalid", reason: "malformed_manifest" });
+	});
+
+	test("treats a missing sidecar as legacy after the manifest was written", async () => {
+		const manifest = await writeBackupManifest(backupPath);
+		await rm(backupManifestPath(backupPath));
+
+		expect(await verifyWrittenBackupManifest(backupPath, manifest)).toEqual({ status: "legacy" });
+	});
+
+	test("refuses a sidecar whose migration tags differ from the manifest just written", async () => {
+		const manifest = await writeBackupManifest(backupPath);
+		const manifestPath = backupManifestPath(backupPath);
+		const onDisk = JSON.parse(await Bun.file(manifestPath).text());
+		onDisk.migrationTags = ["tampered_tag"];
+		onDisk.schemaVersion = "tampered_tag";
+		await writeFile(manifestPath, JSON.stringify(onDisk));
+
+		expect(await verifyWrittenBackupManifest(backupPath, manifest)).toMatchObject({
+			status: "invalid",
+			reason: "migration_tags_mismatch",
+		});
+	});
+
+	test("refuses a sidecar whose createdAt differs from the manifest just written", async () => {
+		const manifest = await writeBackupManifest(backupPath, { createdAt: "2026-11-28T10:00:00.000Z" });
+		const manifestPath = backupManifestPath(backupPath);
+		const onDisk = JSON.parse(await Bun.file(manifestPath).text());
+		onDisk.createdAt = "1999-01-01T00:00:00.000Z";
+		await writeFile(manifestPath, JSON.stringify(onDisk));
+
+		expect(await verifyWrittenBackupManifest(backupPath, manifest)).toMatchObject({ status: "invalid", reason: "malformed_manifest" });
+	});
+
+	test("accepts same-size backup bytes mutated after the manifest write while the full inspection refuses them", async () => {
+		const manifest = await writeBackupManifest(backupPath, { createdAt: "2026-11-28T10:00:00.000Z" });
+		const bytes = Buffer.from(await Bun.file(backupPath).arrayBuffer());
+		bytes[24] = (bytes[24] ?? 0) ^ 0x01;
+		await writeFile(backupPath, bytes);
+
+		expect(await verifyWrittenBackupManifest(backupPath, manifest)).toMatchObject({
+			status: "valid",
+			manifest: { sha256: FIXTURE_SHA256, sizeBytes: FIXTURE_SIZE },
+		});
+		expect(await inspectBackupManifest(backupPath)).toMatchObject({ status: "invalid", reason: "checksum_mismatch" });
 	});
 });

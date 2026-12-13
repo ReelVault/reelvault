@@ -26,6 +26,7 @@ import {
 	inspectBackupManifest,
 	readBackupManifestSummary,
 	rememberBackupManifestInspection,
+	verifyWrittenBackupManifest,
 	writeBackupManifest,
 } from "./backup-manifest.utils";
 
@@ -89,8 +90,8 @@ class DatabaseBackupService {
 				manifestStatus: "valid",
 			};
 
-			// A backup counts only once SQLite reads it cleanly and its sidecar still describes the bytes.
-			await this.verifyBackup(filePath, fileName);
+			// A backup counts only once SQLite reads it cleanly and the sidecar on disk is still the manifest just written.
+			await this.verifyBackup(filePath, fileName, manifest);
 
 			this.logger.info("Database backup created successfully", { fileName, sizeBytes: manifest.sizeBytes });
 
@@ -108,10 +109,10 @@ class DatabaseBackupService {
 		});
 	}
 
-	private async verifyBackup(filePath: string, fileName: string): Promise<void> {
+	private async verifyBackup(filePath: string, fileName: string, manifest: BackupManifest): Promise<void> {
 		const [quickCheckOk, inspection] = await Promise.all([
 			databaseMaintenanceRepository.verifyBackupFile(filePath),
-			inspectBackupManifest(filePath),
+			verifyWrittenBackupManifest(filePath, manifest),
 		]);
 		if (quickCheckOk && inspection.status === "valid") {
 			await rememberBackupManifestInspection(filePath, inspection);

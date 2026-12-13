@@ -153,6 +153,39 @@ export async function inspectBackupManifest(backupPath: string): Promise<BackupM
 	return { status: "valid", manifest: parsed };
 }
 
+function sameStringArray(left: readonly string[], right: readonly string[]): boolean {
+	if (left.length !== right.length) return false;
+
+	return left.every((value, index) => value === right[index]);
+}
+
+/**
+ * Verification for a backup whose manifest was just written in this process: the sidecar read back
+ * from disk must be exactly the manifest `writeBackupManifest` returned. Comparing the two fields
+ * proves the write landed intact without hashing the backup a second time. Download and restore
+ * still call `inspectBackupManifest`, which re-hashes the bytes. A backup mutated between the
+ * manifest write and this check is caught only when it changes size or fails `quick_check`.
+ */
+export async function verifyWrittenBackupManifest(backupPath: string, expectedManifest: BackupManifest): Promise<BackupManifestInspection> {
+	const summary = await readBackupManifestSummary(backupPath);
+	if (summary.status !== "valid" || !summary.manifest) return summary;
+
+	const parsed = summary.manifest;
+	if (parsed.sizeBytes !== expectedManifest.sizeBytes) return invalid("size_mismatch");
+	if (!constantTimeEquals(parsed.sha256, expectedManifest.sha256)) return invalid("checksum_mismatch");
+	if (!sameStringArray(parsed.migrationTags, expectedManifest.migrationTags)) return invalid("migration_tags_mismatch");
+	if (parsed.schemaVersion !== expectedManifest.schemaVersion) return invalid("migration_tags_mismatch");
+	if (
+		parsed.formatVersion !== expectedManifest.formatVersion ||
+		parsed.createdAt !== expectedManifest.createdAt ||
+		parsed.serverVersion !== expectedManifest.serverVersion
+	) {
+		return invalid("malformed_manifest");
+	}
+
+	return { status: "valid", manifest: parsed };
+}
+
 function manifestStatusKey(backupPath: string, stats: { size: number; mtimeMs: number }): string {
 	return `${backupPath}|${stats.size}|${stats.mtimeMs}`;
 }

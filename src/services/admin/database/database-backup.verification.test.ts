@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -10,6 +10,7 @@ import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { backupManifestPath } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
 
 const { client } = useTestDatabase();
@@ -93,4 +94,43 @@ test("records the run and the verified success of a backup", async () => {
 	} finally {
 		await databaseBackupService.deleteBackup(backup.fileName);
 	}
+});
+
+test("refuses a backup whose manifest sidecar was changed after it was written", async () => {
+	// The stub runs synchronously at the start of the verification, after the
+	// manifest write and before the sidecar is read back: the changed-after-write window.
+	stubs.push(
+		stubMethod(databaseMaintenanceRepository, "verifyBackupFile", (path: string) => {
+			const manifestPath = backupManifestPath(path);
+			const onDisk = JSON.parse(readFileSync(manifestPath, "utf8"));
+			onDisk.sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+			writeFileSync(manifestPath, JSON.stringify(onDisk));
+
+			return Promise.resolve(true);
+		}),
+	);
+
+	await expect(databaseBackupService.createBackup()).rejects.toMatchObject({
+		category: "internal",
+		code: "backup.verification_failed",
+		params: { fileName: "reelvault_backup_2026-01-01_12-00-00-000.sqlite", failure: "manifest" },
+	});
+	await flushDetachedWrites();
+
+	const rows = await selectNotifications(client());
+	expect(rows).toMatchObject([
+		{
+			userId: "admin-1",
+			type: "backup_verification_failed",
+			data: { code: "backup.verification_failed", failure: "manifest", reason: "checksum_mismatch" },
+		},
+		{
+			userId: "admin-2",
+			type: "backup_verification_failed",
+			data: { code: "backup.verification_failed", failure: "manifest", reason: "checksum_mismatch" },
+		},
+	]);
+	const backupPath = join(backupsDir, "reelvault_backup_2026-01-01_12-00-00-000.sqlite");
+	expect(existsSync(backupPath)).toBe(false);
+	expect(existsSync(backupManifestPath(backupPath))).toBe(false);
 });

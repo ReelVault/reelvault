@@ -175,15 +175,16 @@ describe("DatabaseBackupService manifest checks", () => {
 		}
 	});
 
-	it("hashes a new backup twice while it is created, and not again on the listing that follows", async () => {
+	it("hashes a new backup once while it is created, and not again on the listing that follows", async () => {
 		const hashesBefore = hashCalls;
 		const backup = await databaseBackupService.createBackup();
 
 		try {
-			// The manifest write and the verification each read the file once; the verified result is kept for the listing.
-			expect(hashCalls - hashesBefore).toBe(2);
+			// The manifest write hashes the file once; verification compares the sidecar on disk with
+			// the manifest just written, and the verified result is kept for the listing.
+			expect(hashCalls - hashesBefore).toBe(1);
 			expect((await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("valid");
-			expect(hashCalls - hashesBefore).toBe(2);
+			expect(hashCalls - hashesBefore).toBe(1);
 		} finally {
 			await databaseBackupService.deleteBackup(backup.fileName);
 		}
