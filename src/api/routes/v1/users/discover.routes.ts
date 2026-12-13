@@ -168,12 +168,7 @@ export const discoverRoutes = new Elysia({
 		},
 		{
 			rateLimit: routeLimit("discover-top10", 30),
-			query: t.Composite([
-				t.Omit(Top10QuerySchema, ["include", "fields"]),
-				FieldsSchema,
-				MetadataImageTypesQuerySchema,
-				IncludeQuerySchema,
-			]),
+			query: t.Composite([t.Omit(Top10QuerySchema, ["include", "fields"]), FieldsSchema, IncludeQuerySchema]),
 			response: { ...ROUTE_ERRORS.VALIDATED, 200: "discover.top10.response" },
 			...cached({ maxAge: TOP10_CACHE_MAX_AGE_SECONDS, private: true }),
 			detail: {
