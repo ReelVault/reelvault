@@ -157,6 +157,7 @@
 
 ### Performance
 
+- **The mmap window is refreshed after a scan's optimize()** – it now covers the grown database file without a restart (64 MiB floor → 92 MB after an 80 MiB growth), for ~3.5 µs per optimize.
 - **A multi-row CASE update runs in 100-row statements** – SQLite evaluates the CASE chain per row, so a 2,000-row call drops from **19.8 to 5.5 ms** (−72%; 500 rows −36%), with identical stored rows, duplicates and transaction behavior.
 - **The SQL statement cache holds 512 statements on every host** – low-RAM servers no longer recompile after 128 distinct statements: with 300 distinct texts **8.54 → 6.61 µs** per point query (−23%) and **10.03 → 6.73 µs** per join (−33%); RSS is unchanged (44.6–45.4 MiB across caps).
 - **The sidecar id probe is one projected query** – instead of a full-row COUNT/GROUP BY join per namespace: **152.5 → 15.6 µs** for a one-namespace hit (10.3×), **231 → 24.6 µs** for three namespaces (9.6×), with identical matches and priority.

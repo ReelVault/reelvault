@@ -266,11 +266,18 @@ export class DatabaseFactory {
 	 * seconds on a large catalog. Both connections are refreshed: bun:sqlite
 	 * caches prepared statements per connection, and the transaction connection
 	 * would otherwise keep a stale plan (observed as worker-claim cost growing
-	 * with backlog).
+	 * with backlog). The mmap window is refreshed too: it is otherwise sized
+	 * only at open/migrate, so a first scan growing a fresh database would
+	 * keep the 64 MiB floor until restart.
 	 */
 	optimize(): void {
 		this.sqlite.run("PRAGMA optimize");
 		this.txSqlite?.run("PRAGMA optimize");
+		// Refresh last: a scan can grow the file past the window sized at open
+		// (a fresh database keeps the 64 MiB floor until restart), and the
+		// optimize runs above may themselves add sqlite_stat1 pages — sizing
+		// afterwards maps the final file on both connections.
+		this.refreshMmapSize();
 	}
 
 	/**

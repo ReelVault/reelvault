@@ -99,3 +99,62 @@ describe("database connection pragmas", () => {
 		expect(pragmaValue(factory, "analysis_limit")).toBe(0);
 	});
 });
+
+describe("database mmap refresh via optimize", () => {
+	test("maps the grown file on both connections when optimize runs after a scan-sized insert", async () => {
+		// No databaseSizeBytes override: sizing follows the real file. A fresh
+		// database starts at the 64 MiB floor; one 80 MiB zeroblob row grows it
+		// to 20,502 pages of 4,096 bytes, so the refreshed window is
+		// floor(20,502 × 4,096 × 1.1) = 92,373,811 on a 32 GiB host.
+		const factory = new DatabaseFactory(join(root, "grown.sqlite"), { totalMemoryKiB: 32 * 1_024 * 1_024 });
+		created.push(factory);
+		expect(pragmaValue(factory, "mmap_size")).toBe(67_108_864);
+
+		let txMmapBefore: number | undefined;
+		await factory.transaction((tx) => {
+			txMmapBefore = pragmaValueOn(tx.$client, "mmap_size");
+
+			return Promise.resolve();
+		});
+		expect(txMmapBefore).toBe(67_108_864);
+
+		factory.sqlite.run("CREATE TABLE mmap_growth_probe (payload BLOB)");
+		factory.sqlite.run("INSERT INTO mmap_growth_probe VALUES (zeroblob(83886080))");
+		expect(pragmaValue(factory, "page_count")).toBe(20_502);
+		// Growth alone does not resize the window; optimize() is the refresher.
+		expect(pragmaValue(factory, "mmap_size")).toBe(67_108_864);
+
+		factory.optimize();
+		expect(pragmaValue(factory, "mmap_size")).toBe(92_373_811);
+
+		let txMmapAfter: number | undefined;
+		await factory.transaction((tx) => {
+			txMmapAfter = pragmaValueOn(tx.$client, "mmap_size");
+
+			return Promise.resolve();
+		});
+		expect(txMmapAfter).toBe(92_373_811);
+
+		// Checkpointing the WAL and repeating optimize keep the same window.
+		factory.sqlite.run("PRAGMA wal_checkpoint(TRUNCATE)");
+		factory.optimize();
+		expect(pragmaValue(factory, "mmap_size")).toBe(92_373_811);
+	});
+
+	test("keeps the 64 MiB mmap floor after optimize on a small database", () => {
+		const factory = new DatabaseFactory(join(root, "small.sqlite"), { totalMemoryKiB: 32 * 1_024 * 1_024 });
+		created.push(factory);
+
+		factory.optimize();
+
+		expect(pragmaValue(factory, "mmap_size")).toBe(67_108_864);
+	});
+
+	test("keeps the 64 MiB mmap floor after optimize on a low-memory host", () => {
+		const factory = createFactory(1_024 * 1_024); // 1 GiB, 819 MiB database override
+
+		factory.optimize();
+
+		expect(pragmaValue(factory, "mmap_size")).toBe(67_108_864);
+	});
+});
