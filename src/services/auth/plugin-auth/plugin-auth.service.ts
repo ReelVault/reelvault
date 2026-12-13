@@ -17,6 +17,7 @@ import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { assertTwoFactorLoginAllowed, toPublicUser } from "@/services/auth/auth.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
@@ -382,7 +383,9 @@ export class AuthPluginService {
 
 		// Before any claim is written, so a refused login changes nothing on the account.
 		// awaits: sequential — the login hook must refuse before any claim is written or session issued.
-		await runBeforeUserLogin({ userId: user.id, email: user.email, ip: getStampedClientIp(request.headers), method: "plugin" });
+		if (pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin)) {
+			await runBeforeUserLogin({ userId: user.id, email: user.email, ip: getStampedClientIp(request.headers), method: "plugin" });
+		}
 		await pluginAuthRepository.applyClaims(user.id, {
 			displayName: claims?.displayName,
 			promoteToAdmin: claims?.role === "admin",
