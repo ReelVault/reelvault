@@ -95,18 +95,24 @@ const overrides = {
 	async replaceMarkersForMediaFile(
 		mediaFileId: string,
 		markers: readonly CreateMediaMarker[],
-		options?: { pluginId?: string; source?: "automatic" | "manual" | "plugin" },
+		options?: { pluginId?: string; source?: "automatic" | "manual" | "plugin"; created?: boolean },
 		tx?: DatabaseTransaction,
 	) {
+		// With `created`, the media file row is new and cannot have markers yet, so the
+		// delete (and the transaction, for an empty list) is skipped.
+		if (options?.created && markers.length === 0) return [];
+
 		return await runInTransaction(tx, async (targetTx) => {
 			// Scoped replace: a caller passing a scope (pluginId / source) replaces
 			// only its own markers — wiping the whole file would let two producers
 			// overwrite each other and destroy manually created markers.
-			const scope = markerScopeWhere(options);
-			const fileScope = eq(mediaMarkers.table.mediaFileId, mediaFileId);
-			const deleteWhere = scope ? and(fileScope, scope) : fileScope;
+			if (!options?.created) {
+				const scope = markerScopeWhere(options);
+				const fileScope = eq(mediaMarkers.table.mediaFileId, mediaFileId);
+				const deleteWhere = scope ? and(fileScope, scope) : fileScope;
 
-			await getMediaMarkersRepository().delete({ where: deleteWhere, tx: targetTx });
+				await getMediaMarkersRepository().delete({ where: deleteWhere, tx: targetTx });
+			}
 
 			if (markers.length === 0) return [];
 

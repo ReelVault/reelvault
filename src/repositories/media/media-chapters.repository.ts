@@ -26,10 +26,19 @@ const overrides = {
 		});
 	},
 
-	/** Replaces the whole chapter list of one file: an empty list clears every prior row. */
-	async replaceChaptersForMediaFile(mediaFileId: string, chapters: readonly ChapterWrite[], tx?: DatabaseTransaction) {
+	/** Replaces the whole chapter list of one file: an empty list clears every prior row. With `created`, the media file row is new and cannot have chapters yet, so the delete (and the transaction, for an empty list) is skipped. */
+	async replaceChaptersForMediaFile(
+		mediaFileId: string,
+		chapters: readonly ChapterWrite[],
+		options?: { created?: boolean },
+		tx?: DatabaseTransaction,
+	) {
+		if (options?.created && chapters.length === 0) return [];
+
 		return await runInTransaction(tx, async (targetTx) => {
-			await getMediaChaptersRepository().delete({ where: eq(mediaChapters.table.mediaFileId, mediaFileId), tx: targetTx });
+			if (!options?.created) {
+				await getMediaChaptersRepository().delete({ where: eq(mediaChapters.table.mediaFileId, mediaFileId), tx: targetTx });
+			}
 
 			if (chapters.length === 0) return [];
 

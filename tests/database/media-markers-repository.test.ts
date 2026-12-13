@@ -96,3 +96,55 @@ describe("mediaMarkersRepository.findAll filters", () => {
 		expect(idsOf(await mediaMarkersRepository.findAll({ limit: 2, source: "manual" }))).toEqual(["m2", "m5"]);
 	});
 });
+
+const markerFields = (
+	markers: Array<{ type: string; startSeconds: number; endSeconds: number; label: string | null; source: string; pluginId: string | null }>,
+) => markers.map((marker) => [marker.type, marker.startSeconds, marker.endSeconds, marker.label, marker.source, marker.pluginId]);
+
+describe("mediaMarkersRepository.replaceMarkersForMediaFile", () => {
+	test("a freshly created file stores the probed automatic markers", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/movies/fresh.mkv", "meta-fresh");
+
+		const saved = await mediaMarkersRepository.replaceMarkersForMediaFile(
+			mediaFileId,
+			[
+				{ type: "intro", startSeconds: 0, endSeconds: 90 },
+				{ type: "credits", startSeconds: 5400, endSeconds: 5700, label: "Credits" },
+			],
+			{ source: "automatic", created: true },
+		);
+
+		expect(markerFields(saved)).toEqual([
+			["intro", 0, 90, null, "automatic", null],
+			["credits", 5400, 5700, "Credits", "automatic", null],
+		]);
+		expect(markerFields(await mediaMarkersRepository.findByMediaFileId(mediaFileId))).toEqual([
+			["intro", 0, 90, null, "automatic", null],
+			["credits", 5400, 5700, "Credits", "automatic", null],
+		]);
+	});
+
+	test("an empty automatic list on a freshly created file stores no markers", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/movies/fresh-empty.mkv", "meta-fresh-empty");
+
+		const saved = await mediaMarkersRepository.replaceMarkersForMediaFile(mediaFileId, [], { source: "automatic", created: true });
+
+		expect(saved).toEqual([]);
+		expect(await mediaMarkersRepository.findByMediaFileId(mediaFileId)).toEqual([]);
+	});
+
+	test("a refreshed automatic replace swaps the automatic markers and keeps the manual ones", async () => {
+		// alpha holds m1 (automatic intro) and m2 (manual credits), both 0-10.
+		const saved = await mediaMarkersRepository.replaceMarkersForMediaFile(
+			fileIds.alpha,
+			[{ type: "recap", startSeconds: 10, endSeconds: 20, label: "Recap" }],
+			{ source: "automatic" },
+		);
+
+		expect(markerFields(saved)).toEqual([["recap", 10, 20, "Recap", "automatic", null]]);
+		expect(markerFields(await mediaMarkersRepository.findByMediaFileId(fileIds.alpha))).toEqual([
+			["credits", 0, 10, "Closing credits", "manual", null],
+			["recap", 10, 20, "Recap", "automatic", null],
+		]);
+	});
+});

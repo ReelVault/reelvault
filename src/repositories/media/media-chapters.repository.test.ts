@@ -30,6 +30,33 @@ describe("media chapters repository", () => {
 		]);
 	});
 
+	test("a freshly created file stores the probed chapters", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/fresh.mkv");
+		await mediaChaptersRepository.replaceChaptersForMediaFile(
+			mediaFileId,
+			[
+				{ title: "Opening", startSeconds: 0, endSeconds: 90, index: 0 },
+				{ title: "Main", startSeconds: 90, endSeconds: 1800, index: 1 },
+			],
+			{ created: true },
+		);
+
+		const rows = await storedChapter(mediaFileId);
+		expect(rows.map((row) => [row.title, row.startSeconds, row.endSeconds, row.chapterIndex])).toEqual([
+			["Opening", 0, 90, 0],
+			["Main", 90, 1800, 1],
+		]);
+	});
+
+	test("an empty probed list on a freshly created file stores no chapters", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/fresh-empty.mkv");
+
+		const returned = await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, [], { created: true });
+
+		expect(returned).toEqual([]);
+		expect(await storedChapter(mediaFileId)).toEqual([]);
+	});
+
 	test("an empty replacement clears every prior chapter", async () => {
 		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/cleared.mkv");
 		await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, [

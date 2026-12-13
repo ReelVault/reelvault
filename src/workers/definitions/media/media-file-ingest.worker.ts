@@ -196,13 +196,13 @@ export async function ingestMediaFileTask(
 					endSeconds,
 					...(label === null ? {} : { label }),
 				})),
-				{ source: "automatic" },
+				{ source: "automatic", created },
 			);
 		}
 
 		// The chapter list is a separate first-class entity, not an intro/credits marker.
 		// A probed file always carries a list (possibly empty), so a retry also clears stale rows.
-		if (chapters) await replaceChapters(createdMediaFile.id, chapters);
+		if (chapters) await replaceChapters(createdMediaFile.id, chapters, { created });
 
 		// awaits: sequential — subtitles are imported before trickplay is queued for the file
 		await importIngestSubtitles(createdMediaFile.id, data.filePath, dependencies);
