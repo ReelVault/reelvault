@@ -2,6 +2,7 @@
 
 ### Features
 
+- **A plugin is core by default** - `GET /plugins/:id` returns the plugin row and adds each related part only when `include` asks for it.
 - **A library is core by default** - `GET /libraries/:id` returns the library row and adds its actions, scan, health or paths only when `include` asks for them.
 - **A media file is core by default** - `GET /media-files/:id` returns the file row and adds its streams, artifacts, chapters, state or actions only when `include` asks for them.
 - **A collection is core by default** - `GET /collections/:id` returns the collection row and adds each related part only when `include` asks for it.

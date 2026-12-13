@@ -7,6 +7,7 @@ import {
 	PluginAdminStatusSchema,
 	PluginBulkStateBodySchema,
 	PluginBulkStateResultSchema,
+	PluginByIdResponseSchema,
 	PluginCatalogResultSchema,
 	PluginConfigDetailsSchema,
 	PluginConfigExportSchema,
@@ -56,6 +57,7 @@ import {
 } from "@/services/admin/plugins/plugin-state.service";
 import { getPluginUiSettings, resetPluginUiSettings, updatePluginUiSettings } from "@/services/admin/plugins/plugin-ui.service";
 import { getPermissions } from "@/services/auth/permissions/permission.service";
+import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { pluginAdminService } from "@/services/plugins/plugin-admin.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -68,10 +70,56 @@ const UninstallPluginPreviewSchema = t.Object({
 	dataKeys: t.Array(t.String()),
 });
 
+const PLUGIN_INCLUDES = ["contributions", "config", "grant"] as const;
+const PLUGIN_INCLUDE_NAMES: ReadonlySet<string> = new Set(PLUGIN_INCLUDES);
+
+const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
+
+/**
+ * `GET /:pluginId` query: `include` with at most three names. The names
+ * themselves are checked by the handler against `PLUGIN_INCLUDES`, so an
+ * unknown one answers `validation.invalid_include` instead of a schema error.
+ */
+const PluginByIdQuerySchema = t.Object({
+	include: t.Optional(
+		t.Union([
+			t.String({
+				minLength: 1,
+				maxLength: PLUGIN_INCLUDES.length * 64 + (PLUGIN_INCLUDES.length - 1),
+				pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${PLUGIN_INCLUDES.length - 1}}$`,
+			}),
+			t.Array(t.String({ minLength: 1, maxLength: 64, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
+				maxItems: PLUGIN_INCLUDES.length,
+			}),
+		]),
+	),
+});
+
+/** The fragments the by-id read does not already carry: contributions, config and grant, each only when asked for. */
+async function pluginFragments(
+	pluginId: string,
+	permissions: ReturnType<typeof getPermissions>,
+	included: ReadonlySet<string>,
+): Promise<Record<string, unknown>> {
+	const fragment: Record<string, unknown> = {};
+	const [contributions, config, grant] = await Promise.all([
+		included.has("contributions") ? getPluginContributions(pluginId) : undefined,
+		included.has("config") ? getPluginConfig(pluginId) : undefined,
+		included.has("grant") ? getPluginGrant(pluginId, permissions) : undefined,
+	]);
+
+	if (contributions) fragment.contributions = contributions;
+	if (config) fragment.config = config;
+	if (grant) fragment.grant = grant;
+
+	return fragment;
+}
+
 export const adminPluginRoutes = adminShell()
 	.model({
 		"admin.plugins": t.Array(PluginAdminStatusSchema),
 		"admin.plugin": PluginAdminStatusSchema,
+		"admin.pluginById": PluginByIdResponseSchema,
 		"admin.pluginConfig": PluginConfigDetailsSchema,
 		"admin.pluginContributions": PluginContributionsViewSchema,
 		"admin.pluginRepositories": t.Array(PluginRepositorySchema),
@@ -120,13 +168,28 @@ export const adminPluginRoutes = adminShell()
 				"Clear one operation's circuit for a plugin, or every circuit when no operation is given. Requires plugin.manage; audited.",
 		},
 	})
-	.get("/plugins/:pluginId", ({ params, user }) => getPluginStatus(params.pluginId, getPermissions(user)), {
-		params: PluginIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
-		detail: {
-			description: "Get the runtime status of a specific plugin.",
+	.get(
+		"/plugins/:pluginId",
+		async ({ params, query, user }) => {
+			const permissions = getPermissions(user);
+			const included = parseMetadataIncludes(query.include, PLUGIN_INCLUDE_NAMES);
+			const core = await getPluginStatus(params.pluginId, permissions);
+			const fragments = await pluginFragments(params.pluginId, permissions, included);
+
+			// This route alone answers the core row by default, restoring each
+			// fragment only on request (the service keeps its shape for other callers).
+			return { ...core, ...fragments };
 		},
-	})
+		{
+			params: PluginIdParams,
+			query: PluginByIdQuerySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginById" },
+			detail: {
+				description:
+					"Get the runtime status of a specific plugin. The response is the plugin row by default; `include` adds what the plugin contributes (`contributions`, exactly as the contributions route returns it), its redacted configuration (`config`) or its consent view (`grant`). An unknown include value answers 400 `validation.invalid_include`.",
+			},
+		},
+	)
 	.get("/plugins/:pluginId/contributions", async ({ params }) => await getPluginContributions(params.pluginId), {
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginContributions" },

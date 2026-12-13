@@ -2,17 +2,20 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
+import { consentFromManifest } from "@/services/plugins/plugin-grants.service";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
-import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { adminRoutes } from "./admin.routes";
@@ -707,4 +710,162 @@ describe("admin download jobs list query contract", () => {
 		expect(inverted.status).toBe(400);
 		expect(await inverted.json()).toMatchObject({ code: "validation.invalid_date_range" });
 	});
+});
+
+const PLUGIN_ID = "org.example.by-id-route";
+const manifest: PluginManifest = {
+	id: PLUGIN_ID,
+	name: "By-id route fixture",
+	version: "1.0.0",
+	entry: "./index.mjs",
+	capabilities: ["eventHandler"],
+	apiVersion: 2,
+	permissions: [{ name: "eventHandler", reason: "observe library events" }],
+	contributes: {
+		routes: [{ method: "GET", path: "/status", access: "user" }],
+	},
+};
+
+interface PluginByIdBody {
+	id: string;
+	name: string;
+	state: string;
+	actions?: Record<string, { allowed: boolean; reason?: string }>;
+	contributions?: Record<string, unknown>;
+	config?: { id: string; name: string; version: string; config: Record<string, unknown>; fields: unknown[] };
+	grant?: {
+		pluginId: string;
+		apiVersion: number;
+		capabilities: string[];
+		permissions: Array<{ name: string; reason: string }>;
+		status: string;
+		grant: unknown;
+		actions: Record<string, { allowed: boolean; reason?: string }>;
+	};
+}
+
+async function seedPlugin(): Promise<void> {
+	await signInAs("admin");
+	stubs.push(
+		stubMethod(pluginManager, "getStatus", () => [
+			{
+				id: PLUGIN_ID,
+				name: "By-id route fixture",
+				version: "1.0.0",
+				state: "enabled" as const,
+				providers: 1,
+				subtitleProviders: 0,
+				jobs: 0,
+			},
+		]),
+		stubMethod(pluginManager, "getPackageDetails", async () => ({ capabilities: ["eventHandler"] })),
+		stubMethod(pluginManager, "getManifest", async () => manifest),
+		stubMethod(pluginManager, "getPluginConfigDetails", async () => ({
+			id: PLUGIN_ID,
+			name: "By-id route fixture",
+			version: "1.0.0",
+			config: { theme: "dark" },
+			fields: [{ name: "theme", type: "string" as const, label: "Theme" }],
+		})),
+		stubMethod(pluginManager, "getDeclaredConsent", async () => consentFromManifest(manifest)),
+	);
+}
+
+function pluginRequest(query = ""): Request {
+	return new Request(`http://localhost/admin/plugins/${PLUGIN_ID}${query}`, { headers: { authorization: "Bearer admin" } });
+}
+
+test("a plugin answers exactly its core row without contributions, config or grant", async () => {
+	await seedPlugin();
+
+	const response = await app.handle(pluginRequest());
+	const body = (await response.json()) as PluginByIdBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe(
+		"actions,capabilities,id,jobs,name,providers,state,subtitleProviders,updateAvailable,version",
+	);
+	expect(body.id).toBe(PLUGIN_ID);
+	expect(body.name).toBe("By-id route fixture");
+	expect(body.state).toBe("enabled");
+	expect(body.actions).toEqual({
+		install: { allowed: true },
+		edit: { allowed: true },
+		manage: { allowed: true },
+		delete: { allowed: true },
+	});
+});
+
+test("include=contributions adds only what the plugin contributes, as the contributions route reports it", async () => {
+	await seedPlugin();
+
+	const response = await app.handle(pluginRequest("?include=contributions"));
+	const body = (await response.json()) as PluginByIdBody;
+
+	expect(response.status).toBe(200);
+	expect(body.contributions).toEqual({
+		declared: {
+			routes: [{ method: "GET", path: "/status", access: "user" }],
+			events: [],
+			jobs: [],
+			operations: [],
+			providers: [],
+			services: [],
+			hooks: [],
+			accessPolicies: [],
+		},
+		runtime: { routes: [], events: [], jobs: [], operations: [], providers: [], services: [], hooks: [], accessPolicies: [] },
+		quotas: { usage: { storageBytes: 0, httpRequests: 0 } },
+	});
+	expect(body).not.toHaveProperty("config");
+	expect(body).not.toHaveProperty("grant");
+});
+
+test("include=config adds only the plugin's redacted configuration details", async () => {
+	await seedPlugin();
+
+	const response = await app.handle(pluginRequest("?include=config"));
+	const body = (await response.json()) as PluginByIdBody;
+
+	expect(response.status).toBe(200);
+	expect(body.config).toEqual({
+		id: PLUGIN_ID,
+		name: "By-id route fixture",
+		version: "1.0.0",
+		config: { theme: "dark" },
+		fields: [{ name: "theme", type: "string", label: "Theme" }],
+	});
+	expect(body).not.toHaveProperty("contributions");
+	expect(body).not.toHaveProperty("grant");
+});
+
+test("include=grant adds only the plugin's consent view, as the grant route reports it", async () => {
+	await seedPlugin();
+
+	const response = await app.handle(pluginRequest("?include=grant"));
+	const body = (await response.json()) as PluginByIdBody;
+
+	expect(response.status).toBe(200);
+	expect(body.grant?.pluginId).toBe(PLUGIN_ID);
+	expect(body.grant?.apiVersion).toBe(2);
+	expect(body.grant?.capabilities).toEqual(["eventHandler"]);
+	expect(body.grant?.permissions).toEqual([{ name: "eventHandler", reason: "observe library events" }]);
+	expect(body.grant?.status).toBe("consent_required");
+	expect(body.grant?.grant).toBeNull();
+	expect(body.grant?.actions).toEqual({
+		approve: { allowed: true },
+		revoke: { allowed: false, reason: "plugin.consent_not_granted" },
+	});
+	expect(body).not.toHaveProperty("contributions");
+	expect(body).not.toHaveProperty("config");
+});
+
+test("an unknown include name is refused with validation.invalid_include", async () => {
+	await seedPlugin();
+
+	const response = await app.handle(pluginRequest("?include=secrets"));
+	const body = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(400);
+	expect(body.code).toBe("validation.invalid_include");
 });
