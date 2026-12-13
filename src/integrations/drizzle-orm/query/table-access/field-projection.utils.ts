@@ -10,6 +10,37 @@ import type { ProjectedSelectParams, TableAccessBase, TableSelect } from "./tabl
 
 const projectionCache = new MemoryCache<Record<string, SQLiteColumn>>({ ttlMs: -1, maxSize: 1000, name: "projection" });
 
+/**
+ * Per-fields-array memo of the sorted-unique key segment. `parseFields`
+ * shares one `fields` array across its per-call wrappers, so the array
+ * identity is stable between requests for the same projection; derived
+ * configs (cursor/offset pages appending `id`) carry a fresh array and
+ * simply miss. The stored length guards an in-place push/splice of the
+ * array. Segments stay the canonical sorted-unique form, so reordered or
+ * duplicated spellings still share one cache entry; the raw `__original`
+ * string is deliberately not used — derived configs retain a stale one.
+ */
+const fieldsSegmentCache = new WeakMap<object, { size: number; segment: string }>();
+
+function fieldsSegment(fields: readonly string[]): string {
+	const cached = fieldsSegmentCache.get(fields);
+	if (cached && cached.size === fields.length) return cached.segment;
+
+	const segment = unique(fields).toSorted().join(",");
+	fieldsSegmentCache.set(fields, { size: fields.length, segment });
+
+	return segment;
+}
+
+/** The `required` half of a cache key, byte-identical to sorting it (deduplicated for projections). */
+function requiredKey(required: readonly string[], dedupe: boolean): string {
+	if (required.length === 0) return "";
+	if (required.length === 1) return required[0] ?? "";
+	if (dedupe) return unique(required).toSorted().join(",");
+
+	return [...required].toSorted().join(",");
+}
+
 export function selectManyWithFields<TTable extends DatabaseTables, F extends string>(
 	repository: TableAccessBase<TTable>,
 	params: ProjectedSelectParams<F>,
@@ -22,7 +53,7 @@ export async function selectManyWithFields<TTable extends DatabaseTables>(
 	const { fields, required = [], ...rest } = params;
 	if (!fields?.fields.length) return await selectMany(repository, rest);
 
-	const fieldsKey = `${repository.tableName}|${unique(fields.fields).toSorted().join(",")}|${unique(required).toSorted().join(",")}`;
+	const fieldsKey = `${repository.tableName}|${fieldsSegment(fields.fields)}|${requiredKey(required, true)}`;
 	const selection = projectionCache.get(fieldsKey) ?? buildProjection(repository, fieldsKey, fields.fields, required);
 
 	const client = databaseFactory.getClient({ tx: rest.tx });
@@ -70,29 +101,39 @@ export function pickColumns(
 }
 
 /**
- * Column sets are picked per request, and the same field list comes back on
- * every request for the same table — so the pick is cached per column set.
+ * Column sets are picked per request, and the same requested set comes back
+ * on every request for the same table — the explicit-projection readers
+ * memoize those sets (`relationFieldsCache`, `nestedRelationFields`), so
+ * the pick is cached by the set's identity instead of rebuilding a sorted
+ * key from it per call. Entries die with the set/columns (WeakMap), and
+ * the stored size guards an in-place add/delete on the set.
  */
-const pickedColumnsCache = new WeakMap<object, Map<string, Record<string, SQLiteColumn>>>();
+const pickedColumnsCache = new WeakMap<object, WeakMap<object, { size: number; byRequired: Map<string, Record<string, SQLiteColumn>> }>>();
 
-/** {@link pickColumns} with the pick cached per column set and field list. */
+/** {@link pickColumns} with the pick cached per column set, requested set and required list. */
 export function pickColumnsCached(
 	columns: Record<string, SQLiteColumn>,
 	requested: ReadonlySet<string>,
 	required: readonly string[] = [],
 ): Record<string, SQLiteColumn> {
-	const key = `${[...requested].toSorted().join(",")}|${[...required].toSorted().join(",")}`;
-	let cachedByKey = pickedColumnsCache.get(columns);
-	if (!cachedByKey) {
-		cachedByKey = new Map();
-		pickedColumnsCache.set(columns, cachedByKey);
+	let byRequested = pickedColumnsCache.get(columns);
+	if (!byRequested) {
+		byRequested = new WeakMap();
+		pickedColumnsCache.set(columns, byRequested);
 	}
 
-	const cached = cachedByKey.get(key);
+	let entry = byRequested.get(requested);
+	if (!entry || entry.size !== requested.size) {
+		entry = { size: requested.size, byRequired: new Map() };
+		byRequested.set(requested, entry);
+	}
+
+	const key = requiredKey(required, false);
+	const cached = entry.byRequired.get(key);
 	if (cached) return cached;
 
 	const selection = pickColumns(columns, requested, required);
-	if (cachedByKey.size < 1000) cachedByKey.set(key, selection);
+	if (entry.byRequired.size < 1000) entry.byRequired.set(key, selection);
 
 	return selection;
 }

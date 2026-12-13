@@ -184,6 +184,7 @@
 
 ### Performance
 
+- **Explicit projections build their keys and column sets once** – key build **526 → 12 ns**, per-relation column selection **415 → 20 ns**, image-type parsing −42…44%, with identical rows.
 - **An offset page builds its field mask once** – projection **520 → 319 ns** per card row (−39%), narrow −51%, `includesField` −84%, with identical rows and cursor behavior.
 - **Cards are projected once, not twice** – the redundant second pass drops from **515 → 129 ns** per row (−75%), with identical key order and bytes.
 - **Watched history loads only the relations it includes** – default page **0.26 → 0.085 ms** (−68%), all includes still −24…32%, with byte-identical responses.

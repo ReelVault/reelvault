@@ -132,14 +132,16 @@ export async function getAll<F extends string>(
 export function parseImageTypes(value: string | undefined): MetadataImageKind[] | undefined {
 	if (value === undefined) return undefined;
 
-	const kinds = unique(trimAndFilter(value.split(",")));
-	for (const kind of kinds) {
+	const kinds: MetadataImageKind[] = [];
+	for (const kind of unique(trimAndFilter(value.split(",")))) {
 		if (!isMetadataImageKind(kind)) {
 			throw new DomainError("validation", "Unknown image type", { code: "validation.invalid_image_type", params: { imageType: kind } });
 		}
+
+		kinds.push(kind);
 	}
 
-	return kinds.filter((kind) => isMetadataImageKind(kind));
+	return kinds;
 }
 
 const DEFAULT_FACETS: readonly MetadataFacetName[] = ["genre", "decade", "library", "watched", "rating", "hasPoster"];
