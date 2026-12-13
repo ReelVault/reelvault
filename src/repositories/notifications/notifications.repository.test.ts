@@ -24,6 +24,138 @@ async function seedNotification(id: string, createdAt: Date, readAt: Date | null
 	});
 }
 
+const CREATED_AT = new Date("2026-02-03T04:05:06.000Z");
+const UPDATED_AT = new Date("2026-02-04T04:05:06.000Z");
+const READ_AT = new Date("2026-02-05T04:05:06.000Z");
+
+describe("notifications repository single creation", () => {
+	test("create returns the inserted id and stores the complete row", async () => {
+		const id = await notificationsRepository.create({
+			id: "created-single",
+			userId: "user-1",
+			profileId: "profile-1",
+			type: "new_episode",
+			title: "notification.new_episode",
+			message: "hello",
+			data: { metadataId: "m-1", seasonNumber: 1, nested: { count: 3 } },
+			link: "/details/m-1",
+			sourcePluginId: "plugin-x",
+			readAt: READ_AT,
+			createdAt: CREATED_AT,
+			updatedAt: UPDATED_AT,
+		});
+
+		expect(id).toBe("created-single");
+		expect(await selectNotifications(db.client())).toEqual([
+			{
+				id: "created-single",
+				userId: "user-1",
+				profileId: "profile-1",
+				type: "new_episode",
+				title: "notification.new_episode",
+				message: "hello",
+				data: { metadataId: "m-1", seasonNumber: 1, nested: { count: 3 } },
+				link: "/details/m-1",
+				sourcePluginId: "plugin-x",
+				readAt: READ_AT,
+				createdAt: CREATED_AT,
+				updatedAt: UPDATED_AT,
+			},
+		]);
+	});
+});
+
+describe("notifications repository batch creation", () => {
+	test("createBatch returns every inserted id in input order and stores every row complete", async () => {
+		const ids = await notificationsRepository.createBatch([
+			{
+				id: "created-b-3",
+				userId: "user-1",
+				type: "system",
+				title: "third",
+				data: { n: 3 },
+				createdAt: CREATED_AT,
+				updatedAt: UPDATED_AT,
+			},
+			{
+				id: "created-b-1",
+				userId: "user-1",
+				profileId: "profile-1",
+				type: "new_episode",
+				title: "first",
+				message: "mid",
+				data: { n: 1 },
+				link: "/x",
+				readAt: READ_AT,
+				createdAt: CREATED_AT,
+				updatedAt: UPDATED_AT,
+			},
+			{
+				id: "created-b-2",
+				userId: "user-1",
+				type: "system",
+				title: "second",
+				data: { n: 2 },
+				sourcePluginId: "plugin-y",
+				createdAt: CREATED_AT,
+				updatedAt: UPDATED_AT,
+			},
+		]);
+
+		expect(ids).toEqual(["created-b-3", "created-b-1", "created-b-2"]);
+		const rows = (await selectNotifications(db.client())).toSorted((a, b) => a.id.localeCompare(b.id));
+		expect(rows).toEqual([
+			{
+				id: "created-b-1",
+				userId: "user-1",
+				profileId: "profile-1",
+				type: "new_episode",
+				title: "first",
+				message: "mid",
+				data: { n: 1 },
+				link: "/x",
+				sourcePluginId: null,
+				readAt: READ_AT,
+				createdAt: CREATED_AT,
+				updatedAt: UPDATED_AT,
+			},
+			{
+				id: "created-b-2",
+				userId: "user-1",
+				profileId: null,
+				type: "system",
+				title: "second",
+				message: null,
+				data: { n: 2 },
+				link: null,
+				sourcePluginId: "plugin-y",
+				readAt: null,
+				createdAt: CREATED_AT,
+				updatedAt: UPDATED_AT,
+			},
+			{
+				id: "created-b-3",
+				userId: "user-1",
+				profileId: null,
+				type: "system",
+				title: "third",
+				message: null,
+				data: { n: 3 },
+				link: null,
+				sourcePluginId: null,
+				readAt: null,
+				createdAt: CREATED_AT,
+				updatedAt: UPDATED_AT,
+			},
+		]);
+	});
+
+	test("createBatch with no rows returns no ids and stores nothing", async () => {
+		expect(await notificationsRepository.createBatch([])).toEqual([]);
+		expect(await selectNotifications(db.client())).toEqual([]);
+	});
+});
+
 describe("notifications repository retention", () => {
 	test("prunes only notifications older than the cutoff in bounded batches", async () => {
 		for (const day of [1, 2, 3, 4, 5]) {
