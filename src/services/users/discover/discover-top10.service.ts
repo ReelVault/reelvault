@@ -47,7 +47,7 @@ async function getTop10(query: Top10Query, nowMs: number = Date.now(), profileId
 	const fields = parseFields({ fields: query.fields });
 	// The route prunes every relation but included images/genres, so for that caller they never load; direct callers keep the card relations above.
 	const included = query.included;
-	const relations = included ? new Set(["images", "genres"].filter((name) => included.has(name))) : CARD_RELATIONS;
+	const relations = included ? new Set(["images", "genres", "rating"].filter((name) => included.has(name))) : CARD_RELATIONS;
 	// One batched card read covers the whole page, projected to the caller's fields; `contentRating` rides along for the filter below and the projection after it strips it when unrequested.
 	const cards = await metadataRepository.findManyByIdsWithRelations(
 		ranking.rows.map((row) => row.metadataId),

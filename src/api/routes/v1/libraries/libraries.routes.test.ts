@@ -15,7 +15,14 @@ import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { PNG_ICON, SCRIPT_SVG_ICON } from "../../../../../tests/helpers/library-icon.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
-import { insertLibraries, insertLibraryPaths, insertWorkerOperations } from "../../../../../tests/helpers/rows.fixture";
+import {
+	insertLibraries,
+	insertLibraryPaths,
+	insertMediaFiles,
+	insertMetadata,
+	insertMovies,
+	insertWorkerOperations,
+} from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { librariesRoutes } from "./libraries.routes";
 
@@ -223,6 +230,7 @@ interface LibraryBody {
 	name: string;
 	type: string;
 	totalMediaFiles?: number;
+	mediaFileCount?: number;
 	actions?: { manage?: { allowed: boolean; reason?: string } };
 	paths?: Array<{ id: string; path: string }>;
 	scan?: {
@@ -586,4 +594,22 @@ test("a projected counter rides the library list row", async () => {
 	const row = await listedLibrary(libraryId, "?fields=id,name,totalMediaFiles");
 
 	expect(row.totalMediaFiles).toBe(0);
+});
+
+test("a projected media file count loads the stats instead of answering zero", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId } = await insertLibraryWithPath("Counted files");
+	await insertMetadata(db.client(), { id: "meta-count", stableKey: "meta-count", title: "Film", type: "movie", releaseDate: "2020-01-01" });
+	await insertMovies(db.client(), { id: "movie-count", stableKey: "meta-count", metadataId: "meta-count" });
+	await insertMediaFiles(db.client(), {
+		libraryId,
+		metadataId: "meta-count",
+		movieId: "movie-count",
+		filePath: "/counted/file.mkv",
+		fileName: "file.mkv",
+	});
+
+	const row = await listedLibrary(libraryId, "?fields=id,name,mediaFileCount");
+
+	expect(row.mediaFileCount).toBe(1);
 });

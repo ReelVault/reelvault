@@ -60,6 +60,8 @@
 - **Discover rows answer ratings on request** - `include=rating` is accepted by the discover lists, like the metadata list.
 - **A session read answers the heartbeat interval** - `GET /playback-sessions/:id` carries `heartbeatIntervalMs`, as creation does.
 - **Subtitles carry their content url** - each subtitle row links `GET /subtitles/:id/content`.
+- **A projected media file count loads the stats** - `fields=mediaFileCount` no longer answers a constant zero.
+- **Popular answers ratings on request** - `include=rating` loads the rating on the Top-10 cards instead of being a silent no-op.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.

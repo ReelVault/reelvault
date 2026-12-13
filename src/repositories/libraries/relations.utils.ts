@@ -30,7 +30,11 @@ export async function loadRelations<F extends string>(
 	// paths (single-path path stats reuse it). Narrow field reads like
 	// `{fields:"id,type"}` must not pay for a COUNT+SUM over media_files.
 	const shouldLoadStats =
-		!fields?.fields.length || shouldLoadPaths || includesField(fields, "totalMediaFiles") || includesField(fields, "totalSize");
+		!fields?.fields.length ||
+		shouldLoadPaths ||
+		includesField(fields, "totalMediaFiles") ||
+		includesField(fields, "totalSize") ||
+		includesField(fields, "mediaFileCount");
 
 	// Uncached ids are aggregated in one query and cached per key; concurrent
 	// callers sharing a library id reuse a single in-flight load.
