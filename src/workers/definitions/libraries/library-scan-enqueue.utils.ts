@@ -128,27 +128,19 @@ export async function resolveScanWorkload(
 	};
 }
 
-/** Only the cursors change per batch — rewriting the full path arrays each
- * time made checkpoint I/O quadratic in the file count. The enqueue progress
- * is reported right after each save. */
-async function persistScanCursors(
+/**
+ * Persists the chunk's progress counters and reports the enqueue percent.
+ * The in-memory cursors advance here, but the checkpoint row is not rewritten
+ * per chunk: the next scan reads it only to detect the interruption, then
+ * recomputes the workload from disk — the stored cursors fed nothing but the
+ * pending counts in that scan's log line.
+ */
+async function persistChunkProgress(
 	state: ScanEnqueueState,
 	libraryId: string,
 	dependencies: LibraryScanTaskDependencies,
 	context: ApplicationContext,
 ): Promise<void> {
-	if (dependencies.updateCheckpointCursors) {
-		await dependencies.updateCheckpointCursors(libraryId, { ingestCursor: state.ingestCursor, refreshCursor: state.refreshCursor });
-	} else {
-		await dependencies.saveCheckpoint(libraryId, {
-			pathsSignature: state.pathsSignature,
-			scannedFiles: state.scannedFiles,
-			newFilePaths: state.newFilePaths,
-			changedMediaFileIds: state.changedMediaFileIds,
-			ingestCursor: state.ingestCursor,
-			refreshCursor: state.refreshCursor,
-		});
-	}
 	const changedFiles = state.ingestCursor + state.refreshCursor;
 	Object.assign(state.progress, {
 		changedFiles,
@@ -185,9 +177,9 @@ async function reportEnqueueProgress(
 }
 
 /**
- * Enqueues one workload's remaining items in resumable batches. The batched
- * variant is used preferentially (per-item fan-out only for custom dependencies
- * — unbounded concurrent inserts lock up single-writer SQLite); the cursor is
+ * Enqueues one workload's remaining items in batches. The batched variant is
+ * used preferentially (per-item fan-out only for custom dependencies —
+ * unbounded concurrent inserts lock up single-writer SQLite); progress is
  * persisted after each chunk and every finished chunk re-arms the stall guard.
  */
 async function enqueueInChunks<T>(plan: ChunkPlan<T>, context: ApplicationContext, checkDeadline: CheckDeadline): Promise<void> {
@@ -246,7 +238,7 @@ export async function enqueueIngestWork(
 			batch: enqueueChunk,
 			item: (filePath) =>
 				dependencies.enqueueMediaFileIngest({ libraryId: data.libraryId, libraryType, filePath, fromFinding: true }, taskScheduling),
-			persist: () => persistScanCursors(state, data.libraryId, dependencies, context),
+			persist: () => persistChunkProgress(state, data.libraryId, dependencies, context),
 		},
 		context,
 		checkDeadline,
@@ -266,7 +258,7 @@ export async function enqueueRefreshWork(state: ScanEnqueueState, data: LibraryS
 			},
 			batch: enqueueBatch ? (chunk) => enqueueBatch(chunk, taskScheduling, context.signal) : undefined,
 			item: (mediaFileId) => dependencies.enqueueMediaFileRefresh(mediaFileId, taskScheduling),
-			persist: () => persistScanCursors(state, data.libraryId, dependencies, context),
+			persist: () => persistChunkProgress(state, data.libraryId, dependencies, context),
 		},
 		context,
 		checkDeadline,

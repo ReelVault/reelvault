@@ -224,9 +224,8 @@ describe("library scan application task", () => {
 		expect(events).toEqual([
 			"started",
 			"scan:movie:/media",
-			// initial checkpoint, then one after each enqueue list completes
-			"checkpoint",
-			"checkpoint",
+			// The checkpoint is written once, before enqueueing; the per-chunk
+			// progress writes do not rewrite it.
 			"checkpoint",
 			"checkpoint-cleared",
 			"completed:errors=0",
@@ -273,8 +272,6 @@ describe("library scan application task", () => {
 			"started",
 			"checkpoint-cleared",
 			"scan:movie:/media",
-			"checkpoint",
-			"checkpoint",
 			"checkpoint",
 			"checkpoint-cleared",
 			"completed:errors=0",
@@ -423,9 +420,9 @@ describe("library scan removals and interruption", () => {
 		).rejects.toMatchObject({ code: "scan.failed", cause: first.enqueueFailure });
 		expect(first.events).toContain("completed:errors=1");
 		// The checkpoint survives the abort and signals the interruption to the
-		// next scan, which recomputes the workload from disk.
-		// (The per-item path checkpoints after the whole list, so the cursor is the
-		// initial one; the batch path advances it per 500-file chunk.)
+		// next scan, which recomputes the workload from disk. It is written once
+		// before enqueueing and never advanced per chunk, so its cursors stay at
+		// the initial values.
 		const survived = first.checkpoints.get("library-1");
 		expect(survived?.pathsSignature).toBe("/media");
 		expect(survived?.newFilePaths).toEqual(["/media/a", "/media/b", "/media/c"]);
@@ -445,6 +442,40 @@ describe("library scan removals and interruption", () => {
 		await scanLibraryTask({ libraryId: "library-1", paths: ["/movies"] }, { correlationId: "scan-4" }, second.dependencies);
 		expect(second.ingested).toEqual(["/movies/x"]);
 		expect(second.checkpoints.has("library-1")).toBe(false);
+	});
+
+	test("recomputes the workload when a stale checkpoint claims its cursors finished", async () => {
+		const { dependencies, checkpoints, ingested, refreshed } = createHarness({
+			scanResult: {
+				filePaths: ["/media/a.mkv", "/media/b.mkv", "/media/c.mkv"],
+				newFilePaths: ["/media/a.mkv", "/media/b.mkv", "/media/c.mkv"],
+				changedMediaFileIds: ["media-1"],
+				unchangedFilePaths: [],
+				removedFilePaths: [],
+			},
+			mode: "incremental",
+		});
+		checkpoints.set("library-1", {
+			pathsSignature: "/media",
+			scannedFiles: 2,
+			newFilePaths: ["/media/old-a.mkv", "/media/old-b.mkv"],
+			changedMediaFileIds: ["media-old"],
+			ingestCursor: 2,
+			refreshCursor: 1,
+		});
+
+		const result = await scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-stale-full" }, dependencies);
+
+		// Both stale cursors sit at the end of their lists, yet the fresh disk
+		// diff drives both enqueue lists in full.
+		expect(ingested).toEqual(["/media/a.mkv", "/media/b.mkv", "/media/c.mkv"]);
+		expect(refreshed).toEqual(["media-1"]);
+		expect(result).toMatchObject({
+			scannedFiles: 3,
+			createdFiles: 3,
+			summary: { total: 3, analyzed: 4, changed: 4, skipped: 0 },
+		});
+		expect(checkpoints.has("library-1")).toBe(false);
 	});
 });
 
@@ -489,7 +520,7 @@ describe("library scan enqueue progress", () => {
 		expect(progress).toEqual([60, 100]);
 	});
 
-	test("prefers the batched enqueue and persists the cursor after each chunk", async () => {
+	test("prefers the batched enqueue and writes the checkpoint once before enqueueing", async () => {
 		const { dependencies, events, checkpoints, ingested, refreshed } = createHarness({
 			scanResult: {
 				filePaths: ["/media/a", "/media/b", "/media/c"],
@@ -514,17 +545,11 @@ describe("library scan enqueue progress", () => {
 
 			return Promise.resolve({ id: `refresh-batch-${refreshBatches.length}` });
 		};
-		dependencies.updateCheckpointCursors = (libraryId, cursors) => {
-			const existing = checkpoints.get(libraryId);
-			if (existing) checkpoints.set(libraryId, { ...existing, ...cursors });
-			events.push(`cursors:${cursors.ingestCursor}:${cursors.refreshCursor}`);
-
-			return Promise.resolve();
-		};
-
 		await scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-5" }, dependencies);
 
 		// The batch path handled every item; the per-item fallback stayed unused.
+		// Exactly one checkpoint write precedes both enqueue lists — neither list
+		// rewrites it per chunk.
 		expect(ingestBatches).toEqual([["/media/a", "/media/b", "/media/c"]]);
 		expect(refreshBatches).toEqual([["media-1", "media-2"]]);
 		expect(ingested).toEqual(["/media/a", "/media/b", "/media/c"]);
@@ -533,14 +558,58 @@ describe("library scan enqueue progress", () => {
 			"started",
 			"scan:movie:/media",
 			"checkpoint",
-			"cursors:3:0",
-			"cursors:3:2",
 			"checkpoint-cleared",
 			"completed:errors=0",
 			"notified:library-1:Movies",
 			"subtitle-preextract",
 		]);
 		expect(checkpoints.has("library-1")).toBe(false);
+	});
+});
+
+describe("library scan enqueue chunk boundaries", () => {
+	test("enqueues every discovered file once in 500-file batches and writes its checkpoint once", async () => {
+		const rows = [
+			{ count: 0, batches: [] as number[], first: null, last: null },
+			{ count: 1, batches: [1], first: "/media/f-00001.mkv", last: "/media/f-00001.mkv" },
+			{ count: 499, batches: [499], first: "/media/f-00001.mkv", last: "/media/f-00499.mkv" },
+			{ count: 500, batches: [500], first: "/media/f-00001.mkv", last: "/media/f-00500.mkv" },
+			{ count: 501, batches: [500, 1], first: "/media/f-00001.mkv", last: "/media/f-00501.mkv" },
+		];
+		for (const row of rows) {
+			const filePaths = Array.from({ length: row.count }, (_, index) => `/media/f-${String(index + 1).padStart(5, "0")}.mkv`);
+			const { dependencies, events, checkpoints, ingested } = createHarness({
+				scanResult: { filePaths, newFilePaths: filePaths, changedMediaFileIds: [], removedFilePaths: [] },
+				mode: "incremental",
+			});
+			const batchSizes: number[] = [];
+			dependencies.enqueueMediaFileIngestBatch = (entries) => {
+				batchSizes.push(entries.length);
+				for (const entry of entries) ingested.push(entry.filePath);
+
+				return Promise.resolve({ id: "ingest-batch" });
+			};
+
+			const result = await scanLibraryTask(
+				{ libraryId: "library-1", paths: ["/media"] },
+				{ correlationId: `scan-chunks-${row.count}` },
+				dependencies,
+			);
+
+			expect(batchSizes).toEqual(row.batches);
+			expect(ingested).toEqual(filePaths);
+			expect(ingested.at(0) ?? null).toBe(row.first);
+			expect(ingested.at(-1) ?? null).toBe(row.last);
+			expect(result).toMatchObject({
+				scannedFiles: row.count,
+				createdFiles: row.count,
+				summary: { total: row.count, analyzed: row.count, changed: row.count, skipped: 0 },
+			});
+			// One checkpoint write for the whole scan, cleared at the end —
+			// chunk boundaries add progress writes, never checkpoint writes.
+			expect(events.filter((event) => event === "checkpoint")).toEqual(["checkpoint"]);
+			expect(checkpoints.has("library-1")).toBe(false);
+		}
 	});
 });
 
@@ -732,11 +801,16 @@ describe("library scan deadline", () => {
 			skippedFiles: 1,
 			failedFiles: 0,
 		});
+		// The surviving checkpoint is the one written before enqueueing: full
+		// lists, initial cursors. The next scan detects the interruption from
+		// its presence and recomputes the workload from disk.
 		expect(checkpoints.get("library-1")).toMatchObject({
 			pathsSignature: "/media",
-			ingestCursor: 500,
+			scannedFiles: 501,
+			ingestCursor: 0,
 			refreshCursor: 0,
 		});
+		expect(checkpoints.get("library-1")?.newFilePaths).toHaveLength(501);
 		expect(events).not.toContain("checkpoint-cleared");
 		expect(events).toContain("completed:errors=1");
 	});

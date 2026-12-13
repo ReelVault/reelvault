@@ -44,8 +44,9 @@ interface ScanDeadlineReporter {
 /**
  * Ends a timed-out scan as a completed task with a terminal `timed_out` phase.
  * Work already handed to the queues is intentionally left alone: ingest dedupe
- * covers it, and the checkpoint we keep lets the next scan resume the unfinished
- * enqueue phase. Only this scan task ends here.
+ * covers it, and the checkpoint we keep lets the next scan detect the
+ * interruption (it recomputes the workload from disk). Only this scan task
+ * ends here.
  */
 export async function finishTimedOutScan(options: {
 	dependencies: ScanDeadlineReporter;

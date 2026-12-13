@@ -107,14 +107,14 @@ export interface LibraryScanTaskDependencies {
 	/** Reports the whole disk diff to the notification gate as one bulk event. */
 	notifyLibraryChanges?(input: LibraryChangeInput): Promise<void>;
 	/**
-	 * Interrupted-scan checkpoint: written during the enqueue phase and read on
-	 * the next scan only to detect the interruption (and surface the pending
-	 * counts) — the workload is always recomputed from disk, never resumed from
-	 * the stale list.
+	 * Interrupted-scan checkpoint: written once before the enqueue phase and
+	 * read on the next scan only to detect the interruption (and surface the
+	 * pending counts) — the workload is always recomputed from disk, never
+	 * resumed from the stale list, so enqueue cursors are not persisted per
+	 * chunk.
 	 */
 	loadCheckpoint(libraryId: string): Promise<ScanCheckpoint | undefined>;
 	saveCheckpoint(libraryId: string, checkpoint: ScanCheckpoint): Promise<void>;
-	updateCheckpointCursors?(libraryId: string, cursors: { ingestCursor: number; refreshCursor: number }): Promise<void>;
 	deleteCheckpoint(libraryId: string): Promise<void>;
 	/** Drops findings for files inside the scanned roots that this scan no longer sees. */
 	pruneScanFindings?:

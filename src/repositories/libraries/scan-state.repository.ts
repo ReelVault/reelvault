@@ -39,19 +39,6 @@ export const scanStateRepository = {
 		});
 	},
 
-	/**
-	 * Advances only the cursors. The enqueue loops call this after every batch;
-	 * rewriting the full path arrays each time was O(n²) write volume on the
-	 * synchronous SQLite connection.
-	 */
-	async setCursors(libraryId: string, cursors: { ingestCursor: number; refreshCursor: number }): Promise<void> {
-		await databaseFactory
-			.getClient()
-			.update(scanState)
-			.set({ ...cursors, updatedAt: new Date() })
-			.where(eq(scanState.libraryId, libraryId));
-	},
-
 	async delete(libraryId: string): Promise<void> {
 		await databaseFactory.getClient().delete(scanState).where(eq(scanState.libraryId, libraryId));
 	},

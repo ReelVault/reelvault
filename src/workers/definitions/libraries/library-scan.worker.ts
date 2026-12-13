@@ -73,7 +73,6 @@ const defaultDependencies: LibraryScanTaskDependencies = {
 	notifyLibraryChanges: (input) => libraryChangeNotificationService.notifyChanges(input),
 	loadCheckpoint: (libraryId) => scanStateRepository.get(libraryId),
 	saveCheckpoint: (libraryId, checkpoint) => scanStateRepository.set(libraryId, checkpoint),
-	updateCheckpointCursors: (libraryId, cursors) => scanStateRepository.setCursors(libraryId, cursors),
 	deleteCheckpoint: (libraryId) => scanStateRepository.delete(libraryId),
 	pruneScanFindings: (libraryId, scannedFilePaths, scannedRoots) =>
 		scanFindingsRepository.pruneStale(libraryId, scannedFilePaths, scannedRoots),
@@ -247,8 +246,9 @@ async function runScanLibraryTask(
 		}
 
 		// Emit even when aborted — downstream consumers must learn the scan ended
-		// incomplete. A checkpoint persisted before the abort lets the next scan
-		// of this library resume the enqueue phase instead of dropping it.
+		// incomplete. The checkpoint persisted before the abort lets the next
+		// scan of this library detect the interruption and recompute its
+		// workload from disk.
 		try {
 			const phase = context.signal?.aborted ? "cancelled" : "failed";
 			await dependencies.updateScanProgress(operationId, { ...progress, phase });
