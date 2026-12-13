@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { verifyCastLink } from "@/modules/streaming/cast/cast-token.utils";
 import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
 import { playlistService } from "@/modules/streaming/playlist/playlist.service";
@@ -12,7 +14,7 @@ import { mediaChaptersRepository } from "@/repositories/media/media-chapters.rep
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
-import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
+import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertMediaMarkers, updateMediaFileDuration } from "../../../../../tests/helpers/rows.fixture";
 import { useStreamRouteFixtures } from "../../../../../tests/helpers/stream-route.helper";
@@ -268,6 +270,27 @@ test("serves the init segment with the mp4 content type", async () => {
 	expect(response.status).toBe(200);
 	expect(response.headers.get("Content-Type")).toBe("video/mp4");
 	expect(await response.text()).toBe("init-bytes");
+});
+
+test("the playback view's episode section carries its media files", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const { episodeId } = await insertSeriesEpisode(client(), null);
+	const [file] = await client()
+		.select({ id: schema.mediaFiles.id })
+		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.episodeId, episodeId));
+	if (file === undefined) throw new Error("Expected the episode's media file");
+
+	const response = await app.handle(
+		new Request(`http://localhost/playback-sessions/view/${file.id}?include=episode`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const body = (await response.json()) as { episode?: { id: string; mediaFiles?: Array<{ id: string }> } };
+
+	expect(response.status).toBe(200);
+	expect(body.episode?.id).toBe(episodeId);
+	expect(body.episode?.mediaFiles?.map((media) => media.id)).toEqual([file.id]);
 });
 
 test("the playback view response carries segment modes and decisions", async () => {

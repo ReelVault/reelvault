@@ -52,6 +52,7 @@
 - **Episodes answer their artwork** - `include=images` adds the episode's thumbnail.
 - **The metadata list can carry ratings** - `include=rating` adds each row's provider rating, off by default.
 - **A session's display fields ride an include** - `GET /me/playback-sessions` answers the summary by default and adds the title id, release date, bit rate and episode fields with `include=display`.
+- **The playback view's episode carries its media files** - the `episode` section answers `EpisodeWithRelations` instead of the core row.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
