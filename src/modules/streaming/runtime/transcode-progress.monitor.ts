@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import type { StreamingSession, TranscodeProgressResponse } from "@reelvault/sdk/common";
+import type { TranscodeProgressResponse } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import type { FFmpegProgress } from "@/integrations/ffmpeg/args/ffmpeg.builder";

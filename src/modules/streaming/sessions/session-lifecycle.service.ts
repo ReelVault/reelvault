@@ -1,4 +1,5 @@
-import type { PlaybackDecision, PlaybackSession, StreamingSession } from "@reelvault/sdk/common";
+import type { PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
@@ -6,10 +7,10 @@ import { needsAudioStartOffset, probeAudioStartOffsets } from "@/modules/streami
 import type { HdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
 import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
 import { resolveSegmentModes, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
-import { type PlaybackSelection, resolveSessionSelection } from "@/modules/streaming/decisions/session-selection.resolver";
+import { resolveSessionSelection } from "@/modules/streaming/decisions/session-selection.resolver";
 import { resolveSoftwareTranscodeLimit, usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
 import type { SessionAccessInfo, SessionContext } from "@/modules/streaming/runtime/session-state/session.store";
-import { toPlaybackSession } from "@/modules/streaming/runtime/session-views.mapper";
+import { subtitleFields, toPlaybackSession } from "@/modules/streaming/runtime/session-views.mapper";
 import type { StreamInitData } from "@/modules/streaming/runtime/stream.initializer";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
 import type {
@@ -598,18 +599,6 @@ async function withAudioStartOffsets<T extends { index: number; codecName: strin
 
 		return offset === undefined ? stream : { ...stream, startOffsetSeconds: offset };
 	});
-}
-
-/** The subtitle fields of a created session. */
-function subtitleFields(subtitle: PlaybackSelection["subtitle"], playbackPreferences: PlaybackSelection["playbackPreferences"]) {
-	return {
-		subtitleLanguage: playbackPreferences.subtitleLanguage,
-		subtitlesEnabled: playbackPreferences.subtitlesEnabled,
-		forcedSubtitlesOnly: playbackPreferences.forcedSubtitlesOnly,
-		subtitleId: subtitle?.id ?? null,
-		subtitleStreamIndex: subtitle?.streamIndex ?? null,
-		subtitleType: subtitle?.type ?? null,
-	};
 }
 
 export const sessionLifecycleService = new SessionLifecycleService();

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { StreamingSession } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/process/ffmpeg.process";

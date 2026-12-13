@@ -1,4 +1,5 @@
-import type { AdminLiveStreamItem, StreamingSession } from "@reelvault/sdk/common";
+import type { AdminLiveStreamItem } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { serverConfig } from "@/config/server/server.config";
 import type { DetectedHwaccel } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { selectTargetAudioStream } from "@/modules/streaming/diagnostics/audio-selection.utils";

@@ -1,4 +1,5 @@
-import type { PlaybackDecision, StreamingSession } from "@reelvault/sdk/common";
+import type { PlaybackDecision } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import type { PlaybackSessionInput, TerminatedSessionEntry } from "@/modules/streaming/streaming.types";
 import { playedSecondsBetween } from "@/modules/streaming/utils/playback-position.utils";
 import { DomainError } from "@/utils/errors/domain.errors";

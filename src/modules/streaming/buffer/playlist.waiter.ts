@@ -1,4 +1,4 @@
-import type { StreamingSession } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import type { Subprocess } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";

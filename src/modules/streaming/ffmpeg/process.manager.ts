@@ -1,4 +1,5 @@
-import type { PlaybackDecision, StreamingSession, TranscodeConfig } from "@reelvault/sdk/common";
+import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";

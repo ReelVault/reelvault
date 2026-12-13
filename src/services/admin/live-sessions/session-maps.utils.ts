@@ -1,4 +1,4 @@
-import type { StreamingSession } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import type { HlsBufferAnalysis } from "@/modules/streaming/streaming.types";
 import type { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
 import { groupBy, toMap } from "@/utils/array/array.utils";

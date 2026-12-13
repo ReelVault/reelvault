@@ -5,8 +5,8 @@ import type {
 	AdminLiveStreamItem,
 	BulkTerminateSessions,
 	BulkTerminateSessionsResult,
-	StreamingSession,
 } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";

@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import type { PlaybackDecision, SessionLifecycleState, StreamingSession, TranscodeConfig } from "@reelvault/sdk/common";
+import type { PlaybackDecision, SessionLifecycleState, TranscodeConfig } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { serverConfig } from "@/config/server/server.config";
 import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";

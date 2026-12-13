@@ -1,10 +1,12 @@
-import type { PlaybackMode, PlaybackSession, SessionLifecycleState, StreamingSession } from "@reelvault/sdk/common";
+import type { PlaybackMode, PlaybackSession, SessionLifecycleState } from "@reelvault/sdk/common";
+import type { StreamingSession } from "@reelvault/sdk/common/stream-session.types";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { type AudioFilterReason, isAudioFilterReason } from "@/integrations/ffmpeg/args/ffmpeg.transcode-args";
 import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import type { DetectedHwaccel } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import type { ToneMappingMethod } from "@/integrations/ffmpeg/capabilities/tone-mapping.resolver";
 import { type HdrStatus, isHdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
+import type { PlaybackSelection } from "@/modules/streaming/decisions/session-selection.resolver";
 import { resolveStreamEncoders } from "@/modules/streaming/diagnostics/encoder-map.resolver";
 import type { SessionContext } from "@/modules/streaming/runtime/session-state/session.store";
 import { serializeDate } from "@/utils/time/time.utils";
@@ -106,5 +108,17 @@ export function toProfileSessionView(session: StreamingSession): ProfileSessionV
 		lastActivity: session.lastActivity,
 		lastPositionSeconds: session.lastPositionSeconds ?? null,
 		lastPaused: session.lastPaused ?? null,
+	};
+}
+
+/** The subtitle fields of a created session. */
+export function subtitleFields(subtitle: PlaybackSelection["subtitle"], playbackPreferences: PlaybackSelection["playbackPreferences"]) {
+	return {
+		subtitleLanguage: playbackPreferences.subtitleLanguage,
+		subtitlesEnabled: playbackPreferences.subtitlesEnabled,
+		forcedSubtitlesOnly: playbackPreferences.forcedSubtitlesOnly,
+		subtitleId: subtitle?.id ?? null,
+		subtitleStreamIndex: subtitle?.streamIndex ?? null,
+		subtitleType: subtitle?.type ?? null,
 	};
 }
