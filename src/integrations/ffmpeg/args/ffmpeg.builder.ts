@@ -9,6 +9,7 @@ import { FFMPEG_GLOBAL_ARGS, FFMPEG_NO_STATS_ARGS } from "./ffmpeg.args";
 
 const logger = createLogger("FFmpegBuilder");
 const LINE_SEPARATOR_PATTERN = /\r\n|\r|\n/;
+const ERROR_PATTERN = /error|fatal/i;
 /** Last stderr lines kept per process for failure diagnostics (see tracker.getStderrTail). */
 const STDERR_TAIL_LINES = 40;
 
@@ -33,6 +34,7 @@ export class FFmpegBuilder {
 	private exitInfo?: { exitCode: number | null; signalCode: NodeJS.Signals | number | null; error?: Bun.ErrorLike | undefined } | undefined;
 	/** Rolling stderr tail — read after a crash to explain why the process died. */
 	private readonly stderrTail: string[] = [];
+	private stderrTailHead = 0;
 	private _onProgress?: ((progress: FFmpegProgress) => void) | undefined;
 	private _onError?: ((error: string) => void) | undefined;
 	private _purpose: FfmpegProcessPurpose = "background";
@@ -147,7 +149,7 @@ export class FFmpegBuilder {
 				// filled the 64 KB pipe buffer.
 				stdout: "ignore",
 				label: this._label,
-				stderrTail: () => this.stderrTail.join("\n"),
+				stderrTail: () => this.stderrTailText(),
 				onExit: (subprocess, exitCode, signalCode, error) => {
 					this.exitInfo = { exitCode, signalCode, error };
 					try {
@@ -218,19 +220,32 @@ export class FFmpegBuilder {
 		if (!trimmed) return;
 
 		this.stderrTail.push(trimmed);
-		if (this.stderrTail.length > STDERR_TAIL_LINES) this.stderrTail.shift();
+		if (this.stderrTail.length - this.stderrTailHead > STDERR_TAIL_LINES) {
+			this.stderrTailHead++;
+			if (this.stderrTailHead >= 512 && this.stderrTailHead * 2 >= this.stderrTail.length) {
+				this.stderrTail.splice(0, this.stderrTailHead);
+				this.stderrTailHead = 0;
+			}
+		}
+	}
+
+	private stderrTailText(): string {
+		return this.stderrTail.slice(this.stderrTailHead).join("\n");
 	}
 
 	private inspectLine(line: string): void {
-		const lower = line.toLowerCase();
-		if (lower.includes("error") || lower.includes("fatal")) {
-			this._onError?.(line.trim());
+		if (this._onError && ERROR_PATTERN.test(line)) {
+			this._onError(line.trim());
 		}
 
-		const progress = this.parseProgress(line);
-		// The operation log already mirrors this stderr chunk verbatim; adding a
-		// `[progress]` copy would write every stats line twice.
-		if (progress) this._onProgress?.(progress);
+		// Every line the progress pattern can match contains `frame=`, so lines
+		// without it cannot be progress and skip the regex entirely.
+		if (this._onProgress && line.includes("frame=")) {
+			const progress = this.parseProgress(line);
+			// The operation log already mirrors this stderr chunk verbatim; adding a
+			// `[progress]` copy would write every stats line twice.
+			if (progress) this._onProgress(progress);
+		}
 	}
 
 	private finishOperationLog(): void {
