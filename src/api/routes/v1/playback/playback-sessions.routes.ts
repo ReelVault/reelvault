@@ -6,6 +6,8 @@ import {
 	IncludeQuerySchema,
 	MediaChaptersResponseSchema,
 	MyPlaybackSessionsResponseSchema,
+	PlaybackCommandResponseSchema,
+	PlaybackCommandSchema,
 	PlaybackSessionByIdResponseSchema,
 	ProjectedResponseSchema,
 	SessionQueueResponseSchema,
@@ -34,6 +36,7 @@ import { assertRouteMediaAccess, assertRouteSessionAccess, requireProfileId } fr
 import { withEtagResponse } from "@/api/utils/etag.utils";
 import { serveSessionPlaylist, serveSessionSegment } from "@/api/utils/session-stream.utils";
 import { env } from "@/config/env.config";
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { assertCastEnabled, issueCastLink } from "@/modules/streaming/cast/cast-url.service";
 import { classifyNetwork } from "@/modules/streaming/decisions/quality-profile.resolver";
 import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
@@ -52,6 +55,7 @@ import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/conten
 import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { normalizeHttpUrl, parseOriginUrl } from "@/utils/http/http.utils";
+import { isNullish } from "@/utils/types/type.utils";
 
 /**
  * The playlist URL a cast receiver opens. It is built on `APP_PUBLIC_URL` when the operator set one, otherwise on the origin the
@@ -257,6 +261,28 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			body: t.Object({ position: t.Optional(t.Nullable(t.Number())) }),
 			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: StreamSeekResponseSchema },
 			detail: { description: "Seek the active session to a position; restarts the ffmpeg process when the target is not buffered." },
+		},
+	)
+	.post(
+		"/:sessionId/commands",
+		async ({ params, body, user, profile }) => {
+			await assertRouteSessionAccess({ user, profile }, params.sessionId);
+			const delivered = realtimeService.sendPlaybackCommand(params.sessionId, body, profile?.id);
+
+			return {
+				delivered,
+				command: body.type,
+				...(isNullish(body.position) ? {} : { position: body.position }),
+				...(isNullish(body.relative) ? {} : { relative: body.relative }),
+				...(isNullish(body.volume) ? {} : { volume: body.volume }),
+			};
+		},
+		{
+			rateLimit: routeLimit("playback-command", 240),
+			params: SessionIdParams,
+			body: PlaybackCommandSchema,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: PlaybackCommandResponseSchema },
+			detail: { description: "Send a remote playback command (play, pause, seek, stop, setVolume) to an active session." },
 		},
 	)
 	.get(

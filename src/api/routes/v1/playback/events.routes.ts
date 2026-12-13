@@ -1,16 +1,12 @@
-import { type ApiKeyScope, PlaybackCommandResponseSchema, PlaybackCommandSchema } from "@reelvault/sdk/common";
+import type { ApiKeyScope } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { assertWebSocketRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
-import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
-import { SessionIdParams } from "@/api/schemas/common/route-params.schema";
-import { assertRouteSessionAccess } from "@/api/utils/access-context.utils";
-import { realtimeService } from "@/modules/realtime/realtime.service";
+import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
+import { commonModel } from "@/api/schemas/common/common.schema";
 import { wsProtocol } from "@/modules/realtime/ws-protocol.service";
 import { isAdminProfileRestricted } from "@/services/users/profiles/profile-policy.service";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { isNullish } from "@/utils/types/type.utils";
 
 /** Admin-only realtime events reach an administrator's socket only from a profile whose policy does not lock switching. */
 export async function isAdminRealtimeSocket(
@@ -25,28 +21,6 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 	.use(commonModel)
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
-	.post(
-		"/playback-sessions/:sessionId/command",
-		async ({ params, body, user, profile }) => {
-			await assertRouteSessionAccess({ user, profile }, params.sessionId);
-			const delivered = realtimeService.sendPlaybackCommand(params.sessionId, body, profile?.id);
-
-			return {
-				delivered,
-				command: body.type,
-				...(isNullish(body.position) ? {} : { position: body.position }),
-				...(isNullish(body.relative) ? {} : { relative: body.relative }),
-				...(isNullish(body.volume) ? {} : { volume: body.volume }),
-			};
-		},
-		{
-			rateLimit: routeLimit("playback-command", 240),
-			params: SessionIdParams,
-			body: PlaybackCommandSchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: PlaybackCommandResponseSchema },
-			detail: { description: "Send a remote playback command (play, pause, seek, stop, setVolume) to an active session." },
-		},
-	)
 	.ws("/ws", {
 		// The protocol only carries tiny control frames; reject a hostile payload at
 		// the socket layer instead of buffering it and checking its length in JS.

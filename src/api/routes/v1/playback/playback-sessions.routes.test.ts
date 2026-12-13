@@ -496,6 +496,33 @@ test("playback session creation carries the effective subtitle delay", async () 
 	expect(((await response.json()) as { subtitleDelayMs: number }).subtitleDelayMs).toBe(1_200);
 });
 
+function commandRequest(path: string): Request {
+	return new Request(`http://localhost${path}`, {
+		method: "POST",
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1", "content-type": "application/json" },
+		body: JSON.stringify({ type: "seek", relative: -10 }),
+	});
+}
+
+test("a playback command to an owned session's commands route answers with the command and its delivery", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(sessionOwnedBy("profile-1"));
+
+	const response = await app.handle(commandRequest("/playback-sessions/session-1/commands"));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ delivered: false, command: "seek", relative: -10 });
+});
+
+test("the former event command path has no v1 route", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(sessionOwnedBy("profile-1"));
+
+	const response = await app.handle(commandRequest("/events/playback-sessions/session-1/command"));
+
+	expect(response.status).toBe(404);
+});
+
 function switchRequest(body: Record<string, unknown> = {}): Request {
 	return new Request("http://localhost/playback-sessions/session-1/switch", {
 		method: "POST",

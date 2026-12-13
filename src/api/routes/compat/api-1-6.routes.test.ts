@@ -3,9 +3,10 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
-import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
 	insertLibraries,
 	insertLibraryPaths,
@@ -426,6 +427,15 @@ test("the 1.6 list of the caller's playback sessions answers from the 1.7 resour
 
 	expect(response.status).toBe(200);
 	expect(Array.isArray((await response.json()).data)).toBe(true);
+});
+
+test("a 1.6 playback command answers from the 1.7 session commands route with the same body", async () => {
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+
+	const response = await legacy("POST", "/events/playback-sessions/session-1/command", { type: "seek", relative: -10 });
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ delivered: false, command: "seek", relative: -10 });
 });
 
 /** Replaces the signed-in viewer with an administrator; a session token of its own, because the resolver caches by token. */

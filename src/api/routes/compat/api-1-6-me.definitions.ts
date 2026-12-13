@@ -149,6 +149,7 @@ export const ME_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("GET", "/me/history/export", "/me/watched-history/export"),
 	moved("GET", "/playback-sessions/mine", "/me/playback-sessions"),
 	moved("POST", "/playback-sessions/:sessionId/cast-url", "/playback-sessions/:sessionId/cast-links"),
+	moved("POST", "/events/playback-sessions/:sessionId/command", "/playback-sessions/:sessionId/commands"),
 	moved("POST", "/auth/plugin/:providerId/begin", "/auth/providers/:providerId/begin"),
 	moved("POST", "/auth/plugin/:providerId/complete", "/auth/providers/:providerId/complete"),
 	moved("GET", "/downloads/:jobId/status", "/me/downloads/:jobId"),
