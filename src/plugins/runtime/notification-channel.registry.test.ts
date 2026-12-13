@@ -135,6 +135,133 @@ describe("notification channel registry", () => {
 	});
 });
 
+describe("notification channel registration changes", () => {
+	test("a channel registered between dispatches joins the next dispatch", async () => {
+		const calls: string[] = [];
+		registerChannel("plugin-first", {
+			id: "first",
+			deliver: (notification) => {
+				calls.push(`first:${notification.id}`);
+
+				return Promise.resolve();
+			},
+		});
+
+		await dispatchNotificationToChannels({ ...sample });
+		registerChannel("plugin-second", {
+			id: "second",
+			deliver: (notification) => {
+				calls.push(`second:${notification.id}`);
+
+				return Promise.resolve();
+			},
+		});
+		await dispatchNotificationToChannels({ ...sample, id: "n-2" });
+		await dispatchNotificationToChannels({ ...sample, id: "n-3" });
+
+		expect(calls).toEqual(["first:n-1", "first:n-2", "second:n-2", "first:n-3", "second:n-3"]);
+	});
+
+	test("a channel registered during a dispatch receives the next notification, not the current one", async () => {
+		const calls: string[] = [];
+		let added = false;
+		registerChannel("plugin-mid-a", {
+			id: "a",
+			deliver: (notification) => {
+				calls.push(`a:${notification.id}`);
+				if (!added) {
+					added = true;
+					registerChannel("plugin-mid-b", {
+						id: "b",
+						deliver: (next) => {
+							calls.push(`b:${next.id}`);
+
+							return Promise.resolve();
+						},
+					});
+				}
+
+				return Promise.resolve();
+			},
+		});
+
+		await dispatchNotificationToChannels({ ...sample });
+		expect(calls).toEqual(["a:n-1"]);
+
+		await dispatchNotificationToChannels({ ...sample, id: "n-2" });
+		expect(calls).toEqual(["a:n-1", "a:n-2", "b:n-2"]);
+	});
+
+	test("a channel unregistered during a dispatch still receives that notification and no later one", async () => {
+		const calls: string[] = [];
+		let removed = false;
+		let stopB: () => void = () => undefined;
+		registerChannel("plugin-gone-a", {
+			id: "a",
+			deliver: (notification) => {
+				calls.push(`a:${notification.id}`);
+				if (!removed) {
+					removed = true;
+					stopB();
+				}
+
+				return Promise.resolve();
+			},
+		});
+		stopB = registerChannel("plugin-gone-b", {
+			id: "b",
+			deliver: (notification) => {
+				calls.push(`b:${notification.id}`);
+
+				return Promise.resolve();
+			},
+		});
+		registerChannel("plugin-gone-c", {
+			id: "c",
+			deliver: (notification) => {
+				calls.push(`c:${notification.id}`);
+
+				return Promise.resolve();
+			},
+		});
+
+		await dispatchNotificationToChannels({ ...sample });
+		expect(calls).toEqual(["a:n-1", "b:n-1", "c:n-1"]);
+
+		await dispatchNotificationToChannels({ ...sample, id: "n-2" });
+		expect(calls).toEqual(["a:n-1", "b:n-1", "c:n-1", "a:n-2", "c:n-2"]);
+	});
+
+	test("a re-registered channel name delivers to the new channel after the channels registered meanwhile", async () => {
+		const calls: string[] = [];
+		const named = (label: string): PluginNotificationChannel => ({
+			id: "same",
+			deliver: (notification) => {
+				calls.push(`${label}:${notification.id}`);
+
+				return Promise.resolve();
+			},
+		});
+		const stopFirst = registerChannel("plugin-reuse", named("v1"));
+		registerChannel("plugin-reuse-x", {
+			id: "x",
+			deliver: (notification) => {
+				calls.push(`x:${notification.id}`);
+
+				return Promise.resolve();
+			},
+		});
+
+		await dispatchNotificationToChannels({ ...sample });
+		stopFirst();
+		registerChannel("plugin-reuse", named("v2"));
+		await dispatchNotificationToChannels({ ...sample, id: "n-2" });
+		await dispatchNotificationToChannels({ ...sample, id: "n-3" });
+
+		expect(calls).toEqual(["v1:n-1", "x:n-1", "x:n-2", "v2:n-2", "x:n-3", "v2:n-3"]);
+	});
+});
+
 describe("notification channel hourly limits", () => {
 	test("drops a channel delivery once its hourly budget is spent", async () => {
 		systemSettingsStore.setRuntimeValue("notifications.channelLimitPerHour", 1);

@@ -12,7 +12,17 @@ import { createLogger } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("NotificationChannels");
 
-const channels = new Map<string, { pluginId: string; channel: PluginNotificationChannel }>();
+interface RegisteredChannel {
+	pluginId: string;
+	channel: PluginNotificationChannel;
+}
+
+const channels = new Map<string, RegisteredChannel>();
+
+/** Bumped on every register/unregister; the dispatch snapshot below is rebuilt only when it changes. */
+let channelsGeneration = 0;
+let snapshotGeneration = -1;
+let channelSnapshot: Array<[string, RegisteredChannel]> | null = null;
 
 export interface NotificationChannelFailure {
 	pluginId: string;
@@ -44,10 +54,12 @@ export function registerNotificationChannel(pluginId: string, channel: PluginNot
 	}
 
 	channels.set(key, { pluginId, channel });
+	channelsGeneration++;
 
 	return () => {
 		channels.delete(key);
 		failingChannels.delete(key);
+		channelsGeneration++;
 	};
 }
 
@@ -78,12 +90,21 @@ export async function dispatchNotificationToChannels(notification: OutgoingNotif
 
 	const now = new Date();
 
+	// Reuse the entry snapshot until a register/unregister bumps the generation. Invalidation
+	// only drops the reference (a rebuild allocates a new array), so a dispatch already mapping
+	// over the old snapshot is unaffected by mid-dispatch register/unregister calls.
+	if (channelSnapshot === null || snapshotGeneration !== channelsGeneration) {
+		channelSnapshot = [...channels];
+		snapshotGeneration = channelsGeneration;
+	}
+	const snapshot = channelSnapshot;
+
 	// Channels deliver in parallel, each under its own time limit: a slow endpoint neither
 	// holds up the channels after it nor keeps the dispatch open. The setting read and the
 	// limiter decision are inside the per-channel try, so a failure there is contained and
 	// reported per channel like a delivery failure.
 	await Promise.all(
-		[...channels].map(async ([key, entry]) => {
+		snapshot.map(async ([key, entry]) => {
 			try {
 				const limitPerHour = systemSettingsStore.get("notifications.channelLimitPerHour");
 				const budget = notificationChannelLimiter.decide(key, notification.title, limitPerHour, now);
