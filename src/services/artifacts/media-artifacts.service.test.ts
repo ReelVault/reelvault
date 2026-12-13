@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -228,6 +229,46 @@ describe("mediaArtifactsService.write beforeArtifactCreate hook", () => {
 		await expect(
 			mediaArtifactsService.write("core", { mediaFileId, kind: "trickplay", contentType: "text/vtt", content: bytes("WEBVTT\n") }),
 		).rejects.toMatchObject({ category: "validation", code: "artifact.invalid_content_type" });
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("stores the artifact unchanged when a hook keeps the candidate", async () => {
+		const mediaFileId = await seedMediaFile();
+		hookUnsubscribers.push(pluginHookBus.register("org.example.keeper", "beforeArtifactCreate", () => undefined));
+
+		await mediaArtifactsService.write("core", { mediaFileId, kind: "trickplay", contentType: "image/webp", content: bytes("webp-bytes") });
+
+		const row = await onlyArtifact();
+		expect(row.mediaFileId).toBe(mediaFileId);
+		expect(row.pluginId).toBe("core");
+		expect(row.kind).toBe("trickplay");
+		expect(row.contentType).toBe("image/webp");
+		expect(await file(storedPath(row.storageKey)).text()).toBe("webp-bytes");
+	});
+
+	test("stores the artifact unchanged when a hook returns the candidate as-is", async () => {
+		const mediaFileId = await seedMediaFile();
+		hookUnsubscribers.push(pluginHookBus.register("org.example.echo", "beforeArtifactCreate", ({ candidate }) => candidate));
+
+		await mediaArtifactsService.write("core", { mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("WEBVTT\n") });
+
+		const row = await onlyArtifact();
+		expect(row.mediaFileId).toBe(mediaFileId);
+		expect(row.pluginId).toBe("core");
+		expect(row.kind).toBe("chapters");
+		expect(row.contentType).toBe("text/vtt");
+		expect(await file(storedPath(row.storageKey)).text()).toBe("WEBVTT\n");
+	});
+
+	test("stores nothing when a hook rejects the artifact", async () => {
+		const mediaFileId = await seedMediaFile();
+		hookUnsubscribers.push(
+			pluginHookBus.register("org.example.rejecter", "beforeArtifactCreate", () => rejectPluginHook("artifacts are closed")),
+		);
+
+		await expect(
+			mediaArtifactsService.write("core", { mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("WEBVTT\n") }),
+		).rejects.toMatchObject({ category: "forbidden", code: "plugin.hook_rejected" });
 		expect(await storedArtifacts()).toEqual([]);
 	});
 

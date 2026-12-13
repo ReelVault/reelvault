@@ -159,10 +159,15 @@ class MediaArtifactsService {
 
 		const original = { mediaFileId: artifact.mediaFileId, kind: artifact.kind, contentType: artifact.contentType, size: incomingBytes };
 		const candidate = await pluginHookBus.run(PLUGIN_HOOK_NAMES.artifactCreate, original);
-		assertValidArtifactCandidate(original, candidate);
-		// A hook may normalize the type, but only to another one the store serves.
-		this.assertAllowedContentType(candidate.contentType, ownerId);
-		const normalizedArtifact = { ...artifact, kind: candidate.kind, contentType: candidate.contentType };
+		// Identity (no hook ran, or every hook kept the candidate): the kind and
+		// content-type checks above already ran on these exact values.
+		let normalizedArtifact = artifact;
+		if (candidate !== original) {
+			assertValidArtifactCandidate(original, candidate);
+			// A hook may normalize the type, but only to another one the store serves.
+			this.assertAllowedContentType(candidate.contentType, ownerId);
+			normalizedArtifact = { ...artifact, kind: candidate.kind, contentType: candidate.contentType };
+		}
 
 		const mediaFileExists = await mediaRepository.isExists({ primaryId: normalizedArtifact.mediaFileId });
 		assertExists(

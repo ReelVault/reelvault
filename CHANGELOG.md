@@ -203,6 +203,7 @@
 
 ### Performance
 
+- **Artifact creation skips the duplicate re-validation when the hook changed nothing** – **−41 ns** per write, down to the bare bus cost, with identical stored rows and rejections.
 - **Metadata saves skip the plugin chain when no handler exists** – **274 → 18 ns** per title (≈1.3 ms per full-catalog sweep) while keeping the title/artwork validation, with byte-identical saved values.
 - **The settings hook returns early when no handler exists or nothing changed** – **630 → 45 ns** per run at 12 keys (−93%), 2,178 → 49 ns at 50 (−98%).
 - **The stale-artifact cleaner emits only when a plugin listens** – **87.1 → 0.57 µs** per 1,000 removed files (~150×), with deletions and subscribed events unchanged.
