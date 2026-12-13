@@ -147,6 +147,88 @@ test("an unknown list include name is refused with validation.invalid_include", 
 	expect(body.code).toBe("validation.invalid_include");
 });
 
+test("a fields projection naming the image answers without the image unless include=image", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(personRequest("p-1", "?fields=id,name,image"));
+	const body = (await response.json()) as PersonBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe("id,name");
+	expect(body.name).toBe("Ann");
+});
+
+test("include=image adds the projected image subfields", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(personRequest("p-1", "?fields=id,name,image.id,image.localPath&include=image"));
+	const body = (await response.json()) as PersonBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe("id,image,name");
+	expect(
+		Object.keys(body.image ?? {})
+			.toSorted()
+			.join(","),
+	).toBe("id,localPath");
+	expect(body.image?.id).toBe("img-1");
+	expect(body.image?.localPath).toBe("/img/ann.jpg");
+});
+
+test("include=image adds no image when fields leave it out", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(personRequest("p-1", "?fields=id,name&include=image"));
+	const body = (await response.json()) as PersonBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe("id,name");
+	expect(body.name).toBe("Ann");
+});
+
+test("a person without an image answers image null with include=image", async () => {
+	stubSignedInSession("user-1");
+	await insertPeople(client(), { id: "p-2", stableKey: "person:bob", name: "Bob" });
+
+	const response = await app.handle(personRequest("p-2", "?include=image"));
+	const body = (await response.json()) as PersonBody;
+
+	expect(response.status).toBe(200);
+	expect(Object.keys(body).toSorted().join(",")).toBe(
+		"biography,birthday,createdAt,gender,id,image,imageId,knownCredits,name,popularity,stableKey,updatedAt",
+	);
+	expect(body.imageId).toBeNull();
+	expect(body.image).toBeNull();
+});
+
+test("a list fields projection naming the image answers without the image unless include=image", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(peopleRequest("?fields=id,name,image"));
+	const body = (await response.json()) as { data: PersonBody[] };
+
+	expect(response.status).toBe(200);
+	expect(
+		Object.keys(body.data[0] ?? {})
+			.toSorted()
+			.join(","),
+	).toBe("id,name");
+	expect(body.data[0]?.name).toBe("Ann");
+});
+
+test("a list row without an image answers image null with include=image", async () => {
+	stubSignedInSession("user-1");
+	await insertPeople(client(), { id: "p-2", stableKey: "person:bob", name: "Bob" });
+
+	const response = await app.handle(peopleRequest("?fields=id,name,image&include=image"));
+	const body = (await response.json()) as { data: PersonBody[] };
+
+	expect(response.status).toBe(200);
+	expect(body.data[0]?.image?.id).toBe("img-1");
+	expect(body.data[1]?.name).toBe("Bob");
+	expect(body.data[1]?.image).toBeNull();
+});
+
 test("a genre still answers its full row", async () => {
 	stubSignedInSession("user-1");
 

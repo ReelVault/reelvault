@@ -32,8 +32,13 @@ type CatalogListQuery<TFilters extends TSchema, TSorting extends TSchema> = Stat
 	Static<TSorting>;
 
 interface CatalogResourceService<TFilters extends TSchema, TSorting extends TSchema> {
-	getAll(query: CatalogListQuery<TFilters, TSorting>): Promise<unknown>;
-	getById(id: string, query: Static<typeof FieldsSchema>, actionContext?: ResourceActionContext): Promise<unknown>;
+	getAll(query: CatalogListQuery<TFilters, TSorting>, included?: ReadonlySet<string>): Promise<unknown>;
+	getById(
+		id: string,
+		query: Static<typeof FieldsSchema>,
+		actionContext?: ResourceActionContext,
+		included?: ReadonlySet<string>,
+	): Promise<unknown>;
 }
 
 /** The on-demand refresh routes of a catalog resource. */
@@ -207,7 +212,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 				if (!listIncludes) return await options.service.getAll(query);
 
 				const included = parseMetadataIncludes(includeNamesOf(query), listIncludeNames);
-				const page = await options.service.getAll(query);
+				const page = await options.service.getAll(query, included);
 				if (!(isRecord(page) && Array.isArray(page.data))) return page;
 
 				const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
@@ -236,7 +241,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 				assertPresent(id, "Catalog resource route id is missing");
 				const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
 				const included = detailIncludes ? parseMetadataIncludes(includeNamesOf(query), detailIncludeNames) : undefined;
-				const entity = await options.service.getById(id, query, actionContext);
+				const entity = await options.service.getById(id, query, actionContext, included);
 
 				if (!detailIncludes || included === undefined || !isRecord(entity)) return entity;
 

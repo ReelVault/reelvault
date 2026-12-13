@@ -22,12 +22,16 @@ import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/prima
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
-import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import {
+	defineRepository,
+	defineTableAccess,
+	parseFieldsForRead,
+} from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { buildRelationProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import { createLocalStableKey, createProviderPersonId, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
+import type { ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
 import { toMap } from "@/utils/array/array.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
 import { findOrCreateByNameKey } from "./named-entity-repository.factory";
@@ -43,23 +47,28 @@ const personQueryMap: QueryMap<PersonFilters, PersonSorting> = {
 	defaults: { sortBy: "name", sortOrder: "asc" },
 };
 
-function loadPersonByPrimaryId<F extends string>(params: ReadByIdParams<F>): Promise<SelectFields<PersonWithRelations, F> | undefined> {
+function loadPersonByPrimaryId<F extends string>(
+	params: ReadByIdParams<F> & { includeImage?: boolean | undefined },
+): Promise<SelectFields<PersonWithRelations, F> | undefined> {
 	return getPeopleRepository().findByPrimaryId(params);
 }
 
 const overrides = {
 	async findPage<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & PersonFilters & PersonSorting,
+		options?: { includeImage?: boolean | undefined },
 	): Promise<PaginatedResponse<SelectFields<PersonWithRelations, F>>> {
 		return await findPageWithQueryMap({
 			access: people,
 			queryMap: personQueryMap,
 			query,
-			findMany: (params) => getPeopleRepository().findMany(params),
+			findMany: (params) => getPeopleRepository().findMany({ ...params, includeImage: options?.includeImage }),
 		});
 	},
 
-	findByIdForRead: defineFindByIdForRead<PersonWithRelations>(loadPersonByPrimaryId),
+	async findByIdForRead<F extends string>(id: string, query?: FieldsQuery<F>, options?: { includeImage?: boolean | undefined }) {
+		return await loadPersonByPrimaryId({ primaryId: id, fields: parseFieldsForRead(query), includeImage: options?.includeImage });
+	},
 
 	async createAndRead<F extends string>(
 		body: CreatePerson,
@@ -95,9 +104,10 @@ const overrides = {
 		limit,
 		offset,
 		tx,
-	}: ProjectedSelectParams<F>): Promise<Array<SelectFields<PersonWithRelations, F>>> {
+		includeImage,
+	}: ProjectedSelectParams<F> & { includeImage?: boolean | undefined }): Promise<Array<SelectFields<PersonWithRelations, F>>> {
 		const data = await selectManyWithFields(people, { fields, required: ["id", "imageId"], where, orderBy, limit, offset, tx });
-		const imageIds = includesField(fields, "image") ? data.flatMap((p) => (p.imageId ? [p.imageId] : [])) : [];
+		const imageIds = includeImage === false || !includesField(fields, "image") ? [] : data.flatMap((p) => (p.imageId ? [p.imageId] : []));
 		let images: Map<string, NonNullable<PersonWithRelations["image"]>>;
 		if (imageIds.length > 0) {
 			images = await loadImages(imageIds, tx, fields);
@@ -114,12 +124,13 @@ const overrides = {
 		primaryId,
 		fields,
 		tx,
-	}: PrimaryIdReadParams<F>): Promise<SelectFields<PersonWithRelations, F> | undefined> {
+		includeImage,
+	}: PrimaryIdReadParams<F> & { includeImage?: boolean | undefined }): Promise<SelectFields<PersonWithRelations, F> | undefined> {
 		const person = await people.selectFirstById({ primaryId, tx });
 
 		if (!person) return undefined;
 
-		return await attachImage(person, fields, tx);
+		return await attachImage(person, fields, tx, includeImage);
 	},
 
 	async findOrCreateByName({ name, values, tx }: { name: string; values: CreatePerson; tx?: DatabaseTransaction }) {
@@ -247,15 +258,18 @@ function getPeopleRepository() {
 
 /**
  * Loads the avatar image (when the row references one and `fields` includes
- * it) and merges it into the person row under `image`.
+ * it) and merges it into the person row under `image`. `includeImage: false`
+ * skips the load entirely; the row then carries `image: null` for callers
+ * that prune the relation before answering.
  */
 async function attachImage<F extends string>(
 	person: Omit<PersonWithRelations, "image">,
 	fields: FieldsConfig<F> | undefined,
 	tx?: DatabaseTransaction,
+	includeImage?: boolean,
 ): Promise<SelectFields<PersonWithRelations, F>> {
 	let images: Map<string, NonNullable<PersonWithRelations["image"]>>;
-	if (includesField(fields, "image")) {
+	if (includeImage !== false && includesField(fields, "image")) {
 		images = await loadImages(person.imageId ? [person.imageId] : [], tx, fields);
 	} else {
 		images = new Map<string, NonNullable<PersonWithRelations["image"]>>();

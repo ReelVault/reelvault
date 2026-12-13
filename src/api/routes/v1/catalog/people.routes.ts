@@ -2,17 +2,15 @@ import { PersonByIdResponseSchema, PersonFiltersSchema, PersonSortingSchema, Per
 import { createRefreshableCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
 import { PersonIdParams } from "@/api/schemas/common/route-params.schema";
 import { peopleService } from "@/services/catalog/people.service";
-import { isRecord } from "@/utils/types/type.utils";
 
 const PEOPLE_INCLUDES = ["image"] as const;
 
-function augmentPersonImage(entity: unknown, included: ReadonlySet<string>): Promise<Record<string, unknown>> {
-	const fragment: Record<string, unknown> = {};
-	if (included.has("image") && isRecord(entity) && "image" in entity) {
-		fragment.image = entity.image;
-	}
-
-	return Promise.resolve(fragment);
+/**
+ * The image already rides on the entity, and the prune step keeps it exactly
+ * when `include=image` was asked for — the fragment adds nothing.
+ */
+function augmentPersonImage(): Promise<Record<string, unknown>> {
+	return Promise.resolve({});
 }
 
 export const peopleRoutes = createRefreshableCatalogResourceRoutes({

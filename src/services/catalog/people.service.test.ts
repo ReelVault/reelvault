@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { MetadataProvider, PluginManifest, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -20,6 +21,58 @@ const stubs: MethodStub[] = [];
 
 afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+});
+
+describe("peopleService image gate", () => {
+	async function seedAnn(): Promise<void> {
+		await client().insert(schema.images).values({ id: "img-1", stableKey: "img-1", localPath: "/img/ann.jpg", contentType: "image/jpeg" });
+		await insertPeople(client(), { id: "p-1", stableKey: "person:ann", name: "Ann", imageId: "img-1" });
+	}
+
+	test("getAll without an include set loads the image", async () => {
+		await seedAnn();
+
+		const page = await peopleService.getAll({ limit: 10 });
+
+		expect(page.data[0]?.image?.id).toBe("img-1");
+		expect(page.data[0]?.image?.localPath).toBe("/img/ann.jpg");
+	});
+
+	test("getAll with an empty include set answers image null", async () => {
+		await seedAnn();
+
+		const page = await peopleService.getAll({ limit: 10 }, new Set<string>());
+
+		expect(page.data[0]?.imageId).toBe("img-1");
+		expect(page.data[0]?.image).toBeNull();
+	});
+
+	test("getAll with the image include loads the image", async () => {
+		await seedAnn();
+
+		const page = await peopleService.getAll({ limit: 10 }, new Set(["image"]));
+
+		expect(page.data[0]?.image?.id).toBe("img-1");
+		expect(page.data[0]?.image?.contentType).toBe("image/jpeg");
+	});
+
+	test("getById with an empty include set answers image null", async () => {
+		await seedAnn();
+
+		const person = await peopleService.getById("p-1", undefined, undefined, new Set<string>());
+
+		expect(person.imageId).toBe("img-1");
+		expect(person.image).toBeNull();
+	});
+
+	test("getById with the image include loads the image", async () => {
+		await seedAnn();
+
+		const person = await peopleService.getById("p-1", undefined, undefined, new Set(["image"]));
+
+		expect(person.image?.id).toBe("img-1");
+		expect(person.image?.localPath).toBe("/img/ann.jpg");
+	});
 });
 
 describe("peopleService.refresh", () => {

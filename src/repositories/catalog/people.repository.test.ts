@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { insertMetadata, insertPeople, selectPeople } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { peopleRepository } from "./people.repository";
@@ -79,5 +81,111 @@ describe("peopleRepository.processMetadataCredits", () => {
 
 		expect(person?.providerName).toBeNull();
 		expect(person?.providerExternalId).toBeNull();
+	});
+});
+
+describe("peopleRepository image gate", () => {
+	async function seedAnnAndBob(): Promise<void> {
+		await client().insert(schema.images).values({ id: "img-1", stableKey: "img-1", localPath: "/img/ann.jpg", contentType: "image/jpeg" });
+		await insertPeople(client(), [
+			{ id: "p-1", stableKey: "person:ann", name: "Ann", imageId: "img-1" },
+			{ id: "p-2", stableKey: "person:bob", name: "Bob" },
+		]);
+	}
+
+	test("a page loads the image by default", async () => {
+		await seedAnnAndBob();
+
+		const page = await peopleRepository.findPage({ limit: 10 });
+		const ann = page.data.find((row) => row.id === "p-1");
+		const bob = page.data.find((row) => row.id === "p-2");
+
+		expect(ann?.image?.id).toBe("img-1");
+		expect(ann?.image?.localPath).toBe("/img/ann.jpg");
+		expect(bob?.image).toBeNull();
+	});
+
+	test("a page with the image gate off answers image null for a person with an image", async () => {
+		await seedAnnAndBob();
+
+		const page = await peopleRepository.findPage({ limit: 10 }, { includeImage: false });
+		const ann = page.data.find((row) => row.id === "p-1");
+
+		expect(ann?.imageId).toBe("img-1");
+		expect(ann?.image).toBeNull();
+	});
+
+	test("a page with the image gate on loads the image", async () => {
+		await seedAnnAndBob();
+
+		const page = await peopleRepository.findPage({ limit: 10 }, { includeImage: true });
+		const ann = page.data.find((row) => row.id === "p-1");
+
+		expect(ann?.image?.id).toBe("img-1");
+		expect(ann?.image?.contentType).toBe("image/jpeg");
+	});
+
+	test("a page with fields naming the image and the gate off answers image null", async () => {
+		await seedAnnAndBob();
+
+		const page = await peopleRepository.findPage({ limit: 10, fields: "id,image" }, { includeImage: false });
+		const ann = page.data.find((row) => row.id === "p-1");
+
+		expect(
+			Object.keys(ann ?? {})
+				.toSorted()
+				.join(","),
+		).toBe("id,image");
+		expect(ann?.image).toBeNull();
+	});
+
+	test("a person read loads the image by default", async () => {
+		await seedAnnAndBob();
+
+		const person = await peopleRepository.findByPrimaryId({ primaryId: "p-1", fields: parseFields({}) });
+
+		expect(person?.image?.id).toBe("img-1");
+		expect(person?.image?.localPath).toBe("/img/ann.jpg");
+	});
+
+	test("a person read with the image gate off answers image null", async () => {
+		await seedAnnAndBob();
+
+		const person = await peopleRepository.findByPrimaryId({
+			primaryId: "p-1",
+			fields: parseFields({ fields: "id,name,image" }),
+			includeImage: false,
+		});
+
+		expect(
+			Object.keys(person ?? {})
+				.toSorted()
+				.join(","),
+		).toBe("id,image,name");
+		expect(person?.image).toBeNull();
+	});
+
+	test("a person without an image answers image null with the gate on", async () => {
+		await seedAnnAndBob();
+
+		const person = await peopleRepository.findByPrimaryId({
+			primaryId: "p-2",
+			fields: parseFields({ fields: "id,name,image" }),
+			includeImage: true,
+		});
+
+		expect(person?.image).toBeNull();
+	});
+
+	test("a missing person answers undefined with the image gate on", async () => {
+		await seedAnnAndBob();
+
+		const person = await peopleRepository.findByPrimaryId({
+			primaryId: "p-missing",
+			fields: parseFields({}),
+			includeImage: true,
+		});
+
+		expect(person).toBeUndefined();
 	});
 });

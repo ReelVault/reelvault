@@ -1,7 +1,18 @@
-import type { CreatePerson, PersonFilters, PersonSorting, PersonWithRelations, UpdatePerson } from "@reelvault/sdk/common";
+import type {
+	CreatePerson,
+	FieldsQuery,
+	PaginatedResponse,
+	PaginationQuery,
+	PersonFilters,
+	PersonSorting,
+	PersonWithRelations,
+	SelectFields,
+	UpdatePerson,
+} from "@reelvault/sdk/common";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { peopleRepository } from "@/repositories/catalog/people.repository";
+import type { ResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { resolvePersonLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -18,6 +29,40 @@ class PeopleService extends DictionaryCrudService<
 > {
 	constructor() {
 		super("PeopleService", "Person", peopleRepository);
+	}
+
+	/**
+	 * The people route passes the include set it parsed: without `image` in
+	 * it the repository skips the image batch it would only prune. Internal
+	 * callers pass no set and keep the default (image loaded per `fields`).
+	 */
+	override async getAll<F extends string>(
+		query?: PaginationQuery & FieldsQuery<F> & PersonFilters & PersonSorting,
+		included?: ReadonlySet<string>,
+	): Promise<PaginatedResponse<SelectFields<PersonWithRelations, F>>> {
+		return await runSafely(
+			this,
+			"getAll",
+			async () => await peopleRepository.findPage(query, included === undefined ? undefined : { includeImage: included.has("image") }),
+		);
+	}
+
+	override async getById<F extends string>(
+		id: string,
+		query?: FieldsQuery<F>,
+		_actionContext?: ResourceActionContext,
+		included?: ReadonlySet<string>,
+	): Promise<SelectFields<PersonWithRelations, F>> {
+		return await runSafely(this, "getById", async () => {
+			const item = await peopleRepository.findByIdForRead(
+				id,
+				query,
+				included === undefined ? undefined : { includeImage: included.has("image") },
+			);
+			assertFound(item, this.entityName, id);
+
+			return item;
+		});
 	}
 
 	async refresh(personId: string, options: { forceImage?: boolean } = {}) {
