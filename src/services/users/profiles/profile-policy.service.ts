@@ -45,69 +45,28 @@ function hasEveryCorePolicyFlag(flags: Record<string, boolean>): flags is Record
 	return CORE_POLICY_FLAG_NAMES.every((name) => typeof flags[name] === "boolean");
 }
 
-function freezeRuleValues(rules: Readonly<Record<string, ProfilePolicyRuleValue>>): Readonly<Record<string, ProfilePolicyRuleValue>> {
-	const frozen: Record<string, ProfilePolicyRuleValue> = { ...rules };
-	for (const [key, value] of Object.entries(frozen)) {
-		if (Array.isArray(value)) {
-			const copy = [...value];
-			Object.freeze(copy);
-			frozen[key] = copy;
-		}
-	}
-
-	return Object.freeze(frozen);
-}
-
 function fromRules(id: string | null, name: string | null, rules: Readonly<Record<string, ProfilePolicyRuleValue>>): ResolvedProfilePolicy {
 	const ratings = rules[CORE_POLICY_RULE_KEYS.allowedRatings];
-	const frozenRules = freezeRuleValues(rules);
 
-	return Object.freeze({
+	return {
 		id,
 		name,
 		allowedRatings: rules[CORE_POLICY_RULE_KEYS.restrictRatings] === true ? new Set(Array.isArray(ratings) ? ratings : []) : null,
 		includeUnrated: rules[CORE_POLICY_RULE_KEYS.includeUnrated] !== false,
 		...projectFlags(rules),
-		rules: frozenRules,
-	});
+		rules,
+	};
 }
 
-interface CachedResolvedPolicy {
-	readonly generation: number;
-	readonly policy: ResolvedProfilePolicy;
-}
-
-/**
- * Resolved policies memoized by policy-row identity and registry generation.
- * The policies repository replaces its row objects on every snapshot reload,
- * so a replaced row misses here and recomputes; a plugin rule registering or
- * unregistering bumps the generation and busts every entry. The WeakMap drops
- * entries with their rows, and shared policies are frozen by `fromRules`.
- */
-const resolvedByRow = new WeakMap<ProfilePolicyRow, CachedResolvedPolicy>();
-let unrestrictedCached: CachedResolvedPolicy | undefined;
-
+/** Resolved per call: plugin rules come and go with their plugins, so defaults are never cached. */
 export function unrestrictedPolicy(): ResolvedProfilePolicy {
-	const generation = profilePolicyRuleRegistry.generation();
-	if (unrestrictedCached?.generation === generation) return unrestrictedCached.policy;
-
-	const policy = fromRules(null, null, profilePolicyRuleRegistry.resolve(null));
-	unrestrictedCached = { generation, policy };
-
-	return policy;
+	return fromRules(null, null, profilePolicyRuleRegistry.resolve(null));
 }
 
 export function toResolvedPolicy(row: ProfilePolicyRow | undefined): ResolvedProfilePolicy {
 	if (!row) return unrestrictedPolicy();
 
-	const generation = profilePolicyRuleRegistry.generation();
-	const cached = resolvedByRow.get(row);
-	if (cached?.generation === generation) return cached.policy;
-
-	const policy = fromRules(row.id, row.name, profilePolicyRuleRegistry.resolve(row.rules));
-	resolvedByRow.set(row, { generation, policy });
-
-	return policy;
+	return fromRules(row.id, row.name, profilePolicyRuleRegistry.resolve(row.rules));
 }
 
 /** The policy of a profile id that is already known to exist, or none. */

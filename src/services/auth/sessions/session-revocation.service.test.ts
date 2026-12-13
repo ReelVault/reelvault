@@ -174,25 +174,6 @@ describe("ending the other sessions of a user", () => {
 		expect(caller.eventTypes).toEqual([]);
 		expect(caller.closed).toBe(false);
 	});
-
-	test("closes an expired other session's socket without sending it the revoked event", async () => {
-		await seedUsers();
-		await insertSessions(db.client(), [
-			{ id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) },
-			{ id: "s-live", userId: "user-1", token: "token-live", expiresAt: new Date(Date.now() + 60_000) },
-			{ id: "s-expired", userId: "user-1", token: "token-expired", expiresAt: new Date(Date.now() - 60_000) },
-		]);
-		const live = connectSocketDouble("conn-live", "user-1", "s-live");
-		const expired = connectSocketDouble("conn-expired", "user-1", "s-expired");
-
-		await revokeOtherUserSessions({ userId: "user-1", currentSessionId: "s-1" });
-
-		expect(live.eventTypes).toEqual(["auth:session:revoked"]);
-		expect(live.closed).toBe(true);
-		expect(expired.eventTypes).toEqual([]);
-		expect(expired.closed).toBe(true);
-		expect((await selectSessions(db.client())).map((row) => row.id)).toEqual(["s-1"]);
-	});
 });
 
 describe("revocation notifications", () => {

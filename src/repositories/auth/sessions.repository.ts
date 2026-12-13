@@ -120,16 +120,11 @@ export const sessionsRepository = {
 		});
 	},
 
-	/** Ends every session of the user except the caller's; returns the ids of the unexpired sessions ended, for revocation events. Expired rows are deleted too but not returned: they can no longer authenticate, so no socket is told about them. */
-	async deleteOtherSessions({ userId, currentSessionId }: { userId: string; currentSessionId: string }): Promise<string[]> {
-		const now = new Date();
-		const deleted = await databaseFactory
+	async deleteOtherSessions({ userId, currentSessionId }: { userId: string; currentSessionId: string }): Promise<void> {
+		await databaseFactory
 			.getClient()
 			.delete(sessionsRepository.table)
-			.where(and(eq(sessionsRepository.table.userId, userId), ne(sessionsRepository.table.id, currentSessionId)))
-			.returning({ id: sessionsRepository.table.id, expiresAt: sessionsRepository.table.expiresAt });
-
-		return deleted.filter((row) => row.expiresAt > now).map((row) => row.id);
+			.where(and(eq(sessionsRepository.table.userId, userId), ne(sessionsRepository.table.id, currentSessionId)));
 	},
 
 	/** Activity per user in one query; users without sessions are absent from the map. */

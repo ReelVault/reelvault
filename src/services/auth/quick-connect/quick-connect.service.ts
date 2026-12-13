@@ -14,7 +14,6 @@ import { usersRepository } from "@/repositories/users/users.repository";
 import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { toPublicUser } from "@/services/auth/auth.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { secureRandomInt } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp, isSameNetwork } from "@/utils/http/client-ip.utils";
@@ -134,8 +133,6 @@ export class QuickConnectService {
 
 	/** Runs beforeUserLogin before a quick-connect session is issued, so a refusal leaves no session behind. */
 	private async runLoginHook(userId: string, request: Request): Promise<void> {
-		if (!pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin)) return;
-
 		const user = await usersRepository.findById(userId);
 		if (!user) return;
 

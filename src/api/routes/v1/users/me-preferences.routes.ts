@@ -1,8 +1,8 @@
+import { NextUpMaxAgeBodySchema, NextUpMaxAgeResultSchema, NextUpRulesSchema } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
-import { NextUpMaxAgeBodySchema, NextUpMaxAgeResultSchema, NextUpRulesSchema } from "@/api/schemas/playback/next-up-rules.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { nextUpRulesService } from "@/services/playback/queue/next-up-rules.service";
 

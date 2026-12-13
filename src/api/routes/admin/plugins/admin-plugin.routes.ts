@@ -1,4 +1,5 @@
 import {
+	ApprovePluginGrantBodySchema,
 	CreatePluginRepositoryBodySchema,
 	InstallCatalogPluginBodySchema,
 	InstallCatalogPluginResponseSchema,
@@ -12,6 +13,7 @@ import {
 	PluginConfigDetailsSchema,
 	PluginConfigExportSchema,
 	PluginContributionsViewSchema,
+	PluginGrantViewSchema,
 	PluginOperationStatsQuerySchema,
 	PluginOperationStatsViewSchema,
 	PluginRepositorySchema,
@@ -30,7 +32,6 @@ import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
 import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { PluginArchiveUpload, PluginIdParams, ProviderIdParams, RepositoryIdParams } from "@/api/schemas/common/route-params.schema";
-import { ApprovePluginGrantBodySchema, PluginGrantViewSchema } from "@/api/schemas/plugins/plugin-grant.schema";
 import {
 	getMetadataProviderConfigurations,
 	reorderMetadataProviderConfigurations,

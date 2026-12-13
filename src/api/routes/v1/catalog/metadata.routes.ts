@@ -4,6 +4,7 @@ import {
 	BulkRefreshBodySchema,
 	BulkRefreshResultSchema,
 	CreateMetadataSchema,
+	DiscoverMetadataSchema,
 	FacetResultsSchema,
 	type IncludeQuery,
 	IncludeQuerySchema,
@@ -13,6 +14,8 @@ import {
 	MetadataByIdResponseSchema,
 	MetadataFiltersSchema,
 	MetadataGroupingSchema,
+	MetadataImageOptionSchema,
+	MetadataImageTypeSchema,
 	MetadataImageTypesQuerySchema,
 	MetadataPageFragmentSchema,
 	MetadataSchema,
@@ -21,6 +24,7 @@ import {
 	PageResponseSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
+	SelectMetadataImageSchema,
 	SuccessResponseSchema,
 	UpdateMetadataSchema,
 } from "@reelvault/sdk/common";
@@ -28,8 +32,6 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { CatalogImageOptionSchema, CatalogImageTypeSchema, SelectCatalogImageSchema } from "@/api/schemas/catalog/metadata-image.schema";
-import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/catalog/metadata-write-fields.schema";
 import { commonModel, cursorListQuerySchema, FieldsSchema, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { MediaFileWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
@@ -134,11 +136,11 @@ const MetadataListQuerySchema = t.Object({
 });
 
 /** Group counts travel with the page so the client never groups a full catalog list itself. */
-const MetadataListSchema = PageResponseSchema(ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema));
+const MetadataListSchema = PageResponseSchema(ProjectedResponseSchema(DiscoverMetadataSchema));
 
 /** The list adds the profile's `state` to a row when `include=state` is asked for. */
 const MetadataListWithStateSchema = PageResponseSchema(
-	ProjectedResponseSchema(t.Composite([metadataWithRelationAndContentRatingSchema, t.Object({ state: t.Optional(MetadataStateSchema) })])),
+	ProjectedResponseSchema(t.Composite([DiscoverMetadataSchema, t.Object({ state: t.Optional(MetadataStateSchema) })])),
 );
 
 async function listMetadata(query: Parameters<typeof metadataService.getAll>[0] & IncludeQuery, profileId: string | undefined) {
@@ -157,7 +159,7 @@ export const metadataRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"metadata.schema": ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema),
+		"metadata.schema": ProjectedResponseSchema(DiscoverMetadataSchema),
 		"metadata.by-id.schema": MetadataByIdRouteResponseSchema,
 		"metadata.paginated.schema": MetadataListSchema,
 		"metadata.list.schema": MetadataListWithStateSchema,
@@ -206,7 +208,7 @@ export const metadataRoutes = new Elysia({
 		async ({ params, profile }) => await metadataService.getImageOptions(params.metadataId, profile?.id),
 		{
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(CatalogImageOptionSchema) },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(MetadataImageOptionSchema) },
 			...cached({ maxAge: 300, private: true }),
 			detail: { description: "Retrieve poster, backdrop and logo candidates from linked metadata providers." },
 		},
@@ -218,7 +220,7 @@ export const metadataRoutes = new Elysia({
 			rateLimit: routeLimit("metadata-image-select", 30),
 			adminOnly: true,
 			params: MetadataIdParams,
-			body: SelectCatalogImageSchema,
+			body: SelectMetadataImageSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: { description: "Select and download a poster, backdrop or logo candidate." },
 		},
@@ -232,7 +234,7 @@ export const metadataRoutes = new Elysia({
 			adminOnly: true,
 			params: MetadataIdParams,
 			body: t.Object({
-				type: CatalogImageTypeSchema,
+				type: MetadataImageTypeSchema,
 				// The real limit is the live `images.maxUploadBytes` setting (enforced
 				// in the service); this is only the protocol ceiling for the body.
 				file: t.File({ type: "image/*", maxSize: MAX_REQUEST_BODY_BYTES }),

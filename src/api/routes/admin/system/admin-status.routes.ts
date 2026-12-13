@@ -1,8 +1,12 @@
-import { AdminAnalyticsSchema, AdminProcessesResponseSchema, RemoteAccessDiagnosticsSchema } from "@reelvault/sdk/common";
+import {
+	AdminAnalyticsSchema,
+	AdminProcessesResponseSchema,
+	PreMajorChecklistSchema,
+	RemoteAccessDiagnosticsSchema,
+} from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { AdminPreMajorChecklistSchema } from "@/api/schemas/admin/admin-pre-major.schema";
 import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { remoteAccessService } from "@/services/admin/access/remote-access.service";
@@ -43,7 +47,7 @@ export const adminStatusRoutes = adminShell()
 	})
 	.get("/system/upgrade-readiness", async () => await preMajorChecklistService.getChecklist(), {
 		rateLimit: routeLimit("admin-pre-major-checklist", 30),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminPreMajorChecklistSchema },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: PreMajorChecklistSchema },
 		detail: {
 			description:
 				"Read-only pre-major readiness checklist: verified backup age, active stream count, pending migrations, watched-history and catalog counts, and disk usage, with an overall ready flag and stable blocking reason codes.",

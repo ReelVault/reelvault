@@ -187,7 +187,6 @@ function invalidRule(code: string, message: string, key: string): DomainError {
  */
 class ProfilePolicyRuleRegistry {
 	readonly #rules = new Map<string, PolicyRuleDefinition>();
-	#generation = 0;
 
 	constructor() {
 		for (const rule of CORE_RULES) this.#rules.set(rule.key, { ...rule, source: CORE_SOURCE });
@@ -201,11 +200,6 @@ class ProfilePolicyRuleRegistry {
 		return this.#rules.get(key);
 	}
 
-	/** Bumped whenever the rule set changes, so resolved policies can memoize against it. */
-	generation(): number {
-		return this.#generation;
-	}
-
 	/** Registers a plugin rule and returns its unregister function. */
 	registerPluginRule(pluginId: string, rule: PolicyRuleInput): () => void {
 		const prefix = `plugin.${pluginId}.`;
@@ -216,26 +210,15 @@ class ProfilePolicyRuleRegistry {
 			throw invalidRule("profile_policy.rule_invalid_default", "Profile policy rule default does not pass its own validation", rule.key);
 
 		this.#rules.set(rule.key, { ...rule, source: pluginId });
-		this.#generation += 1;
 
 		return () => {
-			if (this.#rules.get(rule.key)?.source === pluginId) {
-				this.#rules.delete(rule.key);
-				this.#generation += 1;
-			}
+			if (this.#rules.get(rule.key)?.source === pluginId) this.#rules.delete(rule.key);
 		};
 	}
 
 	unregisterSource(source: string): void {
 		if (source === CORE_SOURCE) return;
-		let removed = false;
-		for (const [key, rule] of this.#rules) {
-			if (rule.source === source) {
-				this.#rules.delete(key);
-				removed = true;
-			}
-		}
-		if (removed) this.#generation += 1;
+		for (const [key, rule] of this.#rules) if (rule.source === source) this.#rules.delete(key);
 	}
 
 	/**

@@ -35,10 +35,8 @@ export async function revokeUserSessions(userIds: string[]): Promise<number> {
  * The user's push devices go too, the caller's included: the phones behind the ended sessions cannot be told apart from it.
  */
 export async function revokeOtherUserSessions({ userId, currentSessionId }: { userId: string; currentSessionId: string }): Promise<void> {
-	const [revokedSessionIds] = await Promise.all([
-		sessionsRepository.deleteOtherSessions({ userId, currentSessionId }),
-		pushDevicesRepository.deleteForUsers([userId]),
-	]);
+	const revokedSessionIds = (await sessionsRepository.findIdsByUserId(userId)).filter((id) => id !== currentSessionId);
+	await Promise.all([sessionsRepository.deleteOtherSessions({ userId, currentSessionId }), pushDevicesRepository.deleteForUsers([userId])]);
 	cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds: revokedSessionIds });
 }
 

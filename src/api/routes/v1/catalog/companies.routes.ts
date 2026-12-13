@@ -1,8 +1,7 @@
-import { CompanyFiltersSchema, CompanySchema, CompanySortingSchema } from "@reelvault/sdk/common";
+import { CompanyFiltersSchema, CompanySchema, CompanySortingSchema, MetadataWithNewContentSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
-import { metadataWithContentRatingSchema } from "@/api/schemas/catalog/metadata-write-fields.schema";
 import { ClampedNumeric, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { CompanyIdParams } from "@/api/schemas/common/route-params.schema";
 import { companiesService } from "@/services/catalog/companies.service";
@@ -24,7 +23,7 @@ export const companiesRoutes = createCatalogResourceRoutes({
 }).get("/:companyId/metadata", async ({ params, query }) => await companiesService.getMetadata(params.companyId, query.limit), {
 	params: CompanyIdParams,
 	query: t.Object({ limit: t.Optional(ClampedNumeric(1, 100)) }),
-	response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(metadataWithContentRatingSchema) },
+	response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(MetadataWithNewContentSchema) },
 	...cached({ maxAge: 60, private: true }),
 	detail: { description: "List catalog titles associated with a production company." },
 });

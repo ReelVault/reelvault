@@ -73,8 +73,6 @@ export async function runBeforeUserLogin(input: {
 	ip: string | null;
 	method: PluginLoginMethod;
 }): Promise<void> {
-	if (!pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin)) return;
-
 	await pluginHookBus.run(PLUGIN_HOOK_NAMES.userLogin, input);
 }
 
@@ -89,7 +87,6 @@ export function sessionLoginMethod(path: string | undefined): "password" | undef
 export async function beforeSessionLogin(session: AuthSessionCreation): Promise<void> {
 	const method = sessionLoginMethod(session.path);
 	if (method === undefined) return;
-	if (!pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin)) return;
 
 	const user = await usersRepository.findById(session.userId);
 	if (!user) return;
