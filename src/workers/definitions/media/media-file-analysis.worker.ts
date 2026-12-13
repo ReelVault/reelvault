@@ -40,20 +40,9 @@ export async function analyzeMediaFileTask(
 		`Media file analysis failed: ${data.mediaFileId}`,
 		async () => {
 			context.signal?.throwIfAborted();
-			const publicMediaFile = await pluginMediaService.get(data.mediaFileId);
 			let analyzed = false;
-			if (publicMediaFile) {
-				const analysis = await pluginRegistry.analyzeMedia(publicMediaFile);
-
-				const hasAnalysis = hasEntry(analysis);
-				if (hasAnalysis) {
-					const values: UpdateMediaFile = {};
-					if (analysis.source !== undefined) values.source = analysis.source;
-					if (analysis.edition !== undefined) values.edition = analysis.edition;
-					if (analysis.qualityTag !== undefined) values.qualityTag = analysis.qualityTag;
-					await mediaRepository.updateAndRead(data.mediaFileId, values);
-					analyzed = true;
-				}
+			if (pluginRegistry.hasAnalyzers()) {
+				analyzed = await runRegisteredAnalysis(data.mediaFileId);
 			}
 
 			pluginEventBus.publish("media.file.ready", {
@@ -67,6 +56,23 @@ export async function analyzeMediaFileTask(
 		},
 		"media.analysis_failed",
 	);
+}
+
+/** Runs the registered analyzers against one media file and stores what they answer. */
+async function runRegisteredAnalysis(mediaFileId: string): Promise<boolean> {
+	const publicMediaFile = await pluginMediaService.get(mediaFileId);
+	if (!publicMediaFile) return false;
+
+	const analysis = await pluginRegistry.analyzeMedia(publicMediaFile);
+	if (!hasEntry(analysis)) return false;
+
+	const values: UpdateMediaFile = {};
+	if (analysis.source !== undefined) values.source = analysis.source;
+	if (analysis.edition !== undefined) values.edition = analysis.edition;
+	if (analysis.qualityTag !== undefined) values.qualityTag = analysis.qualityTag;
+	await mediaRepository.updateAndRead(mediaFileId, values);
+
+	return true;
 }
 
 // ─── Enqueue Function ─────────────────────────────────────────────────────────

@@ -40,6 +40,11 @@ export class PluginEntityTable<T extends { id: string; name: string; version: st
 		this.sortById = options.sortById === true;
 	}
 
+	/** Number of registered entities, without materializing the snapshot. */
+	get size(): number {
+		return this.entries.size;
+	}
+
 	/** The ids of the registered entities, in registration order. */
 	getIds(): string[] {
 		return this.getAll().map((entity) => entity.id);

@@ -27,6 +27,11 @@ export class MediaAnalysisFanout {
 		this.table.clear();
 	}
 
+	/** Whether any analyzer is registered; callers can skip work whose only purpose is feeding analyzers. */
+	hasAnalyzers(): boolean {
+		return this.table.size > 0;
+	}
+
 	async analyze(media: PluginMediaFile): Promise<MediaAnalysis> {
 		// The analyzers run side by side — each one probes the file, so running
 		// them one after another made the analysis as slow as the sum of its

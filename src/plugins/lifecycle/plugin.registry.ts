@@ -319,6 +319,11 @@ export class PluginRegistry {
 		return this.subtitleProviders.getStatuses();
 	}
 
+	/** Whether any media analyzer is registered; callers can skip work whose only purpose is feeding analyzers. */
+	hasAnalyzers(): boolean {
+		return this.mediaAnalysis.hasAnalyzers();
+	}
+
 	async analyzeMedia(media: PluginMediaFile): Promise<MediaAnalysis> {
 		return await this.mediaAnalysis.analyze(media);
 	}

@@ -40,6 +40,16 @@ describe("MediaAnalysisFanout", () => {
 		);
 	});
 
+	test("reports no analyzers until one registers and none again after removal", () => {
+		expect(fanout.hasAnalyzers()).toBeFalse();
+
+		fanout.register("p", [createAnalyzer("a", () => ({}))]);
+		expect(fanout.hasAnalyzers()).toBeTrue();
+
+		fanout.removeForPlugin("p");
+		expect(fanout.hasAnalyzers()).toBeFalse();
+	});
+
 	test("merges the fields of every analyzer and keeps the others when one throws", async () => {
 		fanout.register("p", [
 			createAnalyzer("a-source", () => ({ source: "WEB-DL" })),
