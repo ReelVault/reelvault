@@ -185,6 +185,7 @@
 
 ### Performance
 
+- **Client IP resolution skips impossible work** – rate-limit keys avoid an IP parse for dotted addresses (**−19 ns**, dotted hostnames −55 ns) and the forwarded-for header is only read when a trusted proxy is configured (**−15…−18 ns**), with identical results for 83 inputs.
 - **Deduplicated requests skip a promise wrapper** – **25–60 ns** per deduplicated miss in fine-grained runs (coarse runs flat, within noise), with byte-identical shared responses and error propagation.
 - **OpenAPI hooks run synchronously for ordinary requests** – **−40 ns** per non-spec request sequentially, **−50…−107 ns** paired, with identical spec, gzip, 304 and HEAD responses.
 - **Push preload reuses the rows it loaded** – **−19…−27 ns** for one device and **−88…−108 ns** for ten, with identical messages, updates and logs.

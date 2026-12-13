@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { isIP } from "node:net";
+import { serverConfig } from "@/config/server/server.config";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import {
 	CLIENT_IP_HEADER,
@@ -10,6 +11,7 @@ import {
 	normalizeIp,
 	type ResolveClientIpInput,
 	resolveClientIp,
+	resolveRequestClientIp,
 	toRateLimitKey,
 } from "./client-ip.utils";
 
@@ -212,6 +214,56 @@ describe("resolveClientIp", () => {
 	});
 });
 
+describe("resolveRequestClientIp forwarded header reads", () => {
+	const originalTrustedProxyCount = serverConfig.network.trustedProxyCount;
+	const peerServer = { requestIP: (_request: Request) => ({ address: "10.0.0.1" }) };
+
+	afterEach(() => {
+		serverConfig.network.trustedProxyCount = originalTrustedProxyCount;
+	});
+
+	function requestWithForwardedFor(forwardedFor: string | null, headerReads: string[]): Request {
+		const request = new Request("http://localhost/");
+		Object.defineProperty(request, "headers", {
+			value: {
+				get: (name: string) => {
+					headerReads.push(name);
+
+					return name.toLowerCase() === "x-forwarded-for" ? forwardedFor : null;
+				},
+			},
+		});
+
+		return request;
+	}
+
+	test("never reads X-Forwarded-For when no proxy is trusted and returns the peer", () => {
+		serverConfig.network.trustedProxyCount = 0;
+		const headerReads: string[] = [];
+
+		expect(resolveRequestClientIp(requestWithForwardedFor("203.0.113.9", headerReads), peerServer)).toBe("10.0.0.1");
+		expect(headerReads).toEqual([]);
+	});
+
+	test("reads X-Forwarded-For once behind one trusted proxy and returns its hop", () => {
+		serverConfig.network.trustedProxyCount = 1;
+		const headerReads: string[] = [];
+
+		expect(resolveRequestClientIp(requestWithForwardedFor("203.0.113.9", headerReads), peerServer)).toBe("203.0.113.9");
+		expect(headerReads).toEqual(["x-forwarded-for"]);
+	});
+
+	test("reads X-Forwarded-For behind two trusted proxies and returns the attested hop", () => {
+		serverConfig.network.trustedProxyCount = 2;
+		const headerReads: string[] = [];
+
+		expect(resolveRequestClientIp(requestWithForwardedFor("1.2.3.4, 203.0.113.9, 198.51.100.1", headerReads), peerServer)).toBe(
+			"203.0.113.9",
+		);
+		expect(headerReads).toEqual(["x-forwarded-for"]);
+	});
+});
+
 describe("toRateLimitKey", () => {
 	test("counts every address of one IPv6 /64 under the same key", () => {
 		expect(toRateLimitKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:1:2::/64");
@@ -227,6 +279,20 @@ describe("toRateLimitKey", () => {
 
 	test("leaves an IPv4 address untouched", () => {
 		expect(toRateLimitKey("192.0.2.10")).toBe("192.0.2.10");
+	});
+
+	test("returns a dotted string that is not an IPv6 literal unchanged", () => {
+		expect(toRateLimitKey("999.1.1.1")).toBe("999.1.1.1");
+		expect(toRateLimitKey("1.2.3.4:80")).toBe("1.2.3.4:80");
+		expect(toRateLimitKey("1.2.3.4:")).toBe("1.2.3.4:");
+		expect(toRateLimitKey("1.2.3:4:5:6:7:8")).toBe("1.2.3:4:5:6:7:8");
+		expect(toRateLimitKey("example.com")).toBe("example.com");
+		expect(toRateLimitKey("")).toBe("");
+	});
+
+	test("still maps an IPv4-mapped IPv6 literal to its /64 key", () => {
+		expect(toRateLimitKey("::ffff:1.2.3.4")).toBe("0:0:0:0::/64");
+		expect(toRateLimitKey("1:2:3:4:5:6:1.2.3.4")).toBe("1:2:3:4::/64");
 	});
 
 	test("keeps each IPv6 address on its own /64 key when addresses repeat in alternation", () => {

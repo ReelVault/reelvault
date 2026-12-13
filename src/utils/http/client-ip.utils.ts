@@ -252,12 +252,15 @@ let cachedRateLimitKey = "";
 export function toRateLimitKey(ip: string): string {
 	// A plain IPv6 literal's first separator is a colon; a dotted IPv4 (or a
 	// string with no separator) goes straight to the `isIP` check below.
+	// A dot first can never be a plain IPv6 literal either: an embedded IPv4
+	// tail follows its preceding colon, so `isIP` cannot return 6 here.
 	let firstSeparator = 0;
 	while (firstSeparator < ip.length) {
 		const code = ip.charCodeAt(firstSeparator);
 		if (code === 58 || code === 46) break;
 		firstSeparator++;
 	}
+	if (firstSeparator < ip.length && ip.charCodeAt(firstSeparator) === 46) return ip;
 	if (firstSeparator < ip.length && ip.charCodeAt(firstSeparator) === 58) {
 		if (ip === cachedRateLimitIp) return cachedRateLimitKey;
 		const fast = scanIpv6RateLimitKey(ip);
@@ -408,10 +411,14 @@ export function resolveClientIp({ remoteAddress, forwardedFor, trustedProxyCount
 
 /** Resolves the client IP of a live request using the configured proxy trust. */
 export function resolveRequestClientIp(request: Request, server: RequestIpSource | null | undefined): string | null {
+	// `resolveClientIp` discards the forwarded chain when no proxy is trusted,
+	// so the header is only read when it can be used.
+	const trustedProxyCount = serverConfig.network.trustedProxyCount;
+
 	return resolveClientIp({
 		remoteAddress: server?.requestIP(request)?.address,
-		forwardedFor: request.headers.get("x-forwarded-for"),
-		trustedProxyCount: serverConfig.network.trustedProxyCount,
+		forwardedFor: trustedProxyCount > 0 ? request.headers.get("x-forwarded-for") : null,
+		trustedProxyCount,
 	});
 }
 
