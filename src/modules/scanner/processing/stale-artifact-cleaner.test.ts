@@ -35,16 +35,18 @@ afterEach(async () => {
 
 /**
  * The real cleaner over the real database and filesystem. The test supplies only
- * the plugin event sink (an external boundary), the subtitles root (a config
- * path) and the I/O budget (host-dependent).
+ * the plugin event sink (an external boundary), whether any plugin subscribes
+ * to it, the subtitles root (a config path) and the I/O budget (host-dependent).
  */
 function createCleaner(
 	emitMediaUnavailable: (input: PluginEventInput<"media.file.unavailable">) => Promise<void>,
 	ioConcurrency = DEFAULT_IO_CONCURRENCY,
+	hasMediaUnavailableSubscribers: () => boolean = () => true,
 ): StaleArtifactCleaner {
 	return new StaleArtifactCleaner({
 		getIoConcurrency: () => ioConcurrency,
 		subtitlesPath: () => subtitlesRoot,
+		hasMediaUnavailableSubscribers,
 		emitMediaUnavailable,
 	});
 }
@@ -147,5 +149,38 @@ describe("StaleArtifactCleaner unavailable events", () => {
 		}, 3).cleanup(libraryId, removedPaths);
 
 		expect(maxInFlight).toBe(3);
+	});
+
+	test("emits no unavailable events and still removes the rows and subtitle files when no plugin subscribes", async () => {
+		const client = db.client();
+		const firstId = await insertMovieMediaFile(client, "/media/gone.mkv", "movie-gone");
+		await insertMovieMediaFile(client, "/media/gone-too.mkv", "movie-gone-too");
+		const keptId = await insertMovieMediaFile(client, "/media/kept.mkv", "movie-kept");
+		const libraryId = await libraryIdOf(client, firstId);
+		const subtitleFile = join(subtitlesRoot, "gone.vtt");
+		await writeFile(subtitleFile, "WEBVTT\n");
+		await client.insert(schema.subtitles).values({
+			id: "sub-gone",
+			mediaFileId: firstId,
+			language: "en",
+			format: "vtt",
+			type: "external",
+			filePath: subtitleFile,
+		});
+		const emitted: Array<{ libraryId: string; mediaFileId: string }> = [];
+
+		await createCleaner(
+			(input) => {
+				emitted.push({ libraryId: input.libraryId, mediaFileId: input.mediaFileId });
+
+				return Promise.resolve();
+			},
+			DEFAULT_IO_CONCURRENCY,
+			() => false,
+		).cleanup(libraryId, ["/media/gone.mkv", "/media/gone-too.mkv"]);
+
+		expect(emitted).toEqual([]);
+		expect(await remainingMediaIds(client, libraryId)).toEqual([keptId]);
+		expect(await Bun.file(subtitleFile).exists()).toBeFalse();
 	});
 });

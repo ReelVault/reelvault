@@ -12,16 +12,18 @@ import { deleteFile } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
-/** The cleaner's boundaries: the plugin event sink, the subtitles root and the host I/O budget. */
+/** The cleaner's boundaries: the plugin event sink and its subscriber gate, the subtitles root and the host I/O budget. */
 interface ServiceDependencies {
 	getIoConcurrency: () => number;
 	subtitlesPath: () => string;
+	hasMediaUnavailableSubscribers: () => boolean;
 	emitMediaUnavailable: (input: PluginEventInput<"media.file.unavailable">) => Promise<void>;
 }
 
 const defaultDependencies: ServiceDependencies = {
 	getIoConcurrency: () => systemResourcesService.getIoConcurrency(),
 	subtitlesPath: () => serverConfig.paths.subtitles,
+	hasMediaUnavailableSubscribers: () => pluginEventBus.hasSubscribers("media.file.unavailable"),
 	emitMediaUnavailable: (input) => pluginEventBus.emit("media.file.unavailable", input),
 };
 
@@ -44,16 +46,19 @@ export class StaleArtifactCleaner {
 		throwIfAborted(signal);
 		this.logger.info(`Removing ${removedFiles.length} files no longer on disk`, { count: removedFiles.length });
 
-		const { getIoConcurrency, subtitlesPath, emitMediaUnavailable } = this.dependencies;
+		const { getIoConcurrency, subtitlesPath, hasMediaUnavailableSubscribers, emitMediaUnavailable } = this.dependencies;
 		const cleanup = await mediaRepository.deleteByLibraryAndPathsAndGetCleanup(libraryId, removedFiles);
 		// One event per removed file; awaiting each plugin handler in sequence
-		// multiplies hook timeouts across large removals.
-		await mapConcurrent(
-			cleanup.removedMediaFiles,
-			getIoConcurrency(),
-			(removed) => emitMediaUnavailable({ libraryId, mediaFileId: removed.id }),
-			signal,
-		);
+		// multiplies hook timeouts across large removals. With no subscriber the
+		// whole loop is skipped — the deletions below are unaffected.
+		if (hasMediaUnavailableSubscribers()) {
+			await mapConcurrent(
+				cleanup.removedMediaFiles,
+				getIoConcurrency(),
+				(removed) => emitMediaUnavailable({ libraryId, mediaFileId: removed.id }),
+				signal,
+			);
+		}
 
 		const subtitlesRoot = subtitlesPath();
 		const removals: Array<() => Promise<unknown>> = [() => mediaArtifactsService.removeStorageFiles(cleanup.artifactStorageKeys)];
