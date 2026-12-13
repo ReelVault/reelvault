@@ -195,3 +195,38 @@ describe("recommendation seed aggregates", () => {
 		expect(result.preferredYear).toBeCloseTo(2003.9393939394, 8);
 	});
 });
+
+describe("recommendation seed caps", () => {
+	test("keeps the earliest sixty positive seeds when weights tie at the cap", () => {
+		const inputs = Array.from({ length: 65 }, (_, index) =>
+			seed({ metadataId: `seed-${index}`, watchCount: 1, completionRatio: 1, isFullWatch: true, lastWatchedAt: NOW }),
+		);
+
+		const result = buildRecommendationSeeds(inputs, NOW);
+
+		expect(result.positive).toHaveLength(60);
+		expect(result.positive[0]?.metadataId).toBe("seed-0");
+		expect(result.positive[59]?.metadataId).toBe("seed-59");
+		expect(result.positive.map((entry) => entry.metadataId)).not.toContain("seed-60");
+	});
+
+	test("keeps the earliest sixty watchlist seeds when weights tie at the cap", () => {
+		const inputs = Array.from({ length: 65 }, (_, index) => seed({ metadataId: `watch-${index}`, watchlistAddedAt: new Date(NOW) }));
+
+		const result = buildRecommendationSeeds(inputs, NOW);
+
+		expect(result.watchlist).toHaveLength(60);
+		expect(result.watchlist[59]?.metadataId).toBe("watch-59");
+		expect(result.watchlist.map((entry) => entry.metadataId)).not.toContain("watch-60");
+	});
+
+	test("keeps the earliest twenty negative seeds when weights tie at the cap", () => {
+		const inputs = Array.from({ length: 25 }, (_, index) => seed({ metadataId: `neg-${index}`, rating: 0, lastWatchedAt: NOW }));
+
+		const result = buildRecommendationSeeds(inputs, NOW);
+
+		expect(result.negative).toHaveLength(20);
+		expect(result.negative[19]?.metadataId).toBe("neg-19");
+		expect(result.negative.map((entry) => entry.metadataId)).not.toContain("neg-20");
+	});
+});

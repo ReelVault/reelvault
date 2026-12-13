@@ -9,7 +9,7 @@ import { recordInterruptedSession } from "@/modules/streaming/runtime/interrupte
 import { interruptedPlaybackSessionRepository } from "@/repositories/playback/interrupted-playback-session.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
-import { seedTitle } from "../helpers/media.fixture";
+import { insertMovieMediaFile, seedTitle } from "../helpers/media.fixture";
 
 // Fixed, so the timestamps the rows store (second precision) can be written as literals.
 const NOW = Date.parse("2026-01-15T12:00:00.123Z");
@@ -146,5 +146,48 @@ describe("interrupted playback sessions", () => {
 			.select({ id: schema.interruptedPlaybackSessions.id })
 			.from(schema.interruptedPlaybackSessions);
 		expect(remaining.map((row) => row.id)).toEqual(["fresh"]);
+	});
+});
+
+describe("most-played titles", () => {
+	test("keeps the earlier title when totals tie at the limit", async () => {
+		await seedTitle(factory.getClient());
+		const client = factory.getClient();
+		const fileA = await insertMovieMediaFile(client, "/media/title-a.mkv", "title-a");
+		const fileB = await insertMovieMediaFile(client, "/media/title-b.mkv", "title-b");
+		const fileC = await insertMovieMediaFile(client, "/media/title-c.mkv", "title-c");
+		const fileD = await insertMovieMediaFile(client, "/media/title-d.mkv", "title-d");
+		await client.insert(schema.watchedHistory).values([
+			{
+				id: "wh-a",
+				profileId: "profile-1",
+				mediaFileId: fileA,
+				durationWatched: 300,
+				isFullWatch: false,
+				watchedAt: new Date(NOW - 4 * HOUR),
+			},
+			{
+				id: "wh-b",
+				profileId: "profile-1",
+				mediaFileId: fileB,
+				durationWatched: 200,
+				isFullWatch: false,
+				watchedAt: new Date(NOW - 3 * HOUR),
+			},
+			{
+				id: "wh-c",
+				profileId: "profile-1",
+				mediaFileId: fileC,
+				durationWatched: 200,
+				isFullWatch: false,
+				watchedAt: new Date(NOW - 2 * HOUR),
+			},
+			{ id: "wh-d", profileId: "profile-1", mediaFileId: fileD, durationWatched: 100, isFullWatch: false, watchedAt: new Date(NOW - HOUR) },
+		]);
+
+		const top = await watchedHistoryRepository.findTopPlayedMedia({ since: new Date(NOW - 7 * DAY), minInterruptedSeconds: 60, limit: 2 });
+
+		expect(top.map((row) => row.id)).toEqual(["title-a", "title-b"]);
+		expect(top.map((row) => row.totalDurationWatched)).toEqual([300, 200]);
 	});
 });

@@ -4,6 +4,8 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearPolicyState, UP_TO_PG } from "../../../../tests/helpers/kids-policy.fixture";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import {
+	insertMetadataCast,
+	insertPeople,
 	insertProfilePolicies,
 	insertProfiles,
 	insertUsers,
@@ -193,6 +195,53 @@ describe("WatchedHistoryService getWrapped", () => {
 
 		expect(wrapped.moviesWatchedCount).toBe(6);
 		expect(wrapped.topMovies).toHaveLength(5);
+	});
+
+	test("ranks actors by minutes and keeps the earlier actor when minutes tie", async () => {
+		const year = new Date().getFullYear();
+		const actors = [
+			{ name: "Actor A", metadataId: "actor-title-a", durationWatched: 1800 },
+			{ name: "Actor B", metadataId: "actor-title-b", durationWatched: 1800 },
+			{ name: "Actor C", metadataId: "actor-title-c", durationWatched: 1200 },
+			{ name: "Actor D", metadataId: "actor-title-d", durationWatched: 900 },
+			{ name: "Actor E", metadataId: "actor-title-e", durationWatched: 600 },
+			{ name: "Actor F", metadataId: "actor-title-f", durationWatched: 600 },
+		];
+		for (const [index, actor] of actors.entries()) {
+			const fileId = await insertMovieMediaFile(db.client(), `/media/${actor.metadataId}.mkv`, actor.metadataId);
+			await insertWatchedHistory(db.client(), {
+				id: `actor-play-${index}`,
+				mediaFileId: fileId,
+				profileId: "profile-1",
+				durationWatched: actor.durationWatched,
+				isFullWatch: true,
+				watchedAt: new Date(year, 5, 15),
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			});
+		}
+		await insertPeople(
+			db.client(),
+			actors.map((actor, index) => ({ id: `person-${index}`, stableKey: `person-${index}`, name: actor.name })),
+		);
+		await insertMetadataCast(
+			db.client(),
+			actors.map((actor, index) => ({ metadataId: actor.metadataId, personId: `person-${index}`, role: "Actor" })),
+		);
+
+		const wrapped = await watchedHistoryService.getWrapped(year, "profile-1");
+
+		expect(wrapped.topActors).toEqual([
+			{ name: "Actor A", minutes: 30 },
+			{ name: "Actor B", minutes: 30 },
+			{ name: "Actor C", minutes: 20 },
+			{ name: "Actor D", minutes: 15 },
+			{ name: "Actor E", minutes: 10 },
+		]);
+
+		const insights = await watchedHistoryService.getInsights("all", "profile-1");
+
+		expect(insights.topActor).toEqual({ name: "Actor A", minutes: 30 });
 	});
 });
 

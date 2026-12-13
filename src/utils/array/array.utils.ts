@@ -37,6 +37,42 @@ export function maxBy<T>(items: readonly T[], scoreOf: (item: T) => number): T |
 }
 
 /**
+ * The `limit` highest-scoring items, highest first. Equal scores keep input
+ * order, matching a stable descending sort truncated to `limit` — a tie at
+ * the boundary keeps the earliest items. Scores must be finite.
+ */
+export function topBy<T>(items: Iterable<T>, limit: number, scoreOf: (item: T) => number): T[] {
+	const cap = Math.trunc(limit);
+	if (!(cap > 0)) return [];
+
+	const best: T[] = [];
+	const bestScores: number[] = [];
+	for (const item of items) {
+		const score = scoreOf(item);
+		let insertAt = best.length;
+		while (insertAt > 0) {
+			const previousScore = bestScores[insertAt - 1];
+			if (previousScore === undefined || previousScore >= score) break;
+
+			insertAt--;
+		}
+
+		// A full list whose insertion point is the end holds only items scoring
+		// at least this one (earlier input order wins any tie).
+		if (insertAt === best.length && best.length >= cap) continue;
+
+		best.splice(insertAt, 0, item);
+		bestScores.splice(insertAt, 0, score);
+		if (best.length > cap) {
+			best.pop();
+			bestScores.pop();
+		}
+	}
+
+	return best;
+}
+
+/**
  * Deduplicates an array, optionally extracting a key first.
  * Replaces both `[...new Set(array)]` and `[...new Set(array.map(x => x.field))]`.
  */

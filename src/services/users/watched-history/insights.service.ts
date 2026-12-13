@@ -7,7 +7,7 @@ import { watchedHistoryRepository } from "@/repositories/users/watched-history/w
 import { toTopWatchedMedia } from "@/services/users/history/top-media.mapper";
 import { profileInsightsCache, wrappedInsightsCache } from "@/services/users/profiles/cache-invalidation.cache";
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
-import { maxBy } from "@/utils/array/array.utils";
+import { maxBy, topBy } from "@/utils/array/array.utils";
 import { assertProfileId } from "@/utils/errors/domain.errors";
 
 const RANGE_DAYS: Record<InsightsRange, number> = { "7d": 7, "30d": 30, "90d": 90, "1y": 365, all: 365 };
@@ -247,7 +247,15 @@ function topRelation(relations: Array<{ metadataId: string; name: string }>, min
 }
 
 function topFromAggregated(aggregated: Map<string, number>) {
-	const top = maxBy([...aggregated.entries()], ([, minutes]) => minutes);
+	let top: [string, number] | undefined;
+	let topMinutes = Number.NEGATIVE_INFINITY;
+
+	for (const [name, minutes] of aggregated) {
+		if (!top || minutes > topMinutes) {
+			top = [name, minutes];
+			topMinutes = minutes;
+		}
+	}
 
 	return top ? { name: top[0], minutes: top[1] } : null;
 }
@@ -264,9 +272,9 @@ function computeGenresDistributionFromAggregated(aggregated: Map<string, number>
 
 function computeRankedActors(relations: Array<{ metadataId: string; name: string }>, minutes: Map<string, number>) {
 	const aggregated = aggregateMinutesByName(relations, minutes);
-	const sorted = [...aggregated.entries()].toSorted((a, b) => b[1] - a[1]);
+	const ranked = topBy(aggregated.entries(), 5, ([, mins]) => mins);
 
-	return sorted.slice(0, 5).map(([name, mins]) => ({ name, minutes: mins }));
+	return ranked.map(([name, mins]) => ({ name, minutes: mins }));
 }
 
 function activityByDay(rows: Array<{ day: string | null; durationSum: number }>, days: number, now: Date) {

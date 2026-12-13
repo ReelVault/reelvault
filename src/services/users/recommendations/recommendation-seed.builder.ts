@@ -1,6 +1,7 @@
 import type { MetadataType } from "@reelvault/sdk/common";
 import { DAY } from "@/config/server/server.constants";
 import type { RecommendationSeedRow } from "@/repositories/users/discover/discover-recommendations.reader";
+import { topBy } from "@/utils/array/array.utils";
 import { releaseYear } from "@/utils/media/media-match/normalize.utils";
 import {
 	RECOMMENDATION_MAX_NEGATIVE_SEEDS,
@@ -158,7 +159,7 @@ function buildNegativeSeeds(inputs: readonly RecommendationSeedRow[], nowMs: num
 		negative.push({ metadataId: input.metadataId, type: input.type, weight: 0.5 + 0.5 * decay, watchlistOnly: false });
 	}
 
-	return negative.toSorted((left, right) => right.weight - left.weight).slice(0, RECOMMENDATION_MAX_NEGATIVE_SEEDS);
+	return topBy(negative, RECOMMENDATION_MAX_NEGATIVE_SEEDS, (seed) => seed.weight);
 }
 
 function capWatchlistWeight(accumulator: SeedAccumulator): void {
@@ -195,8 +196,8 @@ export function buildRecommendationSeeds(inputs: readonly RecommendationSeedRow[
 	const accumulator = buildPositiveSeeds(inputs, nowMs);
 	capWatchlistWeight(accumulator);
 
-	const positive = accumulator.positive.toSorted((left, right) => right.weight - left.weight).slice(0, RECOMMENDATION_MAX_SEEDS);
-	const watchlist = accumulator.watchlist.toSorted((left, right) => right.weight - left.weight).slice(0, RECOMMENDATION_MAX_SEEDS);
+	const positive = topBy(accumulator.positive, RECOMMENDATION_MAX_SEEDS, (seed) => seed.weight);
+	const watchlist = topBy(accumulator.watchlist, RECOMMENDATION_MAX_SEEDS, (seed) => seed.weight);
 
 	return {
 		positive,

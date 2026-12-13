@@ -4,6 +4,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { metadataImageOn, metadataOn, posterImagesOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { topBy } from "@/utils/array/array.utils";
 import { formatDateOnly } from "@/utils/time/time.utils";
 import type { TopWatchedRow } from "./top-media.mapper";
 
@@ -171,7 +172,7 @@ interface TitleTotal {
 
 /** Ranks per-title totals by time played and joins metadata/poster onto the kept rows only. */
 async function toTopTitleRows(totals: TitleTotal[], limit: number): Promise<TopWatchedRow[]> {
-	const ranked = totals.toSorted((left, right) => right.totalDurationWatched - left.totalDurationWatched).slice(0, limit);
+	const ranked = topBy(totals, limit, (total) => total.totalDurationWatched);
 	if (ranked.length === 0) return [];
 
 	const rows = await databaseFactory

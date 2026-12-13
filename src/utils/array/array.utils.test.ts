@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import { seededRandom } from "../../../tests/helpers/random.helper";
-import { chunk, groupBy, toMap, unique } from "./array.utils";
+import { chunk, groupBy, toMap, topBy, unique } from "./array.utils";
 
 describe("array.utils", () => {
 	describe("unique", () => {
@@ -142,6 +142,70 @@ describe("array.utils", () => {
 			expect(grouped.get("fruit")).toEqual(["apple", "banana"]);
 			expect(grouped.get("vegetable")).toEqual(["carrot"]);
 		});
+	});
+});
+
+describe("topBy", () => {
+	it("keeps the earlier item when scores tie at the limit", () => {
+		const items = [
+			{ id: "a", score: 5 },
+			{ id: "b", score: 3 },
+			{ id: "c", score: 3 },
+			{ id: "d", score: 1 },
+		];
+
+		expect(topBy(items, 2, (item) => item.score).map((item) => item.id)).toEqual(["a", "b"]);
+	});
+
+	it("keeps input order when every score ties", () => {
+		const items = [
+			{ id: "a", score: 7 },
+			{ id: "b", score: 7 },
+			{ id: "c", score: 7 },
+			{ id: "d", score: 7 },
+			{ id: "e", score: 7 },
+		];
+
+		expect(topBy(items, 3, (item) => item.score).map((item) => item.id)).toEqual(["a", "b", "c"]);
+	});
+
+	it("returns the highest scores first without reordering the input", () => {
+		const items = [
+			{ id: "a", score: 2 },
+			{ id: "b", score: 9 },
+			{ id: "c", score: 4 },
+			{ id: "d", score: 9 },
+			{ id: "e", score: 9 },
+			{ id: "f", score: 1 },
+		];
+
+		expect(topBy(items, 4, (item) => item.score).map((item) => item.id)).toEqual(["b", "d", "e", "c"]);
+		expect(items.map((item) => item.id)).toEqual(["a", "b", "c", "d", "e", "f"]);
+	});
+
+	it("returns every item highest-first when the limit covers the input", () => {
+		const items = [
+			{ id: "a", score: 1 },
+			{ id: "b", score: 3 },
+			{ id: "c", score: 2 },
+		];
+
+		expect(topBy(items, 3, (item) => item.score).map((item) => item.id)).toEqual(["b", "c", "a"]);
+		expect(topBy(items, 5, (item) => item.score).map((item) => item.id)).toEqual(["b", "c", "a"]);
+	});
+
+	it("returns nothing for an empty input or a zero limit", () => {
+		expect(topBy([], 3, (item: { id: string; score: number }) => item.score)).toEqual([]);
+		expect(
+			topBy(
+				[
+					{ id: "a", score: 5 },
+					{ id: "b", score: 1 },
+				],
+				0,
+				(item) => item.score,
+			),
+		).toEqual([]);
 	});
 });
 
