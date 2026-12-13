@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openapi } from "@elysiajs/openapi";
@@ -9,6 +9,7 @@ import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middlewa
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { UP_TO_PG } from "../../../../../tests/helpers/kids-policy.fixture";
@@ -317,6 +318,67 @@ test("GET /v1/me/downloads/:jobId/file serves a completed job's artifact as an a
 	expect(response.headers.get("content-type")).toBe("video/mp4");
 	expect(response.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''Heat.mp4");
 	expect(await response.text()).toBe("mp4-bytes");
+});
+
+test("GET /v1/me/downloads/:jobId/file reads the owned job row once to serve the finished file", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-file-once", mediaFileId, status: "completed", fileName: "Heat.mp4" });
+	const artifactPath = join(serverConfig.paths.downloads, "dl-file-once", "Heat.mp4");
+	mkdirSync(join(serverConfig.paths.downloads, "dl-file-once"), { recursive: true });
+	writeFileSync(artifactPath, "mp4-bytes");
+
+	const findById = spyOn(downloadsRepository, "findById");
+	try {
+		const response = await app.handle(new Request("http://localhost/v1/me/downloads/dl-file-once/file", { headers: HEADERS }));
+
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("mp4-bytes");
+		expect(findById.mock.calls).toEqual([["dl-file-once"]]);
+	} finally {
+		findById.mockRestore();
+	}
+});
+
+test("POST /v1/me/downloads/:jobId/retry reads the owned job row once to refuse a completed job", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-retry-once", mediaFileId, status: "completed", fileName: "Heat.mp4" });
+
+	const findById = spyOn(downloadsRepository, "findById");
+	try {
+		const response = await app.handle(
+			new Request("http://localhost/v1/me/downloads/dl-retry-once/retry", { method: "POST", headers: HEADERS }),
+		);
+		const body = (await response.json()) as ProblemEnvelope;
+
+		expect(response.status).toBe(409);
+		expect(body.code).toBe("downloads.not_retryable");
+		expect(findById.mock.calls).toEqual([["dl-retry-once"]]);
+	} finally {
+		findById.mockRestore();
+	}
+});
+
+test("POST /v1/me/downloads/:jobId/retry reads the owned job row once to refuse a missing or foreign job", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-retry-foreign", mediaFileId, status: "failed", profileId: "profile-2" });
+
+	const findById = spyOn(downloadsRepository, "findById");
+	try {
+		const missing = await app.handle(
+			new Request("http://localhost/v1/me/downloads/dl-retry-missing/retry", { method: "POST", headers: HEADERS }),
+		);
+		const foreign = await app.handle(
+			new Request("http://localhost/v1/me/downloads/dl-retry-foreign/retry", { method: "POST", headers: HEADERS }),
+		);
+
+		expect(missing.status).toBe(404);
+		expect(((await missing.json()) as ProblemEnvelope).code).toBe("download_not_found");
+		expect(foreign.status).toBe(404);
+		expect(((await foreign.json()) as ProblemEnvelope).code).toBe("download_not_found");
+		expect(findById.mock.calls).toEqual([["dl-retry-missing"], ["dl-retry-foreign"]]);
+	} finally {
+		findById.mockRestore();
+	}
 });
 
 test("the downloads OpenAPI contract documents the guard errors, the binary file and the missing job", async () => {

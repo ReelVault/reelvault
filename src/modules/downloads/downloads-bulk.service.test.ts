@@ -1,6 +1,24 @@
 import { expect, test } from "bun:test";
+import type { DownloadRow } from "@/repositories/downloads/downloads.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { runBulkDownloadAction } from "./downloads-bulk.service";
+
+/** The owned row the fake hands back: the media file id names the job, so access and retry failures key off it. */
+function ownedRow(jobId: string): DownloadRow {
+	return {
+		id: jobId,
+		profileId: "profile-1",
+		mediaFileId: `mf-${jobId}`,
+		quality: "720p-mobile",
+		status: "failed",
+		progressPercent: 0,
+		sizeBytes: null,
+		fileName: null,
+		errorText: null,
+		createdAt: new Date("2026-01-01T00:00:00.000Z"),
+		updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+	};
+}
 
 interface BulkScript {
 	cancelFailures?: ReadonlyMap<string, unknown>;
@@ -43,23 +61,23 @@ function makeTargets(script: BulkScript) {
 
 			return { success: true as const };
 		},
-		async mediaFileIdForProfile(jobId: string) {
-			calls.push(`mediaFileId:${jobId}`);
+		async ownedDownloadForProfile(jobId: string) {
+			calls.push(`owned:${jobId}`);
 			await tick(jobId);
 			if (script.lookupFailures?.has(jobId)) {
 				throw new DomainError("not_found", "missing download", { code: "entity.not_found" });
 			}
 
-			return `mf-${jobId}`;
+			return ownedRow(jobId);
 		},
-		async retryForProfile(jobId: string) {
-			calls.push(`retry:${jobId}`);
-			await tick(jobId);
-			if (script.retryFailures?.has(jobId)) {
+		async retryForRow(row: DownloadRow) {
+			calls.push(`retry:${row.id}`);
+			await tick(row.id);
+			if (script.retryFailures?.has(row.id)) {
 				throw new DomainError("conflict", "not retryable", { code: "downloads.not_retryable" });
 			}
 
-			return { id: jobId };
+			return { id: row.id };
 		},
 	};
 	const assertAccess = async (mediaFileId: string) => {
@@ -200,6 +218,20 @@ test("runs a duplicated job id once", async () => {
 	});
 	expect(calls.filter((call) => call === "cancel:job-1")).toEqual(["cancel:job-1"]);
 	expect(calls.filter((call) => call === "cancel:job-2")).toEqual(["cancel:job-2"]);
+});
+
+test("reads each owned job row once per bulk retry", async () => {
+	const { targets, assertAccess, calls } = makeTargets({});
+
+	const out = await runBulkDownloadAction("profile-1", { action: "retry", jobIds: ["job-1", "job-2"] }, targets, assertAccess);
+
+	expect(out).toEqual({
+		results: [
+			{ id: "job-1", ok: true },
+			{ id: "job-2", ok: true },
+		],
+	});
+	expect(calls.filter((call) => call.startsWith("owned:")).toSorted()).toEqual(["owned:job-1", "owned:job-2"]);
 });
 
 test("refuses fifty-one jobs in one bulk request", async () => {

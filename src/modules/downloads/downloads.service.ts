@@ -386,13 +386,14 @@ class DownloadsService {
 		return await toView(row, permissions);
 	}
 
-	/** Media file of an owned download; the route checks stream access against it before a retry. */
-	async mediaFileIdForProfile(jobId: string, profileId: string): Promise<string> {
-		return (await requireOwnedDownload(jobId, profileId)).mediaFileId;
+	/** The owned download row; a route that also checks access or retries threads it through instead of reading the row twice. */
+	async ownedDownloadForProfile(jobId: string, profileId: string): Promise<DownloadRow> {
+		return await requireOwnedDownload(jobId, profileId);
 	}
 
-	async resolveFileForProfile(jobId: string, profileId: string): Promise<{ fileName: string; blob: Blob }> {
-		const file = await resolveDownloadFile(await requireOwnedDownload(jobId, profileId));
+	/** The finished file of an ownership-checked row; a missing artifact answers the same not-found as a missing job. */
+	async resolveFileForRow(row: DownloadRow): Promise<{ fileName: string; blob: Blob }> {
+		const file = await resolveDownloadFile(row);
 		if (!file) throw downloadNotFound();
 
 		return file;
@@ -410,9 +411,8 @@ class DownloadsService {
 		return await this.delete(jobId);
 	}
 
-	/** Starts a failed or cancelled download again with the same file and quality. The old row is replaced once the new one is queued. */
-	async retryForProfile(jobId: string, profileId: string, permissions?: readonly Permission[]): Promise<DownloadJobView> {
-		const row = await requireOwnedDownload(jobId, profileId);
+	/** Starts a failed or cancelled download again with the same file and quality, from an ownership-checked row (its own profile queues the replacement). The old row is replaced once the new one is queued. */
+	async retryForRow(row: DownloadRow, permissions?: readonly Permission[]): Promise<DownloadJobView> {
 		if (row.status !== "failed" && row.status !== "cancelled") {
 			throw new DomainError("conflict", "Only failed or cancelled downloads can be retried", {
 				code: "downloads.not_retryable",
@@ -421,8 +421,8 @@ class DownloadsService {
 		}
 
 		// awaits: sequential — the replacement is prepared before the old job is deleted
-		const view = await this.prepare(profileId, row.mediaFileId, row.quality, permissions);
-		await this.delete(jobId);
+		const view = await this.prepare(row.profileId, row.mediaFileId, row.quality, permissions);
+		await this.delete(row.id);
 
 		return view;
 	}

@@ -190,6 +190,11 @@ async function insertDownload(values: Partial<DownloadInsert> & Pick<DownloadIns
 		.values({ profileId: "profile-1", mediaFileId: "file-1", ...values });
 }
 
+/** The route's file chain: read the owned row once, then resolve its finished file from that row. */
+async function resolveOwnedFile(jobId: string, profileId: string): Promise<{ fileName: string; blob: Blob }> {
+	return await downloadsService.resolveFileForRow(await downloadsService.ownedDownloadForProfile(jobId, profileId));
+}
+
 /** `count` waiting rows over distinct files, seeded directly so the waiting cap is already met. */
 async function seedWaitingDownloads(profileId: string, count: number): Promise<void> {
 	await db
@@ -569,10 +574,7 @@ describe("DownloadsService shared artifacts", () => {
 		});
 		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(true);
 
-		const [firstFile, secondFile] = await Promise.all([
-			downloadsService.resolveFileForProfile(firstId, "profile-1"),
-			downloadsService.resolveFileForProfile(secondId, "profile-2"),
-		]);
+		const [firstFile, secondFile] = await Promise.all([resolveOwnedFile(firstId, "profile-1"), resolveOwnedFile(secondId, "profile-2")]);
 		expect(await firstFile.blob.text()).toBe(SHARED_BYTES);
 		expect(await secondFile.blob.text()).toBe(SHARED_BYTES);
 	});
@@ -584,7 +586,7 @@ describe("DownloadsService shared artifacts", () => {
 
 		expect(await downloadsRepository.findById(firstId)).toBeUndefined();
 		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(true);
-		const file = await downloadsService.resolveFileForProfile(secondId, "profile-2");
+		const file = await resolveOwnedFile(secondId, "profile-2");
 		expect(await file.blob.text()).toBe(SHARED_BYTES);
 	});
 
@@ -616,15 +618,12 @@ describe("DownloadsService shared artifacts", () => {
 			status: "completed",
 			fileName: "e1.720p-mobile.mp4",
 		});
-		const [firstFile, secondFile] = await Promise.all([
-			downloadsService.resolveFileForProfile(first.id, "profile-1"),
-			downloadsService.resolveFileForProfile(second.id, "profile-2"),
-		]);
+		const [firstFile, secondFile] = await Promise.all([resolveOwnedFile(first.id, "profile-1"), resolveOwnedFile(second.id, "profile-2")]);
 		expect(await firstFile.blob.text()).toBe(SHARED_BYTES);
 		expect(await secondFile.blob.text()).toBe(SHARED_BYTES);
 
 		await downloadsService.deleteForProfile(first.id, "profile-1");
-		const remaining = await downloadsService.resolveFileForProfile(second.id, "profile-2");
+		const remaining = await resolveOwnedFile(second.id, "profile-2");
 		expect(await remaining.blob.text()).toBe(SHARED_BYTES);
 	});
 });
@@ -693,10 +692,7 @@ describe("DownloadsService concurrent shares", () => {
 			fileName: SHARED_FILE_NAME,
 			sizeBytes: SHARED_BYTES.length,
 		});
-		const [secondFile, thirdFile] = await Promise.all([
-			downloadsService.resolveFileForProfile(second.id, "profile-2"),
-			downloadsService.resolveFileForProfile(third.id, "profile-3"),
-		]);
+		const [secondFile, thirdFile] = await Promise.all([resolveOwnedFile(second.id, "profile-2"), resolveOwnedFile(third.id, "profile-3")]);
 		expect(await secondFile.blob.text()).toBe(SHARED_BYTES);
 		expect(await thirdFile.blob.text()).toBe(SHARED_BYTES);
 	});
@@ -878,7 +874,7 @@ describe("DownloadsService shared artifact freshness", () => {
 			fileName: SHARED_FILE_NAME,
 			sizeBytes: 11,
 		});
-		const file = await downloadsService.resolveFileForProfile(second.id, "profile-2");
+		const file = await resolveOwnedFile(second.id, "profile-2");
 		expect(await file.blob.text()).toBe(SHARED_BYTES);
 	});
 
@@ -903,7 +899,7 @@ describe("DownloadsService shared artifact freshness", () => {
 			fileName: SHARED_FILE_NAME,
 			sizeBytes: 17,
 		});
-		const file = await downloadsService.resolveFileForProfile(second.id, "profile-2");
+		const file = await resolveOwnedFile(second.id, "profile-2");
 		expect(await file.blob.text()).toBe("fresh-video-bytes");
 	});
 
@@ -928,7 +924,7 @@ describe("DownloadsService shared artifact freshness", () => {
 			fileName: SHARED_FILE_NAME,
 			sizeBytes: 17,
 		});
-		const file = await downloadsService.resolveFileForProfile(second.id, "profile-2");
+		const file = await resolveOwnedFile(second.id, "profile-2");
 		expect(await file.blob.text()).toBe("fresh-video-bytes");
 	});
 
@@ -960,7 +956,7 @@ describe("DownloadsService shared artifact freshness", () => {
 		expect(second.status).toBe("pending");
 		expect(await downloadsRepository.findById(second.id)).toMatchObject({ status: "pending", sizeBytes: 2_000 });
 		expect(await fileExists(join(downloadDirectoryForPath(sourcePath, "720p-mobile"), SHARED_FILE_NAME))).toBe(true);
-		const file = await downloadsService.resolveFileForProfile(first.id, "profile-1");
+		const file = await resolveOwnedFile(first.id, "profile-1");
 		expect(await file.blob.text()).toBe(SHARED_BYTES);
 	});
 });
@@ -982,7 +978,7 @@ describe("DownloadsService shared artifact cleanup", () => {
 
 		expect(await downloadsRepository.findById("dl-run")).toMatchObject({ status: "cancelled" });
 		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(true);
-		const file = await downloadsService.resolveFileForProfile("dl-done", "profile-1");
+		const file = await resolveOwnedFile("dl-done", "profile-1");
 		expect(file.fileName).toBe(SHARED_FILE_NAME);
 		expect(await file.blob.text()).toBe(SHARED_BYTES);
 	});
@@ -1004,7 +1000,7 @@ describe("DownloadsService shared artifact cleanup", () => {
 
 		expect(await downloadsRepository.findById("dl-stale")).toMatchObject({ status: "cancelled" });
 		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(true);
-		const file = await downloadsService.resolveFileForProfile("dl-done", "profile-1");
+		const file = await resolveOwnedFile("dl-done", "profile-1");
 		expect(await file.blob.text()).toBe(SHARED_BYTES);
 	});
 
@@ -1046,7 +1042,7 @@ describe("DownloadsService shared artifact cleanup", () => {
 		expect(await downloadsRepository.findById("dl-old")).toBeUndefined();
 		expect(await downloadsRepository.findById("dl-recent")).toMatchObject({ id: "dl-recent", status: "completed" });
 		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(true);
-		const file = await downloadsService.resolveFileForProfile("dl-recent", "profile-2");
+		const file = await resolveOwnedFile("dl-recent", "profile-2");
 		expect(await file.blob.text()).toBe(SHARED_BYTES);
 	});
 });
@@ -1132,13 +1128,43 @@ describe("DownloadsService job ownership", () => {
 	});
 });
 
-describe("DownloadsService.resolveFileForProfile", () => {
+describe("DownloadsService.ownedDownloadForProfile", () => {
+	test("returns the owned row to the profile that owns the job", async () => {
+		await insertDownload({ id: "dl-1", status: "failed", quality: "1080p-high" });
+
+		const row = await downloadsService.ownedDownloadForProfile("dl-1", "profile-1");
+
+		expect(row.id).toBe("dl-1");
+		expect(row.profileId).toBe("profile-1");
+		expect(row.mediaFileId).toBe("file-1");
+		expect(row.quality).toBe("1080p-high");
+		expect(row.status).toBe("failed");
+	});
+
+	test("answers download_not_found to another profile instead of the row", async () => {
+		await insertDownload({ id: "dl-1", status: "failed" });
+
+		await expect(downloadsService.ownedDownloadForProfile("dl-1", "profile-2")).rejects.toMatchObject({
+			category: "not_found",
+			code: "download_not_found",
+		});
+	});
+
+	test("answers download_not_found for a missing job", async () => {
+		await expect(downloadsService.ownedDownloadForProfile("dl-missing", "profile-1")).rejects.toMatchObject({
+			category: "not_found",
+			code: "download_not_found",
+		});
+	});
+});
+
+describe("DownloadsService.resolveFileForRow", () => {
 	test("returns the finished file to the profile that owns the job", async () => {
 		await insertDownload({ id: "dl-1", status: "completed", sizeBytes: 5, fileName: "movie.mp4" });
 		mkdirSync(join(serverConfig.paths.downloads, "dl-1"), { recursive: true });
 		writeFileSync(artifactPath("dl-1", "movie.mp4"), "bytes");
 
-		const result = await downloadsService.resolveFileForProfile("dl-1", "profile-1");
+		const result = await resolveOwnedFile("dl-1", "profile-1");
 
 		expect(result.fileName).toBe("movie.mp4");
 		expect(await result.blob.text()).toBe("bytes");
@@ -1149,7 +1175,7 @@ describe("DownloadsService.resolveFileForProfile", () => {
 		mkdirSync(join(serverConfig.paths.downloads, "dl-1"), { recursive: true });
 		writeFileSync(artifactPath("dl-1", "movie.mp4"), "bytes");
 
-		await expect(downloadsService.resolveFileForProfile("dl-1", "profile-2")).rejects.toMatchObject({
+		await expect(resolveOwnedFile("dl-1", "profile-2")).rejects.toMatchObject({
 			category: "not_found",
 			code: "download_not_found",
 		});
@@ -1158,7 +1184,7 @@ describe("DownloadsService.resolveFileForProfile", () => {
 	test("answers download_not_found when the finished file is gone from disk", async () => {
 		await insertDownload({ id: "dl-1", status: "completed", sizeBytes: 5, fileName: "movie.mp4" });
 
-		await expect(downloadsService.resolveFileForProfile("dl-1", "profile-1")).rejects.toMatchObject({
+		await expect(resolveOwnedFile("dl-1", "profile-1")).rejects.toMatchObject({
 			category: "not_found",
 			code: "download_not_found",
 		});
@@ -1433,7 +1459,7 @@ describe("DownloadsService crashed-download leftovers", () => {
 			sizeBytes: 11,
 			fileName: "My.Movie.720p-mobile.mp4",
 		});
-		const file = await downloadsService.resolveFileForProfile("dl-1", "profile-1");
+		const file = await resolveOwnedFile("dl-1", "profile-1");
 		expect(await file.blob.text()).toBe("video-bytes");
 		expect(await fileExists(processedArtifactPath(PARTIAL_NAME))).toBe(false);
 	});
@@ -2197,7 +2223,7 @@ describe("DownloadsService retry and quota", () => {
 	test("retrying a failed job queues a new one with the same file and quality and drops the old row", async () => {
 		await insertDownload({ id: "dl-1", status: "failed", quality: "1080p-high" });
 
-		const view = await downloadsService.retryForProfile("dl-1", "profile-1");
+		const view = await downloadsService.retryForRow(await downloadsService.ownedDownloadForProfile("dl-1", "profile-1"));
 
 		expect(view).toMatchObject({ mediaFileId: "file-1", quality: "1080p-high" });
 		expect(view.id).not.toBe("dl-1");
@@ -2208,7 +2234,7 @@ describe("DownloadsService retry and quota", () => {
 	test("refuses to retry a completed download", async () => {
 		await insertDownload({ id: "dl-1", status: "completed", sizeBytes: 5, fileName: "movie.mp4" });
 
-		await expect(downloadsService.retryForProfile("dl-1", "profile-1")).rejects.toMatchObject({
+		await expect(downloadsService.retryForRow(await downloadsService.ownedDownloadForProfile("dl-1", "profile-1"))).rejects.toMatchObject({
 			code: "downloads.not_retryable",
 			category: "conflict",
 		});

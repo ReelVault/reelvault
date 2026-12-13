@@ -249,10 +249,10 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		"/:jobId/file",
 		async ({ params, user, profile }) => {
 			const profileId = requireProfileId(profile);
-			const mediaFileId = await downloadsService.mediaFileIdForProfile(params.jobId, profileId);
+			const owned = await downloadsService.ownedDownloadForProfile(params.jobId, profileId);
 			// awaits: sequential — access is checked before the file is resolved
-			await assertRouteMediaAccess({ user, profile }, mediaFileId, "download");
-			const result = await downloadsService.resolveFileForProfile(params.jobId, profileId);
+			await assertRouteMediaAccess({ user, profile }, owned.mediaFileId, "download");
+			const result = await downloadsService.resolveFileForRow(owned);
 
 			return attachmentResponse(result.blob, {
 				filename: result.fileName,
@@ -276,10 +276,10 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 	.post(
 		"/:jobId/retry",
 		async ({ params, user, profile }) => {
-			const mediaFileId = await downloadsService.mediaFileIdForProfile(params.jobId, requireProfileId(profile));
-			await assertRouteMediaAccess({ user, profile }, mediaFileId, "download");
+			const owned = await downloadsService.ownedDownloadForProfile(params.jobId, requireProfileId(profile));
+			await assertRouteMediaAccess({ user, profile }, owned.mediaFileId, "download");
 
-			return await downloadsService.retryForProfile(params.jobId, requireProfileId(profile), getPermissions(user));
+			return await downloadsService.retryForRow(owned, getPermissions(user));
 		},
 		{
 			rateLimit: routeLimit("downloads-retry", 10),

@@ -1,5 +1,6 @@
 import type { BulkRefreshItem, Permission } from "@reelvault/sdk/common";
 import { systemResourcesService } from "@/config/system-resources.service";
+import type { DownloadRow } from "@/repositories/downloads/downloads.repository";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
 
@@ -9,8 +10,8 @@ const MAX_BULK_DOWNLOADS = 50;
 export interface DownloadBulkTargets {
 	cancelForProfile(jobId: string, profileId: string): Promise<{ success: true }>;
 	deleteForProfile(jobId: string, profileId: string): Promise<{ success: true }>;
-	mediaFileIdForProfile(jobId: string, profileId: string): Promise<string>;
-	retryForProfile(jobId: string, profileId: string, permissions?: readonly Permission[]): Promise<unknown>;
+	ownedDownloadForProfile(jobId: string, profileId: string): Promise<DownloadRow>;
+	retryForRow(row: DownloadRow, permissions?: readonly Permission[]): Promise<unknown>;
 }
 
 /**
@@ -40,10 +41,10 @@ export async function runBulkDownloadAction(
 				if (action === "cancel") await targets.cancelForProfile(jobId, profileId);
 				else if (action === "delete") await targets.deleteForProfile(jobId, profileId);
 				else {
-					// awaits: sequential — the owned file is found before access is checked and a new download queued
-					const mediaFileId = await targets.mediaFileIdForProfile(jobId, profileId);
-					await assertAccess(mediaFileId);
-					await targets.retryForProfile(jobId, profileId, permissions);
+					// awaits: sequential — the owned row is found before access is checked and a new download queued
+					const row = await targets.ownedDownloadForProfile(jobId, profileId);
+					await assertAccess(row.mediaFileId);
+					await targets.retryForRow(row, permissions);
 				}
 
 				return { id: jobId, ok: true };

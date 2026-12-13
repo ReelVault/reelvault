@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **Download file and retry read their owned job once** – retry **−13%**, a 50-job bulk retry **−39%** (−6.8 µs per job), with identical responses.
 - **A metadata page reads its action counts in one grouped query** – **−17%** at 24 rows and **−32%** at 100 rows, with identical responses.
 - **Subtitle content reads its row once on a cold request** – **61.7 → 46.0 µs** (−25%), with the access check still answering before the content error.
 - **Bulk watch-state updates check access in one pass** – **~10 → 0.8 ms** per 500 ids for a restricted profile (~12×), with identical first-failure errors.
