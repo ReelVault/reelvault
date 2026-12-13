@@ -178,12 +178,29 @@ class DatabaseBackupService {
 		// awaits: sequential — the backups directory exists before it is read
 		await createDirectory(serverConfig.paths.backups);
 		const entries = await readdir(serverConfig.paths.backups, { withFileTypes: true });
+		const sqliteEntries = entries.filter((entry) => entry.isFile() && entry.name.endsWith(".sqlite"));
+		const ioConcurrency = systemResourcesService.getIoConcurrency();
 		let latest: { path: string; mtimeMs: number } | undefined;
-		for (const entry of entries) {
-			if (!(entry.isFile() && entry.name.endsWith(".sqlite"))) continue;
-			const path = join(serverConfig.paths.backups, entry.name);
-			const stats = await statWithTimeout(path);
-			if (!latest || stats.mtimeMs > latest.mtimeMs) latest = { path, mtimeMs: stats.mtimeMs };
+		// Stats run in bounded waves; a wave's failures replay in entry order before
+		// the next wave starts, so the caller sees the same first-by-entry error the
+		// sequential loop threw, without statting past the failing wave.
+		for (let start = 0; start < sqliteEntries.length; start += ioConcurrency) {
+			const wave = sqliteEntries.slice(start, start + ioConcurrency);
+			const probed = await mapConcurrent(wave, ioConcurrency, async (entry) => {
+				const path = join(serverConfig.paths.backups, entry.name);
+				try {
+					const stats = await statWithTimeout(path);
+
+					return { path, mtimeMs: stats.mtimeMs };
+				} catch (error) {
+					return { error };
+				}
+			});
+
+			for (const result of probed) {
+				if ("error" in result) throw result.error;
+				if (!latest || result.mtimeMs > latest.mtimeMs) latest = result;
+			}
 		}
 		if (!latest) return null;
 

@@ -1,13 +1,17 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
-import { readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { PromiseTimeoutError } from "@/utils/async/promise.utils";
+import { statWithTimeout as actualStatWithTimeout } from "@/utils/filesystem/file.utils";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { backupManifestPath, readBackupManifestSummary } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
@@ -33,6 +37,20 @@ mockModuleWithRealExports("@/services/admin/database/backup-file-hash.utils", {
 		hashCalls++;
 
 		return realHashBackupFile(path);
+	},
+});
+
+// The real stat is captured before the mock lands: the override delegates to
+// it unless a test installs a behavior for particular backup files.
+const realStatWithTimeout = actualStatWithTimeout;
+type StatBehavior = (path: string) => Promise<Awaited<ReturnType<typeof actualStatWithTimeout>>>;
+let statBehavior: StatBehavior | null = null;
+
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
+	statWithTimeout: (path: string) => {
+		if (statBehavior) return statBehavior(path);
+
+		return realStatWithTimeout(path);
 	},
 });
 afterAll(() => restoreModuleMocks());
@@ -168,6 +186,224 @@ describe("DatabaseBackupService manifest checks", () => {
 			expect(hashCalls - hashesBefore).toBe(2);
 		} finally {
 			await databaseBackupService.deleteBackup(backup.fileName);
+		}
+	});
+});
+
+async function writeSummaryBackup(name: string, at: Date): Promise<string> {
+	const path = join(serverConfig.paths.backups, name);
+
+	// awaits: sequential — the folder exists before the file is written and stamped
+	await mkdir(serverConfig.paths.backups, { recursive: true });
+	await writeFile(path, "sqlite-bytes");
+	await utimes(path, at, at);
+
+	return path;
+}
+
+/** Backup names in the order the service lists them, read back from the folder. */
+function listedSqliteNames(): string[] {
+	return readdirSync(serverConfig.paths.backups, { withFileTypes: true })
+		.filter((entry) => entry.isFile() && entry.name.endsWith(".sqlite"))
+		.map((entry) => entry.name);
+}
+
+async function removeSummaryBackups(names: readonly string[]): Promise<void> {
+	for (const name of names) {
+		const path = join(serverConfig.paths.backups, name);
+		// awaits: sequential — the backup goes before its manifest sidecar
+		await rm(path, { force: true });
+		await rm(backupManifestPath(path), { force: true });
+	}
+}
+
+function backupPathAtRank(names: readonly string[], rank: number): string {
+	const name = names[rank];
+	if (name === undefined) throw new Error(`No listed backup at rank ${rank}`);
+
+	return join(serverConfig.paths.backups, name);
+}
+
+interface SummaryFailureSpec {
+	rank: number;
+	delayMs?: number;
+	error: Error;
+}
+
+/** Writes the named backups, fails the listed ranks' stats, and returns what the summary settles with. */
+async function captureSummaryStatOutcome(names: readonly string[], failures: readonly SummaryFailureSpec[]): Promise<unknown> {
+	const base = Date.parse("2026-01-01T03:04:05.000Z");
+	for (const [index, name] of names.entries()) await writeSummaryBackup(name, new Date(base + index * 60_000));
+
+	const listed = listedSqliteNames();
+	const failureByPath = new Map<string, SummaryFailureSpec>();
+	for (const failure of failures) failureByPath.set(backupPathAtRank(listed, failure.rank), failure);
+	statBehavior = async (path) => {
+		const failure = failureByPath.get(path);
+		if (failure) {
+			if (failure.delayMs) await Bun.sleep(failure.delayMs);
+			throw failure.error;
+		}
+
+		return await realStatWithTimeout(path);
+	};
+
+	try {
+		return await databaseBackupService.getLatestBackupSummary();
+	} catch (error) {
+		return error;
+	} finally {
+		await removeSummaryBackups(names);
+	}
+}
+
+describe("DatabaseBackupService latest backup summary failures", () => {
+	afterEach(() => {
+		statBehavior = null;
+	});
+
+	it("replays the earliest listed backup's stat failure when a later backup fails sooner", async () => {
+		const earliestFailure = new Error("earliest stat failed");
+		const laterFailure = new Error("later stat failed");
+
+		await expect(
+			captureSummaryStatOutcome(
+				["replay-a.sqlite", "replay-b.sqlite", "replay-c.sqlite", "replay-d.sqlite"],
+				[
+					{ rank: 0, delayMs: 60, error: earliestFailure },
+					{ rank: 2, error: laterFailure },
+				],
+			),
+		).resolves.toBe(earliestFailure);
+	});
+
+	it("throws the middle backup's stat timeout when the last backup fails sooner", async () => {
+		const timeoutFailure = new PromiseTimeoutError("stat backup exceeded 15000ms timeout");
+		const laterFailure = new Error("later stat failed");
+
+		await expect(
+			captureSummaryStatOutcome(
+				["timeout-a.sqlite", "timeout-b.sqlite", "timeout-c.sqlite", "timeout-d.sqlite"],
+				[
+					{ rank: 1, delayMs: 40, error: timeoutFailure },
+					{ rank: 3, error: laterFailure },
+				],
+			),
+		).resolves.toBe(timeoutFailure);
+	});
+
+	it("throws when a listed backup vanishes before its stat", async () => {
+		const missingFailure = Object.assign(new Error("ENOENT: no such file or directory, stat 'vanish.sqlite'"), { code: "ENOENT" });
+
+		await expect(
+			captureSummaryStatOutcome(["vanish-a.sqlite", "vanish-b.sqlite", "vanish-c.sqlite"], [{ rank: 1, error: missingFailure }]),
+		).resolves.toBe(missingFailure);
+	});
+
+	it("throws the first listed backup's failure when a later backup also fails immediately", async () => {
+		const firstFailure = new Error("first stat failed");
+		const laterFailure = new Error("later stat failed");
+
+		await expect(
+			captureSummaryStatOutcome(
+				["first-a.sqlite", "first-b.sqlite", "first-c.sqlite"],
+				[
+					{ rank: 0, error: firstFailure },
+					{ rank: 1, error: laterFailure },
+				],
+			),
+		).resolves.toBe(firstFailure);
+	});
+
+	it("starts no stats past the wave containing the earliest failure", async () => {
+		const names = ["wave-a.sqlite", "wave-b.sqlite", "wave-c.sqlite", "wave-d.sqlite", "wave-e.sqlite", "wave-f.sqlite"];
+		const base = Date.parse("2026-01-01T03:04:05.000Z");
+		for (const [index, name] of names.entries()) await writeSummaryBackup(name, new Date(base + index * 60_000));
+
+		const listed = listedSqliteNames();
+		const firstFailure = new Error("first stat failed");
+		const laterFailure = new Error("later stat failed");
+		const firstPath = backupPathAtRank(listed, 0);
+		const laterPath = backupPathAtRank(listed, 1);
+		const startedPaths: string[] = [];
+		// Two per wave: the first wave holds ranks 0-1, so ranks 2-5 must never be statted.
+		const ioStub = stubMethod(systemResourcesService, "getIoConcurrency", () => 2);
+		statBehavior = async (path) => {
+			startedPaths.push(path);
+			if (path === firstPath) {
+				await Bun.sleep(60);
+				throw firstFailure;
+			}
+			if (path === laterPath) throw laterFailure;
+
+			return await realStatWithTimeout(path);
+		};
+
+		let caught: unknown;
+		try {
+			await databaseBackupService.getLatestBackupSummary();
+		} catch (error) {
+			caught = error;
+		} finally {
+			ioStub.restore();
+			await removeSummaryBackups(names);
+		}
+
+		expect(caught).toBe(firstFailure);
+		expect(startedPaths.toSorted()).toEqual([firstPath, laterPath].toSorted());
+	});
+});
+
+describe("DatabaseBackupService latest backup summary selection", () => {
+	afterEach(() => {
+		statBehavior = null;
+	});
+
+	it("returns no summary when the backups folder holds no backups", async () => {
+		await rm(serverConfig.paths.backups, { recursive: true, force: true });
+
+		await expect(databaseBackupService.getLatestBackupSummary()).resolves.toBeNull();
+	});
+
+	it("returns the newest backup summary when the newest stat finishes last", async () => {
+		await writeSummaryBackup("newest-a.sqlite", new Date("2026-01-01T03:04:05.000Z"));
+		const newestPath = await writeSummaryBackup("newest-b.sqlite", new Date("2026-01-02T03:04:05.000Z"));
+		await writeSummaryBackup("newest-c.sqlite", new Date("2026-01-01T12:00:00.000Z"));
+		statBehavior = async (path) => {
+			if (path === newestPath) await Bun.sleep(60);
+
+			return await realStatWithTimeout(path);
+		};
+
+		try {
+			await expect(databaseBackupService.getLatestBackupSummary()).resolves.toEqual({
+				createdAt: "2026-01-02T03:04:05.000Z",
+				status: "legacy",
+			});
+		} finally {
+			await removeSummaryBackups(["newest-a.sqlite", "newest-b.sqlite", "newest-c.sqlite"]);
+		}
+	});
+
+	it("prefers the earlier listed backup when two backups share the newest time", async () => {
+		const tiedAt = new Date("2026-01-03T04:05:06.000Z");
+		await writeSummaryBackup("tie-a.sqlite", tiedAt);
+		await writeSummaryBackup("tie-b.sqlite", tiedAt);
+		await writeSummaryBackup("tie-old.sqlite", new Date("2026-01-01T00:00:00.000Z"));
+		const listed = listedSqliteNames();
+		const earlierTied = listed.find((name) => name === "tie-a.sqlite" || name === "tie-b.sqlite");
+		if (earlierTied === undefined) throw new Error("Tied backup missing from listing");
+
+		// A malformed sidecar marks the earlier tied backup invalid; the later tied backup stays legacy.
+		await writeFile(join(serverConfig.paths.backups, `${earlierTied}.manifest.json`), "{not json");
+
+		try {
+			await expect(databaseBackupService.getLatestBackupSummary()).resolves.toEqual({
+				createdAt: "2026-01-03T04:05:06.000Z",
+				status: "invalid",
+			});
+		} finally {
+			await removeSummaryBackups(["tie-a.sqlite", "tie-b.sqlite", "tie-old.sqlite"]);
 		}
 	});
 });

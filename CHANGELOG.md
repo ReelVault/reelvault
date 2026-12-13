@@ -204,6 +204,7 @@
 
 ### Performance
 
+- **Latest-backup metrics stat their files in bounded waves** – warm **3.5×** faster and latency-bound runs **~14×** (1686 → 120 ms), while a dead mount still fails in one wave with the same first error.
 - **Trickplay sprites are written as they render** – **−13.5%** per build (28 ms) and peak temporary sprite disk **−86…−93%**, with identical manifests, VTT and failure behavior.
 - **Trickplay adoption probes its artifacts in parallel** – **0.756 → 0.177 ms** per check (~4.3×) with identical results and in-order error precedence.
 - **The discover background build yields while preparing candidates** – the longest synchronous span drops **20.35 → 8.29 ms** (−59%) with an unchanged total and identical recommendations.
