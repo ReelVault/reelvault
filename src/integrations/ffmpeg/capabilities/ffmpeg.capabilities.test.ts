@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import {
 	capabilityFingerprint,
@@ -55,11 +56,20 @@ const PROBE_OUTPUTS: Record<string, string> = {
 	"-hwaccels": HWACCELS_OUTPUT,
 };
 
+// Per-probe exit codes; a failure case sets one flag and clears it in a
+// finally block (re-initializing with the healthy probes) so later cases
+// never see the failed probe.
+const probeExitCodes: Record<string, number | undefined> = {};
+
 // The detected sets depend on the host's ffmpeg build and on the DRM render node,
 // so the probe runner and the device lookup are replaced with fixed output.
 mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/probe.utils", {
 	runFfmpegDiagnostic: (args: string[]) => {
-		const stdout = PROBE_OUTPUTS[args.at(-1) ?? ""];
+		const flag = args.at(-1) ?? "";
+		const exitCode = probeExitCodes[flag] ?? 0;
+		if (exitCode !== 0) return Promise.resolve({ exitCode, stdout: "", stderr: "probe failed", timedOut: false });
+
+		const stdout = PROBE_OUTPUTS[flag];
 		if (stdout === undefined) return Promise.resolve({ exitCode: 1, stdout: "", stderr: "no fixture for this probe", timedOut: false });
 
 		return Promise.resolve({ exitCode: 0, stdout, stderr: "", timedOut: false });
@@ -123,5 +133,39 @@ describe("FFmpeg Capabilities & HW Transcoding Abstraction", () => {
 			"version=7.1|encoders=h264_nvenc,libx264|hwaccels=cuda,vaapi|filters=scale,zscale|detected=none:-:libx264:libx265|toneMap=zscale",
 		);
 		expect(capabilityFingerprint({ ...capabilities, toneMappingMethod: "none" })).not.toBe(capabilityFingerprint(capabilities));
+	});
+
+	it("rejects with ffmpeg.version_probe_failed when the version probe fails", async () => {
+		probeExitCodes["-version"] = 1;
+		try {
+			let caught: unknown;
+			try {
+				await initializeFfmpegCapabilities();
+			} catch (error) {
+				caught = error;
+			}
+			if (!(caught instanceof DomainError)) throw new Error("expected a DomainError");
+
+			expect(caught.category).toBe("internal");
+			expect(caught.code).toBe("ffmpeg.version_probe_failed");
+		} finally {
+			probeExitCodes["-version"] = undefined;
+			await initializeFfmpegCapabilities();
+		}
+	});
+
+	it("continues with no filters and no tone mapping when the filters probe fails", async () => {
+		probeExitCodes["-filters"] = 1;
+		try {
+			const caps = await initializeFfmpegCapabilities();
+
+			expect(caps.version).toBe("7.1");
+			expect(caps.filters).toEqual(new Set<string>());
+			expect(caps.encoders).toEqual(new Set(ENCODER_NAMES));
+			expect(caps.toneMappingMethod).toBe("none");
+		} finally {
+			probeExitCodes["-filters"] = undefined;
+			await initializeFfmpegCapabilities();
+		}
 	});
 });

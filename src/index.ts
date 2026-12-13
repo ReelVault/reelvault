@@ -1,4 +1,8 @@
-import { initializeFfmpegCapabilities, missingAudioFilters } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
+import {
+	type FfmpegCapabilities,
+	initializeFfmpegCapabilities,
+	missingAudioFilters,
+} from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { backfillDerivedColumns } from "@/repositories/catalog/metadata/derived-columns-backfill.writer";
 import {
 	hasCatalogMetadataStats as hasMetadataStats,
@@ -195,10 +199,18 @@ async function loadRuntimeSettings(): Promise<void> {
 		.catch((error: unknown) => logger.warn("Default profile policies were not created", { error }));
 }
 
-async function checkDependencies(): Promise<void> {
+async function checkDependencies(ffmpegProbe: Promise<FfmpegCapabilities>): Promise<void> {
 	logger.info("Checking FFmpeg and FFprobe dependencies...");
 	const ffMpegAvailable = assertFFMpegAvailable();
-	const ffMpegCapabilities = await initializeFfmpegCapabilities();
+	// The first-run status only reads database rows, so start it now and let it
+	// overlap any capability probing still in flight. A probe failure still
+	// surfaces first, exactly as when the status was read after the probe.
+	const setupStatusPromise = firstRunSetupService.getStatus();
+	// When the probe fails first, this promise is never awaited — attach a
+	// handler now so its rejection cannot go unhandled in that case. The
+	// await below still receives it when the probe succeeded.
+	detachCatching(setupStatusPromise);
+	const ffMpegCapabilities = await ffmpegProbe;
 	const ffProbeAvailable = assertFFProbeAvailable();
 	logger.info("FFmpeg dependencies available", {
 		ffMpeg: ffMpegAvailable,
@@ -214,7 +226,7 @@ async function checkDependencies(): Promise<void> {
 		);
 	}
 
-	const setupStatus = await firstRunSetupService.getStatus();
+	const setupStatus = await setupStatusPromise;
 	if (setupStatus.required && !setupStatus.tokenRequired && isPublicBindHost(serverConfig.network.host)) {
 		logger.warn(
 			`First-run setup is still pending and the server is bound to ${serverConfig.network.host} without a setup token — it can then only be completed from this machine (loopback). Set SETUP_TOKEN_ENABLED=true before exposing it.`,
@@ -325,12 +337,26 @@ async function startServices(): Promise<void> {
 
 async function setupServer(): Promise<void> {
 	try {
-		// awaits: sequential — each step needs the state the one before it sets up
+		// awaits: sequential — each step needs the state the one before it sets up,
+		// except the capability probe below, which needs only the loaded settings
+		// and is awaited in checkDependencies.
 		await prepareDatabaseStorage();
 		await loadRuntimeSettings();
+		// Probing needs only initialized settings (ffmpeg.path and hwaccel resolve
+		// through the settings store), so start it here and overlap it with
+		// runtime-storage cleanup and database-state preparation. The await stays
+		// in checkDependencies, so a probe failure still surfaces in that phase;
+		// the probe's log lines may now appear before the dependency-check lines.
+		const ffmpegProbe = initializeFfmpegCapabilities();
+		// The probe may settle long before checkDependencies awaits it; attach
+		// a handler now so an early rejection cannot go unhandled while the
+		// steps in between run. The await there still receives it.
+		detachCatching(ffmpegProbe);
+		// awaits: sequential — storage cleanup and database state prepare what
+		// checkDependencies reads; the probe started above overlaps both.
 		await prepareRuntimeStorage();
 		await prepareDatabaseState();
-		await checkDependencies();
+		await checkDependencies(ffmpegProbe);
 		registerRuntimeProviders();
 		await startServices();
 	} catch (error) {
