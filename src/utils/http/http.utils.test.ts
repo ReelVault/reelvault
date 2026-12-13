@@ -303,6 +303,34 @@ describe("http.utils", () => {
 });
 
 describe("getPathname", () => {
+	const dottedPathCases: ReadonlyArray<{ name: string; path: string; expected: string }> = [
+		{ name: "a dot inside a file name", path: "/assets/app.bundle.js", expected: "/assets/app.bundle.js" },
+		{ name: "a dot inside a middle segment", path: "/a.b/c", expected: "/a.b/c" },
+		{ name: "a single dot segment", path: "/a/./b", expected: "/a/b" },
+		{ name: "a double dot segment", path: "/a/../b", expected: "/b" },
+		{ name: "an encoded dot segment without any literal dot", path: "/a/%2e/b", expected: "/a/%2e/b" },
+		{ name: "an encoded double dot segment without any literal dot", path: "/a/%2E%2E/b", expected: "/a/%2E%2E/b" },
+		{ name: "an encoded dot segment beside a dotted file name", path: "/a/%2e/b.txt", expected: "/a/b.txt" },
+		{ name: "a mixed literal and encoded double dot segment", path: "/a/.%2e/b", expected: "/b" },
+		{ name: "a mixed encoded and literal double dot segment", path: "/a/%2e./b", expected: "/b" },
+		{ name: "a hidden segment", path: "/a/.hidden", expected: "/a/.hidden" },
+		{ name: "a trailing dot in a segment", path: "/a/b.", expected: "/a/b." },
+		{ name: "a trailing slash", path: "/a/b/", expected: "/a/b/" },
+		{ name: "a lone single dot segment", path: "/.", expected: "/" },
+		{ name: "a lone double dot segment", path: "/..", expected: "/" },
+		{ name: "a trailing single dot segment", path: "/a/.", expected: "/a" },
+		{ name: "a trailing double dot segment", path: "/a/..", expected: "/" },
+		{ name: "an encoded slash segment", path: "/a/%2f/b", expected: "/a/%2f/b" },
+		{ name: "an encoded slash segment in upper case", path: "/a/%2F/b", expected: "/a/%2F/b" },
+		{ name: "a double-slash origin form", path: "//", expected: "/" },
+		{ name: "an empty origin form", path: "", expected: "/" },
+		{ name: "the root path", path: "/", expected: "/" },
+	];
+
+	it.each(dottedPathCases)("returns the literal pathname for $name", ({ path, expected }) => {
+		expect(getPathname(path)).toBe(expected);
+	});
+
 	it("reads the path of a host-less origin-form URL", () => {
 		expect(getPathname("/v1/health/live?fresh=1")).toBe("/v1/health/live");
 		expect(getPathname("/v1/health")).toBe("/v1/health");

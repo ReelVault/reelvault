@@ -135,6 +135,11 @@ export function getRequestPathname(url: string): string {
 function normalizeDotSegments(pathname: string): string {
 	if (!pathname.includes(".")) return pathname;
 
+	// Without "%" no segment can decode to a dot segment, and without "/."
+	// (or a leading ".") no literal dot segment exists, so the slow path
+	// below would push every segment and rebuild the identical string.
+	if (!(pathname.includes("%") || pathname.includes("/.") || pathname.startsWith("."))) return pathname;
+
 	const segments: string[] = [];
 	for (const segment of pathname.split("/")) {
 		let decoded = segment;
