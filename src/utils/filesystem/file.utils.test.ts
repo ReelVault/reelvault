@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, open, readdir, rm, stat, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, open, readdir, rename, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
@@ -160,6 +160,7 @@ describe("writeFileAtomic", () => {
 		const openCalls = openSpy.mock.calls.length;
 
 		expect(await Bun.file(target).text()).toBe("plain-content");
+		expect(await readdir(directory)).toEqual(["cache.json"]);
 		expect(syncCalls).toBe(0);
 		expect(openCalls).toBe(0);
 	});
@@ -234,6 +235,101 @@ describe("withTempPath", () => {
 		expect(result).toBe(42);
 		expect(await Bun.file(tempPath).exists()).toBeFalse();
 	});
+
+	test("keeps the promoted target with no temp file left after a promoting producer succeeds", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "catalog.sqlite");
+		let tempPath = "";
+
+		const result = await withTempPath(
+			target,
+			".tmp",
+			async (path) => {
+				tempPath = path;
+				await write(path, "promoted-content");
+				await rename(path, target);
+
+				return 42;
+			},
+			{ cleanupOnFailureOnly: true },
+		);
+
+		expect(result).toBe(42);
+		expect(await Bun.file(target).text()).toBe("promoted-content");
+		expect(await Bun.file(tempPath).exists()).toBeFalse();
+		expect(await readdir(directory)).toEqual(["catalog.sqlite"]);
+	});
+
+	test("removes the temp file when a promoting producer fails before the rename", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "catalog.sqlite");
+		const failure = new Error("rebuild failed");
+		let tempPath = "";
+
+		await expect(
+			withTempPath(
+				target,
+				".tmp",
+				async (path) => {
+					tempPath = path;
+					await write(path, "never-lands");
+					throw failure;
+				},
+				{ cleanupOnFailureOnly: true },
+			),
+		).rejects.toBe(failure);
+
+		expect(await Bun.file(tempPath).exists()).toBeFalse();
+		expect(await Bun.file(target).exists()).toBeFalse();
+		expect(await readdir(directory)).toEqual([]);
+	});
+
+	test("keeps the promoted target when a promoting producer fails after the rename", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "catalog.sqlite");
+		const failure = new Error("directory sync failed");
+		let tempPath = "";
+
+		await expect(
+			withTempPath(
+				target,
+				".tmp",
+				async (path) => {
+					tempPath = path;
+					await write(path, "landed-content");
+					await rename(path, target);
+					throw failure;
+				},
+				{ cleanupOnFailureOnly: true },
+			),
+		).rejects.toBe(failure);
+
+		expect(await Bun.file(target).text()).toBe("landed-content");
+		expect(await Bun.file(tempPath).exists()).toBeFalse();
+		expect(await readdir(directory)).toEqual(["catalog.sqlite"]);
+	});
+
+	test("removes the temp file when a non-promoting producer fails", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const target = join(directory, "catalog.sqlite");
+		const failure = new Error("probe failed");
+		let tempPath = "";
+
+		await expect(
+			withTempPath(target, ".tmp", async (path) => {
+				tempPath = path;
+				await write(path, "never-lands");
+				throw failure;
+			}),
+		).rejects.toBe(failure);
+
+		expect(await Bun.file(tempPath).exists()).toBeFalse();
+		expect(await readdir(directory)).toEqual([]);
+	});
 });
 
 describe("deleteFile", () => {
@@ -280,6 +376,7 @@ describe("downloadFile", () => {
 
 		expect(result).toBe(true);
 		expect(await Bun.file(destination).text()).toBe("okdata");
+		expect(await readdir(directory)).toEqual(["artifact.bin"]);
 		expect(calls).toHaveLength(1);
 		expect(calls[0]?.url).toBe("https://1.1.1.1/artifact");
 		expect(calls[0]?.tls).toEqual({ serverName: "1.1.1.1" });
@@ -334,6 +431,7 @@ describe("downloadFile", () => {
 
 		expect(result).toBe(false);
 		expect(await Bun.file(destination).exists()).toBeFalse();
+		expect(await readdir(directory)).toEqual([]);
 	});
 });
 

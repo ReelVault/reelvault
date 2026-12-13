@@ -54,13 +54,25 @@ export function createTempPath(base: string, suffix = ".tmp"): string {
  * Runs `produce` against a fresh temp path beside `basePath` and removes the
  * temp file whatever happens. The producer decides whether to promote it with
  * `rename`; cleanup is never the caller's job.
+ *
+ * `cleanupOnFailureOnly` is for producers that always promote (rename) the
+ * temp file on success: the success-path unlink of the already-renamed path is
+ * then skipped, and only a failure still deletes, exactly as without the flag.
  */
-export async function withTempPath<T>(basePath: string, suffix: string, produce: (tempPath: string) => Promise<T>): Promise<T> {
+export async function withTempPath<T>(
+	basePath: string,
+	suffix: string,
+	produce: (tempPath: string) => Promise<T>,
+	options?: { cleanupOnFailureOnly?: boolean | undefined },
+): Promise<T> {
 	const tempPath = createTempPath(basePath, suffix);
+	let skipCleanup = false;
 	try {
-		return await produce(tempPath);
+		const result = await produce(tempPath);
+		skipCleanup = options?.cleanupOnFailureOnly === true;
+		return result;
 	} finally {
-		await deleteFile(tempPath);
+		if (!skipCleanup) await deleteFile(tempPath);
 	}
 }
 
@@ -357,20 +369,25 @@ export async function writeFileAtomic(
 		durable?: boolean | undefined;
 	},
 ): Promise<void> {
-	await withTempPath(path, ".tmp", async (temporaryPath) => {
-		await bunWrite(temporaryPath, content);
-		if (options?.durable === true) {
-			if (options.chmod !== undefined) await applyChmod(temporaryPath, options.chmod);
-			// awaits: sequential — the temp file's bytes must be on disk before the rename exposes them,
-			// and the rename must land before the containing directory is synced
-			await syncFile(temporaryPath);
-			await rename(temporaryPath, path);
-			await syncContainingDirectory(path);
-		} else {
-			await rename(temporaryPath, path);
-			if (options?.chmod !== undefined) await applyChmod(path, options.chmod);
-		}
-	});
+	await withTempPath(
+		path,
+		".tmp",
+		async (temporaryPath) => {
+			await bunWrite(temporaryPath, content);
+			if (options?.durable === true) {
+				if (options.chmod !== undefined) await applyChmod(temporaryPath, options.chmod);
+				// awaits: sequential — the temp file's bytes must be on disk before the rename exposes them,
+				// and the rename must land before the containing directory is synced
+				await syncFile(temporaryPath);
+				await rename(temporaryPath, path);
+				await syncContainingDirectory(path);
+			} else {
+				await rename(temporaryPath, path);
+				if (options?.chmod !== undefined) await applyChmod(path, options.chmod);
+			}
+		},
+		{ cleanupOnFailureOnly: true },
+	);
 }
 
 /** Above this size the unchanged-content check is skipped: reading a hostile huge target is worse than a rewrite. */
@@ -440,45 +457,50 @@ export async function downloadFile(url: string, destination: string, options: Do
 	const effectiveSignal = timeoutSignal(timeoutMs, options.signal);
 
 	try {
-		return await withTempPath(destination, ".tmp", async (temporaryPath) => {
-			effectiveSignal.throwIfAborted();
-			// SSRF guard (audit 2026-09-15): https-only, resolved addresses must be
-			// globally routable, redirects re-validated hop by hop. Production
-			// downloads ride the bounded bulk session so a multi-host burst does
-			// not pin idle sockets in the default 300 s pool, and the shared
-			// 60 s DNS cache so a burst against one CDN host resolves it once;
-			// a custom fetcher (tests) keeps its own transport untouched.
-			let response: Response;
-			if (options.fetcher) {
-				response = await options.fetcher(url, { signal: effectiveSignal });
-			} else {
-				response = await guardedFetch(url, { signal: effectiveSignal, session: bulkDownloadFetchSession(), dnsCache: sharedDnsCache() });
-			}
-			if (!response.ok) throw new DomainError("internal", `HTTP ${response.status}`, { code: "download.http_error" });
+		return await withTempPath(
+			destination,
+			".tmp",
+			async (temporaryPath) => {
+				effectiveSignal.throwIfAborted();
+				// SSRF guard (audit 2026-09-15): https-only, resolved addresses must be
+				// globally routable, redirects re-validated hop by hop. Production
+				// downloads ride the bounded bulk session so a multi-host burst does
+				// not pin idle sockets in the default 300 s pool, and the shared
+				// 60 s DNS cache so a burst against one CDN host resolves it once;
+				// a custom fetcher (tests) keeps its own transport untouched.
+				let response: Response;
+				if (options.fetcher) {
+					response = await options.fetcher(url, { signal: effectiveSignal });
+				} else {
+					response = await guardedFetch(url, { signal: effectiveSignal, session: bulkDownloadFetchSession(), dnsCache: sharedDnsCache() });
+				}
+				if (!response.ok) throw new DomainError("internal", `HTTP ${response.status}`, { code: "download.http_error" });
 
-			if (options.allowedContentTypes?.length) {
-				const contentType = normalizeContentType(response.headers.get("content-type"));
-				const isAllowed = options.allowedContentTypes.some((prefix) => contentType.startsWith(prefix));
-				if (!isAllowed)
-					throw new DomainError("internal", `Unexpected content type: ${contentType || "unknown"}`, {
-						code: "download.invalid_content_type",
-					});
-			}
+				if (options.allowedContentTypes?.length) {
+					const contentType = normalizeContentType(response.headers.get("content-type"));
+					const isAllowed = options.allowedContentTypes.some((prefix) => contentType.startsWith(prefix));
+					if (!isAllowed)
+						throw new DomainError("internal", `Unexpected content type: ${contentType || "unknown"}`, {
+							code: "download.invalid_content_type",
+						});
+				}
 
-			const declaredSize = Number(response.headers.get("content-length"));
-			if (isFiniteNumber(declaredSize) && declaredSize > maxBytes) {
-				throw exceedsSizeLimit(maxBytes);
-			}
+				const declaredSize = Number(response.headers.get("content-length"));
+				if (isFiniteNumber(declaredSize) && declaredSize > maxBytes) {
+					throw exceedsSizeLimit(maxBytes);
+				}
 
-			if (!response.body) throw new DomainError("internal", "Response has no body", { code: "download.no_body" });
+				if (!response.body) throw new DomainError("internal", "Response has no body", { code: "download.no_body" });
 
-			await streamToFile(response.body, temporaryPath, maxBytes, effectiveSignal);
-			if (options.validate) await options.validate(temporaryPath);
+				await streamToFile(response.body, temporaryPath, maxBytes, effectiveSignal);
+				if (options.validate) await options.validate(temporaryPath);
 
-			await rename(temporaryPath, destination);
+				await rename(temporaryPath, destination);
 
-			return true;
-		});
+				return true;
+			},
+			{ cleanupOnFailureOnly: true },
+		);
 	} catch (error) {
 		options.onError?.(error);
 		// Caller cancellation (worker abort / rescue) is expected, not a failure.

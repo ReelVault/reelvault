@@ -16,11 +16,16 @@ function verificationFailed(id: string): DomainError {
 
 async function copyAtomically(source: string, destination: string, id: string): Promise<void> {
 	try {
-		await withTempPath(destination, ".tmp", async (tempPath) => {
-			// awaits: sequential — the copy is complete before it is promoted over an older backup
-			await copyFile(source, tempPath);
-			await rename(tempPath, destination);
-		});
+		await withTempPath(
+			destination,
+			".tmp",
+			async (tempPath) => {
+				// awaits: sequential — the copy is complete before it is promoted over an older backup
+				await copyFile(source, tempPath);
+				await rename(tempPath, destination);
+			},
+			{ cleanupOnFailureOnly: true },
+		);
 	} catch (error) {
 		throw targetError("backup.target_write_failed", "Could not copy the backup to the local target", id, error);
 	}

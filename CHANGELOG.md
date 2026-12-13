@@ -163,6 +163,7 @@
 
 ### Performance
 
+- **An atomic write or download no longer unlinks a temp file it already renamed away** – `writeFileAtomic` **30.3 → 19.0 µs** (−37%), download finalize **34.7 → 22.2 µs** (−36%); failure paths still clean up.
 - **A cache lookup reads the clock only for entries that can expire** – never-expiring entries go from **37.8 → 21.1 ns** per get/peek (−44%).
 - **A rematch downloads artwork and syncs seasons side by side** – **183 → 92.4 ms** median with a 90 ms overlap; failures keep the documented allSettled form (single error rethrown, both aggregated).
 - **A playlist reorder updates positions in 100-row statements** – 500 rows **−39/40%**, 2,000 rows **−80/81%** (17.3 → 3.4 ms), with identical positions and duplicate handling.
