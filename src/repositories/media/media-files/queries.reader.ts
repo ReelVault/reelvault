@@ -20,7 +20,11 @@ import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunki
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
-import { findCleanupDataForMediaFileIds } from "@/integrations/drizzle-orm/utils/media-cleanup.reader";
+import {
+	findCleanupDataForMediaFileIds,
+	findGroupedCleanupDataForMediaFileIds,
+	type MediaFileCleanupGroup,
+} from "@/integrations/drizzle-orm/utils/media-cleanup.reader";
 import {
 	AUDIT_ROW_PAGE_SIZE,
 	assembleRelations,
@@ -472,6 +476,12 @@ export async function findByLibraryAndPaths({
 export async function findCleanupDataByMediaFileIds(mediaFileIds: readonly string[], tx?: DatabaseTransaction) {
 	return await findCleanupDataForMediaFileIds(mediaFileIds, tx);
 }
+
+export async function findCleanupDataGroupedByMediaFileIds(mediaFileIds: readonly string[], tx?: DatabaseTransaction) {
+	return await findGroupedCleanupDataForMediaFileIds(mediaFileIds, tx);
+}
+
+export type { MediaFileCleanupGroup };
 
 export async function findCleanupData(mediaFileId: string, tx?: DatabaseTransaction) {
 	return await findCleanupDataForMediaFileIds([mediaFileId], tx);

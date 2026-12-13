@@ -60,6 +60,8 @@ import {
 	deleteByIds,
 	deleteByLibraryAndPaths,
 	deleteByLibraryAndPathsAndGetCleanup,
+	getCleanupByLibraryAndPaths,
+	type LibraryPathCleanupItem,
 	reassign,
 	replaceEmbeddedSubtitles,
 	replaceStreams,
@@ -70,7 +72,7 @@ import {
 } from "./writes.writer";
 
 export type { PlaybackContext } from "./playback-context.reader";
-export type { MediaFileAdoptionSource, MediaFileAuditRow, TechnicalRefreshLeanRow };
+export type { LibraryPathCleanupItem, MediaFileAdoptionSource, MediaFileAuditRow, TechnicalRefreshLeanRow };
 
 /**
  * Facade over the media file store. The behavior lives in `media-files/`, grouped
@@ -110,6 +112,7 @@ const overrides = {
 	findForSubtitleExtraction,
 	replaceTechnicalData,
 	deleteByLibraryAndPathsAndGetCleanup,
+	getCleanupByLibraryAndPaths,
 	scanAuditRows,
 	getCatalogAuditRevision,
 	createWithStreams,

@@ -28,7 +28,13 @@ import {
 import { hasEntry } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { refreshDefaultVideoHeight } from "./default-video-height.writer";
-import { findByLibraryAndPaths, findByPrimaryId, findCleanupData, findCleanupDataByMediaFileIds } from "./queries.reader";
+import {
+	findByLibraryAndPaths,
+	findByPrimaryId,
+	findCleanupData,
+	findCleanupDataGroupedByMediaFileIds,
+	type MediaFileCleanupGroup,
+} from "./queries.reader";
 
 export async function updateAndRead<F extends string>(mediaFileId: string, body: UpdateMediaFile, query?: FieldsQuery<F>) {
 	const { fields } = parseStandardQuery(query);
@@ -207,21 +213,45 @@ export async function replaceTechnicalData({
 	});
 }
 
-export async function deleteByLibraryAndPathsAndGetCleanup(libraryId: string, filePaths: string[]) {
-	const { cleanup, matchingMediaFiles } = await databaseFactory.transaction(async (tx) => {
-		const matches = await findByLibraryAndPaths({ libraryId, filePaths, tx });
-		const found = await findCleanupDataByMediaFileIds(
-			matches.map((mediaFile) => mediaFile.id),
-			tx,
-		);
-		await deleteByLibraryAndPaths({ libraryId, filePaths, tx });
+/** One matched media file and the files its deletion must remove — read without deleting anything. */
+export interface LibraryPathCleanupItem {
+	id: string;
+	filePath: string;
+	cleanup: MediaFileCleanupGroup;
+}
 
-		return { cleanup: found, matchingMediaFiles: matches };
-	});
+function emptyCleanupGroup(mediaFileId: string): MediaFileCleanupGroup {
+	return { mediaFileId, artifactStorageKeys: [], subtitleFilePaths: [], subtitleIds: [], subtitleMediaFilePaths: [] };
+}
+
+/**
+ * The cleanup data of the media files at `filePaths`, grouped per record and
+ * read without deleting: the caller removes the files first and deletes only
+ * the records whose files are gone, so a failed removal is retried next scan.
+ */
+export async function getCleanupByLibraryAndPaths(libraryId: string, filePaths: string[]): Promise<LibraryPathCleanupItem[]> {
+	const matches = await findByLibraryAndPaths({ libraryId, filePaths });
+	const groups = await findCleanupDataGroupedByMediaFileIds(matches.map((mediaFile) => mediaFile.id));
+	const groupByMediaFileId = new Map(groups.map((group) => [group.mediaFileId, group]));
+
+	return matches.map((mediaFile) => ({
+		id: mediaFile.id,
+		filePath: mediaFile.filePath,
+		cleanup: groupByMediaFileId.get(mediaFile.id) ?? emptyCleanupGroup(mediaFile.id),
+	}));
+}
+
+export async function deleteByLibraryAndPathsAndGetCleanup(libraryId: string, filePaths: string[]) {
+	// awaits: sequential — the delete follows the read whose rows it removes; parallelizing would race the cleanup data against the rows.
+	const items = await getCleanupByLibraryAndPaths(libraryId, filePaths);
+	await deleteByLibraryAndPaths({ libraryId, filePaths });
 
 	return {
-		...cleanup,
-		removedMediaFiles: matchingMediaFiles.map((mediaFile) => ({ id: mediaFile.id, filePath: mediaFile.filePath })),
+		artifactStorageKeys: items.flatMap((item) => item.cleanup.artifactStorageKeys),
+		subtitleFilePaths: items.flatMap((item) => item.cleanup.subtitleFilePaths),
+		subtitleIds: items.flatMap((item) => item.cleanup.subtitleIds),
+		subtitleMediaFilePaths: items.flatMap((item) => item.cleanup.subtitleMediaFilePaths),
+		removedMediaFiles: items.map((item) => ({ id: item.id, filePath: item.filePath })),
 	};
 }
 

@@ -398,6 +398,20 @@ class MediaArtifactsService {
 		});
 	}
 
+	/**
+	 * Removes one artifact file and reports whether it is gone afterwards:
+	 * already-missing counts as removed (a retry after a partial cleanup), a
+	 * file that refused deletion does not — the scanner cleanup keeps the
+	 * media record of the latter for the next scan.
+	 */
+	async removeStorageFile(storageKey: string): Promise<boolean> {
+		const storagePath = this.storagePath(storageKey);
+		if (isSidecarStorageKey(storageKey)) suppressWatcherPath(storagePath);
+		if (await deleteFile(storagePath)) return true;
+
+		return (await getFileStats(storagePath)) === null;
+	}
+
 	/** Stored bytes for one owner (cached; computed by stat'ing its files on a miss). */
 	async getStoredBytes(ownerId: string): Promise<number> {
 		// Warm hit (a cached 0 included): return it without a getOrSet promise.

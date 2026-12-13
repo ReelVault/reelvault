@@ -74,7 +74,12 @@ type CleanupClient = ReturnType<typeof databaseFactory.getClient>;
 
 function selectSubtitleRefsByMediaFileIds(client: CleanupClient, mediaFileIds: readonly string[]) {
 	return client
-		.select({ id: schema.subtitles.id, filePath: schema.subtitles.filePath, mediaFilePath: schema.mediaFiles.filePath })
+		.select({
+			id: schema.subtitles.id,
+			filePath: schema.subtitles.filePath,
+			mediaFilePath: schema.mediaFiles.filePath,
+			mediaFileId: schema.subtitles.mediaFileId,
+		})
 		.from(schema.subtitles)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.subtitles.mediaFileId))
 		.where(inArray(schema.subtitles.mediaFileId, [...mediaFileIds]));
@@ -82,7 +87,7 @@ function selectSubtitleRefsByMediaFileIds(client: CleanupClient, mediaFileIds: r
 
 function selectArtifactKeysByMediaFileIds(client: CleanupClient, mediaFileIds: readonly string[]) {
 	return client
-		.select({ storageKey: schema.mediaArtifacts.storageKey })
+		.select({ storageKey: schema.mediaArtifacts.storageKey, mediaFileId: schema.mediaArtifacts.mediaFileId })
 		.from(schema.mediaArtifacts)
 		.where(inArray(schema.mediaArtifacts.mediaFileId, [...mediaFileIds]));
 }
@@ -107,4 +112,62 @@ export async function findCleanupDataForMediaFileIds(mediaFileIds: readonly stri
 	});
 
 	return toMediaCleanupData(subtitles, artifacts);
+}
+
+/** The files one media file's deletion must remove, grouped so a failed removal can keep just that row. */
+export interface MediaFileCleanupGroup {
+	mediaFileId: string;
+	artifactStorageKeys: string[];
+	subtitleFilePaths: Array<string | null>;
+	subtitleIds: string[];
+	subtitleMediaFilePaths: SubtitleMediaFileReference[];
+}
+
+/**
+ * The grouped counterpart of {@link findCleanupDataForMediaFileIds}: one group
+ * per media file id, in input order, so the scanner cleanup can delete files
+ * and rows per record — a record whose files survive stays for the next scan.
+ */
+export async function findGroupedCleanupDataForMediaFileIds(
+	mediaFileIds: readonly string[],
+	tx?: DatabaseTransaction,
+): Promise<MediaFileCleanupGroup[]> {
+	if (mediaFileIds.length === 0) return [];
+
+	const groups = new Map<string, MediaFileCleanupGroup>();
+	for (const mediaFileId of mediaFileIds) {
+		groups.set(mediaFileId, {
+			mediaFileId,
+			artifactStorageKeys: [],
+			subtitleFilePaths: [],
+			subtitleIds: [],
+			subtitleMediaFilePaths: [],
+		});
+	}
+
+	const client = databaseFactory.getClient({ tx });
+	// Outside a transaction the chunks run with a bounded concurrency: an unbounded
+	// Promise.all over every chunk would open one statement per chunk at once.
+	// Inside a transaction every statement is awaited in turn.
+	const concurrency = tx ? undefined : systemResourcesService.getIoConcurrency();
+	const subtitles = await mapChunked(mediaFileIds, async (idChunk) => await selectSubtitleRefsByMediaFileIds(client, idChunk), {
+		concurrency,
+	});
+	for (const subtitle of subtitles) {
+		const group = groups.get(subtitle.mediaFileId);
+		if (!group) continue;
+
+		group.subtitleFilePaths.push(subtitle.filePath);
+		group.subtitleIds.push(subtitle.id);
+		if (subtitle.mediaFilePath) group.subtitleMediaFilePaths.push({ subtitleId: subtitle.id, mediaFilePath: subtitle.mediaFilePath });
+	}
+
+	const artifacts = await mapChunked(mediaFileIds, async (idChunk) => await selectArtifactKeysByMediaFileIds(client, idChunk), {
+		concurrency,
+	});
+	for (const artifact of artifacts) {
+		groups.get(artifact.mediaFileId)?.artifactStorageKeys.push(artifact.storageKey);
+	}
+
+	return [...groups.values()];
 }

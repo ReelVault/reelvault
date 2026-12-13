@@ -110,6 +110,65 @@ describe("StaleArtifactCleaner subtitle files", () => {
 	});
 });
 
+describe("StaleArtifactCleaner failed removals", () => {
+	test("keeps the media record when a subtitle file cannot be removed and retries it on the next scan", async () => {
+		const client = db.client();
+		const removedId = await insertMovieMediaFile(client, "/media/gone.mkv", "movie-gone");
+		const libraryId = await libraryIdOf(client, removedId);
+		// A directory where the subtitle file belongs: the unlink refuses, like a permission failure would.
+		const blockedPath = join(subtitlesRoot, "blocked.vtt");
+		await mkdir(blockedPath);
+		await client
+			.insert(schema.subtitles)
+			.values({ id: "sub-blocked", mediaFileId: removedId, language: "en", format: "vtt", type: "external", filePath: blockedPath });
+		const emitted: Array<{ libraryId: string; mediaFileId: string }> = [];
+		const cleaner = createCleaner((input) => {
+			emitted.push({ libraryId: input.libraryId, mediaFileId: input.mediaFileId });
+
+			return Promise.resolve();
+		});
+
+		await cleaner.cleanup(libraryId, ["/media/gone.mkv"]);
+
+		expect(await remainingMediaIds(client, libraryId)).toEqual([removedId]);
+		expect(emitted).toEqual([]);
+
+		await removeTree(blockedPath);
+		await writeFile(blockedPath, "WEBVTT\n");
+		await cleaner.cleanup(libraryId, ["/media/gone.mkv"]);
+
+		expect(await remainingMediaIds(client, libraryId)).toEqual([]);
+		expect(await Bun.file(blockedPath).exists()).toBeFalse();
+		expect(emitted).toEqual([{ libraryId, mediaFileId: removedId }]);
+	});
+
+	test("removes the clean media records while another removal fails", async () => {
+		const client = db.client();
+		const blockedId = await insertMovieMediaFile(client, "/media/blocked.mkv", "movie-blocked");
+		const cleanId = await insertMovieMediaFile(client, "/media/clean.mkv", "movie-clean");
+		const libraryId = await libraryIdOf(client, blockedId);
+		const blockedPath = join(subtitlesRoot, "blocked.vtt");
+		const cleanPath = join(subtitlesRoot, "clean.vtt");
+		await mkdir(blockedPath);
+		await writeFile(cleanPath, "WEBVTT\n");
+		await client.insert(schema.subtitles).values([
+			{ id: "sub-blocked", mediaFileId: blockedId, language: "en", format: "vtt", type: "external", filePath: blockedPath },
+			{ id: "sub-clean", mediaFileId: cleanId, language: "en", format: "vtt", type: "external", filePath: cleanPath },
+		]);
+		const emitted: Array<{ libraryId: string; mediaFileId: string }> = [];
+
+		await createCleaner((input) => {
+			emitted.push({ libraryId: input.libraryId, mediaFileId: input.mediaFileId });
+
+			return Promise.resolve();
+		}).cleanup(libraryId, ["/media/blocked.mkv", "/media/clean.mkv"]);
+
+		expect(await remainingMediaIds(client, libraryId)).toEqual([blockedId]);
+		expect(await Bun.file(cleanPath).exists()).toBeFalse();
+		expect(emitted).toEqual([{ libraryId, mediaFileId: cleanId }]);
+	});
+});
+
 describe("StaleArtifactCleaner unavailable events", () => {
 	test("emits media.file.unavailable for every removed media file and no others", async () => {
 		const client = db.client();
