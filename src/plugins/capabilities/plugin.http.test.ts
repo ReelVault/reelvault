@@ -25,6 +25,29 @@ describe("isHostAllowed", () => {
 	it("is case-insensitive and trims entries", () => {
 		expect(isHostAllowed("API.TMDB.ORG", " api.tmdb.org , other.org ")).toBeTrue();
 	});
+
+	it("does not convert between unicode and punycode spellings", () => {
+		expect(isHostAllowed("münchen.de", "münchen.de")).toBeTrue();
+		expect(isHostAllowed("xn--mnchen-3ya.de", "münchen.de")).toBeFalse();
+	});
+
+	it("treats a trailing dot as part of the host name", () => {
+		expect(isHostAllowed("api.tmdb.org.", "api.tmdb.org")).toBeFalse();
+		expect(isHostAllowed("api.tmdb.org", "api.tmdb.org.")).toBeFalse();
+	});
+
+	it("matches bracketed IPv6 literals exactly", () => {
+		expect(isHostAllowed("[2606:4700:4700::1111]", "[2606:4700:4700::1111]")).toBeTrue();
+		expect(isHostAllowed("[::1]", "::1")).toBeFalse();
+	});
+
+	it("refuses a host the changed allowlist no longer names", () => {
+		const host = "api.tmdb.org";
+
+		expect(isHostAllowed(host, "api.tmdb.org")).toBeTrue();
+		expect(isHostAllowed(host, "image.tmdb.org")).toBeFalse();
+		expect(isHostAllowed(host, "api.tmdb.org")).toBeTrue();
+	});
 });
 
 describe("isDeclaredHostAllowed", () => {
@@ -71,6 +94,69 @@ describe("isDeclaredHostAllowed", () => {
 		expect(isDeclaredHostAllowed(new URL("https://api.example.com:8443/x"), declared)).toBeTrue();
 		expect(isDeclaredHostAllowed(new URL("http://api.example.com:8443/x"), declared)).toBeFalse();
 		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), declared)).toBeFalse();
+	});
+
+	it("matches IPv4 literals exactly and refuses neighbouring addresses", () => {
+		const declared = ["1.1.1.1"];
+
+		expect(isDeclaredHostAllowed(new URL("https://1.1.1.1/x"), declared)).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("https://11.1.1.1/x"), declared)).toBeFalse();
+	});
+
+	it("matches bracketed IPv6 literals including a written port", () => {
+		expect(isDeclaredHostAllowed(new URL("https://[2606:4700:4700::1111]/x"), ["[2606:4700:4700::1111]"])).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("https://[2606:4700:4700::2222]/x"), ["[2606:4700:4700::1111]"])).toBeFalse();
+		expect(isDeclaredHostAllowed(new URL("https://[::1]:8443/x"), ["[::1]:8443"])).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("https://[::1]/x"), ["[::1]:8443"])).toBeFalse();
+	});
+
+	it("matches unicode and punycode spellings of the same host", () => {
+		expect(isDeclaredHostAllowed(new URL("https://xn--mnchen-3ya.de/x"), ["münchen.de"])).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("https://münchen.de/x"), ["xn--mnchen-3ya.de"])).toBeTrue();
+	});
+
+	it("treats a trailing dot as part of the declared host", () => {
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com./x"), ["api.example.com."])).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), ["api.example.com."])).toBeFalse();
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com./x"), ["api.example.com"])).toBeFalse();
+	});
+
+	it("equals an omitted default port to the written default port", () => {
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), ["https://api.example.com:443"])).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("http://api.example.com/x"), ["api.example.com:443"])).toBeFalse();
+	});
+
+	it("is case-insensitive for the declared scheme and host", () => {
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), ["HTTPS://API.EXAMPLE.COM"])).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("https://API.EXAMPLE.COM/x"), ["api.example.com"])).toBeTrue();
+	});
+
+	it("grants nothing for an empty or malformed entry", () => {
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), [""])).toBeFalse();
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), ["https://"])).toBeFalse();
+	});
+
+	it("does not let a wildcard-shaped entry grant subdomains", () => {
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), ["*.example.com"])).toBeFalse();
+	});
+
+	it("decides a replaced declared list by its own entries", () => {
+		const url = new URL("https://api.example.com/x");
+		const first = ["api.example.com"];
+		const second = ["other.example.com"];
+
+		expect(isDeclaredHostAllowed(url, first)).toBeTrue();
+		expect(isDeclaredHostAllowed(url, second)).toBeFalse();
+		expect(isDeclaredHostAllowed(url, first)).toBeTrue();
+	});
+
+	it("sees a host appended to the declared list", () => {
+		const declared = ["api.example.com"];
+		const url = new URL("https://cdn.example.com/x");
+
+		expect(isDeclaredHostAllowed(url, declared)).toBeFalse();
+		declared.push("cdn.example.com");
+		expect(isDeclaredHostAllowed(url, declared)).toBeTrue();
 	});
 });
 

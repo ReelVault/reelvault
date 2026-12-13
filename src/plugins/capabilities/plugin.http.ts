@@ -69,14 +69,33 @@ function matchesHostOrSubdomain(host: string, entry: string): boolean {
 }
 
 /**
+ * The last split allowlist, reused while the list string is unchanged. The
+ * parse is a pure function of the string, so the string itself is the key and
+ * no revision window can go stale; production passes the one settings string
+ * on every hop, and alternating strings simply re-parse. The cached array is
+ * internal and read-only.
+ */
+let cachedAllowedList: string | undefined;
+let cachedAllowedEntries: string[] = [];
+
+function parseAllowedList(allowedList: string): string[] {
+	if (allowedList === cachedAllowedList) return cachedAllowedEntries;
+
+	cachedAllowedList = allowedList;
+	cachedAllowedEntries = allowedList
+		.split(",")
+		.map((entry) => normalizeLower(entry))
+		.filter(Boolean);
+
+	return cachedAllowedEntries;
+}
+
+/**
  * Pure domain check (unit-tested): `allowed` is a comma-separated list; empty
  * list = every public host allowed. A list entry also covers its subdomains.
  */
 export function isHostAllowed(hostname: string, allowedList: string): boolean {
-	const allowed = allowedList
-		.split(",")
-		.map((entry) => normalizeLower(entry))
-		.filter(Boolean);
+	const allowed = parseAllowedList(allowedList);
 	if (allowed.length === 0) return true;
 
 	const host = normalizeLower(hostname);
@@ -131,6 +150,25 @@ function parseDeclaredHost(entry: string): DeclaredHost | undefined {
 }
 
 /**
+ * Parsed declared hosts keyed by the strings array's identity. A scope sets
+ * its hosts once from the manifest and replaces them wholesale on reload, so
+ * the array reference is a reliable key; the WeakMap drops the parse with the
+ * array, and the count check catches an in-place push/pop. No other caller
+ * mutates a declared list in place.
+ */
+const parsedDeclaredHostsCache = new WeakMap<readonly string[], { count: number; hosts: Array<DeclaredHost | undefined> }>();
+
+function parsedDeclaredHosts(declaredHosts: readonly string[]): Array<DeclaredHost | undefined> {
+	const cached = parsedDeclaredHostsCache.get(declaredHosts);
+	if (cached !== undefined && cached.count === declaredHosts.length) return cached.hosts;
+
+	const hosts = declaredHosts.map((entry) => parseDeclaredHost(entry));
+	parsedDeclaredHostsCache.set(declaredHosts, { count: declaredHosts.length, hosts });
+
+	return hosts;
+}
+
+/**
  * Whether a request URL is covered by the manifest's declared hosts. A grant
  * matches its hostname and subdomains; a written scheme or port must match the
  * request's, while an omitted one keeps the documented any-scheme/any-port
@@ -144,8 +182,7 @@ export function isDeclaredHostAllowed(url: URL, declaredHosts: readonly string[]
 	const protocol = url.protocol;
 	const port = effectivePort(url);
 
-	return declaredHosts.some((entry) => {
-		const declared = parseDeclaredHost(entry);
+	return parsedDeclaredHosts(declaredHosts).some((declared) => {
 		if (!declared) return false;
 		if (!matchesHostOrSubdomain(hostname, declared.hostname)) return false;
 		if (declared.protocol !== undefined && declared.protocol !== protocol) return false;

@@ -182,6 +182,7 @@
 
 ### Performance
 
+- **Plugin HTTP host checks parse their lists once** – declared hosts **−86%**, the settings allowlist **−73%** per check, with identical allow/deny decisions.
 - **Plugin route validation uses compiled checks** – dispatch **283 → 115–130 ns** (−55%), with an interpreted fallback for schema kinds whose decisions could differ.
 - **Plugin storage measures UTF-8 bytes without encoding a copy** – serialization **−27…−36%**, a checked update at the 64 KiB cap **−47%**, with identical stored values and quota errors.
 - **Recognition skips the plugin-hook round trip when no plugin subscribes** – **924 → 732 ns** per file (−21%) on the default server, with identical identities.
