@@ -7,6 +7,7 @@ import {
 	getAll,
 	getArtifact,
 	getById,
+	getFirstPageByMetadataId,
 	getMediaFileActionCounts,
 	getMediaFileActionCountsByMetadataIds,
 	getPlaybackContext,
@@ -25,6 +26,7 @@ import { scan } from "./scan.service";
  */
 export const mediaService = {
 	getAll,
+	getFirstPageByMetadataId,
 	getById,
 	getMediaFileActionCounts,
 	getMediaFileActionCountsByMetadataIds,

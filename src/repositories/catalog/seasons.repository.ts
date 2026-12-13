@@ -3,7 +3,8 @@ import { and, asc, eq, ne, or, sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
-import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { buildOrderBy, buildWhereConditions, type QueryMap, resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { type FindFirstReadParams, type PrimaryIdReadParams, selectByPrimaryId } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { selectFirstWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
@@ -54,6 +55,23 @@ const overrides = {
 			where: eq(seasons.table.metadataId, metadataId),
 			orderBy: asc(seasons.table.seasonNumber),
 		});
+	},
+
+	/**
+	 * The first `limit` seasons of a title plus whether another page exists.
+	 * One lookahead row replaces the count statement a page total needs; the
+	 * where and order are built exactly as `findPage` builds its first page.
+	 */
+	async findFirstPageByMetadataId(metadataId: string, limit: number) {
+		const where = buildWhereConditions({ metadataId }, seasonQueryMap.filters);
+		const orderBy = buildOrderBy(undefined, seasonQueryMap.orderBy, seasonQueryMap.defaults);
+		const tiebreakerOrder = resolveSortOrder(undefined, seasonQueryMap.defaults);
+		const ordered = orderBy
+			? withTiebreaker(orderBy, seasons.primaryKeyColumn, tiebreakerOrder)
+			: applySorting(seasons.primaryKeyColumn, tiebreakerOrder);
+		const rows = await getSeasonsRepository().selectMany({ where, orderBy: ordered, limit: limit + 1 });
+
+		return { data: rows.slice(0, limit), hasMore: rows.length > limit };
 	},
 
 	/** A season by its metadata row and number. */

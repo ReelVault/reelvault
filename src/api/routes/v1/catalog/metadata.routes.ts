@@ -288,11 +288,11 @@ export const metadataRoutes = new Elysia({
 			};
 			const loadSeasons = async () => {
 				if (!includes.has("seasons")) return;
-				return await seasonsService.getAll({ metadataId: params.metadataId, page: 1, limit: 20 });
+				return await seasonsService.getFirstPageByMetadataId(params.metadataId, 20);
 			};
 			const loadMediaFiles = async () => {
 				if (!includes.has("mediaFiles")) return;
-				return await mediaFilesService.getAll({ metadataId: params.metadataId, page: 1, limit: 20 }, profileId);
+				return await mediaFilesService.getFirstPageByMetadataId(params.metadataId, 20, profileId);
 			};
 			const loadSimilar = async () => {
 				if (!includes.has("similar")) return;

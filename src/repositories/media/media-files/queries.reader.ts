@@ -490,9 +490,9 @@ function toSdkLibraryRelation<T extends { id: string; type?: string }>(library: 
  * directly off them — previously this ran a second `SELECT * FROM media_files WHERE id IN (...)`
  * purely to recover `libraryId`, duplicating a query the caller had already made.
  */
-async function loadRelations<F extends string>(
+export async function loadRelations<F extends string>(
 	mediaFileRows: Array<{ id: string; libraryId: string }>,
-	tx: DatabaseTransaction | undefined,
+	tx?: DatabaseTransaction,
 	fields?: FieldsConfig<F>,
 ): Promise<Map<string, LoadedMediaFileRelations>> {
 	if (mediaFileRows.length === 0) return new Map();

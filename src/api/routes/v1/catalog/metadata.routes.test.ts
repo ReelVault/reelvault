@@ -497,6 +497,93 @@ test("a single title adds its collection, seasons, media files, similar titles a
 	expect(body).not.toHaveProperty("genres");
 });
 
+/** A title with the given season and media file counts; files are oldest-first by id number. */
+async function seedCountedShow(id: string, seasonCount: number, fileCount: number): Promise<void> {
+	const pad = (n: number) => String(n).padStart(2, "0");
+	await insertMetadata(client(), { id, stableKey: id, title: `Show ${id}`, type: "tv_show", releaseDate: "2026-01-01" });
+	await insertSeasons(
+		client(),
+		Array.from({ length: seasonCount }, (_, index) => ({
+			id: `season-${id}-${pad(index + 1)}`,
+			stableKey: `season-${id}-${pad(index + 1)}`,
+			metadataId: id,
+			seasonNumber: index + 1,
+		})),
+	);
+	await insertEpisodes(
+		client(),
+		Array.from({ length: fileCount }, (_, index) => ({
+			id: `ep-${id}-${pad(index + 1)}`,
+			stableKey: `ep-${id}-${pad(index + 1)}`,
+			seasonId: `season-${id}-01`,
+			episodeNumber: index + 1,
+			title: `Episode ${index + 1}`,
+		})),
+	);
+	const base = Date.UTC(2026, 0, 1);
+	await insertMediaFiles(
+		client(),
+		Array.from({ length: fileCount }, (_, index) => ({
+			id: `mf-${id}-${pad(index + 1)}`,
+			libraryId: "lib-tv",
+			metadataId: id,
+			episodeId: `ep-${id}-${pad(index + 1)}`,
+			filePath: `/tv/${id}-e${index + 1}.mkv`,
+			fileName: `e${index + 1}.mkv`,
+			createdAt: new Date(base + index * 60_000),
+			updatedAt: new Date(base + index * 60_000),
+		})),
+	);
+}
+
+function countedShowRequest(id: string): Request {
+	return new Request(`http://localhost/metadata/${id}?include=seasons,mediaFiles`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
+test("a single title reports no further page for exactly one page of seasons and media files", async () => {
+	stubSignedInSession("user-1");
+	await seedCountedShow("show-page", 20, 20);
+
+	const response = await app.handle(countedShowRequest("show-page"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as {
+		seasons?: { data: Array<{ id: string }>; hasMore: boolean };
+		mediaFiles?: { data: Array<{ id: string }>; hasMore: boolean };
+	};
+	expect(body.seasons?.data).toHaveLength(20);
+	expect(body.seasons?.data[0]?.id).toBe("season-show-page-01");
+	expect(body.seasons?.data[19]?.id).toBe("season-show-page-20");
+	expect(body.seasons?.hasMore).toBe(false);
+	expect(body.mediaFiles?.data).toHaveLength(20);
+	expect(body.mediaFiles?.data[0]?.id).toBe("mf-show-page-20");
+	expect(body.mediaFiles?.data[19]?.id).toBe("mf-show-page-01");
+	expect(body.mediaFiles?.hasMore).toBe(false);
+});
+
+test("a single title reports a further page when one season and media file pass the first page", async () => {
+	stubSignedInSession("user-1");
+	await seedCountedShow("show-over", 21, 21);
+
+	const response = await app.handle(countedShowRequest("show-over"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as {
+		seasons?: { data: Array<{ id: string }>; hasMore: boolean };
+		mediaFiles?: { data: Array<{ id: string }>; hasMore: boolean };
+	};
+	expect(body.seasons?.data).toHaveLength(20);
+	expect(body.seasons?.data[0]?.id).toBe("season-show-over-01");
+	expect(body.seasons?.data[19]?.id).toBe("season-show-over-20");
+	expect(body.seasons?.hasMore).toBe(true);
+	expect(body.mediaFiles?.data).toHaveLength(20);
+	expect(body.mediaFiles?.data[0]?.id).toBe("mf-show-over-21");
+	expect(body.mediaFiles?.data[19]?.id).toBe("mf-show-over-02");
+	expect(body.mediaFiles?.hasMore).toBe(true);
+});
+
 test("a single title projects its core with fields and still carries the requested group", async () => {
 	stubSignedInSession("user-1");
 	await seedTitleRelations();

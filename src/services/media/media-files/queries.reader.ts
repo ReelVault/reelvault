@@ -55,6 +55,18 @@ export async function getAll<F extends string>(
 	});
 }
 
+/**
+ * The first `limit` media files of a title plus whether another page exists,
+ * without paying for a page total nobody reads.
+ */
+export async function getFirstPageByMetadataId(metadataId: string, limit: number, viewerProfileId?: string) {
+	return await runSafely(mediaFilesLog, "getFirstPageByMetadataId", async () => {
+		const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
+
+		return await mediaRepository.findFirstPageByMetadataId(metadataId, limit, contentRatingPolicy);
+	});
+}
+
 /** The file counts a title's actions need, without loading the files themselves. */
 export async function getMediaFileActionCounts(metadataId: string) {
 	return await runSafely(

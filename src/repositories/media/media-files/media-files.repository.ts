@@ -7,6 +7,7 @@ import {
 	mediaFileVideoStreams,
 } from "@/repositories/media/media-files.utils";
 import { findMediaFileActionCounts, findMediaFileActionCountsByMetadataIds } from "./action-counts.reader";
+import { findFirstPageByMetadataId } from "./first-page.reader";
 import { findIngestProgress, markIngestDiscoveredEmitted, markIngestSidecarWritten } from "./ingest.writer";
 import { findFirstFilePathByMetadataId, findPathsAndLibrariesByMetadataId, findSidecarFilesByMetadataId } from "./metadata-paths.reader";
 import {
@@ -86,6 +87,7 @@ const overrides = {
 	deleteAudioStreams: mediaFileAudioStreams.delete,
 
 	findPage,
+	findFirstPageByMetadataId,
 	findPathsByIds,
 	findDownloadSourceById,
 	findIdentityWithLibrary,
