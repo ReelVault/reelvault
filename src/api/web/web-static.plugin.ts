@@ -265,16 +265,111 @@ export interface WebStaticRoute {
 	HEAD: WebStaticRouteHandler;
 }
 
-/** Writes the security headers the middleware stack would add, for responses that bypass it via Bun routes. */
-function writeSecurityHeaders(headers: Record<string, string>, request: Request): void {
-	headers["X-Content-Type-Options"] = serverConfig.security.contentTypeOptions;
-	headers["X-Frame-Options"] = serverConfig.security.frameOptions;
-	headers["Referrer-Policy"] = serverConfig.security.referrerPolicy;
-	headers["Permissions-Policy"] = serverConfig.security.permissionsPolicy;
-	headers["Content-Security-Policy"] = resolveWebUiPolicy();
-	if (isSecureRequest(request)) {
-		headers["Strict-Transport-Security"] = `max-age=${serverConfig.security.hstsMaxAgeSeconds}`;
-	}
+/**
+ * The security headers the middleware stack would add, for responses that
+ * bypass it via Bun routes, in the order they were written per request.
+ * Built only when a header cache is (re)built, never per request.
+ */
+function securityHeaderEntries(policy: string, secure: boolean): Array<readonly [string, string]> {
+	const entries: Array<readonly [string, string]> = [
+		["X-Content-Type-Options", serverConfig.security.contentTypeOptions],
+		["X-Frame-Options", serverConfig.security.frameOptions],
+		["Referrer-Policy", serverConfig.security.referrerPolicy],
+		["Permissions-Policy", serverConfig.security.permissionsPolicy],
+		["Content-Security-Policy", policy],
+	];
+	if (secure) entries.push(["Strict-Transport-Security", `max-age=${serverConfig.security.hstsMaxAgeSeconds}`]);
+
+	return entries;
+}
+
+/** Prebuilt response headers for one variant under one CSP epoch, for both schemes. */
+interface VariantPrebuiltHeaders {
+	okSecure: Headers;
+	okInsecure: Headers;
+	notModifiedSecure: Headers;
+	notModifiedInsecure: Headers;
+}
+
+/**
+ * Every prebuilt header set for one asset, keyed by the resolved web-UI CSP
+ * policy string it was built under. That string already keys on the plugin
+ * CSP directives identity and the cast flag inside `resolveWebUiPolicy`, so
+ * a plugin (un)register, a CSP refusal toggle or a cast toggle rebuilds the
+ * cache on the next request instead of serving the stale policy.
+ */
+interface StaticAssetHeaderCache {
+	policy: string;
+	variants: Map<StaticAssetVariant, VariantPrebuiltHeaders>;
+	rangeSecure: Record<string, string>;
+	rangeInsecure: Record<string, string>;
+}
+
+function buildOkHeaders(asset: StaticAsset, variant: StaticAssetVariant, policy: string, secure: boolean): Headers {
+	const headers = new Headers();
+	headers.set("Content-Type", asset.contentType);
+	headers.set("Cache-Control", asset.cacheControl);
+	headers.set("ETag", variant.etag);
+	headers.set("Accept-Ranges", "bytes");
+	headers.set("Vary", "Origin, Accept-Encoding");
+	for (const [name, value] of securityHeaderEntries(policy, secure)) headers.set(name, value);
+	if (variant.encoding) headers.set("Content-Encoding", variant.encoding);
+	headers.set("Content-Length", String(variant.size));
+
+	return headers;
+}
+
+/** A 304 must repeat the validating headers of the representation it was issued for. */
+function buildNotModifiedHeaders(asset: StaticAsset, variant: StaticAssetVariant, policy: string, secure: boolean): Headers {
+	const headers = new Headers();
+	headers.set("Cache-Control", asset.cacheControl);
+	headers.set("ETag", variant.etag);
+	headers.set("Vary", "Accept-Encoding");
+	for (const [name, value] of securityHeaderEntries(policy, secure)) headers.set(name, value);
+	if (variant.encoding) headers.set("Content-Encoding", variant.encoding);
+
+	return headers;
+}
+
+/**
+ * The plain record `byteRangeResponse` spreads for a 206/416: the 200 base
+ * headers of the identity variant, before Content-Encoding/Content-Length.
+ * Treated as immutable — the range helper copies it before adding
+ * Content-Range, and a fallthrough to 200 serves the prebuilt ok headers.
+ */
+function buildRangeHeaders(asset: StaticAsset, policy: string, secure: boolean): Record<string, string> {
+	const headers: Record<string, string> = {
+		"Content-Type": asset.contentType,
+		"Cache-Control": asset.cacheControl,
+		ETag: asset.identity.etag,
+		"Accept-Ranges": "bytes",
+		Vary: "Origin, Accept-Encoding",
+	};
+	for (const [name, value] of securityHeaderEntries(policy, secure)) headers[name] = value;
+
+	return headers;
+}
+
+function buildVariantPrebuiltHeaders(asset: StaticAsset, variant: StaticAssetVariant, policy: string): VariantPrebuiltHeaders {
+	return {
+		okSecure: buildOkHeaders(asset, variant, policy, true),
+		okInsecure: buildOkHeaders(asset, variant, policy, false),
+		notModifiedSecure: buildNotModifiedHeaders(asset, variant, policy, true),
+		notModifiedInsecure: buildNotModifiedHeaders(asset, variant, policy, false),
+	};
+}
+
+function buildStaticAssetHeaderCache(asset: StaticAsset, policy: string): StaticAssetHeaderCache {
+	const variants = new Map<StaticAssetVariant, VariantPrebuiltHeaders>();
+	variants.set(asset.identity, buildVariantPrebuiltHeaders(asset, asset.identity, policy));
+	for (const variant of asset.encoded) variants.set(variant, buildVariantPrebuiltHeaders(asset, variant, policy));
+
+	return {
+		policy,
+		variants,
+		rangeSecure: buildRangeHeaders(asset, policy, true),
+		rangeInsecure: buildRangeHeaders(asset, policy, false),
+	};
 }
 
 /** The representation to serve: a range addresses identity bytes, so sidecars are only negotiated without one. */
@@ -289,48 +384,63 @@ function selectEnumeratedVariant(asset: StaticAsset, request: Request): StaticAs
 	return asset.identity;
 }
 
-/** A 304 must repeat the validating headers of the representation it was issued for. */
-function notModifiedResponse(asset: StaticAsset, variant: StaticAssetVariant, request: Request): Response {
-	const headers: Record<string, string> = {
-		"Cache-Control": asset.cacheControl,
-		ETag: variant.etag,
-		Vary: "Accept-Encoding",
-	};
-	writeSecurityHeaders(headers, request);
-	if (variant.encoding) headers["Content-Encoding"] = variant.encoding;
+/** A resolved cache (rebuilt when the CSP policy moved) and the variant's prebuilt headers. */
+interface ResolvedPrebuiltHeaders {
+	cache: StaticAssetHeaderCache;
+	prebuilt: VariantPrebuiltHeaders;
+}
 
-	return new Response(null, { status: 304, headers });
+function resolvePrebuiltHeaders(
+	cache: StaticAssetHeaderCache,
+	asset: StaticAsset,
+	variant: StaticAssetVariant,
+	policy: string,
+): ResolvedPrebuiltHeaders {
+	let current = cache;
+	if (policy !== current.policy) current = buildStaticAssetHeaderCache(asset, policy);
+
+	let prebuilt = current.variants.get(variant);
+	if (!prebuilt) {
+		prebuilt = buildVariantPrebuiltHeaders(asset, variant, policy);
+		current.variants.set(variant, prebuilt);
+	}
+
+	return { cache: current, prebuilt };
 }
 
 function createStaticAssetHandler(root: string, asset: StaticAsset): WebStaticRouteHandler {
+	// Prebuilt per variant (content-encoding x secure) at handler creation;
+	// `resolveWebUiPolicy` is the memoized CSP lookup, so comparing its
+	// string per request is the invalidation check for plugin/cast changes.
+	// The Response constructor copies the prebuilt Headers, so sharing them
+	// across requests cannot leak one response's mutations into another.
+	let headerCache = buildStaticAssetHeaderCache(asset, resolveWebUiPolicy());
+
 	return (request) => {
 		if (resolveWebDistRoot() !== root) return;
 
 		const rangeHeader = request.headers.get("range");
 		const variant = selectEnumeratedVariant(asset, request);
+		const policy = resolveWebUiPolicy();
+		const resolved = resolvePrebuiltHeaders(headerCache, asset, variant, policy);
+		headerCache = resolved.cache;
+		const prebuilt = resolved.prebuilt;
+		const secure = isSecureRequest(request);
 
 		if (matchesIfNoneMatch(request.headers.get("if-none-match"), variant.etag)) {
-			return notModifiedResponse(asset, variant, request);
+			return new Response(null, { status: 304, headers: secure ? prebuilt.notModifiedSecure : prebuilt.notModifiedInsecure });
 		}
 
-		const headers: Record<string, string> = {
-			"Content-Type": asset.contentType,
-			"Cache-Control": asset.cacheControl,
-			ETag: variant.etag,
-			"Accept-Ranges": "bytes",
-			Vary: "Origin, Accept-Encoding",
-		};
-		writeSecurityHeaders(headers, request);
-
 		if (rangeHeader) {
-			const ranged = byteRangeResponse(bunFile(asset.identity.path), rangeHeader, headers);
+			const ranged = byteRangeResponse(
+				bunFile(asset.identity.path),
+				rangeHeader,
+				secure ? headerCache.rangeSecure : headerCache.rangeInsecure,
+			);
 			if (ranged) return ranged;
 		}
 
-		if (variant.encoding) headers["Content-Encoding"] = variant.encoding;
-		headers["Content-Length"] = String(variant.size);
-
-		return new Response(bunFile(variant.path), { status: 200, headers });
+		return new Response(bunFile(variant.path), { status: 200, headers: secure ? prebuilt.okSecure : prebuilt.okInsecure });
 	};
 }
 

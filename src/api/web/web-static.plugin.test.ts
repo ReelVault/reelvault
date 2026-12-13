@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import { Elysia } from "elysia";
 import { env } from "@/config/env.config";
+import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
@@ -492,6 +493,181 @@ describe("webStaticPlugin boot-enumerated routes: security headers", () => {
 		expect(second?.status).toBe(304);
 		expect(second?.headers.get("Strict-Transport-Security")).toBe("max-age=31536000");
 		expect(second?.headers.get("X-Content-Type-Options")).toBe("nosniff");
+	});
+});
+
+const ENUMERATED_WEB_UI_CSP =
+	"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.dicebear.com; media-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'";
+
+/** The full literal header set of the identity CSS variant over HTTP, in `Headers` iteration order. */
+function identityCssEntries(): Array<[string, string]> {
+	return [
+		["accept-ranges", "bytes"],
+		["cache-control", "public, max-age=31536000, immutable"],
+		["content-length", String(Buffer.byteLength(CSS))],
+		["content-security-policy", ENUMERATED_WEB_UI_CSP],
+		["content-type", "text/css; charset=utf-8"],
+		["etag", `W/"${FIXED_MTIME_MS}-${Buffer.byteLength(CSS)}"`],
+		["permissions-policy", "camera=(), microphone=(), geolocation=()"],
+		["referrer-policy", "no-referrer"],
+		["vary", "Origin, Accept-Encoding"],
+		["x-content-type-options", "nosniff"],
+		["x-frame-options", "DENY"],
+	];
+}
+
+/** The literal header set of an identity CSS range response over HTTP, for the given Content-Range. */
+function identityCssRangeEntries(contentRange: string): Array<[string, string]> {
+	return [
+		["accept-ranges", "bytes"],
+		["cache-control", "public, max-age=31536000, immutable"],
+		["content-range", contentRange],
+		["content-security-policy", ENUMERATED_WEB_UI_CSP],
+		["content-type", "text/css; charset=utf-8"],
+		["etag", `W/"${FIXED_MTIME_MS}-${Buffer.byteLength(CSS)}"`],
+		["permissions-policy", "camera=(), microphone=(), geolocation=()"],
+		["referrer-policy", "no-referrer"],
+		["vary", "Origin, Accept-Encoding"],
+		["x-content-type-options", "nosniff"],
+		["x-frame-options", "DENY"],
+	];
+}
+
+describe("webStaticPlugin boot-enumerated routes: prebuilt header sets", () => {
+	test("pins the identity 200 header set over HTTP", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css"));
+
+		expect(response?.status).toBe(200);
+		expect([...(response?.headers.entries() ?? [])]).toEqual(identityCssEntries());
+		expect(await response?.text()).toBe(CSS);
+	});
+
+	test("pins the brotli 200 header set over HTTPS", () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css.br"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+		const brSize = statSync(join(root, "assets", "app-Q1W2E3.css.br")).size;
+
+		const response = handler(new Request("https://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "br, gzip" } }));
+
+		expect(response?.status).toBe(200);
+		expect([...(response?.headers.entries() ?? [])]).toEqual([
+			["accept-ranges", "bytes"],
+			["cache-control", "public, max-age=31536000, immutable"],
+			["content-encoding", "br"],
+			["content-length", String(brSize)],
+			["content-security-policy", ENUMERATED_WEB_UI_CSP],
+			["content-type", "text/css; charset=utf-8"],
+			["etag", `W/"${FIXED_MTIME_MS}-${brSize}-br"`],
+			["permissions-policy", "camera=(), microphone=(), geolocation=()"],
+			["referrer-policy", "no-referrer"],
+			["strict-transport-security", "max-age=31536000"],
+			["vary", "Origin, Accept-Encoding"],
+			["x-content-type-options", "nosniff"],
+			["x-frame-options", "DENY"],
+		]);
+	});
+
+	test("pins the gzip 304 header set over HTTPS", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css.gz"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+		const gzSize = statSync(join(root, "assets", "app-Q1W2E3.css.gz")).size;
+		const gzEtag = `W/"${FIXED_MTIME_MS}-${gzSize}-gzip"`;
+
+		const response = handler(
+			new Request("https://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "gzip", "If-None-Match": gzEtag } }),
+		);
+
+		expect(response?.status).toBe(304);
+		expect([...(response?.headers.entries() ?? [])]).toEqual([
+			["cache-control", "public, max-age=31536000, immutable"],
+			["content-encoding", "gzip"],
+			["content-security-policy", ENUMERATED_WEB_UI_CSP],
+			["etag", gzEtag],
+			["permissions-policy", "camera=(), microphone=(), geolocation=()"],
+			["referrer-policy", "no-referrer"],
+			["strict-transport-security", "max-age=31536000"],
+			["vary", "Accept-Encoding"],
+			["x-content-type-options", "nosniff"],
+			["x-frame-options", "DENY"],
+		]);
+		expect(await response?.text()).toBe("");
+	});
+
+	test("serves HEAD on an enumerated asset with the GET header set", () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css", { method: "HEAD" }));
+
+		expect(response?.status).toBe(200);
+		expect([...(response?.headers.entries() ?? [])]).toEqual(identityCssEntries());
+	});
+});
+
+describe("webStaticPlugin boot-enumerated routes: prebuilt range and CSP header sets", () => {
+	test("pins the identity range header set and bytes over HTTP", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(
+			new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "br", Range: "bytes=0-15" } }),
+		);
+
+		expect(response?.status).toBe(206);
+		expect([...(response?.headers.entries() ?? [])]).toEqual(identityCssRangeEntries(`bytes 0-15/${Buffer.byteLength(CSS)}`));
+		expect(await response?.text()).toBe(CSS.slice(0, 16));
+	});
+
+	test("pins the unsatisfiable range header set over HTTP", () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+
+		const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { Range: "bytes=99999-" } }));
+
+		expect(response?.status).toBe(416);
+		expect([...(response?.headers.entries() ?? [])]).toEqual(identityCssRangeEntries(`bytes */${Buffer.byteLength(CSS)}`));
+	});
+
+	test("serves plugin CSP sources on an enumerated asset and drops them when the plugin unregisters", () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		utimesSync(join(root, "assets", "app-Q1W2E3.css"), FIXED_MTIME, FIXED_MTIME);
+		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+		const identityEtag = `W/"${FIXED_MTIME_MS}-${Buffer.byteLength(CSS)}"`;
+
+		pluginRegistry.begin({
+			id: "org.example.webstaticcsp",
+			name: "Web static CSP plugin",
+			version: "1.0.0",
+			entry: "../../middleware/dist/index.js",
+			capabilities: [],
+			csp: { "img-src": ["https://images.example.com"] },
+		});
+		try {
+			const withPlugin = handler(new Request("http://localhost/assets/app-Q1W2E3.css"));
+
+			expect(withPlugin?.status).toBe(200);
+			expect(withPlugin?.headers.get("ETag")).toBe(identityEtag);
+			expect(withPlugin?.headers.get("Content-Security-Policy")).toBe(
+				"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://api.dicebear.com https://images.example.com; media-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+			);
+		} finally {
+			pluginRegistry.unregister("org.example.webstaticcsp");
+		}
+
+		const after = handler(new Request("http://localhost/assets/app-Q1W2E3.css"));
+
+		expect(after?.status).toBe(200);
+		expect(after?.headers.get("ETag")).toBe(identityEtag);
+		expect(after?.headers.get("Content-Security-Policy")).toBe(ENUMERATED_WEB_UI_CSP);
 	});
 });
 
