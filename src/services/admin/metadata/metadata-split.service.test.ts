@@ -203,6 +203,45 @@ test("split moves seasons and their files to the new title", async () => {
 	).toMatchObject([{ metadataId: "original" }]);
 });
 
+test("split counts every episode of a moved season", async () => {
+	const libraries = await seedLibraries();
+	await insertMetadata(db.client(), { id: "original", stableKey: "original", title: "Show", type: "tv_show", releaseDate: "2020-01-01" });
+	await insertSeasons(db.client(), [
+		{ id: "s1", stableKey: "s1", metadataId: "original", seasonNumber: 1 },
+		{ id: "s2", stableKey: "s2", metadataId: "original", seasonNumber: 2 },
+	]);
+	await insertEpisodes(db.client(), [
+		{ id: "e1", stableKey: "e1", seasonId: "s1", episodeType: "regular", episodeNumber: 1 },
+		{ id: "e2a", stableKey: "e2a", seasonId: "s2", episodeType: "regular", episodeNumber: 1 },
+		{ id: "e2b", stableKey: "e2b", seasonId: "s2", episodeType: "regular", episodeNumber: 2 },
+		{ id: "e2c", stableKey: "e2c", seasonId: "s2", episodeType: "regular", episodeNumber: 3 },
+	]);
+	await insertMediaFiles(db.client(), [
+		{
+			id: "f-a",
+			libraryId: libraries.first,
+			metadataId: "original",
+			episodeId: "e1",
+			filePath: "/media/Show A/one.mkv",
+			fileName: "one.mkv",
+		},
+		{
+			id: "f-b",
+			libraryId: libraries.second,
+			metadataId: "original",
+			episodeId: "e2b",
+			filePath: "/media/Show B/two.mkv",
+			fileName: "two.mkv",
+		},
+	]);
+
+	const preview = await previewMetadataSplit({ metadataId: "original", mode: "library" });
+
+	expect(preview.counts.seasonsMoved).toBe(1);
+	expect(preview.counts.episodesMoved).toBe(3);
+	expect(preview.counts.mediaFilesMoved).toBe(1);
+});
+
 test("dependent metadata rows are copied and progress follows the moved file", async () => {
 	const libraries = await seedLibraries();
 	await seedMovie(libraries.first, libraries.second, "Show A", "Show B");

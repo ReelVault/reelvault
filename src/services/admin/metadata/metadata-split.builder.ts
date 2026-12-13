@@ -152,9 +152,13 @@ function seasonOwners(data: SplitData, groups: readonly MetadataSplitGroup[]): M
 	const owners = new Map<string, Set<string>>();
 	for (const season of data.seasons) owners.set(season.id, new Set());
 	const episodeById = new Map(data.episodes.map((episode) => [episode.id, episode]));
+	const fileById = new Map<string, MergeMediaFile>();
+	for (const file of data.files) {
+		if (!fileById.has(file.id)) fileById.set(file.id, file);
+	}
 	for (const group of groups) {
 		for (const fileId of group.fileIds) {
-			const file = data.files.find((item) => item.id === fileId);
+			const file = fileById.get(fileId);
 			if (!file?.episodeId) continue;
 			const seasonId = episodeById.get(file.episodeId)?.seasonId;
 			if (seasonId) owners.get(seasonId)?.add(group.key);
@@ -201,9 +205,13 @@ function countSplits(plan: SplitPlan): MetadataSplitCounts {
 		counts.providerIdsCreated += Object.keys(group.providerIds).length;
 		movedFileIds.push(...group.fileIds);
 	}
+	const episodeCountBySeason = new Map<string, number>();
+	for (const episode of plan.data.episodes) {
+		episodeCountBySeason.set(episode.seasonId, (episodeCountBySeason.get(episode.seasonId) ?? 0) + 1);
+	}
 	for (const seasonIds of plan.seasonsByGroup.values()) {
 		counts.seasonsMoved += seasonIds.length;
-		for (const seasonId of seasonIds) counts.episodesMoved += plan.data.episodes.filter((episode) => episode.seasonId === seasonId).length;
+		for (const seasonId of seasonIds) counts.episodesMoved += episodeCountBySeason.get(seasonId) ?? 0;
 	}
 	for (const fileId of movedFileIds) {
 		counts.progressMoved += plan.data.progress.get(fileId) ?? 0;

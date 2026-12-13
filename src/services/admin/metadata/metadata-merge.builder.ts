@@ -178,7 +178,7 @@ function planTvShows(target: MetadataSummary, sourceId: string, ctx: PlanContext
 		),
 		groupEpisodes(targetSeasonIds, working.episodesBySeason),
 	);
-	updateWorkingState(sourceId, target.id, plan, data, working);
+	updateWorkingState(sourceId, target.id, plan, working);
 	ctx.counts.episodesDeduplicated += plan.deleteEpisodeIds.length;
 	for (const episodeIds of plan.movesByTargetSeason.values()) ctx.counts.episodesTransferred += episodeIds.length;
 	ctx.counts.seasonsTransferred += plan.transferSeasonIds.length;
@@ -193,13 +193,7 @@ function planTvShows(target: MetadataSummary, sourceId: string, ctx: PlanContext
 	};
 }
 
-function updateWorkingState(
-	sourceId: string,
-	targetId: string,
-	plan: ReturnType<typeof planTvShowMerge>,
-	data: MergeData,
-	working: WorkingState,
-): void {
+function updateWorkingState(sourceId: string, targetId: string, plan: ReturnType<typeof planTvShowMerge>, working: WorkingState): void {
 	const movedSeasons = (working.seasons.get(sourceId) ?? []).filter((season) => plan.transferSeasonIds.includes(season.id));
 	working.seasons.set(targetId, [...(working.seasons.get(targetId) ?? []), ...movedSeasons]);
 	working.seasons.set(
@@ -209,7 +203,7 @@ function updateWorkingState(
 	for (const [targetSeasonId, episodeIds] of plan.movesByTargetSeason) {
 		const list = working.episodesBySeason.get(targetSeasonId) ?? [];
 		for (const episodeId of episodeIds) {
-			const episode = data.episodes.find((item) => item.id === episodeId);
+			const episode = working.episodeById.get(episodeId);
 			if (episode) list.push(episode);
 		}
 		working.episodesBySeason.set(targetSeasonId, list);
@@ -335,15 +329,18 @@ function createWorkingState(data: MergeData, target: MetadataSummary): WorkingSt
 		else seasons.set(season.metadataId, [season]);
 	}
 	const episodesBySeason = new Map<string, MergeEpisode[]>();
+	const episodeById = new Map<string, MergeEpisode>();
 	for (const episode of data.episodes) {
 		const list = episodesBySeason.get(episode.seasonId);
 		if (list) list.push(episode);
 		else episodesBySeason.set(episode.seasonId, [episode]);
+		if (!episodeById.has(episode.id)) episodeById.set(episode.id, episode);
 	}
 
 	return {
 		seasons,
 		episodesBySeason,
+		episodeById,
 		takenExternalIds: new Set(data.externalIds.filter((row) => row.metadataId === target.id).map((row) => row.identifierType)),
 		takenProviders: new Set(data.providerLinks.filter((row) => row.metadataId === target.id).map((row) => row.providerId)),
 		takenCollections: new Set(data.collections.filter((row) => row.metadataId === target.id).map((row) => row.collectionId)),

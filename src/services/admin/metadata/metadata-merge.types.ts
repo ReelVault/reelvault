@@ -128,6 +128,7 @@ export interface MergeData {
 export interface WorkingState {
 	seasons: Map<string, MergeSeason[]>;
 	episodesBySeason: Map<string, MergeEpisode[]>;
+	episodeById: Map<string, MergeEpisode>;
 	takenExternalIds: Set<string>;
 	takenProviders: Set<string>;
 	takenCollections: Set<string>;

@@ -298,6 +298,51 @@ test("bounds the merge to twenty sources", async () => {
 	});
 });
 
+test("refuses a merge with no sources and with a repeated source", async () => {
+	await seedMovies();
+
+	await expect(previewMetadataMerge({ targetId: "target", sourceIds: [] })).rejects.toMatchObject({
+		category: "validation",
+		code: "metadata.merge.no_sources",
+	});
+	await expect(previewMetadataMerge({ targetId: "target", sourceIds: ["source-a", "source-a"] })).rejects.toMatchObject({
+		category: "validation",
+		code: "metadata.merge.duplicate_source",
+	});
+});
+
+test("a later source deduplicates against an episode moved by an earlier source", async () => {
+	const [library] = await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
+	if (!library) throw new Error("library insert returned no row");
+	await insertMetadata(db.client(), [
+		{ id: "target", stableKey: "target", title: "Show", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-a", stableKey: "source-a", title: "Show A", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-b", stableKey: "source-b", title: "Show B", type: "tv_show", releaseDate: "2020-01-01" },
+	]);
+	await insertSeasons(db.client(), [
+		{ id: "t-s1", stableKey: "t-s1", metadataId: "target", seasonNumber: 1 },
+		{ id: "a-s1", stableKey: "a-s1", metadataId: "source-a", seasonNumber: 1 },
+		{ id: "b-s1", stableKey: "b-s1", metadataId: "source-b", seasonNumber: 1 },
+	]);
+	await insertEpisodes(db.client(), [
+		{ id: "t-e1", stableKey: "t-e1", seasonId: "t-s1", episodeType: "regular", episodeNumber: 1, title: "Pilot" },
+		{ id: "a-e2", stableKey: "a-e2", seasonId: "a-s1", episodeType: "regular", episodeNumber: 2, title: "Two" },
+		{ id: "b-e2", stableKey: "b-e2", seasonId: "b-s1", episodeType: "regular", episodeNumber: 2, title: "Two" },
+	]);
+	await insertMediaFiles(db.client(), [
+		{ id: "t-f", libraryId: library.id, metadataId: "target", episodeId: "t-e1", filePath: "/tv/t.mkv", fileName: "t.mkv" },
+		{ id: "a-f", libraryId: library.id, metadataId: "source-a", episodeId: "a-e2", filePath: "/tv/a.mkv", fileName: "a.mkv" },
+		{ id: "b-f", libraryId: library.id, metadataId: "source-b", episodeId: "b-e2", filePath: "/tv/b.mkv", fileName: "b.mkv" },
+	]);
+
+	const preview = await previewMetadataMerge({ targetId: "target", sourceIds: ["source-a", "source-b"] });
+
+	expect(preview.counts.episodesTransferred).toBe(1);
+	expect(preview.counts.episodesDeduplicated).toBe(1);
+	expect(preview.counts.seasonsTransferred).toBe(0);
+	expect(preview.counts.mediaFilesMoved).toBe(2);
+});
+
 test("refuses a merge whose sources hold no data", async () => {
 	await seedMovies();
 	await insertMetadata(db.client(), [
