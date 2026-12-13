@@ -68,23 +68,38 @@ export interface RecommendationVectorSummary {
 	creatorIds: string[];
 }
 
+/** The heaviest genre offered so far; strict `>` keeps the first genre when weights tie. */
+interface PrimaryGenreTracker {
+	id: string | null;
+	label: string | null;
+	weight: number;
+	count: number;
+}
+
+function trackPrimaryGenre(tracker: PrimaryGenreTracker, feature: WeightedRecommendationFeature): void {
+	tracker.count += 1;
+	if (tracker.count === 1 || feature.weight > tracker.weight) {
+		tracker.weight = feature.weight;
+		tracker.id = feature.id;
+		tracker.label = feature.label;
+	}
+}
+
 /** The slate caps need the same genre/creator/collection labels the scorer used. */
 export function summarizeRecommendationVector(vector: RecommendationItemVector): RecommendationVectorSummary {
-	const genres: Array<{ id: string; label: string | null; weight: number }> = [];
+	const genreTracker: PrimaryGenreTracker = { id: null, label: null, weight: 0, count: 0 };
 	const collectionIds: string[] = [];
 	const creatorIds: string[] = [];
 
 	for (const feature of vector.features.values()) {
-		if (feature.kind === "genre") genres.push({ id: feature.id, label: feature.label, weight: feature.weight });
+		if (feature.kind === "genre") trackPrimaryGenre(genreTracker, feature);
 		if (feature.kind === "collection") collectionIds.push(feature.id);
 		if (isCappedPersonKind(feature.kind)) creatorIds.push(feature.id);
 	}
 
-	genres.sort((left, right) => right.weight - left.weight);
-
 	return {
-		primaryGenreId: genres[0]?.id ?? null,
-		primaryGenreLabel: genres[0]?.label ?? null,
+		primaryGenreId: genreTracker.id,
+		primaryGenreLabel: genreTracker.label,
 		collectionIds,
 		creatorIds,
 	};
@@ -180,7 +195,7 @@ function evidenceFeatureIds(evidence: RecommendationItemVector): ReadonlySet<num
  * no specific features at all (a library with tags/genres only).
  */
 function matchFeatures(profile: RecommendationTasteProfile, candidate: RecommendationItemVector): FeatureMatch {
-	const genres: Array<{ id: string; label: string | null; weight: number }> = [];
+	const genreTracker: PrimaryGenreTracker = { id: null, label: null, weight: 0, count: 0 };
 	const collectionIds: string[] = [];
 	const creatorIds: string[] = [];
 	let specificScore = 0;
@@ -198,7 +213,7 @@ function matchFeatures(profile: RecommendationTasteProfile, candidate: Recommend
 		if (!isSharedEvidence(feature, key, evidenceVector, evidenceIds)) continue;
 
 		if (feature.kind === "genre") {
-			genres.push({ id: feature.id, label: feature.label, weight: feature.weight });
+			trackPrimaryGenre(genreTracker, feature);
 			continue;
 		}
 
@@ -226,8 +241,6 @@ function matchFeatures(profile: RecommendationTasteProfile, candidate: Recommend
 		if (feature.kind === "collection") collectionIds.push(feature.id);
 	}
 
-	genres.sort((left, right) => right.weight - left.weight);
-
 	return {
 		specificScore,
 		themeCount,
@@ -235,9 +248,9 @@ function matchFeatures(profile: RecommendationTasteProfile, candidate: Recommend
 		strongThemeCount,
 		bestThemeSpecificity,
 		castEvidence,
-		sharedGenres: genres.length,
-		primaryGenreId: genres[0]?.id ?? null,
-		primaryGenreLabel: genres[0]?.label ?? null,
+		sharedGenres: genreTracker.count,
+		primaryGenreId: genreTracker.id,
+		primaryGenreLabel: genreTracker.label,
 		collectionIds,
 		creatorIds,
 	};

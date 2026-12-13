@@ -203,6 +203,7 @@
 
 ### Performance
 
+- **Recommendation scoring avoids per-genre objects and tiny-array sorts** – the 500-candidate scoring pass is **−22.7%** (666 µs), seed similarity −23%, vector summary −80%, bit-identical on 29,098 golden outputs.
 - **Credit sync resolves people in one pass** – **−24…−26%** of its JavaScript segment (≈39–41 ms per 5,102-title sweep), with byte-identical cast, crew and image output over 229 scenarios.
 - **Library creation skips the hook remap when nothing changed** – **251.7 → 56.5 ns** per create (−78%), with identical rows, errors and duplicate-path handling.
 - **Registration and login hooks build their inputs only when a handler exists** – **647 → 119 ns** per registration (−81%), with identical validation errors and handler-visible inputs.

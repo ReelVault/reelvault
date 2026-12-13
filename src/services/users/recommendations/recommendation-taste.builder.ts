@@ -156,6 +156,59 @@ export function buildRecommendationTasteProfile(
 	};
 }
 
+/** Ascending slots holding the largest similarities offered so far. */
+interface TopThreeSimilarities {
+	count: number;
+	smallest: number;
+	middle: number;
+	largest: number;
+}
+
+/** Offers one similarity to the top three, dropping the smallest once three are held. */
+function offerTopThreeSimilarity(top: TopThreeSimilarities, similarity: number): void {
+	if (top.count === 0) {
+		top.smallest = similarity;
+		top.count = 1;
+		return;
+	}
+	if (top.count === 1) {
+		if (similarity < top.smallest) {
+			top.middle = top.smallest;
+			top.smallest = similarity;
+		} else {
+			top.middle = similarity;
+		}
+		top.count = 2;
+		return;
+	}
+	if (top.count === 2) {
+		if (similarity < top.smallest) {
+			top.largest = top.middle;
+			top.middle = top.smallest;
+			top.smallest = similarity;
+		} else if (similarity < top.middle) {
+			top.largest = top.middle;
+			top.middle = similarity;
+		} else {
+			top.largest = similarity;
+		}
+		top.count = 3;
+		return;
+	}
+	if (similarity > top.smallest) {
+		if (similarity >= top.largest) {
+			top.smallest = top.middle;
+			top.middle = top.largest;
+			top.largest = similarity;
+		} else if (similarity >= top.middle) {
+			top.smallest = top.middle;
+			top.middle = similarity;
+		} else {
+			top.smallest = similarity;
+		}
+	}
+}
+
 /** Mean similarity to the strongest seeds: keeps distinct taste buckets alive. */
 export function seedSimilarity(
 	candidate: RecommendationItemVector,
@@ -163,6 +216,23 @@ export function seedSimilarity(
 	limit: number,
 ): number {
 	if (seedVectors.length === 0) return 0;
+
+	if (limit === 3) {
+		// The production caller's top 3 in scalar slots: no array is built or
+		// re-sorted per seed. Summed smallest first, from 0, exactly like
+		// reducing the sorted array.
+		const topThree: TopThreeSimilarities = { count: 0, smallest: 0, middle: 0, largest: 0 };
+		for (const entry of seedVectors) {
+			offerTopThreeSimilarity(topThree, cosineSimilarity(candidate, entry.vector));
+		}
+
+		let sum = 0;
+		sum += topThree.smallest;
+		if (topThree.count > 1) sum += topThree.middle;
+		if (topThree.count > 2) sum += topThree.largest;
+
+		return sum / topThree.count;
+	}
 
 	const top: number[] = [];
 	for (const entry of seedVectors) {

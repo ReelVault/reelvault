@@ -214,8 +214,9 @@ function selectProfileFeatures(profile: RecommendationTasteProfile, stats: Recom
 	}
 
 	const selected: WeightedRecommendationFeature[] = [];
+	// positiveFeatures arrives weight-descending (topRecommendationFeatures), so each
+	// kind group is already in that order and needs no re-sort before the per-kind cap.
 	for (const group of byKind.values()) {
-		group.sort((left, right) => right.weight - left.weight);
 		selected.push(...group.slice(0, RECOMMENDATION_TOP_FEATURES_PER_KIND));
 	}
 

@@ -11,6 +11,7 @@ import {
 	type RecommendationCandidate,
 	recommendationSimilarityScale,
 	scoreRecommendationCandidate,
+	summarizeRecommendationVector,
 } from "./recommendation-score.utils";
 import type { RecommendationSeedVector, RecommendationTasteProfile } from "./recommendation-taste.builder";
 import { buildRecommendationItemVector, type RecommendationItemVector } from "./recommendation-vector.builder";
@@ -606,5 +607,104 @@ describe("dense int-id vectors", () => {
 		expect(denseResult.themeCount).toBe(plainResult.themeCount);
 		expect(denseResult.specificScore).toBe(plainResult.specificScore);
 		expect(denseResult.sharedGenres).toBe(plainResult.sharedGenres);
+	});
+});
+
+describe("primary genre selection", () => {
+	test("keeps the first genre when genre weights tie in a vector summary", () => {
+		const alpha = recommendationFeatureKey("genre", "alpha");
+		const beta = recommendationFeatureKey("genre", "beta");
+		const stats = catalogStats(
+			new Map([
+				[alpha, 40],
+				[beta, 40],
+			]),
+		);
+		const vector = buildRecommendationItemVector("title", [feature("genre", "alpha"), feature("genre", "beta")], stats);
+
+		const summary = summarizeRecommendationVector(vector);
+
+		expect(summary.primaryGenreId).toBe("alpha");
+		expect(summary.primaryGenreLabel).toBe("alpha");
+	});
+
+	test("names the first genre in row order when the rows are reversed at equal weight", () => {
+		const alpha = recommendationFeatureKey("genre", "alpha");
+		const beta = recommendationFeatureKey("genre", "beta");
+		const stats = catalogStats(
+			new Map([
+				[alpha, 40],
+				[beta, 40],
+			]),
+		);
+		const vector = buildRecommendationItemVector("title", [feature("genre", "beta"), feature("genre", "alpha")], stats);
+
+		const summary = summarizeRecommendationVector(vector);
+
+		expect(summary.primaryGenreId).toBe("beta");
+		expect(summary.primaryGenreLabel).toBe("beta");
+	});
+
+	test("names the rarer genre as primary even when it follows the common one", () => {
+		const common = recommendationFeatureKey("genre", "common");
+		const rare = recommendationFeatureKey("genre", "rare");
+		const stats = catalogStats(
+			new Map([
+				[common, 80],
+				[rare, 2],
+			]),
+		);
+		const vector = buildRecommendationItemVector("title", [feature("genre", "common"), feature("genre", "rare")], stats);
+
+		const summary = summarizeRecommendationVector(vector);
+
+		expect(summary.primaryGenreId).toBe("rare");
+		expect(summary.primaryGenreLabel).toBe("rare");
+	});
+
+	test("reports no primary genre for a vector without genres", () => {
+		const theme = recommendationFeatureKey("keyword", "theme");
+		const vector = buildRecommendationItemVector("title", [feature("keyword", "theme")], catalogStats(new Map([[theme, 2]])));
+
+		const summary = summarizeRecommendationVector(vector);
+
+		expect(summary.primaryGenreId).toBeNull();
+		expect(summary.primaryGenreLabel).toBeNull();
+	});
+
+	test("keeps the first shared genre when shared genre weights tie in a score", () => {
+		const alpha = recommendationFeatureKey("genre", "alpha");
+		const beta = recommendationFeatureKey("genre", "beta");
+		const stats = catalogStats(
+			new Map([
+				[alpha, 40],
+				[beta, 40],
+			]),
+		);
+		const vector = buildRecommendationItemVector("title", [feature("genre", "alpha"), feature("genre", "beta")], stats);
+
+		const result = scoreRecommendationCandidate(candidate(), vector, profile(vector), CONTEXT);
+
+		expect(result.primaryGenreId).toBe("alpha");
+		expect(result.primaryGenreLabel).toBe("alpha");
+		expect(result.sharedGenres).toBe(2);
+	});
+
+	test("names the rarer shared genre as primary in a score", () => {
+		const common = recommendationFeatureKey("genre", "common");
+		const rare = recommendationFeatureKey("genre", "rare");
+		const stats = catalogStats(
+			new Map([
+				[common, 80],
+				[rare, 2],
+			]),
+		);
+		const vector = buildRecommendationItemVector("title", [feature("genre", "common"), feature("genre", "rare")], stats);
+
+		const result = scoreRecommendationCandidate(candidate(), vector, profile(vector), CONTEXT);
+
+		expect(result.primaryGenreId).toBe("rare");
+		expect(result.primaryGenreLabel).toBe("rare");
+		expect(result.sharedGenres).toBe(2);
 	});
 });

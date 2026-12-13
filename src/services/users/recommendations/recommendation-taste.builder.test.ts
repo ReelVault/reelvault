@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { type RecommendationFeatureStats, recommendationFeatureKey } from "@/utils/recommendation/recommendation-feature.utils";
 import type { RecommendationSeedSet } from "./recommendation-seed.builder";
-import { buildRecommendationTasteProfile, closestSeed, type RecommendationSeedVector } from "./recommendation-taste.builder";
+import {
+	buildRecommendationTasteProfile,
+	closestSeed,
+	type RecommendationSeedVector,
+	seedSimilarity,
+} from "./recommendation-taste.builder";
 import { buildRecommendationItemVector, type RecommendationItemVector } from "./recommendation-vector.builder";
 
 function vector(weights: ReadonlyArray<readonly [string, number]>): RecommendationItemVector {
@@ -28,6 +33,59 @@ describe("closest seed", () => {
 		const seed = seedVector([[recommendationFeatureKey("keyword", "street-racing"), 1]]);
 
 		expect(closestSeed(candidate, [seed])?.similarity).toBe(0);
+	});
+});
+
+describe("seed similarity", () => {
+	const shared = recommendationFeatureKey("keyword", "shared");
+	const candidate = vector([[shared, 1]]);
+
+	// A seed whose cosine similarity to the candidate is exactly `similarity`:
+	// only the shared key contributes to the dot product.
+	function seedWithSimilarity(similarity: number, otherKey: string): RecommendationSeedVector {
+		return {
+			seed: { metadataId: otherKey, type: "movie", weight: 1, watchlistOnly: false },
+			vector: vector([
+				[shared, similarity],
+				[recommendationFeatureKey("keyword", otherKey), Math.sqrt(Math.max(0, 1 - similarity * similarity))],
+			]),
+		};
+	}
+
+	function seedsWithSimilarities(similarities: readonly number[]): RecommendationSeedVector[] {
+		return similarities.map((similarity, index) => seedWithSimilarity(similarity, `seed-${index}`));
+	}
+
+	test("returns zero when there are no seeds", () => {
+		expect(seedSimilarity(candidate, [], 3)).toBe(0);
+	});
+
+	test("averages the similarity of a single seed", () => {
+		expect(seedSimilarity(candidate, seedsWithSimilarities([0.5]), 3)).toBe(0.5);
+	});
+
+	test("averages two seed similarities when fewer than three seeds exist", () => {
+		expect(seedSimilarity(candidate, seedsWithSimilarities([0.75, 0.25]), 3)).toBe(0.5);
+	});
+
+	test("averages negative seed similarities over a short seed list", () => {
+		expect(seedSimilarity(candidate, seedsWithSimilarities([-0.25, -0.75]), 3)).toBe(-0.5);
+	});
+
+	test("averages only the three largest seed similarities", () => {
+		expect(seedSimilarity(candidate, seedsWithSimilarities([0, 1, 0.25, 0.75, 0.5]), 3)).toBe(0.75);
+	});
+
+	test("averages tied seed similarities at the top-three boundary", () => {
+		expect(seedSimilarity(candidate, seedsWithSimilarities([0.5, 0.25, 0.5, 0.5, 0.25]), 3)).toBe(0.5);
+	});
+
+	test("keeps the largest seed similarity when every other similarity ties below it", () => {
+		expect(seedSimilarity(candidate, seedsWithSimilarities([0.75, 0.75, 0.75, 0.25]), 3)).toBe(0.75);
+	});
+
+	test("averages the two largest seed similarities for a limit of two", () => {
+		expect(seedSimilarity(candidate, seedsWithSimilarities([0.25, 1, 0.75]), 2)).toBe(0.875);
 	});
 });
 
