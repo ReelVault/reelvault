@@ -3,6 +3,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { playlistItems } from "@/integrations/drizzle-orm/schemas/playlists/playlist-items.schema";
+import { chunk } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 export type PlaylistItemRow = typeof playlistItems.$inferSelect;
@@ -12,6 +13,26 @@ export type PlaylistItemInsert = typeof playlistItems.$inferInsert;
 export interface PlaylistItemPosition {
 	id: string;
 	position: number;
+}
+
+/**
+ * Rows per `CASE` statement in {@link playlistItemsRepository.setPositions}.
+ * SQLite evaluates the `WHEN` chain for every row, so a statement's cost
+ * grows with rows × branches: measured per-row cost scales with the chunk
+ * cap (a 2000-row update at the generic cap took ~12× the per-row time of
+ * the ≤100-row shape, with no difference at or below 100 rows), as in
+ * `updateManyFieldsById`.
+ */
+const CASE_UPDATE_CHUNK_SIZE = 100;
+
+/** Collapses duplicate ids the way one `CASE` statement resolved them: the first position per id wins. */
+function mergeDuplicatePositions(entries: readonly PlaylistItemPosition[]): PlaylistItemPosition[] {
+	const byId = new Map<string, PlaylistItemPosition>();
+	for (const entry of entries) {
+		if (!byId.has(entry.id)) byId.set(entry.id, entry);
+	}
+
+	return [...byId.values()];
 }
 
 export const playlistItemsRepository = {
@@ -81,21 +102,31 @@ export const playlistItemsRepository = {
 
 	/** Writes the final position of each item, one CASE statement per chunk. The caller guarantees every target position is free. */
 	async setPositions(entries: readonly PlaylistItemPosition[], tx?: DatabaseTransaction): Promise<void> {
-		await forEachChunked([...entries], async (chunkEntries) => {
-			const branches = sql.join(
-				chunkEntries.map((entry) => sql`WHEN ${entry.id} THEN ${entry.position}`),
-				sql` `,
-			);
-			await databaseFactory
-				.getClient({ tx })
-				.update(playlistItems)
-				.set({ position: sql`CASE ${playlistItems.id} ${branches} END` })
-				.where(
-					inArray(
-						playlistItems.id,
-						chunkEntries.map((entry) => entry.id),
-					),
+		if (entries.length === 0) return;
+
+		const client = databaseFactory.getClient({ tx });
+		// Duplicate resolution stays per `queryChunkSize` block, so a duplicate in
+		// a later block still overwrites an earlier one exactly as the sequential
+		// statements did; only the execution chunk shrinks. Merging first makes
+		// the result independent of that smaller chunk. Inside a caller's
+		// transaction every statement stays in it; otherwise each execution
+		// chunk autocommits.
+		await forEachChunked([...entries], async (block) => {
+			for (const chunkEntries of chunk(mergeDuplicatePositions(block), CASE_UPDATE_CHUNK_SIZE)) {
+				const branches = sql.join(
+					chunkEntries.map((entry) => sql`WHEN ${entry.id} THEN ${entry.position}`),
+					sql` `,
 				);
+				await client
+					.update(playlistItems)
+					.set({ position: sql`CASE ${playlistItems.id} ${branches} END` })
+					.where(
+						inArray(
+							playlistItems.id,
+							chunkEntries.map((entry) => entry.id),
+						),
+					);
+			}
 		});
 	},
 };
