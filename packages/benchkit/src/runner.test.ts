@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { compileOnlyFilter, type SuiteFile, selectSuites } from "./bench.runner";
+import { describe, expect, spyOn, test } from "bun:test";
+import { compileOnlyFilter, runDiscovery, type SuiteFile, selectSuites } from "./bench.runner";
 
 describe("compileOnlyFilter", () => {
 	test("returns undefined without a pattern", () => {
@@ -33,5 +33,33 @@ describe("selectSuites", () => {
 
 		expect(selected.map((suite) => suite.stem)).toEqual(["auth", "database", "http"]);
 		expect(unknown).toEqual(["nope"]);
+	});
+});
+
+describe("runDiscovery help handling", () => {
+	test("exits non-zero when help came from an unknown flag", async () => {
+		const log = spyOn(console, "log").mockImplementation(() => undefined);
+		const previousExitCode = process.exitCode ?? 0;
+		try {
+			process.exitCode = 0;
+			await runDiscovery({ files: [], command: "benchmark", targets: ["http"], help: true, helpError: true });
+			expect(process.exitCode).toBe(1);
+		} finally {
+			process.exitCode = previousExitCode;
+			log.mockRestore();
+		}
+	});
+
+	test("exits zero for an explicit help request", async () => {
+		const log = spyOn(console, "log").mockImplementation(() => undefined);
+		const previousExitCode = process.exitCode ?? 0;
+		try {
+			process.exitCode = 0;
+			await runDiscovery({ files: [], command: "benchmark", targets: ["http"], help: true });
+			expect(process.exitCode).toBe(0);
+		} finally {
+			process.exitCode = previousExitCode;
+			log.mockRestore();
+		}
 	});
 });

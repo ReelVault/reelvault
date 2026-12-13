@@ -68,6 +68,8 @@ export interface DiscoveryOptions {
 	/** Suites to run, in order; `all` runs every file. Empty prints the usage. */
 	targets: readonly string[];
 	help?: boolean | undefined;
+	/** Help came from a parse error (unknown flag): usage prints with a failing exit code. */
+	helpError?: boolean | undefined;
 	/** Unit-name regex filter (`--only`); only matching units run. */
 	only?: string | undefined;
 	/** Write raw bench samples as a baseline (`--save-baseline[=path]`). */
@@ -264,6 +266,7 @@ export async function runDiscovery(options: DiscoveryOptions): Promise<void> {
 	const suites = options.files.map((file) => suiteFile(file));
 	if (options.help || options.targets.length === 0) {
 		printRunnerUsage(options, suites);
+		if (options.helpError) process.exitCode = 1;
 
 		return;
 	}

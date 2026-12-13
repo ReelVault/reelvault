@@ -39,6 +39,8 @@ export interface BenchmarkArgs {
 	flags: Record<string, string | boolean>;
 	/** Show usage. */
 	help: boolean;
+	/** Help was triggered by an unknown flag — a usage error, not a request: the run must exit non-zero. */
+	helpError: boolean;
 }
 
 export const DEFAULT_CONCURRENCY_STEPS = [1, 10, 50, 100];
@@ -185,6 +187,7 @@ export function parseBenchmarkArgs(extraFlags: ReadonlySet<string> = new Set()):
 		strict: false,
 		flags: {},
 		help: false,
+		helpError: false,
 	};
 
 	const argv = process.argv.slice(2);
@@ -206,6 +209,7 @@ export function parseBenchmarkArgs(extraFlags: ReadonlySet<string> = new Set()):
 
 		console.warn(`Unknown flag: --${key}`);
 		args.help = true;
+		args.helpError = true;
 	}
 
 	return args;

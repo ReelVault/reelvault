@@ -93,6 +93,7 @@ export async function runBenchmarkCli(options: BenchmarkCliOptions): Promise<voi
 		extraUsage: options.extraUsage,
 		targets: args.targets,
 		help: args.help,
+		helpError: args.helpError,
 		only: args.only,
 		jsonPath: outputPath(args.json, join(resultsDir, "benchkit-latest.json")),
 		saveBaseline: outputPath(args.saveBaseline, baselinePath),

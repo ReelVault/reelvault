@@ -57,7 +57,7 @@ describe("parseBenchmarkArgs", () => {
 		});
 	});
 
-	test("unknown flags warn and request help", () => {
+	test("unknown flags warn, request help, and mark it as an error", () => {
 		const warnings: string[] = [];
 		const spy = spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
 			warnings.push(args.map(String).join(" "));
@@ -66,11 +66,20 @@ describe("parseBenchmarkArgs", () => {
 			withArgv(["--nope"], () => {
 				const args = parseBenchmarkArgs();
 				expect(args.help).toBe(true);
+				expect(args.helpError).toBe(true);
 			});
 		} finally {
 			spy.mockRestore();
 		}
 		expect(warnings).toEqual(["Unknown flag: --nope"]);
+	});
+
+	test("an explicit help flag is not an error", () => {
+		withArgv(["--help"], () => {
+			const args = parseBenchmarkArgs();
+			expect(args.help).toBe(true);
+			expect(args.helpError).toBe(false);
+		});
 	});
 });
 
