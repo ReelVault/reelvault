@@ -222,6 +222,7 @@ interface LibraryBody {
 	id: string;
 	name: string;
 	type: string;
+	totalMediaFiles?: number;
 	actions?: { manage?: { allowed: boolean; reason?: string } };
 	paths?: Array<{ id: string; path: string }>;
 	scan?: {
@@ -563,4 +564,26 @@ test("an unknown include name on the library list is refused with validation.inv
 
 	expect(response.status).toBe(400);
 	expect(body.code).toBe("validation.invalid_include");
+});
+
+test("a projected non-core field rides the library detail", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId } = await insertLibraryWithPath("Projected fields");
+
+	const response = await app.handle(libraryRequest(libraryId, "?fields=id,name,providerPriorities,scanTimeoutMinutes"));
+	const body = (await response.json()) as { id: string; providerPriorities?: unknown[]; scanTimeoutMinutes?: number };
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe(libraryId);
+	expect(Array.isArray(body.providerPriorities)).toBe(true);
+	expect(body.scanTimeoutMinutes === null || typeof body.scanTimeoutMinutes === "number").toBe(true);
+});
+
+test("a projected counter rides the library list row", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const { libraryId } = await insertLibraryWithPath("List counters");
+
+	const row = await listedLibrary(libraryId, "?fields=id,name,totalMediaFiles");
+
+	expect(row.totalMediaFiles).toBe(0);
 });

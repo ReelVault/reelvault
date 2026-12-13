@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { episodesService } from "@/services/catalog/episodes.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
@@ -474,4 +476,16 @@ test("the separate refresh-image route is gone", async () => {
 	const response = await app.handle(refreshRequest("/episodes/e-1/refresh-image"));
 
 	expect(response.status).toBe(404);
+});
+
+test("include=images adds the episode's thumbnail", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await client().insert(schema.images).values({ id: "img-ep", stableKey: "img-ep", localPath: "/img/ep.jpg", contentType: "image/jpeg" });
+	await client().update(schema.episodes).set({ imageId: "img-ep" }).where(eq(schema.episodes.id, "e-1"));
+
+	const response = await app.handle(episodeRequest("?include=images"));
+	const body = (await response.json()) as { images?: Array<{ imageType: string; data: { id: string } | null }> };
+
+	expect(response.status).toBe(200);
+	expect(body.images?.map((entry) => [entry.imageType, entry.data?.id])).toEqual([["thumbnail", "img-ep"]]);
 });

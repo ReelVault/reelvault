@@ -59,7 +59,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 const TITLE_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_INCLUDES);
 
 /** The `include` values the list route accepts; every fragment is off by default. */
-const METADATA_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "actions", "images", "genres"]);
+const METADATA_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "actions", "images", "genres", "rating"]);
 
 /** The frozen core of `GET /metadata/:id`: the `Metadata` schema's own fields. */
 const METADATA_CORE_FIELDS: readonly string[] = Object.keys(MetadataSchema.properties);

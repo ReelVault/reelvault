@@ -50,8 +50,8 @@ const trickplayAuditLogger = createLogger("MediaFilesTrickplayRoutes");
 const MEDIA_FILE_INCLUDES = ["state", "actions", "streams", "artifacts", "chapters"] as const;
 const MEDIA_FILE_INCLUDE_NAMES: ReadonlySet<string> = new Set(MEDIA_FILE_INCLUDES);
 
-/** The relation keys the by-id read loads that ride only under `include=streams` (plus the stream counts a projection may add). */
-const STREAM_KEYS = ["videoStreams", "audioStreams", "subtitles", "audioStreamCount", "subtitleCount"] as const;
+/** The stream rows that ride only under `include=streams`; the stream counts are fields-driven, so a projection may add them without the rows. */
+const STREAM_KEYS = ["videoStreams", "audioStreams", "subtitles"] as const;
 
 const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
 

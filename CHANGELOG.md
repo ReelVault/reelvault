@@ -47,6 +47,10 @@
 - **The download plan has its own read** - `GET /me/downloads/plan?metadataId=&count=` returns the next-episodes plan without queueing, replacing the 1.6 smart-plan route, which stays served for 1.6 clients.
 - **More title relations ride on include** - `GET /metadata/:id` adds `crew`, `rating` and the raw `collections` list only when their `include` names are asked for; the list stays core.
 - **A download job carries its pin** - `GET /me/downloads/:id` answers the profile's `pinned` flag, which the list still sends only with `include=display`.
+- **Media-file stream counts answer by id** - a `fields` projection naming `audioStreamCount` or `subtitleCount` rides the by-id row without the stream rows.
+- **Library relations follow an explicit projection** - `GET /libraries` and `/libraries/:id` keep the values a `fields` projection names instead of always dropping them.
+- **Episodes answer their artwork** - `include=images` adds the episode's thumbnail.
+- **The metadata list can carry ratings** - `include=rating` adds each row's provider rating, off by default.
 - **The discover lists are core by default** - their rows carry the title core and add images, genres or state only when `include` asks for them.
 - **Transcode progress arrives over the socket** - `playback:transcode:progress` carries the same payload as the REST read, so the player stops polling.
 - **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.

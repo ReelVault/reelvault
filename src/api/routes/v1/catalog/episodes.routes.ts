@@ -12,7 +12,7 @@ import { episodesService } from "@/services/catalog/episodes.service";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { isRecord } from "@/utils/types/type.utils";
 
-const EPISODE_INCLUDES = ["state", "mediaFiles", "actions"] as const;
+const EPISODE_INCLUDES = ["state", "mediaFiles", "images", "actions"] as const;
 
 function stringField(entity: unknown, key: string): string | undefined {
 	if (!isRecord(entity)) return undefined;
@@ -64,7 +64,7 @@ export const episodesRoutes = createRefreshableCatalogResourceRoutes({
 	descriptions: {
 		list: "Retrieve a paginated list of episodes, optionally filtered by seasonId.",
 		detail:
-			"Retrieve detailed information about a specific episode by its ID. The response is the episode row by default; `fields` projects the row, and `include` adds its media files (`mediaFiles`), the active profile's watch state (`state`) or the actions the caller may run (`actions`). An unknown include value answers 400 `validation.invalid_include`.",
+			"Retrieve detailed information about a specific episode by its ID. The response is the episode row by default; `fields` projects the row, and `include` adds its media files (`mediaFiles`), its artwork (`images`), the active profile's watch state (`state`) or the actions the caller may run (`actions`). An unknown include value answers 400 `validation.invalid_include`.",
 	},
 	detailIncludes: {
 		names: EPISODE_INCLUDES,
@@ -74,6 +74,10 @@ export const episodesRoutes = createRefreshableCatalogResourceRoutes({
 			const fragment: Record<string, unknown> = {};
 			if (included.has("mediaFiles") && isRecord(entity) && Array.isArray(entity.mediaFiles)) {
 				fragment.mediaFiles = entity.mediaFiles;
+			}
+			const episodeId = isRecord(entity) && typeof entity.id === "string" ? entity.id : undefined;
+			if (included.has("images") && episodeId !== undefined) {
+				fragment.images = await episodesService.getImages(episodeId);
 			}
 			if (included.has("state")) {
 				fragment.state = await episodeState(entity, context.profileId);

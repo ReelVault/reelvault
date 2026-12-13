@@ -1213,3 +1213,13 @@ test("a single title leaves crew, rating and collections out unless they are ask
 	expect(body).not.toHaveProperty("rating");
 	expect(body).not.toHaveProperty("collections");
 });
+
+test("the metadata list carries the rating when include=rating asks for it", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(listRequest("metadataIds=show-1&include=rating"));
+	const body = (await response.json()) as { data: Array<{ id: string; rating?: { avgScore: number; scores: unknown[] } }> };
+
+	expect(response.status).toBe(200);
+	expect(body.data[0]?.rating).toEqual({ avgScore: 0, scores: [] });
+});

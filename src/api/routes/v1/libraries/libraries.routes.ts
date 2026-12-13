@@ -43,6 +43,7 @@ const LIBRARY_INCLUDES = ["actions", "scan", "health", "paths"] as const;
 const LIBRARY_INCLUDE_NAMES: ReadonlySet<string> = new Set(LIBRARY_INCLUDES);
 
 /** Relation and stats keys the service read carries that are not part of the core row or any include fragment. */
+/** Keys the read carries beyond the core row: dropped unless the caller's `fields` projection names them. */
 const NON_CORE_LIBRARY_KEYS = [
 	"sortOrder",
 	"mediaFiles",
@@ -51,8 +52,23 @@ const NON_CORE_LIBRARY_KEYS = [
 	"mediaFileCount",
 	"providerPriorities",
 	"scanTimeoutMinutes",
-	"siblings",
 ] as const;
+
+/** Keys that never ride the core answer, projected or not. */
+const ALWAYS_DROPPED_LIBRARY_KEYS = ["siblings"] as const;
+
+/** The field names of a projection, so a non-core key the caller asked for is kept. */
+function requestedFields(fields: string | undefined): ReadonlySet<string> {
+	return new Set((fields ?? "").split(",").map((field) => field.trim()));
+}
+
+/** Drops every non-core key the projection did not ask for. */
+function pruneLibraryRow(row: Record<string, unknown>, requested: ReadonlySet<string>): void {
+	for (const key of NON_CORE_LIBRARY_KEYS) {
+		if (!requested.has(key)) Reflect.deleteProperty(row, key);
+	}
+	for (const key of ALWAYS_DROPPED_LIBRARY_KEYS) Reflect.deleteProperty(row, key);
+}
 
 const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
 
@@ -147,18 +163,22 @@ function settled<T>(promise: Promise<T>): Promise<FragmentOutcome<T>> {
  * One list row answers the core library row, restoring each fragment only on
  * request — the shape the by-id route answers for one library.
  */
-function libraryListRow(
-	entity: unknown,
-	included: ReadonlySet<string>,
-	scanByLibraryId: ReadonlyMap<string, LibraryScanProgressEntry>,
-	healthByLibraryId: ReadonlyMap<string, LibraryHealthEntry>,
-	actions: ReturnType<typeof libraryActions> | undefined,
-): Record<string, unknown> {
+interface LibraryListRowOptions {
+	included: ReadonlySet<string>;
+	requested: ReadonlySet<string>;
+	scanByLibraryId: ReadonlyMap<string, LibraryScanProgressEntry>;
+	healthByLibraryId: ReadonlyMap<string, LibraryHealthEntry>;
+	actions: ReturnType<typeof libraryActions> | undefined;
+}
+
+function libraryListRow(entity: unknown, options: LibraryListRowOptions): Record<string, unknown> {
 	if (!isRecord(entity)) return {};
+
+	const { included, requested, scanByLibraryId, healthByLibraryId, actions } = options;
 
 	const result: Record<string, unknown> = { ...entity };
 
-	for (const key of NON_CORE_LIBRARY_KEYS) Reflect.deleteProperty(result, key);
+	pruneLibraryRow(result, requested);
 	if (!included.has("paths")) Reflect.deleteProperty(result, "paths");
 	if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
 
@@ -202,7 +222,9 @@ export const librariesRoutes = new Elysia({
 			let actions: ReturnType<typeof libraryActions> | undefined;
 
 			if (included.has("actions")) actions = libraryActions(toResourceActionContext(user, profile, serverCapabilitiesService.get()));
-			const data = page.data.map((entity) => libraryListRow(entity, included, scanByLibraryId, healthByLibraryId, actions));
+			const data = page.data.map((entity) =>
+				libraryListRow(entity, { included, requested: requestedFields(query.fields), scanByLibraryId, healthByLibraryId, actions }),
+			);
 
 			return { ...page, data };
 		},
@@ -291,7 +313,7 @@ export const librariesRoutes = new Elysia({
 
 			const result: Record<string, unknown> = { ...entity };
 
-			for (const key of NON_CORE_LIBRARY_KEYS) Reflect.deleteProperty(result, key);
+			pruneLibraryRow(result, requestedFields(query.fields));
 			if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
 			if (!included.has("paths")) Reflect.deleteProperty(result, "paths");
 

@@ -122,6 +122,8 @@ interface MediaFileBody {
 	videoStreams?: Array<{ codecName: string }>;
 	audioStreams?: Array<{ codecName: string }>;
 	subtitles?: unknown[];
+	audioStreamCount?: number;
+	subtitleCount?: number;
 	artifacts?: Array<{ id: string; pluginId: string; kind: string; contentType: string }>;
 	chapters?: Array<{ title: string | null; startSeconds: number; endSeconds: number; index: number }>;
 }
@@ -159,6 +161,20 @@ test("include=streams adds only the file's video, audio and subtitle tracks", as
 	expect(body).not.toHaveProperty("chapters");
 	expect(body).not.toHaveProperty("state");
 	expect(body).not.toHaveProperty("actions");
+});
+
+test("a projected stream count rides the by-id row without the stream rows", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/with-counts.mkv");
+	await client().insert(schema.mediaFileAudioStreams).values({ mediaFileId, index: 1, codecName: "aac", channels: 2 });
+
+	const response = await app.handle(mediaFileRequest(mediaFileId, "?fields=audioStreamCount,subtitleCount"));
+	const body = (await response.json()) as MediaFileBody;
+
+	expect(response.status).toBe(200);
+	expect(body.audioStreamCount).toBe(1);
+	expect(body.subtitleCount).toBe(0);
+	expect(body).not.toHaveProperty("audioStreams");
 });
 
 test("include=actions adds the play decision and refuses editing without the permission", async () => {

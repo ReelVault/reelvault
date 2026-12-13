@@ -1,4 +1,4 @@
-import type { EpisodeFilters, EpisodeSorting, EpisodeWithRelations } from "@reelvault/sdk/common";
+import type { EpisodeFilters, EpisodeSorting, EpisodeWithRelations, Image } from "@reelvault/sdk/common";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
@@ -6,6 +6,7 @@ import { providerService } from "@/plugins/capabilities/provider.service";
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
+import { imageRepository } from "@/repositories/images/images.repository";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -74,6 +75,24 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 			sidecarSyncService.scheduleSync(season.metadataId);
 
 			return await this.getById(episodeId);
+		});
+	}
+
+	/** The episode's artwork as the include fragment answers it: one thumbnail entry, empty when none is set. */
+	async getImages(episodeId: string): Promise<Array<{ imageType: string; data: Image | null }>> {
+		return await runSafely(this, "getImages", async () => {
+			const episode = await episodesRepository.findByPrimaryId({ primaryId: episodeId, fields: parseFields({ fields: "id,imageId" }) });
+			assertFound(episode, "Episode", episodeId);
+			if (episode.imageId === null) return [];
+
+			const image = await imageRepository.findById({
+				primaryId: episode.imageId,
+				fields: parseFields({
+					fields: "id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt",
+				}),
+			});
+
+			return [{ imageType: "thumbnail", data: image ?? null }];
 		});
 	}
 
