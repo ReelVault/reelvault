@@ -121,6 +121,20 @@ describe("collectionRepository poster previews", () => {
 		expect(posters.map((poster) => poster.imageId)).toEqual([`poster-${firstTitleId}`]);
 	});
 
+	test("a read naming no relations answers only the named fields", async () => {
+		const collectionId = `shelf-${Math.random().toString(36).slice(2)}`;
+		await seedShelf(collectionId);
+
+		const collection = await collectionRepository.findByIdForRead(collectionId, { fields: "id,name" });
+
+		expect(
+			Object.keys(collection ?? {})
+				.toSorted()
+				.join(","),
+		).toBe("id,name");
+		expect(collection?.name).toBe(collectionId);
+	});
+
 	test("does not cache previews read inside a transaction that rolls back", async () => {
 		const rollback = new Error("roll back");
 		const collectionId = `shelf-${Math.random().toString(36).slice(2)}`;

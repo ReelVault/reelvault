@@ -13,7 +13,7 @@ import { and, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { applyFields, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
@@ -250,6 +250,10 @@ const overrides = {
 		tx,
 	}: ProjectedSelectParams<F>): Promise<Array<SelectFields<EpisodeWithRelations, F>>> {
 		const data = await selectManyWithFields(episodes, { fields, required: ["id"], where, orderBy, limit, offset, tx });
+		if (fields?.fields.length && !includesField(fields, "mediaFiles")) {
+			return data.map((item) => applyFieldsToPartialRow<EpisodeWithRelations, F>(item, fields));
+		}
+
 		const rows = await findManyWithMediaFiles(data, { fields, relation: "episodeId", tx });
 
 		return rows.map((item) => applyFields<EpisodeWithRelations, F>(item, fields));
@@ -339,6 +343,10 @@ async function projectWithMediaFiles<F extends string>(
 	options: { fields?: FieldsConfig<F> | undefined; tx?: DatabaseTransaction | undefined },
 ): Promise<SelectFields<EpisodeWithRelations, F> | undefined> {
 	if (!data) return undefined;
+
+	if (options.fields?.fields.length && !includesField(options.fields, "mediaFiles")) {
+		return applyFieldsToPartialRow<EpisodeWithRelations, F>(data, options.fields);
+	}
 
 	const row = await findFirstWithMediaFiles(data, { fields: options.fields, relation: "episodeId", tx: options.tx });
 	if (!row) return undefined;

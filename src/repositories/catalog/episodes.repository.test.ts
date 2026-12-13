@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { insertEpisodes, insertMetadata, insertSeasons } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { episodesRepository } from "./episodes.repository";
@@ -34,6 +35,20 @@ async function seedShow(): Promise<void> {
 		{ id: "episode-s2e1", stableKey: "episode-s2e1", seasonId: "season-2", episodeNumber: 1, episodeType: "regular", title: "Return" },
 	]);
 }
+
+test("a page naming no media files answers only the named fields", async () => {
+	await seedShow();
+
+	const rows = await episodesRepository.findMany({ fields: parseFields({ fields: "id,title" }) });
+	const pilot = rows.find((row) => row.id === "episode-regular");
+
+	expect(
+		Object.keys(pilot ?? {})
+			.toSorted()
+			.join(","),
+	).toBe("id,title");
+	expect(pilot?.title).toBe("Pilot");
+});
 
 test("findIdByMetadataSeasonAndNumber returns the regular episode when a special shares its number", async () => {
 	await seedShow();

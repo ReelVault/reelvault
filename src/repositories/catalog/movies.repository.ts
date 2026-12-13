@@ -2,7 +2,7 @@ import type { FieldsQuery, MovieFilters, MovieSorting, MovieWithRelations, Pagin
 import { eq, ne, sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { applyFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
@@ -69,6 +69,10 @@ const overrides = {
 		tx,
 	}: ProjectedSelectParams<F>): Promise<Array<SelectFields<MovieWithRelations, F>>> {
 		const data = await selectManyWithFields(movies, { fields, required: ["id"], where, orderBy, limit, offset, tx });
+		if (fields?.fields.length && !includesField(fields, "mediaFiles")) {
+			return data.map((item) => applyFieldsToPartialRow<MovieWithRelations, F>(item, fields));
+		}
+
 		const rows = await findManyWithMediaFiles(data, { fields, relation: "movieId", tx });
 
 		return rows.map((item) => applyFields<MovieWithRelations, F>(item, fields));

@@ -15,7 +15,7 @@ import { asc, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { applyFields, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { parseStandardQuery, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
@@ -107,12 +107,17 @@ const overrides = {
 		includeImage,
 	}: ProjectedSelectParams<F> & { includeImage?: boolean | undefined }): Promise<Array<SelectFields<PersonWithRelations, F>>> {
 		const data = await selectManyWithFields(people, { fields, required: ["id", "imageId"], where, orderBy, limit, offset, tx });
-		const imageIds = includeImage === false || !includesField(fields, "image") ? [] : data.flatMap((p) => (p.imageId ? [p.imageId] : []));
+		const includeImageField = includesField(fields, "image");
+		const imageIds = includeImage === false || !includeImageField ? [] : data.flatMap((p) => (p.imageId ? [p.imageId] : []));
 		let images: Map<string, NonNullable<PersonWithRelations["image"]>>;
 		if (imageIds.length > 0) {
 			images = await loadImages(imageIds, tx, fields);
 		} else {
 			images = new Map<string, NonNullable<PersonWithRelations["image"]>>();
+		}
+
+		if (fields?.fields.length && !includeImageField) {
+			return data.map((item) => applyFieldsToPartialRow<PersonWithRelations, F>(item, fields));
 		}
 
 		return data.map((item) =>

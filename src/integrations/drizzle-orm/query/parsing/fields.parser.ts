@@ -133,6 +133,20 @@ export function applyFields(data: object, config?: ParsedFieldsConfig): unknown 
 	return pickData(data, mask);
 }
 
+/**
+ * Projects a row that lacks keys the selection does not ask for. The caller
+ * guarantees every absent key is excluded by `config` (checked with
+ * `includesField`): `pickData` skips absent keys, so the output is identical
+ * to projecting a spread-built full row without paying for the spread.
+ */
+export function applyFieldsToPartialRow<T extends object, F extends string>(
+	data: Partial<T>,
+	config: ParsedFieldsConfig<F> | undefined,
+): SelectFields<T, F>;
+export function applyFieldsToPartialRow(data: object, config?: ParsedFieldsConfig): unknown {
+	return applyFields(data, config);
+}
+
 export function includesField<F extends string>(config: ParsedFieldsConfig<F> | undefined, field: string): boolean {
 	if (!config?.fields.length) return true;
 

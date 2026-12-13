@@ -16,7 +16,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { buildPageResponse, type PageResponseWithHasMore } from "@/integrations/drizzle-orm/query/pagination.utils";
-import { applyFields, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import {
 	buildOrderBy,
@@ -298,13 +298,20 @@ async function hydrateRelations<F extends string>(
 	tx?: DatabaseTransaction,
 ): Promise<Array<SelectFields<CollectionWithRelations, F>>> {
 	const ids = items.map((c) => c.id);
+	const includeProviders = includesField(fields, "providers");
+	const includeMetadataCount = includesField(fields, "metadataCount");
+	const includePosterImages = includesField(fields, "posterImages");
 	let providersByCollectionId = new Map<string, Array<typeof schema.providers.$inferSelect>>();
-	if (includesField(fields, "providers")) providersByCollectionId = await loadProviders(ids, tx);
+	if (includeProviders) providersByCollectionId = await loadProviders(ids, tx);
 
 	const metadataByCollectionId = await loadMetadataPreviews(ids, tx, {
-		withCounts: includesField(fields, "metadataCount"),
-		withPosters: includesField(fields, "posterImages"),
+		withCounts: includeMetadataCount,
+		withPosters: includePosterImages,
 	});
+
+	if (fields?.fields.length && !includeProviders && !includeMetadataCount && !includePosterImages) {
+		return items.map((item) => applyFieldsToPartialRow<CollectionWithRelations, F>(item, fields));
+	}
 
 	return items.map((item) => {
 		const meta = metadataByCollectionId.get(item.id);

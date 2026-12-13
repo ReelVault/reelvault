@@ -84,15 +84,15 @@ describe("peopleRepository.processMetadataCredits", () => {
 	});
 });
 
-describe("peopleRepository image gate", () => {
-	async function seedAnnAndBob(): Promise<void> {
-		await client().insert(schema.images).values({ id: "img-1", stableKey: "img-1", localPath: "/img/ann.jpg", contentType: "image/jpeg" });
-		await insertPeople(client(), [
-			{ id: "p-1", stableKey: "person:ann", name: "Ann", imageId: "img-1" },
-			{ id: "p-2", stableKey: "person:bob", name: "Bob" },
-		]);
-	}
+async function seedAnnAndBob(): Promise<void> {
+	await client().insert(schema.images).values({ id: "img-1", stableKey: "img-1", localPath: "/img/ann.jpg", contentType: "image/jpeg" });
+	await insertPeople(client(), [
+		{ id: "p-1", stableKey: "person:ann", name: "Ann", imageId: "img-1" },
+		{ id: "p-2", stableKey: "person:bob", name: "Bob" },
+	]);
+}
 
+describe("peopleRepository image gate", () => {
 	test("a page loads the image by default", async () => {
 		await seedAnnAndBob();
 
@@ -123,6 +123,20 @@ describe("peopleRepository image gate", () => {
 
 		expect(ann?.image?.id).toBe("img-1");
 		expect(ann?.image?.contentType).toBe("image/jpeg");
+	});
+
+	test("a page without the image field answers only the named fields", async () => {
+		await seedAnnAndBob();
+
+		const page = await peopleRepository.findPage({ limit: 10, fields: "id,name" });
+		const ann = page.data.find((row) => row.id === "p-1");
+
+		expect(
+			Object.keys(ann ?? {})
+				.toSorted()
+				.join(","),
+		).toBe("id,name");
+		expect(ann?.name).toBe("Ann");
 	});
 
 	test("a page with fields naming the image and the gate off answers image null", async () => {

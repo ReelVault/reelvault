@@ -3,7 +3,7 @@ import { inArray } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { applyFields, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { buildMediaFileProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import { groupBy } from "@/utils/array/array.utils";
 import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
@@ -76,12 +76,43 @@ export async function loadRelations<F extends string>(
 	};
 }
 
+/**
+ * Whether every key the DTO builder below augments is excluded by `fields`,
+ * memoized per fields config: a page maps many rows over one config object,
+ * so the `includesField` probes run once per page instead of once per row.
+ * Configs are read-only downstream (`includesField` memoizes on them the
+ * same way), and the WeakMap drops the entry with the config.
+ */
+const excludesAugmentedKeys = new WeakMap<object, boolean>();
+
+function excludesAllAugmentedKeys<F extends string>(fields: FieldsConfig<F> | undefined): boolean {
+	if (!fields?.fields.length) return false;
+
+	const cached = excludesAugmentedKeys.get(fields);
+	if (cached !== undefined) return cached;
+
+	const excluded = !(
+		includesField(fields, "paths") ||
+		includesField(fields, "mediaFiles") ||
+		includesField(fields, "totalMediaFiles") ||
+		includesField(fields, "totalSize") ||
+		includesField(fields, "mediaFileCount")
+	);
+	excludesAugmentedKeys.set(fields, excluded);
+
+	return excluded;
+}
+
 /** Builds the library DTO (relations applied) shared by `findMany` and `findById`. */
 export function toLibraryWithRelations<F extends string>(
 	item: typeof schema.libraries.$inferSelect,
 	relations: LibraryRelations,
 	fields?: FieldsConfig<F>,
 ): SelectFields<LocalLibraryWithRelations, F> {
+	if (excludesAllAugmentedKeys(fields)) {
+		return applyFieldsToPartialRow<LocalLibraryWithRelations, F>(item, fields);
+	}
+
 	const stats = relations.stats.get(item.id) ?? { totalMediaFiles: 0, totalSize: 0 };
 
 	return applyFields<LocalLibraryWithRelations, F>(
