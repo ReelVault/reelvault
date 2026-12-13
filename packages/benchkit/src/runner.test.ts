@@ -1,5 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { compileOnlyFilter, runDiscovery, type SuiteFile, selectSuites } from "./bench.runner";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { compileOnlyFilter, loadCompareBaseline, runDiscovery, type SuiteFile, selectSuites } from "./bench.runner";
 
 describe("compileOnlyFilter", () => {
 	test("returns undefined without a pattern", () => {
@@ -33,6 +36,90 @@ describe("selectSuites", () => {
 
 		expect(selected.map((suite) => suite.stem)).toEqual(["auth", "database", "http"]);
 		expect(unknown).toEqual(["nope"]);
+	});
+});
+
+describe("loadCompareBaseline", () => {
+	test("returns undefined when the run compares against no baseline", async () => {
+		await expect(loadCompareBaseline(undefined)).resolves.toBeUndefined();
+	});
+
+	test("reads a baseline file written in the benchkit baseline schema", async () => {
+		const root = mkdtempSync(join(tmpdir(), "benchkit-baseline-load-"));
+		try {
+			const path = join(root, "baseline.json");
+			writeFileSync(path, `${JSON.stringify({ schema: "benchkit-baseline/v1", generatedAt: "2026-01-01T00:00:00.000Z", entries: [] })}\n`);
+
+			await expect(loadCompareBaseline(path)).resolves.toEqual({
+				schema: "benchkit-baseline/v1",
+				generatedAt: "2026-01-01T00:00:00.000Z",
+				entries: [],
+			});
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a missing baseline file", async () => {
+		const root = mkdtempSync(join(tmpdir(), "benchkit-baseline-missing-"));
+		try {
+			await expect(loadCompareBaseline(join(root, "missing.json"))).rejects.toThrow("ENOENT");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a baseline file with the wrong shape", async () => {
+		const root = mkdtempSync(join(tmpdir(), "benchkit-baseline-shape-"));
+		try {
+			const path = join(root, "baseline.json");
+			writeFileSync(path, `${JSON.stringify({ schema: "something-else", entries: [] })}\n`);
+
+			await expect(loadCompareBaseline(path)).rejects.toThrow("Invalid baseline file");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("runDiscovery comparison baseline", () => {
+	test("refuses a run with a missing comparison baseline before any suite executes", async () => {
+		const root = mkdtempSync(join(tmpdir(), "benchkit-baseline-order-"));
+		const log = spyOn(console, "log").mockImplementation(() => undefined);
+		const error = spyOn(console, "error").mockImplementation(() => undefined);
+		const previousExitCode = process.exitCode ?? 0;
+		try {
+			const markerPath = join(root, "ran.txt");
+			const registryPath = join(import.meta.dir, "bench.registry.ts");
+			const relativeRegistry = relative(root, registryPath);
+			const registryImport = relativeRegistry.startsWith(".") ? relativeRegistry : `./${relativeRegistry}`;
+			const suitePath = join(root, "probe.bench.ts");
+			writeFileSync(
+				suitePath,
+				[
+					`import { task } from ${JSON.stringify(registryImport)};`,
+					`export const meta = { description: "probe suite" };`,
+					`task("probe: run", async () => { await Bun.write(${JSON.stringify(markerPath)}, "ran"); });`,
+					"",
+				].join("\n"),
+			);
+			process.exitCode = 0;
+
+			await runDiscovery({
+				files: [suitePath],
+				command: "benchmark",
+				targets: ["probe"],
+				compareBaseline: join(root, "missing-baseline.json"),
+			});
+
+			expect(process.exitCode).toBe(1);
+			expect(existsSync(markerPath)).toBe(false);
+		} finally {
+			process.exitCode = previousExitCode;
+			log.mockRestore();
+			error.mockRestore();
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 

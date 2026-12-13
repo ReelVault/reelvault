@@ -290,6 +290,11 @@ export async function runDiscovery(options: DiscoveryOptions): Promise<void> {
 		return;
 	}
 
+	// The comparison baseline is read and validated before any suite runs:
+	// a missing or malformed file must refuse the run, not waste it.
+	const { baseline: compareBaselineFile, refused } = await loadCompareBaselineOrRefuse(options.compareBaseline);
+	if (refused) return;
+
 	const artifact: RunnerJson = { schema: "benchkit/v1", generatedAt: new Date().toISOString(), files: [] };
 	const baselineEntries: BaselineEntry[] = [];
 	let failures = 0;
@@ -309,14 +314,7 @@ export async function runDiscovery(options: DiscoveryOptions): Promise<void> {
 		return;
 	}
 
-	let regressions = 0;
-	if (options.compareBaseline) {
-		const baseline = await readBaselineFile(options.compareBaseline);
-		const { comparisons, missingInBaseline } = compareWithBaseline(baselineEntries, baseline.entries);
-		printBaselineComparison(comparisons, options.compareBaseline, missingInBaseline);
-		applyVerdicts(artifact, comparisons);
-		regressions = comparisons.filter((comparison) => comparison.verdict === "slower").length;
-	}
+	const regressions = applyLoadedBaseline(options, compareBaselineFile, baselineEntries, artifact);
 
 	if (options.saveBaseline) await saveBaseline(options.saveBaseline, baselineEntries);
 
@@ -361,11 +359,46 @@ function isBaselineFile(value: unknown): value is BaselineFile {
 	return "entries" in value && Array.isArray(value.entries);
 }
 
+/** Loads the comparison baseline, or refuses the run (exit code 1) when the file cannot be read or is malformed. */
+async function loadCompareBaselineOrRefuse(path: string | undefined): Promise<{ baseline: BaselineFile | undefined; refused: boolean }> {
+	try {
+		return { baseline: await loadCompareBaseline(path), refused: false };
+	} catch (error) {
+		console.error(`[benchkit] cannot read comparison baseline ${path ?? ""}:`, error);
+		process.exitCode = 1;
+
+		return { baseline: undefined, refused: true };
+	}
+}
+
+/** The comparison baseline for a run, or undefined when the run compares against none. A missing or malformed file rejects. */
+export async function loadCompareBaseline(path: string | undefined): Promise<BaselineFile | undefined> {
+	if (!path) return undefined;
+
+	return await readBaselineFile(path);
+}
+
 async function readBaselineFile(path: string): Promise<BaselineFile> {
 	const raw: unknown = JSON.parse(await readFile(path, "utf8"));
 	if (!isBaselineFile(raw)) throw new Error(`Invalid baseline file: ${path}`);
 
 	return raw;
+}
+
+/** Prints the comparison against the baseline loaded before the run and returns how many units regressed. */
+function applyLoadedBaseline(
+	options: DiscoveryOptions,
+	compareBaselineFile: BaselineFile | undefined,
+	baselineEntries: BaselineEntry[],
+	artifact: RunnerJson,
+): number {
+	if (!(options.compareBaseline && compareBaselineFile)) return 0;
+
+	const { comparisons, missingInBaseline } = compareWithBaseline(baselineEntries, compareBaselineFile.entries);
+	printBaselineComparison(comparisons, options.compareBaseline, missingInBaseline);
+	applyVerdicts(artifact, comparisons);
+
+	return comparisons.filter((comparison) => comparison.verdict === "slower").length;
 }
 
 function printBaselineComparison(comparisons: readonly BaselineComparison[], path: string, missingInBaseline: number): void {
