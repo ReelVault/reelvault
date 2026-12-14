@@ -38,6 +38,16 @@ function bytes(text: string): Uint8Array {
 	return new TextEncoder().encode(text);
 }
 
+/** A promise the test settles by hand, to hold a write at a known point. */
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+	let settle!: () => void;
+	const promise = new Promise<void>((resolve) => {
+		settle = resolve;
+	});
+
+	return { promise, resolve: settle };
+}
+
 /** Negative-path payloads are intentionally malformed; JSON.parse hands them to write() without fighting the PlaybackArtifactWrite type. */
 function malformed(json: string): Parameters<typeof mediaArtifactsService.write>[1] {
 	return JSON.parse(json);
@@ -316,6 +326,42 @@ describe("mediaArtifactsService byte totals", () => {
 
 		// Two 10-byte artifacts were removed, so only the new one counts. A stale cached total would report 30.
 		expect(seenTotals).toEqual([10, 20, 10]);
+	});
+
+	test("a deletion running while a write is in flight leaves only the bytes still stored in the owner's total", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.quota-race";
+		const existing = await mediaArtifactsService.write(ownerId, {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("0123456789"),
+		});
+		const gateEntered = deferred();
+		const gate = deferred();
+		const writePromise = mediaArtifactsService.write(
+			ownerId,
+			{ mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("12345") },
+			{
+				assertWithinQuota: async () => {
+					gateEntered.resolve();
+					await gate.promise;
+				},
+			},
+		);
+		await gateEntered.promise;
+
+		const deletePromise = mediaArtifactsService.deleteByIds(mediaFileId, [existing.id]);
+		// Give an unlocked deletion time to run its course; a locked one simply waits, so the pause is inert there.
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 25);
+		});
+		gate.resolve();
+		const written = await writePromise;
+
+		expect(await deletePromise).toBe(1);
+		expect((await storedArtifacts()).map((row) => row.id)).toEqual([written.id]);
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(5);
 	});
 
 	test("serves the cached byte total after the stored file is removed outside the service", async () => {

@@ -355,17 +355,31 @@ class MediaArtifactsService {
 	}
 
 	private async deleteArtifacts(matching: Array<{ id: string; storageKey: string; pluginId: string }>): Promise<void> {
-		// awaits: sequential — rows go first; a file is removed only once no row points at it
-		await forEachChunked(
-			matching.map((artifact) => artifact.id),
-			async (ids) => {
-				await mediaArtifactsRepository.delete({ ids });
-			},
-		);
-		await this.removeStorageFiles(matching.map((a) => a.storageKey));
+		const byOwner = new Map<string, Array<{ id: string; storageKey: string }>>();
+		for (const artifact of matching) {
+			const owned = byOwner.get(artifact.pluginId);
+			if (owned) owned.push(artifact);
+			else byOwner.set(artifact.pluginId, [artifact]);
+		}
 
-		// Stored bytes shrank — the cached totals are stale.
-		for (const artifact of matching) this.ownerByteTotals.delete(artifact.pluginId);
+		for (const [ownerId, artifacts] of byOwner) {
+			// Holds the owner's write lock like a write does: a write that read its byte
+			// base before this deletion must not publish base + incoming over the
+			// invalidation below and resurrect the deleted bytes in the cached total.
+			await this.writeLocks.runExclusive(ownerId, async () => {
+				// awaits: sequential — rows go first; a file is removed only once no row points at it
+				await forEachChunked(
+					artifacts.map((artifact) => artifact.id),
+					async (ids) => {
+						await mediaArtifactsRepository.delete({ ids });
+					},
+				);
+				await this.removeStorageFiles(artifacts.map((artifact) => artifact.storageKey));
+
+				// Stored bytes shrank — the cached total is stale.
+				this.ownerByteTotals.delete(ownerId);
+			});
+		}
 		this.ownerKindCounts.clear();
 	}
 
