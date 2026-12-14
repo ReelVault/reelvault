@@ -7,6 +7,12 @@ import type { relations } from "./relations.schema";
 export type DatabaseType = ReturnType<typeof drizzle<typeof relations, Database>>;
 
 export type DatabaseTransaction = DatabaseType;
+
+export interface DatabaseTransactionOptions {
+	immediate?: boolean;
+	/** Cancels only the wait for the write lock; a nested transaction already holds it. */
+	signal?: AbortSignal | undefined;
+}
 type DatabaseSchema = typeof schema;
 
 export type DatabaseTables = keyof DatabaseSchema;

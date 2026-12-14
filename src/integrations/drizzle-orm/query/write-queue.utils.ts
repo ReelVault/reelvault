@@ -17,14 +17,23 @@ const QUEUED_METHODS: ReadonlySet<string> = new Set(["insert", "update", "delete
 export interface WriteLock {
 	/** Claims synchronously when free and nobody waits; `null` means queue via `acquire`. */
 	tryClaim: () => (() => void) | null;
-	/** Takes the next slot in the queue. Callers MUST release. Rejects once the lock is closed. */
-	acquire: () => Promise<() => void>;
+	/**
+	 * Takes the next slot in the queue. Callers MUST release. Rejects once the lock is closed.
+	 * With a `signal`, an abort while waiting removes the waiter and rejects with
+	 * `database.write_lock_aborted`; an abort after the grant has no effect — the
+	 * owner must still release.
+	 */
+	acquire: (signal?: AbortSignal) => Promise<() => void>;
 	/** Rejects every queued waiter and refuses later claims; called at shutdown so no writer waits on a dead lock. */
 	close: () => void;
 }
 
 function shuttingDownError(): DomainError {
 	return new DomainError("internal", "Database write lock is closing", { code: "database.shutting_down" });
+}
+
+function writeLockAbortedError(): DomainError {
+	return new DomainError("internal", "Database write lock wait was aborted", { code: "database.write_lock_aborted" });
 }
 
 /**
@@ -36,7 +45,7 @@ function shuttingDownError(): DomainError {
 export function createWriteLock(): WriteLock {
 	let held = false;
 	let closed = false;
-	const waiters: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
+	const waiters: Array<{ grant: () => void; fail: (error: unknown) => void }> = [];
 
 	const makeRelease = (): (() => void) => {
 		let released = false;
@@ -46,7 +55,7 @@ export function createWriteLock(): WriteLock {
 			released = true;
 
 			const grantNext = waiters.shift();
-			if (grantNext) grantNext.resolve();
+			if (grantNext) grantNext.grant();
 			else held = false;
 		};
 	};
@@ -58,7 +67,8 @@ export function createWriteLock(): WriteLock {
 
 			return makeRelease();
 		},
-		acquire: async () => {
+		acquire: async (signal?: AbortSignal) => {
+			if (signal?.aborted) throw writeLockAbortedError();
 			if (closed) throw shuttingDownError();
 
 			if (!held && waiters.length === 0) {
@@ -68,7 +78,33 @@ export function createWriteLock(): WriteLock {
 			}
 
 			await new Promise<void>((resolve, reject) => {
-				waiters.push({ resolve, reject });
+				// `settled` makes the abort↔grant race atomic: grant and abort both
+				// run synchronously to completion, so whichever fires first wins and
+				// the loser is a no-op (an aborted waiter is spliced out before the
+				// release that would have granted it can run).
+				let settled = false;
+				const waiter = {
+					grant: (): void => {
+						settled = true;
+						signal?.removeEventListener("abort", onAbort);
+						resolve();
+					},
+					fail: (error: unknown): void => {
+						settled = true;
+						signal?.removeEventListener("abort", onAbort);
+						reject(error);
+					},
+				};
+				function onAbort(): void {
+					if (settled) return;
+					settled = true;
+
+					const index = waiters.indexOf(waiter);
+					if (index !== -1) waiters.splice(index, 1);
+					reject(writeLockAbortedError());
+				}
+				signal?.addEventListener("abort", onAbort, { once: true });
+				waiters.push(waiter);
 			});
 
 			return makeRelease();
@@ -77,13 +113,19 @@ export function createWriteLock(): WriteLock {
 			if (closed) return;
 			closed = true;
 
-			for (const waiter of waiters.splice(0)) waiter.reject(shuttingDownError());
+			for (const waiter of waiters.splice(0)) waiter.fail(shuttingDownError());
 		},
 	};
 }
 
-/** Client methods whose results are query builders bound to the transaction connection. */
-const BUILDER_METHODS: ReadonlySet<string> = new Set(["insert", "update", "delete", "select", "with"]);
+/**
+ * Client methods whose results are query builders bound to the transaction connection.
+ * `$with` is deliberately absent: its CTE is a plain SQL fragment (like a column
+ * or a `sql` template), not an executable builder — execution is guarded by the
+ * outer builder (`with`/`select`/…) that consumes it, and wrapping the fragment
+ * would break Drizzle's `instanceof` checks on it.
+ */
+const BUILDER_METHODS: ReadonlySet<string> = new Set(["insert", "update", "delete", "select", "selectDistinct", "$count", "with"]);
 
 function transactionClosedError(): DomainError {
 	return new DomainError("internal", "Database transaction is already closed", { code: "database.transaction_closed" });

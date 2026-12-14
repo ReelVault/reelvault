@@ -297,6 +297,35 @@ describe("DatabaseFactory transaction builders", () => {
 		expect(rows).toHaveLength(0);
 	});
 
+	test("a selectDistinct builder created inside a transaction refuses to execute after the transaction closes", async () => {
+		const value = `distinct-after-close-${crypto.randomUUID()}`;
+		let leakedBuilder: unknown;
+		await databaseFactory.transaction((tx) => {
+			leakedBuilder = tx.selectDistinct({ value: probe.value }).from(probe).where(eq(probe.value, value));
+
+			return Promise.resolve();
+		});
+
+		await expect((async () => await (leakedBuilder as PromiseLike<unknown>))()).rejects.toMatchObject({
+			category: "internal",
+			code: "database.transaction_closed",
+		});
+	});
+
+	test("a $count builder created inside a transaction refuses to execute after the transaction closes", async () => {
+		let leakedBuilder: unknown;
+		await databaseFactory.transaction((tx) => {
+			leakedBuilder = tx.$count(probe);
+
+			return Promise.resolve();
+		});
+
+		await expect((async () => await (leakedBuilder as PromiseLike<unknown>))()).rejects.toMatchObject({
+			category: "internal",
+			code: "database.transaction_closed",
+		});
+	});
+
 	test("a builder executed inside its transaction writes its row and returns it", async () => {
 		const value = `builder-inside-${crypto.randomUUID()}`;
 
@@ -310,6 +339,40 @@ describe("DatabaseFactory transaction builders", () => {
 		const rows = await databaseFactory.getClient().select().from(probe).where(eq(probe.value, value));
 		expect(rows).toHaveLength(1);
 		expect(rows[0]?.value).toBe(value);
+	});
+});
+
+describe("DatabaseFactory transaction CTEs", () => {
+	test("a with() builder over a transaction CTE refuses to execute after the transaction closes", async () => {
+		let leakedBuilder: unknown;
+		await databaseFactory.transaction((tx) => {
+			const cte = tx.$with("probeValues").as(tx.select({ value: probe.value }).from(probe));
+			leakedBuilder = tx.with(cte).select({ value: cte.value }).from(cte);
+
+			return Promise.resolve();
+		});
+
+		await expect((async () => await (leakedBuilder as PromiseLike<unknown>))()).rejects.toMatchObject({
+			category: "internal",
+			code: "database.transaction_closed",
+		});
+	});
+
+	test("a CTE built inside a transaction reads as a plain SQL fragment on the main client after it closes", async () => {
+		const value = `cte-fragment-${crypto.randomUUID()}`;
+		await client.insert(probe).values({ value });
+		let leakedCte: unknown;
+		await databaseFactory.transaction((tx) => {
+			leakedCte = tx.$with("probeValues").as(tx.select({ value: probe.value }).from(probe).where(eq(probe.value, value)));
+
+			return Promise.resolve();
+		});
+
+		type ProbeCte = ReturnType<ReturnType<DatabaseTransaction["$with"]>["as"]>;
+		const cte = leakedCte as ProbeCte;
+		const rows = await client.with(cte).select({ value: cte.value }).from(cte);
+
+		expect(rows.map((row) => row.value)).toEqual([value]);
 	});
 });
 
@@ -587,6 +650,98 @@ describe("write lock shutdown", () => {
 			await expect(waiting).rejects.toMatchObject({ category: "internal", code: "database.shutting_down" });
 			releaseHolder();
 			await expect(holder).rejects.toBe(boom);
+		} finally {
+			factory.shutdown();
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("write lock cancellation", () => {
+	test("an acquire with an already-aborted signal rejects without taking the lock", async () => {
+		const lock = createWriteLock();
+		const controller = new AbortController();
+		controller.abort();
+
+		await expect(lock.acquire(controller.signal)).rejects.toMatchObject({ category: "internal", code: "database.write_lock_aborted" });
+
+		const claim = lock.tryClaim();
+		expect(claim).not.toBeNull();
+		claim?.();
+	});
+
+	test("aborting a queued acquire removes it so the next waiter is granted the lock", async () => {
+		const lock = createWriteLock();
+		const releaseHolder = lock.tryClaim();
+		const controller = new AbortController();
+		const abortedWaiter = lock.acquire(controller.signal);
+		const nextWaiter = lock.acquire();
+
+		controller.abort();
+
+		await expect(abortedWaiter).rejects.toMatchObject({ category: "internal", code: "database.write_lock_aborted" });
+		releaseHolder?.();
+		const releaseNext = await nextWaiter;
+		releaseNext();
+
+		const claim = lock.tryClaim();
+		expect(claim).not.toBeNull();
+		claim?.();
+	});
+
+	test("aborting after the grant leaves the lock held until the owner releases it", async () => {
+		const lock = createWriteLock();
+		const releaseHolder = lock.tryClaim();
+		const controller = new AbortController();
+		const waiting = lock.acquire(controller.signal);
+
+		releaseHolder?.();
+		const release = await waiting;
+		controller.abort();
+
+		expect(lock.tryClaim()).toBeNull();
+		release();
+
+		const claim = lock.tryClaim();
+		expect(claim).not.toBeNull();
+		claim?.();
+	});
+
+	test("a transaction waiting for the write lock rejects when its signal aborts and never runs its callback", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "rv-lock-cancel-"));
+		const factory = new DatabaseFactory(join(dir, "test.sqlite"));
+
+		try {
+			let releaseHolder!: () => void;
+			const gate = new Promise<void>((resolve) => {
+				releaseHolder = resolve;
+			});
+			let markEntered!: () => void;
+			const entered = new Promise<void>((resolve) => {
+				markEntered = resolve;
+			});
+			const holder = factory.transaction(async () => {
+				markEntered();
+				await gate;
+			});
+			await entered;
+
+			const controller = new AbortController();
+			let callbackRan = false;
+			const waiting = factory.transaction(
+				() => {
+					callbackRan = true;
+
+					return Promise.resolve();
+				},
+				{ signal: controller.signal },
+			);
+			controller.abort();
+
+			await expect(waiting).rejects.toMatchObject({ category: "internal", code: "database.write_lock_aborted" });
+			expect(callbackRan).toBeFalse();
+			releaseHolder();
+			await holder;
 		} finally {
 			factory.shutdown();
 			await rm(dir, { recursive: true, force: true });

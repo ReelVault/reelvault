@@ -15,7 +15,7 @@ import { clamp } from "@/utils/math/math.utils";
 import { getTotalMemoryKiB } from "@/utils/memory/mem.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { MIGRATIONS_DIR } from "./constants/migrations.constants";
-import type { DatabaseTransaction, DatabaseType } from "./database.types";
+import type { DatabaseTransaction, DatabaseTransactionOptions, DatabaseType } from "./database.types";
 import { FTS_OPTIMIZE_INDEXES, needsFtsOptimize } from "./fts-optimize.utils";
 import { ensureFtsObjects } from "./query/fts.initializer";
 import { createQueuedWriteClient, createWriteLock, wrapClientByScope } from "./query/write-queue.utils";
@@ -531,7 +531,7 @@ export class DatabaseFactory {
 		this.queryLogger.resetStats();
 	}
 
-	async transaction<T>(callback: (tx: DatabaseTransaction) => Promise<T>, options: { immediate?: boolean } = {}): Promise<T> {
+	async transaction<T>(callback: (tx: DatabaseTransaction) => Promise<T>, options: DatabaseTransactionOptions = {}): Promise<T> {
 		const currentStore = this.currentTransaction();
 		// The callback client: transaction connection while its scope is open, and
 		// the queued main client (via `getClient()` with no open scope) after it
@@ -565,7 +565,7 @@ export class DatabaseFactory {
 		const scope: WriteScope = { open: true };
 		let releaseLock: (() => void) | undefined;
 		if (!holdsWriteLock) {
-			releaseLock = await this.writeLock.acquire();
+			releaseLock = await this.writeLock.acquire(options.signal);
 		}
 		try {
 			// Opening/configuring the transaction connection can throw (EMFILE,
