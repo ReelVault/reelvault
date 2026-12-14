@@ -273,12 +273,36 @@ export class PluginInstaller {
 			// so a failure up to here puts both packages back; the failed copy is dropped only after.
 			await this.lockfileStore.write(lockfile);
 		} catch (error) {
-			if (swapped) await rename(current, backup);
-			await rename(failed, current);
+			// Both packages go back independently: a failed first rename must not skip the second
+			// one or mask the error that sent the rollback here.
+			const restoreFailures: unknown[] = [];
+			if (swapped) {
+				try {
+					await rename(current, backup);
+				} catch (restoreError) {
+					restoreFailures.push(restoreError);
+				}
+			}
+			try {
+				await rename(failed, current);
+			} catch (restoreError) {
+				restoreFailures.push(restoreError);
+			}
+			if (restoreFailures.length > 0) {
+				throw new AggregateError(restoreFailures, "Plugin rollback failed and restoring the previous package also failed", {
+					cause: error,
+				});
+			}
 
 			throw error;
 		}
-		await removeTree(failed);
+		// The rollback has landed; removing the set-aside failed build is cleanup the startup
+		// reconciliation finishes, so its failure must not report a successful rollback as failed.
+		try {
+			await removeTree(failed);
+		} catch (cleanupError) {
+			logger.warn("Could not remove the failed plugin copy left by a rollback", { pluginId, directory: failed, error: cleanupError });
+		}
 
 		return restored;
 	}
@@ -360,8 +384,12 @@ export class PluginInstaller {
 		await this.recoverInterruptedRollbacks(lockfile, entries);
 		await this.recoverInterruptedUninstalls(lockfile, entries);
 
+		// Recovery may have failed to write a restored record, leaving the local lockfile ahead of
+		// the disk; the sweep decides from what the disk actually records.
+		const lockfileAfterRecovery = await this.lockfileStore.read();
+
 		const referencedBackups = new Set<string>();
-		for (const record of Object.values(lockfile.plugins)) {
+		for (const record of Object.values(lockfileAfterRecovery.plugins)) {
 			if (record.previous) referencedBackups.add(basename(record.previous.backupDirectory));
 		}
 
@@ -379,7 +407,7 @@ export class PluginInstaller {
 		await mapConcurrent(abandoned, verificationConcurrency(), async (entry) => {
 			const path = join(this.pluginsDirectory, entry.name);
 			try {
-				if (!(await this.isSweepableStagingEntry(entry, lockfile))) return;
+				if (!(await this.isSweepableStagingEntry(entry, lockfileAfterRecovery))) return;
 
 				const stats = await statWithTimeout(path);
 				if (Date.now() - stats.mtimeMs <= ABANDONED_STAGING_MAX_AGE_MS) return;
@@ -430,22 +458,21 @@ export class PluginInstaller {
 		}
 	}
 
-	/** Puts back a package a dead process moved aside for an uninstall whose lockfile write never landed. */
+	/**
+	 * Puts back a package a dead process moved aside for an uninstall whose lockfile write never
+	 * landed. When several set-aside copies of one plugin survived, the newest wins — like the
+	 * rollback recovery above — instead of whichever copy the directory listing returns first.
+	 */
 	private async recoverInterruptedUninstalls(lockfile: PluginLockfile, entries: DirectoryEntry[]): Promise<void> {
-		for (const entry of entries) {
-			if (!entry.isDirectory) continue;
-
-			const pluginId = stagingPluginId(entry.name, UNINSTALL_STAGING_PREFIX);
-			if (pluginId === undefined) continue;
-
-			const record = lockfile.plugins[pluginId];
-			// No record: the uninstall was committed before the stop, so the sweep below removes the copy.
-			if (!record) continue;
+		for (const [pluginId, record] of Object.entries(lockfile.plugins)) {
+			const candidates = entries.filter((entry) => entry.isDirectory && stagingPluginId(entry.name, UNINSTALL_STAGING_PREFIX) === pluginId);
+			if (candidates.length === 0) continue;
 
 			try {
 				const current = this.lockfileStore.resolveInstalledDirectory(pluginId, record);
 				if (await directoryExists(current)) continue;
 
+				const entry = await newestStagingEntry(this.pluginsDirectory, candidates);
 				await rename(join(this.pluginsDirectory, entry.name), current);
 				logger.warn("Restored a plugin package left aside by an interrupted uninstall", { pluginId, directory: entry.name });
 			} catch (error) {

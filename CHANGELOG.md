@@ -222,6 +222,9 @@
 - **An interrupted plugin upgrade no longer leaves an orphaned rollback copy behind** — staging folders in the plugins directory are reconciled at startup against the lockfile, while a rollback point the lockfile still references is kept.
 - **An interrupted plugin rollback no longer leaves the plugin without its folder or with a rollback that always fails** — a rollback that hits an error puts both packages back where they were, and a rollback interrupted by a server stop is finished or undone at startup, so the previous version is installed again or still available to roll back to.
 - **An interrupted plugin uninstall no longer brings the plugin back after a restart** — the package folder is moved aside before its record is dropped, so a stop in between leaves nothing for startup to load as a manually dropped plugin.
+- **A plugin rollback that fails while saving its record can be retried without restarting the server** — a failed lockfile write no longer leaves the server believing the rollback already happened, so the previous version stays available to roll back to and the next record write cannot cement a version that never reached disk.
+- **An interrupted plugin uninstall restores the right package copy after a restart** — when an older set-aside copy of the same plugin is still in the plugins folder, startup puts back the newest copy instead of whichever the folder listing happens to return first.
+- **A successful plugin rollback is no longer reported as failed when the replaced copy cannot be removed** — the restored previous version loads right away, and removing the set-aside copy is finished by the startup cleanup instead.
 
 ### Performance
 

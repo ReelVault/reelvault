@@ -57,7 +57,9 @@ export class PluginLockfileStore {
 		// in the same millisecond (an install right after another one) must not
 		// read as unchanged.
 		const signature = stats ? `${stats.size}:${stats.mtimeMs}` : "missing";
-		if (this.cached?.signature === signature) return this.cached.lockfile;
+		// Callers mutate the lockfile they read before writing it back, so every read hands out a
+		// copy: a write that never reaches disk must not leave the cache holding the caller's edits.
+		if (this.cached?.signature === signature) return structuredClone(this.cached.lockfile);
 
 		try {
 			const parsed: unknown = JSON.parse(await readFile(lockfilePath, "utf8"));
@@ -65,13 +67,13 @@ export class PluginLockfileStore {
 
 			this.cached = { signature, lockfile: parsed };
 
-			return parsed;
+			return structuredClone(parsed);
 		} catch (error) {
 			if (isMissingFile(error)) {
 				const empty: PluginLockfile = { version: LOCKFILE_VERSION, plugins: {} };
 				this.cached = { signature, lockfile: empty };
 
-				return empty;
+				return structuredClone(empty);
 			}
 
 			throw error;
@@ -79,9 +81,13 @@ export class PluginLockfileStore {
 	}
 
 	async write(lockfile: PluginLockfile): Promise<void> {
-		await writeFileAtomic(this.lockfilePath(), `${JSON.stringify(lockfile, null, 2)}\n`, { durable: true });
-		// The file changed — the next read takes it from disk again.
-		this.cached = undefined;
+		try {
+			await writeFileAtomic(this.lockfilePath(), `${JSON.stringify(lockfile, null, 2)}\n`, { durable: true });
+		} finally {
+			// The next read takes the file from disk again — also when this write failed before
+			// landing, so the cache can never describe a write the disk does not have.
+			this.cached = undefined;
+		}
 	}
 
 	async writeRecord(pluginId: string, record: InstalledPluginRecord, options: { replace: boolean }): Promise<void> {

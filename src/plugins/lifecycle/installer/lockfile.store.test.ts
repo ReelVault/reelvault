@@ -63,6 +63,17 @@ describe("PluginLockfileStore", () => {
 		expect((await store.read()).plugins["org.reelvault.a"]?.version).toBe("1.0.0");
 	});
 
+	test("a caller mutating the lockfile it read leaves the registry the next read returns unchanged", async () => {
+		await store.write({ version: 1, plugins: { "org.reelvault.a": createRecord("org.reelvault.a") } });
+		const read = await store.read();
+		const record = read.plugins["org.reelvault.a"];
+		if (!record) throw new Error("fixture record missing");
+		record.version = "9.9.9";
+		Reflect.deleteProperty(read.plugins, "org.reelvault.a");
+
+		await expect(store.read()).resolves.toEqual({ version: 1, plugins: { "org.reelvault.a": createRecord("org.reelvault.a") } });
+	});
+
 	test("writeRecord refuses to replace an installed plugin unless replace is set", async () => {
 		await store.writeRecord("org.reelvault.a", createRecord("org.reelvault.a"), { replace: false });
 
