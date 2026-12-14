@@ -18,6 +18,8 @@ Before you start any item:
 
 - **Download over Wi-Fi only.** The website control was removed in 1.7.0 because nothing consumed it: the server has no transfer policy, so the switch only stored itself in `localStorage`. Bring it back with a real policy: the server exposes whether transfers may run on the current connection (and the client's connection type where available), the download queue honours it, and the website/app preference drives it. Until then downloads always run whenever the server accepts them.
 
+- **Bulk metadata image refresh.** The website refreshes artwork one title at a time in a client loop because the server has no bulk-refresh for metadata (people, episodes and media already have one). Add the matching bulk route and let the client call it once.
+
 ## App performance on low-end TVs — items that need an SDK or API change (December 2026)
 
 Found while profiling the Android TV app on a 2 GB ARMv7 box. Each needs a server change and an SDK release before the app can use it.
