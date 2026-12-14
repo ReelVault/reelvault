@@ -178,6 +178,49 @@ describe("apiKeysService.rotate", () => {
 	});
 });
 
+describe("apiKeysService.rotate: update landing while streams are released", () => {
+	test("rotation answers with the name and expiry a parallel update landed while its streams were being released", async () => {
+		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
+		const realReplaceSecret = apiKeysRepository.replaceSecret;
+		const realFindById = apiKeysRepository.findById;
+		// This rotation's own swap is captured so the parallel update can land after it.
+		let ownSwap = false;
+		const replaceStub = stubMethod(apiKeysRepository, "replaceSecret", async (...args: Parameters<typeof realReplaceSecret>) => {
+			const replaced = await realReplaceSecret(...args);
+			if (replaced > 0) ownSwap = true;
+
+			return replaced;
+		});
+		// The first read after the swap still returns the pre-update row to the rotation; the
+		// parallel rename lands right after it, inside the window where streams are released.
+		let updateLanded = false;
+		const findStub = stubMethod(apiKeysRepository, "findById", async (...args: Parameters<typeof realFindById>) => {
+			if (ownSwap && !updateLanded) {
+				updateLanded = true;
+				const row = await realFindById(...args);
+				await apiKeysService.update(args[0], { name: "renamed-while-releasing", expiresAtDays: 30 });
+
+				return row;
+			}
+
+			return await realFindById(...args);
+		});
+
+		let rotated: Awaited<ReturnType<typeof apiKeysService.rotate>>;
+		try {
+			rotated = await apiKeysService.rotate(created.id);
+		} finally {
+			findStub.restore();
+			replaceStub.restore();
+		}
+
+		const stored = await apiKeysRepository.findById(created.id);
+		expect(rotated.name).toBe("renamed-while-releasing");
+		expect(rotated.expiresAt).toBe(stored?.expiresAt?.toISOString() ?? null);
+		expect((await apiKeysService.authenticate(rotated.key))?.user.id).toBe("user-1");
+	});
+});
+
 describe("apiKeysService.rotate: interleaved rotation", () => {
 	test("a rotation superseded while its answer is still being built refuses with api_key.rotation_conflict and returns no dead secret", async () => {
 		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });

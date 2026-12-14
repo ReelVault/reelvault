@@ -151,10 +151,10 @@ class ApiKeysService {
 		}
 
 		// The CAS guards only the secret columns; a parallel rename or expiry change landed in the
-		// database without touching them. Answer with the row as it stands now, like `update` does,
-		// instead of the snapshot this rotation read. A revocation landing here leaves nothing to
-		// answer with, so it is refused like the CAS-miss revocation above.
-		const after = await this.requireRow(id);
+		// database without touching them. A revocation landing here leaves nothing to rotate, so it
+		// is refused like the CAS-miss revocation above, before any side effect runs. The answer
+		// itself is built from the row read after the streams are released below, like `update`.
+		await this.requireRow(id);
 
 		authenticateCache.clear();
 		realtimeService.disconnectApiKey(id);
@@ -182,11 +182,11 @@ class ApiKeysService {
 
 		return toApiKeyCreated({
 			id,
-			name: after.name,
+			name: current.name,
 			keyPrefix,
-			scope: toScope(after.scope),
-			expiresAt: after.expiresAt,
-			createdAt: after.createdAt,
+			scope: toScope(current.scope),
+			expiresAt: current.expiresAt,
+			createdAt: current.createdAt,
 			key: rawKey,
 		});
 	}
