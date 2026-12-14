@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import {
+	currentPluginRequestContext,
+	type PluginRequestContext,
+	runWithPluginRequestContext,
+} from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { pluginAccessBus } from "./plugin.access";
 
 const PLUGIN_IDS = ["org.example.access", "org.example.broken", "org.example.slow"];
@@ -129,6 +134,37 @@ describe("plugin access bus", () => {
 		await expect(pluginAccessBus.check({ userId: "user-1", resource: "stream", action: "play" })).resolves.toBeUndefined();
 
 		expect(seen).toEqual({ userId: "user-1", resource: "stream", action: "play" });
+	});
+});
+
+describe("plugin access bus request context", () => {
+	test("does not expose the calling route's plugin request context to a policy", async () => {
+		const routeContext: PluginRequestContext = {
+			pluginId: "org.example.caller-route",
+			user: { id: "user-1", role: "user" },
+			profileId: "profile-1",
+			isPublic: false,
+		};
+		const seen: Array<string | undefined> = [];
+		pluginAccessBus.register("org.example.access", {
+			id: "observer",
+			beforeAccess: async () => {
+				seen.push(currentPluginRequestContext()?.pluginId);
+				await Promise.resolve();
+				seen.push(currentPluginRequestContext()?.pluginId);
+
+				return undefined;
+			},
+		});
+
+		const contextAfterCheck = await runWithPluginRequestContext(routeContext, async () => {
+			await expect(pluginAccessBus.check({ userId: "user-1", resource: "stream", action: "play" })).resolves.toBeUndefined();
+
+			return currentPluginRequestContext()?.pluginId;
+		});
+
+		expect(seen).toEqual([undefined, undefined]);
+		expect(contextAfterCheck).toBe("org.example.caller-route");
 	});
 });
 

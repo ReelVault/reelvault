@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import {
+	currentPluginRequestContext,
+	type PluginRequestContext,
+	runWithPluginRequestContext,
+} from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { pluginPlaybackBus } from "./plugin.playback";
 
 const context = { sessionId: "session-1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" };
@@ -120,5 +125,37 @@ describe("plugin playback authorization", () => {
 		pluginPlaybackBus.offPlugin("org.example.guard");
 
 		await expect(pluginPlaybackBus.authorize(context)).resolves.toBeUndefined();
+	});
+});
+
+describe("plugin playback authorization request context", () => {
+	test("does not expose the calling route's plugin request context to an authorizer", async () => {
+		registered.push("org.example.guard");
+		const routeContext: PluginRequestContext = {
+			pluginId: "org.example.caller-route",
+			user: { id: "user-1", role: "user" },
+			profileId: "profile-1",
+			isPublic: false,
+		};
+		const seen: Array<string | undefined> = [];
+		pluginPlaybackBus.register("org.example.guard", {
+			authorize: async () => {
+				seen.push(currentPluginRequestContext()?.pluginId);
+				await Promise.resolve();
+				seen.push(currentPluginRequestContext()?.pluginId);
+
+				return { allowed: true };
+			},
+			terminate: async () => true,
+		});
+
+		const contextAfterAuthorize = await runWithPluginRequestContext(routeContext, async () => {
+			await expect(pluginPlaybackBus.authorize(context)).resolves.toBeUndefined();
+
+			return currentPluginRequestContext()?.pluginId;
+		});
+
+		expect(seen).toEqual([undefined, undefined]);
+		expect(contextAfterAuthorize).toBe("org.example.caller-route");
 	});
 });

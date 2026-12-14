@@ -9,6 +9,7 @@ import type {
 	PluginAuthProvider,
 	PluginAuthResult,
 } from "@reelvault/sdk/plugin";
+import { runWithoutPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { raceWithAbort, withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -235,7 +236,9 @@ class PluginAuthProviderBus {
 	): Promise<unknown> {
 		return await raceWithAbort(
 			withTimeout(
-				Promise.resolve().then(() => run(registration.provider)),
+				// A provider is not the caller's plugin route: it runs without that
+				// route's request context, like event and hook handlers.
+				Promise.resolve().then(() => runWithoutPluginRequestContext(() => run(registration.provider))),
 				timeoutMs,
 				`Plugin auth ${operation} ${registration.provider.id}`,
 			).catch(() => {

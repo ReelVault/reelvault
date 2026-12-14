@@ -11,6 +11,7 @@ import {
 	PluginOperationRejection,
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
+import { runWithoutPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -229,7 +230,16 @@ export class PluginOperationBus {
 		return {
 			pluginId,
 			priority: priority ?? 100,
-			run: (input) => withTimeoutIfThenable(handler(input), this.timeoutMs, `Plugin operation ${id} before`),
+			// Operation handlers are not the caller's plugin route: they run without
+			// that route's request context, like event and hook handlers. For
+			// `around`, the handler's `next()` runs inside this same context-free
+			// continuation, so downstream handlers and core inherit no context either.
+			run: (input) =>
+				withTimeoutIfThenable(
+					runWithoutPluginRequestContext(() => handler(input)),
+					this.timeoutMs,
+					`Plugin operation ${id} before`,
+				),
 		};
 	}
 
@@ -242,7 +252,12 @@ export class PluginOperationBus {
 		return {
 			pluginId,
 			priority: priority ?? 100,
-			run: (input, output) => withTimeoutIfThenable(handler(input, output), this.timeoutMs, `Plugin operation ${id} after`),
+			run: (input, output) =>
+				withTimeoutIfThenable(
+					runWithoutPluginRequestContext(() => handler(input, output)),
+					this.timeoutMs,
+					`Plugin operation ${id} after`,
+				),
 		};
 	}
 
@@ -255,7 +270,12 @@ export class PluginOperationBus {
 		return {
 			pluginId,
 			priority: priority ?? 100,
-			run: (input, next) => withTimeoutIfThenable(handler(input, next), this.timeoutMs, `Plugin operation ${id} around`),
+			run: (input, next) =>
+				withTimeoutIfThenable(
+					runWithoutPluginRequestContext(() => handler(input, next)),
+					this.timeoutMs,
+					`Plugin operation ${id} around`,
+				),
 		};
 	}
 

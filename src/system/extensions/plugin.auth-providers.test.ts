@@ -6,6 +6,11 @@ import type {
 	PluginAuthMethod,
 	PluginAuthProvider,
 } from "@reelvault/sdk/plugin";
+import {
+	currentPluginRequestContext,
+	type PluginRequestContext,
+	runWithPluginRequestContext,
+} from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pluginAuthProviderBus } from "./plugin.auth-providers";
@@ -210,6 +215,34 @@ describe("plugin auth provider calls", () => {
 		);
 
 		await expect(pluginAuthProviderBus.authenticate("broken", { username: "alice", password: "pw" }, 1000)).resolves.toBeNull();
+	});
+
+	test("does not expose the calling route's plugin request context to a provider", async () => {
+		const routeContext: PluginRequestContext = {
+			pluginId: PLUGIN_A,
+			user: { id: "user-1", role: "user" },
+			profileId: "profile-1",
+			isPublic: false,
+		};
+		const seen: Array<string | undefined> = [];
+		pluginAuthProviderBus.register(
+			PLUGIN_A,
+			passwordProvider("ldap", async () => {
+				seen.push(currentPluginRequestContext()?.pluginId);
+				await Promise.resolve();
+				seen.push(currentPluginRequestContext()?.pluginId);
+
+				return { externalId: "ext-1", email: "user@example.com" };
+			}),
+		);
+
+		const result = await runWithPluginRequestContext(
+			routeContext,
+			async () => await pluginAuthProviderBus.authenticate("ldap", { username: "alice", password: "pw" }, 1000),
+		);
+
+		expect(result).toEqual({ externalId: "ext-1", email: "user@example.com" });
+		expect(seen).toEqual([undefined, undefined]);
 	});
 
 	test("stops waiting when the caller aborts", async () => {

@@ -19,11 +19,12 @@ export function runWithPluginRequestContext<T>(context: PluginRequestContext, ru
 }
 
 /**
- * Runs `run` with no plugin request context. Plugin event and hook handlers
- * are not the plugin's HTTP route, so they must not inherit the caller's
- * route context — continuations they start (including detached ones that
- * outlive the route) would otherwise keep reading request-bound capabilities
- * such as watch history.
+ * Runs `run` with no plugin request context. Plugin handlers invoked through
+ * the buses (events, hooks, access policies, playback authorizers, operation
+ * contributions, auth providers) are not the calling plugin's HTTP route, so
+ * they must not inherit the caller's route context — continuations they start
+ * (including detached ones that outlive the route) would otherwise keep
+ * reading request-bound capabilities such as watch history.
  */
 export function runWithoutPluginRequestContext<T>(run: () => T): T {
 	return pluginRequestContextStore.exit(run);

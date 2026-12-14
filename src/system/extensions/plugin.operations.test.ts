@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import type { UniversalSearchResponse } from "@reelvault/sdk/common";
 import { PluginOperationRejection, rejectPluginOperation, type SearchOperationInput } from "@reelvault/sdk/plugin";
+import {
+	currentPluginRequestContext,
+	type PluginRequestContext,
+	runWithPluginRequestContext,
+} from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { PluginOperationBus } from "./plugin.operations";
 
@@ -503,6 +508,74 @@ test("isolates an ordinary handler failure without running core twice", async ()
 
 	expect(coreCalls).toBe(1);
 	expect(result.total).toBe(7);
+});
+
+test("does not expose the calling route's plugin request context to before, around, after or core", async () => {
+	const bus = new PluginOperationBus();
+	const routeContext: PluginRequestContext = {
+		pluginId: "org.example.caller-route",
+		user: { id: "user-1", role: "user" },
+		profileId: "profile-1",
+		isPublic: false,
+	};
+	const seen: Record<string, Array<string | undefined>> = { before: [], around: [], core: [], after: [] };
+	const record = (phase: string) => {
+		seen[phase]?.push(currentPluginRequestContext()?.pluginId);
+	};
+	bus.register({
+		pluginId: "observer",
+		id: "search.query",
+		phase: "before",
+		handler: async (_value) => {
+			record("before");
+			await Promise.resolve();
+			record("before");
+
+			return undefined;
+		},
+	});
+	bus.register({
+		pluginId: "observer",
+		id: "search.query",
+		phase: "around",
+		handler: async (_value, next) => {
+			record("around");
+			const result = await next();
+			record("around");
+
+			return result;
+		},
+	});
+	bus.register({
+		pluginId: "observer",
+		id: "search.query",
+		phase: "after",
+		handler: async () => {
+			record("after");
+			await Promise.resolve();
+			record("after");
+
+			return undefined;
+		},
+	});
+
+	const contextAfterRun = await runWithPluginRequestContext(routeContext, async () => {
+		await bus.run("search.query", input, async (value) => {
+			record("core");
+
+			return await core(value);
+		});
+
+		return currentPluginRequestContext()?.pluginId;
+	});
+
+	expect(seen).toEqual({
+		before: [undefined, undefined],
+		around: [undefined, undefined],
+		core: [undefined],
+		after: [undefined, undefined],
+	});
+	expect(contextAfterRun).toBe("org.example.caller-route");
 });
 
 test("refuses a second contribution from one plugin in the same phase", () => {

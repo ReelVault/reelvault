@@ -1,5 +1,6 @@
 import type { PluginPlaybackAuthorizationContext, PluginPlaybackAuthorizationResult } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
+import { runWithoutPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -60,8 +61,10 @@ class PluginPlaybackBus {
 		context: PluginPlaybackAuthorizationContext,
 	): Promise<{ allowed: boolean; code?: string | undefined }> {
 		try {
+			// An authorizer is not the caller's plugin route: it runs without that
+			// route's request context, like event and hook handlers.
 			return await withTimeoutIfThenable(
-				authorization.authorize(structuredClone(context)),
+				runWithoutPluginRequestContext(() => authorization.authorize(structuredClone(context))),
 				serverConfig.plugins.runtime.accessPolicyTimeoutMs,
 				`Plugin playback authorization ${pluginId}`,
 			);

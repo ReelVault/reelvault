@@ -1,5 +1,6 @@
 import type { PluginAccessContext, PluginAccessDenial, PluginAccessPolicy } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
+import { runWithoutPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -44,8 +45,10 @@ class PluginAccessBus {
 				try {
 					// withTimeoutIfThenable returns a Promise only for a thenable handler
 					// result; a sync handler's denial can be used without suspending.
+					// A policy is not the caller's plugin route: it runs without that
+					// route's request context, like event and hook handlers.
 					const result = withTimeoutIfThenable(
-						policy.beforeAccess(frozenContext),
+						runWithoutPluginRequestContext(() => policy.beforeAccess(frozenContext)),
 						serverConfig.plugins.runtime.accessPolicyTimeoutMs,
 						"Plugin access policy",
 					);
