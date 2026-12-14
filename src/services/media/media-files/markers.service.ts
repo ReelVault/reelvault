@@ -2,6 +2,7 @@ import type { CreateMediaMarker, MediaMarker, MediaMarkerFilters } from "@reelva
 import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.mapper";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import {
@@ -40,15 +41,21 @@ export async function importMarkers(text: string, context?: AdminAuditContext): 
 		const grouped = groupMarkersByMediaFile(parseMarkersNdjson(text));
 		const mediaFileIds = [...grouped.keys()];
 
-		const existing = await mediaRepository.findExistingIds(mediaFileIds);
-		const missing = mediaFileIds.find((mediaFileId) => !existing.has(mediaFileId));
-		if (missing !== undefined) {
-			throw new DomainError("validation", `The marker import names an unknown media file: ${missing}`, {
-				code: "media.markers_import_unknown_file",
-				params: { mediaFileId: missing },
-			});
-		}
-		const snapshots = await mediaMarkersRepository.replaceMarkersForMediaFiles(grouped);
+		const snapshots = await unitOfWorkRepository.run(
+			async (tx) => {
+				const existing = await mediaRepository.findExistingIds(mediaFileIds, tx);
+				const missing = mediaFileIds.find((mediaFileId) => !existing.has(mediaFileId));
+				if (missing !== undefined) {
+					throw new DomainError("validation", `The marker import names an unknown media file: ${missing}`, {
+						code: "media.markers_import_unknown_file",
+						params: { mediaFileId: missing },
+					});
+				}
+
+				return await mediaMarkersRepository.replaceMarkersForMediaFiles(grouped, undefined, tx);
+			},
+			{ immediate: true },
+		);
 		let markers = 0;
 		for (const [mediaFileId, items] of grouped) {
 			markers += items.length;
@@ -83,12 +90,17 @@ export async function setMarkers(
 				code: "media_file.marker_range_invalid",
 			});
 
-		const [mediaFileExists, before] = await Promise.all([
-			mediaRepository.isExists({ primaryId: mediaFileId }),
-			mediaMarkersRepository.findByMediaFileId(mediaFileId),
-		]);
-		assertExists(mediaFileExists, "MediaFile", mediaFileId);
-		const saved = await mediaMarkersRepository.replaceMarkersForMediaFile(mediaFileId, markers);
+		const { before, saved } = await unitOfWorkRepository.run(
+			async (tx) => {
+				const mediaFileExists = await mediaRepository.isExists({ primaryId: mediaFileId, tx });
+				assertExists(mediaFileExists, "MediaFile", mediaFileId);
+				const previous = await mediaMarkersRepository.findByMediaFileId(mediaFileId, tx);
+				const replaced = await mediaMarkersRepository.replaceMarkersForMediaFile(mediaFileId, markers, undefined, tx);
+
+				return { before: previous, saved: replaced };
+			},
+			{ immediate: true },
+		);
 		const after = saved.map((item) => toPublicMarker(item));
 
 		recordAuditSafe(

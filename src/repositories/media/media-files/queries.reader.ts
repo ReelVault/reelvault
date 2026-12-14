@@ -304,8 +304,8 @@ export async function findPathsByIds(ids: readonly string[]): Promise<Map<string
 }
 
 /** Which of the ids exist as media files — one read for bulk prechecks (chunked like every id list). */
-export async function findExistingIds(ids: readonly string[]): Promise<Set<string>> {
-	return await mediaFiles.findExistingIds(ids);
+export async function findExistingIds(ids: readonly string[], tx?: DatabaseTransaction): Promise<Set<string>> {
+	return await mediaFiles.findExistingIds(ids, { tx });
 }
 
 /**

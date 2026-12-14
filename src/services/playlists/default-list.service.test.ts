@@ -79,6 +79,14 @@ test("bulk add refuses the whole batch when a title is unknown", async () => {
 	expect(await selectPlaylistItems(db.client())).toEqual([]);
 });
 
+test("bulk add refuses the whole batch when a title is hidden by the profile rating policy", async () => {
+	await expect(defaultListService.bulkAdd("profile-kids", ["movie-g", "movie-r"])).rejects.toMatchObject({
+		category: "not_found",
+		code: "entity.not_found",
+	});
+	expect(await selectPlaylistItems(db.client())).toEqual([]);
+});
+
 test("clear empties the default list but keeps the list itself", async () => {
 	const list = await defaultListService.get("profile-adult");
 	await defaultListService.bulkAdd("profile-adult", ["movie-g", "movie-r"]);

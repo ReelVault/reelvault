@@ -110,6 +110,61 @@ test("a parked primed batch does not run when another lane requests the same tit
 	expect(runs).toEqual(["images:images"]);
 });
 
+test("a request claims a primed batch parked ahead of another lane's run and unions its scope", async () => {
+	const coordinator = new RefreshCoordinator();
+	const runs: string[] = [];
+	coordinator.prime(
+		"m1",
+		"all",
+		(scope) => {
+			runs.push(`primed:${scope}`);
+			return Promise.resolve();
+		},
+		"refresh",
+	);
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const other = coordinator.request("m1", "images", async (scope) => {
+		runs.push(`other:start:${scope}`);
+		await gate;
+		runs.push(`other:end:${scope}`);
+
+		return scope;
+	});
+	await Promise.resolve();
+	expect(runs).toEqual(["other:start:images"]);
+
+	const refresh = coordinator.request(
+		"m1",
+		"images",
+		(scope) => {
+			runs.push(`refresh:${scope}`);
+			return Promise.resolve(scope);
+		},
+		"refresh",
+	);
+	release();
+
+	await expect(other).resolves.toBe("images");
+	await expect(refresh).resolves.toBe("all");
+	await sleep(0);
+	expect(runs).toEqual(["other:start:images", "other:end:images", "refresh:all"]);
+
+	const fresh = coordinator.request(
+		"m1",
+		"images",
+		(scope) => {
+			runs.push(`fresh:${scope}`);
+			return Promise.resolve(scope);
+		},
+		"refresh",
+	);
+	await expect(fresh).resolves.toBe("images");
+	expect(runs).toEqual(["other:start:images", "other:end:images", "refresh:all", "fresh:images"]);
+});
+
 test("unprime drops the batch primed behind a cancelled job so a later request starts fresh", async () => {
 	const coordinator = new RefreshCoordinator();
 	const runs: string[] = [];

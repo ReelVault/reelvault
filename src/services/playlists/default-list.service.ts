@@ -131,22 +131,24 @@ export async function bulkAddToDefaultList(
 ): Promise<DefaultListBulkResponse> {
 	assertProfileId(profileId);
 	const ids = unique(metadataIds);
-	// awaits: sequential — a failed existence or rating check stops the batch before any write
-	await assertMetadataExists(ids);
-	await assertTitlesAllowedForProfile(profileId, ids);
 
-	const outcome = await unitOfWorkRepository.run(async (tx) => {
-		const playlist = await playlistsRepository.ensureDefaultForProfile(profileId, tx);
-		const now = new Date();
-		const start = await playlistItemsRepository.nextPosition(playlist.id, tx);
-		const inserted = await playlistItemsRepository.insertManyIgnoringDuplicates(
-			ids.map((metadataId, index) => ({ playlistId: playlist.id, metadataId, position: start + index, addedAt: now })),
-			tx,
-		);
-		if (inserted.length > 0) await playlistsRepository.update(playlist.id, { updatedAt: now }, tx);
+	const outcome = await unitOfWorkRepository.run(
+		async (tx) => {
+			await assertMetadataExists(ids, tx);
+			await assertTitlesAllowedForProfile(profileId, ids, tx);
+			const playlist = await playlistsRepository.ensureDefaultForProfile(profileId, tx);
+			const now = new Date();
+			const start = await playlistItemsRepository.nextPosition(playlist.id, tx);
+			const inserted = await playlistItemsRepository.insertManyIgnoringDuplicates(
+				ids.map((metadataId, index) => ({ playlistId: playlist.id, metadataId, position: start + index, addedAt: now })),
+				tx,
+			);
+			if (inserted.length > 0) await playlistsRepository.update(playlist.id, { updatedAt: now }, tx);
 
-		return { insertedIds: inserted.map((row) => row.metadataId), playlistId: playlist.id };
-	});
+			return { insertedIds: inserted.map((row) => row.metadataId), playlistId: playlist.id };
+		},
+		{ immediate: true },
+	);
 
 	if (outcome.insertedIds.length > 0) {
 		invalidateProfileCaches(profileId);

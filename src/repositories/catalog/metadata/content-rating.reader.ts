@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 
 export interface RatedCardKey {
@@ -13,7 +14,10 @@ export interface RatedCardKey {
  * episode cards carry episode ids, so their ceiling is the parent show's rating.
  * Missing ids stay absent from the map and are handled as unrated by the policy.
  */
-export async function findCardContentRatings(cards: readonly RatedCardKey[]): Promise<Map<string, string | null>> {
+export async function findCardContentRatings(
+	cards: readonly RatedCardKey[],
+	tx?: DatabaseTransaction,
+): Promise<Map<string, string | null>> {
 	const movieIds = cards.filter((card) => card.type === "movie").map((card) => card.id);
 	const episodeIds = cards.filter((card) => card.type === "episode").map((card) => card.id);
 	const ratings = new Map<string, string | null>();
@@ -22,7 +26,7 @@ export async function findCardContentRatings(cards: readonly RatedCardKey[]): Pr
 		movieIds,
 		async (ids) =>
 			await databaseFactory
-				.getClient()
+				.getClient({ tx })
 				.select({ id: schema.metadata.id, contentRating: schema.metadata.contentRating })
 				.from(schema.metadata)
 				.where(inArray(schema.metadata.id, ids)),
@@ -33,7 +37,7 @@ export async function findCardContentRatings(cards: readonly RatedCardKey[]): Pr
 		episodeIds,
 		async (ids) =>
 			await databaseFactory
-				.getClient()
+				.getClient({ tx })
 				.select({ id: schema.episodes.id, contentRating: schema.metadata.contentRating })
 				.from(schema.episodes)
 				.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))

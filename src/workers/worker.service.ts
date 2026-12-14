@@ -18,6 +18,7 @@ import { WorkerQueueService } from "./core/worker-queue.service";
 import { WorkerRegistryService } from "./core/worker-registry.service";
 import { type WorkerSchedulerService, workerSchedulerService } from "./core/worker-scheduler.service";
 import { WorkerWatchdogService } from "./core/worker-watchdog.service";
+import { clearPrimedForCancelledPending } from "./utils/metadata-refresh-cancel.utils";
 import type { TerminalPurgeRequest } from "./utils/worker-purge.utils";
 import { toJobContract } from "./utils/worker-stats.mapper";
 import type { WorkerOperationJobsQuery } from "./worker.types";
@@ -128,6 +129,9 @@ class WorkerService {
 			await this.cancelAllPending(workerId);
 		} catch (error) {
 			this.logger.error("Failed to cancel pending jobs", error, { workerId });
+		} finally {
+			// The aborted running handler throws before claiming its primed batch.
+			clearPrimedForCancelledPending(workerId);
 		}
 
 		return true;

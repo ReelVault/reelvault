@@ -76,6 +76,27 @@ describe("MediaService marker import", () => {
 		expect(await markersOf(fileB)).toEqual([]);
 	});
 
+	test("refuses to replace markers for a media file that does not exist and keeps other markers", async () => {
+		const { fileA } = await seedTwoFiles();
+		await insertMediaMarkers(db.client(), {
+			id: "old-marker",
+			mediaFileId: fileA,
+			type: "recap",
+			startSeconds: 1,
+			endSeconds: 2,
+			source: "manual",
+		});
+
+		await expect(
+			mediaService.setMarkers("file-missing", [{ type: "intro", startSeconds: 0, endSeconds: 10, source: "manual" }]),
+		).rejects.toMatchObject({
+			category: "not_found",
+			code: "entity.not_found",
+		});
+
+		expect(await markersOf(fileA)).toEqual([["recap", 1, 2]]);
+	});
+
 	test("refuses the whole import when a named file does not exist, and writes no marker", async () => {
 		const { fileA } = await seedTwoFiles();
 

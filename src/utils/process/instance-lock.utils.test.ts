@@ -60,6 +60,34 @@ describe("acquireInstanceLock", () => {
 		expect(await readFile(lockPath, "utf8")).toBe("4242\n");
 	});
 
+	test("two processes racing to take over a stale lock leave exactly one holder", async () => {
+		const lockPath = await createLockPath();
+		await writeFile(lockPath, "31337\n");
+		let nested = false;
+
+		expect(() =>
+			acquireInstanceLock(lockPath, {
+				pid: 4242,
+				isProcessAlive: (pid) => {
+					if (pid === 31337 && !nested) {
+						nested = true;
+						acquireInstanceLock(lockPath, { pid: 5252, isProcessAlive: (innerPid) => innerPid === 5252 });
+					}
+
+					return pid === 5252;
+				},
+			}),
+		).toThrow(
+			expect.objectContaining({
+				category: "conflict",
+				code: "instance.already_running",
+				params: { pid: 5252, lockPath },
+			}),
+		);
+		expect(nested).toBe(true);
+		expect(await readFile(lockPath, "utf8")).toBe("5252\n");
+	});
+
 	test("starts after a crashed process left its pid behind without releasing", async () => {
 		const lockPath = await createLockPath();
 		// The crashed instance: acquired, then died without a graceful release.

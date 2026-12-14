@@ -3,7 +3,7 @@ import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
-import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
+import type { CancelledClaimJob, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import {
 	ACTIVE_JOB_STATUSES,
 	applyOperationCounts,
@@ -48,15 +48,22 @@ export async function cancelPending(id: string, tx?: DatabaseTransaction): Promi
  * update per affected operation. The old per-row recursion issued a query per
  * dependent and could stall the event loop for seconds on large operations.
  */
-export async function cascadeCancel(tx: DatabaseTransaction, parentIds: string[], now: Date): Promise<void> {
+export async function cascadeCancel(tx: DatabaseTransaction, parentIds: string[], now: Date): Promise<CancelledClaimJob[]> {
 	let frontier = parentIds;
 	const visited = new Set<string>(parentIds);
-	const affected: Array<{ id: string; operationId: string | null }> = [];
+	const affected: CancelledClaimJob[] = [];
 
 	while (frontier.length > 0) {
 		const dependents = await mapChunked(frontier, (chunkIds) =>
 			tx
-				.select({ id: items.id, operationId: items.operationId })
+				.select({
+					id: items.id,
+					operationId: items.operationId,
+					workerId: items.workerId,
+					dedupeKey: items.dedupeKey,
+					referenceId: items.referenceId,
+					data: items.data,
+				})
 				.from(items)
 				.where(and(inArray(items.dependsOnJobId, chunkIds), eq(items.status, "pending"))),
 		);
@@ -72,7 +79,7 @@ export async function cascadeCancel(tx: DatabaseTransaction, parentIds: string[]
 		frontier = next.map((dependent) => dependent.id);
 	}
 
-	if (affected.length === 0) return;
+	if (affected.length === 0) return [];
 
 	// A diamond-shaped dependency graph reaches a job from two levels; the UPDATE
 	// runs once, so count each id once as well.
@@ -96,6 +103,8 @@ export async function cascadeCancel(tx: DatabaseTransaction, parentIds: string[]
 	await applyOperationCounts(toOperationCounts(uniqueAffected), (operationId, amount) =>
 		workerOperationRepository.markPendingJobsCancelled(operationId, now, tx, amount),
 	);
+
+	return uniqueAffected;
 }
 
 /**
@@ -105,24 +114,31 @@ export async function cascadeCancel(tx: DatabaseTransaction, parentIds: string[]
  * A root that is also a dependent of another root transitions and counts
  * exactly once, in the root UPDATE, never again in the cascade.
  */
-export async function cancelPendingIds(ids: readonly string[], tx: DatabaseTransaction, now: Date): Promise<void> {
-	if (ids.length === 0) return;
+export async function cancelPendingIds(ids: readonly string[], tx: DatabaseTransaction, now: Date): Promise<CancelledClaimJob[]> {
+	if (ids.length === 0) return [];
 
-	const updated: Array<{ id: string; operationId: string | null }> = [];
+	const updated: CancelledClaimJob[] = [];
 	await forEachChunked(ids, async (chunkIds) => {
 		const rows = await tx
 			.update(items)
 			.set({ status: "cancelled", completedAt: now, updatedAt: now })
 			.where(and(inArray(items.id, chunkIds), eq(items.status, "pending")))
-			.returning({ id: items.id, operationId: items.operationId });
+			.returning({
+				id: items.id,
+				operationId: items.operationId,
+				workerId: items.workerId,
+				dedupeKey: items.dedupeKey,
+				referenceId: items.referenceId,
+				data: items.data,
+			});
 		updated.push(...rows);
 	});
 
-	if (updated.length === 0) return;
+	if (updated.length === 0) return [];
 
 	// The cascade runs before the root counters, as in cancelPendingWhere:
 	// both steps settle the rows transitioned above, in that order.
-	await cascadeCancel(
+	const cascaded = await cascadeCancel(
 		tx,
 		updated.map((row) => row.id),
 		now,
@@ -130,6 +146,8 @@ export async function cancelPendingIds(ids: readonly string[], tx: DatabaseTrans
 	await applyOperationCounts(toOperationCounts(updated), (operationId, amount) =>
 		workerOperationRepository.markPendingJobsCancelled(operationId, now, tx, amount),
 	);
+
+	return [...updated, ...cascaded];
 }
 
 export async function cancelRunning(id: string, claimToken?: string): Promise<boolean> {

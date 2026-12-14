@@ -212,6 +212,53 @@ test("a restore on Windows writes a batch helper that swaps the database and cop
 	expect(await readFile(`${layout.markerPath}.failed`, "utf8")).toBe('{"outcome":"failed"}\n');
 });
 
+function expectedSwapDirLines(name: string, dirIndex: number): string[] {
+	const label = `0_${dirIndex}`;
+	const pending = `%ROOT%\\.update-pending\\ReelVault\\${name}`;
+	const previous = `%ROOT%\\.previous\\${name}`;
+	const live = `%ROOT%\\${name}`;
+	const discarded = `%ROOT%\\.update-discard\\${name}`;
+
+	return [
+		`if not exist "${pending}" goto swap_next_${label}`,
+		`if exist "${previous}" goto swap_keep_${label}`,
+		`goto swap_move_live_${label}`,
+		`:swap_keep_${label}`,
+		`if exist "${discarded}" rmdir /s /q "${discarded}"`,
+		`if exist "${discarded}" goto swap_fail_0`,
+		String.raw`if not exist "%ROOT%\.update-discard" mkdir "%ROOT%\.update-discard"`,
+		String.raw`if not exist "%ROOT%\.update-discard" goto swap_fail_0`,
+		`move "${previous}" "${discarded}" >NUL`,
+		"if errorlevel 1 goto swap_fail_0",
+		`:swap_move_live_${label}`,
+		`if not exist "${live}" goto swap_move_pending_${label}`,
+		`move "${live}" "${previous}" >NUL`,
+		"if errorlevel 1 goto swap_fail_0",
+		`:swap_move_pending_${label}`,
+		`move "${pending}" "${live}" >NUL`,
+		"if errorlevel 1 goto swap_fail_0",
+		`:swap_next_${label}`,
+	];
+}
+
+function expectedRollbackDirLines(name: string, dirIndex: number): string[] {
+	const label = `0_${dirIndex}`;
+	const previous = `%ROOT%\\.previous\\${name}`;
+	const live = `%ROOT%\\${name}`;
+	const discarded = `%ROOT%\\.update-discard\\${name}`;
+
+	return [
+		`if not exist "${previous}" goto rollback_next_${label}`,
+		`if not exist "${live}" goto rollback_restore_${label}`,
+		`move "${live}" "${discarded}" >NUL`,
+		"if errorlevel 1 goto rollback_fail_0",
+		`:rollback_restore_${label}`,
+		`move "${previous}" "${live}" >NUL`,
+		"if errorlevel 1 goto rollback_fail_0",
+		`:rollback_next_${label}`,
+	];
+}
+
 test("a Windows update writes the directory swap script", async () => {
 	const layout = await makeLayout();
 	const coordinator = createRestartCoordinator({
@@ -220,13 +267,14 @@ test("a Windows update writes the directory swap script", async () => {
 		spawnDetached: () => undefined,
 		requestRestart: () => true,
 	});
+	const dirNames = ["server", "bun", "bin", "start.sh", "start.bat"];
 
 	coordinator.scheduleRestart({
 		launchDir: layout.launchDir,
 		afterExit: [
 			swapApplicationDirs({
 				root: layout.launchDir,
-				dirNames: ["server", "bun", "bin", "start.sh", "start.bat"],
+				dirNames,
 				previousDir: ".previous",
 				pendingDir: ".update-pending",
 				pendingSubdir: "ReelVault",
@@ -250,46 +298,11 @@ test("a Windows update writes the directory swap script", async () => {
 		String.raw`if exist "%ROOT%\.previous\SERVER_VERSION" del "%ROOT%\.previous\SERVER_VERSION"`,
 		String.raw`if not exist "%ROOT%\.previous" mkdir "%ROOT%\.previous"`,
 		'set "SWAP_OK=1"',
-		String.raw`if exist "%ROOT%\.update-pending\ReelVault\server" (`,
-		String.raw`if exist "%ROOT%\.previous\server" del /f /q "%ROOT%\.previous\server" >NUL 2>&1`,
-		String.raw`if exist "%ROOT%\.previous\server" rmdir /s /q "%ROOT%\.previous\server"`,
-		String.raw`if exist "%ROOT%\server" move "%ROOT%\server" "%ROOT%\.previous\server" >NUL`,
-		'if errorlevel 1 set "SWAP_OK=0"',
-		String.raw`move "%ROOT%\.update-pending\ReelVault\server" "%ROOT%\server" >NUL`,
-		'if errorlevel 1 set "SWAP_OK=0"',
-		")",
-		String.raw`if exist "%ROOT%\.update-pending\ReelVault\bun" (`,
-		String.raw`if exist "%ROOT%\.previous\bun" del /f /q "%ROOT%\.previous\bun" >NUL 2>&1`,
-		String.raw`if exist "%ROOT%\.previous\bun" rmdir /s /q "%ROOT%\.previous\bun"`,
-		String.raw`if exist "%ROOT%\bun" move "%ROOT%\bun" "%ROOT%\.previous\bun" >NUL`,
-		'if errorlevel 1 set "SWAP_OK=0"',
-		String.raw`move "%ROOT%\.update-pending\ReelVault\bun" "%ROOT%\bun" >NUL`,
-		'if errorlevel 1 set "SWAP_OK=0"',
-		")",
-		String.raw`if exist "%ROOT%\.update-pending\ReelVault\bin" (`,
-		String.raw`if exist "%ROOT%\.previous\bin" del /f /q "%ROOT%\.previous\bin" >NUL 2>&1`,
-		String.raw`if exist "%ROOT%\.previous\bin" rmdir /s /q "%ROOT%\.previous\bin"`,
-		String.raw`if exist "%ROOT%\bin" move "%ROOT%\bin" "%ROOT%\.previous\bin" >NUL`,
-		'if errorlevel 1 set "SWAP_OK=0"',
-		String.raw`move "%ROOT%\.update-pending\ReelVault\bin" "%ROOT%\bin" >NUL`,
-		'if errorlevel 1 set "SWAP_OK=0"',
-		")",
-		String.raw`if exist "%ROOT%\.update-pending\ReelVault\start.sh" (`,
-		String.raw`if exist "%ROOT%\.previous\start.sh" del /f /q "%ROOT%\.previous\start.sh" >NUL 2>&1`,
-		String.raw`if exist "%ROOT%\.previous\start.sh" rmdir /s /q "%ROOT%\.previous\start.sh"`,
-		String.raw`if exist "%ROOT%\start.sh" move "%ROOT%\start.sh" "%ROOT%\.previous\start.sh" >NUL`,
-		'if errorlevel 1 set "SWAP_OK=0"',
-		String.raw`move "%ROOT%\.update-pending\ReelVault\start.sh" "%ROOT%\start.sh" >NUL`,
-		'if errorlevel 1 set "SWAP_OK=0"',
-		")",
-		String.raw`if exist "%ROOT%\.update-pending\ReelVault\start.bat" (`,
-		String.raw`if exist "%ROOT%\.previous\start.bat" del /f /q "%ROOT%\.previous\start.bat" >NUL 2>&1`,
-		String.raw`if exist "%ROOT%\.previous\start.bat" rmdir /s /q "%ROOT%\.previous\start.bat"`,
-		String.raw`if exist "%ROOT%\start.bat" move "%ROOT%\start.bat" "%ROOT%\.previous\start.bat" >NUL`,
-		'if errorlevel 1 set "SWAP_OK=0"',
-		String.raw`move "%ROOT%\.update-pending\ReelVault\start.bat" "%ROOT%\start.bat" >NUL`,
-		'if errorlevel 1 set "SWAP_OK=0"',
-		")",
+		...dirNames.flatMap((name, index) => expectedSwapDirLines(name, index)),
+		"goto swap_end_0",
+		":swap_fail_0",
+		'set "SWAP_OK=0"',
+		":swap_end_0",
 		// The marker and both cleanups run only when every move succeeded, while the pending tree is still there.
 		String.raw`if "%SWAP_OK%"=="1" if exist "%ROOT%\.update-pending" echo 1.0.0>"%ROOT%\.previous\SERVER_VERSION"`,
 		String.raw`if "%SWAP_OK%"=="1" if exist "%ROOT%\.update-pending" rmdir /s /q "%ROOT%\.update-pending"`,
@@ -309,13 +322,14 @@ test("a Windows rollback writes the restore script that puts the previous direct
 		spawnDetached: () => undefined,
 		requestRestart: () => true,
 	});
+	const dirNames = ["server", "bin"];
 
 	coordinator.scheduleRestart({
 		launchDir: layout.launchDir,
 		afterExit: [
 			swapBackApplicationDirs({
 				root: layout.launchDir,
-				dirNames: ["server", "bin"],
+				dirNames,
 				previousDir: ".previous",
 				discardDir: ".update-discard",
 				markerName: "SERVER_VERSION",
@@ -332,20 +346,20 @@ test("a Windows rollback writes the restore script that puts the previous direct
 		'tasklist /FI "PID eq 4242" 2>NUL | find "4242" >NUL',
 		"if not errorlevel 1 ( timeout /t 1 /nobreak >NUL & goto wait )",
 		String.raw`if exist "%ROOT%\.update-discard" rmdir /s /q "%ROOT%\.update-discard"`,
+		String.raw`if exist "%ROOT%\.update-discard" goto rollback_setup_failed_0`,
 		String.raw`mkdir "%ROOT%\.update-discard"`,
+		String.raw`if not exist "%ROOT%\.update-discard" goto rollback_setup_failed_0`,
 		'set "ROLLBACK_OK=1"',
-		String.raw`if exist "%ROOT%\.previous\server" (`,
-		String.raw`if exist "%ROOT%\server" move "%ROOT%\server" "%ROOT%\.update-discard\server" >NUL`,
-		'if errorlevel 1 set "ROLLBACK_OK=0"',
-		String.raw`move "%ROOT%\.previous\server" "%ROOT%\server" >NUL`,
-		'if errorlevel 1 set "ROLLBACK_OK=0"',
-		")",
-		String.raw`if exist "%ROOT%\.previous\bin" (`,
-		String.raw`if exist "%ROOT%\bin" move "%ROOT%\bin" "%ROOT%\.update-discard\bin" >NUL`,
-		'if errorlevel 1 set "ROLLBACK_OK=0"',
-		String.raw`move "%ROOT%\.previous\bin" "%ROOT%\bin" >NUL`,
-		'if errorlevel 1 set "ROLLBACK_OK=0"',
-		")",
+		"goto rollback_dirs_0",
+		":rollback_setup_failed_0",
+		'set "ROLLBACK_OK=0"',
+		"goto rollback_end_0",
+		":rollback_dirs_0",
+		...dirNames.flatMap((name, index) => expectedRollbackDirLines(name, index)),
+		"goto rollback_end_0",
+		":rollback_fail_0",
+		'set "ROLLBACK_OK=0"',
+		":rollback_end_0",
 		String.raw`if "%ROLLBACK_OK%"=="1" if exist "%ROOT%\.previous\SERVER_VERSION" del "%ROOT%\.previous\SERVER_VERSION"`,
 		String.raw`if "%ROLLBACK_OK%"=="1" if exist "%ROOT%\.update-discard" rmdir /s /q "%ROOT%\.update-discard"`,
 		String.raw`start "" "%LAUNCH_DIR%\start.bat"`,

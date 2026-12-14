@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
+import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { waitFor } from "../../tests/helpers/wait.helper";
 import { workerService } from "./worker.service";
@@ -132,6 +133,40 @@ describe("workerService.cancelItem", () => {
 		expect(await workerService.cancelItem("cancel-twice-job")).toBe(false);
 
 		expect(await statusOf("cancel-twice-job")).toBe("cancelled");
+	});
+});
+
+describe("workerService.unregisterWorker metadata refresh", () => {
+	test("unregistering the worker drops a batch primed behind its running job", async () => {
+		const existing = workerService.registry.get("metadata-refresh");
+		if (!existing) workerService.registry.register(definition("metadata-refresh"));
+		const runs: string[] = [];
+		metadataRefreshCoordinator.prime(
+			"m-unregister",
+			"all",
+			(scope) => {
+				runs.push(`primed:${scope}`);
+				return Promise.resolve();
+			},
+			"refresh",
+		);
+		try {
+			expect(await workerService.unregisterWorker("metadata-refresh")).toBe(true);
+			const refresh = metadataRefreshCoordinator.request(
+				"m-unregister",
+				"images",
+				(scope) => {
+					runs.push(`refresh:${scope}`);
+					return Promise.resolve(scope);
+				},
+				"refresh",
+			);
+			await expect(refresh).resolves.toBe("images");
+			expect(runs).toEqual(["refresh:images"]);
+		} finally {
+			metadataRefreshCoordinator.unprime("m-unregister", "refresh");
+			if (existing && !workerService.registry.has("metadata-refresh")) workerService.registry.register(existing);
+		}
 	});
 });
 

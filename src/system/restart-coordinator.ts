@@ -307,34 +307,55 @@ function windowsScriptName(actions: readonly PostExitAction[]): "apply-update.cm
 	return "database-restore.cmd";
 }
 
-function windowsSwapApplicationDirsLines(action: SwapApplicationDirsAction): string[] {
+function windowsSwapApplicationDirsLines(action: SwapApplicationDirsAction, actionIndex: number): string[] {
 	// The previous cycle's marker goes first: if the script stops midway, no marker describes
-	// the partly swapped trees. SWAP_OK flips to 0 on the first failed move (the errorlevel
-	// pattern of the database swap below) and gates the new marker.
+	// the partly swapped trees. SWAP_OK flips to 0 on the first failed move and gates the new
+	// marker plus the pending/discard cleanup. Every move is reachable only after the previous
+	// one succeeded: `move` into an existing directory nests the source inside it, so a failed
+	// live->previous step must never fall through to pending->live. The superseded backup moves
+	// to the discard area instead of being deleted up front, so a failure keeps it until a later
+	// successful swap cleans discard.
 	const lines = [
 		`if exist "%ROOT%\\${action.previousDir}\\${action.markerName}" del "%ROOT%\\${action.previousDir}\\${action.markerName}"`,
 		`if not exist "%ROOT%\\${action.previousDir}" mkdir "%ROOT%\\${action.previousDir}"`,
 		'set "SWAP_OK=1"',
 	];
-	for (const name of action.dirNames) {
+	for (const [dirIndex, name] of action.dirNames.entries()) {
+		const label = `${actionIndex}_${dirIndex}`;
 		const pendingTree = `%ROOT%\\${action.pendingDir}\\${action.pendingSubdir}\\${name}`;
 		const previousTree = `%ROOT%\\${action.previousDir}\\${name}`;
+		const liveTree = `%ROOT%\\${name}`;
+		const discardedTree = `%ROOT%\\${action.discardDir}\\${name}`;
 		// Only a name the pending release carries displaces the live tree (and its superseded backup): a name
 		// the archive never carries — `bin/` — stays live, exactly as the POSIX swap leaves it.
 		lines.push(
-			`if exist "${pendingTree}" (`,
-			`if exist "${previousTree}" del /f /q "${previousTree}" >NUL 2>&1`,
-			`if exist "${previousTree}" rmdir /s /q "${previousTree}"`,
-			`if exist "%ROOT%\\${name}" move "%ROOT%\\${name}" "${previousTree}" >NUL`,
-			'if errorlevel 1 set "SWAP_OK=0"',
-			`move "${pendingTree}" "%ROOT%\\${name}" >NUL`,
-			'if errorlevel 1 set "SWAP_OK=0"',
-			")",
+			`if not exist "${pendingTree}" goto swap_next_${label}`,
+			`if exist "${previousTree}" goto swap_keep_${label}`,
+			`goto swap_move_live_${label}`,
+			`:swap_keep_${label}`,
+			`if exist "${discardedTree}" rmdir /s /q "${discardedTree}"`,
+			`if exist "${discardedTree}" goto swap_fail_${actionIndex}`,
+			`if not exist "%ROOT%\\${action.discardDir}" mkdir "%ROOT%\\${action.discardDir}"`,
+			`if not exist "%ROOT%\\${action.discardDir}" goto swap_fail_${actionIndex}`,
+			`move "${previousTree}" "${discardedTree}" >NUL`,
+			`if errorlevel 1 goto swap_fail_${actionIndex}`,
+			`:swap_move_live_${label}`,
+			`if not exist "${liveTree}" goto swap_move_pending_${label}`,
+			`move "${liveTree}" "${previousTree}" >NUL`,
+			`if errorlevel 1 goto swap_fail_${actionIndex}`,
+			`:swap_move_pending_${label}`,
+			`move "${pendingTree}" "${liveTree}" >NUL`,
+			`if errorlevel 1 goto swap_fail_${actionIndex}`,
+			`:swap_next_${label}`,
 		);
 	}
 	// The marker lands only after every move succeeded, and only when a pending tree was here
 	// to move: the pending directory itself is removed by the next line, so its presence still tells.
 	lines.push(
+		`goto swap_end_${actionIndex}`,
+		`:swap_fail_${actionIndex}`,
+		'set "SWAP_OK=0"',
+		`:swap_end_${actionIndex}`,
 		`if "%SWAP_OK%"=="1" if exist "%ROOT%\\${action.pendingDir}" echo ${batchValue(action.markerContent)}>"%ROOT%\\${action.previousDir}\\${action.markerName}"`,
 		`if "%SWAP_OK%"=="1" if exist "%ROOT%\\${action.pendingDir}" rmdir /s /q "%ROOT%\\${action.pendingDir}"`,
 		`if "%SWAP_OK%"=="1" if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
@@ -343,27 +364,44 @@ function windowsSwapApplicationDirsLines(action: SwapApplicationDirsAction): str
 	return lines;
 }
 
-function windowsSwapBackApplicationDirsLines(action: SwapBackApplicationDirsAction): string[] {
+function windowsSwapBackApplicationDirsLines(action: SwapBackApplicationDirsAction, actionIndex: number): string[] {
 	// ROLLBACK_OK flips to 0 on any failed move: the marker and the displaced live trees in the
 	// discard area are removed only after every directory was restored, so a retry can still
-	// use the backup and the rollback point survives a partial failure.
+	// use the backup and the rollback point survives a partial failure. Each restore runs only
+	// after the displaced live tree moved into discard, and the script stops at the first failure
+	// (a failed retry never reports success over a mixed tree).
 	const lines = [
 		`if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
+		`if exist "%ROOT%\\${action.discardDir}" goto rollback_setup_failed_${actionIndex}`,
 		`mkdir "%ROOT%\\${action.discardDir}"`,
+		`if not exist "%ROOT%\\${action.discardDir}" goto rollback_setup_failed_${actionIndex}`,
 		'set "ROLLBACK_OK=1"',
+		`goto rollback_dirs_${actionIndex}`,
+		`:rollback_setup_failed_${actionIndex}`,
+		'set "ROLLBACK_OK=0"',
+		`goto rollback_end_${actionIndex}`,
+		`:rollback_dirs_${actionIndex}`,
 	];
-	for (const name of action.dirNames) {
+	for (const [dirIndex, name] of action.dirNames.entries()) {
+		const label = `${actionIndex}_${dirIndex}`;
 		const previousTree = `%ROOT%\\${action.previousDir}\\${name}`;
+		const liveTree = `%ROOT%\\${name}`;
 		lines.push(
-			`if exist "${previousTree}" (`,
-			`if exist "%ROOT%\\${name}" move "%ROOT%\\${name}" "%ROOT%\\${action.discardDir}\\${name}" >NUL`,
-			'if errorlevel 1 set "ROLLBACK_OK=0"',
-			`move "${previousTree}" "%ROOT%\\${name}" >NUL`,
-			'if errorlevel 1 set "ROLLBACK_OK=0"',
-			")",
+			`if not exist "${previousTree}" goto rollback_next_${label}`,
+			`if not exist "${liveTree}" goto rollback_restore_${label}`,
+			`move "${liveTree}" "%ROOT%\\${action.discardDir}\\${name}" >NUL`,
+			`if errorlevel 1 goto rollback_fail_${actionIndex}`,
+			`:rollback_restore_${label}`,
+			`move "${previousTree}" "${liveTree}" >NUL`,
+			`if errorlevel 1 goto rollback_fail_${actionIndex}`,
+			`:rollback_next_${label}`,
 		);
 	}
 	lines.push(
+		`goto rollback_end_${actionIndex}`,
+		`:rollback_fail_${actionIndex}`,
+		'set "ROLLBACK_OK=0"',
+		`:rollback_end_${actionIndex}`,
 		`if "%ROLLBACK_OK%"=="1" if exist "%ROOT%\\${action.previousDir}\\${action.markerName}" del "%ROOT%\\${action.previousDir}\\${action.markerName}"`,
 		`if "%ROLLBACK_OK%"=="1" if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
 	);
@@ -396,9 +434,9 @@ function windowsSwapDatabaseLines(index: number, hasMarker: boolean): string[] {
 
 function windowsActionLines(action: PostExitAction, index: number, hasMarker: boolean): string[] {
 	if (action.kind === "swapDatabase") return windowsSwapDatabaseLines(index, hasMarker);
-	if (action.kind === "swapBackApplicationDirs") return windowsSwapBackApplicationDirsLines(action);
+	if (action.kind === "swapBackApplicationDirs") return windowsSwapBackApplicationDirsLines(action, index);
 
-	return windowsSwapApplicationDirsLines(action);
+	return windowsSwapApplicationDirsLines(action, index);
 }
 
 /**

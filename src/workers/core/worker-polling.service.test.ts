@@ -5,6 +5,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 // The service singleton installs the production runtime at import; the test restores it afterwards.
 import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -25,6 +26,7 @@ const definition: WorkerDefinition = {
 const secondDefinition: WorkerDefinition = { ...definition, id: "w-poll-2" };
 const thirdDefinition: WorkerDefinition = { ...definition, id: "w-poll-3" };
 const protectedDefinition: WorkerDefinition = { ...definition, id: "stream-init" };
+const metadataDefinition: WorkerDefinition = { ...definition, id: "metadata-refresh" };
 
 const started: string[] = [];
 const runningCounts = new Map<string, number>();
@@ -42,12 +44,13 @@ beforeEach(() => {
 					if (id === secondDefinition.id) return secondDefinition;
 					if (id === thirdDefinition.id) return thirdDefinition;
 					if (id === protectedDefinition.id) return protectedDefinition;
+					if (id === metadataDefinition.id) return metadataDefinition;
 
 					return undefined;
 				},
 				// The flooding workers come before the protected one on purpose:
 				// claim order alone must never let them take every slot.
-				getAll: () => [definition, secondDefinition, thirdDefinition, protectedDefinition],
+				getAll: () => [definition, secondDefinition, thirdDefinition, protectedDefinition, metadataDefinition],
 			},
 			pool: {
 				get totalRunningCount() {
@@ -262,6 +265,41 @@ describe("WorkerPollingService superseded polls", () => {
 		} finally {
 			releaseFirstClaim();
 			await polling.stop();
+		}
+	});
+});
+
+describe("WorkerPollingService blocked metadata refresh", () => {
+	test("a job cancelled by its failed parent drops the batch primed behind it", async () => {
+		await insertJob("parent-failed", "w-poll", { status: "failed", completedAt: new Date() });
+		await insertJob("job-md-blocked", "metadata-refresh", { dedupeKey: "m-blocked", dependsOnJobId: "parent-failed" });
+		const runs: string[] = [];
+		metadataRefreshCoordinator.prime(
+			"m-blocked",
+			"all",
+			(scope) => {
+				runs.push(`primed:${scope}`);
+				return Promise.resolve();
+			},
+			"refresh",
+		);
+		try {
+			await pollOnce(new WorkerPollingService());
+
+			expect((await jobRow("job-md-blocked"))?.status).toBe("cancelled");
+			const refresh = metadataRefreshCoordinator.request(
+				"m-blocked",
+				"images",
+				(scope) => {
+					runs.push(`refresh:${scope}`);
+					return Promise.resolve(scope);
+				},
+				"refresh",
+			);
+			await expect(refresh).resolves.toBe("images");
+			expect(runs).toEqual(["refresh:images"]);
+		} finally {
+			metadataRefreshCoordinator.unprime("m-blocked", "refresh");
 		}
 	});
 });

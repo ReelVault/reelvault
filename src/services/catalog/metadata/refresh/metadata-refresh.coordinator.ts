@@ -148,6 +148,11 @@ export class RefreshCoordinator {
 	}
 
 	private targetBatch(queue: RefreshBatch[], lane: string): RefreshBatch | undefined {
+		// A primed batch may sit parked at the head while another lane's batch is running or
+		// queued behind it; a matching request must claim that parked batch wherever it is.
+		const primed = queue.find((batch) => batch.primed && !batch.started && batch.lane === lane);
+		if (primed) return primed;
+
 		const last = queue.at(-1);
 		if (last && !last.started && last.lane === lane) return last;
 

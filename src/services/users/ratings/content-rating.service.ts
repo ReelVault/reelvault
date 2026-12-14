@@ -1,3 +1,4 @@
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { findCardContentRatings, type RatedCardKey } from "@/repositories/catalog/metadata/content-rating.reader";
 import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { findIdentitiesWithLibraryByIds } from "@/repositories/media/media-files/identities.reader";
@@ -71,13 +72,20 @@ export async function ratingFilterForProfile<T>(
  * The policy is resolved once for the whole call, and an unrestricted profile
  * returns before any rating lookup, so its writes stay unchanged.
  */
-export async function assertTitlesAllowedForProfile(profileId: string, metadataIds: readonly string[]): Promise<void> {
+export async function assertTitlesAllowedForProfile(
+	profileId: string,
+	metadataIds: readonly string[],
+	tx?: DatabaseTransaction,
+): Promise<void> {
 	if (metadataIds.length === 0) return;
 
 	const policy = await resolveProfilePolicy(profileId);
 	if (allowsAllContent(policy)) return;
 
-	const ratings = await findCardContentRatings(unique(metadataIds).map((id): RatedCardKey => ({ id, type: "movie" })));
+	const ratings = await findCardContentRatings(
+		unique(metadataIds).map((id): RatedCardKey => ({ id, type: "movie" })),
+		tx,
+	);
 	for (const metadataId of metadataIds) assertExists(isRatingAllowed(ratings.get(metadataId), policy), "Metadata", metadataId);
 }
 

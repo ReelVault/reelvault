@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { asc, eq, inArray } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import type { TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -9,7 +10,14 @@ import { findMediaFileActionCounts, findMediaFileActionCountsByMetadataIds } fro
 import { findIdentitiesWithLibraryByIds } from "./identities.reader";
 import { mediaRepository } from "./media-files.repository";
 import { findFirstFilePathByMetadataId, findPathsAndLibrariesByMetadataId } from "./metadata-paths.reader";
-import { findByPrimaryId, findDownloadSourceById, findIdByFilePath, findIdentityWithLibrary, findMany } from "./queries.reader";
+import {
+	findByPrimaryId,
+	findDownloadSourceById,
+	findExistingIds,
+	findIdByFilePath,
+	findIdentityWithLibrary,
+	findMany,
+} from "./queries.reader";
 import { findStatsByLibraryIdPathPage } from "./stats.reader";
 
 const db = useTestDatabase();
@@ -751,4 +759,18 @@ describe("stream gate on single media file reads", () => {
 		expect(row?.audioStreams[0]?.codecName).toBe("aac");
 		expect(statements).toHaveLength(1);
 	});
+});
+
+test("findExistingIds reads inside the caller's transaction", async () => {
+	const id = await insertMovieMediaFile(db.client(), "/media/tx-visible.mkv", "tx-visible");
+	const existing = await unitOfWorkRepository.run(
+		async (tx) => {
+			await mediaRepository.delete({ primaryId: id, tx });
+
+			return await findExistingIds([id], tx);
+		},
+		{ immediate: true },
+	);
+
+	expect([...existing]).toEqual([]);
 });

@@ -4,7 +4,7 @@ import { MINUTE } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
-import type { ClaimNextInput, WorkerFailureDetails, WorkerItem } from "@/repositories/workers/worker-jobs.types";
+import type { CancelledClaimJob, ClaimNextInput, WorkerFailureDetails, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { applyOperationCounts, items, operations, RELEASE_CLAIM, toOperationCounts } from "@/repositories/workers/worker-jobs.utils";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
@@ -44,10 +44,14 @@ export async function claimNextBatch(input: ClaimNextInput, max: number): Promis
  * to open one `BEGIN IMMEDIATE` per worker (dozens on a full queue), blocking
  * every other writer between them. All passes share the same lock window here.
  */
-export async function claimNextBatchMany(entries: ReadonlyArray<{ input: ClaimNextInput; max: number }>): Promise<WorkerItem[][]> {
+export async function claimNextBatchMany(
+	entries: ReadonlyArray<{ input: ClaimNextInput; max: number }>,
+	onBlockedCancelled?: (jobs: CancelledClaimJob[]) => void,
+): Promise<WorkerItem[][]> {
 	if (entries.length === 0) return [];
 
-	return await databaseFactory.transaction(
+	const cancelledJobs: CancelledClaimJob[] = [];
+	const claimedBatches = await databaseFactory.transaction(
 		async (tx) => {
 			const batches: WorkerItem[][] = [];
 			for (const { input, max } of entries) {
@@ -57,7 +61,7 @@ export async function claimNextBatchMany(entries: ReadonlyArray<{ input: ClaimNe
 					continue;
 				}
 
-				batches.push(await claimRunnableItems(tx, input, max));
+				batches.push(await claimRunnableItems(tx, input, max, cancelledJobs));
 			}
 
 			return batches;
@@ -66,6 +70,9 @@ export async function claimNextBatchMany(entries: ReadonlyArray<{ input: ClaimNe
 		// SQLITE_BUSY_SNAPSHOT when the main connection commits in that window.
 		{ immediate: true },
 	);
+	if (cancelledJobs.length > 0) onBlockedCancelled?.(cancelledJobs);
+
+	return claimedBatches;
 }
 
 /** Why a candidate cannot be claimed, or null when it can. */
@@ -89,7 +96,12 @@ function runningCountSubquery(workerId: string) {
 }
 
 /** One claim pass inside its transaction: recovers expired leases, then claims runnable candidates up to `max`. */
-async function claimRunnableItems(tx: DatabaseTransaction, input: ClaimNextInput, max: number): Promise<WorkerItem[]> {
+async function claimRunnableItems(
+	tx: DatabaseTransaction,
+	input: ClaimNextInput,
+	max: number,
+	cancelledJobs: CancelledClaimJob[],
+): Promise<WorkerItem[]> {
 	const { workerId, concurrency, now } = input;
 	await recoverExpired(workerId, now, tx, input.excludeActiveIds);
 
@@ -153,7 +165,7 @@ async function claimRunnableItems(tx: DatabaseTransaction, input: ClaimNextInput
 		claimable.push({ id: candidate.id, operationId: candidate.operationId });
 	}
 
-	if (blockedIds.length > 0) await cancelPendingIds(blockedIds, tx, new Date());
+	if (blockedIds.length > 0) cancelledJobs.push(...(await cancelPendingIds(blockedIds, tx, new Date())));
 
 	if (claimable.length === 0) return [];
 

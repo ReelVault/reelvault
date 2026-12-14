@@ -7,6 +7,7 @@ import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-j
 import type { ClaimNextInput, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { detach } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { unprimeCancelledMetadataRefresh } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { getWorkerRuntime } from "./worker.runtime";
 
 /**
@@ -391,6 +392,9 @@ export class WorkerPollingService {
 	): Promise<WorkerItem[][] | null> {
 		const batches = await workerJobRepository.claimNextBatchMany(
 			entries.map((entry) => ({ input: entry.candidate.input, max: entry.max })),
+			(cancelled) => {
+				for (const item of cancelled) unprimeCancelledMetadataRefresh(item);
+			},
 		);
 		if (!this.isRunningNow()) return null;
 		if (generation !== this.pollGeneration) {

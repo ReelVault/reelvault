@@ -131,10 +131,10 @@ export class WorkerQueueService {
 
 	async cancelAllPending(workerId?: string): Promise<number> {
 		const count = await workerJobRepository.cancelAllPending(workerId);
-		if (count > 0) {
-			clearPrimedForCancelledPending(workerId);
-			this.onEnqueueCallback?.();
-		}
+		// A cancelled worker can also have a parked batch primed behind a running
+		// job that never reaches `request`, so clear even when no pending row moved.
+		clearPrimedForCancelledPending(workerId);
+		if (count > 0) this.onEnqueueCallback?.();
 
 		return count;
 	}
