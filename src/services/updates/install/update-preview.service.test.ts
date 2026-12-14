@@ -142,7 +142,7 @@ describe("update install preview", () => {
 describe("update rollback preview", () => {
 	test("describes the previous version without swapping files or writing history", async () => {
 		const root = emptyRoot();
-		mkdirSync(join(root, PREVIOUS_DIR), { recursive: true });
+		mkdirSync(join(root, PREVIOUS_DIR, "server"), { recursive: true });
 		writeFileSync(join(root, PREVIOUS_DIR, "SERVER_VERSION"), RESTORED_VERSION);
 		const restart = scheduler();
 		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: restart });

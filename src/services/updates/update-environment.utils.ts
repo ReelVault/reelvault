@@ -115,8 +115,24 @@ export function readInstalledWebVersion(root: string): string | null {
 	}
 }
 
+/**
+ * File and directory names an update of the given component moves aside and
+ * replaces. The server set also owns `bin/` (bundled ffmpeg) — a server
+ * archive never carries one, so an existing `bin/` stays live across updates.
+ */
+export function componentNames(component: UpdateComponent): readonly string[] {
+	return component === "server" ? [...SERVER_DIR_NAMES, ...LAUNCHER_FILE_NAMES] : WEB_DIR_NAMES;
+}
+
+/**
+ * A rollback point exists only when the version marker has at least one backed-up tree behind it:
+ * a marker is written before the live set moves, so a marker alone (a stopped swap, or a first web
+ * install with no live dist) describes nothing that could be restored.
+ */
 export function isPreviousVersionPresent(component: UpdateComponent, root = resolveInstallRoot()): boolean {
-	return existsSync(join(root, PREVIOUS_DIR, componentMarkerName(component)));
+	if (!existsSync(join(root, PREVIOUS_DIR, componentMarkerName(component)))) return false;
+
+	return componentNames(component).some((name) => existsSync(join(root, PREVIOUS_DIR, name)));
 }
 
 export function componentMarkerName(component: UpdateComponent) {

@@ -242,6 +242,9 @@
 - **Profile and download reads honour `fields` again** — asking for a subset of fields on the profile and download lists and reads answers the projection instead of a validation error.
 - **A server update on Windows can be rolled back** — the previous version is recorded like on other platforms, and rolling back restores it from the post-exit script instead of leaving the install without a server.
 - **A Windows update keeps the bundled ffmpeg in place** — updating a `-full` install on Windows no longer moves its `bin/` tools out of the install root.
+- **A failed Windows server update no longer leaves a false rollback point** — the previous version is recorded only when the post-exit swap actually runs, so a failure while the update is still staging cannot make a later rollback restore older files than the recorded version names.
+- **A rollback is offered only when the previous version is really on disk** — a version marker without its backed-up files no longer passes the preview, so the refusal comes as a validation answer before any job, history row or audit entry instead of a failed rollback.
+- **Pinning or hiding a title that does not exist answers 404** — the Continue Watching pin and hide routes now refuse unknown titles like the state patch does, instead of answering success and storing a pin for a title that is not in the catalog.
 
 ### Performance
 

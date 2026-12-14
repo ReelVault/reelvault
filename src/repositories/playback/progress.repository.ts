@@ -513,8 +513,8 @@ function titleProgressFilter(profileId: string, metadataId: string, client: Retu
 }
 
 /** Hides a title from "Continue watching" without touching resume positions: it returns once any of its files is played again. */
-export async function dismissContinueWatching(profileId: string, metadataId: string): Promise<void> {
-	const client = databaseFactory.getClient();
+export async function dismissContinueWatching(profileId: string, metadataId: string, tx?: DatabaseTransaction): Promise<void> {
+	const client = databaseFactory.getClient({ tx });
 	await client
 		.update(schema.playbackProgress)
 		.set({ dismissedAt: new Date() })
@@ -522,8 +522,8 @@ export async function dismissContinueWatching(profileId: string, metadataId: str
 }
 
 /** Brings a dismissed title back to "Continue watching" by clearing the dismissal stamp on its progress rows. */
-export async function restoreContinueWatching(profileId: string, metadataId: string): Promise<void> {
-	const client = databaseFactory.getClient();
+export async function restoreContinueWatching(profileId: string, metadataId: string, tx?: DatabaseTransaction): Promise<void> {
+	const client = databaseFactory.getClient({ tx });
 	await client
 		.update(schema.playbackProgress)
 		.set({ dismissedAt: null })

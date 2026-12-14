@@ -21,7 +21,7 @@ import type { RestartScheduler } from "./update-install.types";
  */
 export function defaultRestartScheduler(coordinator: RestartCoordinator = sharedRestartCoordinator): RestartScheduler {
 	return {
-		scheduleRestart(root: string): void {
+		scheduleRestart(root: string, replacedVersion: string): void {
 			coordinator.scheduleRestart({
 				launchDir: root,
 				afterExit: [
@@ -32,6 +32,8 @@ export function defaultRestartScheduler(coordinator: RestartCoordinator = shared
 						pendingDir: PENDING_DIR,
 						pendingSubdir: "ReelVault",
 						discardDir: DISCARD_DIR,
+						markerName: SERVER_VERSION_MARKER,
+						markerContent: replacedVersion,
 					}),
 				],
 			});

@@ -28,6 +28,7 @@ import {
 import { resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
 import { resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/services/users/profiles/cache-invalidation.cache";
+import { assertMetadataExists } from "@/services/users/profiles/metadata-existence.utils";
 import { assertTitlesAllowedForProfile } from "@/services/users/ratings/content-rating.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { trimAndFilter, unique } from "@/utils/array/array.utils";
@@ -383,6 +384,8 @@ async function updatePlaybackProgress(
 async function dismissContinueWatching(metadataId: string, profileId?: string): Promise<{ success: true }> {
 	return await runSafely(serviceContext, "dismissContinueWatching", async () => {
 		assertProfileId(profileId);
+		// awaits: sequential — an unknown title is refused before anything is written
+		await assertMetadataExists([metadataId]);
 		await playbackRepository.dismissContinueWatching(profileId, metadataId);
 		invalidateProfileCaches(profileId, "bodies");
 
@@ -549,6 +552,8 @@ async function getContinueWatching(
 async function setContinueWatchingPin(metadataId: string, pinned: boolean, profileId?: string): Promise<{ success: true }> {
 	return await runSafely(serviceContext, "setContinueWatchingPin", async () => {
 		assertProfileId(profileId);
+		// awaits: sequential — an unknown title is refused before a phantom pin is stored
+		await assertMetadataExists([metadataId]);
 		await profilePreferencesRepository.setContinueWatchingPin({ profileId, metadataId, pinned });
 		invalidateProfileCaches(profileId, "bodies");
 

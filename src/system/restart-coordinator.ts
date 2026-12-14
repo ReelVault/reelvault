@@ -47,6 +47,9 @@ export interface SwapDatabaseAction {
  * After this process exits on Windows, move the pending application directories into place.
  * POSIX callers swap in-process before scheduling (running files are unlocked there), so on
  * POSIX this action renders nothing; the Windows batch script is the deferred swap.
+ * The script writes the replaced-version marker itself, after the moves and only while the
+ * pending tree is still there: the marker must describe the trees in `.previous/`, so it is
+ * created together with the swap it belongs to, never in the still-running process beforehand.
  */
 export interface SwapApplicationDirsAction {
 	kind: "swapApplicationDirs";
@@ -56,6 +59,8 @@ export interface SwapApplicationDirsAction {
 	pendingDir: string;
 	pendingSubdir: string;
 	discardDir: string;
+	markerName: string;
+	markerContent: string;
 }
 
 /**
@@ -316,7 +321,10 @@ function windowsSwapApplicationDirsLines(action: SwapApplicationDirsAction): str
 			")",
 		);
 	}
+	// The marker lands only after the moves, and only when a pending tree was here to move:
+	// the pending directory itself is removed by the next line, so its presence still tells.
 	lines.push(
+		`if exist "%ROOT%\\${action.pendingDir}" echo ${batchValue(action.markerContent)}>"%ROOT%\\${action.previousDir}\\${action.markerName}"`,
 		`if exist "%ROOT%\\${action.pendingDir}" rmdir /s /q "%ROOT%\\${action.pendingDir}"`,
 		`if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
 	);

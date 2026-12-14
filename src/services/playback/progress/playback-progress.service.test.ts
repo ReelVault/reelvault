@@ -663,6 +663,20 @@ describe("playback progress service: continue watching wiring", () => {
 	});
 });
 
+describe("playback progress service: combined continue watching state", () => {
+	test("a combined patch rolls the dismissal back when the pin write fails", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 600 });
+		stubs.push(stubMethod(profilePreferencesRepository, "setContinueWatchingPin", () => Promise.reject(new Error("pin write failed"))));
+
+		await expect(
+			createService().updateContinueWatchingState("meta-1", { dismissed: true, pinned: true }, "profile-1"),
+		).rejects.toMatchObject({ category: "internal" });
+
+		expect(await storedProgress()).toEqual([expect.objectContaining({ mediaFileId: fileId, position: 600, dismissedAt: null })]);
+	});
+});
+
 describe("playback progress service: paused titles", () => {
 	/** Titles the paused list (`includeDismissed=true`) returns, as metadata ids. */
 	async function pausedTitleIds(): Promise<string[]> {

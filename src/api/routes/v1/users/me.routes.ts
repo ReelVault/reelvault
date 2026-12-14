@@ -163,11 +163,11 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("continue-watching-pin", 60),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "putMeContinueWatchingPin",
 				summary: "Pin a title to the top of Continue Watching for the active profile",
-				description: "Pin a title to the top of Continue Watching for the active profile.",
+				description: "Pin a title to the top of Continue Watching for the active profile. A title that does not exist answers 404.",
 			},
 		},
 	)
@@ -182,11 +182,11 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("continue-watching-unpin", 60),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMeContinueWatchingPin",
 				summary: "Remove a title from the active profile's Continue Watching pins",
-				description: "Remove a title from the active profile's Continue Watching pins.",
+				description: "Remove a title from the active profile's Continue Watching pins. A title that does not exist answers 404.",
 			},
 		},
 	)
@@ -201,11 +201,12 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("continue-watching-hide", 60),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "deleteMeContinueWatching",
 				summary: "Remove a title from Continue Watching",
-				description: "Remove a title from Continue Watching. Resume positions are kept; the title returns once it is played again.",
+				description:
+					"Remove a title from Continue Watching. Resume positions are kept; the title returns once it is played again. A title that does not exist answers 404.",
 			},
 		},
 	)

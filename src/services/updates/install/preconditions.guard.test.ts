@@ -1,7 +1,11 @@
-import { describe, expect, test } from "bun:test";
-import { assertFreeSpaceFor, assertSameApiContract } from "@/services/updates/install/preconditions.guard";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assertFreeSpaceFor, assertRollbackPreconditions, assertSameApiContract } from "@/services/updates/install/preconditions.guard";
 import type { UpdateInstallState } from "@/services/updates/install/update-install.types";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 /** Only `root` is read by the free-space check; the rest of the state stays inert. */
@@ -19,6 +23,20 @@ function installState(root: string): UpdateInstallState {
 		lastServerError: null,
 		lastWebError: null,
 	};
+}
+
+const roots: string[] = [];
+
+afterEach(() => {
+	// Temp install roots are removed through the shared synchronous tree delete below.
+	for (const root of roots.splice(0)) removeTreeSync(root);
+});
+
+function createRoot(): string {
+	const root = mkdtempSync(join(tmpdir(), "rv-preconditions-root-"));
+	roots.push(root);
+
+	return root;
 }
 
 /** The refusal code of a combined install's contract check, or null when the two releases pass it. */
@@ -93,5 +111,36 @@ describe("assertFreeSpaceFor", () => {
 
 		// 1024 blocks of 1024 bytes free against a 200-byte archive: the headroom needs 1000.
 		await expect(assertFreeSpaceFor(state, 200, () => Promise.resolve({ bsize: 1024, bavail: 1024 }))).resolves.toBeUndefined();
+	});
+});
+
+/** The refusal code of the rollback preconditions, or null when a rollback may start. */
+function rollbackRefusalCodeOf(state: UpdateInstallState, target: "server" | "web"): string | null {
+	try {
+		assertRollbackPreconditions(state, target);
+
+		return null;
+	} catch (error) {
+		if (error instanceof DomainError) return error.code;
+
+		throw error;
+	}
+}
+
+describe("assertRollbackPreconditions", () => {
+	test("refuses a rollback whose marker has no backed-up tree behind it", () => {
+		const root = createRoot();
+		mkdirSync(join(root, ".previous"), { recursive: true });
+		writeFileSync(join(root, ".previous", "SERVER_VERSION"), "1.0.0");
+
+		expect(rollbackRefusalCodeOf(installState(root), "server")).toBe("update.no_previous_version");
+	});
+
+	test("lets a rollback proceed when the marker covers a backed-up tree", () => {
+		const root = createRoot();
+		mkdirSync(join(root, ".previous", "server"), { recursive: true });
+		writeFileSync(join(root, ".previous", "SERVER_VERSION"), "1.0.0");
+
+		expect(rollbackRefusalCodeOf(installState(root), "server")).toBeNull();
 	});
 });

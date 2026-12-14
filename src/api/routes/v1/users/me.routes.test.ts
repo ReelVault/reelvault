@@ -448,6 +448,136 @@ test("PATCH /me/continue-watching/:metadataId answers 404 for a title that does 
 	});
 });
 
+test("PATCH /me/continue-watching/:metadataId with dismissed and pinned together hides the title pinned", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/patch-combined.mp4", "meta-patch-combined");
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+		updatedAt: new Date("2020-01-02T00:00:00Z"),
+	});
+	const headers = authHeaders("profile-1");
+
+	const response = await patchContinueWatchingState("meta-patch-combined", { dismissed: true, pinned: true });
+
+	const visible = await app.handle(new Request("http://localhost/me/continue-watching", { headers }));
+	const visibleBody = (await visible.json()) as { data: unknown[] };
+	const paused = await app.handle(new Request("http://localhost/me/continue-watching?includeDismissed=true", { headers }));
+	const pausedBody = (await paused.json()) as { data: Array<{ metadata: { id: string }; pinned: boolean }> };
+
+	expect({
+		status: response.status,
+		visibleCount: visibleBody.data.length,
+		pausedCount: pausedBody.data.length,
+		pausedId: pausedBody.data[0]?.metadata.id,
+		pausedPinned: pausedBody.data[0]?.pinned,
+	}).toEqual({
+		status: 204,
+		visibleCount: 0,
+		pausedCount: 1,
+		pausedId: "meta-patch-combined",
+		pausedPinned: true,
+	});
+});
+
+test("PATCH /me/continue-watching/:metadataId with dismissed and pinned false restores the title unpinned", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/patch-restore-pin.mp4", "meta-patch-restore-pin");
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+		updatedAt: new Date("2026-01-02T00:00:00Z"),
+		dismissedAt: new Date("2026-01-03T04:05:06Z"),
+	});
+	const headers = authHeaders("profile-1");
+
+	const pinned = await patchContinueWatchingState("meta-patch-restore-pin", { pinned: true });
+	const response = await patchContinueWatchingState("meta-patch-restore-pin", { dismissed: false, pinned: false });
+
+	const visible = await app.handle(new Request("http://localhost/me/continue-watching", { headers }));
+	const visibleBody = (await visible.json()) as { data: Array<{ metadata: { id: string }; pinned: boolean }> };
+	const paused = await app.handle(new Request("http://localhost/me/continue-watching?includeDismissed=true", { headers }));
+	const pausedBody = (await paused.json()) as { data: Array<{ metadata: { id: string }; dismissedAt?: string }> };
+
+	expect({
+		pinStatus: pinned.status,
+		status: response.status,
+		visibleCount: visibleBody.data.length,
+		visibleId: visibleBody.data[0]?.metadata.id,
+		visiblePinned: visibleBody.data[0]?.pinned,
+		pausedStamp: pausedBody.data[0]?.dismissedAt,
+	}).toEqual({
+		pinStatus: 204,
+		status: 204,
+		visibleCount: 1,
+		visibleId: "meta-patch-restore-pin",
+		visiblePinned: false,
+		pausedStamp: undefined,
+	});
+});
+
+test("PUT and DELETE /me/continue-watching/:metadataId/pin answer 404 for a title that does not exist and store no pin", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const headers = authHeaders("profile-1");
+
+	const pinned = await app.handle(new Request("http://localhost/me/continue-watching/meta-missing/pin", { method: "PUT", headers }));
+	const unpinned = await app.handle(new Request("http://localhost/me/continue-watching/meta-missing/pin", { method: "DELETE", headers }));
+	const storedOverrides = await client().select().from(schema.profilePreferenceOverrides);
+
+	expect({
+		pinStatus: pinned.status,
+		pinBody: await pinned.json(),
+		unpinStatus: unpinned.status,
+		unpinBody: await unpinned.json(),
+		storedOverrides,
+	}).toEqual({
+		pinStatus: 404,
+		pinBody: expect.objectContaining({
+			status: 404,
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "meta-missing" },
+		}),
+		unpinStatus: 404,
+		unpinBody: expect.objectContaining({
+			status: 404,
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "meta-missing" },
+		}),
+		storedOverrides: [],
+	});
+});
+
+test("DELETE /me/continue-watching/:metadataId answers 404 for a title that does not exist", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const headers = authHeaders("profile-1");
+
+	const response = await app.handle(new Request("http://localhost/me/continue-watching/meta-missing", { method: "DELETE", headers }));
+
+	expect({
+		status: response.status,
+		body: await response.json(),
+		progressRows: await selectPlaybackProgress(client()),
+	}).toEqual({
+		status: 404,
+		body: expect.objectContaining({
+			status: 404,
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "meta-missing" },
+		}),
+		progressRows: [],
+	});
+});
+
 test("continue watching lists a paused title with its stamp only when includeDismissed is set", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };

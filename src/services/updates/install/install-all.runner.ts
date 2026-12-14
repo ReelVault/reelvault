@@ -2,7 +2,13 @@ import { PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updat
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { swapBackFromPrevious } from "@/services/updates/update-swap.utils";
 import { errorCodeOf } from "@/utils/errors/domain.errors";
-import { stageServerRelease, stageWebRelease, swapStagedServerRelease, swapStagedWebRelease } from "./apply.service";
+import {
+	installedServerVersion,
+	stageServerRelease,
+	stageWebRelease,
+	swapStagedServerRelease,
+	swapStagedWebRelease,
+} from "./apply.service";
 import { cleanupDownload, downloadVerifiedArchive, finishCancelledInstall, preUpdateCheck, type VerifiedDownload } from "./install.runner";
 import type { InstallAllReleases } from "./preconditions.guard";
 import type { UpdateInstallState } from "./update-install.types";
@@ -44,11 +50,13 @@ export async function runInstallAll(state: UpdateInstallState, releases: Install
 
 		current = "server";
 		setJob(state, "swapping", 92, null, "server");
+		// Read before the swap replaces the live layout; the Windows post-exit script records it as the marker.
+		const replacedServerVersion = installedServerVersion(state);
 		if (await swapStagedServerRelease(state, stagedServer)) replaced.push("server");
 
 		// The commit point: the restart ends this process, and the restarted server takes over the job state.
 		setJob(state, "restarting", 97, note, "server");
-		state.restartScheduler.scheduleRestart(state.root);
+		state.restartScheduler.scheduleRestart(state.root, replacedServerVersion);
 		if (state.job) publishJobProgress(state.job, "completed", "restart scheduled", "completed");
 	} catch (error) {
 		// Only a cancel before the first swap is a cancelled run; after it, the run has changed files and must roll back.

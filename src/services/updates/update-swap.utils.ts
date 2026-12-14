@@ -5,24 +5,7 @@ import { detachCatching } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
-import {
-	componentMarkerName,
-	DISCARD_DIR,
-	LAUNCHER_FILE_NAMES,
-	PREVIOUS_DIR,
-	SERVER_DIR_NAMES,
-	type UpdateComponent,
-	WEB_DIR_NAMES,
-} from "./update-environment.utils";
-
-/**
- * File and directory names an update of the given component moves aside and
- * replaces. The server set also owns `bin/` (bundled ffmpeg) — a server
- * archive never carries one, so an existing `bin/` stays live across updates.
- */
-function componentNames(component: UpdateComponent): readonly string[] {
-	return component === "server" ? [...SERVER_DIR_NAMES, ...LAUNCHER_FILE_NAMES] : WEB_DIR_NAMES;
-}
+import { componentMarkerName, componentNames, DISCARD_DIR, PREVIOUS_DIR, type UpdateComponent } from "./update-environment.utils";
 
 const logger = createLogger("UpdateSwap");
 
@@ -245,13 +228,6 @@ export function assertPreviousVersionBackup(root: string, component: UpdateCompo
 			code: "update.no_previous_version",
 		});
 	}
-}
-
-/** Records the version a swap is about to replace, before any live tree moves. */
-export function writePreviousVersionMarker(root: string, component: UpdateComponent, version: string): void {
-	const previous = join(root, PREVIOUS_DIR);
-	mkdirSync(previous, { recursive: true });
-	writeFileSync(join(previous, componentMarkerName(component)), version);
 }
 
 /** Restores the `.previous/` set of `component`; the displaced version goes to `.update-discard/`. */

@@ -10,7 +10,7 @@ test("hands the coordinator the directory swap for the install root", () => {
 		},
 	});
 
-	scheduler.scheduleRestart("/opt/ReelVault");
+	scheduler.scheduleRestart("/opt/ReelVault", "1.0.0");
 
 	expect(requests).toEqual([
 		{
@@ -24,6 +24,8 @@ test("hands the coordinator the directory swap for the install root", () => {
 					pendingDir: ".update-pending",
 					pendingSubdir: "ReelVault",
 					discardDir: ".update-discard",
+					markerName: "SERVER_VERSION",
+					markerContent: "1.0.0",
 				},
 			],
 		},

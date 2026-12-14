@@ -31,7 +31,8 @@ export interface UpdateJob {
  * files). Web updates never restart — the static dist is live after the swap.
  */
 export interface RestartScheduler {
-	scheduleRestart(root: string): void;
+	/** `replacedVersion` is the version being swapped out, read before the swap; the Windows post-exit script records it as the rollback marker. */
+	scheduleRestart(root: string, replacedVersion: string): void;
 	/** A server rollback: POSIX swaps back in-process before scheduling; on Windows the post-exit script restores `.previous/`. */
 	scheduleRollbackRestart(root: string): void;
 }

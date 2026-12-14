@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { extractArchiveInWorker } from "@/plugins/catalog/plugin-package/plugin-package-extract.runner";
 import { PENDING_DIR, readInstalledWebVersion, STAGING_DIR } from "@/services/updates/update-environment.utils";
-import { swapIntoPlace, swapWebDirectory, writePreviousVersionMarker } from "@/services/updates/update-swap.utils";
+import { swapIntoPlace, swapWebDirectory } from "@/services/updates/update-swap.utils";
 import { GIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
@@ -58,16 +58,19 @@ export function swapStagedWebRelease(state: UpdateInstallState, stagedDir: strin
 }
 
 export async function applyServerUpdate(state: UpdateInstallState, archivePath: string, version: string): Promise<void> {
+	// Read before any swap: on Windows the post-exit script records this version as the rollback
+	// marker when it performs the swap, so the marker is born together with the backed-up trees.
+	const replacedVersion = installedServerVersion(state);
 	if (process.platform === "win32") {
 		// Running executables lock their files: extract now, swap after exit.
 		assertNotCancelled(state);
 		setJob(state, "swapping", 85, null);
 		const stagedApp = await stageServerRelease(state, archivePath);
-		// Records the replaced-version marker for the post-exit swap; swaps nothing itself on Windows.
+		// Swaps nothing itself on Windows; the post-exit script performs the swap and its marker.
 		await swapStagedServerRelease(state, stagedApp);
 
 		setJob(state, "restarting", 97, null);
-		state.restartScheduler.scheduleRestart(state.root);
+		state.restartScheduler.scheduleRestart(state.root, replacedVersion);
 	} else {
 		setJob(state, "extracting", 75, null);
 		const stagedApp = await stageServerRelease(state, archivePath);
@@ -77,7 +80,7 @@ export async function applyServerUpdate(state: UpdateInstallState, archivePath: 
 		await swapStagedServerRelease(state, stagedApp);
 
 		setJob(state, "restarting", 97, null);
-		state.restartScheduler.scheduleRestart(state.root);
+		state.restartScheduler.scheduleRestart(state.root, replacedVersion);
 	}
 
 	state.logger.info(`Server updated to ${version} — restarting`);
@@ -95,18 +98,15 @@ export async function stageServerRelease(state: UpdateInstallState, archivePath:
 }
 
 /**
- * Swaps a staged server release in place (POSIX) and removes the staging directory. On Windows it only records
- * the replaced-version marker — the rollback point must exist from the moment the update is committed to the
- * pending directory, because the post-exit script performs the swap itself — and returns false. The staging
+ * Swaps a staged server release in place (POSIX) and removes the staging directory. On Windows it swaps
+ * nothing and records nothing — the post-exit script performs the swap and writes the replaced-version
+ * marker at that moment, so a failure between staging and the script (a throwing scheduler, a stopped
+ * process) cannot leave a marker describing trees the swap never made — and returns false. The staging
  * removal is awaited asynchronously after the swap, so the event loop stays free while the tree is deleted and
  * the restart is only scheduled once the scratch directory is gone.
  */
 export async function swapStagedServerRelease(state: UpdateInstallState, stagedApp: string): Promise<boolean> {
-	if (process.platform === "win32") {
-		writePreviousVersionMarker(state.root, "server", installedServerVersion(state));
-
-		return false;
-	}
+	if (process.platform === "win32") return false;
 
 	swapIntoPlace(state.root, stagedApp, "server", installedServerVersion(state));
 	// The swap is the commit point. A staging directory that cannot be removed is left for the next start, and

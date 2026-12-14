@@ -228,6 +228,11 @@ export class ProfilePreferencesRepository {
 		this.cache.clear();
 	}
 
+	/** Drops one profile's cached override set. A caller that wrote through its own transaction calls it after that transaction commits. */
+	invalidateProfile(profileId: string): void {
+		this.cache.delete(profileId);
+	}
+
 	async listByProfileId({
 		profileId,
 		tx,
@@ -289,32 +294,46 @@ export class ProfilePreferencesRepository {
 		return memoDerived(raw, "pins", () => freezeDerived(continueWatchingPinsCodec.parse(raw[CONTINUE_WATCHING_PINS_KEY] ?? "") ?? []));
 	}
 
-	/** Adds or removes one title from this profile's pins, pruning the key when the list empties. */
+	/**
+	 * Adds or removes one title from this profile's pins, pruning the key when the list empties.
+	 * Without `tx` the read-modify-write runs in its own immediate transaction and the cache drops
+	 * after it commits; with `tx` it joins the caller's transaction, and the caller drops the
+	 * cache (`invalidateProfile`) once that transaction commits.
+	 */
 	async setContinueWatchingPin({
 		profileId,
 		metadataId,
 		pinned,
+		tx,
 	}: {
 		profileId: string;
 		metadataId: string;
 		pinned: boolean;
+		tx?: DatabaseTransaction | undefined;
 	}): Promise<void> {
-		await this.writeOverrides(profileId, async (tx) => {
-			const raw = await this.listByProfileId({ profileId, tx });
-			const current = continueWatchingPinsCodec.parse(raw[CONTINUE_WATCHING_PINS_KEY] ?? "") ?? [];
-			const updated = pinned ? unique([...current, metadataId]) : current.filter((id) => id !== metadataId);
-
-			if (updated.length === 0) {
-				await this.deleteMany({ profileId, keys: [CONTINUE_WATCHING_PINS_KEY], tx });
-
-				return;
-			}
-
-			await this.setMany({
+		if (!tx) {
+			await this.writeOverrides(
 				profileId,
-				entries: [{ key: CONTINUE_WATCHING_PINS_KEY, value: continueWatchingPinsCodec.serialize(updated) }],
-				tx,
-			});
+				async (innerTx) => await this.setContinueWatchingPin({ profileId, metadataId, pinned, tx: innerTx }),
+			);
+
+			return;
+		}
+
+		const raw = await this.listByProfileId({ profileId, tx });
+		const current = continueWatchingPinsCodec.parse(raw[CONTINUE_WATCHING_PINS_KEY] ?? "") ?? [];
+		const updated = pinned ? unique([...current, metadataId]) : current.filter((id) => id !== metadataId);
+
+		if (updated.length === 0) {
+			await this.deleteMany({ profileId, keys: [CONTINUE_WATCHING_PINS_KEY], tx });
+
+			return;
+		}
+
+		await this.setMany({
+			profileId,
+			entries: [{ key: CONTINUE_WATCHING_PINS_KEY, value: continueWatchingPinsCodec.serialize(updated) }],
+			tx,
 		});
 	}
 

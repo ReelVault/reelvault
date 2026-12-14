@@ -231,6 +231,8 @@ test("a Windows update writes the directory swap script", async () => {
 				pendingDir: ".update-pending",
 				pendingSubdir: "ReelVault",
 				discardDir: ".update-discard",
+				markerName: "SERVER_VERSION",
+				markerContent: "1.0.0",
 			}),
 		],
 	});
@@ -274,6 +276,8 @@ test("a Windows update writes the directory swap script", async () => {
 		String.raw`if exist "%ROOT%\start.bat" move "%ROOT%\start.bat" "%ROOT%\.previous\start.bat" >NUL`,
 		String.raw`move "%ROOT%\.update-pending\ReelVault\start.bat" "%ROOT%\start.bat" >NUL`,
 		")",
+		// The marker is written after every move, only while the pending tree is still there.
+		String.raw`if exist "%ROOT%\.update-pending" echo 1.0.0>"%ROOT%\.previous\SERVER_VERSION"`,
 		String.raw`if exist "%ROOT%\.update-pending" rmdir /s /q "%ROOT%\.update-pending"`,
 		String.raw`if exist "%ROOT%\.update-discard" rmdir /s /q "%ROOT%\.update-discard"`,
 		String.raw`start "" "%LAUNCH_DIR%\start.bat"`,

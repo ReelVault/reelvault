@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
-import { detectInstallType } from "./update-environment.utils";
+import { detectInstallType, isPreviousVersionPresent } from "./update-environment.utils";
 
 const roots: string[] = [];
 
@@ -89,5 +89,39 @@ describe("detectInstallType and resolveInstallRoot", () => {
 		createServerManifest(root);
 
 		expect(detectInstallType(root, "podman")).toBe("docker");
+	});
+});
+
+describe("isPreviousVersionPresent", () => {
+	function writeMarker(root: string, marker: string, version: string): void {
+		mkdirSync(join(root, ".previous"), { recursive: true });
+		writeFileSync(join(root, ".previous", marker), version);
+	}
+
+	test("a marker without any backed-up tree is not a rollback point", () => {
+		const root = createRoot("reelvault-previous-marker-only-");
+		writeMarker(root, "SERVER_VERSION", "1.0.0");
+		writeMarker(root, "WEB_VERSION", "1.0.0");
+
+		expect(isPreviousVersionPresent("server", root)).toBe(false);
+		expect(isPreviousVersionPresent("web", root)).toBe(false);
+	});
+
+	test("a marker over a backed-up tree is a rollback point", () => {
+		const root = createRoot("reelvault-previous-with-tree-");
+		writeMarker(root, "SERVER_VERSION", "1.0.0");
+		mkdirSync(join(root, ".previous", "server"), { recursive: true });
+		writeMarker(root, "WEB_VERSION", "1.0.0");
+		mkdirSync(join(root, ".previous", "web"), { recursive: true });
+
+		expect(isPreviousVersionPresent("server", root)).toBe(true);
+		expect(isPreviousVersionPresent("web", root)).toBe(true);
+	});
+
+	test("backed-up trees without a marker are not a rollback point", () => {
+		const root = createRoot("reelvault-previous-tree-only-");
+		mkdirSync(join(root, ".previous", "server"), { recursive: true });
+
+		expect(isPreviousVersionPresent("server", root)).toBe(false);
 	});
 });

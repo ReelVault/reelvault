@@ -413,7 +413,7 @@ describe("server update active streams guard", () => {
 
 	test("a server rollback is refused while streams play, before the previous version is read", () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
-		mkdirSync(join(root, ".previous"), { recursive: true });
+		mkdirSync(join(root, ".previous", "server"), { recursive: true });
 		writeFileSync(join(root, ".previous", "SERVER_VERSION"), OLD_SERVER);
 		const scheduler = fakeScheduler();
 		const service = new UpdateInstallService({
