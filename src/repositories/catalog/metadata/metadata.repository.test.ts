@@ -1,11 +1,21 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { insertMetadata, insertProfilePreferenceOverrides, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { metadataRepository } from "./metadata.repository";
 import { calculateAverageScore } from "./rating-aggregation.utils";
+
+const db = useTestDatabase();
+const stubs: Array<{ restore(): void }> = [];
+afterEach(() => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+});
 
 describe("metadata rating projections", () => {
 	test("ignores missing rating rows produced by partial relation projections", () => {
@@ -49,40 +59,65 @@ describe("metadata orphan cleanup and similar titles", () => {
 	});
 
 	test("deleteOrphansByIds skips rows that gained a media file and reports actual changes", async () => {
-		const tempDir = mkdtempSync(join(tmpdir(), "reelvault-orphans-test-"));
-		const factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
-		try {
-			factory.migrate();
-			const db = factory.sqlite;
-			const now = Math.floor(Date.now() / 1000);
-			db.run(
-				"INSERT INTO libraries (id, name, type, metadata_storage_mode, sidecar_flavor, metadata_language, created_at, updated_at) VALUES ('lib-1','Movies','movies','database','reelvault',NULL,?,?)",
-				[now, now],
-			);
-			const insertMetadata = db.prepare(
-				"INSERT INTO metadata (id, stable_key, title, original_title, type, status, release_date, popularity, created_at, updated_at) VALUES (?,?,?,?,?,'released','2020-01-01',0,?,?)",
-			);
-			insertMetadata.run("m-orphan", "m-orphan", "Orphan", "Orphan", "movie", now, now);
-			insertMetadata.run("m-attached", "m-attached", "Attached", "Attached", "movie", now, now);
-			db.run("INSERT INTO movies (id, stable_key, metadata_id, created_at, updated_at) VALUES ('movie-1','movie-1','m-attached',?,?)", [
-				now,
-				now,
-			]);
-			db.run(
-				"INSERT INTO media_files (id, library_id, metadata_id, movie_id, episode_id, file_path, file_name, is_default, is_enabled, created_at, updated_at) VALUES ('f1','lib-1','m-attached','movie-1',NULL,'/media/a.mkv','a.mkv',0,1,?,?)",
-				[now, now],
-			);
+		const sqlite = db.sqlite();
+		const now = Math.floor(Date.now() / 1000);
+		sqlite.run(
+			"INSERT INTO libraries (id, name, type, metadata_storage_mode, sidecar_flavor, metadata_language, created_at, updated_at) VALUES ('lib-1','Movies','movies','database','reelvault',NULL,?,?)",
+			[now, now],
+		);
+		const insertRawMetadata = sqlite.prepare(
+			"INSERT INTO metadata (id, stable_key, title, original_title, type, status, release_date, popularity, created_at, updated_at) VALUES (?,?,?,?,?,'released','2020-01-01',0,?,?)",
+		);
+		insertRawMetadata.run("m-orphan", "m-orphan", "Orphan", "Orphan", "movie", now, now);
+		insertRawMetadata.run("m-attached", "m-attached", "Attached", "Attached", "movie", now, now);
+		sqlite.run("INSERT INTO movies (id, stable_key, metadata_id, created_at, updated_at) VALUES ('movie-1','movie-1','m-attached',?,?)", [
+			now,
+			now,
+		]);
+		sqlite.run(
+			"INSERT INTO media_files (id, library_id, metadata_id, movie_id, episode_id, file_path, file_name, is_default, is_enabled, created_at, updated_at) VALUES ('f1','lib-1','m-attached','movie-1',NULL,'/media/a.mkv','a.mkv',0,1,?,?)",
+			[now, now],
+		);
 
-			const deleted = await metadataRepository.deleteOrphansByIds(["m-orphan", "m-attached"], factory.db);
+		const deleted = await metadataRepository.deleteOrphansByIds(["m-orphan", "m-attached"]);
 
-			expect(deleted).toBe(1);
-			expect(db.query("SELECT id FROM metadata ORDER BY id").all()).toEqual([{ id: "m-attached" }]);
-			// The keyset page never returns the attached row.
-			expect(await metadataRepository.findOrphanIds(10, undefined, factory.db)).toEqual([]);
-		} finally {
-			factory.shutdown();
-			removeTreeSync(tempDir);
-		}
+		expect(deleted).toBe(1);
+		expect(sqlite.query("SELECT id FROM metadata ORDER BY id").all()).toEqual([{ id: "m-attached" }]);
+		// The keyset page never returns the attached row.
+		expect(await metadataRepository.findOrphanIds(10)).toEqual([]);
+	});
+
+	test("deleteOrphansByIds invalidates a profile's cached pins only after the deletion commits", async () => {
+		await insertUsers(db.client(), { id: "user-pin", name: "Alice", email: "alice@example.test", emailVerified: true });
+		await insertProfiles(db.client(), { id: "p-pin", userId: "user-pin", name: "Main" });
+		await insertMetadata(db.client(), {
+			id: "m-orphan-pin",
+			stableKey: "m-orphan-pin",
+			title: "Orphan",
+			type: "movie",
+			releaseDate: "2020-01-01",
+		});
+		await insertProfilePreferenceOverrides(db.client(), {
+			profileId: "p-pin",
+			key: "continueWatchingPins",
+			value: '["m-orphan-pin"]',
+		});
+		profilePreferencesRepository.invalidateProfile("p-pin");
+		expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p-pin" })).toEqual(["m-orphan-pin"]);
+
+		let visibleDuringInvalidation: Array<{ id: string }> = [];
+		const realInvalidate = profilePreferencesRepository.invalidateProfile.bind(profilePreferencesRepository);
+		stubs.push(
+			stubMethod(profilePreferencesRepository, "invalidateProfile", (profileId: string) => {
+				visibleDuringInvalidation = db.sqlite().query("SELECT id FROM metadata WHERE id = ?").all("m-orphan-pin") as Array<{ id: string }>;
+				realInvalidate(profileId);
+			}),
+		);
+
+		expect(await metadataRepository.deleteOrphansByIds(["m-orphan-pin"])).toBe(1);
+
+		expect(visibleDuringInvalidation).toEqual([]);
+		expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p-pin" })).toEqual([]);
 	});
 });
 

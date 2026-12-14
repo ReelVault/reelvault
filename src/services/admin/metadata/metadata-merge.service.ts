@@ -22,7 +22,7 @@ import {
 } from "@/repositories/catalog/metadata/metadata-merge-split.repository";
 import { refreshRatingValue } from "@/repositories/catalog/metadata/rating-value.writer";
 import { moviesRepository } from "@/repositories/catalog/movies.repository";
-import { pruneContinueWatchingPins } from "@/repositories/users/profiles/continue-watching-pins.writer";
+import { transferContinueWatchingPins } from "@/repositories/users/profiles/continue-watching-pins.writer";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { adminLog } from "@/services/admin/admin.logger";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
@@ -33,7 +33,7 @@ import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { buildMergePlan, mergeSummary } from "./metadata-merge.builder";
 import type { MergePlan, MetadataMergeInput, MetadataMergePreview, MetadataMergeResult, SourcePlan } from "./metadata-merge.types";
 
-async function applySourcePlan(targetId: string, source: SourcePlan, tx: DatabaseTransaction): Promise<void> {
+async function applySourcePlan(targetId: string, source: SourcePlan, tx: DatabaseTransaction): Promise<string[]> {
 	let movieId: string | undefined;
 	if (!source.tv) {
 		movieId = (await moviesRepository.findOrCreateByMetadataId({ metadataId: targetId, tx }))?.id;
@@ -84,18 +84,31 @@ async function applySourcePlan(targetId: string, source: SourcePlan, tx: Databas
 		transferProfileIds: source.userRatings.map((row) => row.profileId),
 		tx,
 	});
+	// Pins of every merged source leave their profile (the target already pinned keeps its
+	// place); a pin held only on the source moves onto the surviving title.
+	const affectedProfileIds = await transferContinueWatchingPins({
+		sourceId: source.sourceId,
+		targetId,
+		moveProfileIds: source.continueWatchingPins.map((row) => row.profileId),
+		tx,
+	});
 	await deleteMetadataRows([source.sourceId], tx);
+
+	return affectedProfileIds;
 }
 
 async function applyPlan(plan: MergePlan): Promise<string[]> {
 	return await databaseFactory.transaction(
 		async (tx) => {
-			for (const source of plan.sourcePlans) await applySourcePlan(plan.targetId, source, tx);
+			const affectedProfileIds = new Set<string>();
+			for (const source of plan.sourcePlans) {
+				for (const profileId of await applySourcePlan(plan.targetId, source, tx)) affectedProfileIds.add(profileId);
+			}
 			await refreshMediaSummaries([plan.targetId], tx);
 			await refreshCastOrder([plan.targetId], tx);
 			await refreshRatingValue([plan.targetId], tx);
 
-			return await pruneContinueWatchingPins({ metadataIds: plan.sourceIds, tx });
+			return [...affectedProfileIds];
 		},
 		{ immediate: true },
 	);

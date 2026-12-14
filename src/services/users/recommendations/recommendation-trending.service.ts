@@ -1,4 +1,4 @@
-import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata.types";
 import { toMap } from "@/utils/array/array.utils";
 
 /** Trending window: how many days back to count server-wide play activity. */

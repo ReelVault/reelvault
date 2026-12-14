@@ -20,6 +20,26 @@ const serviceContext: SafeExecuteContext = {
  * only unpins (`pinned: false` alone) is accepted for a title that has left the catalog, so a
  * stored pin of a deleted title can always be cleared.
  */
+/** Creates or clears one Continue Watching pin; creating checks the title in the write transaction. */
+export async function setContinueWatchingPin(metadataId: string, pinned: boolean, profileId?: string): Promise<{ success: true }> {
+	return await runSafely(serviceContext, "setContinueWatchingPin", async () => {
+		assertProfileId(profileId);
+		// Unpinning is idempotent cleanup and also clears a pin whose title has left the catalog.
+		await databaseFactory.transaction(
+			async (tx) => {
+				if (pinned) await assertMetadataExists([metadataId], tx);
+				await profilePreferencesRepository.setContinueWatchingPin({ profileId, metadataId, pinned, tx });
+			},
+			{ immediate: true },
+		);
+		// The pin write joined the transaction, so its cache drops only now that it committed.
+		profilePreferencesRepository.invalidateProfile(profileId);
+		invalidateProfileCaches(profileId, "bodies");
+
+		return { success: true };
+	});
+}
+
 export async function updateContinueWatchingState(
 	metadataId: string,
 	state: UpdateContinueWatchingState,
@@ -27,15 +47,13 @@ export async function updateContinueWatchingState(
 ): Promise<{ success: true }> {
 	return await runSafely(serviceContext, "updateContinueWatchingState", async () => {
 		assertProfileId(profileId);
-		// An unknown title is refused before the patch transaction starts; a patch that only
-		// unpins creates no state and skips the check, so it can clear a deleted title's pin.
+		// An unknown title is refused inside the patch transaction; a patch that only unpins
+		// creates no state and skips the check, so it can clear a deleted title's pin.
 		const createsState = state.dismissed !== undefined || state.pinned;
-		if (createsState) {
-			await assertMetadataExists([metadataId]);
-		}
 
 		await databaseFactory.transaction(
 			async (tx) => {
+				if (createsState) await assertMetadataExists([metadataId], tx);
 				if (state.dismissed !== undefined) {
 					if (state.dismissed) {
 						await playbackRepository.dismissContinueWatching(profileId, metadataId, tx);

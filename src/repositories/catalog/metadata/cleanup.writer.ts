@@ -3,7 +3,6 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
-import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { findMediaCleanupData } from "@/integrations/drizzle-orm/utils/media-cleanup.reader";
 import { removeMediaFileRows } from "@/repositories/media/media-files/writes.writer";
 import { pruneContinueWatchingPins } from "@/repositories/users/profiles/continue-watching-pins.writer";
@@ -58,10 +57,15 @@ export async function countOrphans(): Promise<number> {
 	return row?.count ?? 0;
 }
 
-export async function deleteOrphansByIds(orphanIds: string[], tx?: DatabaseTransaction): Promise<number> {
+/**
+ * Deletes the still-orphaned ids in one transaction of its own and drops the affected
+ * profiles' preference caches only after that transaction committed. Never joins a
+ * caller's transaction: a pre-commit cache drop would be refilled with the old pins.
+ */
+export async function deleteOrphansByIds(orphanIds: string[]): Promise<number> {
 	if (orphanIds.length === 0) return 0;
 
-	const { deletedCount, affectedProfileIds } = await runInTransaction(tx, async (targetTx) => {
+	const { deletedCount, affectedProfileIds } = await databaseFactory.transaction(async (targetTx) => {
 		const client = databaseFactory.getClient({ tx: targetTx });
 		let count = 0;
 		const deletedIds: string[] = [];

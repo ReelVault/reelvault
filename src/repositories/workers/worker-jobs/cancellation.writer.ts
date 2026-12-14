@@ -193,6 +193,14 @@ export async function cancelPendingByOperation(operationId: string): Promise<num
 	});
 }
 
+export async function findPendingByOperation(operationId: string): Promise<WorkerItem[]> {
+	return await databaseFactory
+		.getClient()
+		.select()
+		.from(items)
+		.where(and(eq(items.operationId, operationId), eq(items.status, "pending")));
+}
+
 export async function findRunningByOperation(operationId: string): Promise<WorkerItem[]> {
 	return await databaseFactory
 		.getClient()

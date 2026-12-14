@@ -88,6 +88,56 @@ test("an all scope primed behind a queued job upgrades that job's images run ins
 	expect(runs).toEqual(["start:all", "end:all"]);
 });
 
+test("a parked primed batch does not run when another lane requests the same title", async () => {
+	const coordinator = new RefreshCoordinator();
+	const runs: string[] = [];
+	coordinator.prime(
+		"m1",
+		"all",
+		(scope) => {
+			runs.push(`primed:${scope}`);
+			return Promise.resolve();
+		},
+		"refresh",
+	);
+
+	const images = coordinator.request("m1", "images", (scope) => {
+		runs.push(`images:${scope}`);
+		return Promise.resolve(scope);
+	});
+
+	await expect(images).resolves.toBe("images");
+	expect(runs).toEqual(["images:images"]);
+});
+
+test("unprime drops the batch primed behind a cancelled job so a later request starts fresh", async () => {
+	const coordinator = new RefreshCoordinator();
+	const runs: string[] = [];
+	coordinator.prime(
+		"m1",
+		"all",
+		(scope) => {
+			runs.push(`primed:${scope}`);
+			return Promise.resolve();
+		},
+		"refresh",
+	);
+
+	coordinator.unprime("m1", "refresh");
+	const refresh = coordinator.request(
+		"m1",
+		"images",
+		(scope) => {
+			runs.push(`refresh:${scope}`);
+			return Promise.resolve(scope);
+		},
+		"refresh",
+	);
+
+	await expect(refresh).resolves.toBe("images");
+	expect(runs).toEqual(["refresh:images"]);
+});
+
 test("an images scope primed during a run still runs after that run finishes", async () => {
 	const coordinator = new RefreshCoordinator();
 	const runs: string[] = [];

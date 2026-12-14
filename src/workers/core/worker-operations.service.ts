@@ -8,6 +8,7 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
+import { unprimeCancelledMetadataRefresh } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { type TerminalPurgeRequest, terminalPurgeFilter } from "@/workers/utils/worker-purge.utils";
 import { toJobContract, toOperationContract } from "@/workers/utils/worker-stats.mapper";
 import type { WorkerOperationJobsQuery } from "@/workers/worker.types";
@@ -215,7 +216,8 @@ export const workerOperationsService = {
 		const operation = await workerOperationRepository.findById(id);
 		if (!operation || (operation.status !== "pending" && operation.status !== "running")) return false;
 
-		// awaits: sequential — the cancel request comes first, then pending jobs are cancelled and running ones read
+		// awaits: sequential — pending jobs are snapshotted before the cancel request cancels them
+		const pendingItems = await workerJobRepository.findPendingByOperation(id);
 		await workerOperationRepository.requestCancel(id);
 		// Pending rows first: the poller claims them without consulting the cancel
 		// request, so the window between the two calls must be as short as possible.
@@ -231,6 +233,8 @@ export const workerOperationsService = {
 				workerJobRepository.cancelRunning(item.id),
 			);
 		}
+
+		for (const item of [...pendingItems, ...runningItems]) unprimeCancelledMetadataRefresh(item);
 
 		return true;
 	},

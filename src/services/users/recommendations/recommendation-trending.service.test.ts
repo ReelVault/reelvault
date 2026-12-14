@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata.types";
 import { toMap } from "@/utils/array/array.utils";
 import { insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

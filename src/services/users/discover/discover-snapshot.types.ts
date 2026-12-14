@@ -1,6 +1,6 @@
 import type { DiscoverMetadata, DiscoverResponse } from "@reelvault/sdk/common";
 import { HOUR } from "@/config/server/server.constants";
-import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata.types";
 
 /** Bumped when the on-disk layout changes; older files are treated as a miss. */
 export const DISCOVER_SNAPSHOT_VERSION = 4;

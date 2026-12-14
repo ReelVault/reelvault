@@ -3,6 +3,7 @@ import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-j
 import type { ActiveWorkerItem, EnqueueWorkerItemInput, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { clearPrimedForCancelledPending, unprimeCancelledMetadataRefresh } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { type TerminalPurgeRequest, terminalPurgeFilter } from "@/workers/utils/worker-purge.utils";
 import { getWorkerRuntime } from "./worker.runtime";
 import { anyAttachedToOperation, attachedToOperation, enqueueWithOperation } from "./worker-operation.service";
@@ -110,13 +111,19 @@ export class WorkerQueueService {
 
 		if (item.status === "pending") {
 			const res = await workerJobRepository.cancelPending(id);
-			if (res) this.onEnqueueCallback?.();
+			if (res) {
+				unprimeCancelledMetadataRefresh(item);
+				this.onEnqueueCallback?.();
+			}
 
 			return res;
 		}
 
 		if (item.status === "running") {
-			return await workerJobRepository.cancelRunning(id);
+			const res = await workerJobRepository.cancelRunning(id);
+			if (res) unprimeCancelledMetadataRefresh(item);
+
+			return res;
 		}
 
 		return false;
@@ -124,7 +131,10 @@ export class WorkerQueueService {
 
 	async cancelAllPending(workerId?: string): Promise<number> {
 		const count = await workerJobRepository.cancelAllPending(workerId);
-		if (count > 0) this.onEnqueueCallback?.();
+		if (count > 0) {
+			clearPrimedForCancelledPending(workerId);
+			this.onEnqueueCallback?.();
+		}
 
 		return count;
 	}

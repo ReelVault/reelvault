@@ -10,6 +10,12 @@ import { toResourceActionContext } from "@/services/auth/permissions/resource-ac
 import { resolveLibraryLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
+import {
+	getCachedResponseBody,
+	invalidateResponseBodies,
+	responseCacheKey,
+	setCachedResponseBody,
+} from "@/utils/cache/response-body.cache";
 import { PNG_ICON } from "../../../tests/helpers/library-icon.fixture";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -45,6 +51,7 @@ afterEach(async () => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 	for (const unregister of unregisters.splice(0)) unregister();
 	for (const root of tempRoots.splice(0)) await rm(root, { recursive: true, force: true });
+	invalidateResponseBodies();
 });
 
 async function makeRoot(): Promise<string> {
@@ -55,6 +62,28 @@ async function makeRoot(): Promise<string> {
 }
 
 describe("deleteLibrary", () => {
+	test("flushes cached metadata lists, continue watching and seasons after deleting a library", async () => {
+		const [library] = await insertLibraries(db.client(), { name: "Cached", type: "movies" });
+		if (!library) throw new Error("Expected the library insert to return a row");
+		const keys = ["/v1/metadata?page=1", "/v1/me/continue-watching", "/v1/seasons?seriesId=show-1"].map((pathWithQuery) =>
+			responseCacheKey({ pathWithQuery, cookie: "", profileId: "", auth: "", apiKey: "" }),
+		);
+		for (const key of keys) {
+			setCachedResponseBody(key, {
+				etag: "e",
+				body: new TextEncoder().encode("{}"),
+				bodyByteLength: 2,
+				expiresAt: Date.now() + 60_000,
+				encoded: new Map(),
+			});
+			expect(getCachedResponseBody(key)).not.toBeUndefined();
+		}
+
+		await deleteLibrary(library.id);
+
+		for (const key of keys) expect(getCachedResponseBody(key)).toBeUndefined();
+	});
+
 	test("drops the deleted library's metadata-language override from the cache", async () => {
 		const [library] = await insertLibraries(db.client(), { name: "Polish", type: "movies", metadataLanguage: "pl" });
 		if (!library) throw new Error("Expected the library insert to return a row");

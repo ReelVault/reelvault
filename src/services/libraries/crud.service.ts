@@ -13,6 +13,7 @@ import { runMediaCleanupChunked } from "@/services/artifacts/media-cleanup.clean
 import { libraryActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { markCatalogFilterValuesStale } from "@/services/catalog/catalog-filter-options.cache";
 import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
+import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
 import { invalidateIngestLibrary } from "@/services/libraries/ingest-library.cache";
 import { librariesLog } from "@/services/libraries/libraries.logger";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
@@ -308,6 +309,9 @@ export async function deleteLibrary(libraryId: string, context?: AdminAuditConte
 			before: library,
 			invalidate: async () => {
 				await forgetLibraryCaches(libraryId);
+				// Deleting a library also removes its orphan titles, so every cached catalog and
+				// profile list can embed rows that no longer exist — flush like any title delete.
+				invalidateReadCaches();
 				invalidateLibraryCaches();
 				await libraryWatcherService.syncWatchers();
 			},

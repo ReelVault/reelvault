@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
+import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
@@ -19,12 +20,15 @@ const db = useTestDatabase();
 const INSERT_CHUNK = 500;
 const definition: WorkerDefinition = { id: "w-1", handler: async () => undefined };
 const childDefinition: WorkerDefinition = { id: "w-2", handler: async () => undefined };
+const metadataRefreshDefinition: WorkerDefinition = { id: "metadata-refresh", handler: async () => undefined };
 const activeStubs: Array<{ restore(): void }> = [];
 
 beforeEach(() => {
 	setWorkerRuntime({
 		...createMockWorkerRuntime({
-			registry: { get: (id: string) => [definition, childDefinition].find((entry) => entry.id === id) },
+			registry: {
+				get: (id: string) => [definition, childDefinition, metadataRefreshDefinition].find((entry) => entry.id === id),
+			},
 		}),
 		queue: new WorkerQueueService(),
 	});
@@ -95,6 +99,38 @@ describe("worker operations cancelAll", () => {
 		);
 
 		expect(await workerOperationsService.cancelAll()).toBe(0);
+	});
+});
+
+describe("worker operations cancel metadata refresh", () => {
+	test("cancelling an operation drops the batch primed behind its metadata refresh job", async () => {
+		const operation = await workerOperationsService.create({ type: "metadata-refresh" });
+		const queue = new WorkerQueueService();
+		await queue.enqueue("metadata-refresh", { metadataId: "m-op-cancel" }, { operationId: operation.id, dedupeKey: "m-op-cancel" });
+		const runs: string[] = [];
+		metadataRefreshCoordinator.prime(
+			"m-op-cancel",
+			"all",
+			(scope) => {
+				runs.push(`primed:${scope}`);
+				return Promise.resolve();
+			},
+			"refresh",
+		);
+
+		expect(await workerOperationsService.cancel(operation.id)).toBe(true);
+		const request = metadataRefreshCoordinator.request(
+			"m-op-cancel",
+			"images",
+			(scope) => {
+				runs.push(`refresh:${scope}`);
+				return Promise.resolve(scope);
+			},
+			"refresh",
+		);
+
+		await expect(request).resolves.toBe("images");
+		expect(runs).toEqual(["refresh:images"]);
 	});
 });
 

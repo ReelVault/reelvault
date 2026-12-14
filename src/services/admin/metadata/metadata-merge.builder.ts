@@ -24,6 +24,10 @@ import {
 	type ProviderRatingRow,
 	type UserRatingRow,
 } from "@/repositories/catalog/metadata/metadata-merge-split.repository";
+import {
+	type ContinueWatchingPinRow,
+	findContinueWatchingPinsByMetadata,
+} from "@/repositories/users/profiles/continue-watching-pins.writer";
 import { DomainError } from "@/utils/errors/domain.errors";
 import {
 	EMPTY_MERGE_COUNTS,
@@ -71,6 +75,7 @@ async function loadData(ids: readonly string[]): Promise<MergeData> {
 	const providerRatings = await findProviderRatingsByMetadata(ids);
 	const playlistItems = await findPlaylistItemsByMetadata(ids);
 	const userRatings = await findUserRatingsByMetadata(ids);
+	const continueWatchingPins = await findContinueWatchingPinsByMetadata(ids);
 	const progress = await countProgressByMediaFiles(mediaFiles.map((file) => file.id));
 	const history = await countHistoryByMediaFiles(mediaFiles.map((file) => file.id));
 
@@ -86,6 +91,7 @@ async function loadData(ids: readonly string[]): Promise<MergeData> {
 		providerRatings,
 		playlistItems,
 		userRatings,
+		continueWatchingPins,
 		progress,
 		history,
 	};
@@ -258,6 +264,20 @@ interface Transfers {
 	userRatings: { move: UserRatingRow[]; duplicates: string[] };
 }
 
+function planContinueWatchingPins(sourceId: string, ctx: PlanContext): { move: ContinueWatchingPinRow[]; duplicates: string[] } {
+	const move: ContinueWatchingPinRow[] = [];
+	const duplicates: string[] = [];
+	for (const row of ctx.working.continueWatchingPinsByMetadata.get(sourceId) ?? []) {
+		if (ctx.working.takenContinueWatchingPins.has(row.profileId)) duplicates.push(row.profileId);
+		else {
+			move.push(row);
+			ctx.working.takenContinueWatchingPins.add(row.profileId);
+		}
+	}
+
+	return { move, duplicates };
+}
+
 function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
 	const { working } = ctx;
 	const base = { sourceId, conflicts: ctx.conflicts, counts: ctx.counts };
@@ -323,6 +343,7 @@ function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
 function buildSourcePlan(target: MetadataSummary, sourceId: string, ctx: PlanContext): SourcePlan {
 	const tv = planTvShows(target, sourceId, ctx);
 	const transfers = planTransfers(sourceId, ctx);
+	const pins = planContinueWatchingPins(sourceId, ctx);
 
 	return {
 		sourceId,
@@ -337,6 +358,8 @@ function buildSourcePlan(target: MetadataSummary, sourceId: string, ctx: PlanCon
 		playlistItemDuplicates: transfers.playlistItems.duplicates,
 		userRatings: transfers.userRatings.move,
 		userRatingDuplicates: transfers.userRatings.duplicates,
+		continueWatchingPins: pins.move,
+		continueWatchingPinDuplicates: pins.duplicates,
 	};
 }
 
@@ -360,6 +383,7 @@ function createWorkingState(data: MergeData, target: MetadataSummary): WorkingSt
 	const providerRatingsByMetadata = groupByMetadataId(data.providerRatings);
 	const playlistItemsByMetadata = groupByMetadataId(data.playlistItems);
 	const userRatingsByMetadata = groupByMetadataId(data.userRatings);
+	const continueWatchingPinsByMetadata = groupByMetadataId(data.continueWatchingPins);
 	const movieByMetadata = new Map<string, MergeMovie>();
 	for (const movie of data.movies) {
 		if (!movieByMetadata.has(movie.metadataId)) movieByMetadata.set(movie.metadataId, movie);
@@ -386,12 +410,14 @@ function createWorkingState(data: MergeData, target: MetadataSummary): WorkingSt
 		providerRatingsByMetadata,
 		playlistItemsByMetadata,
 		userRatingsByMetadata,
+		continueWatchingPinsByMetadata,
 		takenExternalIds: new Set((externalIdsByMetadata.get(target.id) ?? []).map((row) => row.identifierType)),
 		takenProviders: new Set((providerLinksByMetadata.get(target.id) ?? []).map((row) => row.providerId)),
 		takenCollections: new Set((collectionsByMetadata.get(target.id) ?? []).map((row) => row.collectionId)),
 		takenRatings: new Set((providerRatingsByMetadata.get(target.id) ?? []).map((row) => row.source)),
 		takenPlaylistItems: new Set((playlistItemsByMetadata.get(target.id) ?? []).map((row) => row.playlistId)),
 		takenUserRatings: new Set((userRatingsByMetadata.get(target.id) ?? []).map((row) => row.profileId)),
+		takenContinueWatchingPins: new Set((continueWatchingPinsByMetadata.get(target.id) ?? []).map((row) => row.profileId)),
 	};
 }
 
@@ -433,7 +459,8 @@ export async function buildMergePlan(input: MetadataMergeInput): Promise<MergePl
 	ctx.counts.mediaFilesMoved = sourceFileIds.length;
 	ctx.counts.progressMoved = countAttachedRows(sourceFileIds, data.progress);
 	ctx.counts.historyMoved = countAttachedRows(sourceFileIds, data.history);
-	if (hasNoChanges(ctx.counts)) {
+	const movedPins = sourcePlans.reduce((total, source) => total + source.continueWatchingPins.length, 0);
+	if (hasNoChanges(ctx.counts) && movedPins === 0) {
 		throw new DomainError("validation", "The sources hold no data to merge", { code: "metadata.merge.no_op" });
 	}
 
@@ -460,6 +487,11 @@ export function mergeSummary(plan: MergePlan): string {
 	if (counts.externalIdsSkipped + counts.collectionsSkipped + counts.providerRatingsSkipped > 0) {
 		parts.push("collisions keep the target's values");
 	}
+	const movedPins = plan.sourcePlans.reduce((total, source) => total + source.continueWatchingPins.length, 0);
+	const collidedPins = plan.sourcePlans.reduce((total, source) => total + source.continueWatchingPinDuplicates.length, 0);
+	if (movedPins > 0) parts.push(`${movedPins} continue watching pin${movedPins === 1 ? " follows" : "s follow"} their title`);
+	if (collidedPins > 0)
+		parts.push(`${collidedPins} pin collision${collidedPins === 1 ? "" : "s"} keep${collidedPins === 1 ? "s" : ""} the target's pin`);
 	parts.push(`${counts.sourcesDeleted} sources deleted`);
 
 	return `${parts.join("; ")}.`;

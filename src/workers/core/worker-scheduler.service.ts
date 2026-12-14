@@ -18,6 +18,7 @@ import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { pickDefined } from "@/utils/types/type.utils";
+import { clearPrimedForCancelledPending } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { computeNextRunAt, parseTimeOfDay } from "@/workers/utils/worker-policy.utils";
 import { applyStats } from "@/workers/utils/worker-stats.mapper";
 import { getWorkerRuntime } from "./worker.runtime";
@@ -384,6 +385,7 @@ export class WorkerSchedulerService {
 			getWorkerRuntime().queue.cancelAllPending(workerId),
 			workerJobRepository.cancelAllRunning(workerId),
 		]);
+		clearPrimedForCancelledPending(workerId);
 
 		return { success: true, cancelledCount: pendingCount + runningDbCount };
 	}

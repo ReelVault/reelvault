@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import {
 	insertEpisodes,
 	insertLibraries,
@@ -198,6 +199,25 @@ test("merge repoints files, transfers provider ids and deletes the empty sources
 		sourceIds: ["source-a", "source-b"],
 		counts: { mediaFilesMoved: 2, sourcesDeleted: 2 },
 	});
+});
+
+test("merge previews and moves continue watching pins from the source title onto the target", async () => {
+	await seedMovies();
+	await profilePreferencesRepository.setContinueWatchingPin({ profileId: "p1", metadataId: "source-a", pinned: true });
+	await profilePreferencesRepository.setContinueWatchingPin({ profileId: "p2", metadataId: "source-a", pinned: true });
+	await profilePreferencesRepository.setContinueWatchingPin({ profileId: "p2", metadataId: "target", pinned: true });
+	expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p1" })).toEqual(["source-a"]);
+
+	const preview = await previewMetadataMerge({ targetId: "target", sourceIds: ["source-a"] });
+
+	expect(preview.summary).toContain("1 continue watching pin follows");
+	expect(preview.summary).toContain("1 pin collision keeps the target's pin");
+	expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p1" })).toEqual(["source-a"]);
+
+	await mergeMetadataTitles({ targetId: "target", sourceIds: ["source-a"] });
+
+	expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p1" })).toEqual(["target"]);
+	expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p2" })).toEqual(["target"]);
 });
 
 test("collisions keep the target's collection order, rating and profile rows", async () => {

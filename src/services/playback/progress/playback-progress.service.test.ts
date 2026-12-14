@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
@@ -648,6 +650,31 @@ describe("playback progress service: progress fragment reads", () => {
 });
 
 describe("playback progress service: continue watching wiring", () => {
+	test("checks title existence and stores a pin in the same transaction", async () => {
+		await seedMovie("meta-1");
+		const service = createService();
+		let checkTx: DatabaseTransaction | undefined;
+		let writeTx: DatabaseTransaction | undefined;
+		const realExisting = metadataRepository.findExistingIds.bind(metadataRepository);
+		const realPin = profilePreferencesRepository.setContinueWatchingPin.bind(profilePreferencesRepository);
+		stubs.push(
+			stubMethod(metadataRepository, "findExistingIds", (ids: readonly string[], tx?: DatabaseTransaction) => {
+				checkTx = tx;
+				return realExisting(ids, tx);
+			}),
+			stubMethod(profilePreferencesRepository, "setContinueWatchingPin", (input: Parameters<typeof realPin>[0]) => {
+				writeTx = input.tx;
+				return realPin(input);
+			}),
+		);
+
+		await service.setContinueWatchingPin("meta-1", true, "profile-1");
+
+		expect(checkTx).toBe(writeTx);
+		expect(checkTx).not.toBeUndefined();
+		expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "profile-1" })).toEqual(["meta-1"]);
+	});
+
 	test("forwards the stored pin ordering and the include-dismissed flag to the builder", async () => {
 		const fileId = await seedMovie();
 		const dismissedAt = new Date("2026-01-03T04:05:06Z");

@@ -336,30 +336,36 @@ function windowsSwapApplicationDirsLines(action: SwapApplicationDirsAction): str
 	// to move: the pending directory itself is removed by the next line, so its presence still tells.
 	lines.push(
 		`if "%SWAP_OK%"=="1" if exist "%ROOT%\\${action.pendingDir}" echo ${batchValue(action.markerContent)}>"%ROOT%\\${action.previousDir}\\${action.markerName}"`,
-		`if exist "%ROOT%\\${action.pendingDir}" rmdir /s /q "%ROOT%\\${action.pendingDir}"`,
-		`if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
+		`if "%SWAP_OK%"=="1" if exist "%ROOT%\\${action.pendingDir}" rmdir /s /q "%ROOT%\\${action.pendingDir}"`,
+		`if "%SWAP_OK%"=="1" if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
 	);
 
 	return lines;
 }
 
 function windowsSwapBackApplicationDirsLines(action: SwapBackApplicationDirsAction): string[] {
+	// ROLLBACK_OK flips to 0 on any failed move: the marker and the displaced live trees in the
+	// discard area are removed only after every directory was restored, so a retry can still
+	// use the backup and the rollback point survives a partial failure.
 	const lines = [
 		`if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
 		`mkdir "%ROOT%\\${action.discardDir}"`,
+		'set "ROLLBACK_OK=1"',
 	];
 	for (const name of action.dirNames) {
 		const previousTree = `%ROOT%\\${action.previousDir}\\${name}`;
 		lines.push(
 			`if exist "${previousTree}" (`,
 			`if exist "%ROOT%\\${name}" move "%ROOT%\\${name}" "%ROOT%\\${action.discardDir}\\${name}" >NUL`,
+			'if errorlevel 1 set "ROLLBACK_OK=0"',
 			`move "${previousTree}" "%ROOT%\\${name}" >NUL`,
+			'if errorlevel 1 set "ROLLBACK_OK=0"',
 			")",
 		);
 	}
 	lines.push(
-		`if exist "%ROOT%\\${action.previousDir}\\${action.markerName}" del "%ROOT%\\${action.previousDir}\\${action.markerName}"`,
-		`if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
+		`if "%ROLLBACK_OK%"=="1" if exist "%ROOT%\\${action.previousDir}\\${action.markerName}" del "%ROOT%\\${action.previousDir}\\${action.markerName}"`,
+		`if "%ROLLBACK_OK%"=="1" if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
 	);
 
 	return lines;

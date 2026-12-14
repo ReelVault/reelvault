@@ -10,6 +10,7 @@ import {
 	findActiveOperations,
 	findByOperation,
 	findCancelledByOperation,
+	findPendingByOperation,
 	findRunningByOperation,
 } from "./cancellation.writer";
 import {
@@ -78,6 +79,7 @@ class WorkerJobRepository {
 	readonly cancelRunning = cancelRunning;
 	readonly requeueRunning = requeueRunning;
 	readonly cancelPendingByOperation = cancelPendingByOperation;
+	readonly findPendingByOperation = findPendingByOperation;
 	readonly findRunningByOperation = findRunningByOperation;
 	readonly findByOperation = findByOperation;
 	readonly findActiveOperations = findActiveOperations;

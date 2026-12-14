@@ -35,7 +35,7 @@ import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
-import { updateContinueWatchingState } from "./continue-watching-state.service";
+import { setContinueWatchingPin, updateContinueWatchingState } from "./continue-watching-state.service";
 import { computeCoreProgress, computePlaybackOverview, computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
 import { getPlaybackItemStatus, watchStatusProgress } from "./playback-status.utils";
@@ -546,21 +546,6 @@ async function getContinueWatching(
 		const options = { sort: query, pinnedIds, includeDismissed: query.includeDismissed ?? false, specialsPolicies, episodeOrders };
 
 		return { data: buildContinueWatching(data, limit, preferences.continueWatchingMinutes * 60, options) };
-	});
-}
-
-async function setContinueWatchingPin(metadataId: string, pinned: boolean, profileId?: string): Promise<{ success: true }> {
-	return await runSafely(serviceContext, "setContinueWatchingPin", async () => {
-		assertProfileId(profileId);
-		// Only creating a pin is refused for an unknown title (before a phantom pin is stored);
-		// unpinning is idempotent cleanup and also clears a pin whose title has left the catalog.
-		if (pinned) {
-			await assertMetadataExists([metadataId]);
-		}
-		await profilePreferencesRepository.setContinueWatchingPin({ profileId, metadataId, pinned });
-		invalidateProfileCaches(profileId, "bodies");
-
-		return { success: true };
 	});
 }
 

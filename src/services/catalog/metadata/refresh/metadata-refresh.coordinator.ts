@@ -65,6 +65,8 @@ function unionRefreshScope(left: MetadataRefreshScope, right: MetadataRefreshSco
  * waits parked until that job claims the lease through `request`, which
  * unions the primed (possibly wider) scope into the job's run. If a batch
  * is already running, the primed batch trails it and the drain picks it up.
+ * A parked batch is not runnable on its own — another lane's request runs
+ * while it stays waiting, and cancelling the job drops it via `unprime`.
  *
  * A `request` made from inside a run this coordinator started for the same
  * title executes inline — the caller already holds the lease.
@@ -110,6 +112,29 @@ export class RefreshCoordinator {
 
 		batch.primed = false;
 		this.schedule(metadataId);
+	}
+
+	/**
+	 * Drops the parked batch left behind by a queued job that will never run
+	 * (cancelled or failed before claiming it), so a later request starts fresh
+	 * instead of inheriting the abandoned scope or execute function.
+	 */
+	unprime(metadataId: string, lane: string): void {
+		const queue = this.queues.get(metadataId);
+		if (!queue) return;
+
+		const remaining = queue.filter((batch) => !(batch.primed && !batch.started && batch.lane === lane));
+		if (remaining.length === 0) this.queues.delete(metadataId);
+		else if (remaining.length !== queue.length) this.queues.set(metadataId, remaining);
+	}
+
+	/** Drops every parked primed batch (bulk cancellation of the jobs that would claim them). */
+	clearPrimed(): void {
+		for (const [metadataId, queue] of this.queues) {
+			const remaining = queue.filter((batch) => !batch.primed || batch.started);
+			if (remaining.length === 0) this.queues.delete(metadataId);
+			else if (remaining.length !== queue.length) this.queues.set(metadataId, remaining);
+		}
 	}
 
 	private queueFor(metadataId: string): RefreshBatch[] {
@@ -158,13 +183,17 @@ export class RefreshCoordinator {
 		this.draining.add(metadataId);
 		try {
 			for (;;) {
-				const batch = this.queues.get(metadataId)?.[0];
-				if (!batch) break;
+				const queue = this.queues.get(metadataId);
+				// A parked primed batch waits for its queued job to claim it through
+				// request; other lanes run in the meantime instead of waking it up.
+				const batch = queue?.find((candidate) => !candidate.primed);
+				if (!(queue && batch)) break;
 
 				batch.started = true;
 				batch.primed = false;
 				await this.runBatch(metadataId, batch);
-				this.queues.get(metadataId)?.shift();
+				const index = queue.indexOf(batch);
+				if (index !== -1) queue.splice(index, 1);
 			}
 		} finally {
 			this.draining.delete(metadataId);

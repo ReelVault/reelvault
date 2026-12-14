@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
+import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
 import { setWorkerRuntime } from "./worker.runtime";
@@ -211,6 +212,38 @@ describe("WorkerQueueService.enqueue caller-supplied operations", () => {
 		expect((await workerOperationRepository.findById("op-ext"))?.totalItems).toBe(2);
 		if (!created?.operationId) throw new Error("Expected the created entry to carry the shared operation");
 		expect((await workerOperationRepository.findById(created.operationId))?.totalItems).toBe(1);
+	});
+});
+
+describe("WorkerQueueService cancellation of a primed metadata refresh", () => {
+	test("cancelling the job drops the batch primed behind it", async () => {
+		registerDefinitions([definition, { id: "metadata-refresh", handler: async () => undefined }]);
+		const queue = new WorkerQueueService();
+		const job = await queue.enqueue("metadata-refresh", { metadataId: "m-cancel" }, { dedupeKey: "m-cancel" });
+		const runs: string[] = [];
+		metadataRefreshCoordinator.prime(
+			"m-cancel",
+			"all",
+			(scope) => {
+				runs.push(`primed:${scope}`);
+				return Promise.resolve();
+			},
+			"refresh",
+		);
+
+		expect(await queue.cancelJob(job.id)).toBe(true);
+		const request = metadataRefreshCoordinator.request(
+			"m-cancel",
+			"images",
+			(scope) => {
+				runs.push(`refresh:${scope}`);
+				return Promise.resolve(scope);
+			},
+			"refresh",
+		);
+
+		await expect(request).resolves.toBe("images");
+		expect(runs).toEqual(["refresh:images"]);
 	});
 });
 

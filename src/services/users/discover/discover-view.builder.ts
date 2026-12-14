@@ -1,6 +1,6 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata.types";
 import { withNewContentFields } from "@/repositories/catalog/new-content.mapper";
 import { discoverRepository } from "@/repositories/users/discover/discover.repository";
 import { findDislikedMetadataIds, findMetadataTitles } from "@/repositories/users/discover/discover-recommendations.reader";

@@ -11,6 +11,7 @@ import type {
 	ProviderRatingRow,
 	UserRatingRow,
 } from "@/repositories/catalog/metadata/metadata-merge-split.repository";
+import type { ContinueWatchingPinRow } from "@/repositories/users/profiles/continue-watching-pins.writer";
 
 export const MERGE_MAX_SOURCES = 20;
 
@@ -98,6 +99,8 @@ export interface SourcePlan {
 	playlistItemDuplicates: string[];
 	userRatings: UserRatingRow[];
 	userRatingDuplicates: string[];
+	continueWatchingPins: ContinueWatchingPinRow[];
+	continueWatchingPinDuplicates: string[];
 }
 
 export interface MergePlan {
@@ -121,6 +124,7 @@ export interface MergeData {
 	providerRatings: ProviderRatingRow[];
 	playlistItems: PlaylistMembershipRow[];
 	userRatings: UserRatingRow[];
+	continueWatchingPins: ContinueWatchingPinRow[];
 	progress: Map<string, number>;
 	history: Map<string, number>;
 }
@@ -139,12 +143,14 @@ export interface WorkingState {
 	providerRatingsByMetadata: Map<string, ProviderRatingRow[]>;
 	playlistItemsByMetadata: Map<string, PlaylistMembershipRow[]>;
 	userRatingsByMetadata: Map<string, UserRatingRow[]>;
+	continueWatchingPinsByMetadata: Map<string, ContinueWatchingPinRow[]>;
 	takenExternalIds: Set<string>;
 	takenProviders: Set<string>;
 	takenCollections: Set<string>;
 	takenRatings: Set<string>;
 	takenPlaylistItems: Set<string>;
 	takenUserRatings: Set<string>;
+	takenContinueWatchingPins: Set<string>;
 }
 
 export interface PlanContext {

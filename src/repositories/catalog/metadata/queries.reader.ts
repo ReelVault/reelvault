@@ -354,8 +354,8 @@ export async function findRootsById(metadataId: string): Promise<typeof schema.m
 }
 
 /** Which of the given ids exist in the catalog; a lightweight check for batch writes. */
-export async function findExistingIds(metadataIds: readonly string[]): Promise<Set<string>> {
-	return await metadataTable.findExistingIds(metadataIds);
+export async function findExistingIds(metadataIds: readonly string[], tx?: DatabaseTransaction): Promise<Set<string>> {
+	return await metadataTable.findExistingIds(metadataIds, { tx });
 }
 
 /**

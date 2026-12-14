@@ -146,6 +146,9 @@
 
 ### Fixes
 
+- **Deleting a library clears cached catalog responses** — titles that only lived in a removed library no longer linger on cached metadata lists, Continue Watching or season reads; the catalog cache is flushed right away.
+- **A failed Windows update or rollback keeps its recovery folders** — when a folder move fails, the pending update, the previous-version marker and the displaced folder stay in place so the rollback can be retried instead of requiring manual repair.
+- **Merging duplicate titles keeps Continue Watching pins** — a pin on a merged source title moves to the surviving title instead of being dropped, and a profile that already pinned the target keeps its existing pin.
 - **The OpenAPI document names every operation** — every route now carries an explicit operation id and summary, public routes are documented as needing no session instead of a cookie, every tag is declared, and the published spec is pinned by a snapshot test so changes to it are deliberate.
 - **A library folder that stops answering no longer hangs startup or adoption** — trickplay and subtitle sidecar manifests are now read with a deadline, so an unavailable library directory is skipped instead of blocking boot and subtitle extraction.
 - **Revoking an API key also ends its playback** — streams and cast links started under the key stop at once instead of playing to the end of the link, while the owner's signed-in streams keep playing.
