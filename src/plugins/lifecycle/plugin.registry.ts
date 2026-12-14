@@ -19,7 +19,7 @@ import { createPluginStatus, pluginErrorCode } from "./plugin.status";
 import { applyUiOverrides, PLUGIN_UI_MASTER_KEY } from "./plugin-ui-contributions.utils";
 import { MediaAnalysisFanout } from "./registry/media-analysis.fanout";
 import { PluginEntityTable } from "./registry/plugin-entity.registry";
-import { collectUiManifestTags, filterUiManifestForRole } from "./registry/ui-manifest.utils";
+import { collectUiManifestTags, filterRunningSeasonalEvents, filterUiManifestForRole } from "./registry/ui-manifest.utils";
 
 interface FailedPlugin {
 	id: string;
@@ -373,9 +373,14 @@ export class PluginRegistry {
 	 * UI manifests of enabled plugins, minus whatever an administrator switched
 	 * off (`hiddenByPlugin`), with admin-only surfaces removed for non-admin
 	 * callers. Tabs and slot actions that target a filtered surface are dropped
-	 * too, so the host never renders a dangling link.
+	 * too, so the host never renders a dangling link. Seasonal events outside their
+	 * date range are left out, so no client compares dates itself.
 	 */
-	getUiManifestsForRole(isAdmin: boolean, hiddenByPlugin?: ReadonlyMap<string, ReadonlySet<string>>): Record<string, PluginUiManifest> {
+	getUiManifestsForRole(
+		isAdmin: boolean,
+		hiddenByPlugin?: ReadonlyMap<string, ReadonlySet<string>>,
+		today: Date = new Date(),
+	): Record<string, PluginUiManifest> {
 		const result: Record<string, PluginUiManifest> = {};
 		for (const [pluginId, manifest] of this.uiManifests) {
 			// Disabled plugins disappear from the UI surface entirely.
@@ -384,7 +389,8 @@ export class PluginRegistry {
 			const hidden = hiddenByPlugin?.get(pluginId);
 			if (hidden?.has(PLUGIN_UI_MASTER_KEY)) continue;
 
-			const visible = hidden ? applyUiOverrides(manifest, hidden) : manifest;
+			const running = filterRunningSeasonalEvents(manifest, today);
+			const visible = hidden ? applyUiOverrides(running, hidden) : running;
 			result[pluginId] = isAdmin ? visible : filterUiManifestForRole(visible);
 		}
 

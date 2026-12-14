@@ -5,6 +5,7 @@ import {
 	type PluginDialogContribution,
 	type PluginLocalizedText,
 	type PluginPageContribution,
+	type PluginSeasonalEvent,
 	type PluginSlotContribution,
 	type PluginSlotName,
 	type PluginTabContribution,
@@ -64,6 +65,10 @@ function tabKey(tab: PluginTabContribution): string {
 	return `tab:${tab.host}:${tab.id}`;
 }
 
+function seasonKey(id: string): string {
+	return `season:${id}`;
+}
+
 /** Every switchable piece of a plugin's UI, with its stable override key. */
 export function listUiContributions(manifest: PluginUiManifest): PluginUiContributionInfo[] {
 	const result: PluginUiContributionInfo[] = [];
@@ -95,6 +100,10 @@ export function listUiContributions(manifest: PluginUiManifest): PluginUiContrib
 		}
 	}
 
+	for (const event of manifest.seasonalEvents ?? []) {
+		result.push({ key: seasonKey(event.id), surface: "slot", label: labelOf(event.name, event.id), adminOnly: false });
+	}
+
 	if (manifest.searchProvider) {
 		result.push({ key: "searchProvider", surface: "searchProvider", label: "searchProvider", adminOnly: false });
 	}
@@ -113,8 +122,13 @@ export interface UiManifestFilter {
 	keepTab?: ((tab: PluginTabContribution) => boolean) | undefined;
 	/** Receives the contribution and its stable key (the same key `listUiContributions` reports). */
 	keepSlot?: ((contribution: PluginSlotContribution, key: string) => boolean) | undefined;
+	keepSeasonalEvent?: ((event: PluginSeasonalEvent) => boolean) | undefined;
 	dropSearchProvider?: boolean | undefined;
 	dropPlaybackPreRoll?: boolean | undefined;
+}
+
+function applySeasonalFilter(result: PluginUiManifest, filter: UiManifestFilter): void {
+	if (result.seasonalEvents) result.seasonalEvents = result.seasonalEvents.filter((event) => filter.keepSeasonalEvent?.(event) ?? true);
 }
 
 /**
@@ -165,6 +179,8 @@ export function filterUiManifest(manifest: PluginUiManifest, filter: UiManifestF
 		result.slots = slots;
 	}
 
+	applySeasonalFilter(result, filter);
+
 	if (filter.dropSearchProvider) result.searchProvider = undefined;
 	else if (result.searchProvider?.itemPage && !pageIds.has(result.searchProvider.itemPage)) {
 		result.searchProvider = { ...result.searchProvider, itemPage: undefined };
@@ -188,6 +204,7 @@ export function applyUiOverrides(manifest: PluginUiManifest, hiddenKeys: Readonl
 		keepDialog: (dialog) => !hiddenKeys.has(`dialog:${dialog.id}`),
 		keepTab: (tab) => !hiddenKeys.has(tabKey(tab)),
 		keepSlot: (_contribution, key) => !hiddenKeys.has(key),
+		keepSeasonalEvent: (event) => !hiddenKeys.has(seasonKey(event.id)),
 		dropSearchProvider: hiddenKeys.has("searchProvider"),
 		dropPlaybackPreRoll: hiddenKeys.has("playbackPreRoll"),
 	});

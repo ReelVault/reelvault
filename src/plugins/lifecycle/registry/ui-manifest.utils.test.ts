@@ -1,0 +1,47 @@
+import { describe, expect, test } from "bun:test";
+import type { PluginUiManifest } from "@reelvault/sdk/plugin";
+import { filterDecorationsBySettings, filterRunningSeasonalEvents } from "./ui-manifest.utils";
+
+const manifest: PluginUiManifest = {
+	name: "Seasons",
+	version: "1.0.0",
+	seasonalEvents: [
+		{ id: "christmas", name: "Christmas", from: "12-01", to: "12-26", decorations: [] },
+		{ id: "new-year", name: "New Year", from: "12-27", to: "01-02", decorations: [] },
+	],
+};
+
+const runningOn = (year: number, month: number, day: number): string[] =>
+	(filterRunningSeasonalEvents(manifest, new Date(year, month - 1, day)).seasonalEvents ?? []).map((event) => event.id);
+
+describe("filterRunningSeasonalEvents", () => {
+	test("includes both the first and the last day of an event", () => {
+		expect(runningOn(2026, 12, 1)).toEqual(["christmas"]);
+		expect(runningOn(2026, 12, 26)).toEqual(["christmas"]);
+		expect(runningOn(2026, 11, 30)).toEqual([]);
+	});
+
+	test("keeps an event that runs over New Year on both sides of it", () => {
+		expect(runningOn(2026, 12, 31)).toEqual(["new-year"]);
+		expect(runningOn(2027, 1, 2)).toEqual(["new-year"]);
+		expect(runningOn(2027, 1, 3)).toEqual([]);
+	});
+});
+
+describe("filterDecorationsBySettings", () => {
+	const hat = { kind: "image", anchor: "logo", asset: "./hat.svg", placement: "top", width: 8, height: 8 } as const;
+	const snow = { kind: "particles", anchor: "page", asset: "./flake.svg", count: 5, size: 8, setting: "snow" } as const;
+	const gated: PluginUiManifest = {
+		...manifest,
+		seasonalEvents: [{ id: "christmas", name: "Christmas", from: "12-01", to: "12-26", decorations: [hat, snow] }],
+	};
+
+	const assets = (config: Record<string, unknown>): string[] =>
+		(filterDecorationsBySettings(gated, config).seasonalEvents ?? []).flatMap((event) => event.decorations.map((item) => item.asset));
+
+	test("offers a gated decoration only while its setting is on", () => {
+		expect(assets({ snow: false })).toEqual(["./hat.svg"]);
+		expect(assets({})).toEqual(["./hat.svg"]);
+		expect(assets({ snow: true })).toEqual(["./hat.svg", "./flake.svg"]);
+	});
+});

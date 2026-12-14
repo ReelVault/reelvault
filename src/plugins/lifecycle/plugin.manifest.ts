@@ -5,6 +5,7 @@ import {
 	PLUGIN_SLOT_NAMES,
 	type PluginConfig,
 	type PluginManifest,
+	type PluginSeasonalEvent,
 	type PluginSlotContribution,
 	type PluginSlotName,
 	type PluginUiManifest,
@@ -27,6 +28,7 @@ import {
 } from "./manifest/manifest-fields.validator";
 import { validateManifestV2 } from "./manifest/manifest-v2.validator";
 import { SCHEMA_MAX_BYTES, validatePluginSchema } from "./manifest/schema.validator";
+import { assertUniqueEventIds, validateSeasonalEvent } from "./manifest/seasonal-events.validator";
 
 const CAPABILITY_NAMES: ReadonlySet<string> = PLUGIN_CAPABILITY_SET;
 /** A manifest is a small descriptor; a package cannot make boot buffer a 500 MB JSON file. */
@@ -175,6 +177,25 @@ async function resolveSlotSchemas(
 	return resolved;
 }
 
+/** Reads each event file and joins it with the events declared inline. */
+async function resolveSeasonalEvents(manifest: PluginUiManifest, pluginDir: string): Promise<PluginSeasonalEvent[] | undefined> {
+	if (!manifest.seasonalEventFiles) return manifest.seasonalEvents;
+
+	const loaded = await Promise.all(
+		manifest.seasonalEventFiles.map(async (ref) => {
+			const refPath = resolvePluginPath(pluginDir, ref, "ui.seasonalEventFiles[]");
+			const raw = await readJsonFile<unknown>(refPath, { maxSize: SCHEMA_MAX_BYTES });
+			validateSeasonalEvent(raw, `ui.seasonalEventFiles(${ref})`);
+
+			return raw;
+		}),
+	);
+	const events = [...(manifest.seasonalEvents ?? []), ...loaded];
+	assertUniqueEventIds(events);
+
+	return events;
+}
+
 /**
  * Inlines every `schemaRef` into the manifest so the client receives renderable
  * schemas in the aggregated UI manifest (no extra fetch, role filtering applies).
@@ -187,8 +208,12 @@ export async function resolvePluginUiSchemas(pluginDir: string, manifest: Plugin
 	let slots: Partial<Record<PluginSlotName, PluginSlotContribution[]>> | undefined;
 	if (manifest.slots) slots = await resolveSlotSchemas(manifest.slots, pluginDir, dialogIds);
 
+	const seasonalEvents = await resolveSeasonalEvents(manifest, pluginDir);
+	const { seasonalEventFiles: _inlined, ...declared } = manifest;
+
 	return {
-		...manifest,
+		...declared,
+		...(seasonalEvents ? { seasonalEvents } : {}),
 		...(pages ? { pages } : {}),
 		...(dialogs ? { dialogs } : {}),
 		...(slots ? { slots } : {}),

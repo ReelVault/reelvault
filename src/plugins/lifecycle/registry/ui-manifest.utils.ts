@@ -1,4 +1,4 @@
-import type { PluginUiManifest } from "@reelvault/sdk/plugin";
+import type { PluginConfig, PluginUiManifest } from "@reelvault/sdk/plugin";
 import { filterUiManifest } from "@/plugins/lifecycle/plugin-ui-contributions.utils";
 
 /** Pure UI-manifest helpers: role filtering and custom-element tag collection. */
@@ -35,4 +35,33 @@ export function collectUiManifestTags(manifest: PluginUiManifest): Set<string> {
 	}
 
 	return tags;
+}
+
+/** Keeps the seasonal events whose yearly `from`–`to` range (server time) covers `today`. */
+export function filterRunningSeasonalEvents(manifest: PluginUiManifest, today: Date): PluginUiManifest {
+	if (!manifest.seasonalEvents) return manifest;
+
+	const day = `${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+
+	return filterUiManifest(manifest, {
+		keepSeasonalEvent: ({ from, to }) => {
+			// A range that starts later than it ends wraps over New Year.
+			if (from > to) return day >= from || day <= to;
+
+			return day >= from && day <= to;
+		},
+	});
+}
+
+/** Drops decorations whose `setting` is not switched on in the plugin's parsed configuration. */
+export function filterDecorationsBySettings(manifest: PluginUiManifest, config: PluginConfig): PluginUiManifest {
+	if (!manifest.seasonalEvents) return manifest;
+
+	return {
+		...manifest,
+		seasonalEvents: manifest.seasonalEvents.map((event) => ({
+			...event,
+			decorations: event.decorations.filter(({ setting }) => setting === undefined || config[setting] === true),
+		})),
+	};
 }

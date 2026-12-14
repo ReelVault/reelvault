@@ -19,6 +19,7 @@ import {
 } from "./manifest-fields.validator";
 import { validatePlaybackPreRoll, validateSearchProvider } from "./providers.validator";
 import { validatePluginSchema } from "./schema.validator";
+import { validateSeasonalEventFields } from "./seasonal-events.validator";
 
 const PLUGIN_SLOT_NAMES: ReadonlySet<string> = new Set(PLUGIN_SLOT_NAME_VALUES);
 
@@ -49,6 +50,8 @@ export function validatePluginUiManifest(value: unknown): asserts value is Plugi
 	if (value.playbackPreRoll !== undefined) validatePlaybackPreRoll(value.playbackPreRoll);
 
 	if (value.searchProvider !== undefined) validateSearchProvider(value.searchProvider, pageIds);
+
+	validateSeasonalEventFields(value.seasonalEvents, value.seasonalEventFiles);
 
 	// `entry` is the module defining custom elements; required only when a surface
 	// uses `tag` (schema-only plugins ship no bundle).

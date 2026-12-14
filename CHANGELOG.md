@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Seasonal looks from plugins** - A plugin can ship holiday events with a date range; the interface manifest carries only the ones running today, and administrators can switch each event, or parts of it such as falling snow, off.
 - **The watchlist is the default playlist** - Every profile now has one system default list among its playlists, always present and never deletable, and saved titles live there. Existing watchlists are copied over on upgrade, each list can remove watched titles on its own toggle, and the old watchlist routes keep working for 1.6 clients.
 - **A second server instance refuses to start** - Starting ReelVault while another instance is already running now fails immediately, naming the running process, instead of opening the same database and logs. A lock left behind by a crashed process is taken over automatically on the next start.
 - **A profile is core by default** - `GET /me/profiles/:id` returns the profile row and adds each related part only when `include` asks for it.
