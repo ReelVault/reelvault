@@ -106,6 +106,22 @@ describe("test quality gate: dynamic titles", () => {
 		expect(readTestCases(source)).toHaveLength(1);
 	});
 
+	test("ignores a method call named test with a literal title outside a test registration", () => {
+		const source = [
+			"async function failureCode(signal: AbortSignal) {",
+			'\treturn await backupTargetsService.test("some-id", signal);',
+			"}",
+			'test("a real case names its outcome", () => {',
+			"\texpect(1 + 1).toBe(2);",
+			"});",
+			"const probe = backupTargetsService.test.each([1]);",
+			'probe("a method table case names its outcome", () => expect(1).toBe(1));',
+		].join("\n");
+
+		expect(readTestCases(source).map(({ title }) => title)).toEqual(["a real case names its outcome"]);
+		expect(scanTestFile("example.test.ts", source)).toEqual([]);
+	});
+
 	test("passes a dynamic-title case whose assertion compares against its row", () => {
 		const source = [
 			"for (const row of CASES) {",

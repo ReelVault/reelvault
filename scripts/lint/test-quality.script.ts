@@ -146,9 +146,9 @@ const BOUNDARY_READERS = [
 ] as const;
 
 const LITERAL_PATTERN = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
-const TEST_CASE_PATTERN = /\b(?:it|test)\s*(?:\.\w+)?\s*\(\s*(?:`([^`]*)`|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g;
+const TEST_CASE_PATTERN = /(?<![\w$.])(?:it|test)\s*(?:\.\w+)?\s*\(\s*(?:`([^`]*)`|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g;
 const DYNAMIC_TITLE_PATTERN = /(?<![\w$.])(?:it|test)\s*(?:\.\w+)?\s*\(\s*([A-Za-z_$][\w$.]*)\s*,/g;
-const TEST_EACH_PATTERN = /\b(?:it|test)(?:\.\w+)?\.each\s*\(/g;
+const TEST_EACH_PATTERN = /(?<![\w$.])(?:it|test)(?:\.\w+)?\.each\s*\(/g;
 const EACH_TITLE_PATTERN = /^\s*\(\s*(?:`([^`]*)`|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/;
 const TITLE_QUOTE_PATTERN = /["'`]/;
 const ASSERTION_PATTERN =
