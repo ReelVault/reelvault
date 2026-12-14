@@ -30,6 +30,8 @@ import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 const db = useTestDatabase();
 /** The real rename, captured before any test replaces the fs/promises module. */
 const realRename = (createRequire(import.meta.url)("node:fs/promises") as typeof import("node:fs/promises")).rename;
+const realCopyFile = (createRequire(import.meta.url)("node:fs/promises") as typeof import("node:fs/promises")).copyFile;
+const realUnlink = (createRequire(import.meta.url)("node:fs/promises") as typeof import("node:fs/promises")).unlink;
 let libraryRoot = "";
 let mediaFileId = "";
 let filePath = "";
@@ -38,7 +40,7 @@ let artifacts: TrickplayManifestArtifact[] = [];
 let globalDirectory = "";
 
 beforeEach(async () => {
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 	libraryRoot = await mkdtemp(join(tmpdir(), "rv-trickplay-migrate-"));
 	filePath = join(libraryRoot, "movie.mkv");
 	mediaFileId = await insertMovieMediaFile(db.client(), filePath, "migrate-movie");
@@ -86,7 +88,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 	await rm(libraryRoot, { recursive: true, force: true });
 	await rm(globalDirectory, { recursive: true, force: true });
 });
@@ -270,6 +272,90 @@ describe("migrateTrickplayStorage rollback", () => {
 		expect(rows.every((row) => row.storageKey.startsWith("trickplay/global/"))).toBe(true);
 		const sprite = rows.find((row) => row.contentType === "image/webp");
 		expect(await Bun.file(resolveArtifactPath(sprite?.storageKey ?? "")).text()).toBe("content:sprite-1");
+	});
+});
+
+describe("migrateTrickplayStorage partial cross-device copy", () => {
+	test("a copy that fails midway leaves no destination behind and the next migration still moves the generation", async () => {
+		const beforeKeys = (await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted();
+		const sidecarDirectory = join(libraryRoot, ".reelvault-trickplay");
+		mockModuleWithRealExports("node:fs/promises", {
+			rename: async (from: string, to: string) => {
+				const crosses =
+					(from.startsWith(sidecarDirectory) && to.startsWith(globalDirectory)) ||
+					(from.startsWith(globalDirectory) && to.startsWith(sidecarDirectory));
+				if (crosses) throw Object.assign(new Error("cross-device link not permitted"), { code: "EXDEV" });
+
+				return await realRename(from, to);
+			},
+			copyFile: async (_from: string, to: string) => {
+				await writeFile(to, "partial-");
+				throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+			},
+		});
+		let result: Awaited<ReturnType<typeof migrateTrickplayStorage>>;
+		try {
+			result = await migrateTrickplayStorage({ to: "global" });
+		} finally {
+			restoreModuleMocks();
+		}
+
+		expect(result.items).toEqual([{ mediaFileId, status: "failed", from: "sidecar", to: "global", code: "trickplay.migration_failed" }]);
+		expect((await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted()).toEqual(beforeKeys);
+		for (const artifact of artifacts) {
+			expect(await Bun.file(resolveArtifactPath(createTrickplayStorageKey("global", filePath, pathKey, artifact.id))).exists()).toBe(false);
+			expect(await Bun.file(resolveArtifactPath(artifact.storageKey)).exists()).toBe(true);
+		}
+		const sprite = artifacts.find((artifact) => artifact.contentType === "image/webp");
+		expect(await Bun.file(resolveArtifactPath(sprite?.storageKey ?? "")).text()).toBe("content:sprite-1");
+
+		const retry = await migrateTrickplayStorage({ to: "global" });
+
+		expect(retry.items).toEqual([{ mediaFileId, status: "moved", from: "sidecar", to: "global" }]);
+		const rows = await mediaArtifactsRepository.findByMediaFileId(mediaFileId);
+		expect(rows.every((row) => row.storageKey.startsWith("trickplay/global/"))).toBe(true);
+	});
+
+	test("a source unlink that fails after the copy leaves no destination behind and the next migration still moves the generation", async () => {
+		const beforeKeys = (await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted();
+		const sidecarDirectory = join(libraryRoot, ".reelvault-trickplay");
+		mockModuleWithRealExports("node:fs/promises", {
+			rename: async (from: string, to: string) => {
+				const crosses =
+					(from.startsWith(sidecarDirectory) && to.startsWith(globalDirectory)) ||
+					(from.startsWith(globalDirectory) && to.startsWith(sidecarDirectory));
+				if (crosses) throw Object.assign(new Error("cross-device link not permitted"), { code: "EXDEV" });
+
+				return await realRename(from, to);
+			},
+			copyFile: realCopyFile,
+			unlink: async (path: string) => {
+				if (path.startsWith(sidecarDirectory)) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+
+				return await realUnlink(path);
+			},
+		});
+		let result: Awaited<ReturnType<typeof migrateTrickplayStorage>>;
+		try {
+			result = await migrateTrickplayStorage({ to: "global" });
+		} finally {
+			restoreModuleMocks();
+		}
+
+		expect(result.items).toEqual([{ mediaFileId, status: "failed", from: "sidecar", to: "global", code: "trickplay.migration_failed" }]);
+		expect((await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted()).toEqual(beforeKeys);
+		for (const artifact of artifacts) {
+			expect(await Bun.file(resolveArtifactPath(createTrickplayStorageKey("global", filePath, pathKey, artifact.id))).exists()).toBe(false);
+			expect(await Bun.file(resolveArtifactPath(artifact.storageKey)).exists()).toBe(true);
+		}
+		const sprite = artifacts.find((artifact) => artifact.contentType === "image/webp");
+		expect(await Bun.file(resolveArtifactPath(sprite?.storageKey ?? "")).text()).toBe("content:sprite-1");
+
+		const retry = await migrateTrickplayStorage({ to: "global" });
+
+		expect(retry.items).toEqual([{ mediaFileId, status: "moved", from: "sidecar", to: "global" }]);
+		const rows = await mediaArtifactsRepository.findByMediaFileId(mediaFileId);
+		expect(rows.every((row) => row.storageKey.startsWith("trickplay/global/"))).toBe(true);
 	});
 });
 

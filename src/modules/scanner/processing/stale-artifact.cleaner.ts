@@ -97,7 +97,7 @@ export class StaleArtifactCleaner {
 			);
 		}
 
-		mediaArtifactsService.invalidateByteTotals();
+		await mediaArtifactsService.invalidateByteTotals();
 		librariesRepository.clearStatsCache();
 		this.logger.info("Removed stale media records", { libraryId, count: removedItems.length });
 	}

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { dirname } from "node:path";
 import { type PlaybackArtifact, type PlaybackArtifactKind, type PlaybackArtifactWrite, playbackArtifactKinds } from "@reelvault/sdk/common";
 import type { ArtifactCreationCandidate } from "@reelvault/sdk/plugin";
@@ -49,6 +50,14 @@ export interface ArtifactWriteOptions {
 	storage?: { artifactId: string; storageKey: string } | undefined;
 }
 
+/** A validated write whose hook already ran; storing it is the locked phase. */
+interface PreparedArtifactWrite {
+	readonly normalizedArtifact: PlaybackArtifactWrite;
+	readonly incomingBytes: number;
+	readonly id: string;
+	readonly storageKey: string;
+}
+
 /** An artifact whose file already exists — adoption registers it without rewriting the blob. */
 export interface StoredArtifactSpec {
 	readonly id: string;
@@ -92,6 +101,15 @@ class MediaArtifactsService {
 	});
 	/** Per-owner write serialisation for the quota check-then-write window. */
 	private readonly writeLocks = new KeyedMutex();
+	/**
+	 * Owners whose hook or locked section is active in the current async chain.
+	 * A nested operation on the same owner would queue on the lock it already
+	 * waits behind (a self-deadlock until the hook timeout abandons it), so it
+	 * fails fast instead; other owners are unaffected.
+	 */
+	private readonly ownerOperationContext = new AsyncLocalStorage<ReadonlySet<string>>();
+	/** Bumped by every byte-total drop; a write publishes its total only if no drop landed while it was in flight. */
+	private byteTotalsGeneration = 0;
 
 	async list(mediaFileId: string): Promise<PlaybackArtifact[]> {
 		const artifacts = await mediaArtifactsRepository.findByMediaFileId(mediaFileId);
@@ -116,13 +134,20 @@ class MediaArtifactsService {
 	}
 
 	async write(ownerId: string, artifact: PlaybackArtifactWrite, options?: ArtifactWriteOptions): Promise<PlaybackArtifact> {
-		// The quota/budget check reads-then-writes the cached byte total; serialise
-		// writes per owner so two concurrent artifacts cannot both pass against the
-		// same base and overshoot the cap (or poison the cached total).
-		return await this.writeLocks.runExclusive(ownerId, async () => await this.writeUnlocked(ownerId, artifact, options));
+		this.assertNotReentrantOwner(ownerId);
+		// The hook runs before the owner's lock is taken (see prepareWrite); the
+		// quota check reads-then-writes the cached byte total, so storing stays
+		// serialised per owner under runOwnerLocked.
+		const prepared = await this.prepareWrite(ownerId, artifact, options);
+
+		return await this.runOwnerLocked(ownerId, async () => await this.storePreparedWrite(ownerId, prepared, options));
 	}
 
-	private async writeUnlocked(ownerId: string, artifact: PlaybackArtifactWrite, options?: ArtifactWriteOptions): Promise<PlaybackArtifact> {
+	private async prepareWrite(
+		ownerId: string,
+		artifact: PlaybackArtifactWrite,
+		options?: ArtifactWriteOptions,
+	): Promise<PreparedArtifactWrite> {
 		if (typeof artifact !== "object") {
 			throw new DomainError("validation", `Artifact owner '${ownerId}' write failed: artifact must be an object.`, {
 				code: "artifact.invalid_request",
@@ -150,15 +175,19 @@ class MediaArtifactsService {
 
 		const id = options?.storage?.artifactId ?? crypto.randomUUID();
 		const storageKey = options?.storage?.storageKey ?? `${artifact.mediaFileId}/${id}`;
-		const artifactPath = this.storagePath(storageKey);
-
-		// Gate before any side effect: a rejected write must not run plugin hooks,
-		// touch the media row or leave a file behind.
-		const bytesAfterWrite = (await this.getStoredBytes(ownerId)) + incomingBytes;
-		await options?.assertWithinQuota?.(ownerId, bytesAfterWrite, incomingBytes, artifactPath);
 
 		const original = { mediaFileId: artifact.mediaFileId, kind: artifact.kind, contentType: artifact.contentType, size: incomingBytes };
-		const candidate = await pluginHookBus.run(PLUGIN_HOOK_NAMES.artifactCreate, original);
+		// The hook runs here, before the owner's lock is taken, in the owner's
+		// operation context: a hook deleting or writing this owner's artifacts
+		// fails fast (assertNotReentrantOwner) instead of deadlocking on the
+		// lock, and no abandoned hook handler can delete the artifact this
+		// write is about to store. A hook may rename kind/contentType but never
+		// the size (assertValidArtifactCandidate), so the quota gate evaluated
+		// under the lock in storePreparedWrite loses nothing by running after it.
+		const candidate = await this.runInOwnerContext(
+			ownerId,
+			async () => await pluginHookBus.run(PLUGIN_HOOK_NAMES.artifactCreate, original),
+		);
 		// Identity (no hook ran, or every hook kept the candidate): the kind and
 		// content-type checks above already ran on these exact values.
 		let normalizedArtifact = artifact;
@@ -168,6 +197,27 @@ class MediaArtifactsService {
 			this.assertAllowedContentType(candidate.contentType, ownerId);
 			normalizedArtifact = { ...artifact, kind: candidate.kind, contentType: candidate.contentType };
 		}
+
+		return { normalizedArtifact, incomingBytes, id, storageKey };
+	}
+
+	private async storePreparedWrite(
+		ownerId: string,
+		prepared: PreparedArtifactWrite,
+		options?: ArtifactWriteOptions,
+	): Promise<PlaybackArtifact> {
+		const { normalizedArtifact, incomingBytes, id, storageKey } = prepared;
+		const artifactPath = this.storagePath(storageKey);
+
+		// Gate before any side effect inside the lock: a rejected write must not
+		// touch the media row or leave a file behind. The generation is captured
+		// before the base read so a byte-total drop landing while this write is
+		// in flight (an external cleanup) suppresses the publish below instead
+		// of resurrecting the stale base.
+		const byteTotalGeneration = this.byteTotalsGeneration;
+		const bytesAfterWrite = (await this.getStoredBytes(ownerId)) + incomingBytes;
+		// awaits: sequential — the quota gate passes before the media row or storage is touched
+		await options?.assertWithinQuota?.(ownerId, bytesAfterWrite, incomingBytes, artifactPath);
 
 		const mediaFileExists = await mediaRepository.isExists({ primaryId: normalizedArtifact.mediaFileId });
 		assertExists(
@@ -209,7 +259,7 @@ class MediaArtifactsService {
 
 		// Only now are the bytes actually stored — a rejected or rolled-back write
 		// must not poison the cached total.
-		this.ownerByteTotals.set(ownerId, bytesAfterWrite);
+		this.publishByteTotal(ownerId, byteTotalGeneration, bytesAfterWrite);
 		this.ownerKindCounts.clear();
 
 		const publicArtifact = this.toPublicArtifact(storedArtifact);
@@ -230,7 +280,7 @@ class MediaArtifactsService {
 	async adoptStored(ownerId: string, specs: readonly StoredArtifactSpec[], options?: AdoptStoredOptions): Promise<PlaybackArtifact[]> {
 		if (specs.length === 0) return [];
 
-		return await this.writeLocks.runExclusive(ownerId, async () => {
+		return await this.runOwnerLocked(ownerId, async () => {
 			let incomingBytes = 0;
 			const specSizesById = new Map<string, number>();
 			for (const spec of specs) {
@@ -253,6 +303,7 @@ class MediaArtifactsService {
 				if (!specSizesById.has(spec.id)) specSizesById.set(spec.id, stats.size);
 			}
 
+			const byteTotalGeneration = this.byteTotalsGeneration;
 			const baseBytes = await this.getStoredBytes(ownerId);
 			const bytesAfterWrite = baseBytes + incomingBytes;
 			// awaits: sequential — the quota gate must pass before any row is inserted
@@ -274,7 +325,7 @@ class MediaArtifactsService {
 			// already exist inserts nothing and must not inflate the cached total.
 			let insertedBytes = 0;
 			for (const row of rows) insertedBytes += specSizesById.get(row.id) ?? 0;
-			this.ownerByteTotals.set(ownerId, baseBytes + insertedBytes);
+			this.publishByteTotal(ownerId, byteTotalGeneration, baseBytes + insertedBytes);
 			this.ownerKindCounts.clear();
 
 			return rows.map((row) => this.toPublicArtifact(row));
@@ -362,25 +413,31 @@ class MediaArtifactsService {
 			else byOwner.set(artifact.pluginId, [artifact]);
 		}
 
-		for (const [ownerId, artifacts] of byOwner) {
-			// Holds the owner's write lock like a write does: a write that read its byte
-			// base before this deletion must not publish base + incoming over the
-			// invalidation below and resurrect the deleted bytes in the cached total.
-			await this.writeLocks.runExclusive(ownerId, async () => {
-				// awaits: sequential — rows go first; a file is removed only once no row points at it
-				await forEachChunked(
-					artifacts.map((artifact) => artifact.id),
-					async (ids) => {
-						await mediaArtifactsRepository.delete({ ids });
-					},
-				);
-				await this.removeStorageFiles(artifacts.map((artifact) => artifact.storageKey));
-
-				// Stored bytes shrank — the cached total is stale.
-				this.ownerByteTotals.delete(ownerId);
-			});
+		try {
+			for (const [ownerId, artifacts] of byOwner) {
+				// Holds the owner's write lock like a write does: a write that read its byte
+				// base before this deletion must not publish base + incoming over the
+				// invalidation below and resurrect the deleted bytes in the cached total.
+				await this.runOwnerLocked(ownerId, async () => {
+					try {
+						// awaits: sequential — rows go first; a file is removed only once no row points at it
+						await forEachChunked(
+							artifacts.map((artifact) => artifact.id),
+							async (ids) => {
+								await mediaArtifactsRepository.delete({ ids });
+							},
+						);
+						await this.removeStorageFiles(artifacts.map((artifact) => artifact.storageKey));
+					} finally {
+						// Stored bytes may have shrank even when a later step failed — a
+						// partial deletion must not leave the stale total cached.
+						this.dropByteTotal(ownerId);
+					}
+				});
+			}
+		} finally {
+			this.ownerKindCounts.clear();
 		}
-		this.ownerKindCounts.clear();
 	}
 
 	async findFile(mediaFileId: string, artifactId: string): Promise<{ artifact: PlaybackArtifact; file: Blob } | null> {
@@ -440,18 +497,79 @@ class MediaArtifactsService {
 	 * service (scanner stale-artifact cleanup, media/metadata/library delete).
 	 * Without it the cache keeps counting deleted bytes and later writes are
 	 * rejected with a quota/budget error while the owner is under its limit.
+	 *
+	 * Takes the same per-owner lock as writes and deletions: an invalidation
+	 * landing while a write is in flight queues behind it, so the write's
+	 * published total is dropped right after instead of resurrecting bytes the
+	 * external cleanup already removed. Without named owners, the cached
+	 * owners are the lock targets (an owner whose total is not cached has
+	 * nothing to drop; the generation bump in the final clear also suppresses
+	 * a publish from a write that started before this call).
 	 */
-	invalidateByteTotals(ownerIds?: readonly string[]): void {
+	async invalidateByteTotals(ownerIds?: readonly string[]): Promise<void> {
+		const targets = new Set(ownerIds ?? this.ownerByteTotals.keys());
+		if (!ownerIds) {
+			for (const activeOwnerId of this.ownerOperationContext.getStore() ?? []) targets.add(activeOwnerId);
+		}
+		for (const ownerId of targets) this.assertNotReentrantOwner(ownerId);
+
+		for (const ownerId of targets) {
+			await this.runOwnerLocked(ownerId, () => {
+				this.dropByteTotal(ownerId);
+			});
+		}
+
 		// Every caller removes rows outside this service, so the overview's
 		// owner/kind counts moved too.
 		this.ownerKindCounts.clear();
-		if (!ownerIds) {
-			this.ownerByteTotals.clear();
+		if (!ownerIds) this.dropAllByteTotals();
+	}
+
+	private assertNotReentrantOwner(ownerId: string): void {
+		if (!this.ownerOperationContext.getStore()?.has(ownerId)) return;
+
+		throw new DomainError("conflict", `Artifact owner '${ownerId}' cannot run inside that owner's artifact hook or locked section`, {
+			code: "artifact.reentrant_call",
+		});
+	}
+
+	private async runInOwnerContext<T>(ownerId: string, operation: () => Promise<T>): Promise<T> {
+		const activeOwners = new Set(this.ownerOperationContext.getStore());
+		activeOwners.add(ownerId);
+
+		return await this.ownerOperationContext.run(activeOwners, operation);
+	}
+
+	/** The owner's lock plus its reentrancy context; every locked artifact section goes through here. */
+	private async runOwnerLocked<T>(ownerId: string, operation: () => T | Promise<T>): Promise<T> {
+		this.assertNotReentrantOwner(ownerId);
+
+		return await this.runInOwnerContext(ownerId, async () => await this.writeLocks.runExclusive(ownerId, async () => await operation()));
+	}
+
+	private dropByteTotal(ownerId: string): void {
+		this.byteTotalsGeneration++;
+		this.ownerByteTotals.delete(ownerId);
+	}
+
+	private dropAllByteTotals(): void {
+		this.byteTotalsGeneration++;
+		this.ownerByteTotals.clear();
+	}
+
+	/**
+	 * Publishes a write's total unless a drop landed after the base was read:
+	 * then the stale base must not be resurrected — the total stays uncached
+	 * and the next read recomputes it from the rows that remain.
+	 */
+	private publishByteTotal(ownerId: string, generation: number, total: number): void {
+		if (generation === this.byteTotalsGeneration) {
+			this.ownerByteTotals.set(ownerId, total);
 
 			return;
 		}
 
-		for (const ownerId of ownerIds) this.ownerByteTotals.delete(ownerId);
+		this.ownerByteTotals.delete(ownerId);
 	}
 
 	private toPublicArtifact(artifact: MediaArtifactRow): PlaybackArtifact {

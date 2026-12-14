@@ -49,8 +49,8 @@ function webpOutputs(args: readonly string[]): string[] {
 	return args.filter((arg) => arg.endsWith(".webp") && !arg.startsWith("-") && !arg.includes("%"));
 }
 
-beforeEach(() => {
-	mediaArtifactsService.invalidateByteTotals();
+beforeEach(async () => {
+	await mediaArtifactsService.invalidateByteTotals();
 	trickplayRepository.clearStatsCache();
 	storageHealthService.reset();
 	ffmpegCommands = [];
@@ -97,7 +97,7 @@ async function storeArtifactOfSize(mediaFileId: string, bytes: number): Promise<
 	if (!row) throw new Error("Expected the artifact row to exist");
 
 	await truncate(join(serverConfig.paths.artifacts, row.storageKey), bytes);
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 }
 
 async function cueTrack(mediaFileId: string): Promise<string> {
@@ -253,7 +253,7 @@ describe("trickplayService.generateForMediaFile: storage reuse", () => {
 		await trickplayService.generateForMediaFile(mediaFileId);
 		const artifactIds = (await storedArtifacts(mediaFileId)).map((artifact) => artifact.id).toSorted();
 		await mediaArtifactsRepository.delete({ ids: artifactIds });
-		mediaArtifactsService.invalidateByteTotals();
+		await mediaArtifactsService.invalidateByteTotals();
 		const ffmpegBefore = ffmpegCommands.length;
 
 		const result = await trickplayService.generateForMediaFile(mediaFileId);
@@ -273,7 +273,7 @@ describe("trickplayService.generateForMediaFile: storage reuse", () => {
 		await trickplayService.generateForMediaFile(mediaFileId);
 		const previousIds = (await storedArtifacts(mediaFileId)).map((artifact) => artifact.id);
 		await mediaArtifactsRepository.delete({ ids: previousIds });
-		mediaArtifactsService.invalidateByteTotals();
+		await mediaArtifactsService.invalidateByteTotals();
 		await db
 			.client()
 			.update(schema.mediaFiles)

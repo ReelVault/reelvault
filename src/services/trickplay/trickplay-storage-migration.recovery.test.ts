@@ -26,7 +26,7 @@ const spriteId = "sprite-1";
 const vttId = "vtt-1";
 
 afterEach(async () => {
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 	for (const path of cleanupPaths.splice(0)) await rm(path, { recursive: true, force: true });
 });
 

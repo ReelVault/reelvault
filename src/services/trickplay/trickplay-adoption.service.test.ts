@@ -31,7 +31,7 @@ let size = 0;
 let mtimeMs = 0;
 
 beforeEach(async () => {
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 	root = await mkdtemp(join(tmpdir(), "rv-trickplay-adoption-"));
 	const libraryRoot = join(root, "library");
 	await mkdir(libraryRoot, { recursive: true });
@@ -48,7 +48,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 	await rm(root, { recursive: true, force: true });
 });
 

@@ -30,6 +30,9 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { fileExists, getFileStats } from "@/utils/filesystem/file.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+
+const migrationLog = createLogger("TrickplayStorageMigrationService");
 
 /** Artifact rows read per page when collecting the directories artifacts still reference. */
 const ARTIFACT_REFERENCE_PAGE_SIZE = 500;
@@ -223,9 +226,27 @@ async function moveArtifact(from: string, to: string): Promise<void> {
 		await rename(from, to);
 	} catch (error) {
 		if (!isCrossDevice(error)) throw error;
-		// awaits: sequential — the copy completes before the source is removed
-		await copyFile(from, to);
-		await unlink(from);
+		try {
+			// awaits: sequential — the copy completes before the source is removed
+			await copyFile(from, to);
+			await unlink(from);
+		} catch (copyError) {
+			// A failed copy leaves a partial destination (and a failed source
+			// unlink leaves both copies): either blocks a retry at the
+			// destination-exists check above, sidecar destinations included,
+			// where no orphan sweep looks. Remove the destination best-effort
+			// so the move is all-or-nothing before the error propagates.
+			try {
+				await unlink(to);
+			} catch (cleanupError) {
+				migrationLog.warn("Failed to remove the partial trickplay migration destination", {
+					from,
+					to,
+					error: cleanupError,
+				});
+			}
+			throw copyError;
+		}
 	}
 }
 
@@ -365,7 +386,7 @@ export async function migrateTrickplayStorage(options: TrickplayStorageMigration
 		}
 	}
 
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 	return { to: options.to, dryRun: options.dryRun === true, items };
 }
 
@@ -393,7 +414,7 @@ export async function deleteOrphanTrickplayDirectories(options: DeleteOrphansOpt
 		deleted++;
 		bytes += orphan.bytes;
 	}
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 
 	return { dryRun: false, deleted, bytes, paths: orphans.map((orphan) => orphan.path) };
 }

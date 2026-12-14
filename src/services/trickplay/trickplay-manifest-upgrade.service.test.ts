@@ -74,14 +74,14 @@ async function upgradeMarkerValues(): Promise<string[]> {
 }
 
 beforeEach(async () => {
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 	libraryRoot = await mkdtemp(join(tmpdir(), "rv-trickplay-upgrade-"));
 	sidecarDirectory = join(libraryRoot, ".reelvault-trickplay");
 	await mkdir(sidecarDirectory, { recursive: true });
 });
 
 afterEach(async () => {
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 	await rm(libraryRoot, { recursive: true, force: true });
 });
 

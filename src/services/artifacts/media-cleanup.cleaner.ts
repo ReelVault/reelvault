@@ -88,7 +88,7 @@ export async function runMediaCleanup(plan: MediaCleanupPlan): Promise<MediaClea
 	if (plan.artifactStorageKeys.length > 0) {
 		// The media-artifacts service caches per-owner byte totals for quota/budget
 		// checks; files deleted straight off disk would otherwise keep counting.
-		mediaArtifactsService.invalidateByteTotals();
+		await mediaArtifactsService.invalidateByteTotals();
 	}
 
 	return {

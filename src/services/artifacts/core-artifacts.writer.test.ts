@@ -14,8 +14,8 @@ import { mediaArtifactsService } from "./media-artifacts.service";
 const db = useTestDatabase();
 const GIBIBYTE = 1024 * 1024 * 1024;
 
-beforeEach(() => {
-	mediaArtifactsService.invalidateByteTotals();
+beforeEach(async () => {
+	await mediaArtifactsService.invalidateByteTotals();
 });
 
 afterEach(() => {
@@ -51,7 +51,7 @@ describe("writeCoreArtifact", () => {
 		const fullRow = await mediaArtifactsRepository.findById(full.id);
 		if (!fullRow) throw new Error("Expected the artifact row to exist");
 		await truncate(join(serverConfig.paths.artifacts, fullRow.storageKey), GIBIBYTE);
-		mediaArtifactsService.invalidateByteTotals();
+		await mediaArtifactsService.invalidateByteTotals();
 
 		await expect(
 			writeCoreArtifact({

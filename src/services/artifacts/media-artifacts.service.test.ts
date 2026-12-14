@@ -6,6 +6,7 @@ import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
@@ -20,10 +21,10 @@ import { mediaArtifactsService } from "./media-artifacts.service";
 const db = useTestDatabase();
 const stubs: MethodStub[] = [];
 
-beforeEach(() => {
+beforeEach(async () => {
 	// The service is a module singleton: byte totals cached by an earlier test would
 	// otherwise leak into this one.
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 });
 
 const hookUnsubscribers: Array<() => void> = [];
@@ -287,6 +288,73 @@ describe("mediaArtifactsService.write beforeArtifactCreate hook", () => {
 		).rejects.toMatchObject({ category: "forbidden", code: "plugin.hook_rejected" });
 		expect(await storedArtifacts()).toEqual([]);
 	});
+});
+
+describe("mediaArtifactsService.write beforeArtifactCreate hook reentrancy", () => {
+	test("a hook that deletes its own owner's artifacts fails fast and the write still stores its artifact", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.hook-delete";
+		const existing = await mediaArtifactsService.write(ownerId, {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("0123456789"),
+		});
+		let hookError: unknown;
+		hookUnsubscribers.push(
+			pluginHookBus.register(ownerId, "beforeArtifactCreate", async () => {
+				try {
+					await mediaArtifactsService.deleteByMediaFileIdAndKind(mediaFileId, "chapters", ownerId);
+				} catch (error) {
+					hookError = error;
+				}
+
+				return undefined;
+			}),
+		);
+
+		const written = await mediaArtifactsService.write(ownerId, {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("12345"),
+		});
+
+		expect(hookError).toMatchObject({ category: "conflict", code: "artifact.reentrant_call" });
+		expect((await storedArtifacts()).map((row) => row.id).toSorted()).toEqual([existing.id, written.id].toSorted());
+	});
+
+	test("a hook that writes its own owner's artifacts fails fast and only the outer artifact is stored", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.hook-write";
+		let hookError: unknown;
+		hookUnsubscribers.push(
+			pluginHookBus.register(ownerId, "beforeArtifactCreate", async () => {
+				try {
+					await mediaArtifactsService.write(ownerId, {
+						mediaFileId,
+						kind: "chapters",
+						contentType: "text/vtt",
+						content: bytes("inner"),
+					});
+				} catch (error) {
+					hookError = error;
+				}
+
+				return undefined;
+			}),
+		);
+
+		const written = await mediaArtifactsService.write(ownerId, {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("outer"),
+		});
+
+		expect(hookError).toMatchObject({ category: "conflict", code: "artifact.reentrant_call" });
+		expect((await storedArtifacts()).map((row) => row.id)).toEqual([written.id]);
+	});
 
 	test("refuses a hook that moves the artifact to another media file and stores nothing", async () => {
 		const mediaFileId = await seedMediaFile();
@@ -363,7 +431,51 @@ describe("mediaArtifactsService byte totals", () => {
 		expect((await storedArtifacts()).map((row) => row.id)).toEqual([written.id]);
 		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(5);
 	});
+});
 
+describe("mediaArtifactsService external invalidation race", () => {
+	test("an external invalidation landing while a write is in flight leaves only the bytes still stored in the owner's total", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.external-invalidate-race";
+		const existing = await mediaArtifactsService.write(ownerId, {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("0123456789"),
+		});
+		const existingRow = await onlyArtifact();
+		const gateEntered = deferred();
+		const gate = deferred();
+		const writePromise = mediaArtifactsService.write(
+			ownerId,
+			{ mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("12345") },
+			{
+				assertWithinQuota: async () => {
+					gateEntered.resolve();
+					await gate.promise;
+				},
+			},
+		);
+		await gateEntered.promise;
+
+		// An outside cleanup removes the existing artifact's file and row directly,
+		// then invalidates under the owner's lock, queued behind the gated write.
+		await mediaArtifactsService.removeStorageFile(existingRow.storageKey);
+		await mediaArtifactsRepository.delete({ ids: [existing.id] });
+		const invalidation = mediaArtifactsService.invalidateByteTotals([ownerId]);
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 25);
+		});
+		gate.resolve();
+		const written = await writePromise;
+		await invalidation;
+
+		expect((await storedArtifacts()).map((row) => row.id)).toEqual([written.id]);
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(5);
+	});
+});
+
+describe("mediaArtifactsService byte totals cache hits", () => {
 	test("serves the cached byte total after the stored file is removed outside the service", async () => {
 		const mediaFileId = await seedMediaFile();
 		const ownerId = "org.reelvault.peek-hit";
@@ -564,6 +676,25 @@ describe("mediaArtifactsService bulk cleanup", () => {
 		const remaining = await storedArtifacts();
 		expect(remaining.map((row) => row.pluginId)).toEqual(["org.reelvault.test"]);
 		for (const row of coreRows) expect(await file(storedPath(row.storageKey)).exists()).toBe(false);
+	});
+});
+
+describe("mediaArtifactsService failed deletion caches", () => {
+	test("a deletion that fails after its rows are gone drops the cached byte total and kind counts", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.delete-failure-cache";
+		await mediaArtifactsService.write(ownerId, { mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("0123456789") });
+		await mediaArtifactsService.write(ownerId, { mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("0123456789") });
+		expect(await mediaArtifactsService.countByOwnerAndKind()).toEqual([{ pluginId: ownerId, kind: "chapters", count: 2 }]);
+
+		const removeError = new Error("storage removal failed");
+		stubs.push(stubMethod(mediaArtifactsService, "removeStorageFiles", () => Promise.reject(removeError)));
+
+		await expect(mediaArtifactsService.deleteByMediaFileIdAndKind(mediaFileId, "chapters", ownerId)).rejects.toBe(removeError);
+
+		expect(await storedArtifacts()).toEqual([]);
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(0);
+		expect(await mediaArtifactsService.countByOwnerAndKind()).toEqual([]);
 	});
 });
 

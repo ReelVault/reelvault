@@ -23,7 +23,7 @@ const db = useTestDatabase();
 let mediaFileId = "";
 
 beforeEach(async () => {
-	mediaArtifactsService.invalidateByteTotals();
+	await mediaArtifactsService.invalidateByteTotals();
 	mediaFileId = await insertMovieMediaFile(db.client(), "/media/movie.mkv", "meta-1");
 });
 
@@ -50,7 +50,7 @@ describe("pluginArtifactsService.write — per-plugin quota", () => {
 		await writeChapters("WEBVTT 2");
 		// The stored files now report 300 MB each, so the next write is over the quota.
 		getFileStatsImpl = () => Promise.resolve({ size: 300 * 1024 * 1024, mtimeMs: 0 });
-		mediaArtifactsService.invalidateByteTotals();
+		await mediaArtifactsService.invalidateByteTotals();
 
 		await expect(writeChapters("WEBVTT 3")).rejects.toMatchObject({ code: "plugin.artifact.quota_exceeded" });
 	});
@@ -59,7 +59,7 @@ describe("pluginArtifactsService.write — per-plugin quota", () => {
 		await writeChapters("seed");
 		// One stored file reporting one byte under the cap leaves room for exactly the next write.
 		getFileStatsImpl = () => Promise.resolve({ size: serverConfig.plugins.artifacts.maxTotalBytesPerPlugin - 1, mtimeMs: 0 });
-		mediaArtifactsService.invalidateByteTotals();
+		await mediaArtifactsService.invalidateByteTotals();
 
 		await expect(writeChapters("x")).resolves.toMatchObject({ kind: "chapters" });
 		expect(await pluginArtifactsService.list(mediaFileId)).toHaveLength(2);
