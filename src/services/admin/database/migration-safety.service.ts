@@ -2,6 +2,9 @@ import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { registerPreMigrationRepair } from "@/integrations/drizzle-orm/database-migrations.runner";
+import { downloadsPreMigrationRepair } from "@/repositories/downloads/downloads.repository";
+import { playlistItemsPreMigrationRepair } from "@/repositories/playlists/playlist-items.repository";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { writeBackupManifest } from "./backup-manifest.utils";
@@ -67,6 +70,18 @@ function migrate(factory: DatabaseFactory): { applied: number } {
 }
 
 /**
+ * Registers the domain-owned pre-migration data repairs (playlist items,
+ * downloads) with the migration runner. Idempotent by repair id, so boot
+ * and the test preload may both call it. `migrateWithBackup` calls it before
+ * every migration; direct `factory.migrate()` callers (tests) register at
+ * preload instead.
+ */
+export function registerPreMigrationRepairs(): void {
+	registerPreMigrationRepair(playlistItemsPreMigrationRepair);
+	registerPreMigrationRepair(downloadsPreMigrationRepair);
+}
+
+/**
  * Applies pending migrations only after a manifest-backed backup of the current schema. A database from a newer
  * build is refused before a file is written, and a failed backup leaves the database untouched.
  */
@@ -74,6 +89,7 @@ export async function migrateWithBackup({
 	factory = databaseFactory,
 	backupsDir,
 }: MigrateWithBackupOptions = {}): Promise<{ applied: number; backupPath: string | null }> {
+	registerPreMigrationRepairs();
 	factory.assertSchemaCompatible();
 
 	const { tags, applied } = factory.getMigrationStatus();

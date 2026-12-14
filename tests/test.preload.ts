@@ -19,3 +19,8 @@ mkdirSync(testRoot, { recursive: true });
 // after the environment above is set, because the auth config reads it.
 const { registerAuthListeners } = await import("../src/services/auth/auth.service");
 registerAuthListeners();
+
+// Domain-owned pre-migration data repairs register here, as at boot, so suites
+// that call `DatabaseFactory#migrate` directly run them before migrating.
+const { registerPreMigrationRepairs } = await import("../src/services/admin/database/migration-safety.service");
+registerPreMigrationRepairs();

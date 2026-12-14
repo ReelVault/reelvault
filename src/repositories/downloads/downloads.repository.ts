@@ -1,9 +1,11 @@
+import type { Database } from "bun:sqlite";
 import type { AdminDownloadJobsQuery } from "@reelvault/sdk/common";
 import { and, asc, count, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import type { DownloadQuality, DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import type { PreMigrationRepair } from "@/integrations/drizzle-orm/database-migrations.runner";
 import { anyOf, filterEquals, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
@@ -574,3 +576,34 @@ const overrides = {
 };
 
 export const downloadsRepository = defineRepository(downloads, overrides);
+
+/**
+ * Cancels the duplicate active rows the pending `downloads_*_active_unique`
+ * indexes (1.6.0) would reject, so their generated migration (which must not
+ * be edited) applies to a database that already holds them: duplicate
+ * waiting/running downloads from the prepare race keep their earliest row;
+ * later duplicates are cancelled so the history and its released reservation
+ * stay. Runs only while the profile/media index is missing, so it acts once;
+ * the migration runner records the repair id.
+ */
+export const downloadsPreMigrationRepair: PreMigrationRepair = {
+	id: "downloads_unique_dedupe_1_6_0",
+	shouldRun: (db: Database): boolean => {
+		const hasDownloads = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'downloads'").get();
+		const hasDownloadsIndex = db
+			.query("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'downloads_profile_media_active_unique'")
+			.get();
+
+		return Boolean(hasDownloads && !hasDownloadsIndex);
+	},
+	run: (db: Database): void => {
+		const earlierActive =
+			"earlier.status IN ('pending', 'processing') AND (earlier.created_at < downloads.created_at OR (earlier.created_at = downloads.created_at AND earlier.id < downloads.id))";
+		db.run(
+			`UPDATE downloads SET status = 'cancelled' WHERE status IN ('pending', 'processing') AND EXISTS (SELECT 1 FROM downloads AS earlier WHERE earlier.profile_id = downloads.profile_id AND earlier.media_file_id = downloads.media_file_id AND ${earlierActive})`,
+		);
+		db.run(
+			`UPDATE downloads SET status = 'cancelled' WHERE status IN ('pending', 'processing') AND EXISTS (SELECT 1 FROM downloads AS earlier WHERE earlier.media_file_id = downloads.media_file_id AND earlier.quality = downloads.quality AND ${earlierActive})`,
+		);
+	},
+};

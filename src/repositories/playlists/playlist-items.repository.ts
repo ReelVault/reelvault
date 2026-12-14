@@ -1,8 +1,10 @@
+import type { Database } from "bun:sqlite";
 import type { PlaylistCounts } from "@reelvault/sdk/common";
 import { and, asc, count, eq, exists, inArray, notExists, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import type { PreMigrationRepair } from "@/integrations/drizzle-orm/database-migrations.runner";
 import { filterGte, filterLte } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { episodes } from "@/integrations/drizzle-orm/schemas/catalog/episodes.schema";
@@ -495,5 +497,29 @@ export const playlistItemsRepository = {
 			.innerJoin(playlists, eq(playlists.id, playlistItems.playlistId))
 			.innerJoin(profiles, eq(profiles.id, playlists.profileId))
 			.where(and(eq(playlistItems.metadataId, metadataId), eq(playlists.kind, "watchlist")));
+	},
+};
+
+/**
+ * Removes the rows the pending `playlist_items_playlist_metadata_unique`
+ * index (1.6.0) would reject, so its generated migration (which must not be
+ * edited) applies to a database that already holds them: a title repeated in
+ * one playlist keeps its first position. Runs only while the index is
+ * missing, so it acts once; the migration runner records the repair id.
+ */
+export const playlistItemsPreMigrationRepair: PreMigrationRepair = {
+	id: "playlist_items_unique_dedupe_1_6_0",
+	shouldRun: (db: Database): boolean => {
+		const hasPlaylistItems = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'playlist_items'").get();
+		const hasPlaylistIndex = db
+			.query("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'playlist_items_playlist_metadata_unique'")
+			.get();
+
+		return Boolean(hasPlaylistItems && !hasPlaylistIndex);
+	},
+	run: (db: Database): void => {
+		db.run(
+			"DELETE FROM playlist_items WHERE EXISTS (SELECT 1 FROM playlist_items AS earlier WHERE earlier.playlist_id = playlist_items.playlist_id AND earlier.metadata_id = playlist_items.metadata_id AND earlier.position < playlist_items.position)",
+		);
 	},
 };
