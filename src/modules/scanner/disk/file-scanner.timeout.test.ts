@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -58,6 +59,21 @@ mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
 	},
 });
 
+// When armed, the next loop yield throws a timeout error, standing in for a
+// `consume` pass that fails with `PromiseTimeoutError` after its glob settled.
+// No current consumer can throw one; the seam pins the gate against it anyway.
+let consumeTimeoutArmed = false;
+
+mockModuleWithRealExports("@/utils/async/event-loop.utils", {
+	createLoopYielder: () => () => {
+		if (consumeTimeoutArmed) {
+			consumeTimeoutArmed = false;
+			throw new PromiseTimeoutError("consume exceeded its slice (test seam)");
+		}
+		return undefined;
+	},
+});
+
 const stubs: MethodStub[] = [];
 
 beforeEach(() => {
@@ -67,6 +83,7 @@ beforeEach(() => {
 	gates = new Map();
 	neverSettling = new Set([DEAD_ROOT]);
 	scannerConcurrency = 2;
+	consumeTimeoutArmed = false;
 	stubs.push(stubMethod(systemResourcesService, "getScannerConcurrency", () => scannerConcurrency));
 });
 
@@ -153,5 +170,40 @@ describe("FileScannerService abandoned scans", () => {
 
 		await expect(scanPromise).rejects.toBe(controller.signal.reason);
 		expect(startedPaths).toEqual([dead]);
+	});
+
+	test("keeps the concurrency cap when consume fails with a timeout after its glob settled", async () => {
+		const consumeRoot = "/media/consume-timeout";
+		const deadB = "/media/dead-b";
+		const gatedC = "/media/gated-c";
+		const goodD = "/media/good-later-scan";
+		const gateB = createGate();
+		const gateC = createGate();
+		gates.set(deadB, gateB);
+		gates.set(gatedC, gateC);
+		consumeTimeoutArmed = true;
+		const scanner = new FileScannerService(30);
+		const scanPromise = scanner.scanWithStatsDetailed({ paths: [consumeRoot, deadB, gatedC, goodD], extensions: [".mkv"] });
+
+		try {
+			// consumeRoot's glob settles at once and its consume pass then throws
+			// the timeout. If that released the glob's slot a second time, the
+			// gate would admit goodD alongside the two still-running globs.
+			await Bun.sleep(120);
+			expect([...startedPaths].toSorted()).toEqual([consumeRoot, deadB, gatedC].toSorted());
+			expect(maxLiveGlobs).toBe(2);
+		} finally {
+			gateB.release();
+			gateC.release();
+		}
+
+		const result = await scanPromise;
+
+		expect([...result.incompleteRoots].toSorted()).toEqual([consumeRoot, deadB, gatedC].toSorted());
+		expect([...result.entries.values()].map((entry) => entry.filePath).toSorted()).toEqual([
+			`${consumeRoot}/movie.mkv`,
+			`${goodD}/movie.mkv`,
+		]);
+		expect(maxLiveGlobs).toBe(2);
 	});
 });

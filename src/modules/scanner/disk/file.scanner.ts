@@ -265,6 +265,12 @@ export class FileScannerService {
 					// this path (the scan itself is expected to wind down via scanSignal).
 					if (error instanceof PromiseTimeoutError && !signal?.aborted) {
 						incompleteRoots.push(path);
+						// A timeout thrown by `consume` is not a glob timeout: the glob
+						// already settled and released its slot above, so abandoning it
+						// would release the same slot a second time when the settled
+						// scan promise resolves in the abandon continuation.
+						if (globSettled) return;
+
 						const abandonedScans = gate.abandon(path, scanPromise);
 						this.logger.error("Library path scan timed out — skipping the path for this run", {
 							path,
