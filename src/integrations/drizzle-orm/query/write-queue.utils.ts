@@ -82,20 +82,81 @@ export function createWriteLock(): WriteLock {
 	};
 }
 
+/** Client methods whose results are query builders bound to the transaction connection. */
+const BUILDER_METHODS: ReadonlySet<string> = new Set(["insert", "update", "delete", "select", "with"]);
+
+function transactionClosedError(): DomainError {
+	return new DomainError("internal", "Database transaction is already closed", { code: "database.transaction_closed" });
+}
+
+/** One builder chain step's result: the same builder stays the same proxy, a new object builder is wrapped, anything else passes through. */
+function wrapChainResult(result: unknown, target: object, receiver: unknown, wrap: (builder: object) => object): unknown {
+	if (result === target) return receiver;
+	if (result !== null && typeof result === "object") return wrap(result);
+
+	return result;
+}
+
+type BuilderExecution = (value: (...args: unknown[]) => unknown, target: object, args: unknown[], property: string) => unknown;
+
+/** A chainable builder proxy: execution methods go to `execute`, every other method's result is chain-wrapped. */
+function createBuilderProxy(builder: object, execute: BuilderExecution): object {
+	const wrap = (target: object): object =>
+		new Proxy(target, {
+			get(builderTarget, property, receiver) {
+				const value: unknown = Reflect.get(builderTarget, property, receiver);
+				if (!isCallable(value)) return value;
+
+				return (...args: unknown[]): unknown => {
+					if (typeof property === "string" && EXECUTION_METHODS.has(property)) return execute(value, builderTarget, args, property);
+
+					return wrapChainResult(value.apply(builderTarget, args), builderTarget, receiver, wrap);
+				};
+			},
+		});
+
+	return wrap(builder);
+}
+
 /**
  * A client that delegates to `client` while `scope.open`, and to `fallback()`
- * once the scope closes. Method fetches resolve the delegate at fetch time, so
- * a builder created inside the scope keeps the target it was built from; only
- * fresh calls through this client switch.
+ * once the scope closes. The delegate resolves when a method is called, so a
+ * detached method switches too. Builders created on the transaction client
+ * are wrapped as well: their chains delegate while the scope is open, but an
+ * execution call (`then`/`execute`/…) after the scope closes fails fast —
+ * the builder is bound to the transaction connection, so executing it would
+ * write outside the transaction and outside the write queue.
  */
 export function wrapClientByScope(client: DatabaseType, scope: { readonly open: boolean }, fallback: () => DatabaseType): DatabaseType {
+	const wrapBuilder = (builder: object): object =>
+		createBuilderProxy(builder, (value, target, args) => {
+			if (!scope.open) throw transactionClosedError();
+
+			return value.apply(target, args);
+		});
+
 	return new Proxy(client, {
 		get: (target, property, receiver) => {
-			const delegate: DatabaseType = scope.open ? target : fallback();
-			const value: unknown = Reflect.get(delegate, property, receiver);
-			if (typeof value !== "function") return value;
+			const value: unknown = Reflect.get(target, property, receiver);
+			if (typeof value !== "function") {
+				const delegate: DatabaseType = scope.open ? target : fallback();
+				const delegateValue: unknown = Reflect.get(delegate, property, receiver);
 
-			return (...args: unknown[]): unknown => value.apply(delegate, args);
+				return delegateValue;
+			}
+
+			return (...args: unknown[]): unknown => {
+				const delegate: DatabaseType = scope.open ? target : fallback();
+				const method: unknown = Reflect.get(delegate, property, receiver);
+				if (!isCallable(method)) return method;
+
+				const result: unknown = method.apply(delegate, args);
+				if (delegate !== target) return result;
+				if (typeof property === "string" && BUILDER_METHODS.has(property) && result !== null && typeof result === "object")
+					return wrapBuilder(result);
+
+				return result;
+			};
 		},
 	});
 }
@@ -210,30 +271,7 @@ export function createQueuedWriteClient(client: DatabaseType, queue: WriteQueue)
 		return execution;
 	};
 
-	const queueBuilder = (builder: object): object =>
-		new Proxy(builder, {
-			get(target, property, receiver) {
-				const value: unknown = Reflect.get(target, property, receiver);
-				if (!isCallable(value)) return value;
-
-				return (...args: unknown[]): unknown => {
-					if (typeof property === "string" && EXECUTION_METHODS.has(property)) {
-						return executeQueued(value, target, args, property);
-					}
-
-					const result: unknown = value.apply(target, args);
-					if (result === target) {
-						const sameBuilder: unknown = receiver;
-
-						return sameBuilder;
-					}
-
-					if (result !== null && typeof result === "object") return queueBuilder(result);
-
-					return result;
-				};
-			},
-		});
+	const queueBuilder = (builder: object): object => createBuilderProxy(builder, executeQueued);
 
 	return new Proxy(client, {
 		get(target, property, receiver) {

@@ -275,6 +275,44 @@ describe("DatabaseFactory write scopes", () => {
 	});
 });
 
+describe("DatabaseFactory transaction builders", () => {
+	test("a builder created inside a transaction refuses to execute after the transaction closes and writes nothing", async () => {
+		const value = `builder-after-close-${crypto.randomUUID()}`;
+		let leakedBuilder: unknown;
+		await databaseFactory.transaction((tx) => {
+			leakedBuilder = tx.insert(probe).values({ value });
+
+			return Promise.resolve();
+		});
+		if (leakedBuilder === null || typeof leakedBuilder !== "object") throw new Error("Expected the transaction to hand out a builder");
+
+		const builder = leakedBuilder as { execute: () => Promise<unknown> };
+		expect(() => builder.execute()).toThrow(expect.objectContaining({ category: "internal", code: "database.transaction_closed" }));
+		await expect((async () => await (leakedBuilder as PromiseLike<unknown>))()).rejects.toMatchObject({
+			category: "internal",
+			code: "database.transaction_closed",
+		});
+
+		const rows = await databaseFactory.getClient().select().from(probe).where(eq(probe.value, value));
+		expect(rows).toHaveLength(0);
+	});
+
+	test("a builder executed inside its transaction writes its row and returns it", async () => {
+		const value = `builder-inside-${crypto.randomUUID()}`;
+
+		const returned = await databaseFactory.transaction(async (tx) => {
+			const [row] = await tx.insert(probe).values({ value }).returning({ id: probe.id, value: probe.value });
+
+			return row;
+		});
+
+		expect(returned?.value).toBe(value);
+		const rows = await databaseFactory.getClient().select().from(probe).where(eq(probe.value, value));
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.value).toBe(value);
+	});
+});
+
 describe("DatabaseFactory transaction interleaving", () => {
 	test("interleaved transactions and queued writes never hit the SQLite lock", async () => {
 		const rounds = 20;
