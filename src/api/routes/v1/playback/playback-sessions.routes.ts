@@ -24,7 +24,7 @@ import { Elysia, t } from "elysia";
 import { API_ROUTER_PREFIX } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { BinaryResponseSchema, commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { BinaryResponseSchema, commonModel, FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/common/route-params.schema";
 import { PlaybackViewWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
 import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback/playback-diagnostics.schema";
@@ -356,7 +356,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		{
 			params: SessionIdParams,
 			query: PlaybackSessionByIdQuerySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: PlaybackSessionByIdResponseSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: projectedResponseSchema(PlaybackSessionByIdResponseSchema) },
 			detail: {
 				operationId: "getPlaybackSession",
 				summary: "Retrieve one playback session as a resource",
