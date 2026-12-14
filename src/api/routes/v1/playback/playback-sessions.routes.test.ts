@@ -357,34 +357,35 @@ test("the playback view response has no chapters field when the file has none", 
 	expect("chapters" in body).toBe(false);
 });
 
-function stubCreatedSession(): void {
-	stubs.push(
-		stubMethod(sessionLifecycleService, "createPlaybackSession", () =>
-			Promise.resolve({
-				operationId: "operation-1",
-				mode: "direct-stream",
-				sessionId: "session-1",
-				reasons: { video: { code: "direct" }, audio: { code: "direct" } },
-				hdrStatus: "direct",
-				audioStreamIndex: null,
-				subtitleLanguage: null,
-				subtitlesEnabled: false,
-				forcedSubtitlesOnly: false,
-				subtitleId: null,
-				subtitleStreamIndex: null,
-				subtitleType: null,
-				queue: { position: 2, total: 5 },
-				segmentModes: {
-					intro: "ask",
-					credits: "ask",
-					recap: "ask",
-					preview: "ask",
-					chapter: "ask",
-					highlight: "ask",
-				},
-			}),
-		),
+function stubCreatedSession(): MethodStub {
+	const created = stubMethod(sessionLifecycleService, "createPlaybackSession", () =>
+		Promise.resolve({
+			operationId: "operation-1",
+			mode: "direct-stream",
+			sessionId: "session-1",
+			reasons: { video: { code: "direct" }, audio: { code: "direct" } },
+			hdrStatus: "direct",
+			audioStreamIndex: null,
+			subtitleLanguage: null,
+			subtitlesEnabled: false,
+			forcedSubtitlesOnly: false,
+			subtitleId: null,
+			subtitleStreamIndex: null,
+			subtitleType: null,
+			queue: { position: 2, total: 5 },
+			segmentModes: {
+				intro: "ask",
+				credits: "ask",
+				recap: "ask",
+				preview: "ask",
+				chapter: "ask",
+				highlight: "ask",
+			},
+		}),
 	);
+	stubs.push(created);
+
+	return created;
 }
 
 function createSessionRequest(mediaFileId: string, idempotencyKey: string): Request {
@@ -538,6 +539,19 @@ test("playback session creation carries the effective subtitle delay", async () 
 	expect(((await response.json()) as { subtitleDelayMs: number }).subtitleDelayMs).toBe(1_200);
 });
 
+test("playback session creation hands the signed-in auth session id to the lifecycle as its caller", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-caller.mkv");
+	const created = stubCreatedSession();
+
+	const response = await app.handle(createSessionRequest(mediaFileId, "caller-key-1"));
+
+	expect(response.status).toBe(201);
+	// The handed-over caller is the invariant: the lifecycle stamps it onto the
+	// session, and session revocation later ends every stream started under it.
+	expect(created.calls[0]?.[3]).toMatchObject({ userId: "user-1", authSessionId: "user-1-session" });
+});
+
 function commandRequest(path: string): Request {
 	return new Request(`http://localhost${path}`, {
 		method: "POST",
@@ -565,6 +579,40 @@ test("the former event command path has no v1 route", async () => {
 	expect(response.status).toBe(404);
 });
 
+function stubSwitchedSession(): MethodStub {
+	const switched = stubMethod(sessionLifecycleService, "switchPlaybackSession", () =>
+		Promise.resolve({
+			operationId: "operation-2",
+			mode: "transcode",
+			sessionId: "session-2",
+			reasons: { video: { code: "video.transcode" }, audio: { code: "audio.copy" } },
+			hdrStatus: "direct",
+			audioStreamIndex: 2,
+			subtitleLanguage: "eng",
+			subtitlesEnabled: true,
+			forcedSubtitlesOnly: false,
+			subtitleId: "sub-eng",
+			subtitleStreamIndex: null,
+			subtitleType: "external",
+			queue: { position: 2, total: 5 },
+			segmentModes: {
+				intro: "ask",
+				credits: "ask",
+				recap: "ask",
+				preview: "ask",
+				chapter: "ask",
+				highlight: "ask",
+			},
+			playlistUrl: "/v1/playback-sessions/session-2/playlist",
+			positionSeconds: 120,
+			replacedSessionId: "session-1",
+		}),
+	);
+	stubs.push(switched);
+
+	return switched;
+}
+
 function switchRequest(body: Record<string, unknown> = {}): Request {
 	return new Request("http://localhost/playback-sessions/session-1/switch", {
 		method: "POST",
@@ -576,36 +624,7 @@ function switchRequest(body: Record<string, unknown> = {}): Request {
 test("switch returns the replacement session, playlist URL and current position", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
-	stubs.push(
-		stubMethod(sessionLifecycleService, "switchPlaybackSession", () =>
-			Promise.resolve({
-				operationId: "operation-2",
-				mode: "transcode",
-				sessionId: "session-2",
-				reasons: { video: { code: "video.transcode" }, audio: { code: "audio.copy" } },
-				hdrStatus: "direct",
-				audioStreamIndex: 2,
-				subtitleLanguage: "eng",
-				subtitlesEnabled: true,
-				forcedSubtitlesOnly: false,
-				subtitleId: "sub-eng",
-				subtitleStreamIndex: null,
-				subtitleType: "external",
-				queue: { position: 2, total: 5 },
-				segmentModes: {
-					intro: "ask",
-					credits: "ask",
-					recap: "ask",
-					preview: "ask",
-					chapter: "ask",
-					highlight: "ask",
-				},
-				playlistUrl: "/v1/playback-sessions/session-2/playlist",
-				positionSeconds: 120,
-				replacedSessionId: "session-1",
-			}),
-		),
-	);
+	stubSwitchedSession();
 
 	const response = await app.handle(switchRequest({ maxBitrateKbps: 900 }));
 
@@ -616,6 +635,19 @@ test("switch returns the replacement session, playlist URL and current position"
 		positionSeconds: 120,
 		replacedSessionId: "session-1",
 	});
+});
+
+test("playback session switch hands the signed-in auth session id to the lifecycle as its caller", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	const switched = stubSwitchedSession();
+
+	const response = await app.handle(switchRequest({ maxBitrateKbps: 900 }));
+
+	expect(response.status).toBe(200);
+	// The handed-over caller is the invariant: the lifecycle stamps it onto the
+	// replacement session, and session revocation later ends its streams.
+	expect(switched.calls[0]?.[4]).toMatchObject({ userId: "user-1", authSessionId: "user-1-session" });
 });
 
 test("switch refuses another profile's session", async () => {
