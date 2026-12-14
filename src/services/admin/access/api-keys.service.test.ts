@@ -178,6 +178,53 @@ describe("apiKeysService.rotate", () => {
 	});
 });
 
+describe("apiKeysService.rotate: interleaved rotation", () => {
+	test("a rotation superseded while its answer is still being built refuses with api_key.rotation_conflict and returns no dead secret", async () => {
+		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
+		const winnerKey = "rv_interleaved-winner-secret";
+		const realReplaceSecret = apiKeysRepository.replaceSecret;
+		const realFindById = apiKeysRepository.findById;
+		// This rotation's own swap is captured so the second rotation can supersede it by its hash.
+		let ownSwap: { id: string; expectedHash: string } | undefined;
+		const replaceStub = stubMethod(apiKeysRepository, "replaceSecret", async (...args: Parameters<typeof realReplaceSecret>) => {
+			const replaced = await realReplaceSecret(...args);
+			if (replaced > 0 && ownSwap === undefined) ownSwap = { id: args[0], expectedHash: args[2] };
+
+			return replaced;
+		});
+		// The second rotation lands after this rotation's CAS, in the window before its answer:
+		// the first post-swap read of the row finds the winner's secret already stored.
+		const findStub = stubMethod(apiKeysRepository, "findById", async (...args: Parameters<typeof realFindById>) => {
+			if (ownSwap !== undefined) {
+				const winner = { id: ownSwap.id, expectedHash: ownSwap.expectedHash };
+				ownSwap = undefined;
+				await realReplaceSecret(
+					winner.id,
+					winner.expectedHash,
+					createHash("sha256").update(winnerKey).digest("hex"),
+					"rv_interlea",
+					new Date(),
+				);
+			}
+
+			return await realFindById(...args);
+		});
+
+		try {
+			await expect(apiKeysService.rotate(created.id)).rejects.toMatchObject({ category: "conflict", code: "api_key.rotation_conflict" });
+		} finally {
+			findStub.restore();
+			replaceStub.restore();
+		}
+
+		const stored = await apiKeysRepository.findById(created.id);
+		expect(stored?.keyPrefix).toBe("rv_interlea");
+		expect((await apiKeysService.authenticate(winnerKey))?.user.id).toBe("user-1");
+		expect(await apiKeysService.authenticate(created.key)).toBeUndefined();
+		await expectNoRotatedAudit(created.id);
+	});
+});
+
 describe("apiKeysService.revokeAllForUser", () => {
 	test("revoking every key of a user ends the streams of each key and leaves another user's key playing", async () => {
 		const first = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });

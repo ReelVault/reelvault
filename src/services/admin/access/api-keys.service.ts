@@ -162,7 +162,17 @@ class ApiKeysService {
 		// pulling segments until the link expires, so rotating the key ends its streams together with
 		// its sockets, like a revocation. The key id does not change, so streams started under the
 		// old secret are exactly the ones released here.
+		// awaits: sequential — the stored prefix is verified below, after the streams are released
 		await streamingManager.releaseSessionsForApiKey(id, "api-key-revoked");
+
+		// The CAS above guards only the swap itself: a second rotation landing while this one was
+		// releasing its streams already replaced the stored secret. Answering now would hand back
+		// a dead secret under a success, so verify the stored prefix is still this rotation's —
+		// like the lost CAS, a superseded rotation is a conflict, with no success audit.
+		const current = await this.requireRow(id);
+		if (current.keyPrefix !== keyPrefix) {
+			throw new DomainError("conflict", "API key was rotated by a concurrent request", { code: "api_key.rotation_conflict" });
+		}
 
 		this.logger.info("API key rotated", { keyId: id });
 		recordAuditSafe(
