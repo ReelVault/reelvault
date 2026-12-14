@@ -13,6 +13,7 @@ import {
 	findSeasonsProgressData,
 	findViewerProfilesByMetadataId,
 	findWatchStateBulkData,
+	restoreContinueWatching,
 	upsertAdoptedProgress,
 	upsertProgress,
 	upsertProgressBulk,
@@ -61,6 +62,8 @@ export const playbackRepository = {
 	findMediaFileWithMetadata,
 	/** Hides a title from "Continue watching" without touching resume positions. */
 	dismissContinueWatching,
+	/** Clears the dismissal stamp so a hidden title returns to "Continue watching". */
+	restoreContinueWatching,
 	deleteMetadataProgress,
 	findContinueWatchingData,
 };

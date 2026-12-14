@@ -55022,7 +55022,8 @@
               "enum": [
                 "lastWatched",
                 "title",
-                "addedAt"
+                "addedAt",
+                "pinned"
               ]
             },
             "description": "Field to sort by."
@@ -55074,6 +55075,7 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$id": "ContinueWatchingResponse",
                   "type": "object",
                   "required": [
                     "data"
@@ -55082,6 +55084,7 @@
                     "data": {
                       "type": "array",
                       "items": {
+                        "$id": "ContinueWatchingItem",
                         "type": "object",
                         "required": [
                           "mediaFileId",
@@ -55181,6 +55184,9 @@
                             "maximum": 100,
                             "type": "number"
                           },
+                          "pinned": {
+                            "type": "boolean"
+                          },
                           "audioStreamIndex": {
                             "minimum": 0,
                             "type": [
@@ -55199,9 +55205,6 @@
                               "string",
                               "null"
                             ]
-                          },
-                          "pinned": {
-                            "type": "boolean"
                           }
                         }
                       }
@@ -55209,6 +55212,216 @@
                   }
                 }
               }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/continue-watching/{metadataId}": {
+      "patch": {
+        "tags": [
+          "My Profile & Playback"
+        ],
+        "operationId": "patchMeContinueWatching",
+        "summary": "Update a title's Continue Watching state for the active profile",
+        "description": "Hide (`dismissed: true`) or restore (`dismissed: false`) a title in Continue Watching, or set its pin (`pinned`); at least one field is required. Resume positions are kept and playing the title again brings a hidden title back. A title that does not exist answers 404.",
+        "parameters": [
+          {
+            "name": "metadataId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "description": "Metadata identifier.",
+              "type": "string"
+            },
+            "description": "Metadata identifier."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$id": "UpdateContinueWatchingState",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "dismissed"
+                    ],
+                    "properties": {
+                      "dismissed": {
+                        "type": "boolean"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "pinned"
+                    ],
+                    "properties": {
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "dismissed": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$id": "UpdateContinueWatchingState",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "dismissed"
+                    ],
+                    "properties": {
+                      "dismissed": {
+                        "type": "boolean"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "pinned"
+                    ],
+                    "properties": {
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "dismissed": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$id": "UpdateContinueWatchingState",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "dismissed"
+                    ],
+                    "properties": {
+                      "dismissed": {
+                        "type": "boolean"
+                      },
+                      "pinned": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "pinned"
+                    ],
+                    "properties": {
+                      "pinned": {
+                        "type": "boolean"
+                      },
+                      "dismissed": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Response for status 204",
+            "content": {
+              "type": "null"
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "My Profile & Playback"
+        ],
+        "operationId": "deleteMeContinueWatching",
+        "summary": "Remove a title from Continue Watching",
+        "description": "Remove a title from Continue Watching. Resume positions are kept; the title returns once it is played again.",
+        "parameters": [
+          {
+            "name": "metadataId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "description": "Metadata identifier.",
+              "type": "string"
+            },
+            "description": "Metadata identifier."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Response for status 204",
+            "content": {
+              "type": "null"
             }
           },
           "401": {
@@ -55271,47 +55484,6 @@
         "operationId": "deleteMeContinueWatchingPin",
         "summary": "Remove a title from the active profile's Continue Watching pins",
         "description": "Remove a title from the active profile's Continue Watching pins.",
-        "parameters": [
-          {
-            "name": "metadataId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "description": "Metadata identifier.",
-              "type": "string"
-            },
-            "description": "Metadata identifier."
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Response for status 204",
-            "content": {
-              "type": "null"
-            }
-          },
-          "401": {
-            "description": "Response for status 401",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error.response"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/me/continue-watching/{metadataId}": {
-      "delete": {
-        "tags": [
-          "My Profile & Playback"
-        ],
-        "operationId": "deleteMeContinueWatching",
-        "summary": "Remove a title from Continue Watching",
-        "description": "Remove a title from Continue Watching. Resume positions are kept; the title returns once it is played again.",
         "parameters": [
           {
             "name": "metadataId",

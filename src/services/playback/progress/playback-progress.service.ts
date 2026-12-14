@@ -34,6 +34,7 @@ import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
+import { updateContinueWatchingState } from "./continue-watching-state.service";
 import { computeCoreProgress, computePlaybackOverview, computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
 import { getPlaybackItemStatus, watchStatusProgress } from "./playback-status.utils";
@@ -630,6 +631,7 @@ export function createPlaybackProgressService(deps: PlaybackProgressDependencies
 			playbackContext?: PlaybackCompletionContext,
 		) => updatePlaybackProgress(fileId, body, profileId, playbackContext, deps),
 		dismissContinueWatching,
+		updateContinueWatchingState,
 		setWatchStateBulk: (body: WatchStateBulkInput, profileId?: string) => setWatchStateBulk(body, profileId, deps),
 		resetPlaybackProgress,
 		getPlaybackOverview,

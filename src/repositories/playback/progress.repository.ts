@@ -521,6 +521,15 @@ export async function dismissContinueWatching(profileId: string, metadataId: str
 		.where(titleProgressFilter(profileId, metadataId, client));
 }
 
+/** Brings a dismissed title back to "Continue watching" by clearing the dismissal stamp on its progress rows. */
+export async function restoreContinueWatching(profileId: string, metadataId: string): Promise<void> {
+	const client = databaseFactory.getClient();
+	await client
+		.update(schema.playbackProgress)
+		.set({ dismissedAt: null })
+		.where(titleProgressFilter(profileId, metadataId, client));
+}
+
 export async function deleteMetadataProgress(profileId: string, metadataId: string, tx?: DatabaseTransaction): Promise<void> {
 	const client = databaseFactory.getClient({ tx });
 	await client.delete(schema.playbackProgress).where(titleProgressFilter(profileId, metadataId, client));

@@ -1,5 +1,6 @@
 import {
 	BatchSmartPlayResponseSchema,
+	ContinueWatchingResponseSchema,
 	CreateWatchedHistorySchema,
 	IncludeQuerySchema,
 	InsightsRangeSchema,
@@ -9,6 +10,7 @@ import {
 	PageResponseSchema,
 	ProfileInsightsSchema,
 	SessionResponseSchema,
+	UpdateContinueWatchingStateSchema,
 	UpdatePlaybackProgressSchema,
 	WatchedHistoryFiltersSchema,
 	WatchedHistoryListItemSchema,
@@ -30,7 +32,7 @@ import {
 	ROUTE_ERRORS,
 } from "@/api/schemas/common/common.schema";
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/common/route-params.schema";
-import { continueWatchingQuerySchema, continueWatchingResponseSchema } from "@/api/schemas/playback/continue-watching.schema";
+import { continueWatchingQuerySchema } from "@/api/schemas/playback/continue-watching.schema";
 import { SmartPlayWithSpecialsResponseSchema } from "@/api/schemas/playback/series-preferences.schema";
 import { assertRouteMediaAccess, requireProfileId, requireUser } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
@@ -119,13 +121,34 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		async ({ query, profile }) => await continueWatchingForProfile(requireProfileId(profile), query.limit, query),
 		{
 			query: continueWatchingQuerySchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: continueWatchingResponseSchema },
+			response: { ...ROUTE_ERRORS.AUTH, 200: ContinueWatchingResponseSchema },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				operationId: "getMeContinueWatching",
 				summary: "Retrieve items to continue watching for the active profile",
 				description:
 					"Retrieve items to continue watching for the active profile. `sortBy` accepts lastWatched (default), title, addedAt or pinned; `sortOrder` accepts asc or desc. Pinned titles are always listed first and carry `pinned: true`. `includeDismissed=true` adds paused titles with their `dismissedAt` stamp.",
+			},
+		},
+	)
+	.patch(
+		"/continue-watching/:metadataId",
+		async ({ params, body, profile, set }) => {
+			await playbackProgressService.updateContinueWatchingState(params.metadataId, body, requireProfileId(profile));
+			set.status = 204;
+
+			return null;
+		},
+		{
+			rateLimit: routeLimit("continue-watching-state", 60),
+			params: MetadataIdParams,
+			body: UpdateContinueWatchingStateSchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 204: t.Null() },
+			detail: {
+				operationId: "patchMeContinueWatching",
+				summary: "Update a title's Continue Watching state for the active profile",
+				description:
+					"Hide (`dismissed: true`) or restore (`dismissed: false`) a title in Continue Watching, or set its pin (`pinned`); at least one field is required. Resume positions are kept and playing the title again brings a hidden title back. A title that does not exist answers 404.",
 			},
 		},
 	)

@@ -30,7 +30,7 @@ export interface ContinueWatchingOptions {
 	ratingFilter?: ((metadataId: string) => boolean) | undefined;
 }
 
-/** A wire row with the per-title pin flag the continue-watching route still serves. */
+/** A wire row; the SDK item already carries the per-title pin flag. */
 export type ContinueWatchingRow = ContinueWatchingItem & { pinned: boolean };
 
 type ContinueCandidate = ContinueWatchingItem & { updatedAt: Date; addedAt: number; pinned: boolean };

@@ -8,7 +8,7 @@ import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
-import { insertPlaybackProgress, insertWatchedHistory } from "../../../../../tests/helpers/rows.fixture";
+import { insertPlaybackProgress, insertWatchedHistory, selectPlaybackProgress } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
 const { meRoutes } = await import("./me.routes");
@@ -22,6 +22,15 @@ const postRating = (body: { metadataId: string } & Record<string, unknown>, prof
 	app.handle(
 		new Request(`http://localhost/me/ratings/${body.metadataId}`, {
 			method: "PUT",
+			headers: { ...authHeaders(profileId), "content-type": "application/json" },
+			body: JSON.stringify(body),
+		}),
+	);
+
+const patchContinueWatchingState = (metadataId: string, body: Record<string, unknown>, profileId = "profile-1") =>
+	app.handle(
+		new Request(`http://localhost/me/continue-watching/${metadataId}`, {
+			method: "PATCH",
 			headers: { ...authHeaders(profileId), "content-type": "application/json" },
 			body: JSON.stringify(body),
 		}),
@@ -288,6 +297,155 @@ test("pin and unpin change only the active profile's continue watching response"
 	const unpinned = await app.handle(new Request("http://localhost/me/continue-watching/meta-pinned/pin", { method: "DELETE", headers }));
 	expect(unpinned.status).toBe(204);
 	expect(await read("profile-1")).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: false });
+});
+
+test("PATCH /me/continue-watching/:metadataId with dismissed true hides the title and keeps its resume position", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/patch-dismiss.mp4", "meta-patch-dismiss");
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+		updatedAt: new Date("2020-01-02T00:00:00Z"),
+	});
+	const headers = authHeaders("profile-1");
+
+	const response = await patchContinueWatchingState("meta-patch-dismiss", { dismissed: true });
+
+	const visible = await app.handle(new Request("http://localhost/me/continue-watching", { headers }));
+	const visibleBody = (await visible.json()) as { data: unknown[] };
+	const paused = await app.handle(new Request("http://localhost/me/continue-watching?includeDismissed=true", { headers }));
+	const pausedBody = (await paused.json()) as { data: Array<{ metadata: { id: string }; position: number; dismissedAt?: string }> };
+	const [row] = await selectPlaybackProgress(client());
+
+	expect({
+		status: response.status,
+		visibleCount: visibleBody.data.length,
+		pausedCount: pausedBody.data.length,
+		pausedId: pausedBody.data[0]?.metadata.id,
+		pausedPosition: pausedBody.data[0]?.position,
+		pausedStamp: pausedBody.data[0]?.dismissedAt,
+		storedStamp: row?.dismissedAt?.toISOString(),
+		storedPosition: row?.position,
+	}).toEqual({
+		status: 204,
+		visibleCount: 0,
+		pausedCount: 1,
+		pausedId: "meta-patch-dismiss",
+		pausedPosition: 400,
+		pausedStamp: row?.dismissedAt?.toISOString(),
+		storedStamp: row?.dismissedAt?.toISOString(),
+		storedPosition: 400,
+	});
+});
+
+test("PATCH /me/continue-watching/:metadataId with dismissed false restores a paused title to the active list", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/patch-restore.mp4", "meta-patch-restore");
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+		updatedAt: new Date("2026-01-02T00:00:00Z"),
+		dismissedAt: new Date("2026-01-03T04:05:06Z"),
+	});
+
+	const response = await patchContinueWatchingState("meta-patch-restore", { dismissed: false });
+
+	const visible = await app.handle(new Request("http://localhost/me/continue-watching", { headers: authHeaders("profile-1") }));
+	const visibleBody = (await visible.json()) as { data: Array<{ metadata: { id: string } }> };
+	const [row] = await selectPlaybackProgress(client());
+
+	expect({
+		status: response.status,
+		visibleCount: visibleBody.data.length,
+		visibleId: visibleBody.data[0]?.metadata.id,
+		storedStamp: row?.dismissedAt,
+	}).toEqual({ status: 204, visibleCount: 1, visibleId: "meta-patch-restore", storedStamp: null });
+});
+
+test("PATCH /me/continue-watching/:metadataId with pinned true pins the title and pinned false unpins it", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/patch-pin.mp4", "meta-patch-pin");
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+	});
+	const readPinned = async () => {
+		const response = await app.handle(new Request("http://localhost/me/continue-watching", { headers: authHeaders("profile-1") }));
+		const body = (await response.json()) as { data: Array<{ pinned: boolean }> };
+
+		return body.data[0]?.pinned;
+	};
+
+	const pinned = await patchContinueWatchingState("meta-patch-pin", { pinned: true });
+	const pinnedFlag = await readPinned();
+	const unpinned = await patchContinueWatchingState("meta-patch-pin", { pinned: false });
+	const unpinnedFlag = await readPinned();
+
+	expect({ pinStatus: pinned.status, pinnedFlag, unpinStatus: unpinned.status, unpinnedFlag }).toEqual({
+		pinStatus: 204,
+		pinnedFlag: true,
+		unpinStatus: 204,
+		unpinnedFlag: false,
+	});
+});
+
+test("PATCH /me/continue-watching/:metadataId refuses an empty body and changes nothing", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/patch-empty.mp4", "meta-patch-empty");
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+	});
+
+	const response = await patchContinueWatchingState("meta-patch-empty", {});
+	const body = (await response.json()) as { code: string };
+	const [row] = await selectPlaybackProgress(client());
+
+	expect({ status: response.status, code: body.code, storedStamp: row?.dismissedAt }).toEqual({
+		status: 400,
+		code: "validation.invalid_request",
+		storedStamp: null,
+	});
+});
+
+test("PATCH /me/continue-watching/:metadataId answers 404 for a title that does not exist", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	const response = await patchContinueWatchingState("meta-missing", { dismissed: true });
+
+	expect({
+		status: response.status,
+		body: await response.json(),
+		progressRows: await selectPlaybackProgress(client()),
+	}).toEqual({
+		status: 404,
+		body: expect.objectContaining({
+			status: 404,
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "meta-missing" },
+		}),
+		progressRows: [],
+	});
 });
 
 test("continue watching lists a paused title with its stamp only when includeDismissed is set", async () => {
