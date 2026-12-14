@@ -147,6 +147,7 @@ const BOUNDARY_READERS = [
 
 const LITERAL_PATTERN = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
 const TEST_CASE_PATTERN = /\b(?:it|test)\s*(?:\.\w+)?\s*\(\s*(?:`([^`]*)`|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g;
+const DYNAMIC_TITLE_PATTERN = /(?<![\w$.])(?:it|test)\s*(?:\.\w+)?\s*\(\s*([A-Za-z_$][\w$.]*)\s*,/g;
 const TEST_EACH_PATTERN = /\b(?:it|test)(?:\.\w+)?\.each\s*\(/g;
 const EACH_TITLE_PATTERN = /^\s*\(\s*(?:`([^`]*)`|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/;
 const TITLE_QUOTE_PATTERN = /["'`]/;
@@ -180,6 +181,8 @@ interface TestCase {
 	title: string;
 	line: number;
 	body: string;
+	/** Set when the title is an identifier expression (`test(row.title, …)`), so no literal title exists to check. */
+	dynamicTitle?: boolean;
 }
 
 interface Assertion {
@@ -242,6 +245,17 @@ export function readTestCases(source: string): TestCase[] {
 		const body = opening === -1 ? "" : balancedGroup(source, opening);
 		found.push({ title, line, body, index: match.index });
 		match = pattern.exec(source);
+	}
+
+	const dynamicPattern = new RegExp(DYNAMIC_TITLE_PATTERN.source, "g");
+	let dynamicMatch = dynamicPattern.exec(source);
+	while (dynamicMatch !== null) {
+		const title = dynamicMatch[1] ?? "";
+		const line = source.slice(0, dynamicMatch.index).split("\n").length;
+		const opening = source.indexOf("{", dynamicMatch.index + dynamicMatch[0].length);
+		const body = opening === -1 ? "" : balancedGroup(source, opening);
+		found.push({ title, line, body, index: dynamicMatch.index, dynamicTitle: true });
+		dynamicMatch = dynamicPattern.exec(source);
 	}
 
 	const eachPattern = new RegExp(TEST_EACH_PATTERN.source, "g");
@@ -456,7 +470,7 @@ function scanTestCase(file: string, testCase: TestCase, context: ExpectationCont
 	const findings: Finding[] = [];
 	const assertions = readAssertions(testCase.body);
 	const location = `${file}:${testCase.line}`;
-	if (BAD_TITLE_PATTERN.test(testCase.title)) {
+	if (!testCase.dynamicTitle && BAD_TITLE_PATTERN.test(testCase.title)) {
 		findings.push({
 			file: location,
 			problem: `the title "${testCase.title}" says works, handles or should — name the condition and the outcome`,

@@ -62,3 +62,59 @@ describe("test quality gate: tabular cases", () => {
 		]);
 	});
 });
+
+describe("test quality gate: dynamic titles", () => {
+	test("reads a loop-generated case with an identifier title and its callback body", () => {
+		const source = [
+			"for (const row of CASES) {",
+			"\ttest(row.title, () => {",
+			"\t\texpect(row.actual).toBe(row.expected);",
+			"\t});",
+			"}",
+		].join("\n");
+
+		const cases = readTestCases(source);
+
+		expect(cases.map(({ title, line }) => ({ title, line }))).toEqual([{ title: "row.title", line: 2 }]);
+		expect(cases[0]?.dynamicTitle).toBeTrue();
+		expect(cases[0]?.body).toContain("expect(row.actual).toBe(row.expected);");
+	});
+
+	test("names an existence-only assertion under a dynamic title", () => {
+		const source = ["for (const row of CASES) {", "\ttest(row.title, () => {", "\t\texpect(row.actual).toBeDefined();", "\t});", "}"].join(
+			"\n",
+		);
+
+		expect(scanTestFile("example.test.ts", source)).toEqual([
+			{ file: "example.test.ts:2", problem: 'test case "row.title" only asserts that something exists' },
+		]);
+	});
+
+	test("ignores a method call named test outside a test registration", () => {
+		const source = [
+			"async function failureCode(id: string) {",
+			"\treturn await backupTargetsService.test(id, new AbortController().signal);",
+			"}",
+			"for (const row of CASES) {",
+			"\ttest(row.title, () => {",
+			"\t\texpect(row.actual).toBe(row.expected);",
+			"\t});",
+			"}",
+		].join("\n");
+
+		expect(scanTestFile("example.test.ts", source)).toEqual([]);
+		expect(readTestCases(source)).toHaveLength(1);
+	});
+
+	test("passes a dynamic-title case whose assertion compares against its row", () => {
+		const source = [
+			"for (const row of CASES) {",
+			"\ttest(row.title, () => {",
+			"\t\texpect(row.actual).toBe(row.expected);",
+			"\t});",
+			"}",
+		].join("\n");
+
+		expect(scanTestFile("example.test.ts", source)).toEqual([]);
+	});
+});

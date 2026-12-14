@@ -27,6 +27,11 @@ export interface PaginationBounds {
  */
 export function assertPaginationOffset(offset: number): void {
 	const maxOffset = serverConstants.api.pagination.maxOffset;
+	if (!Number.isFinite(offset)) {
+		throw new DomainError("validation", "Pagination offset must be a finite number", {
+			code: "validation.pagination_not_finite",
+		});
+	}
 	if (offset > maxOffset) {
 		throw new DomainError("validation", "Pagination offset exceeds the maximum row offset", {
 			code: "validation.pagination_offset_exceeded",
@@ -41,6 +46,15 @@ export function assertPaginationOffset(offset: number): void {
  * `serverConstants.api.pagination` are applied in exactly one place.
  */
 export function resolvePaginationInput(field: "page" | "limit", value: number | undefined, options?: PaginationBounds): number {
+	// `clamp` passes NaN straight through and every ceiling comparison against it
+	// is false, so a non-finite value would reach SQL unbounded.
+	if (value !== undefined && !Number.isFinite(value)) {
+		throw new DomainError("validation", "Pagination value must be a finite number", {
+			code: "validation.pagination_not_finite",
+			params: { field },
+		});
+	}
+
 	if (field === "page") {
 		return clamp(value ?? options?.defaultPage ?? 1, 1, serverConstants.api.pagination.maxPage);
 	}

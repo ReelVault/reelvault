@@ -16,6 +16,16 @@ describe("resolvePaginationInput", () => {
 		expect(resolvePaginationInput("limit", 0, { maxLimit: 100 })).toBe(1);
 	});
 
+	test("refuses a non-finite page or limit with the stable validation code", () => {
+		for (const field of ["page", "limit"] as const) {
+			for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+				expect(() => resolvePaginationInput(field, value)).toThrow(
+					expect.objectContaining({ category: "validation", code: "validation.pagination_not_finite" }),
+				);
+			}
+		}
+	});
+
 	test("uses the route defaults when the value is missing", () => {
 		expect(resolvePaginationInput("page", undefined, { defaultPage: 3 })).toBe(3);
 		expect(resolvePaginationInput("limit", undefined, { defaultLimit: 25, maxLimit: 100 })).toBe(25);
@@ -23,6 +33,14 @@ describe("resolvePaginationInput", () => {
 });
 
 describe("assertPaginationOffset", () => {
+	test("refuses a non-finite offset with the stable validation code", () => {
+		for (const offset of [Number.NaN, Number.POSITIVE_INFINITY]) {
+			expect(() => assertPaginationOffset(offset)).toThrow(
+				expect.objectContaining({ category: "validation", code: "validation.pagination_not_finite" }),
+			);
+		}
+	});
+
 	test("refuses an offset one row past the ceiling with the stable validation code", () => {
 		let error: unknown;
 		try {
