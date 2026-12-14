@@ -32,6 +32,7 @@ import {
 	writeSubtitleUploadManifest,
 } from "@/services/subtitles/subtitle-upload-adoption.service";
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { assertFound, DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
@@ -129,9 +130,14 @@ export class SubtitlesService {
 
 	async getContent(id: string, signal?: AbortSignal): Promise<SubtitleContent> {
 		return await runSafely(this, "getContent", async () => {
+			throwIfAborted(signal);
 			const info = await subtitleInfoCache.getOrSet(id);
 
-			return await subtitleContentCache.getOrSet(id, info.revision, () => subtitleContentResolver.resolve(id, info, signal));
+			// The load is shared by every concurrent caller, so it runs without
+			// one request's signal: that disconnect must not abort the extraction
+			// the other callers are waiting on. The extraction's own deadline and
+			// semaphore bound a load whose callers have all gone away.
+			return await subtitleContentCache.getOrSet(id, info.revision, () => subtitleContentResolver.resolve(id, info));
 		});
 	}
 

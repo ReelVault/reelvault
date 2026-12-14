@@ -19,6 +19,7 @@ import { deleteFile } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { subtitlesService } from "./subtitles.service";
 
 const db = useTestDatabase();
@@ -277,6 +278,47 @@ test("repeated content reads reuse the extracted payload for one row revision", 
 	expect(await first.file.text()).toBe("WEBVTT\nextract-1\n");
 	expect(await second.file.text()).toBe("WEBVTT\nextract-1\n");
 	expect(extractions).toBe(1);
+});
+
+test("one caller's disconnect does not fail a concurrent content read of the same track", async () => {
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+	const firstCaller = new AbortController();
+	let capturedSignal: AbortSignal | undefined;
+	let extractionEntered = false;
+	let releaseExtraction: (() => void) | undefined;
+	stubs.push(
+		stubMethod(
+			subtitleExtractorService,
+			"extractToVtt",
+			async (_id: string, _mediaFilePath: string, _streamIndex: number | null | undefined, signal?: AbortSignal) => {
+				capturedSignal = signal;
+				extractionEntered = true;
+				// Like the real extraction, an aborted signal ends the run instead of producing cues.
+				await new Promise<void>((resolve, reject) => {
+					releaseExtraction = resolve;
+					signal?.addEventListener("abort", () => reject(new Error("extraction aborted")), { once: true });
+				});
+
+				return { contentType: "text/vtt", file: new Blob(["WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nshared cues\n"]) };
+			},
+		),
+	);
+
+	const firstRead = subtitlesService.getContent("sub-1", firstCaller.signal);
+	const secondRead = subtitlesService.getContent("sub-1");
+	await waitFor(() => extractionEntered);
+	firstCaller.abort();
+	releaseExtraction?.();
+	const second = await secondRead;
+	const first = await firstRead;
+
+	expect(await second.file.text()).toBe("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nshared cues\n");
+	expect(await first.file.text()).toBe("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nshared cues\n");
+	expect(capturedSignal).toBeUndefined();
 });
 
 test("a changed row revision replaces the cached payload even without an explicit content invalidation", async () => {

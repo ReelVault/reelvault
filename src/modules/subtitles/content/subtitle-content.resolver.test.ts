@@ -292,11 +292,16 @@ describe("external subtitle encodings", () => {
 	});
 
 	const srtText = "1\n00:00:01,000 --> 00:00:02,000\nCześć\n";
+	// Long CJK dialogue drowns the ASCII timing lines out of the NUL ratio, so
+	// only the ASCII head of the file still identifies the byte order.
+	const cjkSrtText = `1\n00:00:01,000 --> 00:00:02,000\n${"你好，世界。这是一个测试字幕行。".repeat(12)}\n`;
 
 	test.each([
 		["UTF-8", Buffer.from(srtText, "utf8"), srtText],
 		["UTF-16LE with a BOM", Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(srtText, "utf16le")]), srtText],
 		["UTF-16LE without a BOM", Buffer.from(srtText, "utf16le"), srtText],
+		["UTF-16LE without a BOM and CJK dialogue", Buffer.from(cjkSrtText, "utf16le"), cjkSrtText],
+		["UTF-16BE without a BOM and CJK dialogue", Buffer.from(Buffer.from(cjkSrtText, "utf16le")).swap16(), cjkSrtText],
 		[
 			"Windows-1252",
 			Buffer.concat([Buffer.from("1\n00:00:01,000 --> 00:00:02,000\nCaf", "ascii"), Buffer.from([0xe9, 0x20, 0x80, 0x0a])]),
