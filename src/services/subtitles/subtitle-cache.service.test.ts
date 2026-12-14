@@ -10,6 +10,7 @@ import {
 	subtitleVttPathFor,
 } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
+import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { adoptCachedSubtitleVtt, adoptCachedSubtitleVttFromContext, createSubtitleAdoptionContext } from "./subtitle-cache.service";
 
 let libraryRoot = "";
@@ -135,6 +136,27 @@ describe("adoptCachedSubtitleVtt", () => {
 
 		expect(outcome.adoptedPath).toBeUndefined();
 		expect(outcome.destinationExists).toBe(false);
+	});
+
+	test("reports storage.unavailable when the cache manifest sits on unavailable storage instead of waiting on the mount", async () => {
+		await writeCacheForCurrentSource();
+		const manifestPath = join(cacheDirectory, SUBTITLE_MANIFEST_FILE);
+		const previousPort = getStorageHealthPort();
+		registerStorageHealthPort({
+			getRootForPath: (path) => (path === manifestPath ? `${manifestPath}-missing-root` : path),
+			isRootDegraded: (path) => path === manifestPath,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+
+		try {
+			await expect(createSubtitleAdoptionContext(mediaFilePath)).rejects.toMatchObject({
+				category: "internal",
+				code: "storage.unavailable",
+			});
+		} finally {
+			registerStorageHealthPort(previousPort);
+		}
 	});
 
 	test("does not copy a rendition that links outside the cache directory", async () => {

@@ -17,6 +17,7 @@ import {
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { upgradeTrickplayManifests } from "@/services/trickplay/trickplay-manifest-upgrade.service";
+import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -197,5 +198,29 @@ describe("upgradeTrickplayManifests", () => {
 
 		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 1, skipped: 0 });
 		expect(await readOwnManifest(broken)).toMatchObject({ filePath: broken.filePath, frames: 1 });
+	});
+});
+
+describe("upgradeTrickplayManifests with unavailable storage", () => {
+	test("skips a generation whose sidecar manifest sits on unavailable storage and retries it later", async () => {
+		const video = await seedGeneration("movie-degraded", 1);
+		const manifestPath = join(sidecarDirectory, trickplayManifestFileName(video.pathKey));
+		const previousPort = getStorageHealthPort();
+		registerStorageHealthPort({
+			getRootForPath: (path) => (path === manifestPath ? `${manifestPath}-missing-root` : path),
+			isRootDegraded: (path) => path === manifestPath,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+
+		try {
+			expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 0, skipped: 1 });
+		} finally {
+			registerStorageHealthPort(previousPort);
+		}
+
+		expect(await Bun.file(manifestPath).exists()).toBe(false);
+		expect(await upgradeMarkerValues()).toEqual([]);
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 1, skipped: 0 });
 	});
 });

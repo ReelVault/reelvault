@@ -18,7 +18,7 @@ import { getFileStats } from "@/utils/filesystem/file.utils";
 import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { adoptTrickplayPreviews } from "./trickplay-adoption.service";
+import { adoptTrickplayPreviews, hasOwnTrickplayManifest, readTrickplayManifest } from "./trickplay-adoption.service";
 
 const db = useTestDatabase();
 
@@ -94,6 +94,23 @@ async function writeConfinedSymlinkArtifact(id: string, targetName: string): Pro
 	await symlink(join(manifestDirectory, targetName), resolveArtifactPath(storageKey));
 
 	return { id, contentType: "image/webp", storageKey };
+}
+
+/** Runs `run` with the given lexical paths reading as degraded storage, so their bounded stats fail fast with storage.unavailable. */
+async function withDegradedPaths<T>(degradedPaths: readonly string[], run: () => Promise<T>): Promise<T> {
+	const previousPort = getStorageHealthPort();
+	const degraded = new Set(degradedPaths);
+	registerStorageHealthPort({
+		getRootForPath: (path) => (degraded.has(path) ? `${path}-missing-root` : path),
+		isRootDegraded: (path) => degraded.has(path),
+		recordFailure: () => undefined,
+		recordSuccess: () => undefined,
+	});
+	try {
+		return await run();
+	} finally {
+		registerStorageHealthPort(previousPort);
+	}
 }
 
 /** Adoption with the given lexical paths reading as degraded storage, so their budget stats fail with storage.unavailable. */
@@ -292,5 +309,21 @@ describe("trickplay adoption budget storage failures", () => {
 			params: { root: "deg-b-missing-root" },
 		});
 		expect(await storedArtifacts()).toEqual([]);
+	});
+});
+
+describe("trickplay manifest reads on unavailable storage", () => {
+	test("a manifest on unavailable storage reports storage.unavailable instead of waiting on the mount", async () => {
+		await writeManifest([await writeSpriteArtifact("sprite-1")]);
+		const manifestPath = join(manifestDirectory, trickplayManifestFileName(pathKey));
+
+		await expect(withDegradedPaths([manifestPath], () => readTrickplayManifest(manifestDirectory, pathKey))).rejects.toMatchObject({
+			category: "internal",
+			code: "storage.unavailable",
+		});
+		await expect(withDegradedPaths([manifestPath], () => hasOwnTrickplayManifest(manifestDirectory, pathKey))).rejects.toMatchObject({
+			category: "internal",
+			code: "storage.unavailable",
+		});
 	});
 });

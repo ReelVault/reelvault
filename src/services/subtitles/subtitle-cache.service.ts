@@ -12,10 +12,12 @@ import {
 	serializeSubtitleManifest,
 } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { boundedFileExists, getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
+import { withStorageHealth } from "@/utils/storage/storage-health.ports";
 
 interface AdoptionParams {
 	readonly mediaFilePath: string;
@@ -76,9 +78,22 @@ export async function createSubtitleAdoptionContext(mediaFilePath: string): Prom
 
 	if (source) {
 		for (const mode of ADOPTION_MODES) {
-			const manifestFile = file(join(directories[mode], SUBTITLE_MANIFEST_FILE));
-			if (!(await manifestFile.exists())) continue;
-			const manifest = parseSubtitleManifest(await manifestFile.text());
+			// Bounded stat and read: a cache directory on a dead mount must not
+			// hang the extraction slot. `storage.unavailable` from a degraded
+			// root propagates like the source stat above; a missing manifest, a
+			// timeout or a file that vanished mid-read skips this mode.
+			const manifestPath = join(directories[mode], SUBTITLE_MANIFEST_FILE);
+			const stats = await getFileStats(manifestPath);
+			if (!stats?.isFile()) continue;
+
+			let text: string;
+			try {
+				text = await withStorageHealth(manifestPath, (target) => file(target).text(), { label: `read ${manifestPath}` });
+			} catch (error) {
+				if (error instanceof DomainError && error.code === "storage.unavailable") throw error;
+				continue;
+			}
+			const manifest = parseSubtitleManifest(text);
 			if (manifest) manifests[mode] = manifest;
 		}
 	}

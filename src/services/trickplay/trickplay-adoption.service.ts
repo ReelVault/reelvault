@@ -1,4 +1,4 @@
-import { readdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -19,10 +19,12 @@ import {
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
+import { listDirectoryEntries } from "@/utils/filesystem/directory.utils";
+import { getFileStats, isRegularFile, writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { createConfinedRealPathResolver, isSubpath, normalizePath } from "@/utils/filesystem/path.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { withStorageHealth } from "@/utils/storage/storage-health.ports";
 
 export interface TrickplayAdoptionParams {
 	readonly mediaFileId: string;
@@ -122,10 +124,25 @@ async function assertAdoptionBudget(specs: ReadonlyArray<{ storageKey: string }>
 }
 
 async function readManifestFile(path: string): Promise<TrickplayManifest | undefined> {
-	const manifestFile = file(path);
-	if (!(await manifestFile.exists())) return undefined;
+	// Bounded stat first: a sidecar directory on a dead mount must not hang the
+	// caller (boot-time upgrade included). `storage.unavailable` from a degraded
+	// root propagates; a missing file reads as no manifest.
+	const stats = await getFileStats(path);
+	if (!stats?.isFile()) return undefined;
 
-	return parseTrickplayManifest(await manifestFile.text());
+	let text: string;
+	try {
+		text = await withStorageHealth(path, (target) => file(target).text(), { label: `read ${path}` });
+	} catch (error) {
+		if (error instanceof DomainError && error.code === "storage.unavailable") throw error;
+
+		// A timeout, or a file that vanished between the stat and the read, reads
+		// as no manifest: adoption and the boot-time upgrade skip this generation
+		// instead of waiting on the mount forever.
+		return undefined;
+	}
+
+	return parseTrickplayManifest(text);
 }
 
 /** The manifest of one video: its own file, else the legacy shared one when that one belongs to the same video. */
@@ -139,7 +156,7 @@ export async function readTrickplayManifest(directory: string, pathKey: string):
 
 /** Whether the video has a manifest under its own name, not just a legacy shared one. */
 export async function hasOwnTrickplayManifest(directory: string, pathKey: string): Promise<boolean> {
-	return await file(join(directory, trickplayManifestFileName(pathKey))).exists();
+	return await isRegularFile(join(directory, trickplayManifestFileName(pathKey)));
 }
 
 /** Removes one video's manifest, leaving a legacy shared file alone when it describes another video. */
@@ -152,10 +169,18 @@ export async function removeTrickplayManifest(directory: string, pathKey: string
 
 /** Whether any readable manifest, of any video, sits in the directory. */
 export async function directoryHasTrickplayManifest(directory: string): Promise<boolean> {
-	const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+	// The bounded listing and the bounded manifest read: an unreadable or
+	// unavailable directory simply has no readable manifest here.
+	const entries = await listDirectoryEntries(directory);
+	if (!entries) return false;
+
 	for (const entry of entries) {
-		if (!(entry.isFile() && isTrickplayManifestFileName(entry.name))) continue;
-		if (await readManifestFile(join(directory, entry.name))) return true;
+		if (!(entry.isFile && isTrickplayManifestFileName(entry.name))) continue;
+		try {
+			if (await readManifestFile(join(directory, entry.name))) return true;
+		} catch {
+			// Degraded storage on this entry: it is not a readable manifest.
+		}
 	}
 
 	return false;
