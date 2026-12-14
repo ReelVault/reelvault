@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { file, write } from "bun";
@@ -419,6 +419,48 @@ describe("plugin installer rollback point", () => {
 		await installer.uninstall("org.reelvault.gone");
 
 		expect(await backupDirectories(pluginsDirectory)).toEqual([]);
+	});
+});
+
+describe("plugin installer: abandoned staging", () => {
+	test("reconciliation removes day-old unreferenced staging and keeps the referenced rollback point, fresh staging and the active package", async () => {
+		const root = await createRoot();
+		const source = join(root, "source");
+		const pluginsDirectory = join(root, "plugins");
+		const installer = new PluginInstaller(pluginsDirectory);
+		await writePlugin(source, "org.reelvault.stale");
+		await installer.install(source);
+		await writeVersion(source, "org.reelvault.stale", "2.0.0");
+		await installer.install(source, { upgrade: true });
+
+		const referencedBackups = await backupDirectories(pluginsDirectory);
+		expect(referencedBackups).toHaveLength(1);
+		const referenced = join(pluginsDirectory, referencedBackups[0] ?? "");
+
+		const abandonedInstall = join(pluginsDirectory, ".install-org.reelvault.stale-deadbeefdeadbeefdeadbeef00");
+		await mkdir(abandonedInstall, { recursive: true });
+		await write(join(abandonedInstall, "index.mjs"), "interrupted install copy\n");
+		const orphanedUpgrade = join(pluginsDirectory, ".upgrade-org.reelvault.stale-cafef00dcafef00dcafef00d00");
+		await mkdir(orphanedUpgrade, { recursive: true });
+		await write(join(orphanedUpgrade, "index.mjs"), "orphaned rollback copy\n");
+		const freshInstall = join(pluginsDirectory, ".install-org.reelvault.stale-freshfreshfreshfreshf00d");
+		await mkdir(freshInstall, { recursive: true });
+		await write(join(freshInstall, "index.mjs"), "live install copy\n");
+
+		// Even the referenced rollback point is day-old here: only the lockfile reference saves it.
+		const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+		await utimes(abandonedInstall, twoDaysAgo, twoDaysAgo);
+		await utimes(orphanedUpgrade, twoDaysAgo, twoDaysAgo);
+		await utimes(referenced, twoDaysAgo, twoDaysAgo);
+
+		await installer.reconcileAbandonedStaging();
+
+		expect(existsSync(abandonedInstall)).toBe(false);
+		expect(existsSync(orphanedUpgrade)).toBe(false);
+		expect(existsSync(referenced)).toBe(true);
+		expect(existsSync(freshInstall)).toBe(true);
+		expect(await file(join(pluginsDirectory, "org.reelvault.stale", "plugin.json")).json()).toMatchObject({ version: "2.0.0" });
+		await expect(installer.verify()).resolves.toHaveLength(1);
 	});
 });
 

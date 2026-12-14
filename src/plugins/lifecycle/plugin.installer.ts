@@ -1,10 +1,11 @@
 import { cp, mkdir, rename } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { PluginInstallDirection } from "@reelvault/sdk/common";
 import { resolvePluginDirectoryName } from "@/plugins/lifecycle/host/plugin-directory.resolver";
 import { mapConcurrent } from "@/utils/async/promise.utils";
-import { DomainError } from "@/utils/errors/domain.errors";
-import { directoryExists, removeTree } from "@/utils/filesystem/directory.utils";
+import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
+import { type DirectoryEntry, directoryExists, readDirectoryEntries, removeTree } from "@/utils/filesystem/directory.utils";
+import { statWithTimeout } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isNewerVersion } from "@/utils/release/semver.utils";
 import { readPluginManifests } from "./host/plugin-directory.reader";
@@ -28,6 +29,15 @@ import { assertNoSymbolicLinks } from "./installer/symlink.guard";
 import { loadPluginManifest } from "./plugin.manifest";
 
 const logger = createLogger("PluginInstaller");
+
+/** Staging copies live beside the installed packages, named by these prefixes; plugin discovery ignores them. */
+const INSTALL_STAGING_PREFIX = ".install-";
+const UPGRADE_STAGING_PREFIX = ".upgrade-";
+/**
+ * An install finishes in seconds-to-minutes and installs in this process are serialized, so a staging
+ * directory far older than a day belongs to a dead process, not a live one.
+ */
+const ABANDONED_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export type { InstalledPluginRecord } from "./installer/lockfile.store";
 
@@ -104,7 +114,7 @@ export class PluginInstaller {
 		const isUpgrade = targetExists && options.upgrade === true;
 
 		await mkdir(this.pluginsDirectory, { recursive: true });
-		const stagingDirectory = join(pluginsDirectory, `.install-${manifest.id}-${crypto.randomUUID()}`);
+		const stagingDirectory = join(pluginsDirectory, `${INSTALL_STAGING_PREFIX}${manifest.id}-${crypto.randomUUID()}`);
 		try {
 			await stagePackage(source, stagingDirectory, manifest);
 
@@ -147,7 +157,7 @@ export class PluginInstaller {
 		// An upgrade keeps the package it replaces as a rollback point (`previous`). Without a lockfile record there is nothing to roll back to.
 		let backupDirectory: string | undefined;
 		if (isUpgrade) {
-			backupDirectory = join(pluginsDirectory, `.upgrade-${manifest.id}-${crypto.randomUUID()}`);
+			backupDirectory = join(pluginsDirectory, `${UPGRADE_STAGING_PREFIX}${manifest.id}-${crypto.randomUUID()}`);
 		}
 
 		const record = buildInstallRecord({
@@ -309,6 +319,56 @@ export class PluginInstaller {
 		if (refreshed.length > 0) await this.lockfileStore.write(lockfile);
 
 		return refreshed.toSorted((left, right) => left.localeCompare(right));
+	}
+
+	/**
+	 * Removes the staging directories a dead process left in the plugins root: interrupted install
+	 * copies (`.install-*`, which no record ever points at) and rollback points (`.upgrade-*`) the
+	 * lockfile no longer references — a process that died between the directory swap and the record
+	 * write left the new package in place with the old record and its rollback point pointing
+	 * nowhere. A rollback point a record still references is the active version's way back and is
+	 * never removed, and a fresh staging directory (a live install in another process) is left alone.
+	 * An unreadable lockfile aborts the reconciliation: without it, nothing can be told apart.
+	 */
+	async reconcileAbandonedStaging(): Promise<void> {
+		let entries: DirectoryEntry[];
+		try {
+			entries = await readDirectoryEntries(this.pluginsDirectory);
+		} catch (error) {
+			if (isMissingFile(error)) return;
+
+			throw error;
+		}
+
+		// The lockfile decides which rollback points are still referenced; an unreadable one aborts above.
+		const lockfile = await this.lockfileStore.read();
+		const referencedBackups = new Set<string>();
+		for (const record of Object.values(lockfile.plugins)) {
+			if (record.previous) referencedBackups.add(basename(record.previous.backupDirectory));
+		}
+
+		const abandoned = entries.filter(
+			(entry) =>
+				entry.isDirectory &&
+				(entry.name.startsWith(INSTALL_STAGING_PREFIX) || entry.name.startsWith(UPGRADE_STAGING_PREFIX)) &&
+				!referencedBackups.has(entry.name),
+		);
+		if (abandoned.length === 0) return;
+
+		await mapConcurrent(abandoned, verificationConcurrency(), async (entry) => {
+			const path = join(this.pluginsDirectory, entry.name);
+			try {
+				const stats = await statWithTimeout(path);
+				if (Date.now() - stats.mtimeMs <= ABANDONED_STAGING_MAX_AGE_MS) return;
+
+				await removeTree(path);
+				logger.warn("Removed abandoned plugin staging directory", { directory: entry.name });
+			} catch (error) {
+				if (isMissingFile(error)) return;
+
+				logger.warn("Failed to remove abandoned plugin staging directory", { directory: entry.name, error });
+			}
+		});
 	}
 
 	/** Re-hashes every installed package and returns each plugin with its current on-disk integrity. */

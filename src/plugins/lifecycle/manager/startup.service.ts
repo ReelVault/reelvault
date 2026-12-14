@@ -1,5 +1,27 @@
+import { sweepAbandonedPluginPackageDirectories } from "@/plugins/catalog/plugin-package/plugin-package-temp.utils";
 import { seedDisabledStatuses } from "./disabled.service";
 import type { PluginManagerState } from "./state.utils";
+
+/**
+ * Removes the package staging copies a dead process left in the tasks folder. Advisory like the
+ * integrity check below: a failed sweep is logged and boot continues.
+ */
+async function sweepAbandonedPluginPackages(state: PluginManagerState): Promise<void> {
+	try {
+		await sweepAbandonedPluginPackageDirectories();
+	} catch (error) {
+		state.logger.error("Failed to sweep abandoned plugin package directories", error);
+	}
+}
+
+/** Removes the staging directories a dead process left beside the installed packages. Advisory, like the sweep above. */
+async function reconcileAbandonedStaging(state: PluginManagerState): Promise<void> {
+	try {
+		await state.installer.reconcileAbandonedStaging();
+	} catch (error) {
+		state.logger.error("Failed to reconcile abandoned plugin staging directories", error);
+	}
+}
 
 /**
  * Advisory integrity check against `plugins.lock.json` (only installer-managed
@@ -21,9 +43,11 @@ async function verifyInstalledPlugins(state: PluginManagerState): Promise<void> 
 	}
 }
 
-/** Boot: verify the packages, seed the disabled plugins, then load everything that is enabled. */
+/** Boot: sweep dead staging, verify the packages, seed the disabled plugins, then load everything that is enabled. */
 export async function loadInstalledPlugins(state: PluginManagerState): Promise<void> {
-	// awaits: sequential — plugins are verified, seeded, then loaded: each step needs the one before it
+	// awaits: sequential — staging is swept, then plugins are verified, seeded, and loaded: each step needs the one before it
+	await sweepAbandonedPluginPackages(state);
+	await reconcileAbandonedStaging(state);
 	await verifyInstalledPlugins(state);
 	await seedDisabledStatuses(state);
 	await state.loader.loadAll();
