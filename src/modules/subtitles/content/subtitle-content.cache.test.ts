@@ -65,6 +65,33 @@ describe("subtitle content cache", () => {
 		}
 	});
 
+	test("an invalidation during a load keeps the next read from serving the pre-invalidation payload", async () => {
+		const cache = new SubtitleContentCache();
+		caches.push(cache);
+		let loads = 0;
+		let openGate: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			openGate = resolve;
+		});
+		const load = async () => {
+			loads++;
+			const loadNumber = loads;
+			await gate;
+
+			return { contentType: "text/vtt", file: new Blob([`WEBVTT\nload-${loadNumber}\n`]) };
+		};
+
+		const firstRead = cache.getOrSet("sub-9", 100, load);
+		cache.invalidate("sub-9");
+		openGate();
+		const first = await firstRead;
+		const second = await cache.getOrSet("sub-9", 100, load);
+
+		expect(await first.file.text()).toBe("WEBVTT\nload-1\n");
+		expect(await second.file.text()).toBe("WEBVTT\nload-2\n");
+		expect(loads).toBe(2);
+	});
+
 	test("bounds the cache to 256 payload descriptors", async () => {
 		const cache = new SubtitleContentCache();
 		caches.push(cache);
