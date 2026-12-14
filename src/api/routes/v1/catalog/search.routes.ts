@@ -3,10 +3,10 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { commonModel, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { searchUniversal } from "@/services/catalog/universal-search.service";
 
-const SearchPageSchema = PageResponseSchema(SearchResultSchema);
+const SearchPageSchema = PageResponseSchema(projectedResponseSchema(SearchResultSchema));
 
 /**
  * The SDK's `types` field uses a transform that throws inside Elysia before the

@@ -76,8 +76,7 @@ const db = useCountedTestDatabase();
 const app = new Elysia().use(domainErrorsMiddleware).use(librariesRoutes);
 const stubs: MethodStub[] = [];
 
-const CORE_KEYS =
-	"artworkPolicy,createdAt,downloadsPolicy,icon,id,imageId,metadataLanguage,metadataRefreshPolicy,metadataStorageMode,name,nfoCaseInsensitive,nfoLookupDepth,recognitionStrategy,scanIgnorePatterns,scanMaxDepth,sidecarFlavor,subtitleStorageMode,trickplayAutoOnRefresh,trickplayStorageMode,type,updatedAt";
+const CORE_KEYS = "createdAt,icon,id,imageId,name,type,updatedAt";
 
 beforeEach(() => {
 	clearRateLimitBuckets();

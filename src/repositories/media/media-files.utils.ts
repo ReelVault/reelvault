@@ -1,4 +1,11 @@
-import type { CreateMediaFile, FieldsConfig, MediaFileFilters, MediaFileSorting, MediaFileWithRelation } from "@reelvault/sdk/common";
+import type {
+	CreateMediaFile,
+	FieldsConfig,
+	MediaFileConfiguration,
+	MediaFileFilters,
+	MediaFileSorting,
+	MediaFileWithRelation,
+} from "@reelvault/sdk/common";
 import { eq, getTableColumns, inArray, type SQL, type SQLChunk, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -396,7 +403,13 @@ function toIsoTimestamp(value: unknown): string {
 }
 
 /** The stored file row and its relations fill the SDK media-file DTO: every timestamp serializes to ISO. */
-export function toWireMediaFileWithRelations(row: typeof schema.mediaFiles.$inferSelect & LoadedMediaFileRelations): MediaFileWithRelation {
+export interface LocalMediaFileWithRelation extends MediaFileWithRelation, MediaFileConfiguration {
+	defaultVideoHeight: number;
+}
+
+export function toWireMediaFileWithRelations(
+	row: typeof schema.mediaFiles.$inferSelect & LoadedMediaFileRelations,
+): LocalMediaFileWithRelation {
 	return {
 		...row,
 		createdAt: toIsoTimestamp(row.createdAt),

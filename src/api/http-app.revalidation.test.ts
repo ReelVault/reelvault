@@ -12,11 +12,15 @@ const app = createHttpApp();
 const { client } = useTestDatabase();
 const stubs: Array<{ restore(): void }> = [];
 
-async function send(path: string, init: { method?: string; etag?: string | null } = {}): Promise<Response> {
+async function send(path: string, init: { method?: string; etag?: string | null; body?: unknown } = {}): Promise<Response> {
 	const headers = new Headers({ authorization: "Bearer test", "x-profile-id": "profile-1" });
 	if (init.etag) headers.set("if-none-match", init.etag);
+	const payload = init.body === undefined ? undefined : JSON.stringify(init.body);
+	if (payload !== undefined) headers.set("content-type", "application/json");
 
-	return await app.handle(new Request(`http://localhost${path}`, { method: init.method ?? "GET", headers }));
+	return await app.handle(
+		new Request(`http://localhost${path}`, { method: init.method ?? "GET", headers, ...(payload === undefined ? {} : { body: payload }) }),
+	);
 }
 
 beforeEach(async () => {
@@ -41,11 +45,11 @@ test("a client revalidating a title sees its own watchlist write at once", async
 	for (const response of [before, beforeHit]) expect(response.headers.get("Cache-Control")).toBe("private, no-cache");
 	expect((await send(path, { etag: before.headers.get("ETag") })).status).toBe(304);
 
-	expect((await send("/v1/me/watchlist/movie-a", { method: "PUT" })).status).toBe(204);
+	expect((await send("/v1/me/playlists/default/items", { method: "POST", body: { metadataId: "movie-a" } })).status).toBe(200);
 
 	const after = await send(path, { etag: before.headers.get("ETag") });
 	expect(after.status).toBe(200);
-	expect(((await after.json()) as { state: { inWatchlist: boolean } }).state.inWatchlist).toBe(true);
+	expect(((await after.json()) as { state: { inDefaultList: boolean } }).state.inDefaultList).toBe(true);
 	const unchanged = await send(path, { etag: after.headers.get("ETag") });
 	expect(unchanged.status).toBe(304);
 	expect(unchanged.headers.get("Cache-Control")).toBe("private, no-cache");

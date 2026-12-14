@@ -4,11 +4,9 @@ import type {
 	FieldsQuery,
 	MetadataImageKind,
 	MetadataSorting,
-	MetadataWithRelation,
 	Page,
 	PaginationQuery,
 	ProviderEntityType,
-	SelectFields,
 } from "@reelvault/sdk/common";
 import { and, asc, desc, eq, gt, inArray, isNotNull, or, type SQL, sql } from "drizzle-orm";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -31,6 +29,7 @@ import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/prima
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { cachedCount, filterSignature } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
+import { parseFieldsForRead } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provider-link.reader";
 import {
 	buildCollectionOrderBy,
@@ -42,8 +41,8 @@ import {
 } from "@/repositories/catalog/metadata-filters.utils";
 import { loadRelations, withRelations } from "@/repositories/catalog/metadata-relations/metadata-relations.repository";
 import { loadMergedDetailRow } from "@/repositories/catalog/metadata-relations/relations.loader";
-import { type NewContentFieldSelection, newContentFieldSelection, withNewContentFields } from "@/repositories/catalog/new-content.mapper";
-import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
+import { withNewContentFields } from "@/repositories/catalog/new-content.mapper";
 import { toMap } from "@/utils/array/array.utils";
 import { assertPaginationMode } from "@/utils/http/pagination.utils";
 import { groupOrderBy, type MetadataGroupBy, readOptionalGroups } from "./grouping.reader";
@@ -123,8 +122,8 @@ async function selectMetadata({
 	});
 }
 
-export async function findMany<F extends string>(args: MetadataSelectArgs<F>): Promise<Array<SelectFields<MetadataWithRelation, F>>> {
-	return await hydrateRows(await selectMetadata(args), args.fields, args.tx, args.relations, args.badgeSelection);
+export async function findMany<F extends string>(args: MetadataSelectArgs<F>): Promise<Array<LocalMetadataCard<F>>> {
+	return await hydrateRows(await selectMetadata(args), args.fields, args.tx, args.relations);
 }
 
 export async function findManyWithCursor<F extends string>(
@@ -132,7 +131,7 @@ export async function findManyWithCursor<F extends string>(
 	makeCursor: (row: typeof schema.metadata.$inferSelect) => KeysetCursor = (row) => ({ createdAt: row.createdAt.getTime(), id: row.id }),
 	/** Rows returned to the caller; the extra lookahead row must not become the cursor. */
 	pageLimit?: number,
-): Promise<{ data: Array<SelectFields<MetadataWithRelation, F>>; cursor?: KeysetCursor; hasMore: boolean }> {
+): Promise<{ data: Array<LocalMetadataCard<F>>; cursor?: KeysetCursor; hasMore: boolean }> {
 	const data = await selectMetadata(args);
 	const pageSize = pageLimit ?? args.limit;
 	const cursorRow = data[Math.min(pageSize ?? data.length, data.length) - 1];
@@ -140,7 +139,7 @@ export async function findManyWithCursor<F extends string>(
 	const pageRows = pageSize === undefined ? data : data.slice(0, pageSize);
 
 	return {
-		data: await hydrateRows(pageRows, args.fields, args.tx, args.relations, args.badgeSelection),
+		data: await hydrateRows(pageRows, args.fields, args.tx, args.relations),
 		hasMore: data.length > pageRows.length,
 		...(cursorRow ? { cursor: makeCursor(cursorRow) } : {}),
 	};
@@ -152,8 +151,7 @@ async function hydrateRows<F extends string>(
 	fields?: FieldsConfig<F>,
 	tx?: DatabaseTransaction,
 	relationNames?: ReadonlySet<string>,
-	badgeSelection: NewContentFieldSelection | undefined = newContentFieldSelection(),
-): Promise<Array<SelectFields<MetadataWithRelation, F>>> {
+): Promise<Array<LocalMetadataCard<F>>> {
 	const relations = await loadRelations(
 		data.map((metadata) => metadata.id),
 		tx,
@@ -163,7 +161,7 @@ async function hydrateRows<F extends string>(
 	const [windowDays, nowMs] = [systemSettingsStore.get("catalog.newContentWindowDays"), Date.now()];
 
 	return data.map((item) =>
-		withNewContentFields(applyFields(withRelations(item, relations.get(item.id)), fields), item, windowDays, nowMs, badgeSelection),
+		withNewContentFields(applyFields(withRelations(item, relations.get(item.id)), fields), item, windowDays, nowMs),
 	);
 }
 
@@ -248,9 +246,7 @@ function resolveListOptions(query: MetadataListQuery | undefined, filters: Metad
 
 	return { groupBy, groupOrder, unwatchedProfileId, hasCustomOrder: unwatchedProfileId !== undefined || groupOrder !== undefined };
 }
-export async function findPage<F extends string>(
-	query?: MetadataListQuery<F>,
-): Promise<MetadataPage<SelectFields<MetadataWithRelation, F>>> {
+export async function findPage<F extends string>(query?: MetadataListQuery<F>): Promise<MetadataPage<LocalMetadataCard<F>>> {
 	assertPaginationMode(query ?? {});
 
 	const {
@@ -329,7 +325,9 @@ export async function findPage<F extends string>(
 	};
 }
 
-export const findByIdForRead = defineFindByIdForRead<MetadataWithRelation>((params) => findById(params));
+export async function findByIdForRead<F extends string>(id: string, query?: FieldsQuery<F>): Promise<LocalMetadataCard<F> | undefined> {
+	return await findById({ primaryId: id, fields: parseFieldsForRead(query) });
+}
 
 export async function findProviderDetails(metadataId: string) {
 	// The refresh columns ride along in the same root select: the refresh diffs
@@ -374,7 +372,7 @@ export async function findManyByIdsWithRelations(
 	options?: Pick<MetadataSelectArgs<string>, "fields" | "requiredFields" | "relations"> & {
 		imageTypes?: readonly MetadataImageKind[] | undefined;
 	},
-): Promise<MetadataWithRelation[]> {
+): Promise<LocalMetadataCard[]> {
 	if (metadataIds.length === 0) return [];
 
 	let fields: ParsedFieldsConfig | undefined;
@@ -394,10 +392,8 @@ export async function findManyByIdsWithRelations(
 		}
 	}
 
-	const badgeSelection = newContentFieldSelection(fields);
-
 	return await mapChunked([...metadataIds], (idChunk) =>
-		findMany({ where: inArray(schema.metadata.id, idChunk), tx, fields, requiredFields, relations: options?.relations, badgeSelection }),
+		findMany({ where: inArray(schema.metadata.id, idChunk), tx, fields, requiredFields, relations: options?.relations }),
 	);
 }
 
@@ -510,7 +506,7 @@ export async function findSimilarPage<F extends string>(
 	query?: PaginationQuery & FieldsQuery<F> & { imageTypes?: readonly MetadataImageKind[] | undefined },
 	source?: MoreLikeThisSource,
 	contentRatingPolicy?: ContentRatingPolicyFilter,
-): Promise<Page<SelectFields<MetadataWithRelation, F>>> {
+): Promise<Page<LocalMetadataCard<F>>> {
 	const { pagination, fields: parsedFields } = parseStandardQuery(query);
 	const fields: FieldsConfig<F> = query?.imageTypes ? { ...parsedFields, imageTypes: query.imageTypes } : parsedFields;
 	const { total, data } = await getMoreLikeThis({
@@ -530,7 +526,7 @@ async function hydrateOne<F extends string>(
 	metadata: typeof schema.metadata.$inferSelect,
 	fields: FieldsConfig<F> | undefined,
 	tx: DatabaseTransaction | undefined,
-): Promise<SelectFields<MetadataWithRelation, F>> {
+): Promise<LocalMetadataCard<F>> {
 	const relations = await loadRelations([metadata.id], tx, fields, undefined, true);
 
 	return withNewContentFields(
@@ -548,7 +544,7 @@ export async function findFirst<F extends string>({
 	where?: SQL | undefined;
 	fields?: FieldsConfig<F> | undefined;
 	tx?: DatabaseTransaction | undefined;
-}): Promise<SelectFields<MetadataWithRelation, F> | undefined> {
+}): Promise<LocalMetadataCard<F> | undefined> {
 	const metadata = (await selectMetadata({ fields, where, limit: 1, tx }))[0];
 	if (!metadata) return undefined;
 
@@ -559,7 +555,7 @@ export async function findById<F extends string>({
 	primaryId,
 	fields,
 	tx,
-}: PrimaryIdReadParams<F>): Promise<SelectFields<MetadataWithRelation, F> | undefined> {
+}: PrimaryIdReadParams<F>): Promise<LocalMetadataCard<F> | undefined> {
 	// Default projection: the root row and every relation ride one prepared
 	// statement instead of `SELECT *` plus the merged relation read.
 	if (!fields?.fields.length) {
@@ -606,10 +602,10 @@ async function rankRecentlyAddedIds(type: "movie" | "tv_show", limit: number): P
 export async function findRecentlyAddedByTypes(
 	types: Array<"movie" | "tv_show">,
 	limit: number,
-): Promise<Map<"movie" | "tv_show", MetadataWithRelation[]>> {
+): Promise<Map<"movie" | "tv_show", LocalMetadataCard[]>> {
 	const idGroups = await Promise.all(types.map(async (type) => await rankRecentlyAddedIds(type, limit)));
 	const ids = [...new Set(idGroups.flat())];
-	const result = new Map<"movie" | "tv_show", MetadataWithRelation[]>();
+	const result = new Map<"movie" | "tv_show", LocalMetadataCard[]>();
 	for (const type of types) result.set(type, []);
 	if (ids.length === 0) return result;
 
@@ -640,6 +636,6 @@ export async function getMoreLikeThis<F extends string>(args: {
 	limit: number;
 	offset: number;
 	tx?: DatabaseTransaction | undefined;
-}): Promise<{ total: number; data: Array<SelectFields<MetadataWithRelation, F>> }> {
+}): Promise<{ total: number; data: Array<LocalMetadataCard<F>> }> {
 	return await recommendMoreLikeThis({ logger, findMany: (p) => findMany(p) }, args);
 }

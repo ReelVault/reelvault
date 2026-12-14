@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DiscoverResponse } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
@@ -13,9 +12,11 @@ import { metadataRepository } from "@/repositories/catalog/metadata/metadata.rep
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
+import type { DiscoverView } from "@/services/users/discover/discover-snapshot.types";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import {
+	insertDefaultList,
 	insertEpisodes,
 	insertGenres,
 	insertLibraries,
@@ -26,7 +27,6 @@ import {
 	insertSeasons,
 	insertUsers,
 	insertWatchedHistory,
-	insertWatchlist,
 } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { calendarRoutes, discoverRoutes } from "./discover.routes";
@@ -210,29 +210,20 @@ interface DiscoverRow {
 	title: string;
 	images?: Array<{ imageType: string }>;
 	genres?: Array<{ name: string }>;
-	state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
+	state?: { inDefaultList: boolean; status: string; progressPercent: number | null };
 }
 
 const CORE_ROW_KEYS = [
-	"budget",
 	"contentRating",
 	"createdAt",
-	"hasMissingTranslation",
 	"id",
 	"latestMediaCreatedAt",
-	"matchScore",
 	"newContent",
-	"numberingMode",
 	"originCountry",
 	"originalTitle",
 	"overview",
-	"popularity",
-	"primaryProviderId",
 	"releaseDate",
-	"revenue",
 	"runtimeSeconds",
-	"sortTitle",
-	"stableKey",
 	"status",
 	"tagline",
 	"title",
@@ -579,7 +570,7 @@ test("exposes staleness of a served snapshot on the response header", async () =
 	discoverSnapshotStore.setDirectory(() => directory);
 	discoverService.setRefreshEnqueuer(noopEnqueue);
 	discoverService.clearCache();
-	const view: DiscoverResponse = {
+	const view: DiscoverView = {
 		recentlyAddedMovies: [],
 		recentlyAddedShows: [],
 		recommendations: [],
@@ -663,7 +654,7 @@ test("keeps the new-content fields on every discover list", async () => {
 test("adds the profile's watch state to every discover list with include=state", async () => {
 	signIn();
 	const directory = await storeDiscoverCard();
-	await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "movie-state" });
+	await insertDefaultList(db.client(), { profileId: "profile-1", metadataId: "movie-state" });
 
 	try {
 		for (const path of ["recommendations?include=state", "trending?include=state", "recently-added?type=movie&include=state"]) {
@@ -672,7 +663,7 @@ test("adds the profile's watch state to every discover list with include=state",
 			expect(status).toBe(200);
 			expect(body.data[0]?.id).toBe("movie-state");
 			expect(body.data[0]?.title).toBe("State Movie");
-			expect(body.data[0]?.state).toEqual({ inWatchlist: true, status: "unwatched", progressPercent: null });
+			expect(body.data[0]?.state).toEqual({ inDefaultList: true, status: "unwatched", progressPercent: null });
 		}
 	} finally {
 		restoreDiscoverSnapshot(directory);
@@ -771,13 +762,13 @@ test("refuses an unknown include on the discover and popular lists", async () =>
 test("recommendations carry reasons alongside watch state when both are requested", async () => {
 	signIn();
 	const directory = await storeDiscoverCard();
-	await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "movie-state" });
+	await insertDefaultList(db.client(), { profileId: "profile-1", metadataId: "movie-state" });
 
 	try {
 		const { status, body } = await getDiscoverList("recommendations?include=state,reasons");
 
 		expect(status).toBe(200);
-		expect(body.data[0]?.state).toEqual({ inWatchlist: true, status: "unwatched", progressPercent: null });
+		expect(body.data[0]?.state).toEqual({ inDefaultList: true, status: "unwatched", progressPercent: null });
 		expect(body.reasons).toEqual([{ metadataId: "movie-state", kind: "popular" }]);
 	} finally {
 		restoreDiscoverSnapshot(directory);

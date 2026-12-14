@@ -8,7 +8,11 @@ const db = useTestDatabase();
 
 test("attaches title actions while keeping the details view fields", async () => {
 	await seedTitle(db.client());
-	const context = toResourceActionContext({ role: "user" }, { id: "profile-1" }, { trickplay: false, downloads: true });
+	const context = toResourceActionContext(
+		{ role: "user" },
+		{ id: "profile-1" },
+		{ trickplay: false, downloads: true, cast: false, discovery: false },
+	);
 
 	const view = await getDetailsView("meta-1", "profile-1", context);
 

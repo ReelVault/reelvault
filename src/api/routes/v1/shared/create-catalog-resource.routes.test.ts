@@ -76,7 +76,7 @@ function widgetApp(prefix: string, augment: WidgetAugment) {
 const syncAugment: WidgetAugment = (_row, included) => (included.has("extra") ? { extra: "added" } : {});
 const asyncAugment: WidgetAugment = (_row, included) => Promise.resolve(included.has("extra") ? { extra: "added" } : {});
 
-const augmentFailure = new DomainError("internal", "Widget augment failed", { code: "widget.augment_failed" });
+const augmentFailure = new DomainError("internal", "Widget augment failed", { code: "metadata.refresh_failed" });
 const rejectingAugment: WidgetAugment = () => Promise.reject(augmentFailure);
 const throwingAugment: WidgetAugment = () => {
 	throw augmentFailure;
@@ -148,7 +148,7 @@ test("a rejecting list augment refuses the list with its error code", async () =
 	const body = (await response.json()) as ErrorBody;
 
 	expect(response.status).toBe(500);
-	expect(body.code).toBe("widget.augment_failed");
+	expect(body.code).toBe("metadata.refresh_failed");
 	expect(body.statusCode).toBe(500);
 });
 
@@ -159,7 +159,7 @@ test("a synchronously throwing list augment refuses the list with its error code
 	const body = (await response.json()) as ErrorBody;
 
 	expect(response.status).toBe(500);
-	expect(body.code).toBe("widget.augment_failed");
+	expect(body.code).toBe("metadata.refresh_failed");
 	expect(body.statusCode).toBe(500);
 });
 
@@ -180,6 +180,6 @@ test("a rejecting detail augment refuses the entity with its error code", async 
 	const body = (await response.json()) as ErrorBody;
 
 	expect(response.status).toBe(500);
-	expect(body.code).toBe("widget.augment_failed");
+	expect(body.code).toBe("metadata.refresh_failed");
 	expect(body.statusCode).toBe(500);
 });

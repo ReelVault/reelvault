@@ -12,6 +12,7 @@ export interface PluginMetadataRow {
 	tagline: string | null;
 	releaseDate: string;
 	status: string | null;
+	contentRating: string | null;
 }
 
 export interface PluginMetadataPageParams {
@@ -32,6 +33,7 @@ export async function findPluginMetadataPage({ limit, offset }: PluginMetadataPa
 			tagline: schema.metadata.tagline,
 			releaseDate: schema.metadata.releaseDate,
 			status: schema.metadata.status,
+			contentRating: schema.metadata.contentRating,
 		})
 		.from(schema.metadata)
 		.orderBy(schema.metadata.id)

@@ -1,5 +1,6 @@
-import type { DiscoverResponse } from "@reelvault/sdk/common";
+import type { DiscoverMetadata, DiscoverResponse } from "@reelvault/sdk/common";
 import { HOUR } from "@/config/server/server.constants";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 
 /** Bumped when the on-disk layout changes; older files are treated as a miss. */
 export const DISCOVER_SNAPSHOT_VERSION = 4;
@@ -16,9 +17,22 @@ export const DISCOVER_SNAPSHOT_INACTIVE_TTL_MS = 6 * HOUR;
 /** Upper bound on in-memory entries a single prune sweep may drop. */
 export const DISCOVER_SNAPSHOT_SWEEP_MAX_ENTRIES = 256;
 
+/** A discover view as the builder stores it: every section carries the discover card (core row plus new-content call-outs), which the SDK response schema leaves untyped. */
+export type DiscoverView = Omit<
+	DiscoverResponse,
+	"recentlyAddedMovies" | "recentlyAddedShows" | "recommendations" | "recommendedMovies" | "recommendedShows" | "trending"
+> & {
+	recentlyAddedMovies: DiscoverMetadata[];
+	recentlyAddedShows: DiscoverMetadata[];
+	recommendations: DiscoverMetadata[];
+	recommendedMovies?: DiscoverMetadata[] | undefined;
+	recommendedShows?: DiscoverMetadata[] | undefined;
+	trending: DiscoverMetadata[];
+};
+
 /** A full max-size Discover view plus the time it was built. */
 export interface DiscoverSnapshot {
-	view: DiscoverResponse;
+	view: DiscoverView;
 	generatedAt: number;
 	stale: boolean;
 }
@@ -36,7 +50,7 @@ export interface DiscoverSnapshotFile {
 
 /** Global reads shared by every profile's snapshot during one refresh. */
 export interface DiscoverGlobalData {
-	recentlyAddedMovies: DiscoverResponse["recentlyAddedMovies"];
-	recentlyAddedShows: DiscoverResponse["recentlyAddedShows"];
+	recentlyAddedMovies: LocalMetadataCard[];
+	recentlyAddedShows: LocalMetadataCard[];
 	trendingActivity: Array<{ metadataId: string | null; playCount: number }>;
 }

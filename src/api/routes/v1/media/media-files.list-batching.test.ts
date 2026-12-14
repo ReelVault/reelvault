@@ -13,6 +13,7 @@ import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
+import { insertDefaultList } from "../../../../../tests/helpers/rows.fixture";
 import { mediaFilesRoutes } from "./media-files.routes";
 
 /** Statement counts need the timing proxy enabled at construction time. */
@@ -97,7 +98,7 @@ function listRequest(query: string): Request {
 interface ListRow {
 	id?: string;
 	fileName?: string;
-	state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
+	state?: { inDefaultList: boolean; status: string; progressPercent: number | null };
 	artifacts?: Array<{ id: string; kind: string }>;
 	chapters?: Array<{ id: string; title: string | null; startSeconds: number; endSeconds: number; index: number }>;
 }
@@ -114,7 +115,7 @@ test("a three-row media files list loads its fragments in one batched statement 
 		duration: 1000,
 		completed: false,
 	});
-	await db.client().insert(schema.watchlist).values({ profileId: "profile-1", metadataId: "meta-mf-b" });
+	await insertDefaultList(db.client(), { profileId: "profile-1", metadataId: "meta-mf-b" });
 	await db
 		.client()
 		.insert(schema.mediaArtifacts)
@@ -156,13 +157,13 @@ test("a three-row media files list loads its fragments in one batched statement 
 	expect(statements).toBe(6);
 
 	const byId = new Map(body.data.map((row) => [row.id, row]));
-	expect(byId.get("mf-a")?.state).toEqual({ inWatchlist: false, status: "in_progress", progressPercent: 50 });
+	expect(byId.get("mf-a")?.state).toEqual({ inDefaultList: false, status: "in_progress", progressPercent: 50 });
 	expect(byId.get("mf-a")?.artifacts?.map((artifact) => artifact.id)).toEqual(["art-a"]);
 	expect(byId.get("mf-a")?.chapters).toEqual([{ id: "ch-a", title: "Opening", startSeconds: 0, endSeconds: 120, index: 0 }]);
-	expect(byId.get("mf-b")?.state).toEqual({ inWatchlist: true, status: "unwatched", progressPercent: null });
+	expect(byId.get("mf-b")?.state).toEqual({ inDefaultList: true, status: "unwatched", progressPercent: null });
 	expect(byId.get("mf-b")?.artifacts).toEqual([]);
 	expect(byId.get("mf-b")?.chapters).toEqual([]);
-	expect(byId.get("mf-c")?.state).toEqual({ inWatchlist: false, status: "unwatched", progressPercent: null });
+	expect(byId.get("mf-c")?.state).toEqual({ inDefaultList: false, status: "unwatched", progressPercent: null });
 	expect(byId.get("mf-c")?.artifacts).toEqual([]);
 	expect(byId.get("mf-c")?.chapters).toEqual([]);
 });

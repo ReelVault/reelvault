@@ -130,7 +130,7 @@ describe("continue watching builder", () => {
 			mediaFileId: "file-1",
 			metadata: { id: "meta-1", title: "Movie", type: "movie" },
 			backdropId: "image-1",
-			backdropUpdatedAt: new Date("2026-01-05T00:00:00Z"),
+			backdropUpdatedAt: "2026-01-05T00:00:00.000Z",
 			episode: null,
 			position: 600,
 			progressPercent: 50,

@@ -1,7 +1,6 @@
 import {
 	buildQuickConnectUrl,
 	type LoginResponse,
-	type Profile,
 	type QuickConnectCheckResponse,
 	type QuickConnectGenerateResponse,
 	type QuickConnectInitiateResponse,
@@ -22,6 +21,12 @@ import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isExpired } from "@/utils/time/time.utils";
+
+/** The profile identity the pairing and voucher flows need: its id and stored PIN hash (never the wire profile). */
+export interface QuickConnectProfile {
+	id: string;
+	pin: string | null;
+}
 
 /** The device that started a pairing request, kept so the authorizer can see it and `check` can compare networks. */
 export interface QuickConnectInitiator {
@@ -277,7 +282,7 @@ export class QuickConnectService {
 
 			return {
 				code: entry.code,
-				...(entry.initiator ? { initiator: toInitiatorView(entry.initiator) } : {}),
+				initiator: toInitiatorView(entry.initiator ?? { userAgent: null, address: null, initiatedAt: entry.createdAt }),
 			};
 		});
 	}
@@ -285,7 +290,7 @@ export class QuickConnectService {
 	/**
 	 * Logged-in user authorizes a TV / Device pairing code.
 	 */
-	authorize(code: string, user: User, request: Request, profile?: Profile | null): Promise<{ success: boolean }> {
+	authorize(code: string, user: User, request: Request, profile?: QuickConnectProfile | null): Promise<{ success: boolean }> {
 		return runSafely(this, "authorize", async () => {
 			const entry = this.findPairingEntry(code);
 
@@ -327,7 +332,7 @@ export class QuickConnectService {
 	/**
 	 * Voucher flow: Logged-in user generates a quick login code directly from their account/profile.
 	 */
-	generate(user: User, profile?: Profile | null): Promise<QuickConnectGenerateResponse> {
+	generate(user: User, profile?: QuickConnectProfile | null): Promise<QuickConnectGenerateResponse> {
 		return runSafely(this, "generate", () => {
 			const { code } = this.createPendingEntry("voucher", {
 				userId: user.id,

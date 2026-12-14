@@ -1,17 +1,26 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { insertCollections, insertMetadata, insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { collectionRoutes } from "./collections.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(collectionRoutes);
 const { client } = useTestDatabase();
+const stubs: MethodStub[] = [];
+
+function signIn(userId = "user-1", role = "user"): void {
+	stubs.push(stubSignedInSession(userId, role));
+}
 
 afterAll(() => clearRateLimitBuckets());
+afterEach(() => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+});
 
 beforeEach(async () => {
 	clearRateLimitBuckets();
@@ -39,12 +48,12 @@ interface CollectionBody {
 	id: string;
 	name: string;
 	sortMode: string;
-	actions?: { manage?: { allowed: boolean; reason?: string } };
+	actions?: { manage?: { allowed: boolean; code?: string } };
 	images?: Array<{ imageType: string; data: { id: string } | null }>;
 }
 
 test("a collection answers exactly its core row without actions or images", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(collectionRequest());
 	const body = (await response.json()) as CollectionBody;
@@ -57,21 +66,21 @@ test("a collection answers exactly its core row without actions or images", asyn
 });
 
 test("include=actions adds the manage decision and refuses it without the permission", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(collectionRequest("collection-1", "?include=actions"));
 	const body = (await response.json()) as CollectionBody;
 
 	expect(response.status).toBe(200);
 	expect(body.actions?.manage?.allowed).toBe(false);
-	expect(body.actions?.manage?.reason).toBe("permission.denied");
+	expect(body.actions?.manage?.code).toBe("permission.denied");
 	expect(body).not.toHaveProperty("images");
 	expect(body).not.toHaveProperty("providers");
 	expect(body).not.toHaveProperty("posterImages");
 });
 
 test("include=images adds the member poster the collection previews", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(collectionRequest("collection-1", "?include=images"));
 	const body = (await response.json()) as CollectionBody;
@@ -84,7 +93,7 @@ test("include=images adds the member poster the collection previews", async () =
 });
 
 test("include=images leaves a collection without member posters imageless", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(collectionRequest("collection-2", "?include=images"));
 	const body = (await response.json()) as CollectionBody;
@@ -94,7 +103,7 @@ test("include=images leaves a collection without member posters imageless", asyn
 });
 
 test("include=images still answers when fields projects the posters away", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(collectionRequest("collection-1", "?fields=id,name&include=images"));
 	const body = (await response.json()) as CollectionBody & { name: string };
@@ -107,7 +116,7 @@ test("include=images still answers when fields projects the posters away", async
 });
 
 test("include=images answers when fields projects only the poster previews", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(collectionRequest("collection-1", "?fields=id,posterImages&include=images"));
 	const body = (await response.json()) as CollectionBody;
@@ -120,7 +129,7 @@ test("include=images answers when fields projects only the poster previews", asy
 });
 
 test("an unknown include name is refused with validation.invalid_include", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(collectionRequest("collection-1", "?include=secrets"));
 	const body = (await response.json()) as { code: string };
@@ -135,7 +144,7 @@ async function signInAdmin(): Promise<void> {
 		.insert(schema.users)
 		.values({ id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
 	await client().insert(schema.profiles).values({ id: "profile-admin", userId: "admin-1", name: "Admin" });
-	stubSignedInSession("admin-1", "admin");
+	signIn("admin-1", "admin");
 }
 
 function adminRequest(path: string, method: string, body: unknown): Request {
@@ -165,7 +174,7 @@ test("an admin persists a manual order through the top-level put", async () => {
 });
 
 test("a non-admin is refused the collection writes", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(
 		new Request("http://localhost/collections/collection-1", {
@@ -179,7 +188,7 @@ test("a non-admin is refused the collection writes", async () => {
 });
 
 test("include=providers,metadataCount adds the provider links and the member count", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(collectionRequest("collection-1", "?include=providers,metadataCount"));
 	const body = (await response.json()) as { providers?: unknown[]; metadataCount?: number };

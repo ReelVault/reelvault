@@ -1,7 +1,8 @@
-import type { CreateMetadata, FieldsQuery, MetadataWithRelation, SelectFields, UpdateMetadata } from "@reelvault/sdk/common";
+import type { CreateMetadata, FieldsQuery, UpdateMetadata } from "@reelvault/sdk/common";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataMergeRepository } from "@/repositories/catalog/metadata/metadata-merge.repository";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
@@ -14,7 +15,7 @@ export async function create<F extends string>(
 	body: CreateMetadata,
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
-): Promise<SelectFields<MetadataWithRelation, F>> {
+): Promise<LocalMetadataCard<F>> {
 	return await runSafely(metadataLog, "create", async () => {
 		const result = await metadataRepository.createAndRead(body, query);
 		if (!result) throw new DomainError("internal", "Metadata creation failed", { code: "metadata.create_failed" });
@@ -45,7 +46,7 @@ export async function update<F extends string>(
 	body: MetadataUpdateBody,
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
-): Promise<SelectFields<MetadataWithRelation, F>> {
+): Promise<LocalMetadataCard<F>> {
 	return await runSafely(metadataLog, "update", async () => {
 		// awaits: sequential — the before snapshot is read before the update changes the row
 		const before = await metadataRepository.findByIdForRead(metadataId, auditBeforeFields(body, query));

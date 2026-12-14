@@ -92,7 +92,6 @@ function toSession(value: Record<string, unknown>): Session {
 		createdAt: value.createdAt ? toDate(value.createdAt).toISOString() : now.toISOString(),
 		updatedAt: value.updatedAt ? toDate(value.updatedAt).toISOString() : now.toISOString(),
 		userId: typeof value.userId === "string" ? value.userId : "",
-		token: typeof value.token === "string" ? value.token : "",
 		ipAddress: isNonEmptyString(value.ipAddress) ? value.ipAddress : null,
 		userAgent: isNonEmptyString(value.userAgent) ? value.userAgent : null,
 		impersonatedBy: isNonEmptyString(value.impersonatedBy) ? value.impersonatedBy : null,

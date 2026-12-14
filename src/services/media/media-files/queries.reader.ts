@@ -3,7 +3,6 @@ import type {
 	FieldsQuery,
 	MediaFileFilters,
 	MediaFileSorting,
-	MediaFileWithRelation,
 	MediaMarker,
 	Metadata,
 	Page,
@@ -16,7 +15,7 @@ import { type PublicMediaChapter, toPublicChapters } from "@/integrations/drizzl
 import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.mapper";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { toWireMediaFileWithRelations } from "@/repositories/media/media-files.utils";
+import { type LocalMediaFileWithRelation, toWireMediaFileWithRelations } from "@/repositories/media/media-files.utils";
 import { type MediaMarkerListQuery, mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
@@ -50,19 +49,24 @@ async function assertFileForEmptyResult(
  * repository skips the stream reads it would only prune. Internal callers
  * pass no set and keep the default (streams loaded per `fields`).
  */
+function mediaFileReadOptions(
+	included: ReadonlySet<string> | undefined,
+): { includeStreams: boolean; includeConfiguration: boolean } | undefined {
+	if (included === undefined) return undefined;
+
+	return { includeStreams: included.has("streams"), includeConfiguration: included.has("configuration") };
+}
+
 export async function getAll<F extends string>(
 	query?: PaginationQuery & FieldsQuery<F> & MediaFileFilters & MediaFileSorting,
 	viewerProfileId?: string,
 	included?: ReadonlySet<string>,
-): Promise<Page<SelectFields<MediaFileWithRelation, F>>> {
+): Promise<Page<SelectFields<LocalMediaFileWithRelation, F>>> {
 	return await runSafely(mediaFilesLog, "getAll", async () => {
 		// Set after the client's query is spread in, so a `contentRatingPolicy` key sent by a client is replaced, never read.
 		const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
 
-		return await mediaRepository.findPage(
-			{ ...query, contentRatingPolicy },
-			included === undefined ? undefined : { includeStreams: included.has("streams") },
-		);
+		return await mediaRepository.findPage({ ...query, contentRatingPolicy }, mediaFileReadOptions(included));
 	});
 }
 
@@ -101,13 +105,9 @@ export async function getById<F extends string>(
 	query?: FieldsQuery<F>,
 	actionContext?: ResourceActionContext,
 	included?: ReadonlySet<string>,
-): Promise<SelectFields<MediaFileWithRelation, F>> {
+): Promise<SelectFields<LocalMediaFileWithRelation, F>> {
 	return await runSafely(mediaFilesLog, "getById", async () => {
-		const media = await mediaRepository.findByIdForRead(
-			mediaFileId,
-			query,
-			included === undefined ? undefined : { includeStreams: included.has("streams") },
-		);
+		const media = await mediaRepository.findByIdForRead(mediaFileId, query, mediaFileReadOptions(included));
 
 		assertFound(media, "MediaFile", mediaFileId);
 
@@ -117,7 +117,7 @@ export async function getById<F extends string>(
 
 /** Playback view payload: the file, its markers and chapters, its root metadata row and its episode, read in one statement. */
 export interface PlaybackContextData {
-	mediaFile: MediaFileWithRelation;
+	mediaFile: LocalMediaFileWithRelation;
 	metadata: Metadata | undefined;
 	episode: EpisodeWithRelations | undefined;
 	markers: MediaMarker[];

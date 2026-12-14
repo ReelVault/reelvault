@@ -1,4 +1,4 @@
-import type { MetadataWithRelation } from "@reelvault/sdk/common";
+import type { MetadataConfiguration, MetadataNewContentFields, MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
 import type { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 
 export type MetadataRelationData = Pick<
@@ -23,3 +23,9 @@ export interface DetailRelationsRow {
 }
 
 export type RelationClient = ReturnType<typeof databaseFactory.getClient>;
+
+/** Internal title row: the SDK core-plus-relations with its administrator configuration carried flat (the stored columns), before routes nest it under `configuration`. */
+export interface LocalMetadataWithRelation extends MetadataWithRelation, MetadataConfiguration {}
+
+/** A hydrated title card: the projected internal row plus the new-content badges every card read computes (the SDK list-item pattern). */
+export type LocalMetadataCard<F extends string = string> = SelectFields<LocalMetadataWithRelation, F> & MetadataNewContentFields;

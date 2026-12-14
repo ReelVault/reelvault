@@ -22,6 +22,7 @@ import {
 	DISCOVER_SNAPSHOT_VERSION,
 	type DiscoverSnapshot,
 	type DiscoverSnapshotFile,
+	type DiscoverView,
 } from "./discover-snapshot.types";
 
 // The SDK wire-timestamp format, registered for raw `Value.Check` calls outside Elysia.
@@ -32,7 +33,7 @@ const DATE_TAG = "__rvDiscoverDate";
 /** A serialized view occupies roughly three times its JSON bytes once parsed into objects and Dates. */
 const MEMORY_HEAP_FACTOR = 3;
 
-export function weighDiscoverSnapshot(view: DiscoverResponse): number {
+export function weighDiscoverSnapshot(view: DiscoverView): number {
 	return Buffer.byteLength(serializeView(view), "utf8") * MEMORY_HEAP_FACTOR;
 }
 const SHRINK_LIMITS = [25, 10, 5, 1] as const;
@@ -62,7 +63,7 @@ function dateReviver(_key: string, value: unknown): unknown {
 }
 
 /** One canonical string serves both the checksum and the verification on read. */
-function serializeView(view: DiscoverResponse): string {
+function serializeView(view: DiscoverView): string {
 	return JSON.stringify(view, dateReplacer);
 }
 
@@ -74,7 +75,7 @@ function serializeView(view: DiscoverResponse): string {
  */
 function encodeSnapshotCandidate(
 	profileId: string,
-	candidate: DiscoverResponse,
+	candidate: DiscoverView,
 	dirty: boolean,
 	generatedAt: number,
 ): { body: string; checksum: string; weight: number } {
@@ -92,7 +93,7 @@ function encodeSnapshotCandidate(
 	return { body, checksum, weight };
 }
 
-function truncateView(view: DiscoverResponse, limit: number): DiscoverResponse {
+function truncateView(view: DiscoverView, limit: number): DiscoverView {
 	const recommendations = view.recommendations.slice(0, limit);
 	const recommendedMovies = (view.recommendedMovies ?? []).slice(0, limit);
 	const recommendedShows = (view.recommendedShows ?? []).slice(0, limit);
@@ -106,6 +107,27 @@ function truncateView(view: DiscoverResponse, limit: number): DiscoverResponse {
 		recommendedShows,
 		recommendationReasons: (view.recommendationReasons ?? []).filter((reason) => servedIds.has(reason.metadataId)).slice(0, limit),
 		trending: view.trending.slice(0, limit),
+	};
+}
+
+/** Stored rows were built with the badge call-outs, but the SDK response schema does not type them; older files may omit them, so they default to null. */
+function withBadges(rows: DiscoverResponse["recentlyAddedMovies"]): DiscoverView["recentlyAddedMovies"] {
+	return rows.map((row) => ({
+		...row,
+		latestMediaCreatedAt: "latestMediaCreatedAt" in row && typeof row.latestMediaCreatedAt === "string" ? row.latestMediaCreatedAt : null,
+		newContent: "newContent" in row && (row.newContent === "title" || row.newContent === "episodes") ? row.newContent : null,
+	}));
+}
+
+function toDiscoverView(view: DiscoverResponse): DiscoverView {
+	return {
+		...view,
+		recentlyAddedMovies: withBadges(view.recentlyAddedMovies),
+		recentlyAddedShows: withBadges(view.recentlyAddedShows),
+		recommendations: withBadges(view.recommendations),
+		recommendedMovies: view.recommendedMovies === undefined ? undefined : withBadges(view.recommendedMovies),
+		recommendedShows: view.recommendedShows === undefined ? undefined : withBadges(view.recommendedShows),
+		trending: withBadges(view.trending),
 	};
 }
 
@@ -148,7 +170,7 @@ export interface DiscoverSnapshotStoreOptions {
 
 export class DiscoverSnapshotStore {
 	private readonly logger = createLogger("DiscoverSnapshotStore");
-	private readonly memory: MemoryCache<{ view: DiscoverResponse; generatedAt: number; weight: number }>;
+	private readonly memory: MemoryCache<{ view: DiscoverView; generatedAt: number; weight: number }>;
 	private readonly staleProfiles = new Set<string>();
 	private allProfilesDirty = false;
 	private directoryProvider: () => string;
@@ -156,7 +178,7 @@ export class DiscoverSnapshotStore {
 	constructor(directoryProvider: () => string = () => serverConfig.paths.cache, options: DiscoverSnapshotStoreOptions = {}) {
 		this.directoryProvider = directoryProvider;
 		const budgets = snapshotCacheBudgets(options.resources ?? systemResourcesService);
-		this.memory = new MemoryCache<{ view: DiscoverResponse; generatedAt: number; weight: number }>({
+		this.memory = new MemoryCache<{ view: DiscoverView; generatedAt: number; weight: number }>({
 			ttlMs: DISCOVER_SNAPSHOT_INACTIVE_TTL_MS,
 			sweepIntervalMs: HOUR,
 			maxSize: options.maxSize ?? budgets.maxSize,
@@ -179,8 +201,10 @@ export class DiscoverSnapshotStore {
 		const file = parseSnapshotFile(await this.readDisk(profileId), profileId);
 		if (!file) return null;
 
+		const view = toDiscoverView(file.view);
+
 		const generatedAt = Date.parse(file.generatedAt);
-		const viewJson = serializeView(file.view);
+		const viewJson = serializeView(view);
 		if (createHash("sha256").update(viewJson).digest("hex") !== file.checksum) {
 			this.logger.warn("Discover snapshot checksum mismatch — rebuilding", { profileId });
 
@@ -188,13 +212,13 @@ export class DiscoverSnapshotStore {
 		}
 
 		const weight = Buffer.byteLength(viewJson, "utf8") * MEMORY_HEAP_FACTOR;
-		this.memory.set(profileId, { view: file.view, generatedAt, weight });
+		this.memory.set(profileId, { view, generatedAt, weight });
 
-		return { view: file.view, generatedAt, stale: file.dirty || this.isStale(profileId, generatedAt) };
+		return { view, generatedAt, stale: file.dirty || this.isStale(profileId, generatedAt) };
 	}
 
 	/** Writes via a temp file and atomic rename, then warms the in-memory LRU. */
-	async put(profileId: string, view: DiscoverResponse, dirty = false, generatedAt = Date.now()): Promise<void> {
+	async put(profileId: string, view: DiscoverView, dirty = false, generatedAt = Date.now()): Promise<void> {
 		const envelope = this.fitToCap(profileId, view, dirty, generatedAt);
 
 		// awaits: sequential — the directory must exist before the atomic rename into it
@@ -278,10 +302,10 @@ export class DiscoverSnapshotStore {
 
 	private fitToCap(
 		profileId: string,
-		view: DiscoverResponse,
+		view: DiscoverView,
 		dirty: boolean,
 		generatedAt: number,
-	): { view: DiscoverResponse; body: string; weight: number } {
+	): { view: DiscoverView; body: string; weight: number } {
 		let chosen = view;
 		let encoded = encodeSnapshotCandidate(profileId, chosen, dirty, generatedAt);
 		if (Buffer.byteLength(encoded.body, "utf8") <= DISCOVER_SNAPSHOT_MAX_BYTES)

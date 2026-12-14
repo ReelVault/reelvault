@@ -21,7 +21,7 @@ import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read
 import type { LocalLibraryFilters, LocalLibraryType, LocalLibraryWithRelations } from "@/utils/media/library.types";
 import type { LibraryRelationsLoadOptions, LibraryStatsCaches } from "./libraries.types";
 import { libraries } from "./libraries-tables.utils";
-import { loadRelations, toLibraryWithRelations } from "./relations.utils";
+import { LIBRARY_CONFIGURATION_KEYS, loadRelations, toLibraryWithRelations } from "./relations.utils";
 
 const libraryQueryMap: QueryMap<LocalLibraryFilters, LibrarySorting> = {
 	filters: {
@@ -222,7 +222,15 @@ export async function findMany<F extends string>(
 	{ fields, where, orderBy, limit, offset, tx }: ProjectedSelectParams<F>,
 	options?: LibraryRelationsLoadOptions,
 ): Promise<Array<SelectFields<LocalLibraryWithRelations, F>>> {
-	const data = await selectManyWithFields(libraries, { fields, required: ["id"], where, orderBy, limit, offset, tx });
+	const data = await selectManyWithFields(libraries, {
+		fields,
+		required: ["id", ...LIBRARY_CONFIGURATION_KEYS],
+		where,
+		orderBy,
+		limit,
+		offset,
+		tx,
+	});
 	const relations = await loadRelations(
 		caches,
 		data.map((library) => library.id),

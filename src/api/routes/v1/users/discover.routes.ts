@@ -2,12 +2,14 @@ import {
 	DiscoverListQuerySchema,
 	type DiscoverSection,
 	type DiscoverTitles,
-	DiscoverTitlesSchema,
 	type IncludeQuery,
 	IncludeQuerySchema,
 	MetadataImageTypesQuerySchema,
+	MetadataListItemSchema,
 	RandomPickQuerySchema,
 	RandomPickSchema,
+	RecommendationReasonSchema,
+	Top10ItemSchema,
 	Top10QuerySchema,
 	Top10ResponseSchema,
 	UpcomingPageSchema,
@@ -17,7 +19,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { ClampedNumeric, commonModel, FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { parseMetadataIncludes, pruneMetadataRow, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { discoverService } from "@/services/users/discover/discover.service";
@@ -89,6 +91,33 @@ function mergeRecent<T extends object>(rows: T[], limit: number | undefined): T[
 	return rows.toSorted((a, b) => addedAt(b).localeCompare(addedAt(a))).slice(0, limit ?? 10);
 }
 
+const DiscoverTitlesProjectedSchema = t.Object({
+	data: t.Array(projectedResponseSchema(MetadataListItemSchema)),
+	reasons: t.Optional(t.Array(RecommendationReasonSchema)),
+});
+
+const Top10ProjectedSchema = t.Object({
+	...Top10ResponseSchema.properties,
+	items: t.Array(t.Object({ ...Top10ItemSchema.properties, metadata: projectedResponseSchema(MetadataListItemSchema) })),
+});
+
+const DiscoverListRequestSchema = t.Composite([
+	t.Omit(DiscoverListQuerySchema, ["include", "limit"]),
+	t.Object({ limit: t.Optional(ClampedNumeric(1, 50)) }),
+	FieldsSchema,
+	MetadataImageTypesQuerySchema,
+	IncludeQuerySchema,
+]);
+
+const Top10RequestSchema = t.Composite([
+	t.Omit(Top10QuerySchema, ["include", "fields", "limit"]),
+	t.Object({ limit: t.Optional(ClampedNumeric(1, 50)) }),
+	FieldsSchema,
+	IncludeQuerySchema,
+]);
+
+const UpcomingRequestSchema = t.Composite([t.Omit(UpcomingQuerySchema, ["limit"]), t.Object({ limit: t.Optional(ClampedNumeric(1, 50)) })]);
+
 export const discoverRoutes = new Elysia({
 	prefix: "/discover",
 	tags: ["Discover"],
@@ -97,8 +126,8 @@ export const discoverRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"discover.titles.response": DiscoverTitlesSchema,
-		"discover.top10.response": Top10ResponseSchema,
+		"discover.titles.response": t.Unsafe<DiscoverTitles>(DiscoverTitlesProjectedSchema),
+		"discover.top10.response": t.Unsafe<(typeof Top10ResponseSchema)["static"]>(Top10ProjectedSchema),
 	})
 	.guard({ auth: true, profileRequired: true })
 	.get(
@@ -106,7 +135,7 @@ export const discoverRoutes = new Elysia({
 		({ query, profile, set }) => listSection(recommendationSection(query.type), query, profile?.id, set, RECOMMENDATION_INCLUDE_NAMES),
 		{
 			rateLimit: routeLimit("discover-recommendations", 90),
-			query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, MetadataImageTypesQuerySchema, IncludeQuerySchema]),
+			query: DiscoverListRequestSchema,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
@@ -119,7 +148,7 @@ export const discoverRoutes = new Elysia({
 	)
 	.get("/trending", ({ query, profile, set }) => listSection("trending", query, profile?.id, set, DISCOVER_INCLUDE_NAMES), {
 		rateLimit: routeLimit("discover-trending", 30),
-		query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, MetadataImageTypesQuerySchema, IncludeQuerySchema]),
+		query: DiscoverListRequestSchema,
 		response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
@@ -134,7 +163,7 @@ export const discoverRoutes = new Elysia({
 		({ query, profile, set }) => listSection(recentSection(query.type), query, profile?.id, set, DISCOVER_INCLUDE_NAMES),
 		{
 			rateLimit: routeLimit("discover-recently-added", 60),
-			query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, MetadataImageTypesQuerySchema, IncludeQuerySchema]),
+			query: DiscoverListRequestSchema,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
@@ -174,7 +203,7 @@ export const discoverRoutes = new Elysia({
 		},
 		{
 			rateLimit: routeLimit("discover-top10", 30),
-			query: t.Composite([t.Omit(Top10QuerySchema, ["include", "fields"]), FieldsSchema, IncludeQuerySchema]),
+			query: Top10RequestSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED, 200: "discover.top10.response" },
 			...cached({ maxAge: TOP10_CACHE_MAX_AGE_SECONDS, private: true }),
 			detail: {
@@ -205,7 +234,7 @@ export const calendarRoutes = new Elysia({ prefix: "/calendar", tags: ["Discover
 	.guard({ auth: true, profileRequired: true })
 	.get("/", ({ query, request, profile }) => getUpcomingPage(query, request.signal, profile?.id), {
 		rateLimit: routeLimit("discover-upcoming", 30),
-		query: UpcomingQuerySchema,
+		query: UpcomingRequestSchema,
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: UpcomingPageSchema },
 		detail: {
 			operationId: "listCalendar",

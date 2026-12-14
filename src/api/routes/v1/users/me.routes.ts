@@ -1,6 +1,5 @@
 import {
 	BatchSmartPlayResponseSchema,
-	ContinueWatchingResponseSchema,
 	CreateWatchedHistorySchema,
 	IncludeQuerySchema,
 	InsightsRangeSchema,
@@ -22,9 +21,16 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { BinaryResponseSchema, commonModel, cursorListQuerySchema, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import {
+	BinaryResponseSchema,
+	commonModel,
+	cursorListQuerySchema,
+	FieldsSchema,
+	projectedResponseSchema,
+	ROUTE_ERRORS,
+} from "@/api/schemas/common/common.schema";
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/common/route-params.schema";
-import { continueWatchingQuerySchema } from "@/api/schemas/playback/continue-watching.schema";
+import { continueWatchingQuerySchema, continueWatchingResponseSchema } from "@/api/schemas/playback/continue-watching.schema";
 import { SmartPlayWithSpecialsResponseSchema } from "@/api/schemas/playback/series-preferences.schema";
 import { assertRouteMediaAccess, requireProfileId, requireUser } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
@@ -72,7 +78,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 
 		"me.watchedHistory.schema": WatchedHistoryWithRelationsSchema,
 		// Field projections omit properties at any depth, so the list item is deep-partial.
-		"me.watchedHistory.paginated.schema": PageResponseSchema(WatchedHistoryListItemSchema),
+		"me.watchedHistory.paginated.schema": PageResponseSchema(projectedResponseSchema(WatchedHistoryListItemSchema)),
 		"me.watchedHistory.sync.body": CreateWatchedHistorySchema,
 	})
 	// The profile picker calls `GET /me` before a profile is selected, so this
@@ -113,7 +119,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		async ({ query, profile }) => await continueWatchingForProfile(requireProfileId(profile), query.limit, query),
 		{
 			query: continueWatchingQuerySchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: ContinueWatchingResponseSchema },
+			response: { ...ROUTE_ERRORS.AUTH, 200: continueWatchingResponseSchema },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				operationId: "getMeContinueWatching",
@@ -194,7 +200,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 				IncludeQuerySchema,
 				t.Object({ metadataId: t.String({ minLength: 1, maxLength: 128, description: "Title to read the progress of." }) }),
 			]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: MetadataPlaybackProgressItemSchema },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: projectedResponseSchema(MetadataPlaybackProgressItemSchema) },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				operationId: "listMePlaybackProgress",

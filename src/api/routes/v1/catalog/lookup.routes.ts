@@ -11,6 +11,12 @@ import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { subtitlesService } from "@/modules/subtitles/core/subtitles.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 
+/** The SDK lookup query with a plain bounded-integer year: the SDK numeric transform throws on out-of-range instead of answering 400. */
+const MetadataLookupRequestSchema = t.Object({
+	...MetadataLookupQuerySchema.properties,
+	year: t.Optional(t.Integer({ minimum: 1888, maximum: 3000 })),
+});
+
 /** Splits `language=en,pl` into codes; blanks are dropped so a trailing comma is harmless. */
 function parseLanguages(language: string | undefined): string[] | undefined {
 	if (language === undefined) return undefined;
@@ -36,7 +42,7 @@ export const lookupRoutes = new Elysia({ prefix: "/lookup", tags: ["Lookup"] })
 		},
 		{
 			rateLimit: routeLimit("lookup-metadata", 30),
-			query: MetadataLookupQuerySchema,
+			query: MetadataLookupRequestSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED, 200: t.Array(MetadataProviderSearchResponseSchema) },
 			detail: {
 				operationId: "lookupMetadata",

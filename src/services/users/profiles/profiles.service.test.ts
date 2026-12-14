@@ -123,8 +123,10 @@ describe("profilesService.getById", () => {
 		const locked = await profilesService.getById("profile-kids", undefined, "user-1");
 		const open = await profilesService.getById("profile-open", undefined, "user-1");
 
-		expect(locked).toMatchObject({ pin: null, hasPin: true });
-		expect(open).toMatchObject({ pin: null, hasPin: false });
+		expect(locked).toMatchObject({ hasPin: true });
+		expect(locked).not.toHaveProperty("pin");
+		expect(open).toMatchObject({ hasPin: false });
+		expect(open).not.toHaveProperty("pin");
 	});
 
 	test("refuses to show another account's profile", async () => {
@@ -151,7 +153,7 @@ describe("profilesService.getByIdWithPreferences", () => {
 		expect(result.id).toBe("profile-1");
 		expect(result.name).toBe("Alex");
 		expect(result.userId).toBe("user-1");
-		expect(result.pin).toBeNull();
+		expect(result.hasPin).toBe(false);
 		expect(result.preferences.profileId).toBe("profile-1");
 		expect(result.preferences.theme).toBe("dark");
 		expect(result.preferences.audioLanguageMode).toBe("pinned");

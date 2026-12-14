@@ -1,6 +1,5 @@
 import type {
 	BatchSmartPlayResponse,
-	ContinueWatchingItem,
 	ContinueWatchingQuery,
 	EpisodeState,
 	FieldsQuery,
@@ -21,7 +20,11 @@ import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/s
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profileStreamPrefsRepository } from "@/repositories/users/profiles/profile-stream-prefs.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
-import { buildContinueWatching, type LooseOptional } from "@/services/playback/continue-watching/continue-watching.builder";
+import {
+	buildContinueWatching,
+	type ContinueWatchingRow,
+	type LooseOptional,
+} from "@/services/playback/continue-watching/continue-watching.builder";
 import { resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
 import { resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/services/users/profiles/cache-invalidation.cache";
@@ -526,7 +529,7 @@ async function getContinueWatching(
 	profileId?: string,
 	limit = 12,
 	query: LooseOptional<ContinueWatchingQuery> = {},
-): Promise<{ data: ContinueWatchingItem[] }> {
+): Promise<{ data: ContinueWatchingRow[] }> {
 	return await runSafely(serviceContext, "getContinueWatching", async () => {
 		assertProfileId(profileId);
 		const [data, preferences, pinnedIds, specialsPolicies, episodeOrders] = await Promise.all([

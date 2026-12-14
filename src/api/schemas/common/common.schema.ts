@@ -4,6 +4,7 @@ import Elysia, { t } from "elysia";
 import { serverConstants } from "@/config/server/server.constants";
 import { resolvePaginationInput } from "@/utils/http/pagination.utils";
 import { clamp } from "@/utils/math/math.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 /** An integer query value clamped to `[minimum, maximum]`. A fraction such as `1.5` is refused, not clamped: it would reach the response unchanged. */
 export function ClampedNumeric(minimum: number, maximum: number, options?: Parameters<typeof t.Integer>[0]) {
@@ -125,6 +126,51 @@ export function cursorListQuerySchema<TFilters extends TSchema, TSorting extends
 	sorting: TSorting;
 }) {
 	return t.Composite([CursorPaginationSchema, FieldsSchema, options.filters, options.sorting]);
+}
+
+function isSchema(value: unknown): value is TSchema {
+	return isRecord(value);
+}
+
+function projectedOptions(schema: TSchema): TSchema[] {
+	const value: unknown = Reflect.get(schema, "anyOf") ?? Reflect.get(schema, "oneOf") ?? Reflect.get(schema, "allOf");
+
+	return Array.isArray(value) ? value.filter((entry) => isSchema(entry)) : [];
+}
+
+/**
+ * The response schema of a projected read (`?fields=`): every object property
+ * at every depth becomes optional, so a projection naming one subfield (for
+ * example `image.id`) validates, while the full-row answer still passes.
+ * Array items and union members keep their shape; only optionality relaxes.
+ */
+export function projectedResponseSchema(schema: TSchema): TSchema {
+	const kind: unknown = Reflect.get(schema, "type");
+
+	if (kind === "object") {
+		const properties: unknown = Reflect.get(schema, "properties");
+		if (!isRecord(properties)) return schema;
+
+		const projected: Record<string, TSchema> = {};
+		for (const [key, value] of Object.entries(properties)) {
+			if (isSchema(value)) projected[key] = t.Optional(projectedResponseSchema(value));
+		}
+
+		const additionalProperties: unknown = Reflect.get(schema, "additionalProperties");
+
+		return additionalProperties === false ? t.Object(projected, { additionalProperties: false }) : t.Object(projected);
+	}
+	if (kind === "array") {
+		const items: unknown = Reflect.get(schema, "items");
+
+		return isSchema(items) ? t.Array(projectedResponseSchema(items)) : schema;
+	}
+
+	const options = projectedOptions(schema);
+	if (options.length === 0) return schema;
+	if (Reflect.get(schema, "allOf") !== undefined) return t.Intersect(options.map((option) => projectedResponseSchema(option)));
+
+	return t.Union(options.map((option) => projectedResponseSchema(option)));
 }
 
 export const commonModel = new Elysia().model({

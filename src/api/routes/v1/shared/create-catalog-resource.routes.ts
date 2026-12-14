@@ -3,6 +3,7 @@ import {
 	type BulkResult,
 	BulkResultSchema,
 	CatalogRefreshBodySchema,
+	type Page,
 	PageResponseSchema,
 } from "@reelvault/sdk/common";
 import type { Static, TObject, TSchema, TString } from "@sinclair/typebox";
@@ -16,6 +17,7 @@ import {
 	FieldsSchema,
 	includeFieldSchema,
 	type PaginationSchema,
+	projectedResponseSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common/common.schema";
 import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
@@ -239,8 +241,12 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 		.use(commonModel)
 		.use(authMiddleware)
 		.model({
-			[detailModel]: detailIncludes?.response ?? options.entity,
-			[paginatedModel]: PageResponseSchema(listIncludes?.response ?? options.entity),
+			// Projected reads (`fields=id`) omit core fields the full-row schema requires,
+			// so the response schemas accept any projection of the row.
+			[detailModel]: t.Unsafe<Static<typeof options.entity>>(projectedResponseSchema(detailIncludes?.response ?? options.entity)),
+			[paginatedModel]: t.Unsafe<Page<Static<typeof options.entity>>>(
+				PageResponseSchema(projectedResponseSchema(listIncludes?.response ?? options.entity)),
+			),
 		})
 		.guard({ auth: true })
 		.get(

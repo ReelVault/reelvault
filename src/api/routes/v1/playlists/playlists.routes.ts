@@ -19,7 +19,7 @@ import {
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { commonModel, PaginationQuerySchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { idParams } from "@/api/schemas/common/route-params.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { defaultListService } from "@/services/playlists/default-list.service";
@@ -42,7 +42,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 	})
 	.get("/default/items", async ({ query, profile }) => await defaultListService.listItems(requireProfileId(profile), query), {
 		query: PlaylistItemsQuerySchema,
-		response: { ...ROUTE_ERRORS.AUTH, 200: PlaylistItemsResponseSchema },
+		response: { ...ROUTE_ERRORS.AUTH, 200: projectedResponseSchema(PlaylistItemsResponseSchema) },
 		detail: {
 			operationId: "listDefaultPlaylistItems",
 			summary: "List the default list's items",
@@ -202,7 +202,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 		{
 			params: idParams("playlistId"),
 			query: PlaylistItemsQuerySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PlaylistItemsResponseSchema },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: projectedResponseSchema(PlaylistItemsResponseSchema) },
 			detail: {
 				operationId: "listMePlaylistItems",
 				summary: "One page of a playlist's items in playlist order",

@@ -10,35 +10,15 @@ import {
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 
-const videoStreamSchema = t.Object({
-	...MediaFileVideoStreamSchema.properties,
-	colorRange: t.Optional(t.Nullable(t.String())),
-});
+/** The probed subtitle flags ride the published SDK schemas (`machineTranslated`, `foreignPartsOnly`, `fps` are required there). */
+export const SubtitleWithFlagsSchema = SubtitleSchema;
 
-const audioStreamSchema = t.Object({
-	...MediaFileAudioStreamSchema.properties,
-	isVisualImpaired: t.Optional(t.Boolean()),
-});
-
-/** The probed subtitle flags live on the subtitle row, outside the published SDK contract. */
-export const SubtitleWithFlagsSchema = t.Object({
-	...SubtitleSchema.properties,
-	machineTranslated: t.Optional(t.Boolean()),
-	foreignPartsOnly: t.Optional(t.Boolean()),
-	fps: t.Optional(t.Union([t.Number(), t.Null()])),
-});
-
-const subtitleEntityWithFlags = t.Object({
-	...SubtitleEntitySchema.properties,
-	machineTranslated: t.Optional(t.Boolean()),
-	foreignPartsOnly: t.Optional(t.Boolean()),
-	fps: t.Optional(t.Union([t.Number(), t.Null()])),
-});
+const subtitleEntityWithFlags = SubtitleEntitySchema;
 
 const mediaFileWithTechnicalStreams = t.Object({
 	...MediaFileWithRelationSchema.properties,
-	videoStreams: t.Array(videoStreamSchema),
-	audioStreams: t.Array(audioStreamSchema),
+	videoStreams: t.Array(MediaFileVideoStreamSchema),
+	audioStreams: t.Array(MediaFileAudioStreamSchema),
 	subtitles: t.Array(subtitleEntityWithFlags),
 });
 
@@ -48,16 +28,16 @@ export const MediaFileWithTechnicalStreamsSchema = mediaFileWithTechnicalStreams
 /** The by-id response: the SDK core-plus-includes shape, with streams in their technical form. */
 export const MediaFileByIdWithTechnicalStreamsSchema = t.Object({
 	...MediaFileByIdResponseSchema.properties,
-	videoStreams: t.Optional(t.Array(videoStreamSchema)),
-	audioStreams: t.Optional(t.Array(audioStreamSchema)),
+	videoStreams: t.Optional(t.Array(MediaFileVideoStreamSchema)),
+	audioStreams: t.Optional(t.Array(MediaFileAudioStreamSchema)),
 	subtitles: t.Optional(t.Array(subtitleEntityWithFlags)),
 });
 
 /** The list response: the SDK core-plus-includes row, with streams in their technical form. */
 export const MediaFileListItemWithTechnicalStreamsSchema = t.Object({
 	...MediaFileListItemSchema.properties,
-	videoStreams: t.Optional(t.Array(videoStreamSchema)),
-	audioStreams: t.Optional(t.Array(audioStreamSchema)),
+	videoStreams: t.Optional(t.Array(MediaFileVideoStreamSchema)),
+	audioStreams: t.Optional(t.Array(MediaFileAudioStreamSchema)),
 	subtitles: t.Optional(t.Array(subtitleEntityWithFlags)),
 });
 

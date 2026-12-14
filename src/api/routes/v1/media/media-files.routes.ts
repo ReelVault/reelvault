@@ -27,6 +27,7 @@ import {
 	FieldsSchema,
 	includeFieldSchema,
 	listQuerySchema,
+	projectedResponseSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common/common.schema";
 import { MediaFileArtifactParams, MediaFileIdParams } from "@/api/schemas/common/route-params.schema";
@@ -54,14 +55,14 @@ import { type MediaFileListFragments, mediaFileListFragments, stringField } from
 
 const trickplayAuditLogger = createLogger("MediaFilesTrickplayRoutes");
 
-const MEDIA_FILE_INCLUDES = ["state", "actions", "streams", "artifacts", "chapters"] as const;
+const MEDIA_FILE_INCLUDES = ["state", "actions", "streams", "artifacts", "chapters", "configuration"] as const;
 const MEDIA_FILE_INCLUDE_NAMES: ReadonlySet<string> = new Set(MEDIA_FILE_INCLUDES);
 
 /** The stream rows that ride only under `include=streams`; the stream counts are fields-driven, so a projection may add them without the rows. */
 const STREAM_KEYS = ["videoStreams", "audioStreams", "subtitles"] as const;
 
 /**
- * The shared `include` query: at most five names. The names themselves are
+ * The shared `include` query: at most six names. The names themselves are
  * checked by the handler against `MEDIA_FILE_INCLUDES`, so an unknown one
  * answers `validation.invalid_include` instead of a schema error.
  */
@@ -104,9 +105,14 @@ async function mediaFileFragments(
 	entity: unknown,
 	included: ReadonlySet<string>,
 	profileId: string | undefined,
-): Promise<Pick<MediaFileByIdRow, "artifacts" | "chapters" | "state">> {
-	const fragment: Pick<MediaFileByIdRow, "artifacts" | "chapters" | "state"> = {};
+	isAdmin: boolean,
+): Promise<Pick<MediaFileByIdRow, "artifacts" | "chapters" | "state" | "configuration">> {
+	const fragment: Pick<MediaFileByIdRow, "artifacts" | "chapters" | "state" | "configuration"> = {};
 
+	if (included.has("configuration") && isAdmin) {
+		const filePath = stringField(entity, "filePath");
+		if (filePath !== undefined) fragment.configuration = { filePath };
+	}
 	if (included.has("artifacts")) fragment.artifacts = await mediaService.listArtifacts(mediaFileId);
 	if (included.has("chapters")) fragment.chapters = await mediaService.listChapters(mediaFileId);
 	if (included.has("state")) {
@@ -124,8 +130,14 @@ function mediaFileListFragment(
 	entity: unknown,
 	included: ReadonlySet<string>,
 	fragments: MediaFileListFragments,
-): Pick<MediaFileListRow, "artifacts" | "chapters" | "state"> {
-	const fragment: Pick<MediaFileListRow, "artifacts" | "chapters" | "state"> = {};
+	isAdmin: boolean,
+): Pick<MediaFileListRow, "artifacts" | "chapters" | "state" | "configuration"> {
+	const fragment: Pick<MediaFileListRow, "artifacts" | "chapters" | "state" | "configuration"> = {};
+
+	if (included.has("configuration") && isAdmin) {
+		const filePath = stringField(entity, "filePath");
+		if (filePath !== undefined) fragment.configuration = { filePath };
+	}
 
 	if (included.has("artifacts")) fragment.artifacts = fragments.artifactsByFileId.get(mediaFileId) ?? [];
 	if (included.has("chapters")) fragment.chapters = fragments.chaptersByFileId.get(mediaFileId) ?? [];
@@ -148,19 +160,22 @@ function mediaFileListRow(
 	included: ReadonlySet<string>,
 	actionContext: ResourceActionContext | undefined,
 	fragments: MediaFileListFragments,
+	isAdmin: boolean,
 ): MediaFileListRow {
 	const result = { ...entity };
 
-	// Neither is a list fragment: the library row, and the storage-only height column outside the core.
+	// Neither is a list fragment: the library row, the storage-only height column outside the core,
+	// and the server path, which admins read under `configuration` instead of flat.
 	Reflect.deleteProperty(result, "library");
 	Reflect.deleteProperty(result, "defaultVideoHeight");
+	Reflect.deleteProperty(result, "filePath");
 	if (!included.has("streams")) {
 		for (const key of ["videoStreams", "audioStreams", "subtitles"]) Reflect.deleteProperty(result, key);
 	}
 	if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
 
 	const mediaFileId = stringField(entity, "id");
-	const fragment = mediaFileId === undefined ? {} : mediaFileListFragment(mediaFileId, entity, included, fragments);
+	const fragment = mediaFileId === undefined ? {} : mediaFileListFragment(mediaFileId, entity, included, fragments, isAdmin);
 
 	let actions: ReturnType<typeof mediaFileActions> | undefined;
 	if (actionContext !== undefined) {
@@ -180,10 +195,10 @@ export const mediaFilesRoutes = new Elysia({
 	.use(authMiddleware)
 	.model({
 		// Keep requested relation fields (e.g. audioStreams, colorRange) in the serialized response.
-		"media-file.schema": MediaFileWithTechnicalStreamsSchema,
-		"media-file.by-id.schema": MediaFileByIdWithTechnicalStreamsSchema,
-		"media-files.paginated.schema": PageResponseSchema(MediaFileWithTechnicalStreamsSchema),
-		"media-files.list.schema": PageResponseSchema(MediaFileListItemWithTechnicalStreamsSchema),
+		"media-file.schema": projectedResponseSchema(MediaFileWithTechnicalStreamsSchema),
+		"media-file.by-id.schema": projectedResponseSchema(MediaFileByIdWithTechnicalStreamsSchema),
+		"media-files.paginated.schema": PageResponseSchema(projectedResponseSchema(MediaFileWithTechnicalStreamsSchema)),
+		"media-files.list.schema": PageResponseSchema(projectedResponseSchema(MediaFileListItemWithTechnicalStreamsSchema)),
 		"media-files.create.body": CreateMediaFileSchema,
 		"media-files.update.body": UpdateMediaFileSchema,
 		"media-files.reassign.body": ReassignMediaFileSchema,
@@ -197,7 +212,7 @@ export const mediaFilesRoutes = new Elysia({
 			const actionContext = included.has("actions") ? toResourceActionContext(user, profile, serverCapabilitiesService.get()) : undefined;
 
 			const fragments = await mediaFileListFragments(page.data, included, profile?.id);
-			const data = page.data.map((entity) => mediaFileListRow(entity, included, actionContext, fragments));
+			const data = page.data.map((entity) => mediaFileListRow(entity, included, actionContext, fragments, user?.role === "admin"));
 
 			return { ...page, data };
 		},
@@ -211,7 +226,7 @@ export const mediaFilesRoutes = new Elysia({
 				operationId: "listMediaFiles",
 				summary: "List media files",
 				description:
-					"Retrieve a paginated list of media files with extensive filtering by library, metadata, and technical properties. Each row is the media file row by default; `fields` projects the row, and `include` adds its video, audio and subtitle tracks (`streams`), its generated artifacts (`artifacts`), its container chapters (`chapters`), the active profile's title state (`state`) or the actions the caller may run (`actions`). An unknown include value answers 400 `validation.invalid_include`.",
+					"Retrieve a paginated list of media files with extensive filtering by library, metadata, and technical properties. Each row is the media file row by default; `fields` projects the row, and `include` adds its video, audio and subtitle tracks (`streams`), its generated artifacts (`artifacts`), its container chapters (`chapters`), the active profile's title state (`state`), the actions the caller may run (`actions`) or, for administrators, the file's server path (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)
@@ -436,12 +451,14 @@ export const mediaFilesRoutes = new Elysia({
 			const result = { ...entity };
 
 			Reflect.deleteProperty(result, "library");
+			Reflect.deleteProperty(result, "defaultVideoHeight");
+			Reflect.deleteProperty(result, "filePath");
 			if (!included.has("streams")) {
 				for (const key of STREAM_KEYS) Reflect.deleteProperty(result, key);
 			}
 			if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
 
-			const fragments = await mediaFileFragments(params.mediaFileId, entity, included, profile?.id);
+			const fragments = await mediaFileFragments(params.mediaFileId, entity, included, profile?.id, user?.role === "admin");
 
 			return { ...result, ...fragments };
 		},
@@ -453,7 +470,7 @@ export const mediaFilesRoutes = new Elysia({
 				operationId: "getMediaFile",
 				summary: "Retrieve technical details about a specific media file by its ID",
 				description:
-					"Retrieve technical details about a specific media file by its ID. The response is the media file row by default; `fields` projects the row, and `include` adds its video, audio and subtitle tracks (`streams`), its generated artifacts (`artifacts`), its container chapters (`chapters`), the active profile's title state (`state`) or the actions the caller may run (`actions`). An unknown include value answers 400 `validation.invalid_include`.",
+					"Retrieve technical details about a specific media file by its ID. The response is the media file row by default; `fields` projects the row, and `include` adds its video, audio and subtitle tracks (`streams`), its generated artifacts (`artifacts`), its container chapters (`chapters`), the active profile's title state (`state`), the actions the caller may run (`actions`) or, for administrators, the file's server path (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)

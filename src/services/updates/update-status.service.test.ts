@@ -112,10 +112,10 @@ describe("contract compatibility in the status", () => {
 		expect(await composeWith("archive")).toMatchObject({ contractCompatibility: "web_newer" });
 	});
 
-	test("leaves contractCompatibility out when the installed web UI's contract is unknown", async () => {
+	test("reports matching when the installed web UI's contract is unknown", async () => {
 		installedContract = null;
 
-		expect(await composeWith("archive")).not.toHaveProperty("contractCompatibility");
+		expect(await composeWith("archive")).toMatchObject({ contractCompatibility: "matching" });
 	});
 
 	test("reports updating while a combined install replaces both components, whatever the contracts", async () => {

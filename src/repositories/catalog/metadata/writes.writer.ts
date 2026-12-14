@@ -1,4 +1,4 @@
-import type { CreateMetadata, FieldsQuery, MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
+import type { CreateMetadata, FieldsQuery } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
 import { and, eq, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -8,6 +8,7 @@ import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/que
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { toMetadataValues } from "@/integrations/drizzle-orm/utils/metadata-values.mapper";
 import { createLocalMetadataStableKey, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 import { providersRepository } from "@/repositories/catalog/providers.repository";
 import { hasEntry } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -85,7 +86,7 @@ export async function setLockedFields(metadataId: string, fields: readonly strin
 export async function createAndRead<F extends string>(
 	body: CreateMetadata,
 	query?: FieldsQuery<F>,
-): Promise<SelectFields<MetadataWithRelation, F> | undefined> {
+): Promise<LocalMetadataCard<F> | undefined> {
 	const { fields } = parseStandardQuery(query);
 	const { lockedFields, ...metadataValues } = body;
 	const metadata = await databaseFactory.transaction(async (tx) => {
@@ -112,7 +113,7 @@ export async function updateAndRead<F extends string>(
 	metadataId: string,
 	values: MetadataUpdateValues,
 	query?: FieldsQuery<F>,
-): Promise<SelectFields<MetadataWithRelation, F> | undefined> {
+): Promise<LocalMetadataCard<F> | undefined> {
 	const { fields } = parseStandardQuery(query);
 	const { lockedFields, ...metadataValues } = values;
 

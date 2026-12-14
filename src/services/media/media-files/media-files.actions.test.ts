@@ -8,7 +8,11 @@ const db = useTestDatabase();
 
 test("attaches server-owned actions to a media file detail without dropping its technical fields", async () => {
 	await seedTitle(db.client());
-	const context = toResourceActionContext({ role: "admin" }, { id: "profile-1" }, { trickplay: false, downloads: true });
+	const context = toResourceActionContext(
+		{ role: "admin" },
+		{ id: "profile-1" },
+		{ trickplay: false, downloads: true, cast: false, discovery: false },
+	);
 
 	const file = await getById("mf-1", undefined, context);
 
@@ -28,7 +32,11 @@ test("attaches server-owned actions to a media file detail without dropping its 
 
 test("keeps a regular user's playback but denies file management on the detail DTO", async () => {
 	await seedTitle(db.client());
-	const context = toResourceActionContext({ role: "user" }, { id: "profile-1" }, { trickplay: false, downloads: true });
+	const context = toResourceActionContext(
+		{ role: "user" },
+		{ id: "profile-1" },
+		{ trickplay: false, downloads: true, cast: false, discovery: false },
+	);
 
 	const file = await getById("mf-1", undefined, context);
 

@@ -83,7 +83,11 @@ describe("playback view service", () => {
 			subtitleId: null,
 			dismissedAt: null,
 		});
-		const context = toResourceActionContext({ role: "user" }, { id: "profile-1" }, { trickplay: false, downloads: true });
+		const context = toResourceActionContext(
+			{ role: "user" },
+			{ id: "profile-1" },
+			{ trickplay: false, downloads: true, cast: false, discovery: false },
+		);
 
 		const view = await playbackViewService.getPlaybackView(mediaFile.id, "profile-1", context, new Set(["progress", "actions"]));
 

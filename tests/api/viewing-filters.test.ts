@@ -4,6 +4,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+import { insertDefaultList } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { installSessionStub, send } from "../security/security.helper";
 
@@ -156,15 +157,13 @@ async function seedCatalog(): Promise<void> {
 }
 
 async function seedViewing(): Promise<void> {
-	await client()
-		.insert(schema.watchlist)
-		.values([
-			{ profileId: PROFILE_A, metadataId: "meta-alpha", createdAt: NOW, updatedAt: NOW },
-			{ profileId: PROFILE_A, metadataId: "meta-beta", createdAt: NOW, updatedAt: NOW },
-			{ profileId: PROFILE_A, metadataId: "meta-show", createdAt: NOW, updatedAt: NOW },
-			{ profileId: PROFILE_B, metadataId: "meta-beta", createdAt: NOW, updatedAt: NOW },
-			{ profileId: PROFILE_FOREIGN, metadataId: "meta-alpha", createdAt: NOW, updatedAt: NOW },
-		]);
+	await insertDefaultList(client(), [
+		{ profileId: PROFILE_A, metadataId: "meta-alpha" },
+		{ profileId: PROFILE_A, metadataId: "meta-beta" },
+		{ profileId: PROFILE_A, metadataId: "meta-show" },
+		{ profileId: PROFILE_B, metadataId: "meta-beta" },
+		{ profileId: PROFILE_FOREIGN, metadataId: "meta-alpha" },
+	]);
 	await client()
 		.insert(schema.playbackProgress)
 		.values([
@@ -273,30 +272,30 @@ function historyIds(page: Page<{ id: string }>): string[] {
 	return page.data.map((row) => row.id).toSorted();
 }
 
-describe("GET /me/watchlist filters", () => {
+describe("GET /me/playlists/default/items filters", () => {
 	test("q finds a title in the joined catalog", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?q=Alpha", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items?q=Alpha", PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-alpha"]);
 		expect(page.total).toBe(1);
 	});
 
 	test("type restricts entries to one catalog type", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?type=tv_show", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items?type=tv_show", PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-show"]);
 		expect(page.total).toBe(1);
 	});
 
 	test("counts every movie and show in the filtered list", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items", PROFILE_A);
 
 		expect(page.counts).toEqual({ movie: 2, tv_show: 1 });
 		expect(page.total).toBe(3);
 	});
 
 	test("a type filter still reports both type totals", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?type=movie", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items?type=movie", PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-alpha", "meta-beta"]);
 		expect(page.counts).toEqual({ movie: 2, tv_show: 1 });
@@ -304,70 +303,70 @@ describe("GET /me/watchlist filters", () => {
 	});
 
 	test("the watched filter narrows the type totals with the page", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?watched=true", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items?watched=true", PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-alpha"]);
 		expect(page.counts).toEqual({ movie: 1, tv_show: 0 });
 	});
 
 	test("libraryIds restricts entries to titles with a file in that library", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?libraryIds=lib-beta", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items?libraryIds=lib-beta", PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-beta"]);
 		expect(page.total).toBe(1);
 	});
 
 	test("genreIds restricts entries by the title's genre", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?genreIds=genre-action", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items?genreIds=genre-action", PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-alpha", "meta-show"]);
 		expect(page.total).toBe(2);
 	});
 
 	test("yearFrom excludes titles released before the bound", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?yearFrom=2021", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items?yearFrom=2021", PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-alpha", "meta-show"]);
 	});
 
 	test("yearTo excludes titles released after the bound", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?yearTo=2019", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items?yearTo=2019", PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-beta"]);
 	});
 
 	test("watched=true keeps only titles completed by the active profile", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?watched=true", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items?watched=true", PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-alpha"]);
 	});
 
 	test("watched=false keeps titles without completed progress", async () => {
-		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?watched=false", PROFILE_A);
+		const page = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items?watched=false", PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-beta", "meta-show"]);
 	});
 
 	test("a caller-supplied profileId cannot redirect the watched filter", async () => {
-		const page = await getPage<{ metadataId: string }>(`/v1/me/watchlist?watched=true&profileId=${PROFILE_B}`, PROFILE_A);
+		const page = await getPage<{ metadataId: string }>(`/v1/me/playlists/default/items?watched=true&profileId=${PROFILE_B}`, PROFILE_A);
 
 		expect(watchedIds(page)).toEqual(["meta-alpha"]);
 	});
 
 	test("fields projection keeps the unfiltered page counters", async () => {
-		const page = await getPage<{ id: string; metadataId: string }>("/v1/me/watchlist?fields=id,metadataId", PROFILE_A);
+		const page = await getPage<{ id: string; metadataId: string }>("/v1/me/playlists/default/items?fields=id,metadataId", PROFILE_A);
 
 		expect(page.data.map((row) => Object.keys(row).toSorted())).toEqual([
-			["id", "metadataId"],
-			["id", "metadataId"],
-			["id", "metadataId"],
+			["addedAt", "id", "metadataId", "position", "status"],
+			["addedAt", "id", "metadataId", "position", "status"],
+			["addedAt", "id", "metadataId", "position", "status"],
 		]);
 		expect(page.total).toBe(3);
 	});
 
 	test("hydrate embeds catalog cards for the filtered page", async () => {
 		const page = await getPage<{ metadataId: string; metadata: { title: string } }>(
-			"/v1/me/watchlist?genreIds=genre-action&hydrate=true",
+			"/v1/me/playlists/default/items?genreIds=genre-action&include=metadata",
 			PROFILE_A,
 		);
 
@@ -380,8 +379,8 @@ describe("GET /me/watchlist filters", () => {
 	});
 
 	test("another profile never sees the first profile's rows even with a query filter", async () => {
-		const filtered = await getPage<{ metadataId: string }>(`/v1/me/watchlist?q=Alpha&profileId=${PROFILE_A}`, PROFILE_B);
-		const own = await getPage<{ metadataId: string }>("/v1/me/watchlist", PROFILE_B);
+		const filtered = await getPage<{ metadataId: string }>(`/v1/me/playlists/default/items?q=Alpha&profileId=${PROFILE_A}`, PROFILE_B);
+		const own = await getPage<{ metadataId: string }>("/v1/me/playlists/default/items", PROFILE_B);
 
 		expect(filtered.data).toEqual([]);
 		expect(filtered.total).toBe(0);

@@ -14,15 +14,6 @@ import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { quickConnectService } from "@/services/auth/quick-connect/quick-connect.service";
 import { resolvePublicOrigin } from "@/utils/http/origin-trust.utils";
 
-/** The route profile carries DB date stamps; the service takes the SDK profile, whose stamps are wire timestamps. */
-function toWireProfile<T extends { createdAt: Date; updatedAt: Date }>(
-	profile: T | null | undefined,
-): (Omit<T, "createdAt" | "updatedAt"> & { createdAt: string; updatedAt: string }) | null | undefined {
-	if (profile === null || profile === undefined) return profile;
-
-	return { ...profile, createdAt: profile.createdAt.toISOString(), updatedAt: profile.updatedAt.toISOString() };
-}
-
 export const quickConnectRoutes = new Elysia({
 	prefix: "/quick-connect",
 	tags: ["Auth"],
@@ -91,7 +82,7 @@ export const quickConnectRoutes = new Elysia({
 		async ({ body, user, profile, request }) => {
 			requireUser(user);
 
-			return await quickConnectService.authorize(body.code, user, request, toWireProfile(profile));
+			return await quickConnectService.authorize(body.code, user, request, profile);
 		},
 		{
 			auth: true,
@@ -129,7 +120,7 @@ export const quickConnectRoutes = new Elysia({
 		async ({ user, profile }) => {
 			requireUser(user);
 
-			return await quickConnectService.generate(user, toWireProfile(profile));
+			return await quickConnectService.generate(user, profile);
 		},
 		{
 			auth: true,

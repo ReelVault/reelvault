@@ -329,8 +329,8 @@ test("the 1.6 watchlist toggle adds a title the first time and removes it the se
 
 test("the 1.6 status routes answer one entry per title from the 1.7 title state", async () => {
 	const fileId = await seedMovie();
-	await legacy("POST", "/me/watchlist", { metadataId: MOVIE_ID });
 	await legacy("POST", "/me/watch-state/bulk", { mediaFileIds: [fileId], watched: true });
+	await legacy("POST", "/me/watchlist", { metadataId: MOVIE_ID });
 
 	const watchlist = await (await legacy("GET", `/me/watchlist/statuses?ids=${MOVIE_ID}`)).json();
 	const watched = await (await legacy("GET", `/me/watch-statuses?ids=${MOVIE_ID}`)).json();
@@ -523,8 +523,8 @@ test("the 1.6 details view keeps playable actions when only the similar section 
 test("the 1.6 details view keeps playable actions for a watched, watchlisted title", async () => {
 	const fileId = await seedLegacyMovie("legacy-watched", { id: "legacy-watched-file" });
 	if (fileId === undefined) throw new Error("Expected the seeded media file id");
-	await legacy("POST", "/me/watchlist", { metadataId: "legacy-watched" });
 	await legacy("POST", "/me/watch-state/bulk", { mediaFileIds: [fileId], watched: true });
+	await legacy("POST", "/me/watchlist", { metadataId: "legacy-watched" });
 
 	const response = await legacy("GET", "/metadata/legacy-watched/details-view");
 	const body = await response.json();

@@ -30,6 +30,9 @@ export interface ContinueWatchingOptions {
 	ratingFilter?: ((metadataId: string) => boolean) | undefined;
 }
 
+/** A wire row with the per-title pin flag the continue-watching route still serves. */
+export type ContinueWatchingRow = ContinueWatchingItem & { pinned: boolean };
+
 type ContinueCandidate = ContinueWatchingItem & { updatedAt: Date; addedAt: number; pinned: boolean };
 
 type ProgressRow = ContinueWatchingData["progressRows"][0];
@@ -414,7 +417,7 @@ export function buildContinueWatching(
 	limit: number,
 	minPositionSeconds = 0,
 	options: ContinueWatchingOptions = {},
-): ContinueWatchingItem[] {
+): ContinueWatchingRow[] {
 	const { progressRows } = data;
 	const { sort, includeDismissed = false } = options;
 	if (progressRows.length === 0) return [];
@@ -434,5 +437,5 @@ export function buildContinueWatching(
 
 	const clampedLimit = clamp(limit, 1, CONTINUE_WATCHING_PROBE_LIMIT);
 
-	return selected.slice(0, clampedLimit).map(({ pinned: _pinned, updatedAt: _, addedAt: __, ...item }) => item);
+	return selected.slice(0, clampedLimit).map(({ updatedAt: _, addedAt: __, ...item }) => item);
 }

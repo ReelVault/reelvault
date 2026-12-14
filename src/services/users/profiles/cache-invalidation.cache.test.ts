@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DiscoverResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
+import type { DiscoverView } from "@/services/users/discover/discover-snapshot.types";
 import { invalidateProfileCaches, ProfileScopedCache } from "./cache-invalidation.cache";
 
-const emptyView: DiscoverResponse = {
+const emptyView: DiscoverView = {
 	recentlyAddedMovies: [],
 	recentlyAddedShows: [],
 	recommendations: [],

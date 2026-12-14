@@ -1856,11 +1856,7 @@ function discoverSnapshotItem(index: number): MetadataWithRelation {
 
 	return {
 		id: `meta-${String(index).padStart(6, "0")}`,
-		stableKey: `meta-${index}`,
-		primaryProviderId: `tmdb-${index}`,
 		title: `Benchmark Title ${index}`,
-		sortTitle: null,
-		numberingMode: null,
 		originalTitle: `Benchmark Original Title ${index}`,
 		overview: "Benchmark overview text for a realistic Discover card, long enough to resemble a real synopsis.",
 		tagline: "A benchmark tagline",
@@ -1870,11 +1866,6 @@ function discoverSnapshotItem(index: number): MetadataWithRelation {
 		releaseDate: "2024-05-17",
 		runtimeSeconds: null,
 		originCountry: "US",
-		budget: 1_000_000 + index,
-		revenue: 2_000_000 + index,
-		popularity: 42.5,
-		matchScore: 0.87,
-		hasMissingTranslation: false,
 		createdAt,
 		updatedAt: createdAt,
 		collections: [
@@ -1910,13 +1901,10 @@ function discoverSnapshotItem(index: number): MetadataWithRelation {
 				imageType: "poster",
 				data: {
 					id: `image-${index}`,
-					stableKey: `image-${index}`,
-					localPath: `/images/${index}.jpg`,
 					contentType: "image/jpeg",
 					width: 500,
 					height: 750,
 					fileSize: 48_000,
-					optimizationVersion: 1,
 					createdAt,
 					updatedAt: createdAt,
 				},

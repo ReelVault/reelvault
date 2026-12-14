@@ -18,6 +18,12 @@ export async function buildUpdateStatus(forceCheck: boolean, permissions?: reado
 	const installType = updateInstallService.getInstallType();
 	const job = updateInstallService.getJob();
 
+	const compatibility =
+		contractCompatibilityOf({
+			serverContract: API_CONTRACT_VERSION,
+			webContract: resolveWebApiContractVersion(),
+			combinedInstallRunning: job?.action === "update-install-all",
+		}) ?? "matching";
 	const status: AdminUpdateStatus = {
 		serverVersion: SERVER_VERSION,
 		webVersion: resolveWebVersion(),
@@ -30,17 +36,12 @@ export async function buildUpdateStatus(forceCheck: boolean, permissions?: reado
 		serverLastErrorCode: cataloguedErrorCode(updateInstallService.getLastError("server") ?? state.serverLastError, "update.check_failed"),
 		webLastErrorCode: cataloguedErrorCode(updateInstallService.getLastError("web") ?? state.webLastError, "update.check_failed"),
 		job,
+		contractCompatibility: compatibility,
 	};
-	const compatibility = contractCompatibilityOf({
-		serverContract: API_CONTRACT_VERSION,
-		webContract: resolveWebApiContractVersion(),
-		combinedInstallRunning: job?.action === "update-install-all",
-	});
-	const withCompatibility: AdminUpdateStatus = compatibility === undefined ? status : { ...status, contractCompatibility: compatibility };
-	if (!permissions) return withCompatibility;
+	if (!permissions) return status;
 
 	return {
-		...withCompatibility,
+		...status,
 		actions: updateActions({ permissions, status, activeStreams: updateInstallService.countActiveStreams() }),
 	};
 }

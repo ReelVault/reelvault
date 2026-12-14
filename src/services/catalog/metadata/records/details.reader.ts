@@ -1,18 +1,11 @@
-import type {
-	CollectionWithRelations,
-	DetailsViewSection,
-	MetadataDetailsViewQuery,
-	MetadataDetailsViewResponse,
-	MetadataPlaybackProgress,
-	MetadataWithRelation,
-	Page,
-	SeasonWithEpisodes,
-} from "@reelvault/sdk/common";
+import type { CollectionWithRelations, MetadataPlaybackProgress, Page } from "@reelvault/sdk/common";
+import type { DetailsViewSection, MetadataDetailsViewQuery, MetadataDetailsViewResponse, SeasonWithEpisodes } from "@reelvault/sdk/compat";
 import { DEFAULT_NEXT_UP_RULES, type EpisodeOrdering, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
@@ -102,7 +95,7 @@ type DetailsReads = Awaited<ReturnType<typeof loadDetailsReads>>;
 
 /** Grouping and playback derivation shared by the `seasons`, `userState` and `smartPlay` sections. */
 function deriveDetailsProgress(
-	metadata: MetadataWithRelation,
+	metadata: LocalMetadataCard,
 	reads: DetailsReads,
 	profileId: string | undefined,
 	wantUserState: boolean,
@@ -161,7 +154,7 @@ function deriveDetailsProgress(
 	return { seasons, progress, smartPlay };
 }
 
-type SimilarRows = Page<MetadataWithRelation>["data"];
+type SimilarRows = Page<LocalMetadataCard>["data"];
 interface RelatedSections {
 	similar?: SimilarRows;
 	collection?: CollectionWithRelations | null;
@@ -170,7 +163,7 @@ type FullDetailsView = (MetadataDetailsViewResponse & { specialsCount: number })
 
 /** `similar` and `collection` are opt-in reads; neither runs for the default view. */
 async function loadRelatedSections(
-	metadata: MetadataWithRelation,
+	metadata: LocalMetadataCard,
 	fields: string | undefined,
 	wants: (section: DetailsViewSection) => boolean,
 	policy: ResolvedProfilePolicy,
@@ -195,7 +188,7 @@ async function loadRelatedSections(
 }
 
 interface AssembleDetailsInput {
-	metadata: MetadataWithRelation;
+	metadata: LocalMetadataCard;
 	reads: DetailsReads;
 	derived: ReturnType<typeof deriveDetailsProgress>;
 	related: RelatedSections;

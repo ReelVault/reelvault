@@ -15,6 +15,7 @@ export function toJobContract(item: WorkerItemSummary, dependsOnTaskIds: string[
 		attempts: item.attempts,
 		maxAttempts: item.maxAttempts,
 		progressPercent: item.progressPercent,
+		failure: null,
 		runAt: item.runAt.toISOString(),
 		createdAt: item.createdAt.toISOString(),
 		updatedAt: item.updatedAt.toISOString(),

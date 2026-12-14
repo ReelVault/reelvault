@@ -1,4 +1,4 @@
-import type { FieldsQuery, MediaFileWithRelation, ReassignMediaFile, SelectFields } from "@reelvault/sdk/common";
+import type { FieldsQuery, ReassignMediaFile, SelectFields } from "@reelvault/sdk/common";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
@@ -9,6 +9,7 @@ import { moviesRepository } from "@/repositories/catalog/movies.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import type { LocalMediaFileWithRelation } from "@/repositories/media/media-files.utils";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { fallbackEpisodeExternalId, fallbackSeasonExternalId, invalidateCatalogLists } from "@/services/catalog/catalog.utils";
@@ -158,7 +159,7 @@ export async function reassign<F extends string>(
 	body: ReassignMediaFile,
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
-): Promise<SelectFields<MediaFileWithRelation, F>> {
+): Promise<SelectFields<LocalMediaFileWithRelation, F>> {
 	return await runSafely(mediaFilesLog, "reassign", async () => {
 		const mediaFile = await mediaRepository.findByIdForRead(mediaFileId, {
 			fields: "id,libraryId,metadataId,movieId,episodeId,isDefault,filePath,fileName",

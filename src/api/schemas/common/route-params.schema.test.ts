@@ -7,7 +7,7 @@ test("pins the shape of a single-key path parameter wrapper", () => {
 	const expected: unknown = {
 		type: "object",
 		required: ["metadataId"],
-		properties: { metadataId: { minLength: 1, type: "string" } },
+		properties: { metadataId: { description: "Metadata identifier.", minLength: 1, type: "string" } },
 	};
 
 	expect(actual).toEqual(expected);
@@ -19,8 +19,8 @@ test("pins the shape of a multi-key path parameter wrapper", () => {
 		type: "object",
 		required: ["libraryId", "pathId"],
 		properties: {
-			libraryId: { minLength: 1, type: "string" },
-			pathId: { minLength: 1, type: "string" },
+			libraryId: { description: "Library identifier.", minLength: 1, type: "string" },
+			pathId: { description: "Path identifier.", minLength: 1, type: "string" },
 		},
 	};
 

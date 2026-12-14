@@ -94,7 +94,7 @@ test("a restricted profile gets a not-found answer for the artwork options of a 
 	stubs.push(stubSignedInSession("user-1"));
 	offerLogo();
 
-	const response = await get("/metadata/movie-r/images/options", "profile-kids");
+	const response = await get("/metadata/movie-r/image-candidates", "profile-kids");
 
 	expect(response.status).toBe(404);
 	expect(((await response.json()) as { code: string }).code).toBe("entity.not_found");
@@ -104,7 +104,7 @@ test("an unrestricted profile receives the artwork options of a title above a re
 	stubs.push(stubSignedInSession("user-2"));
 	offerLogo();
 
-	const response = await get("/metadata/movie-r/images/options", "profile-adult");
+	const response = await get("/metadata/movie-r/image-candidates", "profile-adult");
 	const body = (await response.json()) as Array<{ type: string; url: string; providerId: string }>;
 
 	expect(response.status).toBe(200);

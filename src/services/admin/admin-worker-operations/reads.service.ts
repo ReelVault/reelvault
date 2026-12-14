@@ -8,10 +8,12 @@ import { isWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
 import { workerService } from "@/workers/worker.service";
 
 /** A failed job carries its safe failure details in `result`; the raw diagnostic stays in `error`. */
-function withFailureDetails(item: WorkerJobContract): WorkerJobContract & { failure?: WorkerFailureDetails | undefined } {
+function withFailureDetails(item: WorkerJobContract): WorkerJobContract {
 	if (item.status !== "failed" || !isWorkerFailureDetails(item.result)) return item;
 
-	return { ...item, failure: item.result };
+	const failure: WorkerFailureDetails = item.result;
+
+	return { ...item, failure };
 }
 
 export function getWorkerSummaries(): Promise<WorkerSummary[]> {

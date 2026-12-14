@@ -1,4 +1,4 @@
-import type { MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
+import type { MetadataNewContentFields, MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
 import { applyFields, includesField, type ParsedFieldsConfig } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 
 export type NewContentBadge = "title" | "episodes";
@@ -12,13 +12,7 @@ export const NEW_CONTENT_CREATED_AT_TOLERANCE_MS = 60_000;
 
 const MS_PER_DAY = 86_400_000;
 
-/** Fields added to the SDK metadata DTO until the shared contract ships them. */
-export interface MetadataNewContentFields {
-	/** ISO timestamp of the newest media file, or null when the title has no media. */
-	latestMediaCreatedAt: string | null;
-	/** Null when no badge applies; optional in the SDK contract for older clients. */
-	newContent: NewContentBadge | null;
-}
+export type { MetadataNewContentFields };
 
 /** The two column values the badge needs, read from the already-fetched row. */
 export interface NewContentSource {

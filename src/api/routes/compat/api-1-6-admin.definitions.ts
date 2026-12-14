@@ -168,8 +168,6 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("POST", "/admin/curation/block", "/admin/curation/findings/bulk-block"),
 	moved("POST", "/admin/curation/findings/ignore", "/admin/curation/findings/bulk-ignore"),
 	moved("POST", "/admin/curation/findings/match", "/admin/curation/findings/bulk-match"),
-	moved("POST", "/admin/metadata/:id/merge/preview", "/admin/metadata/:id/merge", { body: DRY_RUN }),
-	moved("POST", "/admin/metadata/:id/split/preview", "/admin/metadata/:id/split", { body: DRY_RUN }),
 	{ method: "GET", from: "/admin/dashboard-view", run: (request, _parts, dispatch) => composeDashboardView(request, dispatch) },
 	moved("POST", "/admin/workers/purge-history", "/admin/jobs/bulk-delete"),
 	{

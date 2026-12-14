@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { titleSortKey } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
@@ -308,6 +308,33 @@ export async function selectPlaybackProgress(client: TestClient) {
 
 export async function insertWatchlist(client: TestClient, values: Insertable<typeof schema.watchlist>): Promise<void> {
 	await client.insert(schema.watchlist).values(rowsOf(values));
+}
+
+/** Puts titles on a profile's system default list (the `watchlist` playlist), creating it when absent. */
+export async function insertDefaultList(client: TestClient, values: Insertable<typeof schema.watchlist>): Promise<void> {
+	for (const row of rowsOf(values)) {
+		const [playlist] = await client
+			.select()
+			.from(schema.playlists)
+			.where(and(eq(schema.playlists.profileId, row.profileId), eq(schema.playlists.kind, "watchlist")))
+			.limit(1);
+		const playlistId = playlist?.id ?? `default-${row.profileId}`;
+		if (!playlist) {
+			await client
+				.insert(schema.playlists)
+				.values({ id: playlistId, profileId: row.profileId, kind: "watchlist", name: null, description: null, autoRemoveWatched: true });
+		}
+
+		const countRows = await client
+			.select({ value: count() })
+			.from(schema.playlistItems)
+			.where(eq(schema.playlistItems.playlistId, playlistId));
+		const itemCount = countRows[0]?.value ?? 0;
+		await client
+			.insert(schema.playlistItems)
+			.values({ playlistId, metadataId: row.metadataId, position: itemCount })
+			.onConflictDoNothing({ target: [schema.playlistItems.playlistId, schema.playlistItems.metadataId] });
+	}
 }
 
 export async function selectWatchlist(client: TestClient) {

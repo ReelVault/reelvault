@@ -1,4 +1,4 @@
-import type { MetadataDetailsViewQuery } from "@reelvault/sdk/common";
+import type { MetadataDetailsViewQuery } from "@reelvault/sdk/compat";
 import Elysia, { t } from "elysia";
 import { markCompatSessionReuse, peekResolvedSession } from "@/api/middleware/auth/auth.middleware";
 import { markCompatRateLimitReuse } from "@/api/middleware/http/rate-limit.middleware";
@@ -95,6 +95,52 @@ function detailsViewCaller(
 	);
 
 	return { profileId, userId, actionContext };
+}
+
+type LegacyActionDecision = { allowed: true } | { allowed: false; reason: string; params?: Record<string, string | number> };
+
+function legacyActionParams(value: unknown): Record<string, string | number> | undefined {
+	if (!isRecord(value)) return undefined;
+	const params: Record<string, string | number> = {};
+	for (const [key, entry] of Object.entries(value)) {
+		if (typeof entry === "string" || typeof entry === "number") params[key] = entry;
+	}
+
+	return Object.keys(params).length === 0 ? undefined : params;
+}
+
+function legacyActionDecision(value: unknown): LegacyActionDecision | undefined {
+	if (!isRecord(value)) return undefined;
+	if (value.allowed === true) return { allowed: true };
+	if (typeof value.code !== "string") return undefined;
+	const params = legacyActionParams(value.params);
+
+	return { allowed: false, reason: value.code, ...(params === undefined ? {} : { params }) };
+}
+
+function legacyResourceActions(value: unknown): Record<string, LegacyActionDecision> | undefined {
+	if (!isRecord(value)) return undefined;
+	const actions: Record<string, LegacyActionDecision> = {};
+	for (const [name, decision] of Object.entries(value)) {
+		const mapped = legacyActionDecision(decision);
+		if (mapped !== undefined) actions[name] = mapped;
+	}
+
+	return actions;
+}
+
+/** Maps the 1.7 details bundle onto the 1.6 wire names — `inWatchlist` for the default list and `reason` for refused actions. */
+function legacyDetailsView(view: Awaited<ReturnType<typeof metadataService.getDetailsView>>): Record<string, unknown> {
+	const result: Record<string, unknown> = { ...view };
+	const state = "userState" in view ? view.userState : undefined;
+	if (isRecord(state)) {
+		const { inDefaultList, ...rest } = state;
+		result.userState = { ...rest, inWatchlist: inDefaultList };
+	}
+	const actions = "actions" in view ? legacyResourceActions(view.actions) : undefined;
+	if (actions !== undefined) result.actions = actions;
+
+	return result;
 }
 
 interface OuterParts {
@@ -213,7 +259,7 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 				const answer = await withEtagResponse(
 					request,
 					set,
-					async () => await metadataService.getDetailsView(params.metadataId, profileId, actionContext, detailsQuery),
+					async () => legacyDetailsView(await metadataService.getDetailsView(params.metadataId, profileId, actionContext, detailsQuery)),
 					{ profileId },
 				);
 

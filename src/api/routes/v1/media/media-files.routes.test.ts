@@ -117,8 +117,8 @@ function mediaFileListRequest(query = ""): Request {
 interface MediaFileBody {
 	id: string;
 	fileName: string;
-	state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
-	actions?: { play?: { allowed: boolean }; edit?: { allowed: boolean; reason?: string } };
+	state?: { inDefaultList: boolean; status: string; progressPercent: number | null };
+	actions?: { play?: { allowed: boolean }; edit?: { allowed: boolean; code?: string } };
 	videoStreams?: Array<{ codecName: string }>;
 	audioStreams?: Array<{ codecName: string }>;
 	subtitles?: unknown[];
@@ -138,7 +138,7 @@ test("a media file answers exactly its core row without streams, artifacts, chap
 
 	expect(response.status).toBe(200);
 	expect(Object.keys(body).toSorted().join(",")).toBe(
-		"bitRate,createdAt,duration,edition,episodeId,fileName,filePath,formatName,id,isDefault,isEnabled,libraryId,metadataId,movieId,qualityTag,size,source,sourceMtimeMs,updatedAt",
+		"bitRate,createdAt,duration,edition,episodeId,fileName,formatName,id,isDefault,isEnabled,libraryId,metadataId,movieId,qualityTag,size,source,sourceMtimeMs,updatedAt",
 	);
 	expect(body.fileName).toBe("core-only.mkv");
 });
@@ -187,7 +187,7 @@ test("include=actions adds the play decision and refuses editing without the per
 	expect(response.status).toBe(200);
 	expect(body.actions?.play).toEqual({ allowed: true });
 	expect(body.actions?.edit?.allowed).toBe(false);
-	expect(body.actions?.edit?.reason).toBe("permission.denied");
+	expect(body.actions?.edit?.code).toBe("permission.denied");
 	expect(body).not.toHaveProperty("videoStreams");
 	expect(body).not.toHaveProperty("state");
 });
@@ -201,7 +201,7 @@ test("include=state adds the title's in-progress state at half the movie", async
 	const body = (await response.json()) as MediaFileBody;
 
 	expect(response.status).toBe(200);
-	expect(body.state).toEqual({ inWatchlist: false, status: "in_progress", progressPercent: 50 });
+	expect(body.state).toEqual({ inDefaultList: false, status: "in_progress", progressPercent: 50 });
 	expect(body).not.toHaveProperty("videoStreams");
 	expect(body).not.toHaveProperty("actions");
 });
@@ -278,7 +278,7 @@ test("a media file list answers exactly the core rows without streams or library
 			.toSorted()
 			.join(","),
 	).toBe(
-		"bitRate,createdAt,duration,edition,episodeId,fileName,filePath,formatName,id,isDefault,isEnabled,libraryId,metadataId,movieId,qualityTag,size,source,sourceMtimeMs,updatedAt",
+		"bitRate,createdAt,duration,edition,episodeId,fileName,formatName,id,isDefault,isEnabled,libraryId,metadataId,movieId,qualityTag,size,source,sourceMtimeMs,updatedAt",
 	);
 });
 
@@ -312,7 +312,7 @@ test("a media file list with include=state adds the title state at half the movi
 	const body = (await response.json()) as { data: MediaFileBody[] };
 
 	expect(response.status).toBe(200);
-	expect(body.data[0]?.state).toEqual({ inWatchlist: false, status: "in_progress", progressPercent: 50 });
+	expect(body.data[0]?.state).toEqual({ inDefaultList: false, status: "in_progress", progressPercent: 50 });
 	expect(body.data[0]).not.toHaveProperty("videoStreams");
 });
 

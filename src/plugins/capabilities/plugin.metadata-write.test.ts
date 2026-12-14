@@ -88,7 +88,7 @@ describe("plugin metadata writes", () => {
 
 		const cleared = await pluginMetadataWriteService.update(PLUGIN_ID, "meta-1", { contentRating: null });
 
-		expect(cleared?.contentRating).toBeUndefined();
+		expect(cleared?.contentRating).toBeNull();
 		const [row] = await selectMetadata(db.client());
 		expect(row?.contentRating).toBeNull();
 		expect(row?.status).toBe("Released");

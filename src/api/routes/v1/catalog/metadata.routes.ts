@@ -20,7 +20,6 @@ import {
 	MetadataMergePreviewSchema,
 	MetadataMergeResultSchema,
 	MetadataRefreshBodySchema,
-	MetadataSchema,
 	MetadataSortingSchema,
 	MetadataSplitBodySchema,
 	MetadataSplitPreviewSchema,
@@ -45,6 +44,7 @@ import {
 	FieldsSchema,
 	includeFieldSchema,
 	PaginationSchema,
+	projectedResponseSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
@@ -56,7 +56,13 @@ import { previewMetadataSplit, splitMetadataTitle } from "@/services/admin/metad
 import { metadataActionsFromCounts, toResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { collectionsService } from "@/services/catalog/collections.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
-import { parseMetadataIncludes, pruneMetadataRow, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
+import {
+	byIdFieldsMask,
+	metadataConfigurationFragment,
+	parseMetadataIncludes,
+	pruneMetadataRow,
+	withMetadataState,
+} from "@/services/catalog/metadata/records/metadata-state.reader";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { seasonsService } from "@/services/catalog/seasons.service";
 import { mediaService as mediaFilesService } from "@/services/media/media-files/media-files.service";
@@ -67,40 +73,6 @@ const TITLE_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_INCLUDES);
 
 /** The `include` values the list route accepts; every fragment is off by default. */
 const METADATA_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "actions", "images", "genres", "rating"]);
-
-/** The frozen core of `GET /metadata/:id`: the `Metadata` schema's own fields. */
-const METADATA_CORE_FIELDS: readonly string[] = Object.keys(MetadataSchema.properties);
-
-/** Attribute groups of the title row; each is loaded only when its `include` name is asked for. */
-const ATTRIBUTE_GROUPS = ["images", "genres", "companies", "keywords", "cast"] as const;
-
-/**
- * The fields mask handed to the by-id read: the caller's `fields` projection when
- * given, otherwise the core, plus every requested attribute group (and the two
- * internal loads `collection` and `externalIds` are read from). Unrequested
- * groups the projection named are stripped from the assembled response below.
- */
-function byIdFieldsMask(userFields: string | undefined, includes: ReadonlySet<string>): string {
-	let base: string[];
-	if (userFields) {
-		base = userFields
-			.split(",")
-			.map((field) => field.trim())
-			.filter((field) => field.length > 0);
-	} else {
-		base = [...METADATA_CORE_FIELDS];
-	}
-	const extras: string[] = [];
-	for (const group of ATTRIBUTE_GROUPS) {
-		if (includes.has(group)) extras.push(group);
-	}
-	if (includes.has("collection") || includes.has("collections")) extras.push("collections");
-	if (includes.has("externalIds")) extras.push("providers");
-	if (includes.has("crew")) extras.push("crew");
-	if (includes.has("rating")) extras.push("rating");
-
-	return [...new Set([...base, ...extras])].join(",");
-}
 
 /**
  * `GET /:metadataId` query: `fields` plus `include` with at most 12 names. The
@@ -147,14 +119,14 @@ const MetadataListQuerySchema = t.Object({
 });
 
 /** Group counts travel with the page so the client never groups a full catalog list itself. */
-const MetadataListSchema = PageResponseSchema(DiscoverMetadataSchema);
+const MetadataListSchema = PageResponseSchema(projectedResponseSchema(DiscoverMetadataSchema));
 
 /** The list row: the SDK list item (core plus new-content fields, with its `state` fragment) wrapped as a page. */
-const MetadataListResponseSchema = PageResponseSchema(MetadataListItemSchema);
+const MetadataListResponseSchema = PageResponseSchema(projectedResponseSchema(MetadataListItemSchema));
 
 /** Similar titles ride their full row; only the profile's `state` is added on request. */
 const MetadataSimilarSchema = PageResponseSchema(
-	t.Composite([DiscoverMetadataSchema, t.Object({ state: t.Optional(MetadataStateSchema) })]),
+	projectedResponseSchema(t.Composite([DiscoverMetadataSchema, t.Object({ state: t.Optional(MetadataStateSchema) })])),
 );
 
 async function listMetadata(
@@ -194,8 +166,10 @@ export const metadataRoutes = new Elysia({
 	.use(rateLimitMiddleware)
 	.model({
 		// Unsafe: Elysia's schema resolution collapses the SDK's map-built provider entity-type union to never.
-		"metadata.schema": t.Unsafe<DiscoverMetadata>(DiscoverMetadataSchema),
-		"metadata.by-id.schema": t.Unsafe<(typeof MetadataByIdRouteResponseSchema)["static"]>(MetadataByIdRouteResponseSchema),
+		"metadata.schema": t.Unsafe<DiscoverMetadata>(projectedResponseSchema(DiscoverMetadataSchema)),
+		"metadata.by-id.schema": t.Unsafe<(typeof MetadataByIdRouteResponseSchema)["static"]>(
+			projectedResponseSchema(MetadataByIdRouteResponseSchema),
+		),
 		"metadata.paginated.schema": MetadataListSchema,
 		"metadata.list.schema": MetadataListResponseSchema,
 		"metadata.similar.schema": MetadataSimilarSchema,
@@ -228,8 +202,11 @@ export const metadataRoutes = new Elysia({
 	})
 	.post(
 		"/",
-		async ({ body, query, user, request, status }) =>
-			status(201, await metadataService.create(body, query, actorContext({ user, request }))),
+		async ({ body, query, user, request, set }) => {
+			set.status = 201;
+
+			return await metadataService.create(body, query, actorContext({ user, request }));
+		},
 		{
 			rateLimit: routeLimit("metadata-create", 10),
 			adminOnly: true,
@@ -292,6 +269,7 @@ export const metadataRoutes = new Elysia({
 			const firstCollectionId = includes.has("collection") ? row.collections[0]?.id : undefined;
 			const externalIds = includes.has("externalIds") ? row.providers : undefined;
 			const base = pruneMetadataRow(row, includes);
+			const configuration = includes.has("configuration") && user?.role === "admin" ? metadataConfigurationFragment(row) : undefined;
 
 			const loadCollection = async () => {
 				if (firstCollectionId === undefined) return;
@@ -333,6 +311,7 @@ export const metadataRoutes = new Elysia({
 
 			let result = {
 				...base,
+				...(configuration === undefined ? {} : { configuration }),
 				...(includes.has("collection") ? { collection: collection ?? null } : {}),
 				...(externalIds === undefined ? {} : { externalIds }),
 				...(seasons === undefined ? {} : { seasons }),
@@ -358,7 +337,7 @@ export const metadataRoutes = new Elysia({
 				operationId: "getMetadata",
 				summary: "Retrieve a specific metadata entry by its ID",
 				description:
-					"Retrieve a specific metadata entry by its ID. The response is the core row by default; `fields` projects the core, and each relation arrives only through its `include` value: `state` (the active profile's default-list flag, watch status and progress percent), `actions` (the actions the caller may run), `images`, `genres`, `companies`, `keywords`, `cast`, `collection`, `seasons`, `mediaFiles`, `similar` and `externalIds`. An unknown include value answers 400 `validation.invalid_include`.",
+					"Retrieve a specific metadata entry by its ID. The response is the core row by default; `fields` projects the core, and each relation arrives only through its `include` value: `state` (the active profile's default-list flag, watch status and progress percent), `actions` (the actions the caller may run), `images`, `genres`, `companies`, `keywords`, `cast`, `collection`, `seasons`, `mediaFiles`, `similar`, `externalIds` or, for administrators, its provider identity, matching bookkeeping and money figures (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)

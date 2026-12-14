@@ -26,14 +26,14 @@ const ADMIN_PERMISSIONS: Permission[] = [
 	"playlists.manage.own",
 ];
 const USER_PERMISSIONS: Permission[] = ["playback.play", "playlists.manage.own"];
-const CAPABILITIES = { trickplay: false, downloads: true };
-const DOWNLOADS_DISABLED = { trickplay: false, downloads: false };
+const CAPABILITIES = { trickplay: false, downloads: true, cast: false, discovery: false };
+const DOWNLOADS_DISABLED = { trickplay: false, downloads: false, cast: false, discovery: false };
 const PLAYABLE_FILES = [{ isEnabled: true }];
 
 test("derives action inputs from the session role, profile and live capabilities", () => {
 	expect(toResourceActionContext({ role: "user" }, { id: "profile-1" }, CAPABILITIES)).toEqual({
 		permissions: USER_PERMISSIONS,
-		capabilities: { trickplay: false, downloads: true },
+		capabilities: { trickplay: false, downloads: true, cast: false, discovery: false },
 		hasProfile: true,
 	});
 });
@@ -41,7 +41,7 @@ test("derives action inputs from the session role, profile and live capabilities
 test("reports no selected profile as a session fact", () => {
 	expect(toResourceActionContext({ role: "admin" }, null, CAPABILITIES)).toEqual({
 		permissions: ADMIN_PERMISSIONS,
-		capabilities: { trickplay: false, downloads: true },
+		capabilities: { trickplay: false, downloads: true, cast: false, discovery: false },
 		hasProfile: false,
 	});
 });
