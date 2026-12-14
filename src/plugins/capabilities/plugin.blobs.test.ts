@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { file, write } from "bun";
 import { eq } from "drizzle-orm";
@@ -515,5 +515,22 @@ describe("pluginBlobsService.purgeExpired", () => {
 		} finally {
 			serverConfig.database.queryChunkSize = originalPageSize;
 		}
+	});
+
+	test("removes an old blob file with no row and keeps fresh files and files with rows", async () => {
+		await seedStoredBlob("kept.bin", "kept-storage-key", 5, "12345");
+		await mkdir(serverConfig.paths.pluginBlobs, { recursive: true });
+		await write(blobPath("orphaned-old"), "orphan");
+		await write(blobPath("orphaned-fresh"), "fresh");
+		const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+		await utimes(blobPath("orphaned-old"), twoDaysAgo, twoDaysAgo);
+		await utimes(blobPath("kept-storage-key"), twoDaysAgo, twoDaysAgo);
+
+		await pluginBlobsService.purgeExpired();
+
+		expect(await file(blobPath("orphaned-old")).exists()).toBe(false);
+		expect(await file(blobPath("orphaned-fresh")).exists()).toBe(true);
+		expect(await file(blobPath("kept-storage-key")).exists()).toBe(true);
+		expect((await storedBlobs()).map((row) => row.key)).toEqual(["kept.bin"]);
 	});
 });

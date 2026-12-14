@@ -89,6 +89,17 @@ export const pluginBlobsRepository = {
 		return entry;
 	},
 
+	async findByStorageKey(storageKey: string) {
+		const [entry] = await databaseFactory
+			.getClient()
+			.select()
+			.from(pluginBlobsRepository.table)
+			.where(eq(pluginBlobsRepository.table.storageKey, storageKey))
+			.limit(1);
+
+		return entry;
+	},
+
 	async findByPlugin(pluginId: string, options?: { tx?: DatabaseTransaction | undefined; afterKey?: string | undefined; limit?: number }) {
 		const conditions = [eq(pluginBlobsRepository.table.pluginId, pluginId)];
 		if (options?.afterKey) conditions.push(gt(pluginBlobsRepository.table.key, options.afterKey));

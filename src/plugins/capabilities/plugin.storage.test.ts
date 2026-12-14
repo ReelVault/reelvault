@@ -3,6 +3,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginStorageData } from "@/services/plugins/plugin-data.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { pluginStorageService } from "./plugin.storage";
 import { assertStorageKey, serializeStorageValue } from "./plugin.storage.validator";
 
@@ -202,5 +203,88 @@ describe("plugin storage quota verdicts", () => {
 			code: "plugin.storage_corrupt",
 		});
 		expect(await pluginStorageData.findValue("org.reelvault.quota-corrupt", "settings")).toBe("not-json");
+	});
+});
+
+describe("plugin storage write serialization", () => {
+	/** An updater blocked on a gate the test opens, so a racing write's turn is observable. */
+	function gatedUpdater() {
+		let open!: () => void;
+		let entered = false;
+		const gate = new Promise<void>((resolve) => {
+			open = resolve;
+		});
+
+		return {
+			gate,
+			open: () => open(),
+			entered: () => entered,
+			markEntered: () => {
+				entered = true;
+			},
+		};
+	}
+
+	/** Settlement flag for a write started while an updater holds the key. */
+	function trackWrite(promise: Promise<void>) {
+		let settled = false;
+		const tracked = promise.then(
+			() => {
+				settled = true;
+			},
+			() => {
+				settled = true;
+			},
+		);
+
+		return { settled: () => settled, done: tracked };
+	}
+
+	/** Seeds "initial", then starts an update whose updater blocks on the gate until the test opens it. */
+	async function startBlockedUpdate(pluginId: string) {
+		await pluginStorageService.set(pluginId, "state", "initial");
+		const control = gatedUpdater();
+		const updatePromise = pluginStorageService.update(pluginId, "state", () => {
+			control.markEntered();
+
+			return control.gate.then(() => "updated");
+		});
+		await waitFor(() => control.entered());
+
+		return { control, updatePromise };
+	}
+
+	test("a set racing an update is not visible until the update finishes", async () => {
+		const pluginId = "org.reelvault.mutex-set";
+		const { control, updatePromise } = await startBlockedUpdate(pluginId);
+
+		const racingSet = trackWrite(pluginStorageService.set(pluginId, "state", "from-set"));
+		await Bun.sleep(25);
+
+		expect(racingSet.settled()).toBe(false);
+		expect(await pluginStorageService.get(pluginId, "state")).toBe("initial");
+
+		control.open();
+		await updatePromise;
+		await racingSet.done;
+
+		expect(await pluginStorageService.get(pluginId, "state")).toBe("from-set");
+	});
+
+	test("a delete racing an update runs after it instead of being resurrected by the updater", async () => {
+		const pluginId = "org.reelvault.mutex-delete";
+		const { control, updatePromise } = await startBlockedUpdate(pluginId);
+
+		const racingDelete = trackWrite(pluginStorageService.delete(pluginId, "state"));
+		await Bun.sleep(25);
+
+		expect(racingDelete.settled()).toBe(false);
+		expect(await pluginStorageService.get(pluginId, "state")).toBe("initial");
+
+		control.open();
+		await updatePromise;
+		await racingDelete.done;
+
+		expect(await pluginStorageService.get(pluginId, "state")).toBeUndefined();
 	});
 });

@@ -41,6 +41,15 @@ function invalidJobOption(pluginId: string, option: string, value: unknown): Dom
 	});
 }
 
+/** Validates one backoff and returns its normalized (floored, non-negative) form; an absent backoff stays absent. */
+function validateBackoff(pluginId: string, backoff: PluginEnqueueOptions["backoff"]): PluginEnqueueOptions["backoff"] {
+	if (!backoff) return undefined;
+	if (!PLUGIN_BACKOFF_TYPES.has(backoff.type)) throw invalidJobOption(pluginId, "backoff.type", backoff.type);
+	if (!Number.isFinite(backoff.delayMs)) throw invalidJobOption(pluginId, "backoff.delayMs", backoff.delayMs);
+
+	return { type: backoff.type, delayMs: Math.max(0, Math.floor(backoff.delayMs)) };
+}
+
 /**
  * Enqueue-time twin of the registration clamp: a plugin cannot raise its retry
  * budget past the cap, and a non-finite value is refused instead of reaching
@@ -51,14 +60,11 @@ function normalizeEnqueueOptions(pluginId: string, options: PluginEnqueueOptions
 
 	const { attempts, backoff } = options;
 	if (attempts !== undefined && !Number.isFinite(attempts)) throw invalidJobOption(pluginId, "attempts", attempts);
-	if (backoff) {
-		if (!PLUGIN_BACKOFF_TYPES.has(backoff.type)) throw invalidJobOption(pluginId, "backoff.type", backoff.type);
-		if (!Number.isFinite(backoff.delayMs)) throw invalidJobOption(pluginId, "backoff.delayMs", backoff.delayMs);
-	}
+	const normalizedBackoff = validateBackoff(pluginId, backoff);
 
 	const normalized: PluginEnqueueOptions = { ...options };
 	if (attempts !== undefined) normalized.attempts = clamp(Math.floor(attempts), 1, MAX_PLUGIN_JOB_ATTEMPTS);
-	if (backoff) normalized.backoff = { type: backoff.type, delayMs: Math.max(0, Math.floor(backoff.delayMs)) };
+	if (normalizedBackoff) normalized.backoff = normalizedBackoff;
 
 	return normalized;
 }
@@ -111,7 +117,7 @@ export const pluginJobsService = {
 					concurrency: clampJobOption(job.options?.concurrency, 1, resourceAllocator.getWorkerConcurrencyCeiling(name)),
 					timeoutMs: clampJobOption(job.options?.timeoutMs, 1, MAX_PLUGIN_JOB_TIMEOUT_MS),
 					attempts: clampJobOption(job.options?.attempts, 1, MAX_PLUGIN_JOB_ATTEMPTS),
-					backoff: job.options?.backoff,
+					backoff: validateBackoff(pluginId, job.options?.backoff),
 					removeOnComplete: job.options?.removeOnComplete,
 					removeOnFail: job.options?.removeOnFail,
 					schedule: job.schedule?.cron ? { cron: job.schedule.cron, data: job.schedule.data } : undefined,

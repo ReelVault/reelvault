@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { inArray } from "drizzle-orm";
+import type { PluginJobDefinition } from "@reelvault/sdk/plugin";
+import { eq, inArray } from "drizzle-orm";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerOperationsService } from "@/workers/core/worker-operations.service";
@@ -79,6 +80,49 @@ describe("plugin job name validation", () => {
 			category: "validation",
 			code: "plugin.job_name_required",
 		});
+	});
+});
+
+describe("plugin job backoff registration", () => {
+	test("refuses to register a job whose backoff type is unknown and registers nothing", async () => {
+		const job = {
+			name: "bogus-backoff",
+			handler: async () => undefined,
+			options: { backoff: { type: "bogus", delayMs: 1_000 } },
+		} as unknown as PluginJobDefinition;
+
+		await expect(pluginJobsService.register("org.reelvault.backoff", [job])).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.job_options_invalid",
+		});
+		expect(workerService.getDefinitions().find((candidate) => candidate.id === "org.reelvault.backoff:bogus-backoff")).toBeUndefined();
+	});
+
+	test("refuses to register a job whose backoff delay is NaN and registers nothing", async () => {
+		await expect(
+			pluginJobsService.register("org.reelvault.backoff", [
+				{ name: "nan-backoff", handler: async () => undefined, options: { backoff: { type: "fixed", delayMs: Number.NaN } } },
+			]),
+		).rejects.toMatchObject({ category: "validation", code: "plugin.job_options_invalid" });
+		expect(workerService.getDefinitions().find((candidate) => candidate.id === "org.reelvault.backoff:nan-backoff")).toBeUndefined();
+	});
+
+	test("stores a registered backoff normalized and applies it to an enqueue without options", async () => {
+		const names = await pluginJobsService.register("org.reelvault.backoff-ok", [
+			{ name: "retry", handler: async () => undefined, options: { backoff: { type: "exponential", delayMs: 1500.9 } } },
+		]);
+		registered.push(names);
+
+		const definition = workerService.getDefinitions().find((candidate) => candidate.id === names[0]);
+		expect(definition?.backoff).toEqual({ type: "exponential", delayMs: 1500 });
+
+		const handle = await pluginJobsService.enqueue("org.reelvault.backoff-ok", "retry", {});
+		const [row] = await client()
+			.select({ backoffType: schema.workerJobs.backoffType, backoffDelayMs: schema.workerJobs.backoffDelayMs })
+			.from(schema.workerJobs)
+			.where(eq(schema.workerJobs.id, handle.id));
+
+		expect(row).toEqual({ backoffType: "exponential", backoffDelayMs: 1500 });
 	});
 });
 

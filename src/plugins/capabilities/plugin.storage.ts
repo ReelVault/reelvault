@@ -21,7 +21,11 @@ class PluginStorageService {
 	readonly serviceName = "PluginStorageService";
 	readonly logger = createLogger("PluginStorageService");
 
-	/** Serializes read-modify-write per (plugin, key) so concurrent updates cannot lose writes. */
+	/**
+	 * Serializes every write per (plugin, key): update's read-modify-write as
+	 * well as set/delete racing it, so concurrent writes cannot lose writes
+	 * or resurrect a deleted key.
+	 */
 	private readonly updateMutex = new KeyedMutex();
 
 	async get(pluginId: string, key: string): Promise<unknown> {
@@ -36,7 +40,9 @@ class PluginStorageService {
 		assertStorageKey(key);
 		const serialized = serializeStorageValue(value);
 
-		await this.persistSerialized({ pluginId, key, serialized, maxBytes, currentValue: undefined, hasCurrentValue: false });
+		await this.updateMutex.runExclusive(`${pluginId}:${key}`, async () => {
+			await this.persistSerialized({ pluginId, key, serialized, maxBytes, currentValue: undefined, hasCurrentValue: false });
+		});
 	}
 
 	async update(pluginId: string, key: string, updater: (current: unknown) => unknown, maxBytes?: number): Promise<unknown> {
@@ -63,9 +69,11 @@ class PluginStorageService {
 	async delete(pluginId: string, key: string): Promise<void> {
 		assertStorageKey(key);
 
-		await withPluginStorageQuota(pluginId, async () => {
-			await pluginStorageData.delete(pluginId, key);
-			invalidatePluginStorageBytes(pluginId);
+		await this.updateMutex.runExclusive(`${pluginId}:${key}`, async () => {
+			await withPluginStorageQuota(pluginId, async () => {
+				await pluginStorageData.delete(pluginId, key);
+				invalidatePluginStorageBytes(pluginId);
+			});
 		});
 	}
 

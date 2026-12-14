@@ -1,9 +1,44 @@
-import type { CreateMediaMarker, MediaMarker } from "@reelvault/sdk/common";
+import { type CreateMediaMarker, type MediaMarker, mediaMarkerTypes } from "@reelvault/sdk/common";
 import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.mapper";
 import { pluginMarkerData, pluginMediaData } from "@/services/plugins/plugin-data.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertExists, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { isRecord } from "@/utils/types/type.utils";
+
+/**
+ * A JS plugin can hand markers outside the TS types — the database enum is
+ * TS-only, so an unknown type or a non-finite/inverted range would be stored
+ * and handed back to clients verbatim. Refuse it here instead.
+ */
+function assertValidMarkers(pluginId: string, markers: readonly CreateMediaMarker[]): void {
+	const candidate: unknown = markers;
+	if (!Array.isArray(candidate)) {
+		throw new DomainError("validation", `Plugin '${pluginId}' markers must be an array`, {
+			code: "plugin.marker_invalid",
+			params: { plugin: pluginId },
+		});
+	}
+
+	for (const marker of markers) {
+		if (!isRecord(marker)) {
+			throw new DomainError("validation", `Plugin '${pluginId}' marker is invalid`, {
+				code: "plugin.marker_invalid",
+				params: { plugin: pluginId },
+			});
+		}
+
+		if (
+			!(mediaMarkerTypes.includes(marker.type) && Number.isFinite(marker.startSeconds) && Number.isFinite(marker.endSeconds)) ||
+			marker.endSeconds < marker.startSeconds
+		) {
+			throw new DomainError("validation", `Plugin '${pluginId}' marker is invalid`, {
+				code: "plugin.marker_invalid",
+				params: { plugin: pluginId, type: marker.type },
+			});
+		}
+	}
+}
 
 export const pluginMarkersService = {
 	serviceName: "PluginMarkersService",
@@ -18,6 +53,8 @@ export const pluginMarkersService = {
 	},
 
 	async setMarkers(pluginId: string, mediaFileId: string, markers: readonly CreateMediaMarker[]): Promise<MediaMarker[]> {
+		assertValidMarkers(pluginId, markers);
+
 		const mediaFileExists = await pluginMediaData.isExists({ primaryId: mediaFileId });
 		assertExists(
 			mediaFileExists,

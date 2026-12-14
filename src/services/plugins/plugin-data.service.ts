@@ -39,6 +39,7 @@ export const pluginStorageData = {
 export const pluginBlobData = {
 	transaction: async <T>(callback: (tx: DatabaseTransaction) => Promise<T>): Promise<T> => await databaseFactory.transaction(callback),
 	findEntry: (...args: Parameters<typeof pluginBlobsRepository.find>) => pluginBlobsRepository.find(...args),
+	findByStorageKey: (...args: Parameters<typeof pluginBlobsRepository.findByStorageKey>) => pluginBlobsRepository.findByStorageKey(...args),
 	set: (...args: Parameters<typeof pluginBlobsRepository.set>) => pluginBlobsRepository.set(...args),
 	delete: (...args: Parameters<typeof pluginBlobsRepository.delete>) => pluginBlobsRepository.delete(...args),
 	findByPlugin: (...args: Parameters<typeof pluginBlobsRepository.findByPlugin>) => pluginBlobsRepository.findByPlugin(...args),

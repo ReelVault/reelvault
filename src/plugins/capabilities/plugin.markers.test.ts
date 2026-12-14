@@ -68,6 +68,12 @@ function nextMarkersUpdate(): Promise<PluginEventMap["media.markers.updated"]> {
 	});
 }
 
+const seededMarkers = [
+	{ label: "Manual intro", pluginId: null },
+	{ label: "Old intro", pluginId: "intro-skipper" },
+	{ label: "Recap credits", pluginId: "recap" },
+];
+
 const introSkipperMarkers = [
 	{ type: "intro", startSeconds: 15.5, endSeconds: 90, label: "Opening" },
 	{ type: "credits", startSeconds: 1400, endSeconds: 1460, label: "End Credits" },
@@ -92,6 +98,39 @@ describe("PluginMarkersService.setMarkers", () => {
 			{ label: "Opening", pluginId: "intro-skipper" },
 			{ label: "Recap credits", pluginId: "recap" },
 		]);
+	});
+
+	test("refuses to store a marker whose type is not a known marker type and keeps the stored markers", async () => {
+		await seedMarkers();
+
+		await expect(
+			pluginMarkersService.setMarkers("intro-skipper", "mf-1", [
+				{ type: "bogus" as never, startSeconds: 0, endSeconds: 10, label: "Bogus" },
+			]),
+		).rejects.toMatchObject({ category: "validation", code: "plugin.marker_invalid" });
+
+		expect(await storedMarkers()).toEqual(seededMarkers);
+	});
+
+	test("refuses to store a null marker entry and keeps the stored markers", async () => {
+		await seedMarkers();
+
+		await expect(pluginMarkersService.setMarkers("intro-skipper", "mf-1", [null] as never)).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.marker_invalid",
+		});
+
+		expect(await storedMarkers()).toEqual(seededMarkers);
+	});
+
+	test("refuses to store a marker that ends before it starts and keeps the stored markers", async () => {
+		await seedMarkers();
+
+		await expect(
+			pluginMarkersService.setMarkers("intro-skipper", "mf-1", [{ type: "intro", startSeconds: 30, endSeconds: 10, label: "Inverted" }]),
+		).rejects.toMatchObject({ category: "validation", code: "plugin.marker_invalid" });
+
+		expect(await storedMarkers()).toEqual(seededMarkers);
 	});
 
 	test("publishes media.markers.updated with the number of saved markers", async () => {
