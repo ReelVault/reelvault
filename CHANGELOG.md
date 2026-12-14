@@ -141,6 +141,60 @@
 
 ### Fixes
 
+- **A shared cached response no longer leaks mutations between callers** — the leader's response is copied before its headers are shared.
+- **Cross-origin redirects no longer receive credentials** — the Authorization and Cookie headers are stripped by allowlist when a request follows a redirect to another origin.
+- **An undecryptable backup secret is refused instead of resealed** — re-encrypting a secret that cannot be decrypted now fails with an error instead of overwriting it.
+- **S3 backup listings page through every entry** — each page is capped, so a large bucket no longer truncates the listing or buffers it whole.
+- **A dropped frame can no longer make a realtime resync look complete** — the replay index rolls back instead of reporting completion after a trimmed buffer.
+- **A scanner prunes only roots that scanned completely** — a partially scanned root keeps its files instead of being treated as deleted.
+- **A failed heartbeat flush at shutdown is reported** — the shutdown no longer resolves as if the last flush succeeded.
+- **A failed watcher scan enqueue is retried** — the watcher restores its burst budget with backoff and retries after a failed enqueue.
+- **The secrets file is written atomically** — the config is written to a temporary file, synced, and renamed, so an interrupted write cannot leave a truncated file.
+- **Unpersisted terminal worker outcomes are kept** — a failed terminal write is requeued with backoff instead of being dropped.
+- **SFTP backup listings are bounded** — the accumulated output is capped and the process is killed past the cap.
+- **A playback session keeps the network profile it started on** — a later profile switch no longer moves a running session to another network profile.
+- **Realtime connections that arrive during shutdown are refused** instead of being registered into a closing service.
+- **Notification digest and queue windows are kept apart** — the daily quota, digest, and retry windows no longer share one counter.
+- **Coalesced notification keys are forgotten when delivery fails** — a failed delivery no longer swallows the next notification with the same key.
+- **S3 backups refuse redirects** — a 3xx answer from the S3 endpoint is treated as a failed target instead of being followed.
+- **Every vetted address is tried** before a request gives up, instead of failing on the first unreachable one.
+- **A video stream requires a video codec** — a stream declared as video without one is rejected instead of being written inconsistently.
+- **Released migrations are hashed and one unreleased migration is allowed** — an edited released migration is detected by hash, and the newest migration may still change.
+- **Stream bitrates are summed when the container has none** — the total bitrate falls back to the sum of the stream bitrates.
+- **HDR passthrough lifts only the 10-bit gate** — other bit-depth limits are unchanged.
+- **A v2 plugin with no declared hosts is denied** instead of being granted access everywhere.
+- **A failed systemd-notify counts as a missed heartbeat** — the watchdog backoff now reacts to a failed send.
+- **Sessions and push devices are revoked in one transaction** — a failure while removing the devices no longer leaves sessions deleted with the cache still serving them.
+- **The server waits for an in-flight heartbeat before --stopping** so systemd receives the stopping notification in order.
+- **Shutdown is rechecked after awaited snapshot work** so no snapshot or alert is written once shutdown began.
+- **Download retention sweeps stop before the database closes** and the shutdown awaits them.
+- **After a password change, sessions end even when removing push devices fails** — the cleanup runs unconditionally and the device error is still reported.
+- **Disk status reads are bounded in monitoring and health** — a slow or dead filesystem is reported as unavailable instead of stalling.
+- **Worker queue metrics are omitted when their source fails** instead of reporting an empty queue.
+- **The filter cache never serves a value from a stale generation** — a blocking reader gets the value computed after the write it raced with.
+- **The watchdog backoff is capped at the watchdog window** so the next heartbeat is never planned past the deadline.
+- **A stale artifact record is deleted only after its files are gone** — a failed file removal keeps the record so the next scan retries it.
+- **The artifacts storage budget and the update installer's free-space check bound their volume readings** so a dead mount reads as unavailable.
+- **The shared rate limiter keeps one overflow bucket per window length** instead of inheriting another route's window, and a budget below one request is refused without spending a bucket.
+- **Metrics scrapes cache the latest backup summary** for a minute and bound the read instead of listing the backups folder every time.
+- **Database factory shutdown is idempotent** and a failed close can be retried.
+- **Chunked library icon uploads are accepted** like the other upload routes, still capped at 256 KiB.
+- **Backup folder reads are bounded** so an unavailable backups directory answers an error instead of waiting forever.
+- **Directory creation is bounded** so a dead mount surfaces a failure instead of hanging every operation that creates a folder.
+- **One failing connection check no longer stops the realtime revalidation** — that connection is closed for reauthentication and the rest are checked.
+- **The restore marker read is bounded on boot** — an unreadable marker is skipped with a warning instead of hanging startup.
+- **Abandoned backup upload staging files are swept during rotation** once they are older than a day.
+- **A subtitle record is kept when its renditions were not removed** so the files are not orphaned.
+- **The realtime message bucket is reset when a connection closes**, and a refused registration keeps no client state, so a churned connection cannot exhaust the limiter.
+- **The manifest status cache expires and a deleted backup is forgotten** so a replaced file cannot keep a stale valid badge.
+- **The write queue rejects queued writes on shutdown** instead of hanging until the shutdown timeout, and a transaction client used after its scope closed goes back through the queue.
+
+### Performance
+
+- **A backup is verified once before restoring** — the restore fingerprint reuses the digest from the fresh inspection instead of hashing the file again.
+- **Finding the backup to restore no longer reads every retained backup** first; only the selected backup is verified.
+- **Catalog title search uses the trigram index** instead of scanning every row, so substring searches stay fast as the catalog grows.
+
 - **Library statistics no longer stall the server while counting paths** — a multi-path library's per-path counts are now tallied in small time slices, so other requests keep answering while a cold aggregation runs; the totals are unchanged.
 - **Cancelled subtitle extraction no longer reports an error** — when a client disconnects or the server shuts down mid-extraction, the track still fails as before but is logged as cancelled instead of as an extraction error.
 - **Disconnected image requests no longer report an error** — an image request abandoned while waiting for an encode slot now settles as a cancellation instead of a service error; the disconnected client still gets the same answer.
