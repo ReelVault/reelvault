@@ -35,6 +35,8 @@ the verdict.
 
 | 2026-12-14 | `src/api/routes/admin/database/admin-database.restore-confirmation.test.ts` (token flow cases) | `createBackupName` posted JSON `{}` to `POST /database/backups`, whose only body field is an uploaded file: creation answered 400 (`Expected kind 'File'` at `/file`), so every token-flow case failed before the restore logic ran | test bug: the helper sent a body shape the route schema refuses; the no-body create path (as in `admin-database.routes.test.ts`) is the intended call | `createBackupName` posts with no body; all restore assertions unchanged |
 
+| 2026-12-14 | `src/modules/subtitles/extract/subtitle-extractor.service.test.ts` (per-file budget case) | the new empty/non-WebVTT promotion refusal rejected the case's `x`/`y` filler bodies, which carried no WebVTT header a real FFmpeg WebVTT output always writes | test bug: the size filler was shaped to the old headerless promotion | filler bodies now carry the `WEBVTT` header at the same sizes; every budget assertion unchanged |
+
 ## Two-week window
 
 Started 2026-12-10. At the end: every row must carry a verdict, change-detector files are

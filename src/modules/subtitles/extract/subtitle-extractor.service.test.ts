@@ -310,6 +310,47 @@ describe("SubtitleExtractorService FFmpeg extraction", () => {
 		expect(await extractor.extractToVtt("sub-empty", "/media/movie.mkv", 2)).toBeNull();
 		expect(await tmpLeftovers()).toEqual([]);
 	});
+
+	test("keeps an empty output out of the cache and extracts again on the next request", async () => {
+		const { extractor, ffmpegCalls } = createExtractor({
+			runFfmpeg: async (args) => {
+				const outputPath = args.at(-1);
+				if (outputPath) await writeFile(outputPath, "", "utf8");
+
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+
+		expect(await extractor.extractToVtt("sub-empty-file", "/media/movie.mkv", 2)).toBeNull();
+		expect(await readdir(subtitlesDir)).not.toContain("sub-empty-file.vtt");
+		expect(await extractor.extractToVtt("sub-empty-file", "/media/movie.mkv", 2)).toBeNull();
+		expect(ffmpegCalls).toHaveLength(2);
+		expect(await tmpLeftovers()).toEqual([]);
+	});
+
+	test("keeps a non-WebVTT output out of the cache", async () => {
+		const { extractor } = createExtractor({
+			runFfmpeg: async (args) => {
+				const outputPath = args.at(-1);
+				if (outputPath) await writeFile(outputPath, "not a subtitle track", "utf8");
+
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+
+		expect(await extractor.extractToVtt("sub-garbage", "/media/movie.mkv", 2)).toBeNull();
+		expect(await readdir(subtitlesDir)).not.toContain("sub-garbage.vtt");
+		expect(await tmpLeftovers()).toEqual([]);
+	});
+
+	test("refuses a non-integer stream index without spawning FFmpeg", async () => {
+		const { extractor, ffmpegCalls } = createExtractor();
+
+		expect(await extractor.extractToVtt("sub-nan", "/media/movie.mkv", Number.NaN)).toBeNull();
+		expect(await extractor.extractToVtt("sub-infinity", "/media/movie.mkv", Number.POSITIVE_INFINITY)).toBeNull();
+		expect(await extractor.extractToVtt("sub-fraction", "/media/movie.mkv", 1.5)).toBeNull();
+		expect(ffmpegCalls).toHaveLength(0);
+	});
 });
 
 describe("SubtitleExtractorService batched extraction", () => {
@@ -440,6 +481,26 @@ describe("SubtitleExtractorService larger batches", () => {
 		expect(await readFile(join(subtitlesDir, "good-a.vtt"), "utf8")).toBe("WEBVTT\n\nfirst");
 		expect(await readFile(join(subtitlesDir, "good-c.vtt"), "utf8")).toBe("WEBVTT\n\nthird");
 		expect(await readdir(subtitlesDir)).not.toContain("bad.vtt");
+		expect(await tmpLeftovers()).toEqual([]);
+	});
+
+	test("a non-integer stream index in a batch fails only its track", async () => {
+		const { extractor, ffmpegCalls } = createExtractor();
+
+		const results = await extractor.extractBatchToVtt("/media/movie.mkv", [
+			{ subtitleId: "track-nan", streamIndex: Number.NaN },
+			{ subtitleId: "track-good", streamIndex: 3 },
+		]);
+
+		expect(results.map(({ subtitleId, status }) => ({ subtitleId, status }))).toEqual([
+			{ subtitleId: "track-nan", status: "failed" },
+			{ subtitleId: "track-good", status: "extracted" },
+		]);
+		const args = ffmpegCalls[0];
+		if (!args) throw new Error("FFmpeg argv should be captured");
+		expect(args).toContain("0:3");
+		expect(args.join(" ")).not.toContain("NaN");
+		expect(await readFile(join(subtitlesDir, "track-good.vtt"), "utf8")).toBe(WEBVTT_BODY);
 		expect(await tmpLeftovers()).toEqual([]);
 	});
 });
@@ -675,7 +736,7 @@ describe("SubtitleExtractorService output limits", () => {
 			maxOutputBytesPerStream: 1024,
 			maxOutputBytesPerFile: 1500,
 			runFfmpeg: async (args) => {
-				await writeWebVttOutputs(args, ["x".repeat(900), "y".repeat(900), "WEBVTT\n\nthird"]);
+				await writeWebVttOutputs(args, [`WEBVTT\n\n${"x".repeat(900)}`, `WEBVTT\n\n${"y".repeat(900)}`, "WEBVTT\n\nthird"]);
 
 				return { exitCode: 0, stderr: "" };
 			},

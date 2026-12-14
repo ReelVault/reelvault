@@ -9,6 +9,7 @@ import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import type { SubtitleContent } from "@/modules/subtitles/content/subtitle-content.resolver";
 import { subtitleVttPath } from "@/modules/subtitles/files/subtitle-path.utils";
 import type { SubtitleManifestRendition } from "@/modules/subtitles/files/subtitle-storage.utils";
+import { detectSubtitleText } from "@/modules/subtitles/files/subtitle-upload.utils";
 import {
 	adoptCachedSubtitleVttFromContext,
 	createSubtitleAdoptionContext,
@@ -73,6 +74,9 @@ const MAX_OUTPUT_BYTES_PER_STREAM = 32 * MIB;
 const MAX_OUTPUT_BYTES_PER_FILE = 4 * MAX_OUTPUT_BYTES_PER_STREAM;
 /** How often temp outputs are measured while FFmpeg runs, so an over-cap process is aborted promptly. */
 const OUTPUT_SIZE_POLL_MS = 100;
+/** Head bytes sniffed before a finished output may be promoted into the cache. */
+const OUTPUT_SNIFF_BYTES = 8 * 1024;
+const OUTPUT_SNIFF_DECODER = new TextDecoder();
 
 type OutputLimitReason = "output_limit_exceeded" | "total_output_limit_exceeded";
 
@@ -218,7 +222,7 @@ export class SubtitleExtractorService {
 	): Promise<SubtitleContent | null> {
 		throwIfAborted(signal);
 
-		if (typeof streamIndex !== "number" || streamIndex < 0) {
+		if (typeof streamIndex !== "number" || !Number.isInteger(streamIndex) || streamIndex < 0) {
 			this.logger.warn("Invalid stream index for embedded subtitle extraction", { subtitleId, streamIndex });
 
 			return null;
@@ -255,7 +259,7 @@ export class SubtitleExtractorService {
 		const batch = createExtractionBatchContext(this.dependencies, mediaFilePath);
 
 		for (const track of tracks) {
-			if (typeof track.streamIndex !== "number" || track.streamIndex < 0) {
+			if (!Number.isInteger(track.streamIndex) || track.streamIndex < 0) {
 				this.logger.warn("Invalid stream index for embedded subtitle extraction", {
 					subtitleId: track.subtitleId,
 					streamIndex: track.streamIndex,
@@ -475,6 +479,12 @@ export class SubtitleExtractorService {
 		if (renditions.length > 0) await writeSubtitleCacheManifest(mediaFilePath, renditions, manifestContext);
 	}
 
+	/**
+	 * Promotes finished temp outputs into the cache. An empty output, or one
+	 * whose head is not WebVTT text, is refused without a size reason: promoted
+	 * into the cache it would be served as a successful extraction forever, so
+	 * the next request must extract again instead.
+	 */
 	private async promoteFinishedOutputs(
 		outputs: readonly ExtractionOutput[],
 		maxBytesPerStream: number,
@@ -517,6 +527,16 @@ export class SubtitleExtractorService {
 					maxBytesPerFile,
 				});
 				results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId, "total_output_limit_exceeded"));
+				continue;
+			}
+
+			const head = OUTPUT_SNIFF_DECODER.decode(await file(output.tempFilePath).slice(0, OUTPUT_SNIFF_BYTES).bytes());
+			if (detectSubtitleText(head) !== "vtt") {
+				this.logger.warn("Extracted subtitle output is not WebVTT and is refused", {
+					subtitleId: output.track.subtitleId,
+					size: stats.size,
+				});
+				results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId));
 				continue;
 			}
 
