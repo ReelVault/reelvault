@@ -1,7 +1,10 @@
 import { basename, dirname, join, resolve } from "node:path";
 import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
 import { getFileStats, readFile, writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
+
+const logger = createLogger("PluginLockfileStore");
 
 export const LOCKFILE_NAME = "plugins.lock.json";
 const LOCKFILE_VERSION = 1;
@@ -81,8 +84,19 @@ export class PluginLockfileStore {
 	}
 
 	async write(lockfile: PluginLockfile): Promise<void> {
+		const content = `${JSON.stringify(lockfile, null, 2)}\n`;
 		try {
-			await writeFileAtomic(this.lockfilePath(), `${JSON.stringify(lockfile, null, 2)}\n`, { durable: true });
+			await writeFileAtomic(this.lockfilePath(), content, { durable: true });
+		} catch (error) {
+			// The rename inside the durable write is its commit point: syncing the containing
+			// directory afterwards can still throw (EIO, EMFILE) although the new content has
+			// already landed. Verify what is on disk instead of assuming "threw" means "did
+			// not land" — the installer's compensations restore packages against the lockfile,
+			// so treating a landed write as failed would undo them against the stored record.
+			const landed = await readFile(this.lockfilePath(), "utf8").catch(() => null);
+			if (landed !== content) throw error;
+
+			logger.warn("Lockfile reached disk but its directory could not be synced; treating the write as landed", { error });
 		} finally {
 			// The next read takes the file from disk again — also when this write failed before
 			// landing, so the cache can never describe a write the disk does not have.

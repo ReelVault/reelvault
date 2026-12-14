@@ -33,7 +33,7 @@ let discardSequence = 0;
  * Renames a doomed tree into `.update-discard/` under a unique name and deletes it asynchronously. The rename is
  * a single syscall, so a swap that runs while the server is serving never waits for a recursive delete — the
  * systemd watchdog heartbeat keeps beating on the same event loop. The unique name cannot collide with the
- * fixed-name discards a rollback creates. If the process stops before the detached delete finishes, the tree
+ * discards an earlier swap or rollback in the same process set aside. If the process stops before the detached delete finishes, the tree
  * stays under `.update-discard/` and the next boot removes it with the other stale update scratch.
  */
 function discardTree(root: string, source: string, label: string): void {
@@ -47,6 +47,100 @@ function discardTree(root: string, source: string, label: string): void {
 
 function discardTreeIfPresent(root: string, source: string, label: string): void {
 	if (existsSync(source)) discardTree(root, source, label);
+}
+
+/** Moves each live tree of the component into `.previous/`, recording the names actually moved. */
+function moveLiveSetAside(input: {
+	root: string;
+	previous: string;
+	stagedDir: string;
+	component: UpdateComponent;
+	rename: (oldPath: string, newPath: string) => void;
+	movedAside: string[];
+}): void {
+	for (const name of componentNames(input.component)) {
+		const source = join(input.root, name);
+		if (!existsSync(source)) continue;
+		if (name === "bin" && !existsSync(join(input.stagedDir, name))) continue;
+
+		// A new update supersedes the previous rollback point: move the destination
+		// to the discard area first, otherwise POSIX rename fails with ENOTEMPTY once
+		// `.previous/<name>` exists from an earlier update. The rename is a single
+		// syscall; the discarded tree is deleted asynchronously.
+		discardTreeIfPresent(input.root, join(input.previous, name), name);
+		input.rename(source, join(input.previous, name));
+		input.movedAside.push(name);
+	}
+}
+
+/** Moves the staged trees of the component into the install root, recording the names actually moved. */
+function moveReleaseIn(input: {
+	root: string;
+	stagedDir: string;
+	component: UpdateComponent;
+	rename: (oldPath: string, newPath: string) => void;
+	moved: string[];
+}): void {
+	for (const name of componentNames(input.component)) {
+		const source = join(input.stagedDir, name);
+		if (!existsSync(source)) continue;
+		input.rename(source, join(input.root, name));
+		input.moved.push(name);
+	}
+}
+
+/**
+ * Puts the named trees back from `.previous/` into the install root, each in its own attempt:
+ * a failed rename neither skips the remaining trees nor replaces the error that sent the swap
+ * here. Returns every failure so the caller can keep the original error as the cause.
+ */
+function restorePreviousSet(root: string, previous: string, names: readonly string[]): unknown[] {
+	const failures: unknown[] = [];
+	for (const name of names) {
+		const backup = join(previous, name);
+		if (!existsSync(backup)) continue;
+		try {
+			renameSync(backup, join(root, name));
+		} catch (restoreError) {
+			failures.push(restoreError);
+		}
+	}
+
+	return failures;
+}
+
+/** Discards the named trees from the install root through the discard area; every failure is collected. */
+function discardMovedTrees(root: string, names: readonly string[]): unknown[] {
+	const failures: unknown[] = [];
+	for (const name of names) {
+		const source = join(root, name);
+		if (!existsSync(source)) continue;
+		try {
+			discardTree(root, source, name);
+		} catch (restoreError) {
+			failures.push(restoreError);
+		}
+	}
+
+	return failures;
+}
+
+/** Removes a version marker written for a swap being undone; the failure, if any, is returned for collection. */
+function removeMarkerIfPresent(markerPath: string): unknown[] {
+	try {
+		if (existsSync(markerPath)) unlinkSync(markerPath);
+
+		return [];
+	} catch (error) {
+		return [error];
+	}
+}
+
+/** Rethrows the swap failure, or bundles it as the cause of every restore failure that followed it. */
+function throwWithRestoreFailures(failures: readonly unknown[], message: string, cause: unknown): never {
+	if (failures.length > 0) throw new AggregateError(failures, message, { cause });
+
+	throw cause;
 }
 
 /**
@@ -65,49 +159,35 @@ export function swapIntoPlace(
 	const previous = join(root, PREVIOUS_DIR);
 	mkdirSync(previous, { recursive: true });
 
+	const markerPath = join(previous, componentMarkerName(component));
 	const movedAside: string[] = [];
 	try {
-		for (const name of componentNames(component)) {
-			const source = join(root, name);
-			if (!existsSync(source)) continue;
-			if (name === "bin" && !existsSync(join(stagedDir, name))) continue;
-
-			// A new update supersedes the previous rollback point: move the destination
-			// to the discard area first, otherwise POSIX rename fails with ENOTEMPTY once
-			// `.previous/<name>` exists from an earlier update. The rename is a single
-			// syscall; the discarded tree is deleted asynchronously.
-			discardTreeIfPresent(root, join(previous, name), name);
-			rename(source, join(previous, name));
-			movedAside.push(name);
-		}
+		// The marker is written before the live set moves: its content is the version being
+		// replaced, known up front, so a failure to write it leaves the install root untouched
+		// instead of without its server files.
+		writeFileSync(markerPath, replacedVersion);
+		moveLiveSetAside({ root, previous, stagedDir, component, rename, movedAside });
 	} catch (error) {
 		// A live file that could not be moved aside leaves the others already moved: put them back.
-		for (const name of movedAside) renameSync(join(previous, name), join(root, name));
-
-		throw error;
+		// The marker written for this attempt is removed so a restored root has no phantom
+		// rollback point.
+		const restoreFailures = [...restorePreviousSet(root, previous, movedAside), ...removeMarkerIfPresent(markerPath)];
+		throwWithRestoreFailures(restoreFailures, "Restoring the previous set after a failed update also failed", error);
 	}
-	writeFileSync(join(previous, componentMarkerName(component)), replacedVersion);
 
 	const moved: string[] = [];
 	try {
-		for (const name of componentNames(component)) {
-			const source = join(stagedDir, name);
-			if (!existsSync(source)) continue;
-			rename(source, join(root, name));
-			moved.push(name);
-		}
+		moveReleaseIn({ root, stagedDir, component, rename, moved });
 	} catch (error) {
 		// A failure mid-swap must not leave the install root without its server. The partly
 		// moved-in release trees are renamed to the discard area (single syscalls) so the
 		// previous set can be put back at once; their deletion runs asynchronously.
-		for (const name of moved) discardTree(root, join(root, name), name);
-
-		for (const name of componentNames(component)) {
-			const backup = join(previous, name);
-			if (existsSync(backup)) renameSync(backup, join(root, name));
-		}
-
-		throw error;
+		const restoreFailures = [
+			...discardMovedTrees(root, moved),
+			...restorePreviousSet(root, previous, componentNames(component)),
+			...removeMarkerIfPresent(markerPath),
+		];
+		throwWithRestoreFailures(restoreFailures, "Restoring the previous set after a failed update also failed", error);
 	}
 }
 
@@ -120,20 +200,30 @@ export function swapWebDirectory(root: string, extractedDir: string, replacedVer
 	mkdirSync(previous, { recursive: true });
 
 	const current = join(root, "web");
-	if (existsSync(current)) {
-		// Same as the server swap: the latest update owns the rollback slot, and the
-		// superseded snapshot is discarded by rename, deleted asynchronously.
-		discardTreeIfPresent(root, join(previous, "web"), "web");
-		renameSync(current, join(previous, "web"));
-	}
-	writeFileSync(join(previous, componentMarkerName("web")), replacedVersion);
-
+	const backup = join(previous, "web");
+	const markerPath = join(previous, componentMarkerName("web"));
+	let movedAside = false;
 	try {
+		// The marker is written before the live dist moves aside, exactly as in the server
+		// swap, so a failure to write it cannot leave the root without its web directory.
+		writeFileSync(markerPath, replacedVersion);
+		if (existsSync(current)) {
+			// Same as the server swap: the latest update owns the rollback slot, and the
+			// superseded snapshot is discarded by rename, deleted asynchronously.
+			discardTreeIfPresent(root, backup, "web");
+			renameSync(current, backup);
+			movedAside = true;
+		}
 		renameSync(extractedDir, current);
 	} catch (error) {
-		const backup = join(previous, "web");
-		if (existsSync(backup)) renameSync(backup, current);
-		throw error;
+		// Put the previous dist back when it was moved aside. The marker written for this
+		// attempt goes away with the restore, so no phantom rollback point survives.
+		const restoreFailures = [
+			...(movedAside ? discardMovedTrees(root, ["web"]) : []),
+			...(movedAside ? restorePreviousSet(root, previous, ["web"]) : []),
+			...removeMarkerIfPresent(markerPath),
+		];
+		throwWithRestoreFailures(restoreFailures, "Restoring the previous web dist after a failed update also failed", error);
 	}
 }
 
@@ -141,12 +231,13 @@ export function swapWebDirectory(root: string, extractedDir: string, replacedVer
 export function swapBackFromPrevious(root: string, component: UpdateComponent): string {
 	const previous = join(root, PREVIOUS_DIR);
 	const restoredVersion = readPreviousVersion(root, component);
-	const discard = join(root, DISCARD_DIR);
-	mkdirSync(discard, { recursive: true });
 
 	for (const name of componentNames(component)) {
 		const current = join(root, name);
-		if (existsSync(current)) renameSync(current, join(discard, name));
+		// The displaced version goes through discardTree like every other discard: a unique
+		// name plus asynchronous deletion, so a second rollback in the same process cannot
+		// collide with the copy this rollback set aside.
+		if (existsSync(current)) discardTree(root, current, name);
 
 		const backup = join(previous, name);
 		if (existsSync(backup)) renameSync(backup, join(root, name));

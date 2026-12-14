@@ -141,7 +141,18 @@ export class PluginInstaller {
 				isUpgrade,
 			});
 		} catch (error) {
-			await removeTree(stagingDirectory);
+			const cleanupFailures: unknown[] = [];
+			try {
+				await removeTree(stagingDirectory);
+			} catch (cleanupError) {
+				cleanupFailures.push(cleanupError);
+			}
+			if (cleanupFailures.length > 0) {
+				throw new AggregateError(cleanupFailures, "Installing the plugin failed and removing its staged copy also failed", {
+					cause: error,
+				});
+			}
+
 			throw error;
 		}
 	}
@@ -178,16 +189,42 @@ export class PluginInstaller {
 		try {
 			await this.lockfileStore.writeRecord(manifest.id, record, { replace: existingRecord !== undefined });
 		} catch (error) {
-			await removeTree(targetDirectory);
-			if (backupDirectory) await rename(backupDirectory, targetDirectory);
+			// Both restore steps are attempted independently: a failed removal of the new
+			// package must not skip putting the replaced one back, and neither failure may
+			// mask the record write that sent the install here.
+			const restoreFailures: unknown[] = [];
+			try {
+				await removeTree(targetDirectory);
+			} catch (restoreError) {
+				restoreFailures.push(restoreError);
+			}
+			if (backupDirectory) {
+				try {
+					await rename(backupDirectory, targetDirectory);
+				} catch (restoreError) {
+					restoreFailures.push(restoreError);
+				}
+			}
+			if (restoreFailures.length > 0) {
+				throw new AggregateError(restoreFailures, "Recording the installed plugin failed and restoring the previous package also failed", {
+					cause: error,
+				});
+			}
 
 			throw error;
 		}
 
 		// Only the package this upgrade replaced is dropped: a second upgrade before the first is confirmed.
-		if (backupDirectory && !record.previous) await removeTree(backupDirectory);
-		if (previousRecord?.previous) await this.removeRollbackPoint(previousRecord.previous);
-		if (!isUpgrade) await discardConfigBackup(pluginsDirectory, manifest.id);
+		if (backupDirectory && !record.previous) {
+			await this.removeAfterCommit("Could not remove the replaced package after an upgrade", () => removeTree(backupDirectory));
+		}
+		if (previousRecord?.previous) {
+			const superseded = previousRecord.previous;
+			await this.removeAfterCommit("Could not remove the superseded rollback point", () => this.removeRollbackPoint(superseded));
+		}
+		if (!isUpgrade) {
+			await this.removeAfterCommit("Could not discard the config backup", () => discardConfigBackup(pluginsDirectory, manifest.id));
+		}
 
 		await this.removeDuplicateDirectories(manifest.id, targetName);
 
@@ -210,6 +247,20 @@ export class PluginInstaller {
 	/** Deletes the package an upgrade replaced, once its lockfile record no longer points at it. */
 	private async removeRollbackPoint(previous: { backupDirectory: string }): Promise<void> {
 		await removeTree(join(this.pluginsDirectory, previous.backupDirectory));
+	}
+
+	/**
+	 * Best-effort removal after the lockfile has committed. The operation already succeeded
+	 * on disk, so a cleanup failure is logged and left for the startup reconciliation sweep
+	 * instead of reporting the committed operation as failed (and, at the manager layer,
+	 * rolling back a plugin that is in fact installed and loaded).
+	 */
+	private async removeAfterCommit(description: string, remove: () => Promise<void>): Promise<void> {
+		try {
+			await remove();
+		} catch (error) {
+			logger.warn(description, { error });
+		}
 	}
 
 	/** Best-effort removal of other directories carrying the same plugin id. */
@@ -238,9 +289,11 @@ export class PluginInstaller {
 		const confirmed: InstalledPluginRecord = { ...record };
 		Reflect.deleteProperty(confirmed, "previous");
 		lockfile.plugins[pluginId] = confirmed;
-		// awaits: sequential — the lockfile stops referencing the backup before the backup is removed
 		await this.lockfileStore.write(lockfile);
-		await this.removeRollbackPoint(record.previous);
+		// The confirm has landed in the lockfile; removing the backup is cleanup the startup
+		// reconciliation finishes, so its failure must not report the loaded upgrade as failed.
+		const previous = record.previous;
+		await this.removeAfterCommit("Could not remove the confirmed rollback point", () => this.removeRollbackPoint(previous));
 
 		return true;
 	}
@@ -574,13 +627,34 @@ export class PluginInstaller {
 			await backupMutableConfig(staging, this.pluginsDirectory, pluginId);
 			await removeTree(staging);
 		} catch (error) {
-			if (moved && (await directoryExists(staging))) await rename(staging, directory);
-			await this.lockfileStore.write(lockfile);
+			// The restored record is written before the package is renamed back, and each step
+			// is attempted independently: startup recovery needs the record to put the staged
+			// package back, so a failed rename must neither skip the record nor mask the
+			// failure that sent the uninstall here.
+			const restoreFailures: unknown[] = [];
+			try {
+				await this.lockfileStore.write(lockfile);
+			} catch (restoreError) {
+				restoreFailures.push(restoreError);
+			}
+			try {
+				if (moved && (await directoryExists(staging))) await rename(staging, directory);
+			} catch (restoreError) {
+				restoreFailures.push(restoreError);
+			}
+			if (restoreFailures.length > 0) {
+				throw new AggregateError(restoreFailures, "Uninstalling the plugin failed and restoring its record and package also failed", {
+					cause: error,
+				});
+			}
 
 			throw error;
 		}
 
-		if (record.previous) await this.removeRollbackPoint(record.previous);
+		if (record.previous) {
+			const previous = record.previous;
+			await this.removeAfterCommit("Could not remove the uninstalled rollback point", () => this.removeRollbackPoint(previous));
+		}
 
 		return record;
 	}

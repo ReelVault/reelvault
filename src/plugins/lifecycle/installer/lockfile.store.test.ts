@@ -1,12 +1,32 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { utimesSync } from "node:fs";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, open, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { type InstalledPluginRecord, PluginLockfileStore } from "./lockfile.store";
 
 const temporaryDirectories: string[] = [];
+
+/**
+ * Makes the `failingSync`-th `FileHandle.sync` in this directory throw `failure`. A durable
+ * write syncs its temp file first and the containing directory second, so the count selects
+ * whether the failure lands before or after the rename. The probe handle only lends its
+ * prototype; FileHandle instances share it.
+ */
+async function failSyncNumber(directory: string, failingSync: number, failure: Error) {
+	const probe = await open(join(directory, "sync-probe"), "w");
+	const handlePrototype: Awaited<ReturnType<typeof open>> = Object.getPrototypeOf(probe);
+	await probe.close();
+	let syncs = 0;
+
+	return spyOn(handlePrototype, "sync").mockImplementation(() => {
+		syncs++;
+		if (syncs === failingSync) return Promise.reject(failure);
+
+		return Promise.resolve();
+	});
+}
 
 function createRecord(directory: string): InstalledPluginRecord {
 	return {
@@ -116,5 +136,51 @@ describe("PluginLockfileStore", () => {
 		expect(store.resolveInstalledDirectory("org.reelvault.a", createRecord("org.reelvault.a"))).toBe(
 			join(pluginsDirectory, "org.reelvault.a"),
 		);
+	});
+});
+
+describe("PluginLockfileStore: durable write sync failures", () => {
+	let pluginsDirectory: string;
+	let store: PluginLockfileStore;
+
+	beforeEach(async () => {
+		pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-lockfile-"));
+		temporaryDirectories.push(pluginsDirectory);
+		store = new PluginLockfileStore(pluginsDirectory);
+	});
+
+	test("a directory sync failure after the rename still lands the lockfile write", async () => {
+		const directorySyncFailure = Object.assign(new Error("EIO: input/output error"), { code: "EIO" });
+		// A durable write syncs the temp file first and its containing directory after the
+		// rename: failing the second sync (the directory) must not fail a write that landed.
+		const syncSpy = await failSyncNumber(pluginsDirectory, 2, directorySyncFailure);
+
+		try {
+			await store.write({ version: 1, plugins: { "org.reelvault.a": createRecord("org.reelvault.a") } });
+		} finally {
+			syncSpy.mockRestore();
+		}
+
+		await expect(store.read()).resolves.toEqual({
+			version: 1,
+			plugins: { "org.reelvault.a": createRecord("org.reelvault.a") },
+		});
+	});
+
+	test("a temp sync failure before the rename still rejects the lockfile write and keeps the old content", async () => {
+		await store.write({ version: 1, plugins: { "org.reelvault.a": createRecord("org.reelvault.a") } });
+		const tempSyncFailure = Object.assign(new Error("EIO: input/output error"), { code: "EIO" });
+		// Failing the first sync (the temp file, before the rename) means nothing landed.
+		const syncSpy = await failSyncNumber(pluginsDirectory, 1, tempSyncFailure);
+
+		try {
+			await expect(
+				store.write({ version: 1, plugins: { "org.reelvault.a": { ...createRecord("org.reelvault.a"), version: "2.0.0" } } }),
+			).rejects.toBe(tempSyncFailure);
+		} finally {
+			syncSpy.mockRestore();
+		}
+
+		await expect(store.read()).resolves.toMatchObject({ plugins: { "org.reelvault.a": { version: "1.0.0" } } });
 	});
 });

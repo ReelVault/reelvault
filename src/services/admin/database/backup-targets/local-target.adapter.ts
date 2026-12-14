@@ -3,12 +3,24 @@ import { join } from "node:path";
 import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils";
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
-import type { DomainError } from "@/utils/errors/domain.errors";
-import { withTempPath } from "@/utils/filesystem/file.utils";
+import { type DomainError, isMissingFile } from "@/utils/errors/domain.errors";
+import { statWithTimeout, withTempPath } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupReplication, LocalBackupTarget } from "./backup-targets.types";
 import { BACKUP_FILE_PATTERN, backupManifestName, selectBackupsToDelete, targetError } from "./backup-targets.utils";
+
+const logger = createLogger("LocalBackupTarget");
+
+/**
+ * An upload copies through `<backup>.<uuid>.tmp` (and its manifest twin) in this directory, and a
+ * copy takes seconds. A temp far older than a day belongs to a dead process, not a live upload —
+ * the same age gate the main backups directory sweeps its staging files with.
+ */
+const ABANDONED_COPY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const ABANDONED_COPY_PATTERN =
+	/^reelvault_backup_.+\.sqlite(?:\.manifest\.json)?\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 
 function verificationFailed(id: string): DomainError {
 	return targetError("backup.target_verification_failed", "Copied backup does not match its manifest", id);
@@ -72,9 +84,35 @@ export async function testLocal(target: LocalBackupTarget): Promise<void> {
 	}
 }
 
+/**
+ * Removes copies a dead process left mid-upload in the target directory. Each candidate is
+ * statted on its own: a fresh temp (a live upload in another process) is never touched, and one
+ * that cannot be statted or removed is logged and skipped.
+ */
+async function sweepAbandonedCopies(dir: string, entries: readonly string[]): Promise<void> {
+	for (const name of entries) {
+		if (!ABANDONED_COPY_PATTERN.test(name)) continue;
+
+		try {
+			const path = join(dir, name);
+			const stats = await statWithTimeout(path);
+			if (!stats.isFile()) continue;
+			if (Date.now() - stats.mtimeMs <= ABANDONED_COPY_MAX_AGE_MS) continue;
+
+			await unlink(path);
+			logger.info("Removed abandoned backup copy temp", { fileName: name });
+		} catch (error) {
+			if (isMissingFile(error)) continue;
+
+			logger.warn("Failed to remove abandoned backup copy temp", { fileName: name, error });
+		}
+	}
+}
+
 /** Prunes old copies in the target directory; the newest verified copy is always kept. */
 export async function applyLocalRetention(target: LocalBackupTarget): Promise<string[]> {
 	const entries = await readdir(target.dir).catch(() => [] as string[]);
+	await sweepAbandonedCopies(target.dir, entries);
 	const names = entries
 		.filter((name) => BACKUP_FILE_PATTERN.test(name))
 		.toSorted()

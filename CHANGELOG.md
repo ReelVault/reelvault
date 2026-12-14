@@ -225,6 +225,11 @@
 - **A plugin rollback that fails while saving its record can be retried without restarting the server** — a failed lockfile write no longer leaves the server believing the rollback already happened, so the previous version stays available to roll back to and the next record write cannot cement a version that never reached disk.
 - **An interrupted plugin uninstall restores the right package copy after a restart** — when an older set-aside copy of the same plugin is still in the plugins folder, startup puts back the newest copy instead of whichever the folder listing happens to return first.
 - **A successful plugin rollback is no longer reported as failed when the replaced copy cannot be removed** — the restored previous version loads right away, and removing the set-aside copy is finished by the startup cleanup instead.
+- **A successful plugin upgrade is no longer reported as failed when the replaced copy cannot be removed** — the new version loads and stays installed, and removing the old copy is finished by the startup cleanup instead. A successful uninstall likewise finishes removing the plugin's data instead of stopping at the leftover rollback copy.
+- **A plugin record that reached disk is no longer reported as a failed write** — when only the directory sync after the rename fails, the stored record stands, so a rollback cannot undo the packages against the record that is already saved.
+- **A second web rollback in the same server session works without a restart** — the copy displaced by the first rollback no longer blocks the second one.
+- **A failed version-marker write during a server update no longer leaves the install folder without server files** — the live set stays in place and the update can be retried.
+- **An interrupted backup copy to a local folder no longer leaves the database copy behind forever** — abandoned partial copies older than a day are removed by the target's retention.
 
 ### Performance
 

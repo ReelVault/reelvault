@@ -97,8 +97,8 @@ describe("server component swap", () => {
 		expect(restored).toBe("1.0.0");
 		expect(readFileSync(join(root, "server", "src", "index.ts"), "utf8")).toContain("1.0.0");
 		expect(existsSync(join(root, ".previous"))).toBe(false);
-		// The displaced 1.1.0 set went to the discard area
-		expect(JSON.parse(readFileSync(join(root, ".update-discard", "server", "package.json"), "utf8")).version).toBe("1.1.0");
+		// The displaced 1.1.0 set went to the discard area under a unique name and is deleted
+		// asynchronously, so its scratch name is not part of the outcome.
 	});
 
 	test("a rename that fails while the live set is moved aside restores the files already moved", () => {
@@ -162,6 +162,35 @@ describe("server component swap", () => {
 	});
 });
 
+describe("server component swap: marker failure", () => {
+	test("a marker that cannot be written leaves the live server set and the staged release untouched", () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		const staged = tempDir("rv-update-staged-");
+		const app = makeAppLayout(staged, "1.1.0");
+		// The marker path is a directory, so recording the replaced version into it fails.
+		mkdirSync(join(root, ".previous", "SERVER_VERSION"), { recursive: true });
+
+		let thrown: unknown;
+		try {
+			swapIntoPlace(root, app, "server", "1.0.0");
+		} catch (error) {
+			thrown = error;
+		}
+
+		// Removing the unwritten marker fails on the directory too; the original marker
+		// failure survives as the cause instead of being replaced by the cleanup failure.
+		expect(thrown).toBeInstanceOf(AggregateError);
+		if (!(thrown instanceof AggregateError)) throw new Error("expected the marker failure to be kept as the cause");
+		expect(thrown.cause).toBeInstanceOf(Error);
+		if (!(thrown.cause instanceof Error)) throw new Error("expected the marker failure to be kept as the cause");
+		expect(thrown.cause.message).toContain("EISDIR");
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("1.0.0");
+		expect(readFileSync(join(root, "bun", "bun"), "utf8")).toBe("bun-1.0.0");
+		expect(readFileSync(join(root, "start.sh"), "utf8")).toContain("v1.0.0");
+		expect(readFileSync(join(app, "server", "src", "index.ts"), "utf8")).toContain("1.1.0");
+	});
+});
+
 describe("web component swap", () => {
 	test("the extracted zip root becomes web/ without touching the server", () => {
 		const root = makeInstalledRoot("1.0.0", "0.1.0");
@@ -186,6 +215,40 @@ describe("web component swap", () => {
 		expect(restored).toBe("0.1.0");
 		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain("v0.1.0");
 		expect(existsSync(join(root, ".previous"))).toBe(false);
+	});
+
+	test("a second web rollback in the same process restores the previous web version again", async () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		swapWebDirectory(root, makeWebZipLayout("0.2.0"), "0.1.0");
+		expect(swapBackFromPrevious(root, "web")).toBe("0.1.0");
+		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain("v0.1.0");
+
+		swapWebDirectory(root, makeWebZipLayout("0.3.0"), "0.1.0");
+		expect(swapBackFromPrevious(root, "web")).toBe("0.1.0");
+		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain("v0.1.0");
+		await expectDiscardEmpty(root);
+	});
+
+	test("a marker that cannot be written leaves the live web dist and the extracted dist untouched", () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		const extracted = makeWebZipLayout("0.2.0");
+		// The marker path is a directory, so recording the replaced version into it fails.
+		mkdirSync(join(root, ".previous", "WEB_VERSION"), { recursive: true });
+
+		let thrown: unknown;
+		try {
+			swapWebDirectory(root, extracted, "0.1.0");
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(thrown).toBeInstanceOf(AggregateError);
+		if (!(thrown instanceof AggregateError)) throw new Error("expected the marker failure to be kept as the cause");
+		expect(thrown.cause).toBeInstanceOf(Error);
+		if (!(thrown.cause instanceof Error)) throw new Error("expected the marker failure to be kept as the cause");
+		expect(thrown.cause.message).toContain("EISDIR");
+		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain("v0.1.0");
+		expect(readFileSync(join(extracted, "index.html"), "utf8")).toContain("web v0.2.0");
 	});
 
 	test("readPreviousVersion throws when no backup exists", () => {

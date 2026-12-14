@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
@@ -69,4 +69,24 @@ test("retention keeps the newest verified copy even when an unverified copy outr
 
 	expect(deleted).toEqual([oldest]);
 	expect(remaining).toEqual([middle, newest]);
+});
+
+test("retention removes abandoned copy temps older than a day and keeps fresh ones", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const target = await makeTarget(1);
+	const kept = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	await copyTestBackup(backup.replication, target.dir, kept);
+	const abandoned = `${kept}.11111111-2222-3333-4444-555555555555.tmp`;
+	const abandonedManifest = `${kept}.manifest.json.aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.tmp`;
+	const fresh = `${kept}.99999999-8888-7777-6666-555555555555.tmp`;
+	for (const name of [abandoned, abandonedManifest, fresh]) await writeFile(join(target.dir, name), "partial copy\n");
+	const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+	await utimes(join(target.dir, abandoned), twoDaysAgo, twoDaysAgo);
+	await utimes(join(target.dir, abandonedManifest), twoDaysAgo, twoDaysAgo);
+
+	const deleted = await applyLocalRetention(target);
+
+	expect(deleted).toEqual([]);
+	expect((await readdir(target.dir)).filter((name) => name.endsWith(".tmp"))).toEqual([fresh]);
 });
