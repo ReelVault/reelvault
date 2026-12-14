@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, symlink, utimes } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { file, write } from "bun";
@@ -395,6 +395,43 @@ describe("plugin installer rollback point", () => {
 		await expect(installer.verify()).resolves.toHaveLength(1);
 	});
 
+	test("restores both packages and the lockfile when preserving the configuration fails after the swap", async () => {
+		const root = await createRoot();
+		const source = join(root, "source");
+		const pluginsDirectory = join(root, "plugins");
+		const installer = new PluginInstaller(pluginsDirectory);
+		await writePlugin(source, "org.reelvault.rollback-restore");
+		await installer.install(source);
+		await writeVersion(source, "org.reelvault.rollback-restore", "2.0.0");
+		await installer.install(source, { upgrade: true });
+		await write(join(pluginsDirectory, "org.reelvault.rollback-restore", "config.json"), JSON.stringify({ apiKey: "saved-after-upgrade" }));
+		const lockfileBefore = await file(join(pluginsDirectory, "plugins.lock.json")).text();
+		// The previous package's config path is a directory, so preserving the failed build's
+		// config onto it fails after the directories have already been swapped.
+		const [backupName] = await backupDirectories(pluginsDirectory);
+		const backup = join(pluginsDirectory, backupName ?? "");
+		await mkdir(join(backup, "config.json"), { recursive: true });
+
+		await expect(installer.rollbackUpgrade("org.reelvault.rollback-restore")).rejects.toMatchObject({ code: "EISDIR" });
+
+		expect(await file(join(pluginsDirectory, "plugins.lock.json")).text()).toBe(lockfileBefore);
+		expect(await file(join(pluginsDirectory, "org.reelvault.rollback-restore", "plugin.json")).json()).toMatchObject({ version: "2.0.0" });
+		expect(await file(join(pluginsDirectory, "org.reelvault.rollback-restore", "config.json")).json()).toEqual({
+			apiKey: "saved-after-upgrade",
+		});
+		expect(await backupDirectories(pluginsDirectory)).toHaveLength(1);
+		expect(await failedDirectories(pluginsDirectory)).toEqual([]);
+
+		await removeTree(join(backup, "config.json"));
+		const restored = await installer.rollbackUpgrade("org.reelvault.rollback-restore");
+
+		expect(restored).toMatchObject({ version: "1.0.0" });
+		expect(await file(join(pluginsDirectory, "org.reelvault.rollback-restore", "config.json")).json()).toEqual({
+			apiKey: "saved-after-upgrade",
+		});
+		await expect(installer.verify()).resolves.toHaveLength(1);
+	});
+
 	test("reports no rollback point for a plugin that was never upgraded", async () => {
 		const root = await createRoot();
 		const source = join(root, "source");
@@ -464,6 +501,107 @@ describe("plugin installer: abandoned staging", () => {
 	});
 });
 
+describe("plugin installer: interrupted rollback and uninstall recovery", () => {
+	test("reconciliation puts the failed build back when a rollback died before the swap and the rollback can be retried", async () => {
+		const root = await createRoot();
+		const source = join(root, "source");
+		const pluginsDirectory = join(root, "plugins");
+		const installer = new PluginInstaller(pluginsDirectory);
+		await writePlugin(source, "org.reelvault.failed-rollback");
+		await installer.install(source);
+		await writeVersion(source, "org.reelvault.failed-rollback", "2.0.0");
+		await installer.install(source, { upgrade: true });
+
+		// A rollback that died between moving the failed build aside and swapping the previous package in.
+		const failed = join(pluginsDirectory, ".failed-org.reelvault.failed-rollback-11111111-2222-3333-4444-555555555555");
+		await rename(join(pluginsDirectory, "org.reelvault.failed-rollback"), failed);
+
+		await installer.reconcileAbandonedStaging();
+
+		expect(await file(join(pluginsDirectory, "org.reelvault.failed-rollback", "plugin.json")).json()).toMatchObject({ version: "2.0.0" });
+		expect(await failedDirectories(pluginsDirectory)).toEqual([]);
+		expect(await backupDirectories(pluginsDirectory)).toHaveLength(1);
+		const restored = await installer.rollbackUpgrade("org.reelvault.failed-rollback");
+		expect(restored).toMatchObject({ version: "1.0.0" });
+		await expect(installer.verify()).resolves.toHaveLength(1);
+	});
+
+	test("reconciliation completes a rollback whose swap reached disk before the stop", async () => {
+		const root = await createRoot();
+		const source = join(root, "source");
+		const pluginsDirectory = join(root, "plugins");
+		const installer = new PluginInstaller(pluginsDirectory);
+		await writePlugin(source, "org.reelvault.died-rollback");
+		await installer.install(source);
+		await writeVersion(source, "org.reelvault.died-rollback", "2.0.0");
+		await installer.install(source, { upgrade: true });
+		await write(join(pluginsDirectory, "org.reelvault.died-rollback", "config.json"), JSON.stringify({ apiKey: "saved-after-upgrade" }));
+
+		// A rollback that died after the swap but before its restored record was written.
+		const [backupName] = await backupDirectories(pluginsDirectory);
+		const failed = join(pluginsDirectory, ".failed-org.reelvault.died-rollback-11111111-2222-3333-4444-555555555555");
+		await rename(join(pluginsDirectory, "org.reelvault.died-rollback"), failed);
+		await rename(join(pluginsDirectory, backupName ?? ""), join(pluginsDirectory, "org.reelvault.died-rollback"));
+
+		await installer.reconcileAbandonedStaging();
+
+		expect(await file(join(pluginsDirectory, "org.reelvault.died-rollback", "plugin.json")).json()).toMatchObject({ version: "1.0.0" });
+		expect(await file(join(pluginsDirectory, "org.reelvault.died-rollback", "config.json")).json()).toEqual({
+			apiKey: "saved-after-upgrade",
+		});
+		expect(await failedDirectories(pluginsDirectory)).toEqual([]);
+		expect(await backupDirectories(pluginsDirectory)).toEqual([]);
+		const lockfile = await file(join(pluginsDirectory, "plugins.lock.json")).json();
+		expect(lockfile.plugins["org.reelvault.died-rollback"]).toMatchObject({ version: "1.0.0" });
+		expect(lockfile.plugins["org.reelvault.died-rollback"].previous).toBeUndefined();
+		await expect(installer.verify()).resolves.toHaveLength(1);
+	});
+
+	test("reconciliation puts back a package an uninstall moved aside before its record was dropped", async () => {
+		const root = await createRoot();
+		const source = join(root, "source");
+		const pluginsDirectory = join(root, "plugins");
+		const installer = new PluginInstaller(pluginsDirectory);
+		await writePlugin(source, "org.reelvault.died-uninstall");
+		await installer.install(source);
+
+		// An uninstall that died after moving the package aside but before dropping its record.
+		const staging = join(pluginsDirectory, ".uninstall-org.reelvault.died-uninstall-11111111-2222-3333-4444-555555555555");
+		await rename(join(pluginsDirectory, "org.reelvault.died-uninstall"), staging);
+
+		await installer.reconcileAbandonedStaging();
+
+		expect(await file(join(pluginsDirectory, "org.reelvault.died-uninstall", "plugin.json")).json()).toMatchObject({ version: "1.0.0" });
+		expect(await uninstallDirectories(pluginsDirectory)).toEqual([]);
+		await expect(installer.verify()).resolves.toHaveLength(1);
+	});
+
+	test("reconciliation sweeps the staging copy of an uninstall whose record was already dropped", async () => {
+		const root = await createRoot();
+		const source = join(root, "source");
+		const pluginsDirectory = join(root, "plugins");
+		const installer = new PluginInstaller(pluginsDirectory);
+		await writePlugin(source, "org.reelvault.committed-uninstall");
+		await installer.install(source);
+
+		// An uninstall that died after dropping its record, with the staged copy left behind.
+		const staging = join(pluginsDirectory, ".uninstall-org.reelvault.committed-uninstall-11111111-2222-3333-4444-555555555555");
+		await rename(join(pluginsDirectory, "org.reelvault.committed-uninstall"), staging);
+		const lockfilePath = join(pluginsDirectory, "plugins.lock.json");
+		const lockfile = await file(lockfilePath).json();
+		Reflect.deleteProperty(lockfile.plugins, "org.reelvault.committed-uninstall");
+		await write(lockfilePath, `${JSON.stringify(lockfile, null, 2)}\n`);
+		const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+		await utimes(staging, twoDaysAgo, twoDaysAgo);
+
+		await installer.reconcileAbandonedStaging();
+
+		expect(existsSync(staging)).toBe(false);
+		expect(existsSync(join(pluginsDirectory, "org.reelvault.committed-uninstall"))).toBe(false);
+		await expect(installer.list()).resolves.toEqual([]);
+	});
+});
+
 async function writeVersion(directory: string, id: string, version: string): Promise<void> {
 	await write(
 		join(directory, "plugin.json"),
@@ -473,4 +611,12 @@ async function writeVersion(directory: string, id: string, version: string): Pro
 
 async function backupDirectories(pluginsDirectory: string): Promise<string[]> {
 	return await Array.fromAsync(new Bun.Glob(".upgrade-*").scan({ cwd: pluginsDirectory, dot: true, onlyFiles: false }));
+}
+
+async function failedDirectories(pluginsDirectory: string): Promise<string[]> {
+	return await Array.fromAsync(new Bun.Glob(".failed-*").scan({ cwd: pluginsDirectory, dot: true, onlyFiles: false }));
+}
+
+async function uninstallDirectories(pluginsDirectory: string): Promise<string[]> {
+	return await Array.fromAsync(new Bun.Glob(".uninstall-*").scan({ cwd: pluginsDirectory, dot: true, onlyFiles: false }));
 }

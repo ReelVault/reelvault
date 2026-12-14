@@ -145,7 +145,7 @@
 - **Revoking an API key also ends its playback** — streams and cast links started under the key stop at once instead of playing to the end of the link, while the owner's signed-in streams keep playing.
 - **Rotating an API key also ends its playback under the old secret** — streams and cast links started before the rotation stop at once instead of playing to the end of the link, while the owner's signed-in streams keep playing.
 - **Rotating a just-revoked API key no longer answers with a dead secret** — when a key is revoked while its rotation is in flight, the rotation now reports the key as missing instead of returning a new secret that was never stored.
-- **Two rotations of the same API key at once no longer both answer with a secret** — when two rotations race, one succeeds and the other is refused instead of returning a secret the winner already replaced.
+- **Two rotations of the same API key at once no longer both answer with a secret** — when two rotations race, one succeeds and the other is refused instead of returning a secret the winner already replaced. That includes a second rotation landing while the first is still answering: it is refused rather than answered with a secret that is already dead.
 - **Rotating an expired API key is refused instead of returning a dead secret** — the rotation answers with a conflict until the key's expiry is extended, instead of handing back a secret that can never authenticate.
 - **Deleting a profile also ends its playback** — streams and cast links of the removed profile stop at once, whether the profile was deleted by its owner or by an administrator.
 - **Preview and subtitle copies no longer wait on a dead library folder** — trickplay cue tracks, subtitle cache copies and manifest removals now run with a deadline, so startup, subtitle extraction and preview generation skip the unavailable folder instead of hanging.
@@ -220,6 +220,8 @@
 - **The write queue rejects queued writes on shutdown** instead of hanging until the shutdown timeout, and a transaction client used after its scope closed goes back through the queue.
 - **An interrupted plugin install no longer leaves the unpacked package behind** — package staging folders older than a day are removed from the tasks folder when the server starts.
 - **An interrupted plugin upgrade no longer leaves an orphaned rollback copy behind** — staging folders in the plugins directory are reconciled at startup against the lockfile, while a rollback point the lockfile still references is kept.
+- **An interrupted plugin rollback no longer leaves the plugin without its folder or with a rollback that always fails** — a rollback that hits an error puts both packages back where they were, and a rollback interrupted by a server stop is finished or undone at startup, so the previous version is installed again or still available to roll back to.
+- **An interrupted plugin uninstall no longer brings the plugin back after a restart** — the package folder is moved aside before its record is dropped, so a stop in between leaves nothing for startup to load as a manually dropped plugin.
 
 ### Performance
 

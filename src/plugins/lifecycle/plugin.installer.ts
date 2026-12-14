@@ -33,6 +33,10 @@ const logger = createLogger("PluginInstaller");
 /** Staging copies live beside the installed packages, named by these prefixes; plugin discovery ignores them. */
 const INSTALL_STAGING_PREFIX = ".install-";
 const UPGRADE_STAGING_PREFIX = ".upgrade-";
+const FAILED_STAGING_PREFIX = ".failed-";
+const UNINSTALL_STAGING_PREFIX = ".uninstall-";
+/** The `<pluginId>-<uuid>` tail every staging name this installer produces ends with. */
+const STAGING_UUID_SUFFIX = /-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * An install finishes in seconds-to-minutes and installs in this process are serialized, so a staging
  * directory far older than a day belongs to a dead process, not a live one.
@@ -255,22 +259,26 @@ export class PluginInstaller {
 		const backup = join(this.pluginsDirectory, record.previous.backupDirectory);
 		const failed = join(this.pluginsDirectory, `.failed-${pluginId}-${crypto.randomUUID()}`);
 
+		const restored = restoredRecord(record.previous, record.directory);
+
 		// Same-directory renames, so the failed build is moved aside before the previous package takes its place.
 		await rename(current, failed);
+		let swapped = false;
 		try {
 			await rename(backup, current);
+			swapped = true;
+			await preserveMutableConfig(failed, current);
+			lockfile.plugins[pluginId] = restored;
+			// The record is written while the failed build still sits beside the restored package,
+			// so a failure up to here puts both packages back; the failed copy is dropped only after.
+			await this.lockfileStore.write(lockfile);
 		} catch (error) {
+			if (swapped) await rename(current, backup);
 			await rename(failed, current);
 
 			throw error;
 		}
-		// awaits: sequential — the config is preserved before the failed copy is removed
-		await preserveMutableConfig(failed, current);
 		await removeTree(failed);
-
-		const restored = restoredRecord(record.previous, record.directory);
-		lockfile.plugins[pluginId] = restored;
-		await this.lockfileStore.write(lockfile);
 
 		return restored;
 	}
@@ -322,13 +330,16 @@ export class PluginInstaller {
 	}
 
 	/**
-	 * Removes the staging directories a dead process left in the plugins root: interrupted install
-	 * copies (`.install-*`, which no record ever points at) and rollback points (`.upgrade-*`) the
-	 * lockfile no longer references — a process that died between the directory swap and the record
-	 * write left the new package in place with the old record and its rollback point pointing
-	 * nowhere. A rollback point a record still references is the active version's way back and is
-	 * never removed, and a fresh staging directory (a live install in another process) is left alone.
-	 * An unreadable lockfile aborts the reconciliation: without it, nothing can be told apart.
+	 * Reconciles the staging directories a dead process left in the plugins root against the
+	 * lockfile. Interrupted rollbacks (`.failed-*`) and uninstalls (`.uninstall-*`) are finished
+	 * or undone first — the lockfile still describes the state before them, so their packages are
+	 * put back or their restored record is written. What remains is swept: interrupted install
+	 * copies (`.install-*`, which no record ever points at), rollback points (`.upgrade-*`) the
+	 * lockfile no longer references, and staging copies of operations whose record was already
+	 * written. A rollback point a record still references is the active version's way back and is
+	 * never removed, a staging copy a recovery still needs is never swept, and a fresh staging
+	 * directory (a live install in another process) is left alone by the age gate. An unreadable
+	 * lockfile aborts the reconciliation: without it, nothing can be told apart.
 	 */
 	async reconcileAbandonedStaging(): Promise<void> {
 		let entries: DirectoryEntry[];
@@ -342,6 +353,13 @@ export class PluginInstaller {
 
 		// The lockfile decides which rollback points are still referenced; an unreadable one aborts above.
 		const lockfile = await this.lockfileStore.read();
+
+		// Startup runs before the listener and a second instance refuses to start, so no live
+		// operation owns these names: recovery needs no age gate.
+		// awaits: sequential — rollbacks are recovered before uninstalls so both read one lockfile state
+		await this.recoverInterruptedRollbacks(lockfile, entries);
+		await this.recoverInterruptedUninstalls(lockfile, entries);
+
 		const referencedBackups = new Set<string>();
 		for (const record of Object.values(lockfile.plugins)) {
 			if (record.previous) referencedBackups.add(basename(record.previous.backupDirectory));
@@ -350,7 +368,10 @@ export class PluginInstaller {
 		const abandoned = entries.filter(
 			(entry) =>
 				entry.isDirectory &&
-				(entry.name.startsWith(INSTALL_STAGING_PREFIX) || entry.name.startsWith(UPGRADE_STAGING_PREFIX)) &&
+				(entry.name.startsWith(INSTALL_STAGING_PREFIX) ||
+					entry.name.startsWith(UPGRADE_STAGING_PREFIX) ||
+					entry.name.startsWith(FAILED_STAGING_PREFIX) ||
+					entry.name.startsWith(UNINSTALL_STAGING_PREFIX)) &&
 				!referencedBackups.has(entry.name),
 		);
 		if (abandoned.length === 0) return;
@@ -358,6 +379,8 @@ export class PluginInstaller {
 		await mapConcurrent(abandoned, verificationConcurrency(), async (entry) => {
 			const path = join(this.pluginsDirectory, entry.name);
 			try {
+				if (!(await this.isSweepableStagingEntry(entry, lockfile))) return;
+
 				const stats = await statWithTimeout(path);
 				if (Date.now() - stats.mtimeMs <= ABANDONED_STAGING_MAX_AGE_MS) return;
 
@@ -369,6 +392,103 @@ export class PluginInstaller {
 				logger.warn("Failed to remove abandoned plugin staging directory", { directory: entry.name, error });
 			}
 		});
+	}
+
+	/**
+	 * Finishes or undoes rollbacks a dead process stopped mid-swap. The failed build aside with
+	 * no package in place means the swap never landed, so it goes back and the rollback can be
+	 * retried; the package in place with its rollback point gone means the swap landed but the
+	 * restored record was never written, so the rollback is completed here.
+	 */
+	private async recoverInterruptedRollbacks(lockfile: PluginLockfile, entries: DirectoryEntry[]): Promise<void> {
+		for (const [pluginId, record] of Object.entries(lockfile.plugins)) {
+			if (!record.previous) continue;
+
+			const failedEntries = entries.filter((entry) => entry.isDirectory && stagingPluginId(entry.name, FAILED_STAGING_PREFIX) === pluginId);
+			if (failedEntries.length === 0) continue;
+
+			const current = this.lockfileStore.resolveInstalledDirectory(pluginId, record);
+			const backup = join(this.pluginsDirectory, record.previous.backupDirectory);
+			try {
+				if (!(await directoryExists(current))) {
+					const failed = await newestStagingEntry(this.pluginsDirectory, failedEntries);
+					await rename(join(this.pluginsDirectory, failed.name), current);
+					logger.warn("Restored a plugin package left aside by an interrupted rollback", { pluginId, directory: failed.name });
+				} else if (!(await directoryExists(backup))) {
+					const failed = await newestStagingEntry(this.pluginsDirectory, failedEntries);
+					const failedDirectory = join(this.pluginsDirectory, failed.name);
+					await preserveMutableConfig(failedDirectory, current);
+					lockfile.plugins[pluginId] = restoredRecord(record.previous, record.directory);
+					// awaits: sequential — the restored record is written before the failed copy is removed
+					await this.lockfileStore.write(lockfile);
+					await removeTree(failedDirectory);
+					logger.warn("Completed a plugin rollback interrupted before its record was written", { pluginId, directory: failed.name });
+				}
+			} catch (error) {
+				logger.warn("Failed to recover a plugin package left by an interrupted rollback", { pluginId, error });
+			}
+		}
+	}
+
+	/** Puts back a package a dead process moved aside for an uninstall whose lockfile write never landed. */
+	private async recoverInterruptedUninstalls(lockfile: PluginLockfile, entries: DirectoryEntry[]): Promise<void> {
+		for (const entry of entries) {
+			if (!entry.isDirectory) continue;
+
+			const pluginId = stagingPluginId(entry.name, UNINSTALL_STAGING_PREFIX);
+			if (pluginId === undefined) continue;
+
+			const record = lockfile.plugins[pluginId];
+			// No record: the uninstall was committed before the stop, so the sweep below removes the copy.
+			if (!record) continue;
+
+			try {
+				const current = this.lockfileStore.resolveInstalledDirectory(pluginId, record);
+				if (await directoryExists(current)) continue;
+
+				await rename(join(this.pluginsDirectory, entry.name), current);
+				logger.warn("Restored a plugin package left aside by an interrupted uninstall", { pluginId, directory: entry.name });
+			} catch (error) {
+				logger.warn("Failed to recover a plugin package left by an interrupted uninstall", { pluginId, error });
+			}
+		}
+	}
+
+	/**
+	 * Whether the sweep may take this staging copy. Install copies and unreferenced rollback
+	 * points always may; a failed or uninstall copy only once no recovery still needs it — the
+	 * package it belongs to is back in place (or its record is gone, so the copy is a leftover).
+	 * A name this installer did not produce (no uuid tail) is never swept.
+	 */
+	private async isSweepableStagingEntry(entry: DirectoryEntry, lockfile: PluginLockfile): Promise<boolean> {
+		if (entry.name.startsWith(INSTALL_STAGING_PREFIX) || entry.name.startsWith(UPGRADE_STAGING_PREFIX)) return true;
+
+		if (entry.name.startsWith(FAILED_STAGING_PREFIX)) {
+			const pluginId = stagingPluginId(entry.name, FAILED_STAGING_PREFIX);
+			if (pluginId === undefined) return false;
+
+			const record = lockfile.plugins[pluginId];
+			if (!record?.previous) return true;
+
+			const current = this.lockfileStore.resolveInstalledDirectory(pluginId, record);
+			const backup = join(this.pluginsDirectory, record.previous.backupDirectory);
+
+			return (await directoryExists(current)) && (await directoryExists(backup));
+		}
+
+		if (entry.name.startsWith(UNINSTALL_STAGING_PREFIX)) {
+			const pluginId = stagingPluginId(entry.name, UNINSTALL_STAGING_PREFIX);
+			if (pluginId === undefined) return false;
+
+			const record = lockfile.plugins[pluginId];
+			if (!record) return true;
+
+			const current = this.lockfileStore.resolveInstalledDirectory(pluginId, record);
+
+			return await directoryExists(current);
+		}
+
+		return true;
 	}
 
 	/** Re-hashes every installed package and returns each plugin with its current on-disk integrity. */
@@ -411,16 +531,25 @@ export class PluginInstaller {
 		const record = requireRecord(lockfile, pluginId);
 
 		const directory = this.lockfileStore.resolveInstalledDirectory(pluginId, record);
+		const staging = join(this.pluginsDirectory, `${UNINSTALL_STAGING_PREFIX}${pluginId}-${crypto.randomUUID()}`);
+		// The package is moved aside before its record is dropped: a stop in between leaves only
+		// the dot-directory staging copy, which startup reconciles — never a record-less package
+		// startup would load as if it had been dropped in by hand. A missing package needs no move.
+		const moved = await directoryExists(directory);
+		if (moved) await rename(directory, staging);
+
 		const updatedLockfile: PluginLockfile = { ...lockfile, plugins: { ...lockfile.plugins } };
 		Reflect.deleteProperty(updatedLockfile.plugins, pluginId);
-		await this.lockfileStore.write(updatedLockfile);
 
 		try {
-			// awaits: sequential — the config is backed up before the directory is removed
-			await backupMutableConfig(directory, this.pluginsDirectory, pluginId);
-			await removeTree(directory);
+			// awaits: sequential — the record is dropped before the staged copy is backed up and removed
+			await this.lockfileStore.write(updatedLockfile);
+			await backupMutableConfig(staging, this.pluginsDirectory, pluginId);
+			await removeTree(staging);
 		} catch (error) {
+			if (moved && (await directoryExists(staging))) await rename(staging, directory);
 			await this.lockfileStore.write(lockfile);
+
 			throw error;
 		}
 
@@ -436,6 +565,35 @@ export class PluginInstaller {
 
 		await this.lockfileStore.write({ ...lockfile, plugins: { ...lockfile.plugins, [pluginId]: { ...record, [flag]: value } } });
 	}
+}
+
+/** The plugin a staging directory belongs to, from its `<prefix><pluginId>-<uuid>` name. */
+function stagingPluginId(directoryName: string, prefix: string): string | undefined {
+	if (!directoryName.startsWith(prefix)) return undefined;
+
+	const stagingName = directoryName.slice(prefix.length);
+	const suffix = STAGING_UUID_SUFFIX.exec(stagingName)?.[0];
+	if (suffix === undefined) return undefined;
+
+	const pluginId = stagingName.slice(0, stagingName.length - suffix.length);
+
+	return pluginId === "" ? undefined : pluginId;
+}
+
+/** The most recently touched staging entry; callers pass a non-empty list. */
+async function newestStagingEntry(pluginsDirectory: string, entries: DirectoryEntry[]): Promise<DirectoryEntry> {
+	let newest: DirectoryEntry | undefined;
+	let newestMtimeMs = -1;
+	for (const entry of entries) {
+		const stats = await statWithTimeout(join(pluginsDirectory, entry.name));
+		if (stats.mtimeMs > newestMtimeMs) {
+			newest = entry;
+			newestMtimeMs = stats.mtimeMs;
+		}
+	}
+	if (newest === undefined) throw new Error("newestStagingEntry requires at least one entry");
+
+	return newest;
 }
 
 function requireRecord(lockfile: PluginLockfile, pluginId: string): InstalledPluginRecord {
