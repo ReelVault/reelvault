@@ -92,8 +92,10 @@ export const pluginMediaService = {
 		// Always bounded: an unbounded select would load the whole catalog into
 		// memory for a plugin. Callers page with offset for the rest.
 		const requestedLimit = options?.limit ?? MAX_LIST_MEDIA_LIMIT;
-		const limit = clamp(requestedLimit, 1, MAX_LIST_MEDIA_LIMIT);
-		const offset = options?.offset === undefined ? 0 : Math.max(0, options.offset);
+		// NaN would slip past clamp (Math.* of NaN is NaN) and bind as LIMIT NULL — no limit at all.
+		const limit = clamp(Number.isNaN(requestedLimit) ? MAX_LIST_MEDIA_LIMIT : requestedLimit, 1, MAX_LIST_MEDIA_LIMIT);
+		const requestedOffset = options?.offset ?? 0;
+		const offset = Number.isFinite(requestedOffset) ? Math.max(0, requestedOffset) : 0;
 		const rows = await pluginMediaData.findFileRowsPage({ limit, offset });
 
 		return rows.map((row) => ({

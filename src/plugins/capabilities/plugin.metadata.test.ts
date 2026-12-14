@@ -98,6 +98,20 @@ describe("pluginMetadataService.findManyByExternalIds", () => {
 	});
 });
 
+/** Seeds `count` metadata rows with zero-padded ids bulk-000…, in id order. */
+async function seedCatalogTitles(count: number): Promise<void> {
+	await db
+		.client()
+		.insert(schema.metadata)
+		.values(
+			Array.from({ length: count }, (_, index) => {
+				const id = `bulk-${String(index).padStart(3, "0")}`;
+
+				return { id, stableKey: id, title: id, type: "movie" as const, releaseDate: "2020-01-01" };
+			}),
+		);
+}
+
 describe("pluginMetadataService.list", () => {
 	test("pages titles in id order with their provider identities", async () => {
 		const client = db.client();
@@ -123,20 +137,32 @@ describe("pluginMetadataService.list", () => {
 	});
 
 	test("caps one call at 200 titles even when a plugin asks for the whole catalog", async () => {
-		const client = db.client();
-		await client.insert(schema.metadata).values(
-			Array.from({ length: 205 }, (_, index) => {
-				const id = `bulk-${String(index).padStart(3, "0")}`;
-
-				return { id, stableKey: id, title: id, type: "movie" as const, releaseDate: "2020-01-01" };
-			}),
-		);
+		await seedCatalogTitles(205);
 
 		const page = await pluginMetadataService.list({ limit: 10000 });
 
 		expect(page).toHaveLength(200);
 		expect(page[0]?.id).toBe("bulk-000");
 		expect(page.at(-1)?.id).toBe("bulk-199");
+	});
+
+	test("returns the default page of fifty titles when called without paging options", async () => {
+		await seedCatalogTitles(60);
+
+		const page = await pluginMetadataService.list();
+
+		expect(page).toHaveLength(50);
+		expect(page[0]?.id).toBe("bulk-000");
+		expect(page.at(-1)?.id).toBe("bulk-049");
+	});
+
+	test("treats a NaN limit as the default page instead of returning the whole catalog", async () => {
+		await seedCatalogTitles(205);
+
+		const page = await pluginMetadataService.list({ limit: Number.NaN });
+
+		expect(page).toHaveLength(50);
+		expect(page.at(-1)?.id).toBe("bulk-049");
 	});
 });
 

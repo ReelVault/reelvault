@@ -133,5 +133,9 @@ describe("pluginMediaService.listAllMediaFiles", () => {
 		const files = await pluginMediaService.listAllMediaFiles();
 
 		expect(files).toHaveLength(10_000);
+
+		const nanFiles = await pluginMediaService.listAllMediaFiles({ limit: Number.NaN });
+
+		expect(nanFiles).toHaveLength(10_000);
 	});
 });

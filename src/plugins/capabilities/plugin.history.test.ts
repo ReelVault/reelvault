@@ -149,7 +149,7 @@ describe("pluginHistoryService.read", () => {
 	});
 
 	test("refuses a background call with no request context", async () => {
-		await expect(pluginHistoryService.read({})).rejects.toMatchObject({
+		await expect(pluginHistoryService.read()).rejects.toMatchObject({
 			category: "forbidden",
 			code: "plugin.history_context_required",
 		});
@@ -214,6 +214,37 @@ describe("pluginHistoryService.read", () => {
 				user: { id: "", role: "user", profileId: "profile-1" },
 			}),
 		).rejects.toMatchObject({ category: "forbidden", code: "plugin.history_context_required" });
+	});
+});
+
+describe("pluginHistoryService.read paging defaults", () => {
+	test("returns the request profile's entries when read is called without options", async () => {
+		await seedWatches();
+
+		const entries = await withRequestContext(() => pluginHistoryService.read());
+
+		expect(entries.map((entry) => entry.metadataId)).toEqual(["meta-a", "meta-b", "meta-a"]);
+	});
+
+	test("treats a NaN limit as the default page instead of returning every entry", async () => {
+		const fileId = await seedTitle("meta-many");
+		const now = Date.now();
+		for (let index = 0; index < 105; index++) {
+			await insertWatchedHistory(db.client(), {
+				id: `play-many-${index}`,
+				mediaFileId: fileId,
+				profileId: "profile-1",
+				durationWatched: 60,
+				isFullWatch: false,
+				watchedAt: new Date(now - index * 60_000),
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			});
+		}
+
+		const entries = await withRequestContext(() => pluginHistoryService.read({ limit: Number.NaN }));
+
+		expect(entries).toHaveLength(100);
 	});
 });
 

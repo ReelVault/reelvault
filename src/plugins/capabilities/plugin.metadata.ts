@@ -41,9 +41,17 @@ export const pluginMetadataService = {
 		};
 	},
 
-	async list(options: { limit?: number; offset?: number }): Promise<MetadataItem[]> {
-		const limit = clamp(Math.trunc(options.limit ?? PLUGIN_METADATA_DEFAULT_LIMIT), 1, PLUGIN_METADATA_MAX_LIMIT);
-		const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+	async list(options: { limit?: number; offset?: number } = {}): Promise<MetadataItem[]> {
+		// NaN must not reach clamp: every Math.* of NaN is NaN, so it would slip
+		// past the cap and bind as LIMIT NULL in SQLite — no limit at all.
+		const requestedLimit = options.limit ?? PLUGIN_METADATA_DEFAULT_LIMIT;
+		const limit = clamp(
+			Math.trunc(Number.isNaN(requestedLimit) ? PLUGIN_METADATA_DEFAULT_LIMIT : requestedLimit),
+			1,
+			PLUGIN_METADATA_MAX_LIMIT,
+		);
+		const requestedOffset = options.offset ?? 0;
+		const offset = Number.isFinite(requestedOffset) ? Math.max(0, Math.trunc(requestedOffset)) : 0;
 		const rows = await pluginMetadataData.findPluginPage({ limit, offset });
 		const links = await pluginMetadataData.findPluginProviderLinks(rows.map((row) => row.id));
 		const typeByMetadataId = new Map(rows.map((row) => [row.id, row.type]));

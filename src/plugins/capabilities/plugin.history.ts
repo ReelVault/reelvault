@@ -11,11 +11,16 @@ export const PLUGIN_HISTORY_DEFAULT_LIMIT = 100;
 export const PLUGIN_HISTORY_TOP_LIMIT = 5;
 
 function pageLimit(limit: number | undefined): number {
-	return clamp(Math.trunc(limit ?? PLUGIN_HISTORY_DEFAULT_LIMIT), 1, PLUGIN_HISTORY_MAX_LIMIT);
+	// NaN must not reach clamp: Math.* of NaN is NaN, which would bind as LIMIT NULL — no limit at all.
+	const requested = limit ?? PLUGIN_HISTORY_DEFAULT_LIMIT;
+
+	return clamp(Math.trunc(Number.isNaN(requested) ? PLUGIN_HISTORY_DEFAULT_LIMIT : requested), 1, PLUGIN_HISTORY_MAX_LIMIT);
 }
 
 function pageOffset(offset: number | undefined): number {
-	return Math.max(0, Math.trunc(offset ?? 0));
+	const requested = offset ?? 0;
+
+	return Number.isFinite(requested) ? Math.max(0, Math.trunc(requested)) : 0;
 }
 
 /** An ISO 8601 lower bound; an invalid date is rejected instead of silently dropped. */
@@ -73,7 +78,7 @@ export const pluginHistoryService = {
 	serviceName: "PluginHistoryService",
 	logger: createLogger("PluginHistoryService"),
 
-	async read(options: PluginHistoryReadOptions): Promise<PluginHistoryEntry[]> {
+	async read(options: PluginHistoryReadOptions = {}): Promise<PluginHistoryEntry[]> {
 		const profileId = scopedProfileId(options.profileId);
 
 		const rows = await pluginHistoryData.findPage({
