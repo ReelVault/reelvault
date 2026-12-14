@@ -385,3 +385,145 @@ test("keeps the target's primary provider id when a source carries another one",
 	expect(externalIds).toContainEqual({ metadataId: "target", identifierType: "imdb", identifier: "tt1" });
 	expect(externalIds).toContainEqual({ metadataId: "target", identifierType: "tmdb", identifier: "1" });
 });
+
+test("refuses the earliest conflicting source in input order with its slot", async () => {
+	await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
+	await insertMetadata(db.client(), [
+		{ id: "target", stableKey: "target", title: "Show", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-a", stableKey: "source-a", title: "Show A", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-b", stableKey: "source-b", title: "Show B", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-c", stableKey: "source-c", title: "Show C", type: "tv_show", releaseDate: "2020-01-01" },
+	]);
+	await insertSeasons(db.client(), [
+		{ id: "t-s1", stableKey: "t-s1", metadataId: "target", seasonNumber: 1 },
+		{ id: "a-s1", stableKey: "a-s1", metadataId: "source-a", seasonNumber: 1 },
+		{ id: "b-s1", stableKey: "b-s1", metadataId: "source-b", seasonNumber: 1 },
+		{ id: "c-s1", stableKey: "c-s1", metadataId: "source-c", seasonNumber: 1 },
+	]);
+	await insertEpisodes(db.client(), [
+		{ id: "t-e1", stableKey: "t-e1", seasonId: "t-s1", episodeType: "regular", episodeNumber: 1, title: "Pilot" },
+		{ id: "t-e2", stableKey: "t-e2", seasonId: "t-s1", episodeType: "regular", episodeNumber: 2, title: "Two" },
+		{ id: "a-e1", stableKey: "a-e1", seasonId: "a-s1", episodeType: "regular", episodeNumber: 1, title: "Pilot" },
+		{ id: "b-e2", stableKey: "b-e2", seasonId: "b-s1", episodeType: "regular", episodeNumber: 2, title: "Other" },
+		{ id: "c-e1", stableKey: "c-e1", seasonId: "c-s1", episodeType: "regular", episodeNumber: 1, title: "Other" },
+	]);
+
+	await expect(previewMetadataMerge({ targetId: "target", sourceIds: ["source-a", "source-b", "source-c"] })).rejects.toMatchObject({
+		category: "conflict",
+		code: "metadata.merge.episode_conflict",
+		params: { sourceId: "source-b", seasonNumber: "1", episodeNumber: "2" },
+	});
+});
+
+test("refuses the first conflicting slot in episode order within one source", async () => {
+	await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
+	await insertMetadata(db.client(), [
+		{ id: "target", stableKey: "target", title: "Show", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source", stableKey: "source", title: "Show Duplicate", type: "tv_show", releaseDate: "2020-01-01" },
+	]);
+	await insertSeasons(db.client(), [
+		{ id: "t-s1", stableKey: "t-s1", metadataId: "target", seasonNumber: 1 },
+		{ id: "t-s2", stableKey: "t-s2", metadataId: "target", seasonNumber: 2 },
+		{ id: "s-s2", stableKey: "s-s2", metadataId: "source", seasonNumber: 2 },
+		{ id: "s-s1", stableKey: "s-s1", metadataId: "source", seasonNumber: 1 },
+	]);
+	await insertEpisodes(db.client(), [
+		{ id: "t-s1e9", stableKey: "t-s1e9", seasonId: "t-s1", episodeType: "regular", episodeNumber: 9, title: "Nine" },
+		{ id: "t-s2e1", stableKey: "t-s2e1", seasonId: "t-s2", episodeType: "regular", episodeNumber: 1, title: "S2Pilot" },
+		{ id: "s-s1e9", stableKey: "s-s1e9", seasonId: "s-s1", episodeType: "regular", episodeNumber: 9, title: "NotNine" },
+		{ id: "s-s2e1", stableKey: "s-s2e1", seasonId: "s-s2", episodeType: "regular", episodeNumber: 1, title: "NotS2Pilot" },
+	]);
+
+	await expect(previewMetadataMerge({ targetId: "target", sourceIds: ["source"] })).rejects.toMatchObject({
+		category: "conflict",
+		code: "metadata.merge.episode_conflict",
+		params: { sourceId: "source", seasonNumber: "1", episodeNumber: "9" },
+	});
+});
+
+test("lists target-wins collisions in source order then field order", async () => {
+	await seedMovies();
+	await insertExternal("target", "tmdb", "1");
+	await insertExternal("source-a", "tmdb", "9");
+	await insertExternal("source-a", "tvdb", "3");
+	await insertExternal("source-b", "tmdb", "8");
+	await insertRating("target", "imdb", 8, 100);
+	await insertRating("source-a", "imdb", 1, 10);
+	await insertRating("source-b", "tmdb", 2, 10);
+	await insertWatchlist(db.client(), [
+		{ id: "w-target", profileId: "p1", metadataId: "target" },
+		{ id: "w-a", profileId: "p1", metadataId: "source-a" },
+		{ id: "w-a2", profileId: "p2", metadataId: "source-a" },
+		{ id: "w-b", profileId: "p2", metadataId: "source-b" },
+	]);
+	await insertUserRatings(db.client(), [
+		{ id: "r-target", profileId: "p1", metadataId: "target", rating: 1 },
+		{ id: "r-a", profileId: "p1", metadataId: "source-a", rating: 2 },
+	]);
+
+	const preview = await previewMetadataMerge(input);
+
+	expect(preview.conflicts).toEqual([
+		{ sourceId: "source-a", kind: "external_id", detail: "tmdb", resolution: "target_wins" },
+		{ sourceId: "source-a", kind: "provider_rating", detail: "imdb", resolution: "target_wins" },
+		{ sourceId: "source-a", kind: "watchlist", detail: "p1", resolution: "target_wins" },
+		{ sourceId: "source-a", kind: "user_rating", detail: "p1", resolution: "target_wins" },
+		{ sourceId: "source-b", kind: "external_id", detail: "tmdb", resolution: "target_wins" },
+		{ sourceId: "source-b", kind: "watchlist", detail: "p2", resolution: "target_wins" },
+	]);
+});
+
+test("a later source deduplicates against a moved episode with a different title", async () => {
+	const [library] = await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
+	if (!library) throw new Error("library insert returned no row");
+	await insertMetadata(db.client(), [
+		{ id: "target", stableKey: "target", title: "Show", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-a", stableKey: "source-a", title: "Show A", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-b", stableKey: "source-b", title: "Show B", type: "tv_show", releaseDate: "2020-01-01" },
+	]);
+	await insertSeasons(db.client(), [
+		{ id: "t-s1", stableKey: "t-s1", metadataId: "target", seasonNumber: 1 },
+		{ id: "a-s1", stableKey: "a-s1", metadataId: "source-a", seasonNumber: 1 },
+		{ id: "b-s1", stableKey: "b-s1", metadataId: "source-b", seasonNumber: 1 },
+	]);
+	await insertEpisodes(db.client(), [
+		{ id: "t-e1", stableKey: "t-e1", seasonId: "t-s1", episodeType: "regular", episodeNumber: 1, title: "Pilot" },
+		{ id: "a-e2", stableKey: "a-e2", seasonId: "a-s1", episodeType: "regular", episodeNumber: 2, title: "Two" },
+		{ id: "b-e2", stableKey: "b-e2", seasonId: "b-s1", episodeType: "regular", episodeNumber: 2, title: "Other" },
+	]);
+	await insertMediaFiles(db.client(), [
+		{ id: "a-f", libraryId: library.id, metadataId: "source-a", episodeId: "a-e2", filePath: "/tv/a.mkv", fileName: "a.mkv" },
+		{ id: "b-f", libraryId: library.id, metadataId: "source-b", episodeId: "b-e2", filePath: "/tv/b.mkv", fileName: "b.mkv" },
+	]);
+
+	const preview = await previewMetadataMerge({ targetId: "target", sourceIds: ["source-a", "source-b"] });
+
+	expect(preview.counts.episodesTransferred).toBe(1);
+	expect(preview.counts.episodesDeduplicated).toBe(1);
+	expect(preview.counts.mediaFilesMoved).toBe(2);
+});
+
+test("refuses a later source that conflicts with a transferred season", async () => {
+	await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
+	await insertMetadata(db.client(), [
+		{ id: "target", stableKey: "target", title: "Show", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-a", stableKey: "source-a", title: "Show A", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "source-b", stableKey: "source-b", title: "Show B", type: "tv_show", releaseDate: "2020-01-01" },
+	]);
+	await insertSeasons(db.client(), [
+		{ id: "t-s1", stableKey: "t-s1", metadataId: "target", seasonNumber: 1 },
+		{ id: "a-s2", stableKey: "a-s2", metadataId: "source-a", seasonNumber: 2 },
+		{ id: "b-s2", stableKey: "b-s2", metadataId: "source-b", seasonNumber: 2 },
+	]);
+	await insertEpisodes(db.client(), [
+		{ id: "t-e1", stableKey: "t-e1", seasonId: "t-s1", episodeType: "regular", episodeNumber: 1, title: "Pilot" },
+		{ id: "a-s2e1", stableKey: "a-s2e1", seasonId: "a-s2", episodeType: "regular", episodeNumber: 1, title: "Alpha" },
+		{ id: "b-s2e1", stableKey: "b-s2e1", seasonId: "b-s2", episodeType: "regular", episodeNumber: 1, title: "Beta" },
+	]);
+
+	await expect(previewMetadataMerge({ targetId: "target", sourceIds: ["source-a", "source-b"] })).rejects.toMatchObject({
+		category: "conflict",
+		code: "metadata.merge.episode_conflict",
+		params: { sourceId: "source-b", seasonNumber: "2", episodeNumber: "1" },
+	});
+});

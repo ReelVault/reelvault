@@ -129,6 +129,16 @@ export interface WorkingState {
 	seasons: Map<string, MergeSeason[]>;
 	episodesBySeason: Map<string, MergeEpisode[]>;
 	episodeById: Map<string, MergeEpisode>;
+	episodeIndex: Map<MergeEpisode, number>;
+	targetEpisodeSlots: Map<string, MergeEpisode>;
+	mediaFilesByMetadata: Map<string, MergeMediaFile[]>;
+	movieByMetadata: Map<string, MergeMovie>;
+	externalIdsByMetadata: Map<string, ExternalIdRow[]>;
+	providerLinksByMetadata: Map<string, ProviderLinkRow[]>;
+	collectionsByMetadata: Map<string, CollectionRow[]>;
+	providerRatingsByMetadata: Map<string, ProviderRatingRow[]>;
+	watchlistByMetadata: Map<string, ProfileMetadataRow[]>;
+	userRatingsByMetadata: Map<string, UserRatingRow[]>;
 	takenExternalIds: Set<string>;
 	takenProviders: Set<string>;
 	takenCollections: Set<string>;

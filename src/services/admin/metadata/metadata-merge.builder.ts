@@ -17,6 +17,7 @@ import {
 	findUserRatingsByMetadata,
 	findWatchlistByMetadata,
 	type MergeEpisode,
+	type MergeMovie,
 	type MetadataSummary,
 	type ProfileMetadataRow,
 	type ProviderLinkRow,
@@ -126,24 +127,17 @@ function episodesConflict(source: MergeEpisode, target: MergeEpisode): boolean {
 	return false;
 }
 
-function assertNoEpisodeConflicts(
-	sourceId: string,
-	sourceSeasons: MergeData["seasons"],
-	targetSeasons: MergeData["seasons"],
-	episodes: MergeEpisode[],
-): void {
-	const targetSeasonsById = new Map(targetSeasons.map((season) => [season.id, season.seasonNumber]));
-	const targetBySlot = new Map<string, MergeEpisode>();
-	for (const episode of episodes) {
-		const seasonNumber = targetSeasonsById.get(episode.seasonId);
-		if (seasonNumber === undefined) continue;
-		targetBySlot.set(`${seasonNumber}:${episodeIdentity(episode)}`, episode);
-	}
+function assertNoEpisodeConflicts(sourceId: string, sourceSeasons: MergeData["seasons"], working: WorkingState): void {
 	const sourceSeasonsById = new Map(sourceSeasons.map((season) => [season.id, season.seasonNumber]));
-	for (const episode of episodes) {
+	const candidates: MergeEpisode[] = [];
+	for (const season of sourceSeasons) {
+		for (const episode of working.episodesBySeason.get(season.id) ?? []) candidates.push(episode);
+	}
+	candidates.sort((a, b) => (working.episodeIndex.get(a) ?? 0) - (working.episodeIndex.get(b) ?? 0));
+	for (const episode of candidates) {
 		const seasonNumber = sourceSeasonsById.get(episode.seasonId);
 		if (seasonNumber === undefined) continue;
-		const match = targetBySlot.get(`${seasonNumber}:${episodeIdentity(episode)}`);
+		const match = working.targetEpisodeSlots.get(`${seasonNumber}:${episodeIdentity(episode)}`);
 		if (match && episodesConflict(episode, match)) {
 			throw new DomainError("conflict", "Two titles hold different episodes at the same number", {
 				code: "metadata.merge.episode_conflict",
@@ -151,6 +145,31 @@ function assertNoEpisodeConflicts(
 			});
 		}
 	}
+}
+
+function addTransferredEpisodeSlots(working: WorkingState, movedSeasons: MergeData["seasons"]): void {
+	const batch: Array<{ seasonNumber: number; episode: MergeEpisode }> = [];
+	for (const season of movedSeasons) {
+		for (const episode of working.episodesBySeason.get(season.id) ?? []) {
+			if (episode.seasonId !== season.id) continue;
+			batch.push({ seasonNumber: season.seasonNumber, episode });
+		}
+	}
+	batch.sort((a, b) => (working.episodeIndex.get(a.episode) ?? 0) - (working.episodeIndex.get(b.episode) ?? 0));
+	for (const { seasonNumber, episode } of batch) {
+		working.targetEpisodeSlots.set(`${seasonNumber}:${episodeIdentity(episode)}`, episode);
+	}
+}
+
+function groupByMetadataId<T extends { metadataId: string }>(rows: readonly T[]): Map<string, T[]> {
+	const groups = new Map<string, T[]>();
+	for (const row of rows) {
+		const list = groups.get(row.metadataId);
+		if (list) list.push(row);
+		else groups.set(row.metadataId, [row]);
+	}
+
+	return groups;
 }
 
 function groupEpisodes(seasonIds: Iterable<string>, episodesBySeason: Map<string, MergeEpisode[]>): Map<string, MergeEpisode[]> {
@@ -163,11 +182,11 @@ function groupEpisodes(seasonIds: Iterable<string>, episodesBySeason: Map<string
 function planTvShows(target: MetadataSummary, sourceId: string, ctx: PlanContext): TvSourcePlan | null {
 	if (target.type !== "tv_show") return null;
 
-	const { data, working } = ctx;
+	const { working } = ctx;
 	const sourceSeasons = working.seasons.get(sourceId) ?? [];
 	const targetSeasons = working.seasons.get(target.id) ?? [];
 	const targetSeasonIds = new Set(targetSeasons.map((season) => season.id));
-	assertNoEpisodeConflicts(sourceId, sourceSeasons, targetSeasons, data.episodes);
+	assertNoEpisodeConflicts(sourceId, sourceSeasons, working);
 
 	const plan = planTvShowMerge(
 		sourceSeasons,
@@ -208,6 +227,7 @@ function updateWorkingState(sourceId: string, targetId: string, plan: ReturnType
 		}
 		working.episodesBySeason.set(targetSeasonId, list);
 	}
+	addTransferredEpisodeSlots(working, movedSeasons);
 }
 
 function partition<T>(input: PartitionInput<T>): { move: T[]; duplicates: string[] } {
@@ -239,13 +259,13 @@ interface Transfers {
 }
 
 function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
-	const { data, working } = ctx;
+	const { working } = ctx;
 	const base = { sourceId, conflicts: ctx.conflicts, counts: ctx.counts };
 
 	return {
 		externalIds: partition({
 			...base,
-			rows: data.externalIds.filter((row) => row.metadataId === sourceId),
+			rows: working.externalIdsByMetadata.get(sourceId) ?? [],
 			keyOf: (row) => row.identifierType,
 			taken: working.takenExternalIds,
 			kind: "external_id",
@@ -254,7 +274,7 @@ function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
 		}),
 		providerLinks: partition({
 			...base,
-			rows: data.providerLinks.filter((row) => row.metadataId === sourceId),
+			rows: working.providerLinksByMetadata.get(sourceId) ?? [],
 			keyOf: (row) => row.providerId,
 			taken: working.takenProviders,
 			kind: "provider_link",
@@ -263,7 +283,7 @@ function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
 		}),
 		collections: partition({
 			...base,
-			rows: data.collections.filter((row) => row.metadataId === sourceId),
+			rows: working.collectionsByMetadata.get(sourceId) ?? [],
 			keyOf: (row) => row.collectionId,
 			taken: working.takenCollections,
 			kind: "collection",
@@ -272,7 +292,7 @@ function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
 		}),
 		providerRatings: partition({
 			...base,
-			rows: data.providerRatings.filter((row) => row.metadataId === sourceId),
+			rows: working.providerRatingsByMetadata.get(sourceId) ?? [],
 			keyOf: (row) => row.source,
 			taken: working.takenRatings,
 			kind: "provider_rating",
@@ -281,7 +301,7 @@ function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
 		}),
 		watchlist: partition({
 			...base,
-			rows: data.watchlist.filter((row) => row.metadataId === sourceId),
+			rows: working.watchlistByMetadata.get(sourceId) ?? [],
 			keyOf: (row) => row.profileId,
 			taken: working.takenWatchlist,
 			kind: "watchlist",
@@ -290,7 +310,7 @@ function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
 		}),
 		userRatings: partition({
 			...base,
-			rows: data.userRatings.filter((row) => row.metadataId === sourceId),
+			rows: working.userRatingsByMetadata.get(sourceId) ?? [],
 			keyOf: (row) => row.profileId,
 			taken: working.takenUserRatings,
 			kind: "user_rating",
@@ -303,12 +323,11 @@ function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
 function buildSourcePlan(target: MetadataSummary, sourceId: string, ctx: PlanContext): SourcePlan {
 	const tv = planTvShows(target, sourceId, ctx);
 	const transfers = planTransfers(sourceId, ctx);
-	const { data } = ctx;
 
 	return {
 		sourceId,
-		mediaFileIds: data.mediaFiles.filter((file) => file.metadataId === sourceId).map((file) => file.id),
-		movieId: data.movies.find((movie) => movie.metadataId === sourceId)?.id ?? null,
+		mediaFileIds: (ctx.working.mediaFilesByMetadata.get(sourceId) ?? []).map((file) => file.id),
+		movieId: ctx.working.movieByMetadata.get(sourceId)?.id ?? null,
 		tv,
 		externalIds: transfers.externalIds.move,
 		providerLinks: transfers.providerLinks.move,
@@ -322,31 +341,57 @@ function buildSourcePlan(target: MetadataSummary, sourceId: string, ctx: PlanCon
 }
 
 function createWorkingState(data: MergeData, target: MetadataSummary): WorkingState {
-	const seasons = new Map<string, MergeData["seasons"]>();
-	for (const season of data.seasons) {
-		const list = seasons.get(season.metadataId);
-		if (list) list.push(season);
-		else seasons.set(season.metadataId, [season]);
-	}
+	const seasons = groupByMetadataId(data.seasons);
 	const episodesBySeason = new Map<string, MergeEpisode[]>();
 	const episodeById = new Map<string, MergeEpisode>();
+	const episodeIndex = new Map<MergeEpisode, number>();
+	let episodePosition = 0;
 	for (const episode of data.episodes) {
+		episodeIndex.set(episode, episodePosition);
+		episodePosition += 1;
 		const list = episodesBySeason.get(episode.seasonId);
 		if (list) list.push(episode);
 		else episodesBySeason.set(episode.seasonId, [episode]);
 		if (!episodeById.has(episode.id)) episodeById.set(episode.id, episode);
+	}
+	const externalIdsByMetadata = groupByMetadataId(data.externalIds);
+	const providerLinksByMetadata = groupByMetadataId(data.providerLinks);
+	const collectionsByMetadata = groupByMetadataId(data.collections);
+	const providerRatingsByMetadata = groupByMetadataId(data.providerRatings);
+	const watchlistByMetadata = groupByMetadataId(data.watchlist);
+	const userRatingsByMetadata = groupByMetadataId(data.userRatings);
+	const movieByMetadata = new Map<string, MergeMovie>();
+	for (const movie of data.movies) {
+		if (!movieByMetadata.has(movie.metadataId)) movieByMetadata.set(movie.metadataId, movie);
+	}
+	const targetSeasonNumberById = new Map((seasons.get(target.id) ?? []).map((season) => [season.id, season.seasonNumber]));
+	const targetEpisodeSlots = new Map<string, MergeEpisode>();
+	for (const episode of data.episodes) {
+		const seasonNumber = targetSeasonNumberById.get(episode.seasonId);
+		if (seasonNumber === undefined) continue;
+		targetEpisodeSlots.set(`${seasonNumber}:${episodeIdentity(episode)}`, episode);
 	}
 
 	return {
 		seasons,
 		episodesBySeason,
 		episodeById,
-		takenExternalIds: new Set(data.externalIds.filter((row) => row.metadataId === target.id).map((row) => row.identifierType)),
-		takenProviders: new Set(data.providerLinks.filter((row) => row.metadataId === target.id).map((row) => row.providerId)),
-		takenCollections: new Set(data.collections.filter((row) => row.metadataId === target.id).map((row) => row.collectionId)),
-		takenRatings: new Set(data.providerRatings.filter((row) => row.metadataId === target.id).map((row) => row.source)),
-		takenWatchlist: new Set(data.watchlist.filter((row) => row.metadataId === target.id).map((row) => row.profileId)),
-		takenUserRatings: new Set(data.userRatings.filter((row) => row.metadataId === target.id).map((row) => row.profileId)),
+		episodeIndex,
+		targetEpisodeSlots,
+		mediaFilesByMetadata: groupByMetadataId(data.mediaFiles),
+		movieByMetadata,
+		externalIdsByMetadata,
+		providerLinksByMetadata,
+		collectionsByMetadata,
+		providerRatingsByMetadata,
+		watchlistByMetadata,
+		userRatingsByMetadata,
+		takenExternalIds: new Set((externalIdsByMetadata.get(target.id) ?? []).map((row) => row.identifierType)),
+		takenProviders: new Set((providerLinksByMetadata.get(target.id) ?? []).map((row) => row.providerId)),
+		takenCollections: new Set((collectionsByMetadata.get(target.id) ?? []).map((row) => row.collectionId)),
+		takenRatings: new Set((providerRatingsByMetadata.get(target.id) ?? []).map((row) => row.source)),
+		takenWatchlist: new Set((watchlistByMetadata.get(target.id) ?? []).map((row) => row.profileId)),
+		takenUserRatings: new Set((userRatingsByMetadata.get(target.id) ?? []).map((row) => row.profileId)),
 	};
 }
 
@@ -381,7 +426,8 @@ export async function buildMergePlan(input: MetadataMergeInput): Promise<MergePl
 	const sourcePlans: SourcePlan[] = [];
 	for (const sourceId of input.sourceIds) sourcePlans.push(buildSourcePlan(target, sourceId, ctx));
 
-	const sourceFileIds = data.mediaFiles.filter((file) => input.sourceIds.includes(file.metadataId)).map((file) => file.id);
+	const sourceIdSet = new Set(input.sourceIds);
+	const sourceFileIds = data.mediaFiles.filter((file) => sourceIdSet.has(file.metadataId)).map((file) => file.id);
 	ctx.counts.sourcesProcessed = input.sourceIds.length;
 	ctx.counts.sourcesDeleted = input.sourceIds.length;
 	ctx.counts.mediaFilesMoved = sourceFileIds.length;
