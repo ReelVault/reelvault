@@ -12,6 +12,18 @@ class SeasonsService extends DictionaryReadService<Season, SeasonFilters, Season
 	}
 
 	/**
+	 * The first `limit` seasons of a title plus whether another page exists,
+	 * without paying for a page total nobody reads.
+	 */
+	async getFirstPageByMetadataId(metadataId: string, limit: number) {
+		return await runSafely(
+			this,
+			"getFirstPageByMetadataId",
+			async () => await seasonsRepository.findFirstPageByMetadataId(metadataId, limit),
+		);
+	}
+
+	/**
 	 * The season row's own images for `include=images`: its one poster (`imageId`),
 	 * in the attribute-group shape a title's images use. A season with no poster
 	 * carries no entries.
