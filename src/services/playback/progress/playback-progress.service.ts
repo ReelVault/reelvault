@@ -552,8 +552,11 @@ async function getContinueWatching(
 async function setContinueWatchingPin(metadataId: string, pinned: boolean, profileId?: string): Promise<{ success: true }> {
 	return await runSafely(serviceContext, "setContinueWatchingPin", async () => {
 		assertProfileId(profileId);
-		// awaits: sequential — an unknown title is refused before a phantom pin is stored
-		await assertMetadataExists([metadataId]);
+		// Only creating a pin is refused for an unknown title (before a phantom pin is stored);
+		// unpinning is idempotent cleanup and also clears a pin whose title has left the catalog.
+		if (pinned) {
+			await assertMetadataExists([metadataId]);
+		}
 		await profilePreferencesRepository.setContinueWatchingPin({ profileId, metadataId, pinned });
 		invalidateProfileCaches(profileId, "bodies");
 

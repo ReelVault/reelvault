@@ -245,6 +245,8 @@
 - **A failed Windows server update no longer leaves a false rollback point** — the previous version is recorded only when the post-exit swap actually runs, so a failure while the update is still staging cannot make a later rollback restore older files than the recorded version names.
 - **A rollback is offered only when the previous version is really on disk** — a version marker without its backed-up files no longer passes the preview, so the refusal comes as a validation answer before any job, history row or audit entry instead of a failed rollback.
 - **Pinning or hiding a title that does not exist answers 404** — the Continue Watching pin and hide routes now refuse unknown titles like the state patch does, instead of answering success and storing a pin for a title that is not in the catalog.
+- **A Windows update stopped midway no longer offers a rollback to a mismatched version** — the post-exit script deletes the previous version's marker before it swaps any folders and records the new previous version only when every folder move succeeded, so stopping the script mid-swap cannot leave a marker describing partly swapped folders.
+- **Removing the pin of a title deleted from the catalog now succeeds** — unpinning answers 204 and clears the stored pin, including for a state patch that only removes the pin, instead of answering 404; deleting a title from the catalog also prunes its pins from every profile.
 
 ### Performance
 

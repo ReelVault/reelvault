@@ -16,7 +16,9 @@ const serviceContext: SafeExecuteContext = {
 /**
  * Applies the Continue Watching state patch: hides or restores the title and/or sets its pin.
  * The schema guarantees at least one field; both writes share one immediate transaction, so a
- * combined patch lands whole or not at all, and a retry of either write is safe.
+ * combined patch lands whole or not at all, and a retry of either write is safe. A patch that
+ * only unpins (`pinned: false` alone) is accepted for a title that has left the catalog, so a
+ * stored pin of a deleted title can always be cleared.
  */
 export async function updateContinueWatchingState(
 	metadataId: string,
@@ -25,8 +27,12 @@ export async function updateContinueWatchingState(
 ): Promise<{ success: true }> {
 	return await runSafely(serviceContext, "updateContinueWatchingState", async () => {
 		assertProfileId(profileId);
-		// awaits: sequential — an unknown title is refused before the patch transaction starts
-		await assertMetadataExists([metadataId]);
+		// An unknown title is refused before the patch transaction starts; a patch that only
+		// unpins creates no state and skips the check, so it can clear a deleted title's pin.
+		const createsState = state.dismissed !== undefined || state.pinned;
+		if (createsState) {
+			await assertMetadataExists([metadataId]);
+		}
 
 		await databaseFactory.transaction(
 			async (tx) => {

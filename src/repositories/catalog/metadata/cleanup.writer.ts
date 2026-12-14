@@ -6,17 +6,23 @@ import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/ch
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { findMediaCleanupData } from "@/integrations/drizzle-orm/utils/media-cleanup.reader";
 import { removeMediaFileRows } from "@/repositories/media/media-files/writes.writer";
+import { pruneContinueWatchingPins } from "@/repositories/users/profiles/continue-watching-pins.writer";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { applyMetadataStats, type MetadataStatsRow, readMetadataStatsRow, readMetadataStatsRows } from "./metadata-stats.repository";
 
 import { metadataTable } from "./metadata-tables.utils";
 
 export async function deleteAndGetCleanup(metadataId: string) {
-	return await databaseFactory.transaction(async (tx) => {
-		const cleanup = await findMediaFileCleanupData(metadataId, tx);
+	const { cleanup, affectedProfileIds } = await databaseFactory.transaction(async (tx) => {
+		const cleanupData = await findMediaFileCleanupData(metadataId, tx);
 		await deleteWithMediaFiles({ metadataId, tx });
+		const prunedProfileIds = await pruneContinueWatchingPins({ metadataIds: [metadataId], tx });
 
-		return cleanup;
+		return { cleanup: cleanupData, affectedProfileIds: prunedProfileIds };
 	});
+	for (const profileId of affectedProfileIds) profilePreferencesRepository.invalidateProfile(profileId);
+
+	return cleanup;
 }
 
 /** Orphan metadata ids (no linked media files), ascending by id, keyset-paged via `afterId`. */
@@ -55,9 +61,10 @@ export async function countOrphans(): Promise<number> {
 export async function deleteOrphansByIds(orphanIds: string[], tx?: DatabaseTransaction): Promise<number> {
 	if (orphanIds.length === 0) return 0;
 
-	return await runInTransaction(tx, async (targetTx) => {
+	const { deletedCount, affectedProfileIds } = await runInTransaction(tx, async (targetTx) => {
 		const client = databaseFactory.getClient({ tx: targetTx });
-		let deletedCount = 0;
+		let count = 0;
+		const deletedIds: string[] = [];
 		await forEachChunked(orphanIds, async (idChunk) => {
 			// Re-check orphan status at delete time: a media file attached since
 			// the page was fetched would make the FK abort the whole purge.
@@ -73,18 +80,24 @@ export async function deleteOrphansByIds(orphanIds: string[], tx?: DatabaseTrans
 					),
 				)
 				.returning({ id: schema.metadata.id });
-			deletedCount += deletedRows.length;
+			count += deletedRows.length;
 
 			const removed: MetadataStatsRow[] = [];
 			for (const row of deletedRows) {
+				deletedIds.push(row.id);
 				const stats = statsBefore.get(row.id);
 				if (stats) removed.push(stats);
 			}
 			await applyMetadataStats(removed, -1, targetTx);
 		});
 
-		return deletedCount;
+		const prunedProfileIds = await pruneContinueWatchingPins({ metadataIds: deletedIds, tx: targetTx });
+
+		return { deletedCount: count, affectedProfileIds: prunedProfileIds };
 	});
+	for (const profileId of affectedProfileIds) profilePreferencesRepository.invalidateProfile(profileId);
+
+	return deletedCount;
 }
 
 export async function findMediaFileCleanupData(metadataId: string, tx?: DatabaseTransaction) {

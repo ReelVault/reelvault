@@ -22,6 +22,8 @@ import {
 } from "@/repositories/catalog/metadata/metadata-merge-split.repository";
 import { refreshRatingValue } from "@/repositories/catalog/metadata/rating-value.writer";
 import { moviesRepository } from "@/repositories/catalog/movies.repository";
+import { pruneContinueWatchingPins } from "@/repositories/users/profiles/continue-watching-pins.writer";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { adminLog } from "@/services/admin/admin.logger";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
@@ -85,13 +87,15 @@ async function applySourcePlan(targetId: string, source: SourcePlan, tx: Databas
 	await deleteMetadataRows([source.sourceId], tx);
 }
 
-async function applyPlan(plan: MergePlan): Promise<void> {
-	await databaseFactory.transaction(
+async function applyPlan(plan: MergePlan): Promise<string[]> {
+	return await databaseFactory.transaction(
 		async (tx) => {
 			for (const source of plan.sourcePlans) await applySourcePlan(plan.targetId, source, tx);
 			await refreshMediaSummaries([plan.targetId], tx);
 			await refreshCastOrder([plan.targetId], tx);
 			await refreshRatingValue([plan.targetId], tx);
+
+			return await pruneContinueWatchingPins({ metadataIds: plan.sourceIds, tx });
 		},
 		{ immediate: true },
 	);
@@ -116,7 +120,8 @@ export const previewMetadataMerge = (input: MetadataMergeInput): Promise<Metadat
 export const mergeMetadataTitles = (input: MetadataMergeInput, context?: AdminAuditContext): Promise<MetadataMergeResult> =>
 	runSafely(adminLog, "mergeMetadataTitles", async () => {
 		const plan = await buildMergePlan(input);
-		await applyPlan(plan);
+		const affectedProfileIds = await applyPlan(plan);
+		for (const profileId of affectedProfileIds) profilePreferencesRepository.invalidateProfile(profileId);
 		invalidateReadCaches();
 		pluginEventBus.publish("metadata.saved", { metadataId: plan.targetId });
 		sidecarSyncService.scheduleSync(plan.targetId);

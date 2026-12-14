@@ -35,8 +35,8 @@ import { isNotNullish, isRecord } from "@/utils/types/type.utils";
 const preferences = defineTableAccess("profilePreferenceOverrides", { primaryKeyColumn: "profileId" });
 
 /** Pinned continue-watching titles live in the preference overrides as JSON, outside the published preference contract. */
-const CONTINUE_WATCHING_PINS_KEY = "continueWatchingPins";
-const continueWatchingPinsCodec = createValueCodecs().stringArray();
+export const CONTINUE_WATCHING_PINS_KEY = "continueWatchingPins";
+export const continueWatchingPinsCodec = createValueCodecs().stringArray();
 
 /** Per-series specials policies, episode orders and Next Up rules live beside the pins, outside the published preference contract. */
 const SERIES_SPECIALS_POLICIES_KEY = "seriesSpecialsPolicies";

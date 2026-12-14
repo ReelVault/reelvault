@@ -47,9 +47,11 @@ export interface SwapDatabaseAction {
  * After this process exits on Windows, move the pending application directories into place.
  * POSIX callers swap in-process before scheduling (running files are unlocked there), so on
  * POSIX this action renders nothing; the Windows batch script is the deferred swap.
- * The script writes the replaced-version marker itself, after the moves and only while the
- * pending tree is still there: the marker must describe the trees in `.previous/`, so it is
- * created together with the swap it belongs to, never in the still-running process beforehand.
+ * The script deletes the previous cycle's marker first, then writes the replaced-version
+ * marker itself only after every move succeeded and while the pending tree is still there:
+ * the marker must describe the trees in `.previous/`, so an interrupted script leaves no
+ * rollback point instead of a stale one, and it is created together with the swap it
+ * belongs to, never in the still-running process beforehand.
  */
 export interface SwapApplicationDirsAction {
 	kind: "swapApplicationDirs";
@@ -306,7 +308,14 @@ function windowsScriptName(actions: readonly PostExitAction[]): "apply-update.cm
 }
 
 function windowsSwapApplicationDirsLines(action: SwapApplicationDirsAction): string[] {
-	const lines = [`if not exist "%ROOT%\\${action.previousDir}" mkdir "%ROOT%\\${action.previousDir}"`];
+	// The previous cycle's marker goes first: if the script stops midway, no marker describes
+	// the partly swapped trees. SWAP_OK flips to 0 on the first failed move (the errorlevel
+	// pattern of the database swap below) and gates the new marker.
+	const lines = [
+		`if exist "%ROOT%\\${action.previousDir}\\${action.markerName}" del "%ROOT%\\${action.previousDir}\\${action.markerName}"`,
+		`if not exist "%ROOT%\\${action.previousDir}" mkdir "%ROOT%\\${action.previousDir}"`,
+		'set "SWAP_OK=1"',
+	];
 	for (const name of action.dirNames) {
 		const pendingTree = `%ROOT%\\${action.pendingDir}\\${action.pendingSubdir}\\${name}`;
 		const previousTree = `%ROOT%\\${action.previousDir}\\${name}`;
@@ -317,14 +326,16 @@ function windowsSwapApplicationDirsLines(action: SwapApplicationDirsAction): str
 			`if exist "${previousTree}" del /f /q "${previousTree}" >NUL 2>&1`,
 			`if exist "${previousTree}" rmdir /s /q "${previousTree}"`,
 			`if exist "%ROOT%\\${name}" move "%ROOT%\\${name}" "${previousTree}" >NUL`,
+			'if errorlevel 1 set "SWAP_OK=0"',
 			`move "${pendingTree}" "%ROOT%\\${name}" >NUL`,
+			'if errorlevel 1 set "SWAP_OK=0"',
 			")",
 		);
 	}
-	// The marker lands only after the moves, and only when a pending tree was here to move:
-	// the pending directory itself is removed by the next line, so its presence still tells.
+	// The marker lands only after every move succeeded, and only when a pending tree was here
+	// to move: the pending directory itself is removed by the next line, so its presence still tells.
 	lines.push(
-		`if exist "%ROOT%\\${action.pendingDir}" echo ${batchValue(action.markerContent)}>"%ROOT%\\${action.previousDir}\\${action.markerName}"`,
+		`if "%SWAP_OK%"=="1" if exist "%ROOT%\\${action.pendingDir}" echo ${batchValue(action.markerContent)}>"%ROOT%\\${action.previousDir}\\${action.markerName}"`,
 		`if exist "%ROOT%\\${action.pendingDir}" rmdir /s /q "%ROOT%\\${action.pendingDir}"`,
 		`if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
 	);

@@ -1,14 +1,21 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
-import { insertPlaybackProgress, insertWatchedHistory, selectPlaybackProgress } from "../../../../../tests/helpers/rows.fixture";
+import {
+	insertMetadata,
+	insertPlaybackProgress,
+	insertWatchedHistory,
+	selectPlaybackProgress,
+} from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
 const { meRoutes } = await import("./me.routes");
@@ -526,7 +533,7 @@ test("PATCH /me/continue-watching/:metadataId with dismissed and pinned false re
 	});
 });
 
-test("PUT and DELETE /me/continue-watching/:metadataId/pin answer 404 for a title that does not exist and store no pin", async () => {
+test("PUT pin answers 404 for a title that does not exist while DELETE unpin answers 204 and stores nothing", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	const headers = authHeaders("profile-1");
 
@@ -538,7 +545,6 @@ test("PUT and DELETE /me/continue-watching/:metadataId/pin answer 404 for a titl
 		pinStatus: pinned.status,
 		pinBody: await pinned.json(),
 		unpinStatus: unpinned.status,
-		unpinBody: await unpinned.json(),
 		storedOverrides,
 	}).toEqual({
 		pinStatus: 404,
@@ -547,13 +553,83 @@ test("PUT and DELETE /me/continue-watching/:metadataId/pin answer 404 for a titl
 			code: "entity.not_found",
 			params: { entityType: "Metadata", entityId: "meta-missing" },
 		}),
-		unpinStatus: 404,
-		unpinBody: expect.objectContaining({
-			status: 404,
-			code: "entity.not_found",
-			params: { entityType: "Metadata", entityId: "meta-missing" },
-		}),
+		unpinStatus: 204,
 		storedOverrides: [],
+	});
+});
+
+test("DELETE pin removes the stored pin of a title deleted from the catalog", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const headers = authHeaders("profile-1");
+	await insertMetadata(client(), { id: "meta-gone", stableKey: "meta-gone", title: "Gone", type: "movie", releaseDate: "2020-01-01" });
+
+	const pinned = await app.handle(new Request("http://localhost/me/continue-watching/meta-gone/pin", { method: "PUT", headers }));
+	const storedPin = await client().select().from(schema.profilePreferenceOverrides);
+	await client().delete(schema.metadata).where(eq(schema.metadata.id, "meta-gone"));
+	const unpinned = await app.handle(new Request("http://localhost/me/continue-watching/meta-gone/pin", { method: "DELETE", headers }));
+	const storedOverrides = await client().select().from(schema.profilePreferenceOverrides);
+
+	expect({
+		pinStatus: pinned.status,
+		storedPin: storedPin.map(({ key, value }) => ({ key, value })),
+		unpinStatus: unpinned.status,
+		storedOverrides,
+	}).toEqual({
+		pinStatus: 204,
+		storedPin: [{ key: "continueWatchingPins", value: '["meta-gone"]' }],
+		unpinStatus: 204,
+		storedOverrides: [],
+	});
+});
+
+test("PATCH with only pinned false removes the stored pin of a title deleted from the catalog", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const headers = authHeaders("profile-1");
+	await insertMetadata(client(), {
+		id: "meta-patch-gone",
+		stableKey: "meta-patch-gone",
+		title: "Gone",
+		type: "movie",
+		releaseDate: "2020-01-01",
+	});
+
+	const pinned = await app.handle(new Request("http://localhost/me/continue-watching/meta-patch-gone/pin", { method: "PUT", headers }));
+	await client().delete(schema.metadata).where(eq(schema.metadata.id, "meta-patch-gone"));
+	const patched = await patchContinueWatchingState("meta-patch-gone", { pinned: false });
+	const storedOverrides = await client().select().from(schema.profilePreferenceOverrides);
+
+	expect({
+		pinStatus: pinned.status,
+		patchStatus: patched.status,
+		storedOverrides,
+	}).toEqual({
+		pinStatus: 204,
+		patchStatus: 204,
+		storedOverrides: [],
+	});
+});
+
+test("deleting a title from the catalog prunes its stored pin and keeps the other pins", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const headers = authHeaders("profile-1");
+	await insertMetadata(client(), [
+		{ id: "meta-pruned", stableKey: "meta-pruned", title: "Pruned", type: "movie", releaseDate: "2020-01-01" },
+		{ id: "meta-keep", stableKey: "meta-keep", title: "Keep", type: "movie", releaseDate: "2020-01-01" },
+	]);
+
+	const prunedPin = await app.handle(new Request("http://localhost/me/continue-watching/meta-pruned/pin", { method: "PUT", headers }));
+	const keptPin = await app.handle(new Request("http://localhost/me/continue-watching/meta-keep/pin", { method: "PUT", headers }));
+	await metadataService.delete("meta-pruned");
+	const storedOverrides = await client().select().from(schema.profilePreferenceOverrides);
+
+	expect({
+		prunedPinStatus: prunedPin.status,
+		keptPinStatus: keptPin.status,
+		storedOverrides: storedOverrides.map(({ key, value }) => ({ key, value })),
+	}).toEqual({
+		prunedPinStatus: 204,
+		keptPinStatus: 204,
+		storedOverrides: [{ key: "continueWatchingPins", value: '["meta-keep"]' }],
 	});
 });
 

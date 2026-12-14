@@ -148,7 +148,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 				operationId: "patchMeContinueWatching",
 				summary: "Update a title's Continue Watching state for the active profile",
 				description:
-					"Hide (`dismissed: true`) or restore (`dismissed: false`) a title in Continue Watching, or set its pin (`pinned`); at least one field is required. Resume positions are kept and playing the title again brings a hidden title back. A title that does not exist answers 404.",
+					"Hide (`dismissed: true`) or restore (`dismissed: false`) a title in Continue Watching, or set its pin (`pinned`); at least one field is required. Resume positions are kept and playing the title again brings a hidden title back. A title that does not exist answers 404, except a patch that only removes the pin (`{ pinned: false }` alone), which answers 204 and clears the stored pin.",
 			},
 		},
 	)
@@ -182,11 +182,12 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("continue-watching-unpin", 60),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			detail: {
 				operationId: "deleteMeContinueWatchingPin",
 				summary: "Remove a title from the active profile's Continue Watching pins",
-				description: "Remove a title from the active profile's Continue Watching pins. A title that does not exist answers 404.",
+				description:
+					"Remove a title from the active profile's Continue Watching pins. Idempotent: removing a pin that is not stored, including for a title that no longer exists, answers 204 and clears any stored pin.",
 			},
 		},
 	)

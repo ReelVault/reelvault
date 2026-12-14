@@ -6,7 +6,8 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { selectProfilePreferenceOverrides } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { ProfilePreferencesRepository, type SmartPlayPreferences } from "./profile-preferences.repository";
+import { pruneContinueWatchingPins } from "./continue-watching-pins.writer";
+import { ProfilePreferencesRepository, profilePreferencesRepository, type SmartPlayPreferences } from "./profile-preferences.repository";
 
 useTestDatabase();
 
@@ -277,6 +278,22 @@ describe("profilePreferencesRepository: continue watching pins", () => {
 
 		expect(await repository.getContinueWatchingPins({ profileId: "p-one" })).toEqual([]);
 		expect(await repository.getContinueWatchingPins({ profileId: "p-two" })).toEqual(["meta-b"]);
+	});
+
+	test("pruning deleted titles removes them from every profile's pins and reports the changed profiles", async () => {
+		await seedProfile("p-prune-one");
+		await seedProfile("p-prune-two");
+		await profilePreferencesRepository.setContinueWatchingPin({ profileId: "p-prune-one", metadataId: "meta-1", pinned: true });
+		await profilePreferencesRepository.setContinueWatchingPin({ profileId: "p-prune-one", metadataId: "meta-2", pinned: true });
+		await profilePreferencesRepository.setContinueWatchingPin({ profileId: "p-prune-two", metadataId: "meta-1", pinned: true });
+
+		const affected = await pruneContinueWatchingPins({ metadataIds: ["meta-1"] });
+
+		expect(affected.toSorted()).toEqual(["p-prune-one", "p-prune-two"]);
+		expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p-prune-one" })).toEqual(["meta-2"]);
+		expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p-prune-two" })).toEqual([]);
+		expect(await pruneContinueWatchingPins({ metadataIds: ["meta-missing"] })).toEqual([]);
+		expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "p-prune-one" })).toEqual(["meta-2"]);
 	});
 });
 
