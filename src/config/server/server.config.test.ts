@@ -89,6 +89,30 @@ describe("serverConfig HLS segment length", () => {
 	});
 });
 
+describe("serverConfig stream segment waits", () => {
+	const activeStubs: Array<{ restore(): void }> = [];
+
+	afterEach(() => {
+		for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
+		systemSettingsStore.clearRuntimeValues();
+	});
+
+	test("the segment waits follow their settings, keeping the hardware scale multiplier", () => {
+		activeStubs.push(stubMethod(systemResourcesService, "scaledTimeoutMs", (baseMs: number) => baseMs * 2));
+		systemSettingsStore.setRuntimeValues({
+			"stream.playlistTimeoutMs": 40_000,
+			"stream.initialSegmentTimeoutMs": 9_000,
+			"stream.seekSegmentTimeoutMs": 11_000,
+			"stream.recoverySegmentTimeoutMs": 16_000,
+		});
+
+		expect(serverConfig.stream.playlistTimeoutMs).toBe(80_000);
+		expect(serverConfig.stream.initialSegmentTimeoutMs).toBe(18_000);
+		expect(serverConfig.stream.seekSegmentTimeoutMs).toBe(22_000);
+		expect(serverConfig.stream.recoverySegmentTimeoutMs).toBe(32_000);
+	});
+});
+
 describe("serverConfig load-test env hatches", () => {
 	afterEach(() => {
 		systemSettingsStore.clearRuntimeValues();

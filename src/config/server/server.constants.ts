@@ -160,20 +160,7 @@ export const serverConstants = {
 		relationQueryConcurrency: 4,
 	},
 	stream: {
-		/** Retry-After hint for a rejected session start: capacity frees up when another stream ends. */
-		sessionLimitRetryAfterSeconds: 15,
-		/** How often the player sends a heartbeat; the playback session response tells the client this value. */
-		heartbeatIntervalMs: 10_000,
-		playlistTimeoutMs: 30_000,
-		initialSegmentTimeoutMs: 8_000,
-		seekSegmentTimeoutMs: 10_000,
-		recoverySegmentTimeoutMs: 15_000,
-		cleanupIntervalMs: 10_000,
-		hlsMaxMuxingQueueSize: 2048,
 		framesPerHlsSegment: 24,
-		completedRequestTtlMs: MINUTE,
-		/** Old HLS files stay readable while a player finishes switching to the replacement playlist. */
-		switchReleaseGraceMs: 2_000,
 	},
 	ffmpeg: {
 		requiredAudioFilters: ["aresample"] as const,

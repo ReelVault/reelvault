@@ -32,16 +32,16 @@ export const streamingConfig = {
 		...serverConstants.stream,
 		// First-playlist wait on a slow transcode core — scale, cap 2×.
 		get playlistTimeoutMs() {
-			return systemResourcesService.scaledTimeoutMs(serverConstants.stream.playlistTimeoutMs);
+			return systemResourcesService.scaledTimeoutMs(systemSettingsStore.get("stream.playlistTimeoutMs"));
 		},
 		get initialSegmentTimeoutMs() {
-			return systemResourcesService.scaledTimeoutMs(serverConstants.stream.initialSegmentTimeoutMs);
+			return systemResourcesService.scaledTimeoutMs(systemSettingsStore.get("stream.initialSegmentTimeoutMs"));
 		},
 		get seekSegmentTimeoutMs() {
-			return systemResourcesService.scaledTimeoutMs(serverConstants.stream.seekSegmentTimeoutMs);
+			return systemResourcesService.scaledTimeoutMs(systemSettingsStore.get("stream.seekSegmentTimeoutMs"));
 		},
 		get recoverySegmentTimeoutMs() {
-			return systemResourcesService.scaledTimeoutMs(serverConstants.stream.recoverySegmentTimeoutMs);
+			return systemResourcesService.scaledTimeoutMs(systemSettingsStore.get("stream.recoverySegmentTimeoutMs"));
 		},
 		get maxSessions() {
 			return systemSettingsStore.get("stream.maxSessions");
@@ -74,6 +74,21 @@ export const streamingConfig = {
 		},
 		get inactivityTimeoutMs() {
 			return systemSettingsStore.get("stream.inactivityTimeoutMs");
+		},
+		get heartbeatIntervalMs() {
+			return systemSettingsStore.get("stream.heartbeatIntervalMs");
+		},
+		get cleanupIntervalMs() {
+			return systemSettingsStore.get("stream.cleanupIntervalMs");
+		},
+		get sessionLimitRetryAfterSeconds() {
+			return systemSettingsStore.get("stream.sessionLimitRetryAfterSeconds");
+		},
+		get completedRequestTtlMs() {
+			return systemSettingsStore.get("stream.completedRequestTtlMs");
+		},
+		get switchReleaseGraceMs() {
+			return systemSettingsStore.get("stream.switchReleaseGraceMs");
 		},
 	},
 
