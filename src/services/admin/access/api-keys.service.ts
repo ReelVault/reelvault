@@ -135,6 +135,11 @@ class ApiKeysService {
 		await apiKeysRepository.replaceSecret(id, hashKey(rawKey), keyPrefix, new Date());
 		authenticateCache.clear();
 		realtimeService.disconnectApiKey(id);
+		// The old secret stops working at once: a cast receiver holding a link minted under it keeps
+		// pulling segments until the link expires, so rotating the key ends its streams together with
+		// its sockets, like a revocation. The key id does not change, so streams started under the
+		// old secret are exactly the ones released here.
+		await streamingManager.releaseSessionsForApiKey(id, "api-key-revoked");
 
 		this.logger.info("API key rotated", { keyId: id });
 		recordAuditSafe(

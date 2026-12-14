@@ -57,6 +57,19 @@ describe("apiKeysService.revoke", () => {
 	});
 });
 
+describe("apiKeysService.rotate", () => {
+	test("rotating a key ends its streams and leaves the owner's cookie streams playing", async () => {
+		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
+		registerPlayback("rotate-key-stream", { userId: "user-1", apiKeyId: created.id });
+		registerPlayback("rotate-cookie-stream", { userId: "user-1", authSessionId: "auth-session-1" });
+
+		await apiKeysService.rotate(created.id);
+
+		expect(streamingManager.getSessionAccess("rotate-key-stream")).toBeUndefined();
+		expect(streamingManager.getSessionAccess("rotate-cookie-stream")).toEqual({ mediaFileId: "media-1", profileId: "profile-1" });
+	});
+});
+
 describe("apiKeysService.revokeAllForUser", () => {
 	test("revoking every key of a user ends the streams of each key and leaves another user's key playing", async () => {
 		const first = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
