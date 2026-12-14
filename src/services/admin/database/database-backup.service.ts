@@ -42,6 +42,8 @@ const SQLITE_HEADER = new TextEncoder().encode("SQLite format 3\0");
 const ABANDONED_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const UPLOAD_STAGING_PREFIX = ".upload-";
 const SFTP_VERIFICATION_PREFIX = ".rv-sftp-";
+/** A backup manifest is written atomically beside its backup, so its temp is `<backup>.sqlite.manifest.json.<uuid>.tmp`. */
+const MANIFEST_STAGING_INFIX = ".sqlite.manifest.json.";
 const STAGING_SUFFIX = ".tmp";
 
 /** Backup file names keep their own format (`2026-11-19_11-37-00-000`); existing backups are named this way. */
@@ -322,16 +324,19 @@ class DatabaseBackupService {
 	}
 
 	/**
-	 * Removes staging files a dead process left behind: abandoned backup uploads and the SFTP verification
-	 * downloads (each a full database copy) an interrupted replication left in this folder. Best-effort: a
-	 * staging file that cannot be statted or removed is logged and skipped, and a fresh one (a live upload
-	 * or transfer) is never touched.
+	 * Removes staging files a dead process left behind: abandoned backup uploads, the SFTP verification
+	 * downloads (each a full database copy) an interrupted replication left in this folder, and the temp
+	 * copies of backup manifests an interrupted manifest write left beside its backup. Best-effort: a
+	 * staging file that cannot be statted or removed is logged and skipped, and a fresh one (a live upload,
+	 * transfer or manifest write) is never touched.
 	 */
 	private async sweepAbandonedStaging(entries: readonly DirectoryEntry[]): Promise<void> {
 		const stagingEntries = entries.filter(
 			(entry) =>
 				entry.isFile &&
-				(entry.name.startsWith(UPLOAD_STAGING_PREFIX) || entry.name.startsWith(SFTP_VERIFICATION_PREFIX)) &&
+				(entry.name.startsWith(UPLOAD_STAGING_PREFIX) ||
+					entry.name.startsWith(SFTP_VERIFICATION_PREFIX) ||
+					entry.name.includes(MANIFEST_STAGING_INFIX)) &&
 				entry.name.endsWith(STAGING_SUFFIX),
 		);
 		if (stagingEntries.length === 0) return;

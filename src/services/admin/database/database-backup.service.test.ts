@@ -207,6 +207,36 @@ describe("DatabaseBackupService abandoned staging", () => {
 			if (backup) await databaseBackupService.deleteBackup(backup.fileName);
 		}
 	});
+
+	it("sweeps abandoned backup manifest copies older than a day during rotation and leaves a fresh one untouched", async () => {
+		const backupsDir = serverConfig.paths.backups;
+		await mkdir(backupsDir, { recursive: true });
+		const oldManifestPath = join(
+			backupsDir,
+			"reelvault_backup_2026-01-01_00-00-00-000.sqlite.manifest.json.123e4567-e89b-12d3-a456-426614174000.tmp",
+		);
+		const freshManifestPath = join(
+			backupsDir,
+			"reelvault_backup_2026-01-02_00-00-00-000.sqlite.manifest.json.123e4567-e89b-12d3-a456-426614174001.tmp",
+		);
+		await writeFile(oldManifestPath, "abandoned manifest copy");
+		const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+		await utimes(oldManifestPath, twoDaysAgo, twoDaysAgo);
+		await writeFile(freshManifestPath, "live manifest copy");
+
+		let backup: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
+		try {
+			backup = await databaseBackupService.createBackup();
+
+			expect(backup.fileName).toMatch(BACKUP_NAME_PATTERN);
+			expect(existsSync(oldManifestPath)).toBe(false);
+			expect(existsSync(freshManifestPath)).toBe(true);
+		} finally {
+			await rm(freshManifestPath, { force: true });
+			await rm(oldManifestPath, { force: true });
+			if (backup) await databaseBackupService.deleteBackup(backup.fileName);
+		}
+	});
 });
 
 describe("DatabaseBackupService manifest checks", () => {
