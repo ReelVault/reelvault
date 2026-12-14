@@ -122,6 +122,8 @@ export const adminPluginRoutes = adminShell()
 	.get("/plugins", async ({ user }) => await pluginAdminService.list(getPermissions(user)), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.plugins" },
 		detail: {
+			operationId: "listAdminPlugins",
+			summary: "List plugin runtime status and the phase of any failed load without exposing configuration values",
 			description: "List plugin runtime status and the phase of any failed load without exposing configuration values.",
 		},
 	})
@@ -129,6 +131,8 @@ export const adminPluginRoutes = adminShell()
 		rateLimit: routeLimit("admin-plugins-reload", 10),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.plugins" },
 		detail: {
+			operationId: "bulkReloadAdminPlugins",
+			summary: "Reloads all discovered plugins from the plugins directory",
 			description: "Reloads all discovered plugins from the plugins directory.",
 		},
 	})
@@ -136,6 +140,8 @@ export const adminPluginRoutes = adminShell()
 		query: PluginOperationStatsQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.pluginOperationStats" },
 		detail: {
+			operationId: "listAdminPluginsCallStats",
+			summary: "Read plugin call statistics",
 			description:
 				"Bounded, sorted snapshot of in-memory operation circuit counters since boot, with the server's reset decision. No secrets or persistence.",
 		},
@@ -146,6 +152,8 @@ export const adminPluginRoutes = adminShell()
 		body: ResetPluginOperationBodySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.pluginOperationStats" },
 		detail: {
+			operationId: "deleteAdminPluginCallStats",
+			summary: "Clear one operation's circuit for a plugin, or every circuit when no operation is given",
 			description:
 				"Clear one operation's circuit for a plugin, or every circuit when no operation is given. Requires plugin.manage; audited.",
 		},
@@ -167,6 +175,8 @@ export const adminPluginRoutes = adminShell()
 			query: PluginByIdQuerySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginById" },
 			detail: {
+				operationId: "getAdminPlugin",
+				summary: "Get the runtime status of a specific plugin",
 				description:
 					"Get the runtime status of a specific plugin. The response is the plugin row by default; `include` adds what the plugin contributes (`contributions`, exactly as the contributions route returns it), its redacted configuration (`config`) or its consent view (`grant`). An unknown include value answers 400 `validation.invalid_include`.",
 			},
@@ -176,6 +186,8 @@ export const adminPluginRoutes = adminShell()
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginContributions" },
 		detail: {
+			operationId: "listAdminPluginContributions",
+			summary: "Compare a plugin's declared and registered contributions",
 			description:
 				"Compare what the plugin's manifest declares with what it registered at runtime, plus its live storage and HTTP quota use. Read-only; no handler, configuration value or secret is returned.",
 		},
@@ -185,13 +197,19 @@ export const adminPluginRoutes = adminShell()
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
 		detail: {
+			operationId: "reloadAdminPlugin",
+			summary: "Reloads a specific plugin by unregistering and re-executing its lifecycle",
 			description: "Reloads a specific plugin by unregistering and re-executing its lifecycle.",
 		},
 	})
 	.get("/plugins/:pluginId/ui", async ({ params }) => await getPluginUiSettings(params.pluginId), {
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
-		detail: { description: "List the UI contributions of a plugin with their on/off state, plus the plugin-wide master switch." },
+		detail: {
+			operationId: "getAdminPluginUi",
+			summary: "List the UI contributions of a plugin with their on/off state, plus the plugin-wide master switch",
+			description: "List the UI contributions of a plugin with their on/off state, plus the plugin-wide master switch.",
+		},
 	})
 	.put("/plugins/:pluginId/ui", async ({ params, body, actor }) => await updatePluginUiSettings(params.pluginId, body, actor), {
 		rateLimit: routeLimit("admin-plugin-ui-update", 30),
@@ -199,6 +217,8 @@ export const adminPluginRoutes = adminShell()
 		body: "admin.updatePluginUiSettings",
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
 		detail: {
+			operationId: "putAdminPluginUi",
+			summary: "Hide parts of a plugin's UI (or all of it)",
 			description:
 				"Hide parts of a plugin's UI (or all of it). Contributions not listed stay visible; an unknown key is rejected with plugin_ui.unknown_contribution.",
 		},
@@ -207,7 +227,11 @@ export const adminPluginRoutes = adminShell()
 		rateLimit: routeLimit("admin-plugin-ui-reset", 30),
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
-		detail: { description: "Show every part of a plugin's UI again." },
+		detail: {
+			operationId: "deleteAdminPluginUi",
+			summary: "Show every part of a plugin's UI again",
+			description: "Show every part of a plugin's UI again.",
+		},
 	})
 	.patch(
 		"/plugins/:pluginId",
@@ -237,6 +261,8 @@ export const adminPluginRoutes = adminShell()
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
 		detail: {
+			operationId: "getAdminPluginGrant",
+			summary: "Read a plugin's consent grant",
 			description: "Read a plugin's consent: the permissions and reasons it declares, the hash of those declarations and the stored grant.",
 		},
 	})
@@ -249,6 +275,8 @@ export const adminPluginRoutes = adminShell()
 			body: "admin.approvePluginGrant",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
 			detail: {
+				operationId: "putAdminPluginGrant",
+				summary: "Grant the declared permissions (or a subset of their capabilities) and reload the plugin",
 				description: "Grant the declared permissions (or a subset of their capabilities) and reload the plugin.",
 			},
 		},
@@ -258,6 +286,8 @@ export const adminPluginRoutes = adminShell()
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
 		detail: {
+			operationId: "deleteAdminPluginGrant",
+			summary: "Withdraw consent and unload the plugin until it is approved again",
 			description: "Withdraw consent and unload the plugin until it is approved again.",
 		},
 	})
@@ -265,6 +295,8 @@ export const adminPluginRoutes = adminShell()
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginConfig" },
 		detail: {
+			operationId: "getAdminPluginConfig",
+			summary: "Retrieve a plugin configuration with schema fields descriptor and sanitized values",
 			description: "Retrieve a plugin configuration with schema fields descriptor and sanitized values.",
 		},
 	})
@@ -274,6 +306,8 @@ export const adminPluginRoutes = adminShell()
 		body: "admin.updatePluginConfig",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginConfig" },
 		detail: {
+			operationId: "putAdminPluginConfig",
+			summary: "Update plugin configuration, store values, and hot reload the plugin",
 			description: "Update plugin configuration, store values, and hot reload the plugin.",
 		},
 	})
@@ -283,6 +317,8 @@ export const adminPluginRoutes = adminShell()
 		body: "admin.resetPluginConfig",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginConfig" },
 		detail: {
+			operationId: "deleteAdminPluginConfig",
+			summary: "Restore the defaults for the listed configuration fields, or for every stored value when no keys are given",
 			description:
 				"Restore the defaults for the listed configuration fields, or for every stored value when no keys are given. Reloads the plugin.",
 		},
@@ -292,13 +328,19 @@ export const adminPluginRoutes = adminShell()
 		body: "admin.pluginBulkState",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.pluginBulkStateResult" },
 		detail: {
+			operationId: "bulkUpdateAdminPlugins",
+			summary: "Enable or disable several plugins at once",
 			description: "Enable or disable several plugins at once. Each plugin is attempted on its own and reported in the result.",
 		},
 	})
 	.get("/plugins/:pluginId/config/export", async ({ params }) => await exportPluginConfig(params.pluginId), {
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginConfigExport" },
-		detail: { description: "Export the plugin configuration without its secret fields." },
+		detail: {
+			operationId: "getAdminPluginConfigExport",
+			summary: "Export the plugin configuration without its secret fields",
+			description: "Export the plugin configuration without its secret fields.",
+		},
 	})
 	.post("/plugins/:pluginId/config/import", async ({ params, body, actor }) => await importPluginConfig(params.pluginId, body, actor), {
 		rateLimit: routeLimit("admin-plugin-config-import", 10),
@@ -306,6 +348,8 @@ export const adminPluginRoutes = adminShell()
 		body: "admin.pluginConfigExport",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginConfig" },
 		detail: {
+			operationId: "importAdminPluginConfig",
+			summary: "Apply an exported plugin configuration",
 			description:
 				"Apply an exported plugin configuration. Secret fields in the file are ignored; everything else is validated and the plugin reloads.",
 		},
@@ -313,6 +357,8 @@ export const adminPluginRoutes = adminShell()
 	.get("/plugin-repositories", async () => await adminPluginCatalogService.listRepositories(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.pluginRepositories" },
 		detail: {
+			operationId: "listAdminPluginRepositories",
+			summary: "List catalog repositories (manifest sources)",
 			description: "List catalog repositories (manifest sources). Access tokens are never returned.",
 		},
 	})
@@ -324,6 +370,8 @@ export const adminPluginRoutes = adminShell()
 			200: "admin.pluginRepository",
 		},
 		detail: {
+			operationId: "createAdminPluginRepository",
+			summary: "Add a plugin catalog repository",
 			description: "Add a plugin catalog repository. An optional access token enables private repositories (stored encrypted).",
 		},
 	})
@@ -336,6 +384,8 @@ export const adminPluginRoutes = adminShell()
 			body: UpdatePluginRepositoryBodySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginRepository" },
 			detail: {
+				operationId: "updateAdminPluginRepository",
+				summary: "Rename a repository, change its URL/token, or toggle it",
 				description: "Rename a repository, change its URL/token, or toggle it.",
 			},
 		},
@@ -353,6 +403,8 @@ export const adminPluginRoutes = adminShell()
 			params: RepositoryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteAdminPluginRepository",
+				summary: "Remove a catalog repository",
 				description: "Remove a catalog repository. Installed plugins are not uninstalled.",
 			},
 		},
@@ -365,6 +417,8 @@ export const adminPluginRoutes = adminShell()
 			rateLimit: routeLimit("admin-plugin-repository-refresh", 10),
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginRepository" },
 			detail: {
+				operationId: "refreshAdminPluginRepository",
+				summary: "Re-fetch the repository manifest immediately (bypasses the cache)",
 				description: "Re-fetch the repository manifest immediately (bypasses the cache).",
 			},
 		},
@@ -372,6 +426,8 @@ export const adminPluginRoutes = adminShell()
 	.get("/plugin-catalog", async () => await adminPluginCatalogService.getCatalog(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.pluginCatalog" },
 		detail: {
+			operationId: "getAdminPluginCatalog",
+			summary: "Aggregated catalog across enabled repositories with per-plugin install status",
 			description: "Aggregated catalog across enabled repositories with per-plugin install status.",
 		},
 	})
@@ -380,6 +436,8 @@ export const adminPluginRoutes = adminShell()
 		rateLimit: routeLimit("admin-plugin-install", 5),
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: InstallCatalogPluginResponseSchema },
 		detail: {
+			operationId: "createAdminPlugin",
+			summary: "Download, checksum-verify and install (or upgrade) a plugin from a catalog repository, then enable it",
 			description:
 				"Download, checksum-verify and install (or upgrade) a plugin from a catalog repository, then enable it. Runs third-party code — admin only.",
 		},
@@ -389,6 +447,8 @@ export const adminPluginRoutes = adminShell()
 		rateLimit: routeLimit("admin-plugin-validate", 10),
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: PluginValidationResultSchema },
 		detail: {
+			operationId: "validateAdminPluginsUploads",
+			summary: "Check a plugin archive without installing it",
 			description:
 				"Check an uploaded .zip / .tar / .tar.gz plugin archive without installing it: manifest, entry point, interface manifest, server floor, and what installing it would change. Read-only.",
 		},
@@ -398,6 +458,8 @@ export const adminPluginRoutes = adminShell()
 		rateLimit: routeLimit("admin-plugin-install-upload", 10),
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: InstallCatalogPluginResponseSchema },
 		detail: {
+			operationId: "createAdminPluginsUpload",
+			summary: "Install (or upgrade) a plugin from an uploaded .zip / .tar / .tar.gz archive",
 			description: "Install (or upgrade) a plugin from an uploaded .zip / .tar / .tar.gz archive. Runs third-party code — admin only.",
 		},
 	})
@@ -424,6 +486,8 @@ export const adminPluginRoutes = adminShell()
 				200: t.Union([UninstallPluginPreviewSchema, t.Object({ success: t.Literal(true) })]),
 			},
 			detail: {
+				operationId: "deleteAdminPlugin",
+				summary: "Uninstall an installer-managed plugin: unload it, remove its directory, lockfile entry and stored data",
 				description:
 					"Uninstall an installer-managed plugin: unload it, remove its directory, lockfile entry and stored data. Pass dryRun: true to list the directories and data keys that would be removed; the real action requires confirm to equal the plugin id.",
 			},

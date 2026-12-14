@@ -29,7 +29,12 @@ export const castStreamRoutes = new Elysia({ prefix: "/playback-sessions", tags:
 		{
 			params: CastStreamParams,
 			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, ...BinaryResponseSchema },
-			detail: { description: "Get the HLS manifest for a cast receiver. Authorised by a cast link instead of a session cookie." },
+			detail: {
+				operationId: "getPlaybackSessionCastPlaylist",
+				summary: "Get the HLS manifest for a cast receiver",
+				security: [],
+				description: "Get the HLS manifest for a cast receiver. Authorised by a cast link instead of a session cookie.",
+			},
 		},
 	)
 	.get(
@@ -43,6 +48,11 @@ export const castStreamRoutes = new Elysia({ prefix: "/playback-sessions", tags:
 		{
 			params: CastSegmentParams,
 			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, ...BinaryResponseSchema },
-			detail: { description: "Get an HLS fMP4 segment for a cast receiver. Authorised by a cast link instead of a session cookie." },
+			detail: {
+				operationId: "getPlaybackSessionCastSegment",
+				summary: "Get an HLS fMP4 segment for a cast receiver",
+				security: [],
+				description: "Get an HLS fMP4 segment for a cast receiver. Authorised by a cast link instead of a session cookie.",
+			},
 		},
 	);

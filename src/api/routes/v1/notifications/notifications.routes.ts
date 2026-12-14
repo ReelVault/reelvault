@@ -93,14 +93,22 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 			params: IdParams,
 			body: t.Optional(t.Object({ read: t.Optional(t.Boolean()) })),
 			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 204: t.Null() },
-			detail: { description: "Set a notification's read state (defaults to read)." },
+			detail: {
+				operationId: "updateMeNotification",
+				summary: "Set a notification's read state (defaults to read)",
+				description: "Set a notification's read state (defaults to read).",
+			},
 		},
 	)
 	.delete("/:id", async ({ params, user, profile }) => await notificationsService.deleteNotifications([params.id], user?.id, profile?.id), {
 		rateLimit: routeLimit("notification-delete", 120),
 		params: IdParams,
 		response: { ...ROUTE_ERRORS.AUTH, 200: deletedCountResponse },
-		detail: { description: "Remove one notification from the caller's list." },
+		detail: {
+			operationId: "deleteMeNotification",
+			summary: "Remove one notification from the caller's list",
+			description: "Remove one notification from the caller's list.",
+		},
 	})
 	.post(
 		"/bulk-delete",
@@ -109,7 +117,11 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 			rateLimit: routeLimit("notifications-bulk-delete", 30),
 			body: t.Object({ ids: t.Array(t.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 200 }) }),
 			response: { ...ROUTE_ERRORS.AUTH, 200: deletedCountResponse },
-			detail: { description: "Remove up to 200 notifications from the caller's list in one request." },
+			detail: {
+				operationId: "bulkDeleteMeNotifications",
+				summary: "Remove up to 200 notifications from the caller's list in one request",
+				description: "Remove up to 200 notifications from the caller's list in one request.",
+			},
 		},
 	);
 
@@ -128,13 +140,19 @@ export const pushDevicesRoutes = new Elysia({ prefix: "/me/push-devices", tags: 
 			200: PushDeviceRegistrationSchema,
 		},
 		detail: {
+			operationId: "createMePushDevice",
+			summary: "Register this phone's Expo push token for the caller",
 			description:
 				"Register this phone's Expo push token for the caller. A token already registered updates that device; a token registered by another account moves to the caller. The device receives profile-scoped notifications for the given profile, or account-level ones when no profile is given.",
 		},
 	})
 	.get("/", async ({ user }) => await pushDevicesService.list(user?.id), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: PushDeviceListResponseSchema },
-		detail: { description: "The caller's registered push devices. Push tokens are never returned." },
+		detail: {
+			operationId: "listMePushDevices",
+			summary: "List the caller's push devices",
+			description: "The caller's registered push devices. Push tokens are never returned.",
+		},
 	})
 	.delete(
 		"/:id",
@@ -148,6 +166,10 @@ export const pushDevicesRoutes = new Elysia({ prefix: "/me/push-devices", tags: 
 			rateLimit: routeLimit("notification-device-remove", 10),
 			params: IdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
-			detail: { description: "Remove one of the caller's push devices so it stops receiving pushes." },
+			detail: {
+				operationId: "deleteMePushDevice",
+				summary: "Remove one of the caller's push devices so it stops receiving pushes",
+				description: "Remove one of the caller's push devices so it stops receiving pushes.",
+			},
 		},
 	);

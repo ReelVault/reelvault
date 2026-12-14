@@ -57,6 +57,10 @@ export interface CatalogResourceRefresh {
 	refreshMany: (ids: string[]) => Promise<BulkResult>;
 	/** The route descriptions, which name the resource in prose. */
 	descriptions: { refresh: string; refreshMany: string };
+	/** The route summaries, one imperative sentence each. */
+	summaries: { refresh: string; refreshMany: string };
+	/** The route operation ids, equal to the SDK method names. */
+	operationIds: { refresh: string; refreshMany: string };
 }
 
 /** The caller facts a detail-include augmentation may read. */
@@ -131,6 +135,10 @@ export interface CatalogResourceRoutesOptions<TFilters extends TSchema, TSorting
 	params: TObject<Record<string, TString>>;
 	cacheMaxAge: { list: number; detail: number };
 	descriptions: { list: string; detail: string };
+	/** The route summaries, one imperative sentence each. */
+	summaries: { list: string; detail: string };
+	/** The route operation ids, equal to the SDK method names. */
+	operationIds: { list: string; detail: string };
 	detailIncludes?: DetailIncludes | undefined;
 	listIncludes?: ListIncludes | undefined;
 }
@@ -274,7 +282,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 				query: listIncludeQuery ?? cursorListQuerySchema({ filters: options.filters, sorting: options.sorting }),
 				response: { ...(listIncludes ? ROUTE_ERRORS.VALIDATED : ROUTE_ERRORS.AUTH), 200: paginatedModel },
 				...cached({ maxAge: options.cacheMaxAge.list, private: true }),
-				detail: { description: options.descriptions.list },
+				detail: { operationId: options.operationIds.list, summary: options.summaries.list, description: options.descriptions.list },
 			},
 		)
 		.get(
@@ -295,7 +303,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 				query: detailIncludeQuery ?? "fields.schema",
 				response: { ...(detailIncludes ? ROUTE_ERRORS.VALIDATED_NOT_FOUND : ROUTE_ERRORS.NOT_FOUND), 200: detailModel },
 				...cached({ maxAge: options.cacheMaxAge.detail, private: true }),
-				detail: { description: options.descriptions.detail },
+				detail: { operationId: options.operationIds.detail, summary: options.summaries.detail, description: options.descriptions.detail },
 			},
 		);
 }
@@ -309,7 +317,7 @@ export function createRefreshableCatalogResourceRoutes<TFilters extends TSchema,
 ) {
 	const paramKey = paramKeyFor(options.params);
 	const detailModel = `${options.name}.schema`;
-	const { refresh, refreshImage, refreshMany, descriptions } = options.refresh;
+	const { refresh, refreshImage, refreshMany, descriptions, summaries, operationIds } = options.refresh;
 
 	return createCatalogResourceRoutes(options)
 		.post(
@@ -326,7 +334,7 @@ export function createRefreshableCatalogResourceRoutes<TFilters extends TSchema,
 				params: options.params,
 				body: CatalogRefreshBodySchema,
 				response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: detailModel },
-				detail: { description: descriptions.refresh },
+				detail: { operationId: operationIds.refresh, summary: summaries.refresh, description: descriptions.refresh },
 			},
 		)
 		.post("/bulk-refresh", async ({ body }) => await refreshMany(body.ids), {
@@ -334,6 +342,6 @@ export function createRefreshableCatalogResourceRoutes<TFilters extends TSchema,
 			rateLimit: routeLimit(`${options.name}-bulk-refresh`, 30),
 			body: BulkRefreshIdsBodySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkResultSchema },
-			detail: { description: descriptions.refreshMany },
+			detail: { operationId: operationIds.refreshMany, summary: summaries.refreshMany, description: descriptions.refreshMany },
 		});
 }

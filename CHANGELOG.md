@@ -142,6 +142,7 @@
 
 ### Fixes
 
+- **The OpenAPI document names every operation** — every route now carries an explicit operation id and summary, public routes are documented as needing no session instead of a cookie, every tag is declared, and the published spec is pinned by a snapshot test so changes to it are deliberate.
 - **A library folder that stops answering no longer hangs startup or adoption** — trickplay and subtitle sidecar manifests are now read with a deadline, so an unavailable library directory is skipped instead of blocking boot and subtitle extraction.
 - **Revoking an API key also ends its playback** — streams and cast links started under the key stop at once instead of playing to the end of the link, while the owner's signed-in streams keep playing.
 - **Deleting a profile also ends its playback** — streams and cast links of the removed profile stop at once, whether the profile was deleted by its owner or by an administrator.

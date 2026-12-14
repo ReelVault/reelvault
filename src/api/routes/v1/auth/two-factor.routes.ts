@@ -8,7 +8,7 @@ import { twoFactorService } from "@/services/auth/two-factor/two-factor.service"
 
 export const twoFactorRoutes = new Elysia({
 	prefix: "/auth/two-factor",
-	tags: ["Auth", "TwoFactor"],
+	tags: ["TwoFactor"],
 })
 	.use(commonModel)
 	.use(rateLimitMiddleware)
@@ -26,6 +26,7 @@ export const twoFactorRoutes = new Elysia({
 			// TOTP is a 6-digit secret and backup codes are one-time: throttle guessing hard.
 			rateLimit: routeLimit("two-factor:verify", 5, TWO_FACTOR_VERIFY_WINDOW_MS),
 			detail: {
+				security: [],
 				operationId: "verifyTwoFactor",
 				summary: "Complete a two-factor sign-in",
 				description:

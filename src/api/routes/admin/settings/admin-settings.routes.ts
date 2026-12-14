@@ -154,6 +154,8 @@ export const adminSettingsRoutes = adminShell()
 		rateLimit: routeLimit("admin-settings-get", 60),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.systemSettings" },
 		detail: {
+			operationId: "listAdminSettings",
+			summary: "Retrieve all dynamic system settings grouped by domain",
 			description: "Retrieve all dynamic system settings grouped by domain.",
 		},
 	})
@@ -165,6 +167,8 @@ export const adminSettingsRoutes = adminShell()
 			200: "admin.systemSettings",
 		},
 		detail: {
+			operationId: "updateAdminSettings",
+			summary: "Update one or more dynamic system settings in real time",
 			description: "Update one or more dynamic system settings in real time.",
 		},
 	})
@@ -172,6 +176,8 @@ export const adminSettingsRoutes = adminShell()
 		rateLimit: routeLimit("admin-settings-export", 10),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.systemSettingsExport" },
 		detail: {
+			operationId: "getAdminSettingsExport",
+			summary: "Export the current value of every dynamic system setting as a versioned JSON document",
 			description: "Export the current value of every dynamic system setting as a versioned JSON document.",
 		},
 	})
@@ -200,6 +206,8 @@ export const adminSettingsRoutes = adminShell()
 				200: t.Union([MaintenancePreviewResponseSchema, SystemSettingsGroupedSchema]),
 			},
 			detail: {
+				operationId: "importAdminSettings",
+				summary: "Import a settings export",
 				description:
 					"Import a settings export. The default dry run returns the change plan with a single-use `confirmToken` and writes nothing; `dryRun: false` with that token applies only the changed settings, once.",
 			},
@@ -230,6 +238,8 @@ export const adminSettingsRoutes = adminShell()
 				200: t.Union([MaintenancePreviewResponseSchema, SystemSettingsGroupedSchema]),
 			},
 			detail: {
+				operationId: "resetAdminSettings",
+				summary: "Reset specified settings or all settings to factory defaults",
 				description:
 					"Reset specified settings or all settings to factory defaults. The default dry run returns the change plan with a single-use `confirmToken` and writes nothing; `dryRun: false` with that token applies only the reset settings, once.",
 			},

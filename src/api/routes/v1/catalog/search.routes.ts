@@ -29,6 +29,8 @@ export const searchRoutes = new Elysia({ prefix: "/search", tags: ["Search"] })
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: SearchPageSchema },
 		...cached({ maxAge: 30, private: true }),
 		detail: {
+			operationId: "getSearch",
+			summary: "Search movies, TV shows, people, collections, genres, keywords and companies in one ranked, paginated page",
 			description: "Search movies, TV shows, people, collections, genres, keywords and companies in one ranked, paginated page.",
 		},
 	});

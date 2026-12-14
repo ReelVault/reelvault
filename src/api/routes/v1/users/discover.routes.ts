@@ -190,6 +190,8 @@ export const discoverRoutes = new Elysia({
 		query: RandomPickQuerySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: RandomPickSchema },
 		detail: {
+			operationId: "getDiscoverRandom",
+			summary: "Pick a random playable title or episode",
 			description:
 				"Pick one playable title or episode from accessible libraries, optionally excluding what the active profile has watched.",
 		},

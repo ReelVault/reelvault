@@ -36,6 +36,8 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.userRatings.paginated.schema" },
 		...cached({ maxAge: 10, private: true }),
 		detail: {
+			operationId: "listMeRatings",
+			summary: "List the active profile's ratings",
 			description:
 				"List ratings; filters and sort use the 0–2 `rating` bucket. `include=metadata` adds each rating's title card, projected by `fields`.",
 		},
@@ -68,6 +70,10 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 			rateLimit: routeLimit("rating-delete", 120),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
-			detail: { description: "Remove a rating for the active profile." },
+			detail: {
+				operationId: "deleteMeRating",
+				summary: "Remove a rating for the active profile",
+				description: "Remove a rating for the active profile.",
+			},
 		},
 	);

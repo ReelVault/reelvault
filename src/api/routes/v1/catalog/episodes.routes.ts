@@ -114,6 +114,8 @@ export const episodesRoutes = createRefreshableCatalogResourceRoutes({
 		detail:
 			"Retrieve detailed information about a specific episode by its ID. The response is the episode row by default; `fields` projects the row, and `include` adds its media files (`mediaFiles`), its artwork (`images`), the active profile's watch state (`state`) or the actions the caller may run (`actions`). An unknown include value answers 400 `validation.invalid_include`.",
 	},
+	summaries: { list: "List episodes", detail: "Read one episode" },
+	operationIds: { list: "listEpisodes", detail: "getEpisode" },
 	detailIncludes: {
 		names: EPISODE_INCLUDES,
 		prune: ["mediaFiles"],
@@ -135,5 +137,7 @@ export const episodesRoutes = createRefreshableCatalogResourceRoutes({
 			refresh: "Refresh an episode: `scope: all` refreshes the record and its artwork, `scope: images` only the artwork.",
 			refreshMany: "Refresh up to 50 episodes in turn. Each id reports its own outcome, so one failure does not stop the others.",
 		},
+		summaries: { refresh: "Refresh an episode", refreshMany: "Refresh many episodes" },
+		operationIds: { refresh: "refreshEpisode", refreshMany: "bulkRefreshEpisodes" },
 	},
 });

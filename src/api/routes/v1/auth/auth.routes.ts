@@ -56,6 +56,9 @@ export const authRoutes = new Elysia({
 		},
 		rateLimit: routeLimit("auth-register", 5, ACCOUNT_SECURITY_WINDOW_MS),
 		detail: {
+			operationId: "registerAuth",
+			summary: "Create a new user account with email and password",
+			security: [],
 			description: "Create a new user account with email and password.",
 		},
 	})
@@ -64,6 +67,9 @@ export const authRoutes = new Elysia({
 		response: { 200: "auth.login.response", ...ROUTE_ERRORS.AUTH, 500: "error.response" },
 		rateLimit: routeLimit("auth-login", 5),
 		detail: {
+			operationId: "loginAuth",
+			summary: "Authenticate user and receive a session token",
+			security: [],
 			description: "Authenticate user and receive a session token.",
 		},
 	})
@@ -71,6 +77,9 @@ export const authRoutes = new Elysia({
 		rateLimit: routeLimit("auth-plugin-providers", 60),
 		response: { 200: "auth.plugin_providers.response", 500: "error.response" },
 		detail: {
+			operationId: "listAuthProviders",
+			summary: "List the enabled external authentication providers",
+			security: [],
 			description: "Public: the enabled external authentication providers contributed by plugins.",
 		},
 	})
@@ -90,6 +99,9 @@ export const authRoutes = new Elysia({
 			// provider cannot consume another's budget.
 			rateLimit: { ...routeLimit("auth-plugin-login", 5, ACCOUNT_SECURITY_WINDOW_MS), perParam: "providerId" },
 			detail: {
+				operationId: "loginAuthProvider",
+				summary: "Sign in through an enabled plugin authentication provider",
+				security: [],
 				description: "Sign in through an enabled plugin authentication provider.",
 			},
 		},
@@ -111,6 +123,9 @@ export const authRoutes = new Elysia({
 			},
 			rateLimit: { ...routeLimit("auth-plugin-begin", 10, ACCOUNT_SECURITY_WINDOW_MS), perParam: "providerId" },
 			detail: {
+				operationId: "beginAuthProvider",
+				summary: "Start a plugin redirect/device flow; returns the host-bound challenge with a single-use state",
+				security: [],
 				description: "Start a plugin redirect/device flow; returns the host-bound challenge with a single-use state.",
 			},
 		},
@@ -129,6 +144,9 @@ export const authRoutes = new Elysia({
 			},
 			rateLimit: { ...routeLimit("auth-plugin-complete", 5, ACCOUNT_SECURITY_WINDOW_MS), perParam: "providerId" },
 			detail: {
+				operationId: "completeAuthProvider",
+				summary: "Finish a plugin redirect/device flow: the host maps the proved identity and issues a ReelVault session",
+				security: [],
 				description: "Finish a plugin redirect/device flow: the host maps the proved identity and issues a ReelVault session.",
 			},
 		},
@@ -150,6 +168,8 @@ export const authRoutes = new Elysia({
 				404: "error.response",
 			},
 			detail: {
+				operationId: "logoutAuth",
+				summary: "Invalidate the current session and logout the user",
 				description: "Invalidate the current session and logout the user.",
 			},
 		},

@@ -46,6 +46,8 @@ export const adminCurationRoutes = adminShell()
 		query: CurationFindingsQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(CurationFindingSchema) },
 		detail: {
+			operationId: "listAdminCurationFindings",
+			summary: "List curation findings",
 			description:
 				"List curation findings with server-side paging, library/status/source/reason/blocked filters and a substring search over the file path and name. `status` defaults to active; `blocked` marks paths a curator excluded from future scans.",
 		},
@@ -58,6 +60,8 @@ export const adminCurationRoutes = adminShell()
 			200: CurationMatchResultSchema,
 		},
 		detail: {
+			operationId: "bulkMatchAdminCurationFindings",
+			summary: "Match up to 50 selected findings to one metadata title through the normal ingest path",
 			description:
 				"Match up to 50 selected findings to one metadata title through the normal ingest path. Each path reports its own result code; `dryRun: true` previews the selection without importing or auditing it.",
 		},
@@ -71,6 +75,8 @@ export const adminCurationRoutes = adminShell()
 			200: CurationImportResultSchema,
 		},
 		detail: {
+			operationId: "importAdminCuration",
+			summary: "Import an unmatched file as a media file",
 			description:
 				"Import an unmatched file as a playable media file through the normal ingest and probe path, using an existing metadata id or creating a minimal title. The finding is kept until it is matched; an existing file at the path is refused.",
 		},
@@ -83,6 +89,8 @@ export const adminCurationRoutes = adminShell()
 			200: CurationBlockResultSchema,
 		},
 		detail: {
+			operationId: "bulkBlockAdminCurationFindings",
+			summary: "Block up to 50 files or directories for a library so later scans never ingest them, or unblock them",
 			description:
 				"Block up to 50 files or directories for a library so later scans never ingest them, or unblock them. A blocked path also covers its descendants; `dryRun: true` reports what would change without writing.",
 		},
@@ -92,6 +100,8 @@ export const adminCurationRoutes = adminShell()
 		body: CurationIgnoreBodySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: CurationIgnoreResultSchema },
 		detail: {
+			operationId: "bulkIgnoreAdminCurationFindings",
+			summary: "Ignore curation findings until restored",
 			description:
 				"Ignore up to 50 findings of one source until they are restored (`ignored: false`). An ignored finding stays ignored through later scans, audits and decode checks; each path reports whether it had a finding.",
 		},
@@ -101,6 +111,8 @@ export const adminCurationRoutes = adminShell()
 		query: CurationCandidatesQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: CurationCandidatesResponseSchema },
 		detail: {
+			operationId: "listAdminCurationFindingsCandidates",
+			summary: "Search the metadata providers for the title parsed from a scan finding's file name",
 			description:
 				"Search the metadata providers for the title parsed from a scan finding's file name. Runs only when requested, never during a scan.",
 		},
@@ -109,6 +121,8 @@ export const adminCurationRoutes = adminShell()
 		rateLimit: routeLimit("admin-curation-audit", 10),
 		response: { ...ROUTE_ERRORS.ADMIN, 202: OperationQueuedResponseSchema },
 		detail: {
+			operationId: "createAdminCurationAudit",
+			summary: "Queue the metadata match audit over the whole catalog (sequel, year, title, season and episode mismatches)",
 			description:
 				"Queue the metadata match audit over the whole catalog (sequel, year, title, season and episode mismatches). Suspect files become `audit` findings; files that look right again leave the queue.",
 		},
@@ -118,6 +132,8 @@ export const adminCurationRoutes = adminShell()
 		body: CurationDecodeCheckBodySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
 		detail: {
+			operationId: "decodeCheckAdminCuration",
+			summary: "Queue an FFmpeg full-decode check over the libraries' MKV files",
 			description:
 				"Queue an FFmpeg full-decode check over the libraries' MKV files. Files with decode errors become `decode` findings; files that decode cleanly again leave the queue.",
 		},

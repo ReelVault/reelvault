@@ -18,6 +18,8 @@ export const adminApiKeysRoutes = adminShell()
 		rateLimit: routeLimit("admin-api-keys-list", 60),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: ApiKeyListSchema },
 		detail: {
+			operationId: "listAdminApiKeys",
+			summary: "List machine integration API keys (secrets are never returned — only prefixes)",
 			description: "List machine integration API keys (secrets are never returned — only prefixes).",
 		},
 	})
@@ -44,6 +46,8 @@ export const adminApiKeysRoutes = adminShell()
 			body: CreateApiKeyRequestSchema,
 			response: { ...ROUTE_ERRORS.ADMIN, 201: ApiKeyCreatedSchema },
 			detail: {
+				operationId: "createAdminApiKey",
+				summary: "Create an API key",
 				description: "Create an API key. The raw secret is returned exactly once and never persisted in clear text.",
 			},
 		},
@@ -54,6 +58,8 @@ export const adminApiKeysRoutes = adminShell()
 		body: UpdateApiKeyRequestSchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: ApiKeySchema },
 		detail: {
+			operationId: "updateAdminApiKey",
+			summary: "Rename an API key or change its expiry",
 			description: "Rename an API key or change its expiry. The secret does not change; rotate the key for a new one.",
 		},
 	})
@@ -62,6 +68,8 @@ export const adminApiKeysRoutes = adminShell()
 		params: IdParams,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: ApiKeyCreatedSchema },
 		detail: {
+			operationId: "rotateAdminApiKey",
+			summary: "Replace an API key's secret",
 			description: "Replace an API key's secret. The new secret is returned exactly once and the old one stops working at once.",
 		},
 	})
@@ -79,6 +87,8 @@ export const adminApiKeysRoutes = adminShell()
 			params: IdParams,
 			response: { ...ROUTE_ERRORS.ADMIN, 204: t.Null() },
 			detail: {
+				operationId: "deleteAdminApiKey",
+				summary: "Revoke an API key immediately",
 				description: "Revoke an API key immediately.",
 			},
 		},

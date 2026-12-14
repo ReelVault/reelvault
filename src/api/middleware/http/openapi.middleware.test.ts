@@ -6,6 +6,7 @@ import { apiRouter } from "@/api/routes/api.routes";
 import { serverConfig } from "@/config/server/server.config";
 import { compressionMiddleware } from "./compression.middleware";
 import { createOpenApiSpecCache, openApiDocumentation, openapiMiddleware } from "./openapi.middleware";
+import { describeSpecParameters } from "./openapi-parameter-descriptions.utils";
 
 const specUrl = `http://localhost${serverConfig.api.openapi.path}/json`;
 const STRONG_ETAG_PATTERN = /^"[0-9a-f]{64}"$/;
@@ -128,11 +129,13 @@ describe("published OpenAPI document", () => {
 		expect(await second.text()).toBe("");
 	});
 
-	test("serves the same document as a freshly generated plugin", async () => {
+	test("serves the same document as a freshly generated plugin, parameter descriptions stamped", async () => {
 		const cached = await cachedApp().handle(new Request(specUrl));
 		const dynamic = await dynamicApp().handle(new Request(specUrl));
 
-		expect(await cached.json()).toEqual(await dynamic.json());
+		// The cache capture stamps the parameter glossary onto the plugin's document;
+		// a fresh generation gets the same stamp before the comparison.
+		expect(await cached.json()).toEqual(describeSpecParameters(await dynamic.json()));
 	});
 });
 
@@ -151,7 +154,7 @@ describe("primed OpenAPI document", () => {
 		const primed = cache.current();
 		expect(primed?.etag).toMatch(STRONG_ETAG_PATTERN);
 		expect(primed?.body.includes('"/v1/health/live"')).toBe(true);
-		expect(primed?.body.includes('"operationId":"getV1HealthLive"')).toBe(true);
+		expect(primed?.body.includes('"operationId":"getHealthLive"')).toBe(true);
 		expect(primed?.body.includes('"/openapi-prime-probe"')).toBe(false);
 	});
 

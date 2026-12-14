@@ -20,6 +20,7 @@ export const announcementRoutes = new Elysia({ prefix: "/announcement", tags: ["
 			rateLimit: routeLimit("announcement", 120),
 			response: { 404: "error.response", 200: AnnouncementSchema },
 			detail: {
+				security: [],
 				operationId: "getAnnouncement",
 				summary: "Read the active announcement",
 				description:

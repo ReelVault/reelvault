@@ -79,6 +79,8 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			query: t.Composite([DownloadsListQuerySchema, FieldsSchema, IncludeQuerySchema]),
 			response: { ...ROUTE_ERRORS.AUTH, 200: DownloadsListPageSchema },
 			detail: {
+				operationId: "listMeDownloads",
+				summary: "List the calling profile's downloads",
 				description:
 					"Page through the calling profile's offline downloads, filtered by status/type/text and sorted server-side, with the storage quota. Each row is the job core by default; `include=display` adds its pin and display fields. `fields` projects each row. An unknown include value answers 400 `validation.invalid_include`.",
 			},
@@ -88,6 +90,8 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		rateLimit: routeLimit("downloads-auto-delete-preview", 30),
 		response: { ...ROUTE_ERRORS.AUTH, 200: AutoDeletePreviewSchema },
 		detail: {
+			operationId: "getMeDownloadsAutoDeletePreview",
+			summary: "Count the finished downloads that the watched-retention sweep would delete right now",
 			description: "Count the finished downloads that the watched-retention sweep would delete right now.",
 		},
 	})
@@ -256,7 +260,11 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			params: JobIdParams,
 			body: PinDownloadBodySchema,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PinDownloadResultSchema },
-			detail: { description: "Pin or unpin one of the calling profile's downloads; pinned downloads survive the watched sweep." },
+			detail: {
+				operationId: "putMeDownloadPin",
+				summary: "Pin or unpin one of the calling profile's downloads; pinned downloads survive the watched sweep",
+				description: "Pin or unpin one of the calling profile's downloads; pinned downloads survive the watched sweep.",
+			},
 		},
 	)
 	.get(
@@ -278,14 +286,22 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		{
 			params: JobIdParams,
 			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, ...BinaryResponseSchema },
-			detail: { description: "Download the finished MP4 file (completed jobs only)." },
+			detail: {
+				operationId: "getMeDownloadFile",
+				summary: "Download the finished MP4 file (completed jobs only)",
+				description: "Download the finished MP4 file (completed jobs only).",
+			},
 		},
 	)
 	.post("/:jobId/cancel", async ({ params, profile }) => await downloadsService.cancelForProfile(params.jobId, requireProfileId(profile)), {
 		rateLimit: routeLimit("downloads-cancel", 30),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.AUTH, 404: "error.response", 409: "error.response", 200: SuccessResponseSchema },
-		detail: { description: "Cancel a pending or running download; its partial file is removed." },
+		detail: {
+			operationId: "cancelMeDownload",
+			summary: "Cancel a pending or running download; its partial file is removed",
+			description: "Cancel a pending or running download; its partial file is removed.",
+		},
 	})
 	.post(
 		"/:jobId/retry",
@@ -299,7 +315,11 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			rateLimit: routeLimit("downloads-retry", 10),
 			params: JobIdParams,
 			response: { ...ROUTE_ERRORS.FORBIDDEN_CONFLICT, 200: DownloadJobSchema },
-			detail: { description: "Queue a new download of the same file and quality after a failed or cancelled one." },
+			detail: {
+				operationId: "retryMeDownload",
+				summary: "Queue a new download of the same file and quality after a failed or cancelled one",
+				description: "Queue a new download of the same file and quality after a failed or cancelled one.",
+			},
 		},
 	)
 	.delete(
@@ -314,6 +334,10 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			rateLimit: routeLimit("downloads-delete", 30),
 			params: JobIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
-			detail: { description: "Delete a download (and its file) owned by the calling profile." },
+			detail: {
+				operationId: "deleteMeDownload",
+				summary: "Delete a download (and its file) owned by the calling profile",
+				description: "Delete a download (and its file) owned by the calling profile.",
+			},
 		},
 	);

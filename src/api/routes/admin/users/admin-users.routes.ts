@@ -69,13 +69,21 @@ export const adminUsersRoutes = adminShell()
 		rateLimit: routeLimit("admin-users-list", 120),
 		query: AdminUsersQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.usersPage" },
-		detail: { description: "List user accounts for administration." },
+		detail: {
+			operationId: "listAdminUsers",
+			summary: "List user accounts for administration",
+			description: "List user accounts for administration.",
+		},
 	})
 	.post("/users", async ({ body, actor, status }) => status(201, await adminUsersService.create(body, actor)), {
 		rateLimit: routeLimit("admin-users-create", 10),
 		body: "admin.createUser",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 409: "error.response", 201: "admin.user" },
-		detail: { description: "Create a new user account as an administrator." },
+		detail: {
+			operationId: "createAdminUser",
+			summary: "Create a new user account as an administrator",
+			description: "Create a new user account as an administrator.",
+		},
 	})
 	.get(
 		"/users/:userId",
@@ -94,6 +102,8 @@ export const adminUsersRoutes = adminShell()
 			query: UserByIdQuerySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: UserByIdResponseSchema },
 			detail: {
+				operationId: "getAdminUser",
+				summary: "Retrieve an account for administration",
 				description:
 					"Retrieve an account for administration. The response is the user row by default; `include` adds its profiles (`profiles`, exactly as the profiles route returns them, never a PIN value) or its active sessions page (`sessions`, the first page exactly as the sessions route returns it). An unknown include value answers 400 `validation.invalid_include`.",
 			},
@@ -147,14 +157,22 @@ export const adminUsersRoutes = adminShell()
 		rateLimit: routeLimit("admin-users-profiles-list", 120),
 		params: UserIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(AdminUserProfileSchema) },
-		detail: { description: "List profiles belonging to an account without exposing PIN values." },
+		detail: {
+			operationId: "listAdminUserProfiles",
+			summary: "List profiles belonging to an account without exposing PIN values",
+			description: "List profiles belonging to an account without exposing PIN values.",
+		},
 	})
 	.post("/users/:userId/profiles", async ({ params, body, actor }) => await adminUsersService.createProfile(params.userId, body, actor), {
 		rateLimit: routeLimit("admin-users-profiles-create", 30),
 		params: UserIdParams,
 		body: "admin.createUserProfile",
 		response: { 200: "admin.userProfile", ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 409: "error.response" },
-		detail: { description: "Create a profile for a user account as an administrator." },
+		detail: {
+			operationId: "createAdminUserProfile",
+			summary: "Create a profile for a user account as an administrator",
+			description: "Create a profile for a user account as an administrator.",
+		},
 	})
 	.get(
 		"/users/:userId/profiles/:profileId/preferences",
@@ -163,7 +181,11 @@ export const adminUsersRoutes = adminShell()
 			rateLimit: routeLimit("admin-users-prefs-get", 120),
 			params: UserProfileIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.userProfilePreferences" },
-			detail: { description: "Retrieve a user profile's preferences as an administrator." },
+			detail: {
+				operationId: "getAdminUserProfilePreferences",
+				summary: "Retrieve a user profile's preferences as an administrator",
+				description: "Retrieve a user profile's preferences as an administrator.",
+			},
 		},
 	)
 	.patch(
@@ -174,7 +196,11 @@ export const adminUsersRoutes = adminShell()
 			params: UserProfileIdParams,
 			body: "admin.userProfilePreferencesUpdate",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.userProfilePreferences" },
-			detail: { description: "Update a user profile's preferences as an administrator." },
+			detail: {
+				operationId: "updateAdminUserProfilePreferences",
+				summary: "Update a user profile's preferences as an administrator",
+				description: "Update a user profile's preferences as an administrator.",
+			},
 		},
 	)
 	.delete(
@@ -185,6 +211,8 @@ export const adminUsersRoutes = adminShell()
 			params: UserProfileIdParams,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.userProfilePreferences" },
 			detail: {
+				operationId: "deleteAdminUserProfilePreferences",
+				summary: "Reset a user profile's preferences to server defaults by removing all stored overrides",
 				description: "Reset a user profile's preferences to server defaults by removing all stored overrides.",
 			},
 		},
@@ -197,7 +225,11 @@ export const adminUsersRoutes = adminShell()
 			params: UserProfileIdParams,
 			body: AdminUpdateUserProfileSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.userProfile" },
-			detail: { description: "Update a user's profile as an administrator." },
+			detail: {
+				operationId: "updateAdminUserProfile",
+				summary: "Update a user's profile as an administrator",
+				description: "Update a user's profile as an administrator.",
+			},
 		},
 	)
 	.delete(
@@ -212,7 +244,11 @@ export const adminUsersRoutes = adminShell()
 			rateLimit: routeLimit("admin-users-profile-delete", 10),
 			params: UserProfileIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
-			detail: { description: "Delete a user's profile as an administrator." },
+			detail: {
+				operationId: "deleteAdminUserProfile",
+				summary: "Delete a user's profile as an administrator",
+				description: "Delete a user's profile as an administrator.",
+			},
 		},
 	)
 	.post(
@@ -250,7 +286,11 @@ export const adminUsersRoutes = adminShell()
 			sessionIdleSeconds: t.Optional(t.Nullable(t.Integer({ minimum: 60 }))),
 		}),
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.user" },
-		detail: { description: "Change a user's role, account block status or session policy." },
+		detail: {
+			operationId: "updateAdminUser",
+			summary: "Change a user's role, account block status or session policy",
+			description: "Change a user's role, account block status or session policy.",
+		},
 	})
 	.put(
 		"/users/:userId/password",
@@ -265,7 +305,11 @@ export const adminUsersRoutes = adminShell()
 			params: UserIdParams,
 			body: "admin.setUserPassword",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 204: t.Null() },
-			detail: { description: "Set a user account's password as an administrator." },
+			detail: {
+				operationId: "putAdminUserPassword",
+				summary: "Set a user account's password as an administrator",
+				description: "Set a user account's password as an administrator.",
+			},
 		},
 	)
 	.delete(
@@ -280,6 +324,10 @@ export const adminUsersRoutes = adminShell()
 			rateLimit: routeLimit("admin-users-delete", 10),
 			params: UserIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
-			detail: { description: "Permanently delete an account and its cascaded profiles, sessions, and account data." },
+			detail: {
+				operationId: "deleteAdminUser",
+				summary: "Permanently delete an account and its cascaded profiles, sessions, and account data",
+				description: "Permanently delete an account and its cascaded profiles, sessions, and account data.",
+			},
 		},
 	);

@@ -26,11 +26,19 @@ export const nextUpRoutes = mePreferencesShell("/me/next-up")
 	})
 	.get("/rules", async ({ profile }) => await nextUpRulesService.getRules(requireProfileId(profile)), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.next-up.rules" },
-		detail: { description: "Effective Next Up rules of the active profile." },
+		detail: {
+			operationId: "listMeNextUpRules",
+			summary: "Read the active profile's Next Up rules",
+			description: "Effective Next Up rules of the active profile.",
+		},
 	})
 	.put("/rules", async ({ body, profile }) => await nextUpRulesService.setMaxAgeDays(body.maxAgeDays, requireProfileId(profile)), {
 		rateLimit: routeLimit("next-up-rules-update", 30),
 		body: "me.next-up.age.body",
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: "me.next-up.age.response" },
-		detail: { description: "Set the days-back limit for saved progress in Next Up; null removes the limit." },
+		detail: {
+			operationId: "putMeNextUpRules",
+			summary: "Set the days-back limit for saved progress in Next Up; null removes the limit",
+			description: "Set the days-back limit for saved progress in Next Up; null removes the limit.",
+		},
 	});

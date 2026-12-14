@@ -30,6 +30,8 @@ export const seasonsRoutes = createCatalogResourceRoutes({
 		detail:
 			"Retrieve detailed information about a specific TV show season by its ID. The response is the season row by default; `fields` projects the row, and `include` adds its episodes (`episodes`, the first 20 with `hasMore`, exactly as the episodes route returns them) or its images (`images`). An unknown include value answers 400 `validation.invalid_include`.",
 	},
+	summaries: { list: "List TV show seasons", detail: "Read one TV show season" },
+	operationIds: { list: "listSeasons", detail: "getSeason" },
 	detailIncludes: {
 		names: SEASON_INCLUDES,
 		response: SeasonByIdResponseSchema,

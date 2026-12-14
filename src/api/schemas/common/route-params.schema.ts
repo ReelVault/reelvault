@@ -5,14 +5,27 @@ import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 /** Shared route-param schemas — one definition per path parameter so ID
  * validation rules (length caps etc.) never drift between route files. */
 
-/** The identifier shape every path parameter accepts. */
-const idField = t.String({ minLength: 1 });
+/** The description of an `…Id` path parameter after its key (`jobId` → "Job identifier."); other keys keep the glossary's text. */
+function idDescription(key: string) {
+	if (key === "id") return "Identifier of the addressed resource.";
+	if (!key.endsWith("Id")) return;
+	const words = key
+		.slice(0, -2)
+		.replaceAll(/([a-z0-9])([A-Z])/g, "$1 $2")
+		.toLowerCase()
+		.split(" ");
+	const phrase = words.join(" ");
+	return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} identifier.`;
+}
 
 /** Builds a param object whose keys all share the identifier rule. */
 export function idParams<const TKeys extends readonly string[]>(...keys: TKeys) {
-	const properties: Record<string, typeof idField> = {};
-	for (const key of keys) properties[key] = idField;
-	const typed: Record<TKeys[number], typeof idField> = properties;
+	const properties: Record<string, ReturnType<typeof t.String>> = {};
+	for (const key of keys) {
+		const description = idDescription(key);
+		properties[key] = description ? t.String({ minLength: 1, description }) : t.String({ minLength: 1 });
+	}
+	const typed: Record<TKeys[number], ReturnType<typeof t.String>> = properties;
 
 	return t.Object(typed);
 }
@@ -34,7 +47,7 @@ export const MediaFileIdParams = idParams("mediaFileId");
 export const JobIdParams = idParams("jobId");
 
 export const PluginIdParams = t.Object({
-	pluginId: t.String({ minLength: 1, maxLength: 128, pattern: PLUGIN_IDENTIFIER_PATTERN.source }),
+	pluginId: t.String({ minLength: 1, maxLength: 128, pattern: PLUGIN_IDENTIFIER_PATTERN.source, description: "Plugin identifier." }),
 });
 
 export const UserIdParams = idParams("userId");
@@ -43,9 +56,11 @@ export const UserProfileIdParams = idParams("userId", "profileId");
 
 export const OperationIdParams = idParams("operationId");
 
-export const WorkerIdParams = t.Object({ workerId: t.String({ minLength: 1, maxLength: 128 }) });
+export const WorkerIdParams = t.Object({ workerId: t.String({ minLength: 1, maxLength: 128, description: "Worker identifier." }) });
 
-export const RepositoryIdParams = t.Object({ repositoryId: t.String({ minLength: 1, maxLength: 64 }) });
+export const RepositoryIdParams = t.Object({
+	repositoryId: t.String({ minLength: 1, maxLength: 64, description: "Plugin repository identifier." }),
+});
 
 export const GenreIdParams = idParams("genreId");
 
@@ -61,7 +76,9 @@ export const ImageIdParams = idParams("imageId");
 
 export const MediaFileArtifactParams = idParams("mediaFileId", "artifactId");
 
-export const ProviderIdParams = t.Object({ providerId: t.String({ minLength: 1, maxLength: 128 }) });
+export const ProviderIdParams = t.Object({
+	providerId: t.String({ minLength: 1, maxLength: 128, description: "External provider identifier." }),
+});
 
 export const LibraryPathParams = idParams("libraryId", "pathId");
 

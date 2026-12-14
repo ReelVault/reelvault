@@ -46,8 +46,6 @@ interface PluginRouteContext {
 	apiKey?: { scope: ApiKeyScope } | null | undefined;
 }
 
-const PLUGIN_ROUTE_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
-
 /** Raw bytes captured before Elysia parses JSON, keyed by request (garbage collected with it). */
 const rawBodies = new WeakMap<Request, Uint8Array | undefined>();
 
@@ -58,10 +56,16 @@ const pluginRouteOptions = {
 	rateLimit: { name: "plugin-route", max: 300, windowMs: MINUTE, perParam: "pluginId" },
 	// Plugin-owned payload: the plugin's declared response schema validates it.
 	response: t.Unknown(),
-	detail: {
-		description: "Dispatches a declared plugin route through the core authorization and lifecycle boundary.",
-	},
 };
+
+/** The dispatch operations, one explicit operation id per method and path shape. */
+const PLUGIN_ROUTE_OPERATIONS = [
+	{ method: "GET", root: "getExtPluginRoot", wildcard: "getExtPluginWildcard" },
+	{ method: "POST", root: "createExtPluginRoot", wildcard: "createExtPluginWildcard" },
+	{ method: "PUT", root: "putExtPluginRoot", wildcard: "putExtPluginWildcard" },
+	{ method: "PATCH", root: "updateExtPluginRoot", wildcard: "updateExtPluginWildcard" },
+	{ method: "DELETE", root: "deleteExtPluginRoot", wildcard: "deleteExtPluginWildcard" },
+] as const;
 
 const extApp = new Elysia({ prefix: "/ext", tags: ["Plugins"] })
 	.use(commonModel)
@@ -79,13 +83,28 @@ const extApp = new Elysia({ prefix: "/ext", tags: ["Plugins"] })
 
 // Each method is registered on its own, not with `.all`: Elysia matches a request's method before it
 // tries any-method routes, and the bundled web UI's GET catch-all would otherwise take every plugin GET.
-for (const method of PLUGIN_ROUTE_METHODS) {
+for (const { method, root, wildcard } of PLUGIN_ROUTE_OPERATIONS) {
 	// Root routes validate pluginId through the params schema. The nested wildcard
 	// cannot carry one: Elysia's exactMirror cannot compile a TypeBox object that
 	// owns the "*" key, which silently kills the route. pluginId is re-validated
 	// in the dispatch service instead.
-	extApp.route(method, "/:pluginId", handlePluginRouteDispatch, { ...pluginRouteOptions, params: PluginIdParams });
-	extApp.route(method, "/:pluginId/*", handlePluginRouteDispatch, pluginRouteOptions);
+	extApp.route(method, "/:pluginId", handlePluginRouteDispatch, {
+		...pluginRouteOptions,
+		params: PluginIdParams,
+		detail: {
+			operationId: root,
+			summary: "Dispatch a plugin route at its root",
+			description: "Dispatches a declared plugin route through the core authorization and lifecycle boundary.",
+		},
+	});
+	extApp.route(method, "/:pluginId/*", handlePluginRouteDispatch, {
+		...pluginRouteOptions,
+		detail: {
+			operationId: wildcard,
+			summary: "Dispatch a plugin route under a sub-path",
+			description: "Dispatches a declared plugin route through the core authorization and lifecycle boundary.",
+		},
+	});
 }
 
 /** Routes a plugin declares itself, served under `/ext/:pluginId/*` through the core authorization and lifecycle boundary. */
@@ -108,6 +127,8 @@ export const pluginsRoutes = new Elysia({ prefix: "/plugins", tags: ["Plugins"] 
 				200: t.Array(PluginRuntimeStatusSchema),
 			},
 			detail: {
+				operationId: "listPlugins",
+				summary: "Lists all installed plugins and their lifecycle states",
 				description: "Lists all installed plugins and their lifecycle states.",
 			},
 		},

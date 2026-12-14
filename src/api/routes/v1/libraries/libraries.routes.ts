@@ -228,6 +228,8 @@ export const librariesRoutes = new Elysia({
 			// trims repeat HTTP work. Library mutations bust it via the short TTL.
 			...cached({ maxAge: 15, private: true }),
 			detail: {
+				operationId: "listLibraries",
+				summary: "Retrieve a paginated list of all media libraries defined in the system",
 				description:
 					"Retrieve a paginated list of all media libraries defined in the system. Each row is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`) or its paths (`paths`). An unknown include value answers 400 `validation.invalid_include`.",
 			},
@@ -244,6 +246,8 @@ export const librariesRoutes = new Elysia({
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "library.schema" },
 			detail: {
+				operationId: "createLibrary",
+				summary: "Add a new media library with specified paths and content type",
 				description: "Add a new media library with specified paths and content type.",
 			},
 		},
@@ -262,6 +266,8 @@ export const librariesRoutes = new Elysia({
 			body: "libraries.order.body",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 204: t.Null() },
 			detail: {
+				operationId: "putLibrariesOrder",
+				summary: "Set the order every client lists the libraries in",
 				description:
 					"Set the order every client lists the libraries in. Name each library exactly once, in the new order: each library's position becomes its sort order. A list that repeats, omits or invents a library is refused.",
 			},
@@ -331,6 +337,8 @@ export const librariesRoutes = new Elysia({
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "library.by-id.schema" },
 			...cached({ maxAge: 15, private: true }),
 			detail: {
+				operationId: "getLibrary",
+				summary: "Retrieve information about a specific library by its ID",
 				description:
 					"Retrieve information about a specific library by its ID. The response is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`) or its paths (`paths`). An unknown include value answers 400 `validation.invalid_include`. An explicit `siblings=true` answers the full detail including every other library.",
 			},
@@ -355,6 +363,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: LibraryScanCancelResponseSchema },
 			detail: {
+				operationId: "deleteLibraryScan",
+				summary: "Cancel the queued and running scans of a library, including its path scans and catch-up passes",
 				description:
 					"Cancel the queued and running scans of a library, including its path scans and catch-up passes. A later scan of the library picks up from the checkpoint this one left behind.",
 			},
@@ -369,7 +379,11 @@ export const librariesRoutes = new Elysia({
 			...ROUTE_ERRORS.ADMIN_NOT_FOUND,
 			200: t.Array(t.Object({ path: t.String(), fileName: t.String(), reason: t.String() })),
 		},
-		detail: { description: "List ignored local sidecar assets inside configured library roots." },
+		detail: {
+			operationId: "getLibrarySidecarAssets",
+			summary: "List ignored local sidecar assets inside configured library roots",
+			description: "List ignored local sidecar assets inside configured library roots.",
+		},
 	})
 	.patch(
 		"/:libraryId",
@@ -383,6 +397,8 @@ export const librariesRoutes = new Elysia({
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "library.schema" },
 			detail: {
+				operationId: "updateLibrary",
+				summary: "Modify an existing library's name or paths",
 				description: "Modify an existing library's name or paths.",
 			},
 		},
@@ -401,6 +417,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteLibrary",
+				summary: "Permanently remove a library and its configuration from the system",
 				description: "Permanently remove a library and its configuration from the system.",
 			},
 		},
@@ -420,6 +438,8 @@ export const librariesRoutes = new Elysia({
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: LibraryImageResponseSchema },
 			detail: {
+				operationId: "putLibraryImage",
+				summary: "Upload and optimize an image for the library, replacing its previous image",
 				description: "Upload and optimize an image for the library, replacing its previous image. The source aspect ratio is preserved.",
 			},
 		},
@@ -438,6 +458,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteLibraryImage",
+				summary: "Remove the library image; clients fall back to the library name's initials",
 				description: "Remove the library image; clients fall back to the library name's initials.",
 			},
 		},
@@ -456,6 +478,8 @@ export const librariesRoutes = new Elysia({
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: LibraryIconResponseSchema },
 			detail: {
+				operationId: "putLibraryIcon",
+				summary: "Upload a PNG, WebP, JPEG or SVG icon for the library, up to 256 KB, replacing its previous uploaded icon",
 				description:
 					"Upload a PNG, WebP, JPEG or SVG icon for the library, up to 256 KB, replacing its previous uploaded icon. The reply carries the stored `icon` value.",
 			},
@@ -481,6 +505,8 @@ export const librariesRoutes = new Elysia({
 			query: t.Object({ v: t.Optional(t.String({ maxLength: 64 })) }),
 			response: { ...BinaryNotModifiedSchema, ...ROUTE_ERRORS.NOT_FOUND },
 			detail: {
+				operationId: "getLibraryIcon",
+				summary: "Read a library icon",
 				description:
 					"The uploaded icon of the library, with its content type. Any signed-in user who can see the library may read it. `v` is the icon value, so a replaced icon is not served from cache. 404 when the library has no uploaded icon.",
 			},
@@ -500,6 +526,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteLibraryIcon",
+				summary: "Remove the uploaded icon; the library falls back to the default icon of its type",
 				description: "Remove the uploaded icon; the library falls back to the default icon of its type.",
 			},
 		},
@@ -514,6 +542,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
 			detail: {
+				operationId: "scanLibrary",
+				summary: "Manually trigger a scan of the library's paths",
 				description:
 					"Manually trigger a scan of the library's paths. A positive `scanTimeoutMinutes` caps the run; null or zero uses the server default. On timeout the operation ends in `timed_out`, already queued ingest jobs continue, and the next scan resumes the unfinished enqueue phase.",
 			},
@@ -529,6 +559,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryPathParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
 			detail: {
+				operationId: "scanLibraryPath",
+				summary: "Manually trigger a scan of one configured library path",
 				description: "Manually trigger a scan of one configured library path.",
 			},
 		},

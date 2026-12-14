@@ -220,6 +220,8 @@ export const metadataRoutes = new Elysia({
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: FacetResultsSchema },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
+			operationId: "listMetadataFacets",
+			summary: "Count titles per facet value for the supplied filters",
 			description:
 				"Count titles per facet value for the supplied filters. Each facet ignores its own filter; watched and rating counts use the active profile.",
 		},
@@ -235,6 +237,8 @@ export const metadataRoutes = new Elysia({
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "metadata.schema" },
 			detail: {
+				operationId: "createMetadata",
+				summary: "Add a new metadata entry to the system",
 				description: "Add a new metadata entry to the system.",
 			},
 		},
@@ -246,7 +250,11 @@ export const metadataRoutes = new Elysia({
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(MetadataImageOptionSchema) },
 			...cached({ maxAge: 300, private: true }),
-			detail: { description: "Retrieve poster, backdrop and logo candidates from linked metadata providers." },
+			detail: {
+				operationId: "getMetadataImageCandidates",
+				summary: "Retrieve poster, backdrop and logo candidates from linked metadata providers",
+				description: "Retrieve poster, backdrop and logo candidates from linked metadata providers.",
+			},
 		},
 	)
 	.put(
@@ -264,6 +272,8 @@ export const metadataRoutes = new Elysia({
 			body: t.Union([SelectMetadataImageCandidateSchema, t.Object({ file: t.File({ type: "image/*", maxSize: MAX_REQUEST_BODY_BYTES }) })]),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: {
+				operationId: "putMetadataImage",
+				summary: "Set one artwork kind from a candidate or upload",
 				description:
 					"Set one artwork kind: a JSON body with `providerId` and `url` selects a candidate, a multipart `file` uploads, optimizes and activates a custom image.",
 			},
@@ -345,6 +355,8 @@ export const metadataRoutes = new Elysia({
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.by-id.schema" },
 			...cached({ maxAge: 120, private: true }),
 			detail: {
+				operationId: "getMetadata",
+				summary: "Retrieve a specific metadata entry by its ID",
 				description:
 					"Retrieve a specific metadata entry by its ID. The response is the core row by default; `fields` projects the core, and each relation arrives only through its `include` value: `state` (the active profile's default-list flag, watch status and progress percent), `actions` (the actions the caller may run), `images`, `genres`, `companies`, `keywords`, `cast`, `collection`, `seasons`, `mediaFiles`, `similar` and `externalIds`. An unknown include value answers 400 `validation.invalid_include`.",
 			},
@@ -362,6 +374,8 @@ export const metadataRoutes = new Elysia({
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "metadata.schema" },
 			detail: {
+				operationId: "updateMetadata",
+				summary: "Modify an existing metadata entry's details",
 				description: "Modify an existing metadata entry's details.",
 			},
 		},
@@ -378,6 +392,8 @@ export const metadataRoutes = new Elysia({
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "metadata.schema" },
 			detail: {
+				operationId: "createMetadataProviderLink",
+				summary: "Link an additional metadata provider and re-aggregate fields by priority",
 				description: "Link an additional metadata provider and re-aggregate fields by priority.",
 			},
 		},
@@ -394,6 +410,8 @@ export const metadataRoutes = new Elysia({
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "metadata.schema" },
 			detail: {
+				operationId: "rematchMetadata",
+				summary: "Rematch metadata entry with a specific provider search result",
 				description: "Rematch metadata entry with a specific provider search result.",
 			},
 		},
@@ -421,6 +439,8 @@ export const metadataRoutes = new Elysia({
 			body: MetadataRefreshBodySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 202: OperationQueuedResponseSchema },
 			detail: {
+				operationId: "refreshMetadata",
+				summary: "Queue a refresh of one title",
 				description:
 					"Queue a refresh of one title: `scope: all` refreshes the title and its artwork, `scope: images` refreshes only the artwork. Both answer 202 with the queued operation.",
 			},
@@ -440,6 +460,8 @@ export const metadataRoutes = new Elysia({
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteMetadata",
+				summary: "Permanently remove a metadata entry from the system",
 				description: "Permanently remove a metadata entry from the system.",
 			},
 		},
@@ -462,6 +484,8 @@ export const metadataRoutes = new Elysia({
 				200: t.Union([MetadataMergePreviewSchema, MetadataMergeResultSchema]),
 			},
 			detail: {
+				operationId: "mergeMetadata",
+				summary: "Preview or run a title merge",
 				description:
 					"With `dryRun: true`, report the files, episodes, provider ids, collections, ratings, playlist items, progress and history that would move and write nothing. Otherwise merge duplicate titles into this one in one transaction. Media files and their progress/history follow the target; duplicate episodes with conflicting numbering are refused. Provider ids, collections, ratings, playlist items and user ratings keep the target's value on collision. Empty sources are deleted and the counts are audited.",
 			},
@@ -482,6 +506,8 @@ export const metadataRoutes = new Elysia({
 			body: MetadataSplitBodySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: t.Union([MetadataSplitPreviewSchema, MetadataSplitResultSchema]) },
 			detail: {
+				operationId: "splitMetadata",
+				summary: "Preview or run a title split",
 				description:
 					"With `dryRun: true`, report the new titles and what would move without writing. Otherwise split a title into one metadata record per library or folder group. The largest group stays on the original. New records carry only title, type and year plus a provider link when an id can be derived safely from the folder path; media files, seasons and dependent rows follow their group. The operation is audited with counts.",
 			},
@@ -502,6 +528,8 @@ export const metadataRoutes = new Elysia({
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.similar.schema" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
+				operationId: "getMetadataSimilar",
+				summary: "Retrieve a list of metadata entries similar to the specified one, based on various shared attributes",
 				description:
 					"Retrieve a list of metadata entries similar to the specified one, based on various shared attributes. `include=state` adds the active profile's `state` to each row.",
 			},
@@ -516,6 +544,8 @@ export const metadataRoutes = new Elysia({
 			body: BulkDeleteBodySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkResultSchema },
 			detail: {
+				operationId: "bulkDeleteMetadata",
+				summary: "Remove up to 50 titles in turn",
 				description: "Remove up to 50 titles in turn. A title is held back while a stream plays one of its files, unless force is set.",
 			},
 		},

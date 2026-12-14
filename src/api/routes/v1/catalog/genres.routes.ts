@@ -17,4 +17,6 @@ export const genreRoutes = createCatalogResourceRoutes({
 		list: "Retrieve a paginated list of all movie and TV show genres.",
 		detail: "Retrieve information about a specific genre by its ID.",
 	},
+	summaries: { list: "List genres", detail: "Read one genre" },
+	operationIds: { list: "listGenres", detail: "getGenre" },
 });

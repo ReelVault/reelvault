@@ -71,14 +71,22 @@ function toMigrationItem(item: TrickplayStorageItemResult): TrickplayStorageMigr
 export const adminTrickplayRoutes = adminShell()
 	.get("/trickplay", async () => await trickplayAdminService.stats(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayStatsSchema },
-		detail: { description: "Counts of media files with and without built-in trickplay previews, plus core artifact storage usage." },
+		detail: {
+			operationId: "getAdminTrickplay",
+			summary: "Counts of media files with and without built-in trickplay previews, plus core artifact storage usage",
+			description: "Counts of media files with and without built-in trickplay previews, plus core artifact storage usage.",
+		},
 	})
 	.get("/trickplay/artifacts", async () => ({ artifacts: await mediaArtifactsService.countByOwnerAndKind() }), {
 		response: {
 			...ROUTE_ERRORS.ADMIN,
 			200: PluginArtifactStatsSchema,
 		},
-		detail: { description: "Artifact rows per owner (core or plugin) and kind, for the storage overview." },
+		detail: {
+			operationId: "listAdminTrickplayArtifacts",
+			summary: "Artifact rows per owner (core or plugin) and kind, for the storage overview",
+			description: "Artifact rows per owner (core or plugin) and kind, for the storage overview.",
+		},
 	})
 	.post(
 		"/trickplay/bulk-delete",
@@ -108,7 +116,11 @@ export const adminTrickplayRoutes = adminShell()
 				dryRun: t.Optional(t.Boolean()),
 			}),
 			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayDeleteResultSchema },
-			detail: { description: "Remove the core trickplay previews of up to 500 media files at once." },
+			detail: {
+				operationId: "bulkDeleteAdminTrickplay",
+				summary: "Remove the core trickplay previews of up to 500 media files at once",
+				description: "Remove the core trickplay previews of up to 500 media files at once.",
+			},
 		},
 	)
 	.post(
@@ -127,7 +139,11 @@ export const adminTrickplayRoutes = adminShell()
 				...ROUTE_ERRORS.ADMIN,
 				202: t.Object({ enqueued: t.Number(), operationId: t.Optional(t.String()) }),
 			},
-			detail: { description: "Enqueue trickplay generation for every media file that is missing it." },
+			detail: {
+				operationId: "bulkGenerateAdminTrickplay",
+				summary: "Enqueue trickplay generation for every media file that is missing it",
+				description: "Enqueue trickplay generation for every media file that is missing it.",
+			},
 		},
 	)
 	.post(
@@ -154,6 +170,8 @@ export const adminTrickplayRoutes = adminShell()
 			body: TrickplayRegenerateRequestSchema,
 			response: { ...ROUTE_ERRORS.ADMIN, 202: TrickplayRegenerationQueuedSchema },
 			detail: {
+				operationId: "bulkRegenerateAdminTrickplay",
+				summary: "Enqueue trickplay generation for one library, title or season",
 				description:
 					"Enqueue trickplay generation for one library, title or season. Without force only files with no previews are queued; with force existing previews are regenerated too.",
 			},
@@ -174,12 +192,20 @@ export const adminTrickplayRoutes = adminShell()
 		{
 			params: OperationIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: TrickplayRegenerationReportSchema },
-			detail: { description: "Outcome counts of a trickplay operation, including the jobs the storage budget skipped." },
+			detail: {
+				operationId: "getAdminOperationReport",
+				summary: "Outcome counts of a trickplay operation, including the jobs the storage budget skipped",
+				description: "Outcome counts of a trickplay operation, including the jobs the storage budget skipped.",
+			},
 		},
 	)
 	.get("/derivatives", async () => ({ trickplay: await reportTrickplayStorage() }), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: DerivativesSummarySchema },
-		detail: { description: "Where generated previews are stored and which old directories are unreachable." },
+		detail: {
+			operationId: "listAdminDerivatives",
+			summary: "Where generated previews are stored and which old directories are unreachable",
+			description: "Where generated previews are stored and which old directories are unreachable.",
+		},
 	})
 	.post(
 		"/derivatives/trickplay/bulk-migrate",
@@ -216,7 +242,11 @@ export const adminTrickplayRoutes = adminShell()
 			rateLimit: routeLimit("admin-derivatives-trickplay-migrate", 5),
 			body: TrickplayStorageMigrationRequestSchema,
 			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayStorageMigrationResultSchema },
-			detail: { description: "Move trickplay generations between central and sidecar storage; dry run changes nothing." },
+			detail: {
+				operationId: "bulkMigrateAdminDerivativesTrickplay",
+				summary: "Move trickplay generations between central and sidecar storage; dry run changes nothing",
+				description: "Move trickplay generations between central and sidecar storage; dry run changes nothing.",
+			},
 		},
 	)
 	.post(
@@ -248,6 +278,8 @@ export const adminTrickplayRoutes = adminShell()
 			body: TrickplayOrphanDeleteRequestSchema,
 			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayOrphanDeleteResultSchema },
 			detail: {
+				operationId: "bulkDeleteAdminDerivativesTrickplayOrphans",
+				summary: "Delete unreferenced trickplay directories",
 				description: "Preview or delete unreferenced trickplay directories; deletion needs the reviewed paths and no dry-run flag.",
 			},
 		},

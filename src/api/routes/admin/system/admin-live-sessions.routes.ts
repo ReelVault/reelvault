@@ -26,6 +26,8 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 			rateLimit: routeLimit("admin-live-activity", 120),
 			response: { ...ROUTE_ERRORS.ADMIN, 200: AdminLiveActivityResponseSchema },
 			detail: {
+				operationId: "getAdminLiveActivity",
+				summary: "Get real-time live streaming sessions and active connected devices",
 				description: "Get real-time live streaming sessions and active connected devices.",
 			},
 		},
@@ -35,6 +37,8 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 		query: t.Optional(t.Object({ limit: t.Optional(t.Integer({ minimum: 1, maximum: ENDED_SESSION_HISTORY_LIMIT })) })),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminEndedLiveSessionsResponseSchema },
 		detail: {
+			operationId: "getAdminLiveActivityHistory",
+			summary: "List the most recently ended live playback sessions, newest first, with their reason and duration",
 			description: "List the most recently ended live playback sessions, newest first, with their reason and duration.",
 		},
 	})
@@ -52,6 +56,8 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 			query: t.Optional(t.Object({ reason: t.Optional(t.String({ maxLength: 200 })) })),
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteAdminLiveActivity",
+				summary: "Terminate/kill an active video playback stream on the server",
 				description: "Terminate/kill an active video playback stream on the server.",
 			},
 		},
@@ -68,6 +74,8 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 			params: SessionIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
 			detail: {
+				operationId: "getAdminLiveActivityLog",
+				summary: "Download a session's FFmpeg logs",
 				description:
 					"Download the FFmpeg logs of a live or recently ended playback session as a zip: every operation log the session wrote, plus a timeline.json of its runs (start, end, exit code and error).",
 			},
@@ -78,6 +86,8 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 		body: BulkTerminateSessionsSchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: BulkResultSchema },
 		detail: {
+			operationId: "terminateAdminLiveActivity",
+			summary: "Terminate several playback streams at once",
 			description:
 				"Terminate several playback streams at once. Each one is attempted on its own and reported, and the outcome is audited. With dryRun: true nothing is terminated and no playback events are emitted; the response reports what would happen.",
 		},

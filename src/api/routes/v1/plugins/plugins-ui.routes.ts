@@ -183,6 +183,8 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 				200: t.Object({ plugins: t.Record(t.String(), t.Unknown()) }),
 			},
 			detail: {
+				operationId: "getPluginsUiManifest",
+				summary: "Returns aggregated UI manifests from all enabled plugins, filtered by caller role",
 				description: "Returns aggregated UI manifests from all enabled plugins, filtered by caller role.",
 			},
 		},
@@ -262,6 +264,8 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			// (`*`) key, which produced "Failed to create exactMirror" and a 404.
 			response: BinaryResponseSchema,
 			detail: {
+				operationId: "getPluginsUi",
+				summary: "Serves static UI files (with SPA fallback) from a plugin's directory",
 				description: "Serves static UI files (with SPA fallback) from a plugin's directory.",
 			},
 		},

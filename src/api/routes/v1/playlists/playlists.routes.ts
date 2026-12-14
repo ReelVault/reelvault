@@ -137,6 +137,8 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 		query: PaginationQuerySchema({ maxLimit: MAX_PLAYLISTS_PER_PROFILE, defaultLimit: MAX_PLAYLISTS_PER_PROFILE }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: PlaylistPageSchema },
 		detail: {
+			operationId: "listMePlaylists",
+			summary: "One page of the active profile's playlists, oldest first",
 			description: "One page of the active profile's playlists, oldest first. Each playlist counts its items, hidden ones included.",
 		},
 	})
@@ -145,6 +147,8 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 		body: CreatePlaylistRequestSchema,
 		response: { ...ROUTE_ERRORS.VALIDATED, 409: "error.response", 200: PlaylistSchema },
 		detail: {
+			operationId: "createMePlaylist",
+			summary: "Create a custom playlist for the active profile",
 			description: `Create a custom playlist for the active profile. A profile may own at most ${MAX_PLAYLISTS_PER_PROFILE} custom playlists; the system default list does not count against the limit.`,
 		},
 	})
@@ -185,7 +189,11 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 			rateLimit: routeLimit("playlist-delete", 30),
 			params: idParams("playlistId"),
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
-			detail: { description: "Delete one of the active profile's playlists. The titles it referred to stay in the library." },
+			detail: {
+				operationId: "deleteMePlaylist",
+				summary: "Delete one of the active profile's playlists",
+				description: "Delete one of the active profile's playlists. The titles it referred to stay in the library.",
+			},
 		},
 	)
 	.get(
@@ -196,6 +204,8 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 			query: PlaylistItemsQuerySchema,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PlaylistItemsResponseSchema },
 			detail: {
+				operationId: "listMePlaylistItems",
+				summary: "One page of a playlist's items in playlist order",
 				description:
 					"One page of a playlist's items in playlist order. The catalog filters (`q`, `type`, `libraryIds`, `genreIds`, `yearFrom`/`yearTo`, `watched`) narrow the items; `counts` totals the filtered items per type and `hiddenCount` is how many items the profile's rating ceiling keeps out of the list. `include=metadata` adds each title's card (`fields` projects it, `include=metadata,state` adds the profile's watch state), so a client asks once instead of per title.",
 			},
@@ -209,7 +219,11 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 			params: idParams("playlistId"),
 			body: AddPlaylistItemRequestSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 409: "error.response", 200: t.Unsafe<PlaylistItem>(PlaylistItemSchema) },
-			detail: { description: `Add a movie or episode to a playlist. A playlist holds at most ${MAX_PLAYLIST_ITEMS} items.` },
+			detail: {
+				operationId: "createMePlaylistItem",
+				summary: "Add a movie or episode to a playlist",
+				description: `Add a movie or episode to a playlist. A playlist holds at most ${MAX_PLAYLIST_ITEMS} items.`,
+			},
 		},
 	)
 	.delete(
@@ -224,7 +238,11 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 			rateLimit: routeLimit("playlist-item-remove", 120),
 			params: idParams("playlistId", "itemId"),
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
-			detail: { description: "Remove one item from a playlist. The title it referred to stays in the library." },
+			detail: {
+				operationId: "deleteMePlaylistItem",
+				summary: "Remove one item from a playlist",
+				description: "Remove one item from a playlist. The title it referred to stays in the library.",
+			},
 		},
 	)
 	.put(
@@ -241,6 +259,8 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 			body: ReorderPlaylistItemsRequestSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "putMePlaylistItemsOrder",
+				summary: "Save the new order of a playlist's items",
 				description: "Save the new order of a playlist's items. Name every visible item once; hidden items keep their positions.",
 			},
 		},

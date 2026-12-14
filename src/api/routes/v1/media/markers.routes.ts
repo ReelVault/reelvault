@@ -26,6 +26,8 @@ export const markersRoutes = new Elysia({
 			// Attachment download: the handler returns a Response, not JSON.
 			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
+				operationId: "getMarkersExport",
+				summary: "Download timeline markers as NDJSON",
 				description:
 					"Download every timeline marker matching the filters as NDJSON, one marker per line, for backup or for moving them to another server.",
 			},
@@ -43,6 +45,8 @@ export const markersRoutes = new Elysia({
 			body: t.String({ maxLength: 10_000_000 }),
 			response: { ...ROUTE_ERRORS.ADMIN, 200: MarkerImportResultSchema },
 			detail: {
+				operationId: "importMarkers",
+				summary: "Replace the timeline markers of every media file named in an NDJSON body (text/plain)",
 				description:
 					"Replace the timeline markers of every media file named in an NDJSON body (text/plain). The whole file is checked before anything is written.",
 			},
@@ -61,6 +65,8 @@ export const markersRoutes = new Elysia({
 			]),
 			response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(MediaMarkerSchema) },
 			detail: {
+				operationId: "listMarkers",
+				summary: "List timeline markers across all media files (admin)",
 				description:
 					"List timeline markers across all media files (admin). `type`, `source` and `q` filter and `limit` sets the page size and `page` picks the page; the filters run in the database query.",
 			},

@@ -26,6 +26,7 @@ export const setupRoutes = new Elysia({
 			200: "setup.state",
 		},
 		detail: {
+			security: [],
 			operationId: "getSetup",
 			summary: "Read the first-run setup state",
 			description:
@@ -43,6 +44,9 @@ export const setupRoutes = new Elysia({
 			409: "error.response",
 		},
 		detail: {
+			operationId: "createSetup",
+			summary: "Create the first administrator",
+			security: [],
 			description:
 				"Create the first administrator. Requires the x-setup-token header when SETUP_TOKEN_ENABLED=true; without a setup token the request must come from a loopback address.",
 		},

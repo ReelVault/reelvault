@@ -15,7 +15,8 @@ export function ClampedNumeric(minimum: number, maximum: number, options?: Param
 
 /** A pagination field decoded with the same resolver the repository parse uses. */
 function PaginationNumeric(field: "page" | "limit", maximum: number, options?: { default?: number | undefined }) {
-	const integer = options?.default === undefined ? t.Integer() : t.Integer({ default: options.default });
+	const description = field === "page" ? "Page number, starting at 1." : "Maximum number of entries per page.";
+	const integer = options?.default === undefined ? t.Integer({ description }) : t.Integer({ default: options.default, description });
 
 	return t
 		.Transform(integer)
@@ -65,11 +66,13 @@ export function PaginationQuerySchema(options?: {
 /** Cursor-capable pagination query — only routes whose repository honors `cursor`. */
 export const CursorPaginationSchema = t.Object({
 	...paginationQueryFields(),
-	cursor: t.Optional(t.String({ minLength: 1, maxLength: 512 })),
+	cursor: t.Optional(
+		t.String({ minLength: 1, maxLength: 512, description: "Opaque pagination cursor from a previous page's `nextCursor`." }),
+	),
 });
 
 export const FieldsSchema = t.Object({
-	fields: t.Optional(t.String({ maxLength: 2048 })),
+	fields: t.Optional(t.String({ maxLength: 2048, description: "Comma-separated field names to project; omitted means the full core." })),
 });
 
 const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
@@ -82,12 +85,15 @@ const INCLUDE_NAME_MAX_LENGTH = 64;
  */
 export function includeFieldSchema(maxNames: number, maxLength: number = maxNames * INCLUDE_NAME_MAX_LENGTH + (maxNames - 1)) {
 	return t.Optional(
-		t.Union([
-			t.String({ minLength: 1, maxLength, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${maxNames - 1}}$` }),
-			t.Array(t.String({ minLength: 1, maxLength: INCLUDE_NAME_MAX_LENGTH, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
-				maxItems: maxNames,
-			}),
-		]),
+		t.Union(
+			[
+				t.String({ minLength: 1, maxLength, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${maxNames - 1}}$` }),
+				t.Array(t.String({ minLength: 1, maxLength: INCLUDE_NAME_MAX_LENGTH, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
+					maxItems: maxNames,
+				}),
+			],
+			{ description: "Comma-separated opt-in fragments to add to the core response." },
+		),
 	);
 }
 

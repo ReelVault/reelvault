@@ -64,6 +64,8 @@ function widgetApp(prefix: string, augment: WidgetAugment) {
 		params: t.Object({ widgetId: t.String() }),
 		cacheMaxAge: { list: 60, detail: 120 },
 		descriptions: { list: "List widgets.", detail: "Get a widget." },
+		summaries: { list: "List widgets", detail: "Read one widget" },
+		operationIds: { list: "listWidgets", detail: "getWidget" },
 		detailIncludes: { names: ["extra"], prune: ["hidden"], response: widgetEntity, augment },
 		listIncludes: { names: ["extra"], prune: ["hidden"], response: widgetEntity, augment },
 	});

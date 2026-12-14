@@ -17,4 +17,6 @@ export const keywordsRoutes = createCatalogResourceRoutes({
 		list: "Retrieve a paginated list of all keywords used for metadata tagging.",
 		detail: "Retrieve information about a specific keyword by its ID.",
 	},
+	summaries: { list: "List keywords", detail: "Read one keyword" },
+	operationIds: { list: "listKeywords", detail: "getKeyword" },
 });
