@@ -139,8 +139,19 @@ class MediaArtifactsService {
 		// quota check reads-then-writes the cached byte total, so storing stays
 		// serialised per owner under runOwnerLocked.
 		const prepared = await this.prepareWrite(ownerId, artifact, options);
+		const publicArtifact = await this.runOwnerLocked(ownerId, async () => await this.storePreparedWrite(ownerId, prepared, options));
 
-		return await this.runOwnerLocked(ownerId, async () => await this.storePreparedWrite(ownerId, prepared, options));
+		// Published after the lock is released: event handlers are detached, and
+		// a handler started inside the locked section would inherit this owner's
+		// operation context forever, so its later operations on this owner would
+		// be refused as reentrant long after the lock was freed.
+		pluginEventBus.publish("artifact.created", {
+			mediaFileId: publicArtifact.mediaFileId,
+			artifactId: publicArtifact.id,
+			artifactType: publicArtifact.kind,
+		});
+
+		return publicArtifact;
 	}
 
 	private async prepareWrite(
@@ -176,14 +187,20 @@ class MediaArtifactsService {
 		const id = options?.storage?.artifactId ?? crypto.randomUUID();
 		const storageKey = options?.storage?.storageKey ?? `${artifact.mediaFileId}/${id}`;
 
+		// Advisory pre-check before any hook runs: a write the quota gate or the
+		// media existence check will reject must not pay for (or trigger the side
+		// effects of) the plugin hook chain. Both gates are idempotent reads, and
+		// a hook may rename kind/contentType but never mediaFileId or size
+		// (assertValidArtifactCandidate), so the values checked here stay valid;
+		// storePreparedWrite re-evaluates them authoritatively under the lock.
+		await this.assertArtifactWriteAllowed(ownerId, artifact.mediaFileId, incomingBytes, this.storagePath(storageKey), options);
+
 		const original = { mediaFileId: artifact.mediaFileId, kind: artifact.kind, contentType: artifact.contentType, size: incomingBytes };
 		// The hook runs here, before the owner's lock is taken, in the owner's
 		// operation context: a hook deleting or writing this owner's artifacts
 		// fails fast (assertNotReentrantOwner) instead of deadlocking on the
 		// lock, and no abandoned hook handler can delete the artifact this
-		// write is about to store. A hook may rename kind/contentType but never
-		// the size (assertValidArtifactCandidate), so the quota gate evaluated
-		// under the lock in storePreparedWrite loses nothing by running after it.
+		// write is about to store.
 		const candidate = await this.runInOwnerContext(
 			ownerId,
 			async () => await pluginHookBus.run(PLUGIN_HOOK_NAMES.artifactCreate, original),
@@ -215,20 +232,12 @@ class MediaArtifactsService {
 		// in flight (an external cleanup) suppresses the publish below instead
 		// of resurrecting the stale base.
 		const byteTotalGeneration = this.byteTotalsGeneration;
-		const bytesAfterWrite = (await this.getStoredBytes(ownerId)) + incomingBytes;
-		// awaits: sequential — the quota gate passes before the media row or storage is touched
-		await options?.assertWithinQuota?.(ownerId, bytesAfterWrite, incomingBytes, artifactPath);
-
-		const mediaFileExists = await mediaRepository.isExists({ primaryId: normalizedArtifact.mediaFileId });
-		assertExists(
-			mediaFileExists,
-			"Media file",
+		const bytesAfterWrite = await this.assertArtifactWriteAllowed(
+			ownerId,
 			normalizedArtifact.mediaFileId,
-			new DomainError(
-				"not_found",
-				`Artifact owner '${ownerId}' write failed: media file '${normalizedArtifact.mediaFileId}' was not found.`,
-				{ code: "artifact.not_found" },
-			),
+			incomingBytes,
+			artifactPath,
+			options,
 		);
 
 		const stableKey = createLocalStableKey({ namespace: "media-artifact", value: `${ownerId}:${storageKey}` });
@@ -262,14 +271,38 @@ class MediaArtifactsService {
 		this.publishByteTotal(ownerId, byteTotalGeneration, bytesAfterWrite);
 		this.ownerKindCounts.clear();
 
-		const publicArtifact = this.toPublicArtifact(storedArtifact);
-		pluginEventBus.publish("artifact.created", {
-			mediaFileId: normalizedArtifact.mediaFileId,
-			artifactId: publicArtifact.id,
-			artifactType: publicArtifact.kind,
-		});
+		return this.toPublicArtifact(storedArtifact);
+	}
 
-		return publicArtifact;
+	/**
+	 * The quota gate plus the media existence check, in that order. Runs as
+	 * an advisory pre-check before the plugin hooks (prepareWrite) and again
+	 * authoritatively under the owner's lock (storePreparedWrite); both
+	 * production gates are idempotent reads, so evaluating twice changes only
+	 * the outcome for a write rejected in the window between the evaluations.
+	 */
+	private async assertArtifactWriteAllowed(
+		ownerId: string,
+		mediaFileId: string,
+		incomingBytes: number,
+		artifactPath: string,
+		options?: ArtifactWriteOptions,
+	): Promise<number> {
+		const bytesAfterWrite = (await this.getStoredBytes(ownerId)) + incomingBytes;
+		// awaits: sequential — the quota gate passes before the media row is read
+		await options?.assertWithinQuota?.(ownerId, bytesAfterWrite, incomingBytes, artifactPath);
+
+		const mediaFileExists = await mediaRepository.isExists({ primaryId: mediaFileId });
+		assertExists(
+			mediaFileExists,
+			"Media file",
+			mediaFileId,
+			new DomainError("not_found", `Artifact owner '${ownerId}' write failed: media file '${mediaFileId}' was not found.`, {
+				code: "artifact.not_found",
+			}),
+		);
+
+		return bytesAfterWrite;
 	}
 
 	/**

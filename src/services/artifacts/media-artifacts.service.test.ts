@@ -28,11 +28,14 @@ beforeEach(async () => {
 });
 
 const hookUnsubscribers: Array<() => void> = [];
+const eventUnsubscribers: Array<() => void> = [];
 
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	// The hook bus is process-wide; a hook left behind would rewrite later artifacts.
 	for (const unsubscribe of hookUnsubscribers.splice(0)) unsubscribe();
+	// The event bus is process-wide too; a handler left behind would react to later writes.
+	for (const unsubscribe of eventUnsubscribers.splice(0)) unsubscribe();
 });
 
 function bytes(text: string): Uint8Array {
@@ -221,6 +224,102 @@ describe("mediaArtifactsService.write happy path", () => {
 	});
 });
 
+describe("mediaArtifactsService artifact.created event handlers", () => {
+	test("a handler writes another artifact for the same owner after the event", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.event-write";
+		const handled = deferred();
+		let reacted = false;
+		let secondArtifactId = "";
+		let handlerError: unknown;
+		eventUnsubscribers.push(
+			pluginEventBus.on(ownerId, "artifact.created", async () => {
+				if (reacted) return;
+				reacted = true;
+
+				try {
+					// The detached continuation runs after the first write returned and
+					// released the owner's lock; the write below must not be refused
+					// as reentrant.
+					await new Promise<void>((resolve) => {
+						setTimeout(resolve, 25);
+					});
+					secondArtifactId = (
+						await mediaArtifactsService.write(ownerId, {
+							mediaFileId,
+							kind: "chapters",
+							contentType: "text/vtt",
+							content: bytes("second"),
+						})
+					).id;
+				} catch (error) {
+					handlerError = error;
+				} finally {
+					handled.resolve();
+				}
+			}),
+		);
+
+		const first = await mediaArtifactsService.write(ownerId, {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("first"),
+		});
+		await handled.promise;
+
+		expect(handlerError).toBeUndefined();
+		const rows = await storedArtifacts();
+		expect(rows.map((row) => row.id).toSorted()).toEqual([first.id, secondArtifactId].toSorted());
+		const secondRow = rows.find((row) => row.id === secondArtifactId);
+		if (!secondRow) throw new Error("Expected the handler's artifact row");
+		expect(await file(storedPath(secondRow.storageKey)).text()).toBe("second");
+	});
+
+	test("a handler invalidates every owner's byte totals after the event", async () => {
+		const mediaFileId = await seedMediaFile();
+		const ownerId = "org.reelvault.event-invalidate";
+		const handled = deferred();
+		let reacted = false;
+		let invalidated = false;
+		let handlerError: unknown;
+		eventUnsubscribers.push(
+			pluginEventBus.on(ownerId, "artifact.created", async () => {
+				if (reacted) return;
+				reacted = true;
+
+				try {
+					await new Promise<void>((resolve) => {
+						setTimeout(resolve, 25);
+					});
+					await mediaArtifactsService.invalidateByteTotals();
+					invalidated = true;
+				} catch (error) {
+					handlerError = error;
+				} finally {
+					handled.resolve();
+				}
+			}),
+		);
+
+		await mediaArtifactsService.write(ownerId, {
+			mediaFileId,
+			kind: "chapters",
+			contentType: "text/vtt",
+			content: bytes("0123456789"),
+		});
+		await handled.promise;
+		const row = await onlyArtifact();
+		await rm(storedPath(row.storageKey), { force: true });
+
+		expect(handlerError).toBeUndefined();
+		expect(invalidated).toBe(true);
+		// The invalidation dropped the cached total, so the read recomputes from
+		// the missing file and reports 0 instead of the cached 10.
+		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(0);
+	});
+});
+
 describe("mediaArtifactsService.write beforeArtifactCreate hook", () => {
 	test("stores the kind and content type a plugin hook normalized", async () => {
 		const mediaFileId = await seedMediaFile();
@@ -286,6 +385,59 @@ describe("mediaArtifactsService.write beforeArtifactCreate hook", () => {
 		await expect(
 			mediaArtifactsService.write("core", { mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("WEBVTT\n") }),
 		).rejects.toMatchObject({ category: "forbidden", code: "plugin.hook_rejected" });
+		expect(await storedArtifacts()).toEqual([]);
+	});
+});
+
+describe("mediaArtifactsService.write checks before hooks", () => {
+	// The hook-not-run assertions are the invariant itself: a rejected write must
+	// not trigger plugin hook side effects, so the title names the call.
+	test("does not run beforeArtifactCreate hooks for a write the quota gate rejects", async () => {
+		const mediaFileId = await seedMediaFile();
+		let hookCalls = 0;
+		hookUnsubscribers.push(
+			pluginHookBus.register("org.example.counting", "beforeArtifactCreate", () => {
+				hookCalls++;
+
+				return undefined;
+			}),
+		);
+		const gateError = new Error("quota exhausted");
+
+		await expect(
+			mediaArtifactsService.write(
+				"core",
+				{ mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("WEBVTT\n") },
+				{
+					assertWithinQuota: () => {
+						throw gateError;
+					},
+				},
+			),
+		).rejects.toBe(gateError);
+		expect(hookCalls).toBe(0);
+		expect(await storedArtifacts()).toEqual([]);
+	});
+
+	test("does not run beforeArtifactCreate hooks for a write whose media file does not exist", async () => {
+		let hookCalls = 0;
+		hookUnsubscribers.push(
+			pluginHookBus.register("org.example.counting", "beforeArtifactCreate", () => {
+				hookCalls++;
+
+				return undefined;
+			}),
+		);
+
+		await expect(
+			mediaArtifactsService.write("core", {
+				mediaFileId: "mf-missing",
+				kind: "chapters",
+				contentType: "text/vtt",
+				content: bytes("WEBVTT\n"),
+			}),
+		).rejects.toMatchObject({ category: "not_found", code: "artifact.not_found" });
+		expect(hookCalls).toBe(0);
 		expect(await storedArtifacts()).toEqual([]);
 	});
 });
@@ -387,13 +539,15 @@ describe("mediaArtifactsService byte totals", () => {
 
 		await write();
 		await write();
-		expect(seenTotals).toEqual([10, 20]);
+		// Each write evaluates the gate twice with the same total: the advisory
+		// pre-check before the hooks and the authoritative check under the lock.
+		expect(seenTotals).toEqual([10, 10, 20, 20]);
 
 		await mediaArtifactsService.deleteByMediaFileIdAndKind(mediaFileId, "trickplay", ownerId);
 		await write();
 
 		// Two 10-byte artifacts were removed, so only the new one counts. A stale cached total would report 30.
-		expect(seenTotals).toEqual([10, 20, 10]);
+		expect(seenTotals).toEqual([10, 10, 20, 20, 10, 10]);
 	});
 
 	test("a deletion running while a write is in flight leaves only the bytes still stored in the owner's total", async () => {
@@ -547,8 +701,9 @@ describe("mediaArtifactsService.adoptStored byte totals", () => {
 			},
 		);
 
-		// The re-adopted 10 bytes are still counted once, so the write reports 20, not 30.
-		expect(seenTotals).toEqual([20]);
+		// The re-adopted 10 bytes are still counted once, so the write reports 20, not 30
+		// (twice: the advisory pre-check and the authoritative check under the lock).
+		expect(seenTotals).toEqual([20, 20]);
 		expect(await mediaArtifactsService.getStoredBytes(ownerId)).toBe(20);
 	});
 
