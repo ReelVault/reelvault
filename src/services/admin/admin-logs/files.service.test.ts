@@ -136,6 +136,17 @@ describe("deleteLogFile", () => {
 		expect(await Bun.file(join(logsDir, "debug.log")).text()).toBe("");
 	});
 
+	test("truncates the active log when a link inside the logs directory points at it", async () => {
+		const linkPath = join(logsDir, "active-link.log");
+		await symlink(activeLog, linkPath);
+
+		await expect(deleteLogFile("active-link.log")).resolves.toEqual({ success: true });
+
+		expect(await Bun.file(activeLog).exists()).toBe(true);
+		expect(await Bun.file(activeLog).text()).toBe("");
+		expect((await lstat(linkPath, { throwIfNoEntry: false }))?.isSymbolicLink()).toBe(true);
+	});
+
 	test("deletes an archived log and removes its empty parent directory", async () => {
 		await expect(deleteLogFile("solo/only.log")).resolves.toEqual({ success: true });
 

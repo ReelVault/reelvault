@@ -156,7 +156,10 @@ export async function deleteLogFile(fileId: string, context?: AdminAuditContext)
 	const { filePath, filename } = resolveLogFilePath(fileId);
 	const realFilePath = await confinedLogRealPath(filePath, fileId);
 	try {
-		if (isActiveLogFile(filePath)) {
+		// The active check runs on the resolved path the operation acts on: a
+		// link inside the logs directory that points at the active log must
+		// truncate it, not unlink it from under the logger's stream.
+		if (isActiveLogFile(realFilePath)) {
 			await truncate(realFilePath, 0);
 		} else {
 			// awaits: sequential — the file is removed before its parent directory is checked for emptiness
