@@ -238,6 +238,10 @@
 - **A failed version-marker write during a server update no longer leaves the install folder without server files** — the live set stays in place and the update can be retried.
 - **An interrupted backup copy to a local folder no longer leaves the database copy behind forever** — abandoned partial copies older than a day are removed by the target's retention.
 - **Database checks now verify the media counters too** — a stale media or per-library total is reported by name instead of silently distorting the dashboard totals until the next rebuild.
+- **A server rollback no longer deletes the bundled ffmpeg** — rolling a `-full` install back to the previous version keeps its `bin/` tools, which an update deliberately leaves in place, and a rollback point whose files never arrived is refused instead of discarding the live version.
+- **Profile and download reads honour `fields` again** — asking for a subset of fields on the profile and download lists and reads answers the projection instead of a validation error.
+- **A server update on Windows can be rolled back** — the previous version is recorded like on other platforms, and rolling back restores it from the post-exit script instead of leaving the install without a server.
+- **A Windows update keeps the bundled ffmpeg in place** — updating a `-full` install on Windows no longer moves its `bin/` tools out of the install root.
 
 ### Performance
 
