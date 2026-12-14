@@ -11,7 +11,7 @@ import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { deleteFile } from "@/utils/filesystem/file.utils";
 import { getFileNameWithoutExt, isSubpath } from "@/utils/filesystem/path.utils";
-import { scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
+import { scanSubtitleTemporaryArtifacts, scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
 import { SUBTITLE_SIDECAR_DIR, subtitleSidecarDirectory } from "./subtitle-storage.utils";
 
 /** An extraction that is still running while the sweep walks the directory is younger than this. */
@@ -86,27 +86,38 @@ export async function findSubtitleSidecarDirectories(signal?: AbortSignal): Prom
 /**
  * Extracted `<subtitleId>.vtt` renditions are deleted together with their row;
  * a crash between the write and the database change (or a restored database)
- * can leave files with no row forever. The sweep covers the central and the
+ * can leave files with no row forever. An abandoned copy or extraction also
+ * leaves its unpublished `<subtitleId>.vtt.<uuid>.tmp` sibling behind when its
+ * cleanup fails or the process dies between the copy and the rename; no
+ * rendition ever lives at that path, so past the grace period every such temp
+ * is an orphan whatever its subtitle id. The sweep covers the central and the
  * sidecar cache roots, and a dry run reports the same files without removing
  * them, so an administrator can review a cleanup before it runs.
  */
 export async function cleanupOrphanSubtitleCaches(options: SubtitleCacheCleanupOptions = {}): Promise<SubtitleCacheCleanupResult> {
 	const { dryRun = false, minAgeMs = SUBTITLE_ORPHAN_MIN_AGE_MS, signal } = options;
 	throwIfAborted(signal);
-	const files = await scanSubtitleVttArtifacts(serverConfig.paths.subtitles, await findSubtitleSidecarDirectories(signal), signal);
-	if (files.length === 0) return { scannedCount: 0, deletedCount: 0, freedBytes: 0, orphanCandidates: [] };
+	const sidecarDirectories = await findSubtitleSidecarDirectories(signal);
+	const [renditions, temporaryFiles] = await Promise.all([
+		scanSubtitleVttArtifacts(serverConfig.paths.subtitles, sidecarDirectories, signal),
+		scanSubtitleTemporaryArtifacts(serverConfig.paths.subtitles, sidecarDirectories, signal),
+	]);
+	const scannedCount = renditions.length + temporaryFiles.length;
+	if (scannedCount === 0) return { scannedCount: 0, deletedCount: 0, freedBytes: 0, orphanCandidates: [] };
 
 	// Only a file old enough to be an orphan is looked up, and only by its own id: loading every
 	// subtitle id into memory costs a stall and a resident-set spike that grow with the table.
 	const now = Date.now();
-	const aged = files.filter((file) => now - file.mtimeMs >= minAgeMs);
+	const agedRenditions = renditions.filter((file) => now - file.mtimeMs >= minAgeMs);
 	const referencedIds = await findReferencedSubtitleIds(
-		aged.map((file) => getFileNameWithoutExt(file.filePath)),
+		agedRenditions.map((file) => getFileNameWithoutExt(file.filePath)),
 		signal,
 	);
-	const orphanFiles = aged.filter((file) => !referencedIds.has(getFileNameWithoutExt(file.filePath)));
+	const orphanRenditions = agedRenditions.filter((file) => !referencedIds.has(getFileNameWithoutExt(file.filePath)));
+	const agedTemporaries = temporaryFiles.filter((file) => now - file.mtimeMs >= minAgeMs);
+	const orphanFiles = [...orphanRenditions, ...agedTemporaries];
 	const orphanCandidates = orphanFiles.map((file) => file.filePath);
-	if (dryRun) return { scannedCount: files.length, deletedCount: 0, freedBytes: 0, orphanCandidates };
+	if (dryRun) return { scannedCount, deletedCount: 0, freedBytes: 0, orphanCandidates };
 
 	throwIfAborted(signal);
 	const removed = await mapConcurrent(
@@ -124,5 +135,5 @@ export async function cleanupOrphanSubtitleCaches(options: SubtitleCacheCleanupO
 		}
 	}
 
-	return { scannedCount: files.length, deletedCount, freedBytes, orphanCandidates };
+	return { scannedCount, deletedCount, freedBytes, orphanCandidates };
 }

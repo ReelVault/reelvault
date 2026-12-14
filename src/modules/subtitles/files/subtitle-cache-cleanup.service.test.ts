@@ -38,8 +38,8 @@ interface SeededCache {
 	readonly sizes: Map<string, number>;
 }
 
-/** One referenced rendition plus the legacy, path-keyed and sidecar orphans the sweep must find. */
-async function seedCaches(): Promise<SeededCache> {
+/** A temp library holding one nested movie whose `<prefix>-keep` subtitle row exists. */
+async function seedLibraryWithKeptSubtitle(): Promise<{ libraryRoot: string }> {
 	const libraryRoot = await tempLibraryRoot();
 	const [library] = await insertLibraries(db.client(), { name: `Subtitle cache ${prefix}`, type: "movies" });
 	if (!library) throw new Error("Expected the library insert to return a row");
@@ -56,6 +56,13 @@ async function seedCaches(): Promise<SeededCache> {
 			type: "embedded",
 			streamIndex: 2,
 		});
+
+	return { libraryRoot };
+}
+
+/** One referenced rendition plus the legacy, path-keyed and sidecar orphans the sweep must find. */
+async function seedCaches(): Promise<SeededCache> {
+	const { libraryRoot } = await seedLibraryWithKeptSubtitle();
 
 	const kept = [
 		join(serverConfig.paths.subtitles, `${prefix}-keep.vtt`),
@@ -110,4 +117,63 @@ test("an orphan younger than the grace period is not a candidate", async () => {
 	expect(result.orphanCandidates).toEqual([]);
 	expect(result.deletedCount).toBe(0);
 	for (const path of orphans) expect(await Bun.file(path).exists()).toBe(true);
+});
+
+/** The unpublished sibling a failed adoption leaves beside a rendition: `<id>.vtt.<uuid>.tmp`. */
+const ABANDONED_TEMP_SUFFIX = ".vtt.123e4567-e89b-12d3-a456-426614174000.tmp";
+
+interface SeededTemporaries {
+	readonly kept: string;
+	readonly temporaries: string[];
+	readonly unrelated: string;
+	readonly sizes: Map<string, number>;
+}
+
+/** One referenced rendition, its abandoned copy temp, a nested-sidecar temp and an unrelated `.tmp` file. */
+async function seedAbandonedTemporaries(): Promise<SeededTemporaries> {
+	const { libraryRoot } = await seedLibraryWithKeptSubtitle();
+
+	const kept = join(serverConfig.paths.subtitles, `${prefix}-keep.vtt`);
+	const temporaries = [
+		join(serverConfig.paths.subtitles, `${prefix}-keep${ABANDONED_TEMP_SUFFIX}`),
+		join(libraryRoot, "Movie (2020)", ".reelvault-subtitles", `${prefix}-gone${ABANDONED_TEMP_SUFFIX}`),
+	];
+	const unrelated = join(serverConfig.paths.subtitles, "user-note.tmp");
+	const sizes = new Map<string, number>();
+	for (const [index, path] of [kept, ...temporaries, unrelated].entries()) {
+		const content = `WEBVTT\n${"y".repeat(index)}\n`;
+		await writeCacheFile(path, content);
+		sizes.set(path, Buffer.byteLength(content));
+	}
+
+	return { kept, temporaries, unrelated, sizes };
+}
+
+test("a sweep reports and deletes abandoned copy temps in the central and sidecar caches", async () => {
+	const { kept, temporaries, unrelated, sizes } = await seedAbandonedTemporaries();
+
+	const dryRun = await cleanupOrphanSubtitleCaches({ dryRun: true, minAgeMs: 0 });
+
+	expect(dryRun.orphanCandidates.toSorted()).toEqual([...temporaries].toSorted());
+	expect(dryRun.deletedCount).toBe(0);
+	for (const path of temporaries) expect(await Bun.file(path).exists()).toBe(true);
+
+	const result = await cleanupOrphanSubtitleCaches({ minAgeMs: 0 });
+
+	expect(result.deletedCount).toBe(temporaries.length);
+	expect(result.freedBytes).toBe(temporaries.reduce((sum, path) => sum + (sizes.get(path) ?? 0), 0));
+	for (const path of temporaries) expect(await Bun.file(path).exists()).toBe(false);
+	// The temp of a still-referenced rendition is swept, the rendition itself and the unrelated file are not.
+	expect(await Bun.file(kept).exists()).toBe(true);
+	expect(await Bun.file(unrelated).exists()).toBe(true);
+});
+
+test("a temporary copy younger than the grace period is not a candidate", async () => {
+	const { temporaries } = await seedAbandonedTemporaries();
+
+	const result = await cleanupOrphanSubtitleCaches({ minAgeMs: SUBTITLE_ORPHAN_MIN_AGE_MS });
+
+	expect(result.orphanCandidates).toEqual([]);
+	expect(result.deletedCount).toBe(0);
+	for (const path of temporaries) expect(await Bun.file(path).exists()).toBe(true);
 });

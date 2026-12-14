@@ -1,4 +1,4 @@
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { directoryExists, type ScannedFileEntry, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
@@ -35,6 +35,32 @@ function subtitleVttScanRoots(subtitlesRoot: string, sidecarDirectories: readonl
 	return [...byRoot.values()];
 }
 
+/** Scans every root for one extension set, deduplicated by path; missing roots are skipped. */
+async function scanArtifactRoots(
+	roots: readonly SubtitleVttScanRoot[],
+	extensions: readonly string[],
+	signal?: AbortSignal,
+): Promise<ScannedFileEntry[]> {
+	// One folder per indexed media file can mean thousands of roots; the
+	// existence probes run at IO concurrency, never all at once.
+	const scans = await mapConcurrent(
+		roots,
+		systemResourcesService.getIoConcurrency(),
+		async ({ root, maxDepth }) => {
+			if (!(await directoryExists(root))) return [];
+
+			return await scanFilesWithStats(root, extensions, maxDepth, signal);
+		},
+		signal,
+	);
+	const byPath = new Map<string, ScannedFileEntry>();
+	for (const scan of scans) {
+		for (const file of scan) byPath.set(file.filePath, file);
+	}
+
+	return [...byPath.values()];
+}
+
 /**
  * Reads every extracted VTT file under the known cache roots; missing roots are skipped.
  * With `maxBytes`, roots are scanned in order and the scan stops once the
@@ -49,26 +75,7 @@ export async function scanSubtitleVttArtifacts(
 	maxBytes?: number,
 ): Promise<ScannedFileEntry[]> {
 	const roots = subtitleVttScanRoots(subtitlesRoot, sidecarDirectories);
-	if (maxBytes === undefined) {
-		// One folder per indexed media file can mean thousands of roots; the
-		// existence probes run at IO concurrency, never all at once.
-		const scans = await mapConcurrent(
-			roots,
-			systemResourcesService.getIoConcurrency(),
-			async ({ root, maxDepth }) => {
-				if (!(await directoryExists(root))) return [];
-
-				return await scanFilesWithStats(root, [".vtt"], maxDepth, signal);
-			},
-			signal,
-		);
-		const byPath = new Map<string, ScannedFileEntry>();
-		for (const scan of scans) {
-			for (const file of scan) byPath.set(file.filePath, file);
-		}
-
-		return [...byPath.values()];
-	}
+	if (maxBytes === undefined) return await scanArtifactRoots(roots, [".vtt"], signal);
 
 	const byPath = new Map<string, ScannedFileEntry>();
 	let totalBytes = 0;
@@ -99,6 +106,26 @@ export async function scanSubtitleVttArtifacts(
 	}
 
 	return [...byPath.values()];
+}
+
+/**
+ * The unpublished sibling a copy or extraction writes beside `<subtitleId>.vtt`
+ * before renaming it into place (`createTempPath`): `<subtitleId>.vtt.<uuid>.tmp`.
+ * Only this shape is ours to sweep — an unrelated `.tmp` file in a sidecar
+ * folder is not a cache artifact. Telling a live copy from an abandoned one is
+ * the caller's age gate, not this scan's.
+ */
+const ABANDONED_TEMP_NAME = /\.vtt\.[0-9a-f-]+\.tmp$/i;
+
+/** Reads the abandoned temporary copies under the known cache roots; missing roots are skipped. */
+export async function scanSubtitleTemporaryArtifacts(
+	subtitlesRoot: string,
+	sidecarDirectories: readonly string[],
+	signal?: AbortSignal,
+): Promise<ScannedFileEntry[]> {
+	const files = await scanArtifactRoots(subtitleVttScanRoots(subtitlesRoot, sidecarDirectories), [".tmp"], signal);
+
+	return files.filter((file) => ABANDONED_TEMP_NAME.test(basename(file.filePath)));
 }
 
 /** Whether any known cache location already holds the rendition of this subtitle row. */
