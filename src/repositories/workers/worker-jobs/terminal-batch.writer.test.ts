@@ -120,6 +120,36 @@ describe("worker terminal batch writer", () => {
 		expect(scheduleStatus()).toBe("completed");
 	});
 
+	test("reports dependents cancelled by a failed batch entry after the transaction commits", async () => {
+		seedFixtures(2);
+		const now = Math.floor(Date.now() / 1000);
+		sqlite().run(
+			"INSERT INTO worker_jobs (id, worker_id, depends_on_job_id, data, status, run_at, created_at, updated_at) VALUES ('dependent-meta', 'metadata-refresh', 'job-0', '{}', 'pending', ?, ?, ?)",
+			[now + 60, now, now],
+		);
+		const cancelled: Array<{ id: string; workerId: string }> = [];
+		const entries: TerminalBatchEntry[] = [
+			{
+				kind: "failed",
+				id: "job-0",
+				operationId: "op-1",
+				runnerId: "runner-1",
+				claimToken: "token-0",
+				error: "boom",
+				now: new Date("2026-01-01T00:00:01Z"),
+			},
+			...completions(1).map((entry) => ({ ...entry, id: "job-1", claimToken: "token-1" })),
+		];
+
+		await terminalizeBatch(entries, (jobs) => {
+			for (const job of jobs) cancelled.push({ id: job.id, workerId: job.workerId });
+		});
+
+		expect(jobRow("job-0")).toMatchObject({ status: "failed" });
+		expect(jobRow("dependent-meta")).toMatchObject({ status: "cancelled" });
+		expect(cancelled).toEqual([{ id: "dependent-meta", workerId: "metadata-refresh" }]);
+	});
+
 	test("falls back to per-job writes after a bad row rolls the batch back and returns the unpersisted entry", async () => {
 		seedFixtures(100);
 		sqlite().run(

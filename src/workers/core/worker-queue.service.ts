@@ -3,7 +3,11 @@ import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-j
 import type { ActiveWorkerItem, EnqueueWorkerItemInput, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { clearPrimedForCancelledPending, unprimeCancelledMetadataRefresh } from "@/workers/utils/metadata-refresh-cancel.utils";
+import {
+	clearPrimedForCancelledPending,
+	unprimeCancelledMetadataRefresh,
+	unprimeCancelledMetadataRefreshes,
+} from "@/workers/utils/metadata-refresh-cancel.utils";
 import { type TerminalPurgeRequest, terminalPurgeFilter } from "@/workers/utils/worker-purge.utils";
 import { getWorkerRuntime } from "./worker.runtime";
 import { anyAttachedToOperation, attachedToOperation, enqueueWithOperation } from "./worker-operation.service";
@@ -110,11 +114,8 @@ export class WorkerQueueService {
 		if (!item) return false;
 
 		if (item.status === "pending") {
-			const res = await workerJobRepository.cancelPending(id);
-			if (res) {
-				unprimeCancelledMetadataRefresh(item);
-				this.onEnqueueCallback?.();
-			}
+			const res = await workerJobRepository.cancelPending(id, unprimeCancelledMetadataRefreshes);
+			if (res) this.onEnqueueCallback?.();
 
 			return res;
 		}
@@ -130,7 +131,7 @@ export class WorkerQueueService {
 	}
 
 	async cancelAllPending(workerId?: string): Promise<number> {
-		const count = await workerJobRepository.cancelAllPending(workerId);
+		const count = await workerJobRepository.cancelAllPending(workerId, unprimeCancelledMetadataRefreshes);
 		// A cancelled worker can also have a parked batch primed behind a running
 		// job that never reaches `request`, so clear even when no pending row moved.
 		clearPrimedForCancelledPending(workerId);

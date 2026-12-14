@@ -95,9 +95,9 @@ async function requireVisibleItem(
  * The title an item may be added for. A title the catalog lacks, a series, and a title the profile's rating ceiling
  * hides all read as missing, so a write cannot confirm a title that the reads would hide.
  */
-export async function requireAddableTitle(profileId: string, metadataId: string): Promise<PlaylistTitle> {
+export async function requireAddableTitle(profileId: string, metadataId: string, tx?: DatabaseTransaction): Promise<PlaylistTitle> {
 	const policy = await resolveProfilePolicy(profileId);
-	const title = (await playlistTitlesReader.findByIds([metadataId])).get(metadataId);
+	const title = (await playlistTitlesReader.findByIds([metadataId], tx)).get(metadataId);
 	if (title && classifyPlaylistItem(title, policy) !== "hidden") return title;
 
 	throw new DomainError("not_found", "Title was not found", { code: "playlists.title_not_found", params: { metadataId } });
@@ -203,28 +203,31 @@ export async function addPlaylistItem(
 	body: AddPlaylistItemRequest,
 ): Promise<PlaylistItem> {
 	assertProfileId(profileId);
-	// awaits: sequential — the playlist must be owned before its title is checked, so a foreign playlist reports missing first
-	const playlist = await requireOwnedPlaylist(profileId, playlistId);
-	const title = await requireAddableTitle(profileId, body.metadataId);
 
-	return await unitOfWorkRepository.run(async (tx) => {
-		const items = await playlistItemsRepository.listByPlaylist(playlist.id, tx);
-		if (playlist.kind === "custom" && items.length >= MAX_PLAYLIST_ITEMS) {
-			throw new DomainError("conflict", "The playlist already holds the maximum number of items", {
-				code: "playlists.item_limit_reached",
-				params: { limit: MAX_PLAYLIST_ITEMS },
-			});
-		}
+	return await unitOfWorkRepository.run(
+		async (tx) => {
+			// The playlist must be owned before its title is checked, so a foreign playlist reports missing first.
+			const playlist = await requireOwnedPlaylist(profileId, playlistId, tx);
+			const title = await requireAddableTitle(profileId, body.metadataId, tx);
+			const items = await playlistItemsRepository.listByPlaylist(playlist.id, tx);
+			if (playlist.kind === "custom" && items.length >= MAX_PLAYLIST_ITEMS) {
+				throw new DomainError("conflict", "The playlist already holds the maximum number of items", {
+					code: "playlists.item_limit_reached",
+					params: { limit: MAX_PLAYLIST_ITEMS },
+				});
+			}
 
-		const now = new Date();
-		const row = await insertPlaylistItem(
-			{ playlistId: playlist.id, metadataId: body.metadataId, position: nextFreePosition(items), addedAt: now },
-			tx,
-		);
-		await playlistsRepository.update(playlist.id, { updatedAt: now }, tx);
+			const now = new Date();
+			const row = await insertPlaylistItem(
+				{ playlistId: playlist.id, metadataId: body.metadataId, position: nextFreePosition(items), addedAt: now },
+				tx,
+			);
+			await playlistsRepository.update(playlist.id, { updatedAt: now }, tx);
 
-		return toPlaylistItem(row, title.playable ? "playable" : "unavailable");
-	});
+			return toPlaylistItem(row, title.playable ? "playable" : "unavailable");
+		},
+		{ immediate: true },
+	);
 }
 
 /** Removes one item. The title it referred to stays in the library. */

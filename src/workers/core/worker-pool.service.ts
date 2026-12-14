@@ -12,6 +12,7 @@ import { detach } from "@/utils/async/promise.utils";
 import { DomainError, type DomainErrorCategory, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
+import { unprimeCancelledMetadataRefreshes } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { buildAbandonedWorkerFailureDetails, buildWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
 import { getRetryDelay } from "@/workers/utils/worker-policy.utils";
 import { WorkerTerminalBatcher } from "./worker-terminal.writer";
@@ -320,7 +321,11 @@ export class WorkerExecutionPoolService {
 					schedule,
 				});
 			} else {
-				await workerJobRepository.fail(item.id, this.runnerId, errorMsg, item.claimToken ?? undefined, { details, schedule });
+				await workerJobRepository.fail(item.id, this.runnerId, errorMsg, item.claimToken ?? undefined, {
+					details,
+					schedule,
+					onCancelled: unprimeCancelledMetadataRefreshes,
+				});
 			}
 			adminFailureNotificationService.notifyWorkerFailed(details);
 			realtimeService.broadcastToAdmins("worker:job:failed", {
@@ -482,6 +487,7 @@ export class WorkerExecutionPoolService {
 					error: message,
 				},
 			},
+			onCancelled: unprimeCancelledMetadataRefreshes,
 		});
 		if (!failed) return;
 

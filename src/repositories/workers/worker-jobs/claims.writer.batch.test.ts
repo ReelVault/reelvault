@@ -215,6 +215,24 @@ describe("blocked candidate cancellation in claims", () => {
 		expect(counters("op-main")).toEqual({ total: 1, pending: 0, running: 1, completed: 0, cancelled: 0, status: "running" });
 	});
 
+	test("reports blocked candidates cancelled by the single-batch claim through its callback", async () => {
+		seedOperation("op-single-callback", 1, true);
+		seedJobs([{ id: "job-single-blocked", operationId: "op-single-callback", createdAt: 1 }]);
+		const cancelled: Array<{ id: string; workerId: string }> = [];
+
+		const claimed = await claimNextBatch(
+			{ workerId: WORKER_ID, runnerId: RUNNER_ID, concurrency: 1, timeoutMs: 60_000, now: new Date() },
+			1,
+			(jobs) => {
+				for (const job of jobs) cancelled.push({ id: job.id, workerId: job.workerId });
+			},
+		);
+
+		expect(claimed).toEqual([]);
+		expect(jobStatus("job-single-blocked")).toBe("cancelled");
+		expect(cancelled).toEqual([{ id: "job-single-blocked", workerId: WORKER_ID }]);
+	});
+
 	test("cancels a blocked subtree when no candidate is claimable", async () => {
 		seedOperation("op-blocked-only", 3);
 		seedJobs([

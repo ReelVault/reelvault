@@ -2,7 +2,7 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import type { WorkerOperationRecord } from "@/repositories/workers/worker-operation.types";
-import { unprimeCancelledMetadataRefresh } from "@/workers/utils/metadata-refresh-cancel.utils";
+import { unprimeCancelledMetadataRefreshes } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { workerOperationsService } from "./worker-operations.service";
 
 interface WorkerOperationInput {
@@ -38,12 +38,9 @@ async function removeOperationBestEffort(operationId: string): Promise<void> {
  * repaired, or a poller can still claim a job whose operation is already gone.
  */
 export async function rollbackOperation(operationId: string, options: { reconcile?: boolean } = {}): Promise<void> {
-	// awaits: sequential — pending jobs are read before the cancel flips them so their primed batches can be dropped
-	const pendingItems = await workerJobRepository.findPendingByOperation(operationId).catch(() => []);
-	await workerJobRepository.cancelPendingByOperation(operationId).catch(() => {
+	await workerJobRepository.cancelPendingByOperation(operationId, unprimeCancelledMetadataRefreshes).catch(() => {
 		// intentionally empty
 	});
-	for (const item of pendingItems) unprimeCancelledMetadataRefresh(item);
 
 	if (options.reconcile) {
 		await workerOperationRepository.reconcileFromJobs(operationId).catch(() => {

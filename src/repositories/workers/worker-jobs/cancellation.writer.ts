@@ -17,27 +17,37 @@ import { toMap, unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isNullish } from "@/utils/types/type.utils";
 
-export async function cancelPending(id: string, tx?: DatabaseTransaction): Promise<boolean> {
-	// Without a caller's transaction, the item, its operation counter and its dependents change together or not at all.
-	if (!tx) return await databaseFactory.transaction(async (innerTx) => await cancelPending(id, innerTx));
+export async function cancelPending(id: string, onCancelled?: (jobs: CancelledClaimJob[]) => void): Promise<boolean> {
+	const outcome = await databaseFactory.transaction(async (tx) => {
+		const client = databaseFactory.getClient({ tx });
+		const now = new Date();
+		// The guarded UPDATE reports both "missing" and "not pending" as an empty
+		// result — the leading existence SELECT was redundant.
+		const [updated] = await client
+			.update(items)
+			.set({ status: "cancelled", completedAt: now, updatedAt: now })
+			.where(and(eq(items.id, id), eq(items.status, "pending")))
+			.returning({
+				id: items.id,
+				operationId: items.operationId,
+				workerId: items.workerId,
+				dedupeKey: items.dedupeKey,
+				referenceId: items.referenceId,
+				data: items.data,
+			});
 
-	const client = databaseFactory.getClient({ tx });
-	const now = new Date();
-	// The guarded UPDATE reports both "missing" and "not pending" as an empty
-	// result — the leading existence SELECT was redundant.
-	const [updated] = await client
-		.update(items)
-		.set({ status: "cancelled", completedAt: now, updatedAt: now })
-		.where(and(eq(items.id, id), eq(items.status, "pending")))
-		.returning({ id: items.id, operationId: items.operationId });
+		if (!updated) return null;
 
-	if (!updated) return false;
+		if (updated.operationId) {
+			await workerOperationRepository.markPendingJobsCancelled(updated.operationId, now, tx, 1);
+		}
 
-	if (updated.operationId) {
-		await workerOperationRepository.markPendingJobsCancelled(updated.operationId, now, tx, 1);
-	}
+		const cascaded = await cascadeCancel(tx, [id], now);
 
-	await cascadeCancel(tx, [id], now);
+		return [updated, ...cascaded];
+	});
+	if (!outcome) return false;
+	if (outcome.length > 0) onCancelled?.(outcome);
 
 	return true;
 }
@@ -177,38 +187,50 @@ async function cancelPendingWhere(
 	where: SQL | undefined,
 	now: Date,
 	applyCounts: (tx: DatabaseTransaction, rows: Array<{ operationId: string | null }>) => Promise<void>,
+	onCancelled?: (jobs: CancelledClaimJob[]) => void,
 ): Promise<number> {
 	// `.where(undefined)` matches every row, so a missing condition is refused before anything is written.
 	if (isNullish(where)) {
 		throw new DomainError("internal", "Cancelling pending jobs requires a condition", { code: "worker.cancel_condition_missing" });
 	}
 
-	return await databaseFactory.transaction(async (tx) => {
-		const updated = await tx
-			.update(items)
-			.set({ status: "cancelled", completedAt: now, updatedAt: now })
-			.where(where)
-			.returning({ id: items.id, operationId: items.operationId });
+	const outcome = await databaseFactory.transaction(async (tx) => {
+		const updated = await tx.update(items).set({ status: "cancelled", completedAt: now, updatedAt: now }).where(where).returning({
+			id: items.id,
+			operationId: items.operationId,
+			workerId: items.workerId,
+			dedupeKey: items.dedupeKey,
+			referenceId: items.referenceId,
+			data: items.data,
+		});
 
-		if (updated.length === 0) return 0;
+		if (updated.length === 0) return { count: 0, cancelled: [] as CancelledClaimJob[] };
 
-		await cascadeCancel(
+		const cascaded = await cascadeCancel(
 			tx,
 			updated.map((row) => row.id),
 			now,
 		);
 		await applyCounts(tx, updated);
 
-		return updated.length;
+		return { count: updated.length, cancelled: [...updated, ...cascaded] };
 	});
+	if (outcome.cancelled.length > 0) onCancelled?.(outcome.cancelled);
+
+	return outcome.count;
 }
 
-export async function cancelPendingByOperation(operationId: string): Promise<number> {
+export async function cancelPendingByOperation(operationId: string, onCancelled?: (jobs: CancelledClaimJob[]) => void): Promise<number> {
 	const now = new Date();
 
-	return await cancelPendingWhere(and(eq(items.operationId, operationId), eq(items.status, "pending")), now, async (tx, rows) => {
-		await workerOperationRepository.markPendingJobsCancelled(operationId, now, tx, rows.length);
-	});
+	return await cancelPendingWhere(
+		and(eq(items.operationId, operationId), eq(items.status, "pending")),
+		now,
+		async (tx, rows) => {
+			await workerOperationRepository.markPendingJobsCancelled(operationId, now, tx, rows.length);
+		},
+		onCancelled,
+	);
 }
 
 export async function findPendingByOperation(operationId: string): Promise<WorkerItem[]> {
@@ -273,17 +295,22 @@ export async function countCancelledByOperation(operationId: string): Promise<nu
 	return await databaseFactory.getClient().$count(items, and(eq(items.operationId, operationId), eq(items.status, "cancelled")));
 }
 
-export async function cancelAllPending(workerId?: string): Promise<number> {
+export async function cancelAllPending(workerId?: string, onCancelled?: (jobs: CancelledClaimJob[]) => void): Promise<number> {
 	const now = new Date();
 	const conditions = [eq(items.status, "pending")];
 	if (workerId) conditions.push(eq(items.workerId, workerId));
 
-	return await cancelPendingWhere(and(...conditions), now, async (tx, rows) => {
-		// Keep operation counters in sync, decrementing pendingItems (not runningItems).
-		await applyOperationCounts(toOperationCounts(rows), (operationId, amount) =>
-			workerOperationRepository.markPendingJobsCancelled(operationId, now, tx, amount),
-		);
-	});
+	return await cancelPendingWhere(
+		and(...conditions),
+		now,
+		async (tx, rows) => {
+			// Keep operation counters in sync, decrementing pendingItems (not runningItems).
+			await applyOperationCounts(toOperationCounts(rows), (operationId, amount) =>
+				workerOperationRepository.markPendingJobsCancelled(operationId, now, tx, amount),
+			);
+		},
+		onCancelled,
+	);
 }
 
 export async function cancelAllRunning(workerId?: string): Promise<number> {

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
+import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
@@ -245,6 +247,67 @@ describe("WorkerWatchdogService.recoverOrphaned", () => {
 			expect(await workerJobRepository.findItem(id)).toMatchObject({ status: "running" });
 		}
 		expect(watchdog.getState()).toMatchObject({ recoveredJobs: 0 });
+	});
+
+	test("an exhausted orphaned parent fails and unprimes its dependent metadata refresh batch", async () => {
+		await workerOperationRepository.create({ id: "op-orphan", type: "test" });
+		await workerJobRepository.enqueue({
+			id: "orphan-parent",
+			workerId: WORKER_ID,
+			operationId: "op-orphan",
+			data: "{}",
+			priority: 0,
+			maxAttempts: 1,
+			backoffType: "fixed",
+			backoffDelayMs: 1_000,
+			runAt: new Date(0),
+		});
+		await workerJobRepository.enqueue({
+			id: "orphan-child",
+			workerId: "metadata-refresh",
+			operationId: "op-orphan",
+			dependsOnJobId: "orphan-parent",
+			dedupeKey: "m-orphan",
+			data: "{}",
+			priority: 0,
+			maxAttempts: 3,
+			backoffType: "fixed",
+			backoffDelayMs: 1_000,
+			runAt: new Date(Date.now() + HOUR_MS),
+		});
+		await workerJobRepository.claimNextBatch(
+			{ workerId: WORKER_ID, runnerId: "dead-runner", concurrency: 1, timeoutMs: 1_000, now: new Date(Date.now() - HOUR_MS) },
+			1,
+		);
+		const runs: string[] = [];
+		metadataRefreshCoordinator.prime(
+			"m-orphan",
+			"all",
+			(scope) => {
+				runs.push(`primed:${scope}`);
+				return Promise.resolve();
+			},
+			"refresh",
+		);
+		try {
+			expect(await new WorkerWatchdogService().recoverOrphaned()).toBe(1);
+
+			expect(await workerJobRepository.findItem("orphan-parent")).toMatchObject({ status: "failed" });
+			expect(await workerJobRepository.findItem("orphan-child")).toMatchObject({ status: "cancelled" });
+			const refresh = metadataRefreshCoordinator.request(
+				"m-orphan",
+				"images",
+				(scope) => {
+					runs.push(`refresh:${scope}`);
+					return Promise.resolve(scope);
+				},
+				"refresh",
+			);
+			await expect(refresh).resolves.toBe("images");
+			expect(runs).toEqual(["refresh:images"]);
+		} finally {
+			metadataRefreshCoordinator.unprime("m-orphan", "refresh");
+		}
 	});
 });
 

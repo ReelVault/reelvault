@@ -302,6 +302,48 @@ describe("WorkerPollingService blocked metadata refresh", () => {
 			metadataRefreshCoordinator.unprime("m-blocked", "refresh");
 		}
 	});
+
+	test("a lease-exhausted parent fails and drops the batch primed behind its dependent metadata job", async () => {
+		await insertJob("parent-expired", "w-poll", {
+			status: "running",
+			attempts: 1,
+			maxAttempts: 1,
+			leaseUntil: new Date(Date.now() - 60_000),
+			runnerId: "dead-runner",
+			claimToken: "dead-token",
+		});
+		await insertJob("job-md-orphan", "metadata-refresh", { dedupeKey: "m-expired", dependsOnJobId: "parent-expired" });
+		await insertJob("job-keep-poll", "w-poll");
+		const runs: string[] = [];
+		metadataRefreshCoordinator.prime(
+			"m-expired",
+			"all",
+			(scope) => {
+				runs.push(`primed:${scope}`);
+				return Promise.resolve();
+			},
+			"refresh",
+		);
+		try {
+			await pollOnce(new WorkerPollingService());
+
+			expect((await jobRow("parent-expired"))?.status).toBe("failed");
+			expect((await jobRow("job-md-orphan"))?.status).toBe("cancelled");
+			const refresh = metadataRefreshCoordinator.request(
+				"m-expired",
+				"images",
+				(scope) => {
+					runs.push(`refresh:${scope}`);
+					return Promise.resolve(scope);
+				},
+				"refresh",
+			);
+			await expect(refresh).resolves.toBe("images");
+			expect(runs).toEqual(["refresh:images"]);
+		} finally {
+			metadataRefreshCoordinator.unprime("m-expired", "refresh");
+		}
+	});
 });
 
 describe("WorkerPollingService unregistered workers", () => {

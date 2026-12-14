@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { type WorkerItem, workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -206,6 +207,108 @@ describe("worker execution pool: outcomes", () => {
 				},
 			},
 		]);
+	});
+});
+
+describe("worker execution pool: metadata refresh cancellation", () => {
+	async function insertDependentMetadataJob(parentId: string, metadataId: string): Promise<string> {
+		const id = `child-${metadataId}`;
+		await db
+			.client()
+			.insert(schema.workerJobs)
+			.values({
+				id,
+				workerId: "metadata-refresh",
+				dependsOnJobId: parentId,
+				dedupeKey: metadataId,
+				data: "{}",
+				status: "pending",
+				runAt: new Date(Date.now() + 60_000),
+				maxAttempts: 3,
+				backoffType: "fixed",
+				backoffDelayMs: 1_000,
+			});
+
+		return id;
+	}
+
+	async function expectUnprimedAfterFailure(parentId: string, callback: () => Promise<void>): Promise<void> {
+		const childId = await insertDependentMetadataJob(parentId, `m-${parentId}`);
+		const runs: string[] = [];
+		metadataRefreshCoordinator.prime(
+			`m-${parentId}`,
+			"all",
+			(scope) => {
+				runs.push(`primed:${scope}`);
+				return Promise.resolve();
+			},
+			"refresh",
+		);
+		try {
+			await callback();
+			expect(await jobRow(parentId)).toMatchObject({ status: "failed" });
+			expect(await jobRow(childId)).toMatchObject({ status: "cancelled" });
+			const refresh = metadataRefreshCoordinator.request(
+				`m-${parentId}`,
+				"images",
+				(scope) => {
+					runs.push(`refresh:${scope}`);
+					return Promise.resolve(scope);
+				},
+				"refresh",
+			);
+			await expect(refresh).resolves.toBe("images");
+			expect(runs).toEqual(["refresh:images"]);
+		} finally {
+			metadataRefreshCoordinator.unprime(`m-${parentId}`, "refresh");
+		}
+	}
+
+	test("a standalone permanently failed job unprimes the batch primed behind its dependent metadata job", async () => {
+		await insertPendingJob(1);
+		await expectUnprimedAfterFailure(JOB_ID, async () => {
+			pool.start(
+				makeDefinition(() => {
+					throw new Error("boom");
+				}),
+				await claimJob(),
+			);
+			await pool.drain();
+		});
+		expect(await jobRow(JOB_ID)).toMatchObject({ status: "failed" });
+	});
+
+	test("a permanently failed job in the terminal batch unprimes the dependent metadata batch", async () => {
+		const operationId = `op-${JOB_ID}`;
+		const now = Math.floor(Date.now() / 1000);
+		db.sqlite().run(
+			"INSERT INTO worker_operations (id, type, status, total_items, pending_items, running_items, created_at, updated_at) VALUES (?, 'test', 'pending', 1, 1, 0, ?, ?)",
+			[operationId, now, now],
+		);
+		await db
+			.client()
+			.insert(schema.workerJobs)
+			.values({
+				id: JOB_ID,
+				workerId: WORKER_ID,
+				operationId,
+				data: "{}",
+				status: "pending",
+				runAt: new Date(Date.now() - 60_000),
+				maxAttempts: 1,
+				backoffType: "exponential",
+				backoffDelayMs: BACKOFF_DELAY_MS,
+			});
+		await expectUnprimedAfterFailure(JOB_ID, async () => {
+			pool.start(
+				makeDefinition(() => {
+					throw new Error("boom");
+				}),
+				await claimJob(),
+			);
+			await pool.drain();
+		});
+		expect(await jobRow(JOB_ID)).toMatchObject({ status: "failed" });
 	});
 });
 

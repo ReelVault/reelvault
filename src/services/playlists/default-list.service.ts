@@ -58,38 +58,42 @@ export async function listDefaultItems(profileId: string | undefined, query: Pla
  */
 export async function addToDefaultList(profileId: string | undefined, metadataId: string): Promise<PlaylistItem> {
 	assertProfileId(profileId);
-	const title = await requireAddableTitle(profileId, metadataId);
-	const status = title.playable ? "playable" : "unavailable";
 
 	let outcome: { item: PlaylistItem; inserted: boolean; playlistId: string };
 	try {
-		outcome = await unitOfWorkRepository.run(async (tx) => {
-			const playlist = await playlistsRepository.ensureDefaultForProfile(profileId, tx);
-			const existing = await playlistItemsRepository.findByMetadataInPlaylist(playlist.id, metadataId, tx);
-			if (existing) return { item: toPlaylistItem(existing, status), inserted: false, playlistId: playlist.id };
+		outcome = await unitOfWorkRepository.run(
+			async (tx) => {
+				const title = await requireAddableTitle(profileId, metadataId, tx);
+				const status = title.playable ? "playable" : "unavailable";
+				const playlist = await playlistsRepository.ensureDefaultForProfile(profileId, tx);
+				const existing = await playlistItemsRepository.findByMetadataInPlaylist(playlist.id, metadataId, tx);
+				if (existing) return { item: toPlaylistItem(existing, status), inserted: false, playlistId: playlist.id };
 
-			const now = new Date();
-			const row = await playlistItemsRepository.insert(
-				{
-					playlistId: playlist.id,
-					metadataId,
-					position: await playlistItemsRepository.nextPosition(playlist.id, tx),
-					addedAt: now,
-				},
-				tx,
-			);
-			await playlistsRepository.update(playlist.id, { updatedAt: now }, tx);
+				const now = new Date();
+				const row = await playlistItemsRepository.insert(
+					{
+						playlistId: playlist.id,
+						metadataId,
+						position: await playlistItemsRepository.nextPosition(playlist.id, tx),
+						addedAt: now,
+					},
+					tx,
+				);
+				await playlistsRepository.update(playlist.id, { updatedAt: now }, tx);
 
-			return { item: toPlaylistItem(row, status), inserted: true, playlistId: playlist.id };
-		});
+				return { item: toPlaylistItem(row, status), inserted: true, playlistId: playlist.id };
+			},
+			{ immediate: true },
+		);
 	} catch (error) {
 		// A concurrent add of the same title won the unique (playlist, title) index: answer with its item.
 		if (!isUniqueConflict(error)) throw error;
 		const playlist = await requireDefaultList(profileId);
 		const existing = await playlistItemsRepository.findByMetadataInPlaylist(playlist.id, metadataId);
 		if (!existing) throw error;
+		const title = await requireAddableTitle(profileId, metadataId);
 
-		return toPlaylistItem(existing, status);
+		return toPlaylistItem(existing, title.playable ? "playable" : "unavailable");
 	}
 
 	if (outcome.inserted) {

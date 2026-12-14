@@ -245,6 +245,43 @@ describe("WorkerQueueService cancellation of a primed metadata refresh", () => {
 		await expect(request).resolves.toBe("images");
 		expect(runs).toEqual(["refresh:images"]);
 	});
+
+	test("cancelling a parent job drops the batch primed behind its dependent metadata refresh job", async () => {
+		registerDefinitions([definition, { id: "metadata-refresh", handler: async () => undefined }]);
+		const queue = new WorkerQueueService();
+		await workerOperationRepository.create({ id: "op-parent-cancel", type: "test" });
+		const parent = await queue.enqueue("w-queue", {}, { operationId: "op-parent-cancel" });
+		const child = await queue.enqueue(
+			"metadata-refresh",
+			{ metadataId: "m-child-cancel" },
+			{ operationId: "op-parent-cancel", dedupeKey: "m-child-cancel", dependsOnJobId: parent.id },
+		);
+		const runs: string[] = [];
+		metadataRefreshCoordinator.prime(
+			"m-child-cancel",
+			"all",
+			(scope) => {
+				runs.push(`primed:${scope}`);
+				return Promise.resolve();
+			},
+			"refresh",
+		);
+
+		expect(await queue.cancelJob(parent.id)).toBe(true);
+		expect(await workerJobRepository.findItem(child.id)).toMatchObject({ status: "cancelled" });
+		const request = metadataRefreshCoordinator.request(
+			"m-child-cancel",
+			"images",
+			(scope) => {
+				runs.push(`refresh:${scope}`);
+				return Promise.resolve(scope);
+			},
+			"refresh",
+		);
+
+		await expect(request).resolves.toBe("images");
+		expect(runs).toEqual(["refresh:images"]);
+	});
 });
 
 describe("WorkerQueueService cancellation", () => {

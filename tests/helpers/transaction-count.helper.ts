@@ -27,20 +27,24 @@ export async function withUpdateStatementCount<T>(work: () => Promise<T>): Promi
 	candidate.mockImplementation(
 		async (callback, options) =>
 			await delegate(async (tx) => {
-				const candidateClient: unknown = tx;
-				if (!hasUpdateMethod(candidateClient)) throw new Error("The transaction client must expose update");
-				const client = candidateClient;
-				const original = client.update;
-				client.update = (...args: unknown[]) => {
-					count++;
+				if (!hasUpdateMethod(tx)) throw new Error("The transaction client must expose update");
+				// Wrap the client instead of assigning onto it: the scoped client is a
+				// Proxy whose get resolves the method from its target at call time, so a
+				// property write there makes the captured method call itself forever.
+				const instrumented = new Proxy(tx, {
+					get(target, property, receiver) {
+						const value: unknown = Reflect.get(target, property, receiver);
+						if (property !== "update" || typeof value !== "function") return value;
 
-					return original.apply(client, args);
-				};
-				try {
-					return await callback(tx);
-				} finally {
-					client.update = original;
-				}
+						return (...args: unknown[]): unknown => {
+							count++;
+
+							return Reflect.apply(value, target, args);
+						};
+					},
+				});
+
+				return await callback(instrumented);
 			}, options),
 	);
 	try {

@@ -333,6 +333,7 @@ function windowsSwapApplicationDirsLines(action: SwapApplicationDirsAction, acti
 			`if exist "${previousTree}" goto swap_keep_${label}`,
 			`goto swap_move_live_${label}`,
 			`:swap_keep_${label}`,
+			`if exist "${discardedTree}" del /f /q "${discardedTree}"`,
 			`if exist "${discardedTree}" rmdir /s /q "${discardedTree}"`,
 			`if exist "${discardedTree}" goto swap_fail_${actionIndex}`,
 			`if not exist "%ROOT%\\${action.discardDir}" mkdir "%ROOT%\\${action.discardDir}"`,

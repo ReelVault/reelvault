@@ -1,7 +1,7 @@
 import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import type { WorkerFailureDetails } from "@/repositories/workers/worker-jobs.types";
+import type { CancelledClaimJob, WorkerFailureDetails } from "@/repositories/workers/worker-jobs.types";
 import { applyOperationCounts, type items, RELEASE_CLAIM } from "@/repositories/workers/worker-jobs.utils";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { errorMessage } from "@/utils/errors/domain.errors";
@@ -110,7 +110,7 @@ async function foldCounters(tx: DatabaseTransaction, transitioned: readonly Tran
 }
 
 /** One transaction: guarded row writes, schedule savepoints, counters, then dependent cascades. */
-async function commitBatch(tx: DatabaseTransaction, entries: readonly TerminalBatchEntry[]): Promise<void> {
+async function commitBatch(tx: DatabaseTransaction, entries: readonly TerminalBatchEntry[]): Promise<CancelledClaimJob[]> {
 	const transitioned: TransitionedEntry[] = [];
 	const failedIds: string[] = [];
 	await transitionEntries(tx, entries, transitioned, failedIds);
@@ -125,18 +125,20 @@ async function commitBatch(tx: DatabaseTransaction, entries: readonly TerminalBa
 
 	const now = new Date();
 	await foldCounters(tx, transitioned, now);
-	if (failedIds.length > 0) await cascadeCancel(tx, failedIds, now);
+	if (failedIds.length === 0) return [];
+
+	return await cascadeCancel(tx, failedIds, now);
 }
 
 /** Re-runs one queued outcome through the original single-job path after a batch fails. */
-async function terminalizeOne(entry: TerminalBatchEntry): Promise<void> {
+async function terminalizeOne(entry: TerminalBatchEntry, onCancelled?: (jobs: CancelledClaimJob[]) => void): Promise<void> {
 	if (entry.kind === "completed") {
 		await complete(entry.id, entry.runnerId, entry.result, entry.claimToken, entry.schedule);
 
 		return;
 	}
 
-	const options: FailOptions = { details: entry.details, schedule: entry.schedule };
+	const options: FailOptions = { details: entry.details, schedule: entry.schedule, onCancelled };
 	await fail(entry.id, entry.runnerId, entry.error, entry.claimToken, options);
 }
 
@@ -146,11 +148,14 @@ async function terminalizeOne(entry: TerminalBatchEntry): Promise<void> {
  * rows stay `running`, so the caller must surface or retry them instead of
  * treating the batch as persisted.
  */
-async function fallback(entries: readonly TerminalBatchEntry[]): Promise<TerminalBatchEntry[]> {
+async function fallback(
+	entries: readonly TerminalBatchEntry[],
+	onCancelled?: (jobs: CancelledClaimJob[]) => void,
+): Promise<TerminalBatchEntry[]> {
 	const failed: TerminalBatchEntry[] = [];
 	for (const entry of entries) {
 		try {
-			await terminalizeOne(entry);
+			await terminalizeOne(entry, onCancelled);
 		} catch (error) {
 			failed.push(entry);
 			workerJobsLog.error("Worker terminal batch fallback could not terminalize a job", error, {
@@ -173,11 +178,15 @@ async function fallback(entries: readonly TerminalBatchEntry[]): Promise<Termina
  * (empty when every outcome landed). The caller owns retrying those entries;
  * re-running an already-terminal one is a guarded no-op.
  */
-export async function terminalizeBatch(entries: readonly TerminalBatchEntry[]): Promise<TerminalBatchEntry[]> {
+export async function terminalizeBatch(
+	entries: readonly TerminalBatchEntry[],
+	onCancelled?: (jobs: CancelledClaimJob[]) => void,
+): Promise<TerminalBatchEntry[]> {
 	if (entries.length === 0) return [];
 
 	try {
-		await databaseFactory.transaction(async (tx) => await commitBatch(tx, entries));
+		const cancelledJobs = await databaseFactory.transaction(async (tx) => await commitBatch(tx, entries));
+		if (cancelledJobs.length > 0) onCancelled?.(cancelledJobs);
 
 		return [];
 	} catch (error) {
@@ -186,6 +195,6 @@ export async function terminalizeBatch(entries: readonly TerminalBatchEntry[]): 
 			error: errorMessage(error),
 		});
 
-		return await fallback(entries);
+		return await fallback(entries, onCancelled);
 	}
 }

@@ -1,7 +1,9 @@
 // awaits: sequential-file — the profiles, titles and playlist items are written before each request
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { clearPolicyState, insertPolicyProfiles, setContentRating } from "../../../tests/helpers/kids-policy.fixture";
 import { insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { playlistSeed } from "../../../tests/helpers/playlists.fixture";
 import {
 	insertMetadata,
@@ -110,6 +112,52 @@ test("refuses a title the profile's rating ceiling hides", async () => {
 		category: "not_found",
 		code: "playlists.title_not_found",
 	});
+});
+
+test("refuses to add a title hidden right before the write transaction starts and stores nothing", async () => {
+	const originalRun = unitOfWorkRepository.run;
+	const stub = stubMethod(
+		unitOfWorkRepository,
+		"run",
+		async (work: Parameters<typeof unitOfWorkRepository.run>[0], options?: Parameters<typeof unitOfWorkRepository.run>[1]) => {
+			db.sqlite().run("UPDATE metadata SET content_rating = ? WHERE id = ?", ["R", "movie-g"]);
+
+			return await originalRun(work, options);
+		},
+	);
+	try {
+		await expect(playlistItemsService.add("profile-kids", "playlist-kids", { metadataId: "movie-g" })).rejects.toMatchObject({
+			category: "not_found",
+			code: "playlists.title_not_found",
+		});
+	} finally {
+		stub.restore();
+	}
+
+	expect(await selectPlaylistItems(db.client())).toEqual([]);
+});
+
+test("refuses to add to a playlist deleted right before the write transaction starts and stores nothing", async () => {
+	const originalRun = unitOfWorkRepository.run;
+	const stub = stubMethod(
+		unitOfWorkRepository,
+		"run",
+		async (work: Parameters<typeof unitOfWorkRepository.run>[0], options?: Parameters<typeof unitOfWorkRepository.run>[1]) => {
+			db.sqlite().run("DELETE FROM playlists WHERE id = ?", ["playlist-adult"]);
+
+			return await originalRun(work, options);
+		},
+	);
+	try {
+		await expect(playlistItemsService.add("profile-adult", "playlist-adult", { metadataId: "movie-g" })).rejects.toMatchObject({
+			category: "not_found",
+			code: "playlists.not_found",
+		});
+	} finally {
+		stub.restore();
+	}
+
+	expect(await selectPlaylistItems(db.client())).toEqual([]);
 });
 
 test("refuses to add to a playlist another profile owns, reporting it as missing", async () => {

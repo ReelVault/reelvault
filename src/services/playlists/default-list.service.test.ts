@@ -1,6 +1,8 @@
 // awaits: sequential-file — the profiles and titles are written before each call
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { clearPolicyState, insertPolicyProfiles, setContentRating } from "../../../tests/helpers/kids-policy.fixture";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	insertMetadata,
 	insertPlaylistItems,
@@ -57,6 +59,29 @@ test("adds a title idempotently, reports membership and removes it by metadata i
 	await defaultListService.remove("profile-adult", "movie-g");
 
 	expect(await defaultListService.isIn("profile-adult", "movie-g")).toEqual({ inDefaultList: false });
+	expect(await selectPlaylistItems(db.client())).toEqual([]);
+});
+
+test("refuses to add a title hidden right before the write transaction starts and stores nothing", async () => {
+	const originalRun = unitOfWorkRepository.run;
+	const stub = stubMethod(
+		unitOfWorkRepository,
+		"run",
+		async (work: Parameters<typeof unitOfWorkRepository.run>[0], options?: Parameters<typeof unitOfWorkRepository.run>[1]) => {
+			db.sqlite().run("UPDATE metadata SET content_rating = ? WHERE id = ?", ["R", "movie-g"]);
+
+			return await originalRun(work, options);
+		},
+	);
+	try {
+		await expect(defaultListService.add("profile-kids", "movie-g")).rejects.toMatchObject({
+			category: "not_found",
+			code: "playlists.title_not_found",
+		});
+	} finally {
+		stub.restore();
+	}
+
 	expect(await selectPlaylistItems(db.client())).toEqual([]);
 });
 

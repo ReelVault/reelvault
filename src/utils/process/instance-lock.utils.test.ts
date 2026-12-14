@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { fileExists } from "@/utils/filesystem/file.utils";
-import { acquireInstanceLock, releaseInstanceLock } from "./instance-lock.utils";
+import { acquireInstanceLock, releaseInstanceLock, restoreQuarantinedLock } from "./instance-lock.utils";
 
 const temporaryDirectories: string[] = [];
 
@@ -95,6 +96,78 @@ describe("acquireInstanceLock", () => {
 
 		acquireInstanceLock(lockPath, { pid: 4242, isProcessAlive: (pid) => pid === 4242 });
 
+		expect(await readFile(lockPath, "utf8")).toBe("4242\n");
+	});
+});
+
+describe("acquireInstanceLock stale takeover cleanup", () => {
+	test("three processes racing to take over a stale lock leave exactly one holder", async () => {
+		const lockPath = await createLockPath();
+		await writeFile(lockPath, "31337\n");
+		const livePids = new Set([100, 200, 300]);
+		const outcomes: Array<{ pid: number; acquired: boolean; code?: string }> = [];
+
+		const runActor = (actorPid: number, startNext?: () => void): void => {
+			let trigger = startNext;
+			try {
+				acquireInstanceLock(lockPath, {
+					pid: actorPid,
+					isProcessAlive: (pid) => {
+						if (pid === 31337 && trigger) {
+							const next = trigger;
+							trigger = undefined;
+							next();
+
+							return false;
+						}
+
+						return livePids.has(pid);
+					},
+				});
+				outcomes.push({ pid: actorPid, acquired: true });
+			} catch (error) {
+				const code = error instanceof Error && "code" in error ? String(error.code) : undefined;
+				outcomes.push({ pid: actorPid, acquired: false, ...(code ? { code } : {}) });
+			}
+		};
+
+		runActor(100, () => {
+			runActor(200, () => {
+				runActor(300);
+			});
+		});
+
+		expect(outcomes.filter((outcome) => outcome.acquired).map((outcome) => outcome.pid)).toEqual([300]);
+		expect(outcomes.filter((outcome) => !outcome.acquired).every((outcome) => outcome.code === "instance.already_running")).toBe(true);
+		expect(await readFile(lockPath, "utf8")).toBe("300\n");
+	});
+
+	test("a restore that loses to a competing lock keeps the quarantined copy for the sweep", async () => {
+		const lockPath = await createLockPath();
+		const quarantinePath = `${lockPath}.4242.quarantine.stale`;
+		await writeFile(lockPath, "5252\n");
+		await writeFile(quarantinePath, "4242\n");
+
+		expect(restoreQuarantinedLock(quarantinePath, lockPath)).toBe(false);
+
+		expect(await readFile(lockPath, "utf8")).toBe("5252\n");
+		expect(await readFile(quarantinePath, "utf8")).toBe("4242\n");
+	});
+
+	test("sweeps old lock scratch files while keeping fresh ones and unrelated files", async () => {
+		const lockPath = await createLockPath();
+		const directory = dirname(lockPath);
+		const oldScratch = [join(directory, "reelvault.pid.1.old.tmp"), join(directory, "reelvault.pid.2.old.stale")];
+		const freshScratch = [join(directory, "reelvault.pid.3.fresh.tmp"), join(directory, "reelvault.pid.4.fresh.stale")];
+		const unrelated = [join(directory, "reelvault.pid.notes.txt"), join(directory, "unrelated.tmp")];
+		for (const path of [...oldScratch, ...freshScratch, ...unrelated]) writeFileSync(path, "scratch");
+		const oldTime = new Date(Date.now() - 2 * 60 * 60 * 1000);
+		for (const path of oldScratch) utimesSync(path, oldTime, oldTime);
+
+		acquireInstanceLock(lockPath, { pid: 4242, isProcessAlive: () => false });
+
+		for (const path of oldScratch) expect(await fileExists(path)).toBe(false);
+		for (const path of [...freshScratch, ...unrelated]) expect(await fileExists(path)).toBe(true);
 		expect(await readFile(lockPath, "utf8")).toBe("4242\n");
 	});
 });

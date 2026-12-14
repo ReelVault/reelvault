@@ -23,6 +23,13 @@ export function unprimeCancelledMetadataRefresh(job: Pick<WorkerItem, "workerId"
 	if (metadataId !== undefined) metadataRefreshCoordinator.unprime(metadataId, METADATA_REFRESH_LANE);
 }
 
+/** Bulk form for a cascade or cancellation pass that reports every cancelled job. */
+export function unprimeCancelledMetadataRefreshes(
+	jobs: ReadonlyArray<Pick<WorkerItem, "workerId" | "dedupeKey" | "referenceId" | "data">>,
+): void {
+	for (const job of jobs) unprimeCancelledMetadataRefresh(job);
+}
+
 /** Bulk pending cancellation leaves no metadata refresh job to claim parked batches. */
 export function clearPrimedForCancelledPending(workerId?: string): void {
 	if (workerId === undefined || workerId === METADATA_REFRESH_WORKER_ID) metadataRefreshCoordinator.clearPrimed();

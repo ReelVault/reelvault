@@ -224,6 +224,7 @@ function expectedSwapDirLines(name: string, dirIndex: number): string[] {
 		`if exist "${previous}" goto swap_keep_${label}`,
 		`goto swap_move_live_${label}`,
 		`:swap_keep_${label}`,
+		`if exist "${discarded}" del /f /q "${discarded}"`,
 		`if exist "${discarded}" rmdir /s /q "${discarded}"`,
 		`if exist "${discarded}" goto swap_fail_0`,
 		String.raw`if not exist "%ROOT%\.update-discard" mkdir "%ROOT%\.update-discard"`,

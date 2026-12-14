@@ -8,7 +8,7 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
-import { unprimeCancelledMetadataRefresh } from "@/workers/utils/metadata-refresh-cancel.utils";
+import { unprimeCancelledMetadataRefresh, unprimeCancelledMetadataRefreshes } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { type TerminalPurgeRequest, terminalPurgeFilter } from "@/workers/utils/worker-purge.utils";
 import { toJobContract, toOperationContract } from "@/workers/utils/worker-stats.mapper";
 import type { WorkerOperationJobsQuery } from "@/workers/worker.types";
@@ -216,12 +216,11 @@ export const workerOperationsService = {
 		const operation = await workerOperationRepository.findById(id);
 		if (!operation || (operation.status !== "pending" && operation.status !== "running")) return false;
 
-		// awaits: sequential — pending jobs are snapshotted before the cancel request cancels them
-		const pendingItems = await workerJobRepository.findPendingByOperation(id);
+		// awaits: sequential — the cancel request lands before the pending rows are cancelled
 		await workerOperationRepository.requestCancel(id);
 		// Pending rows first: the poller claims them without consulting the cancel
 		// request, so the window between the two calls must be as short as possible.
-		await workerJobRepository.cancelPendingByOperation(id);
+		await workerJobRepository.cancelPendingByOperation(id, unprimeCancelledMetadataRefreshes);
 
 		const runningItems = await workerJobRepository.findRunningByOperation(id);
 		for (const item of runningItems) {
@@ -234,7 +233,7 @@ export const workerOperationsService = {
 			);
 		}
 
-		for (const item of [...pendingItems, ...runningItems]) unprimeCancelledMetadataRefresh(item);
+		for (const item of runningItems) unprimeCancelledMetadataRefresh(item);
 
 		return true;
 	},

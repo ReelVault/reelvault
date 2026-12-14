@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { PluginEventMap } from "@reelvault/sdk/plugin";
+import { eq } from "drizzle-orm";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pluginMarkersService } from "./plugin.markers";
 
@@ -85,6 +88,30 @@ describe("PluginMarkersService.setMarkers", () => {
 			category: "not_found",
 			code: "media_file.not_found",
 		});
+	});
+
+	test("refuses to store markers when the media file is removed before the marker write transaction", async () => {
+		await seedMarkers();
+		const originalTransaction = databaseFactory.transaction;
+		const stub = stubMethod(
+			databaseFactory,
+			"transaction",
+			async (callback: Parameters<typeof databaseFactory.transaction>[0], options?: Parameters<typeof databaseFactory.transaction>[1]) => {
+				await db.client().delete(schema.mediaFiles).where(eq(schema.mediaFiles.id, "mf-1"));
+
+				return await originalTransaction(callback, options);
+			},
+		);
+		try {
+			await expect(pluginMarkersService.setMarkers("intro-skipper", "mf-1", introSkipperMarkers)).rejects.toMatchObject({
+				category: "not_found",
+				code: "media_file.not_found",
+			});
+		} finally {
+			stub.restore();
+		}
+
+		expect(await db.client().select().from(schema.mediaMarkers)).toEqual([]);
 	});
 
 	test("replaces only the calling plugin's markers and keeps other plugins' and manual markers", async () => {

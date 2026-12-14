@@ -1,6 +1,20 @@
 // blocks: ok-file — reads and writes a few bytes of the pid file, only at boot and shutdown
-import { closeSync, linkSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
-import { dirname } from "node:path";
+import {
+	closeSync,
+	fstatSync,
+	linkSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readSync,
+	renameSync,
+	statSync,
+	unlinkSync,
+	utimesSync,
+	writeSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { DomainError, fsErrorCode } from "@/utils/errors/domain.errors";
 
 /** File recorded in the server data directory while an instance is running. */
@@ -8,6 +22,22 @@ export const INSTANCE_LOCK_FILE_NAME = "reelvault.pid";
 
 const LOCK_FILE_READ_BYTES = 64;
 const RECORDED_PID_REGEX = /^\d+$/;
+/** Scratch pid files left by a crash in the middle of a takeover are swept once they are this old. */
+const STALE_LOCK_SCRATCH_AGE_MS = 60 * 60 * 1000;
+
+interface LockIdentity {
+	dev: number;
+	ino: number;
+}
+
+interface LockSnapshot {
+	pid: number | null;
+	identity: LockIdentity;
+}
+
+function sameIdentity(left: LockIdentity, right: LockIdentity): boolean {
+	return left.dev === right.dev && left.ino === right.ino;
+}
 
 export interface InstanceLockOptions {
 	/** pid recorded in the lock file; defaults to this process. Injected by tests. */
@@ -39,25 +69,66 @@ function unlinkIfExists(path: string): void {
 }
 
 /** Writes the complete pid to a private temp file, then links it into place: only one creator wins and readers never see a partial file. */
-function createLockAtomically(lockPath: string, pid: number): boolean {
+function createLockAtomically(lockPath: string, pid: number): LockIdentity | null {
 	const tempPath = `${lockPath}.${pid}.${Bun.randomUUIDv7()}.tmp`;
 	try {
 		const fd = openSync(tempPath, "wx");
+		let identity: LockIdentity;
 		try {
 			writeSync(fd, `${pid}\n`);
+			const stats = fstatSync(fd);
+			identity = { dev: stats.dev, ino: stats.ino };
 		} finally {
 			closeSync(fd);
 		}
 		try {
 			linkSync(tempPath, lockPath);
 
-			return true;
+			return identity;
 		} catch (error) {
-			if (fsErrorCode(error) === "EEXIST") return false;
+			if (fsErrorCode(error) === "EEXIST") return null;
 			throw error;
 		}
 	} finally {
 		unlinkIfExists(tempPath);
+	}
+}
+
+function statIdentity(path: string): LockIdentity | null {
+	try {
+		const stats = statSync(path);
+
+		return { dev: stats.dev, ino: stats.ino };
+	} catch (error) {
+		if (fsErrorCode(error) === "ENOENT") return null;
+		throw error;
+	}
+}
+
+/** Sweeps scratch pid files a crashed takeover left beside the lock, leaving fresh ones to their owner. */
+function sweepStaleLockFiles(lockPath: string, now = Date.now()): void {
+	const directory = dirname(lockPath);
+	const prefix = `${basename(lockPath)}.`;
+	let entries: string[];
+	try {
+		entries = readdirSync(directory);
+	} catch (error) {
+		if (fsErrorCode(error) === "ENOENT") return;
+		throw error;
+	}
+
+	for (const name of entries) {
+		if (!name.startsWith(prefix)) continue;
+		if (!(name.endsWith(".tmp") || name.endsWith(".stale"))) continue;
+		const candidate = join(directory, name);
+		try {
+			const stats = lstatSync(candidate);
+			if (!stats.isFile() || now - stats.mtimeMs < STALE_LOCK_SCRATCH_AGE_MS) continue;
+			unlinkIfExists(candidate);
+		} catch (error) {
+			if (fsErrorCode(error) === "ENOENT") continue;
+			// Best-effort cleanup: a leftover scratch file never blocks startup.
+		}
 	}
 }
 
@@ -69,18 +140,27 @@ function throwLockHeld(lockPath: string, pid: number): never {
 	);
 }
 
-/** Puts back a lock file another process created between our stale read and rename; a competing lock that already exists stays. */
-function restoreQuarantinedLock(quarantinePath: string, lockPath: string): void {
+/**
+ * Puts back a lock file another process created between our stale read and rename.
+ * A competing lock that already owns the path stays, and the quarantined copy is
+ * kept for the age-gated sweep instead of being deleted while its owner may still
+ * consider it held.
+ */
+export function restoreQuarantinedLock(quarantinePath: string, lockPath: string): boolean {
 	try {
 		linkSync(quarantinePath, lockPath);
 	} catch (error) {
 		if (fsErrorCode(error) !== "EEXIST") throw error;
+
+		return false;
 	}
 	unlinkIfExists(quarantinePath);
+
+	return true;
 }
 
-/** The pid recorded in the lock file, or null when it is missing or holds no pid. */
-function readLockPid(lockPath: string): number | null {
+/** The pid and file identity recorded in the lock file, or null when it is missing. */
+function readLockSnapshot(lockPath: string): LockSnapshot | null {
 	let fd: number;
 	try {
 		fd = openSync(lockPath, "r");
@@ -90,17 +170,44 @@ function readLockPid(lockPath: string): number | null {
 	}
 
 	try {
+		const stats = fstatSync(fd);
 		const buffer = Buffer.alloc(LOCK_FILE_READ_BYTES);
 		const bytesRead = readSync(fd, buffer, 0, LOCK_FILE_READ_BYTES, 0);
 		const recorded = buffer.toString("utf8", 0, bytesRead).trim();
-		if (!RECORDED_PID_REGEX.test(recorded)) return null;
+		let pid: number | null = null;
+		if (RECORDED_PID_REGEX.test(recorded)) {
+			const parsed = Number.parseInt(recorded, 10);
+			if (parsed > 0 && Number.isSafeInteger(parsed)) pid = parsed;
+		}
 
-		const pid = Number.parseInt(recorded, 10);
-
-		return pid > 0 && Number.isSafeInteger(pid) ? pid : null;
+		return { pid, identity: { dev: stats.dev, ino: stats.ino } };
 	} finally {
 		closeSync(fd);
 	}
+}
+
+/** Moves a stale lock to private quarantine; returns false when the path changed under us and the loop must retry. */
+function quarantineStaleLock(lockPath: string, pid: number, snapshot: LockSnapshot): boolean {
+	const quarantinePath = `${lockPath}.${pid}.${Bun.randomUUIDv7()}.stale`;
+	try {
+		renameSync(lockPath, quarantinePath);
+	} catch (error) {
+		if (fsErrorCode(error) === "ENOENT") return false;
+		throw error;
+	}
+	const renamedAt = new Date();
+	utimesSync(quarantinePath, renamedAt, renamedAt);
+	const quarantined = readLockSnapshot(quarantinePath);
+	const tookOverExpectedLock =
+		quarantined !== null && quarantined.pid === snapshot.pid && sameIdentity(quarantined.identity, snapshot.identity);
+	if (tookOverExpectedLock) {
+		unlinkIfExists(quarantinePath);
+
+		return true;
+	}
+	restoreQuarantinedLock(quarantinePath, lockPath);
+
+	return false;
 }
 
 /**
@@ -120,25 +227,24 @@ export function acquireInstanceLock(lockPath: string, options: InstanceLockOptio
 
 	mkdirSync(dirname(lockPath), { recursive: true });
 	for (;;) {
-		if (createLockAtomically(lockPath, pid)) return;
+		const createdIdentity = createLockAtomically(lockPath, pid);
+		if (createdIdentity) {
+			const current = statIdentity(lockPath);
+			if (!(current && sameIdentity(current, createdIdentity))) continue;
+			sweepStaleLockFiles(lockPath);
 
-		const existingPid = readLockPid(lockPath);
-		if (existingPid === pid) return;
-		if (existingPid !== null && isProcessAlive(existingPid)) throwLockHeld(lockPath, existingPid);
+			return;
+		}
 
-		const quarantinePath = `${lockPath}.${pid}.${Bun.randomUUIDv7()}.stale`;
-		try {
-			renameSync(lockPath, quarantinePath);
-		} catch (error) {
-			if (fsErrorCode(error) === "ENOENT") continue;
-			throw error;
+		const snapshot = readLockSnapshot(lockPath);
+		if (!snapshot) continue;
+		if (snapshot.pid === pid) {
+			sweepStaleLockFiles(lockPath);
+
+			return;
 		}
-		const grabbedPid = readLockPid(quarantinePath);
-		if (grabbedPid !== existingPid) {
-			restoreQuarantinedLock(quarantinePath, lockPath);
-			continue;
-		}
-		unlinkIfExists(quarantinePath);
+		if (snapshot.pid !== null && isProcessAlive(snapshot.pid)) throwLockHeld(lockPath, snapshot.pid);
+		quarantineStaleLock(lockPath, pid, snapshot);
 	}
 }
 
@@ -151,7 +257,7 @@ export function acquireInstanceLock(lockPath: string, options: InstanceLockOptio
 export function releaseInstanceLock(lockPath: string, options: InstanceLockOptions = {}): void {
 	const pid = options.pid ?? process.pid;
 
-	if (readLockPid(lockPath) !== pid) return;
+	if (readLockSnapshot(lockPath)?.pid !== pid) return;
 
 	try {
 		unlinkSync(lockPath);

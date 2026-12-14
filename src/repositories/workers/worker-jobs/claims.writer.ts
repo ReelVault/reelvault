@@ -22,7 +22,11 @@ import { loadParentStatuses } from "./intake.repository";
  * identical: per-row guarded UPDATE, in-transaction running count, dead
  * parents cancelled, per-operation counters incremented.
  */
-export async function claimNextBatch(input: ClaimNextInput, max: number): Promise<WorkerItem[]> {
+export async function claimNextBatch(
+	input: ClaimNextInput,
+	max: number,
+	onBlockedCancelled?: (jobs: CancelledClaimJob[]) => void,
+): Promise<WorkerItem[]> {
 	if (max <= 0) return [];
 
 	const { workerId, now } = input;
@@ -34,7 +38,7 @@ export async function claimNextBatch(input: ClaimNextInput, max: number): Promis
 		.limit(1);
 	if (!pending) return [];
 
-	const [batch] = await claimNextBatchMany([{ input, max }]);
+	const [batch] = await claimNextBatchMany([{ input, max }], onBlockedCancelled);
 
 	return batch ?? [];
 }
@@ -103,7 +107,7 @@ async function claimRunnableItems(
 	cancelledJobs: CancelledClaimJob[],
 ): Promise<WorkerItem[]> {
 	const { workerId, concurrency, now } = input;
-	await recoverExpired(workerId, now, tx, input.excludeActiveIds);
+	await recoverExpired(workerId, now, tx, input.excludeActiveIds, cancelledJobs);
 
 	// Claim decisions need only these columns — the arbitrary `data` JSON payload
 	// would be materialized per poll for discarded candidates; claimed rows return
@@ -288,6 +292,8 @@ export interface ScheduleFold {
 export interface FailOptions {
 	details?: WorkerFailureDetails | undefined;
 	schedule?: ScheduleFold | undefined;
+	/** Called after the failure transaction commits with the pending dependents it cancelled. */
+	onCancelled?: ((jobs: CancelledClaimJob[]) => void) | undefined;
 }
 
 /**
@@ -312,14 +318,19 @@ export async function terminalizeSchedule({ workerId, execution }: ScheduleFold)
 async function terminalizeJob(
 	job: { id: string; runnerId?: string; claimToken?: string | undefined },
 	values: SQLiteUpdateSetSource<typeof items>,
-	afterUpdated: (updatedJob: { operationId: string | null }, tx: DatabaseTransaction) => Promise<void>,
+	afterUpdated: (updatedJob: { operationId: string | null }, tx: DatabaseTransaction, cancelledJobs: CancelledClaimJob[]) => Promise<void>,
 	schedule?: ScheduleFold,
-): Promise<boolean> {
+): Promise<{ terminalized: boolean; cancelledJobs: CancelledClaimJob[] }> {
 	return await databaseFactory.transaction(async (tx) => {
-		const terminalized = await terminalizeRunning(tx, { ...job, values, afterUpdated });
+		const cancelledJobs: CancelledClaimJob[] = [];
+		const terminalized = await terminalizeRunning(tx, {
+			...job,
+			values,
+			afterUpdated: async (updatedJob, transaction) => await afterUpdated(updatedJob, transaction, cancelledJobs),
+		});
 		if (terminalized && schedule) await terminalizeSchedule(schedule);
 
-		return terminalized;
+		return { terminalized, cancelledJobs };
 	});
 }
 
@@ -332,7 +343,7 @@ export async function complete(
 ): Promise<boolean> {
 	const now = new Date();
 
-	return await terminalizeJob(
+	const { terminalized } = await terminalizeJob(
 		{ id, runnerId, claimToken },
 		{
 			status: "completed",
@@ -350,12 +361,14 @@ export async function complete(
 		},
 		schedule,
 	);
+
+	return terminalized;
 }
 
 export async function retry(id: string, runnerId: string, runAt: Date, error: string, claimToken?: string): Promise<boolean> {
 	const now = new Date();
 
-	return await terminalizeJob(
+	const { terminalized } = await terminalizeJob(
 		{ id, runnerId, claimToken },
 		{
 			status: "pending",
@@ -373,6 +386,8 @@ export async function retry(id: string, runnerId: string, runAt: Date, error: st
 			if (updatedJob.operationId) await workerOperationRepository.markJobRetried(updatedJob.operationId, now, tx);
 		},
 	);
+
+	return terminalized;
 }
 
 /**
@@ -382,9 +397,9 @@ export async function retry(id: string, runnerId: string, runAt: Date, error: st
  */
 export async function fail(id: string, runnerId: string, error: string, claimToken?: string, options?: FailOptions): Promise<boolean> {
 	const now = new Date();
-	const { details, schedule } = options ?? {};
+	const { details, schedule, onCancelled } = options ?? {};
 
-	return await terminalizeJob(
+	const { terminalized, cancelledJobs } = await terminalizeJob(
 		{ id, runnerId, claimToken },
 		{
 			status: "failed",
@@ -394,22 +409,25 @@ export async function fail(id: string, runnerId: string, error: string, claimTok
 			completedAt: now,
 			updatedAt: now,
 		},
-		async (updatedJob, tx) => {
+		async (updatedJob, tx, cancelled) => {
 			if (updatedJob.operationId) {
 				await workerOperationRepository.markJobFinished(updatedJob.operationId, "failed", now, tx);
 			}
 
-			await cascadeCancel(tx, [id], now);
+			cancelled.push(...(await cascadeCancel(tx, [id], now)));
 		},
 		schedule,
 	);
+	if (cancelledJobs.length > 0) onCancelled?.(cancelledJobs);
+
+	return terminalized;
 }
 
 /** Cancels a running job and records its schedule stats in the same terminal transaction. */
 export async function cancelRunningWithSchedule(id: string, claimToken: string | undefined, schedule: ScheduleFold): Promise<boolean> {
 	const now = new Date();
 
-	return await terminalizeJob(
+	const { terminalized } = await terminalizeJob(
 		{ id, claimToken },
 		{ status: "cancelled", ...RELEASE_CLAIM, completedAt: now, updatedAt: now },
 		async (updatedJob, tx) => {
@@ -419,6 +437,8 @@ export async function cancelRunningWithSchedule(id: string, claimToken: string |
 		},
 		schedule,
 	);
+
+	return terminalized;
 }
 
 /** Returns an aborted running task to the queue with its attempt counter preserved (server rescue). */
@@ -448,6 +468,7 @@ export async function recoverOrphanedRunning(options?: {
 	excludeActiveIds?: string[];
 	currentRunnerId?: string;
 	foreignGraceMs?: number;
+	onCancelled?: ((jobs: CancelledClaimJob[]) => void) | undefined;
 }): Promise<number> {
 	const now = new Date();
 	const fiveMinutesAgo = new Date(now.getTime() - 5 * MINUTE);
@@ -473,9 +494,10 @@ export async function recoverOrphanedRunning(options?: {
 
 	if (expiredRows.length === 0) return 0;
 
-	return await databaseFactory.transaction(async (tx) => {
-		return await recoverExpiredRows(tx, expiredRows, now);
-	});
+	const outcome = await databaseFactory.transaction(async (tx) => await recoverExpiredRows(tx, expiredRows, now));
+	if (outcome.cancelledJobs.length > 0) options?.onCancelled?.(outcome.cancelledJobs);
+
+	return outcome.count;
 }
 
 /** The orphan rows matching `conditions`, read with the columns a recovery pass needs; `tx` keeps the read in a claim transaction. */
@@ -492,11 +514,14 @@ async function recoverExpiredRows(
 	tx: DatabaseTransaction,
 	rows: Array<{ id: string; operationId: string | null; attempts: number; maxAttempts: number }>,
 	now: Date,
-): Promise<number> {
+): Promise<{ count: number; cancelledJobs: CancelledClaimJob[] }> {
 	const retryable = rows.filter((row) => row.attempts < row.maxAttempts);
 	const exhausted = rows.filter((row) => row.attempts >= row.maxAttempts);
 
-	return (await recoverRetryableRows(tx, retryable, now)) + (await recoverExhaustedRows(tx, exhausted, now));
+	const retried = await recoverRetryableRows(tx, retryable, now);
+	const failed = await recoverExhaustedRows(tx, exhausted, now);
+
+	return { count: retried + failed.count, cancelledJobs: failed.cancelledJobs };
 }
 
 /** Requeue selected orphan rows, re-checking `running` so a row that completed in the meantime cannot be resurrected. */
@@ -524,7 +549,7 @@ async function recoverExhaustedRows(
 	tx: DatabaseTransaction,
 	rows: Array<{ id: string; operationId: string | null }>,
 	now: Date,
-): Promise<number> {
+): Promise<{ count: number; cancelledJobs: CancelledClaimJob[] }> {
 	const updated = await updateRunningRowsChunked(
 		tx,
 		rows.map((row) => row.id),
@@ -536,13 +561,13 @@ async function recoverExhaustedRows(
 		workerOperationRepository.markJobFinished(operationId, "failed", now, tx, amount),
 	);
 
-	await cascadeCancel(
+	const cancelledJobs = await cascadeCancel(
 		tx,
 		failedRows.map((row) => row.id),
 		now,
 	);
 
-	return updated.size;
+	return { count: updated.size, cancelledJobs };
 }
 
 /** Guarded UPDATE per id chunk (`status = 'running'`), returning the ids actually transitioned. */
@@ -564,7 +589,13 @@ async function updateRunningRowsChunked(
 	return updated;
 }
 
-async function recoverExpired(workerId: string, now: Date, tx: DatabaseTransaction, excludeActiveIds?: string[]): Promise<void> {
+async function recoverExpired(
+	workerId: string,
+	now: Date,
+	tx: DatabaseTransaction,
+	excludeActiveIds: string[] | undefined,
+	cancelledJobs: CancelledClaimJob[],
+): Promise<void> {
 	const conditions = [eq(items.workerId, workerId), eq(items.status, "running"), lt(items.leaseUntil, now)];
 	// Jobs still held by this process (abort already fired, handler may hang until
 	// the grace timer) must NOT be recovered and re-claimed by a parallel poll —
@@ -577,5 +608,6 @@ async function recoverExpired(workerId: string, now: Date, tx: DatabaseTransacti
 
 	if (expiredRows.length === 0) return;
 
-	await recoverExpiredRows(tx, expiredRows, now);
+	const outcome = await recoverExpiredRows(tx, expiredRows, now);
+	cancelledJobs.push(...outcome.cancelledJobs);
 }

@@ -55,17 +55,24 @@ export const pluginMarkersService = {
 	async setMarkers(pluginId: string, mediaFileId: string, markers: readonly CreateMediaMarker[]): Promise<MediaMarker[]> {
 		assertValidMarkers(pluginId, markers);
 
-		const mediaFileExists = await pluginMediaData.isExists({ primaryId: mediaFileId });
-		assertExists(
-			mediaFileExists,
-			"Media file",
-			mediaFileId,
-			new DomainError("not_found", `Media file ${mediaFileId} was not found`, { code: "media_file.not_found" }),
-		);
+		const saved = await pluginMarkerData.transaction(async (tx) => {
+			const mediaFileExists = await pluginMediaData.isExists({ primaryId: mediaFileId, tx });
+			assertExists(
+				mediaFileExists,
+				"Media file",
+				mediaFileId,
+				new DomainError("not_found", `Media file ${mediaFileId} was not found`, { code: "media_file.not_found" }),
+			);
 
-		const saved = await pluginMarkerData.replaceMarkersForMediaFile(mediaFileId, markers, {
-			pluginId,
-			source: "plugin",
+			return await pluginMarkerData.replaceMarkersForMediaFile(
+				mediaFileId,
+				markers,
+				{
+					pluginId,
+					source: "plugin",
+				},
+				tx,
+			);
 		});
 
 		const publicMarkers = saved.map((item) => toPublicMarker(item));

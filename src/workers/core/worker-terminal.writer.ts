@@ -1,5 +1,6 @@
 import { type TerminalBatchEntry, terminalizeBatch } from "@/repositories/workers/worker-jobs/terminal-batch.writer";
 import { detach } from "@/utils/async/promise.utils";
+import { unprimeCancelledMetadataRefreshes } from "@/workers/utils/metadata-refresh-cancel.utils";
 
 /** Bounds how long a terminal outcome may wait for its batch to fill. */
 const TERMINAL_FLUSH_WINDOW_MS = 25;
@@ -103,7 +104,7 @@ export class WorkerTerminalBatcher {
 					let failed: TerminalBatchEntry[] = entries;
 					let failureError: unknown;
 					try {
-						failed = await terminalizeBatch(entries);
+						failed = await terminalizeBatch(entries, unprimeCancelledMetadataRefreshes);
 					} catch (error) {
 						failureError = error;
 					}

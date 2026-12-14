@@ -53,6 +53,8 @@ the verdict.
 
 | 2026-12-14 | `tests/api/openapi-completeness.test.ts` (the published document matches the committed spec snapshot) | the committed `openapi-spec.json` dated from `f7b52273` and no longer matched the published document (-9080/+2565 lines) after the 1.7 route and schema changes landed without regenerating it | change detector | the snapshot was regenerated from the published document (the same app, middleware and router the test builds); no route or schema changed here |
 
+| 2026-12-15 | `src/repositories/workers/worker-jobs/claims.writer.batch.test.ts` (claim-batch UPDATE statement-count cases) | the helper monkey-patched `update` onto the proxied transaction client; the scoped proxy resolves the method from its target at call time, so the captured method called itself until the stack overflowed | test bug: the helper patched a property on a proxy instead of wrapping the client | the helper returns its own proxy that intercepts only `update` and delegates through the scoped client; every count and counter assertion unchanged |
+
 ## Two-week window
 
 Started 2026-12-10. At the end: every row must carry a verdict, change-detector files are

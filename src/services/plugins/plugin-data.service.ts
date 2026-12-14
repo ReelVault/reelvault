@@ -82,6 +82,8 @@ export const pluginHistoryData = {
 };
 
 export const pluginMarkerData = {
+	transaction: async <T>(callback: (tx: DatabaseTransaction) => Promise<T>): Promise<T> =>
+		await databaseFactory.transaction(callback, { immediate: true }),
 	findByMediaFileIdAndPlugin: (...args: Parameters<typeof mediaMarkersRepository.findByMediaFileIdAndPlugin>) =>
 		mediaMarkersRepository.findByMediaFileIdAndPlugin(...args),
 	replaceMarkersForMediaFile: (...args: Parameters<typeof mediaMarkersRepository.replaceMarkersForMediaFile>) =>
