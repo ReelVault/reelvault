@@ -19,7 +19,7 @@ import { type ProfileRow, profilesRepository } from "@/repositories/users/profil
 import { usersRepository } from "@/repositories/users/users.repository";
 import { afterSessionLogin, beforeSessionLogin, runBeforeUserRegister } from "@/services/auth/auth.hooks";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
-import { endSessionsAfterPasswordChange } from "@/services/auth/sessions/session-revocation.service";
+import { endSessionsAfterPasswordChange, endSignedOutSession } from "@/services/auth/sessions/session-revocation.service";
 import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
 import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -172,9 +172,15 @@ export const authService = {
 		return await runSafely(authService, "logout", async () => {
 			assertFound(request.headers, "Auth", "logout");
 
-			const userId = await betterAuthApi.getSessionUserId(request.headers);
+			// Resolved before the sign-out: afterwards the session (and its id) is gone.
+			const identity = await betterAuthApi.getSessionIdentity(request.headers);
 			const response = await betterAuthApi.signOut(request.headers);
-			if (userId !== null && response.ok) pluginEventBus.publish("user.logged-out", { userId });
+			if (identity !== null && response.ok) {
+				// The ended sign-in's streams and sockets end with it, like every other
+				// session revocation; its push devices stay (see endSignedOutSession).
+				await endSignedOutSession(identity);
+				pluginEventBus.publish("user.logged-out", { userId: identity.userId });
+			}
 
 			return rewriteCookieDomain(response, request.headers.get("origin"));
 		});

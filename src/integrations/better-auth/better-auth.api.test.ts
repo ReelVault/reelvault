@@ -34,8 +34,8 @@ afterEach(async () => {
 	}
 });
 
-function sessionPayload(expiresAt: Date): { user: { id: string }; session: { expiresAt: Date } } {
-	return { user: { id: "user-1" }, session: { expiresAt } };
+function sessionPayload(expiresAt: Date): { user: { id: string }; session: { id: string; expiresAt: Date } } {
+	return { user: { id: "user-1" }, session: { id: "session-1", expiresAt } };
 }
 
 function headersWithCookie(value: string): Headers {
@@ -74,6 +74,13 @@ describe("the cached signed-in account lookup", () => {
 		expect(reader.calls.length).toBe(2);
 	});
 
+	test("the identity behind a cookie carries both the account and its auth session id", async () => {
+		stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));
+		const headers = headersWithCookie("token-identity.sig");
+
+		expect(await betterAuthApi.getSessionIdentity(headers)).toEqual({ userId: "user-1", sessionId: "session-1" });
+	});
+
 	test("a session whose expiry has passed resolves to no account", async () => {
 		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(PAST));
 		stubs.push(reader);
@@ -81,6 +88,7 @@ describe("the cached signed-in account lookup", () => {
 
 		expect(await betterAuthApi.getSessionUserId(headers)).toBeNull();
 		expect(await betterAuthApi.getSessionUserId(headers)).toBeNull();
+		expect(await betterAuthApi.getSessionIdentity(headers)).toBeNull();
 		expect(reader.calls.length).toBe(1);
 	});
 });

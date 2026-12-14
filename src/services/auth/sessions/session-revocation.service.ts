@@ -131,3 +131,16 @@ export async function revokeUserSession(userId: string, sessionId: string): Prom
 
 	return revoked;
 }
+
+/**
+ * Ends what a sign-out leaves behind for the session that just ended: the playback streams started
+ * under it (cast receivers included, which would otherwise keep pulling segments until the link
+ * expires) and its open sockets. Better Auth has already deleted the session row and the cached
+ * verifications are dropped by the sign-out itself; the account's push devices stay, as a sign-out
+ * of one session must not unregister the account's other sign-ins.
+ */
+export async function endSignedOutSession({ userId, sessionId }: { userId: string; sessionId: string }): Promise<void> {
+	await streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked");
+	realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
+	realtimeService.disconnectAuthSession(sessionId);
+}

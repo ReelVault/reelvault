@@ -38,7 +38,12 @@ export const betterAuthApi = {
 
 	/** The signed-in account behind `headers`, read through the 5 s session cache. */
 	async getSessionUserId(headers: Headers): Promise<string | null> {
-		return await readSessionUserId(headers);
+		return (await readSessionIdentity(headers))?.userId ?? null;
+	},
+
+	/** The signed-in account and auth session behind `headers`, read through the 5 s session cache. */
+	async getSessionIdentity(headers: Headers): Promise<{ userId: string; sessionId: string } | null> {
+		return await readSessionIdentity(headers);
 	},
 
 	/** Hashes a password exactly the way better-auth stores and verifies it (account recovery writes it directly). */
@@ -148,7 +153,7 @@ export const betterAuthApi = {
 	 * refuses the verification itself).
 	 */
 	async resolvePendingTwoFactorUserId(headers: Headers): Promise<string | null> {
-		const userId = await readSessionUserId(headers);
+		const userId = (await readSessionIdentity(headers))?.userId;
 		if (userId) return userId;
 
 		const ctx = await auth.$context;
@@ -188,7 +193,7 @@ export const betterAuthApi = {
  * whose expiry has since passed counts as no session, exactly as a fresh better-auth read
  * refuses it — the cache must not extend an expired session.
  */
-async function readSessionUserId(headers: Headers): Promise<string | null> {
+async function readSessionIdentity(headers: Headers): Promise<{ userId: string; sessionId: string } | null> {
 	const readSession = () => betterAuthApi.getSession({ headers, query: { disableCookieCache: true } });
 	const ctx = await auth.$context;
 	const token = readCookieValue(headers, ctx.authCookies.sessionToken.name);
@@ -200,7 +205,7 @@ async function readSessionUserId(headers: Headers): Promise<string | null> {
 	const expiresAt = new Date(session.session.expiresAt).getTime();
 	if (Number.isFinite(expiresAt) && expiresAt < Date.now()) return null;
 
-	return session.user.id;
+	return { userId: session.user.id, sessionId: session.session.id };
 }
 
 /** The first value sent for one cookie name, URL-decoded the way better-auth reads cookies. */

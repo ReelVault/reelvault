@@ -141,8 +141,10 @@
 
 ### Fixes
 
+- **A library folder that stops answering no longer hangs startup or adoption** — trickplay and subtitle sidecar manifests are now read with a deadline, so an unavailable library directory is skipped instead of blocking boot and subtitle extraction.
+- **Plugin handlers no longer inherit a calling route's request context** — access policies, playback authorizers, operation contributions and auth providers now run without the calling plugin route's context, like event and hook handlers already do, so their background work cannot keep reading that route's request-bound capabilities.
 - **A plugin reads watch history only inside its own routes** — the `historyRead` capability now answers only during the plugin's own signed-in route; hooks and event handlers of any plugin, and background work after a route has ended, are refused.
-- **Revoking a sign-in also ends its playback** — ending one sign-in, changing a password (for the other sign-ins), or deleting an account now stops that sign-in's streams and cast links at once instead of letting them play to the end of the film; the sign-in that changed the password keeps its own stream.
+- **Revoking a sign-in also ends its playback** — ending one sign-in, changing a password (for the other sign-ins), signing out, or deleting an account now stops that sign-in's streams and cast links at once instead of letting them play to the end of the film; the sign-in that changed the password keeps its own stream.
 - **Previews removed outside the artifact store no longer block new writes** — bytes freed by a media, library or scanner cleanup while a write was in flight are no longer counted afterwards, so writes are not wrongly rejected as over quota while space is free.
 - **A trickplay migration that runs out of space can be retried after freeing space** — a move across disks that fails partway leaves no partial preview behind, so the retry moves the generation instead of reporting the destination as taken.
 - **A plugin hook that cleans up its own previews no longer stalls artifact writes** — such cleanup is refused immediately with a clear error instead of hanging until the hook times out and then removing the artifact that was just written.

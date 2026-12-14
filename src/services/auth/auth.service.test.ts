@@ -4,6 +4,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
@@ -12,6 +13,7 @@ import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../tests/helpers/realtime-socket.helper";
 import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../tests/helpers/rows.fixture";
+import { createMockPlaybackDecision } from "../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { authService } from "./auth.service";
@@ -228,7 +230,10 @@ describe("authService sessions and push devices", () => {
 
 	test("signing out of one session keeps the account's push devices", async () => {
 		await seedAccountsWithSessionsAndDevices();
-		stubs.push(stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })));
+		stubs.push(
+			stubMethod(betterAuthApi, "getSessionIdentity", () => ({ userId: "user-1", sessionId: "session-1" })),
+			stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })),
+		);
 		const logoutRequest = new Request("http://localhost:3030/v1/auth/logout", {
 			method: "POST",
 			headers: { cookie: "better-auth.session_token=token-1" },
@@ -237,6 +242,57 @@ describe("authService sessions and push devices", () => {
 		await authService.logout(logoutRequest);
 
 		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a", "device-2a"]);
+	});
+
+	test("signing out ends the streams and socket of the signed-out session and leaves the account's other session playing", async () => {
+		await seedAccountsWithSessionsAndDevices();
+		const decision = createMockPlaybackDecision({ mode: "direct-stream", videoTranscode: false, audioTranscode: false, reason: "test" });
+		for (const [playbackId, authSessionId] of [
+			["logout-playback-own", "session-1"],
+			["logout-playback-other", "session-2"],
+		] as const) {
+			streamingManager.registerSession(playbackId, {
+				mediaFileId: "media-1",
+				profileId: "profile-user-1",
+				decision,
+				inputPath: "/media/a.mkv",
+			});
+			streamingManager.setSessionContext(playbackId, {
+				userId: "user-1",
+				authSessionId,
+				input: {},
+				signature: "sig",
+				subtitleLanguage: null,
+				subtitlesEnabled: false,
+				forcedSubtitlesOnly: false,
+				subtitleId: null,
+				subtitleStreamIndex: null,
+				subtitleType: null,
+			});
+		}
+		const ownSocket = connectSocketDouble("conn-logout-own", "user-1", "session-1");
+		const otherSocket = connectSocketDouble("conn-logout-other", "user-1", "session-2");
+		stubs.push(
+			stubMethod(betterAuthApi, "getSessionIdentity", () => ({ userId: "user-1", sessionId: "session-1" })),
+			stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })),
+		);
+		const logoutRequest = new Request("http://localhost:3030/v1/auth/logout", {
+			method: "POST",
+			headers: { cookie: "better-auth.session_token=token-1" },
+		});
+
+		try {
+			await authService.logout(logoutRequest);
+
+			expect(streamingManager.getSessionAccess("logout-playback-own")).toBeUndefined();
+			expect(streamingManager.getSessionAccess("logout-playback-other")).toEqual({ mediaFileId: "media-1", profileId: "profile-user-1" });
+			expect(ownSocket.eventTypes).toEqual(["auth:session:revoked"]);
+			expect(ownSocket.closed).toBe(true);
+			expect(otherSocket.eventTypes).toEqual([]);
+			expect(otherSocket.closed).toBe(false);
+		} finally {
+			await streamingManager.discardSession("logout-playback-other");
+		}
 	});
 });
 
@@ -259,7 +315,7 @@ describe("authService.logout announcements", () => {
 
 	test("signing out announces the account whose session the caller used", async () => {
 		stubs.push(
-			stubMethod(betterAuthApi, "getSessionUserId", () => "user-1"),
+			stubMethod(betterAuthApi, "getSessionIdentity", () => ({ userId: "user-1", sessionId: "session-1" })),
 			stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })),
 		);
 		const { announced, unsubscribe } = observeLogouts();
@@ -278,7 +334,7 @@ describe("authService.logout announcements", () => {
 
 	test("signing out with no session announces no account", async () => {
 		stubs.push(
-			stubMethod(betterAuthApi, "getSessionUserId", () => null),
+			stubMethod(betterAuthApi, "getSessionIdentity", () => null),
 			stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })),
 		);
 		const { announced, unsubscribe } = observeLogouts();
@@ -297,7 +353,7 @@ describe("authService.logout announcements", () => {
 
 	test("a refused sign-out announces no account", async () => {
 		stubs.push(
-			stubMethod(betterAuthApi, "getSessionUserId", () => "user-1"),
+			stubMethod(betterAuthApi, "getSessionIdentity", () => ({ userId: "user-1", sessionId: "session-1" })),
 			stubMethod(betterAuthApi, "signOut", () => Response.json({}, { status: 401 })),
 		);
 		const { announced, unsubscribe } = observeLogouts();
