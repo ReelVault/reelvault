@@ -11,7 +11,7 @@ import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader"
 import { loadPathPolicyEntries, scanIgnorePatternsForPath, scanMaxDepthForPath } from "@/services/policies/library-policy.service";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
-import { mapConcurrent, PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
+import { mapConcurrent, PromiseTimeoutError, raceWithAbort, withTimeout } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { type ScannedFileEntry, scanFilesDetailed, scanFilesWithStatsDetailed } from "@/utils/filesystem/directory.utils";
 import { isCanonicalAbsolutePath, isNormalizedRelativePath } from "@/utils/filesystem/path.utils";
@@ -52,6 +52,79 @@ function resolveScanOptions(options: ScanOptions): {
 		// An explicit depth (a caller's narrow scan) wins over the path policy.
 		maxDepth: options.maxDepth === undefined ? undefined : boundScanMaxDepth(options.maxDepth),
 		signal: options.signal,
+	};
+}
+
+/**
+ * Bounds live scan globs to the scanner concurrency even after a per-path
+ * timeout: a root whose deadline fires returns as incomplete, but its glob
+ * keeps counting — and keeps its slot — until the filesystem call actually
+ * settles, so later roots wait for a free slot instead of piling more globs
+ * onto a dead mount. The wait ends on the caller's signal.
+ */
+/** One abandoned glob: where it ran, when it started, and when it actually settles. */
+interface AbandonedScan {
+	path: string;
+	startedAt: number;
+	settled: Promise<void>;
+}
+
+function createAbandonedScanGate(
+	concurrency: number,
+	signal: AbortSignal | undefined,
+	onBlocked?: (abandoned: Array<{ path: string; startedAt: number }>) => void,
+) {
+	const abandoned = new Set<AbandonedScan>();
+	let liveGlobs = 0;
+
+	return {
+		async waitForSlot(): Promise<void> {
+			let notified = false;
+			// The condition is re-read after every settle: liveGlobs changes in
+			// the abandoned scans' continuations, never in this loop body.
+			for (;;) {
+				if (liveGlobs < concurrency) return;
+
+				const pending = [...abandoned].map((scan) => scan.settled);
+				// Live globs at the cap with nothing abandoned cannot happen: the
+				// waiting root itself holds a mapConcurrent slot without a glob,
+				// so the cap can only be reached through abandoned scans.
+				if (pending.length === 0) return;
+
+				if (!notified) {
+					notified = true;
+					onBlocked?.([...abandoned].map((scan) => ({ path: scan.path, startedAt: scan.startedAt })));
+				}
+
+				await raceWithAbort(Promise.race(pending), signal);
+			}
+		},
+		globStarted(): void {
+			liveGlobs++;
+		},
+		globSettled(): void {
+			liveGlobs--;
+		},
+		/** Hands a timed-out glob's slot to its settle continuation; returns how many scans are abandoned. */
+		abandon(path: string, scanPromise: Promise<unknown>): number {
+			const entry: AbandonedScan = { path, startedAt: Date.now(), settled: Promise.resolve() };
+			const settleAbandoned = (): void => {
+				liveGlobs--;
+				abandoned.delete(entry);
+			};
+			entry.settled = (async () => {
+				try {
+					await scanPromise;
+				} catch {
+					// A rejected scan frees its slot exactly like a resolved one.
+				} finally {
+					settleAbandoned();
+				}
+			})();
+			abandoned.add(entry);
+
+			return abandoned.size;
+		},
 	};
 }
 
@@ -157,22 +230,34 @@ export class FileScannerService {
 		if (paths.length > 0) policyEntries.push(...(await loadPathPolicyEntries()));
 
 		const incompleteRoots: string[] = [];
+		const concurrency = systemResourcesService.getScannerConcurrency();
+		const gate = createAbandonedScanGate(concurrency, signal, (abandoned) => {
+			this.logger.warn("Library path scan is waiting for abandoned scans to settle before starting another glob", { abandoned });
+		});
+
 		await mapConcurrent(
 			paths,
-			systemResourcesService.getScannerConcurrency(),
+			concurrency,
 			async (path) => {
 				// Policies are path-scoped: the longest matching library path wins.
 				const patterns = scanIgnorePatternsForPath(policyEntries, path);
 				const policyDepth = scanMaxDepthForPath(policyEntries, path);
 				const effectiveDepth = maxDepth ?? boundScanMaxDepth(policyDepth);
-				// The timeout signal stops the real glob; the race below guarantees the
-				// scan moves on even if the filesystem call ignores the abort.
+				// A timed-out glob that is still running keeps its slot (see the
+				// gate), so a new glob starts only below the concurrency cap.
+				await gate.waitForSlot();
+				// The timeout signal stops the real glob; the race below guarantees this
+				// root moves on even if the filesystem call ignores the abort.
 				const scanSignal = timeoutSignal(this.pathScanTimeoutMs, signal);
 				const rootPrefix = scanRootRelativePrefix(path);
 				const scanPromise = scanRoot(path, extensions, effectiveDepth, scanSignal);
+				gate.globStarted();
 
+				let globSettled = false;
 				try {
 					const scanned = await withTimeout(scanPromise, this.pathScanTimeoutMs, `Library path scan ${path}`);
+					gate.globSettled();
+					globSettled = true;
 					if (scanned.incomplete) incompleteRoots.push(path);
 					await consume(scanned.entries.filter((entry) => !isIgnoredPath(pathOf(entry), path, rootPrefix, patterns)));
 				} catch (error) {
@@ -180,14 +265,17 @@ export class FileScannerService {
 					// this path (the scan itself is expected to wind down via scanSignal).
 					if (error instanceof PromiseTimeoutError && !signal?.aborted) {
 						incompleteRoots.push(path);
+						const abandonedScans = gate.abandon(path, scanPromise);
 						this.logger.error("Library path scan timed out — skipping the path for this run", {
 							path,
 							timeoutMs: this.pathScanTimeoutMs,
+							abandonedScans,
 						});
 
 						return;
 					}
 
+					if (!globSettled) gate.globSettled();
 					throw error;
 				}
 			},

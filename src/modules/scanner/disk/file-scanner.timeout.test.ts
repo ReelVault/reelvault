@@ -1,6 +1,9 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { FileScannerService } from "./file.scanner";
 
 // The scanner resolves path policies from the database; give it a migrated DB.
@@ -8,18 +11,67 @@ useTestDatabase();
 
 const DEAD_ROOT = "/media/library";
 
-// The per-path timeout is the only thing that can end a scan whose filesystem call never settles.
+interface ScanGate {
+	promise: Promise<void>;
+	release: () => void;
+}
+
+function createGate(): ScanGate {
+	let release!: () => void;
+	const promise = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+
+	return { promise, release };
+}
+
+// Live glob calls inside the mock scan: the concurrency cap is exactly this count.
+let liveGlobs = 0;
+let maxLiveGlobs = 0;
+let startedPaths: string[] = [];
+let gates = new Map<string, ScanGate>();
+let neverSettling = new Set<string>();
+let scannerConcurrency = 2;
+
 mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
-	scanFilesWithStatsDetailed: (path: string) =>
-		path === DEAD_ROOT
-			? new Promise<never>(() => {
+	scanFilesWithStatsDetailed: async (path: string) => {
+		startedPaths.push(path);
+		liveGlobs++;
+		maxLiveGlobs = Math.max(maxLiveGlobs, liveGlobs);
+		try {
+			if (neverSettling.has(path)) {
+				await new Promise<never>(() => {
 					// Never settles: the per-path timeout is the only thing that can end the scan.
-				})
-			: Promise.resolve({
-					entries: [{ filePath: `${path}/movie.mkv`, size: 3, mtimeMs: 1_700_000_000_000 }],
-					incomplete: false,
-					walkFailed: false,
-				}),
+				});
+			}
+			const gate = gates.get(path);
+			if (gate) await gate.promise;
+
+			return {
+				entries: [{ filePath: `${path}/movie.mkv`, size: 3, mtimeMs: 1_700_000_000_000 }],
+				incomplete: false,
+				walkFailed: false,
+			};
+		} finally {
+			liveGlobs--;
+		}
+	},
+});
+
+const stubs: MethodStub[] = [];
+
+beforeEach(() => {
+	liveGlobs = 0;
+	maxLiveGlobs = 0;
+	startedPaths = [];
+	gates = new Map();
+	neverSettling = new Set([DEAD_ROOT]);
+	scannerConcurrency = 2;
+	stubs.push(stubMethod(systemResourcesService, "getScannerConcurrency", () => scannerConcurrency));
+});
+
+afterEach(() => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 });
 
 afterAll(() => {
@@ -50,5 +102,56 @@ describe("FileScannerService path timeout", () => {
 
 		expect(result.incompleteRoots).toEqual([DEAD_ROOT]);
 		expect([...result.entries.values()]).toEqual([{ filePath: "/media/good/movie.mkv", size: 3, mtimeMs: 1_700_000_000_000 }]);
+	});
+});
+
+describe("FileScannerService abandoned scans", () => {
+	test("does not start another glob above the concurrency cap while timed-out scans are abandoned", async () => {
+		const deadA = "/media/dead-a";
+		const deadB = "/media/dead-b";
+		const good = "/media/good";
+		const gateA = createGate();
+		const gateB = createGate();
+		gates.set(deadA, gateA);
+		gates.set(deadB, gateB);
+		const scanner = new FileScannerService(30);
+		const scanPromise = scanner.scanWithStatsDetailed({ paths: [deadA, deadB, good], extensions: [".mkv"] });
+
+		try {
+			// Both gated roots pass their 30 ms deadline and are abandoned; the
+			// third root must not start its glob on top of the two zombies.
+			await Bun.sleep(120);
+			expect(startedPaths).toEqual([deadA, deadB]);
+
+			gateA.release();
+			await waitFor(() => startedPaths.includes(good));
+		} finally {
+			gateA.release();
+			gateB.release();
+		}
+
+		const result = await scanPromise;
+
+		expect(maxLiveGlobs).toBe(2);
+		expect([...result.incompleteRoots].toSorted()).toEqual([deadA, deadB]);
+		expect([...result.entries.values()]).toEqual([{ filePath: "/media/good/movie.mkv", size: 3, mtimeMs: 1_700_000_000_000 }]);
+	});
+
+	test("ends the wait for a free slot when the caller aborts and starts no further glob", async () => {
+		scannerConcurrency = 1;
+		const dead = "/media/dead-never";
+		const good = "/media/good-later";
+		neverSettling.add(dead);
+		const controller = new AbortController();
+		const scanner = new FileScannerService(30);
+		const scanPromise = scanner.scanWithStatsDetailed({ paths: [dead, good], extensions: [".mkv"], signal: controller.signal });
+
+		await Bun.sleep(120);
+		expect(startedPaths).toEqual([dead]);
+
+		controller.abort();
+
+		await expect(scanPromise).rejects.toBe(controller.signal.reason);
+		expect(startedPaths).toEqual([dead]);
 	});
 });
