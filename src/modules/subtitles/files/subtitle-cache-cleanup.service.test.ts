@@ -129,7 +129,10 @@ interface SeededTemporaries {
 	readonly sizes: Map<string, number>;
 }
 
-/** One referenced rendition, its abandoned copy temp, a nested-sidecar temp and an unrelated `.tmp` file. */
+/** The unpublished sibling an interrupted manifest write leaves behind: `manifest.json.<uuid>.tmp`. */
+const ABANDONED_MANIFEST_TEMP_SUFFIX = ".123e4567-e89b-12d3-a456-426614174000.tmp";
+
+/** One referenced rendition, its abandoned copy temp, a nested-sidecar temp, abandoned manifest temps and an unrelated `.tmp` file. */
 async function seedAbandonedTemporaries(): Promise<SeededTemporaries> {
 	const { libraryRoot } = await seedLibraryWithKeptSubtitle();
 
@@ -137,6 +140,8 @@ async function seedAbandonedTemporaries(): Promise<SeededTemporaries> {
 	const temporaries = [
 		join(serverConfig.paths.subtitles, `${prefix}-keep${ABANDONED_TEMP_SUFFIX}`),
 		join(libraryRoot, "Movie (2020)", ".reelvault-subtitles", `${prefix}-gone${ABANDONED_TEMP_SUFFIX}`),
+		join(serverConfig.paths.subtitles, "by-path", "ab", "hash", `manifest.json${ABANDONED_MANIFEST_TEMP_SUFFIX}`),
+		join(libraryRoot, "Movie (2020)", ".reelvault-subtitles", `manifest.json${ABANDONED_MANIFEST_TEMP_SUFFIX}`),
 	];
 	const unrelated = join(serverConfig.paths.subtitles, "user-note.tmp");
 	const sizes = new Map<string, number>();
@@ -149,7 +154,7 @@ async function seedAbandonedTemporaries(): Promise<SeededTemporaries> {
 	return { kept, temporaries, unrelated, sizes };
 }
 
-test("a sweep reports and deletes abandoned copy temps in the central and sidecar caches", async () => {
+test("a sweep reports and deletes abandoned copy and manifest temps in the central and sidecar caches", async () => {
 	const { kept, temporaries, unrelated, sizes } = await seedAbandonedTemporaries();
 
 	const dryRun = await cleanupOrphanSubtitleCaches({ dryRun: true, minAgeMs: 0 });

@@ -88,9 +88,10 @@ export async function findSubtitleSidecarDirectories(signal?: AbortSignal): Prom
  * a crash between the write and the database change (or a restored database)
  * can leave files with no row forever. An abandoned copy or extraction also
  * leaves its unpublished `<subtitleId>.vtt.<uuid>.tmp` sibling behind when its
- * cleanup fails or the process dies between the copy and the rename; no
- * rendition ever lives at that path, so past the grace period every such temp
- * is an orphan whatever its subtitle id. The sweep covers the central and the
+ * cleanup fails or the process dies between the copy and the rename — as does
+ * an interrupted manifest write with its `manifest.json.<uuid>.tmp` sibling;
+ * no rendition or manifest ever lives at those paths, so past the grace period
+ * every such temp is an orphan whatever its subtitle id. The sweep covers the central and the
  * sidecar cache roots, and a dry run reports the same files without removing
  * them, so an administrator can review a cleanup before it runs.
  */

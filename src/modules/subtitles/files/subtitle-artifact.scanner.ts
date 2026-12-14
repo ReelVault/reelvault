@@ -109,13 +109,14 @@ export async function scanSubtitleVttArtifacts(
 }
 
 /**
- * The unpublished sibling a copy or extraction writes beside `<subtitleId>.vtt`
- * before renaming it into place (`createTempPath`): `<subtitleId>.vtt.<uuid>.tmp`.
- * Only this shape is ours to sweep — an unrelated `.tmp` file in a sidecar
- * folder is not a cache artifact. Telling a live copy from an abandoned one is
- * the caller's age gate, not this scan's.
+ * The unpublished siblings written beside their targets before renaming into
+ * place (`createTempPath`): `<subtitleId>.vtt.<uuid>.tmp` for a copy or
+ * extraction, and `manifest.json.<uuid>.tmp` (`writeFileAtomic`) for the cache
+ * manifest in the same folders. Only these shapes are ours to sweep — an
+ * unrelated `.tmp` file in a sidecar folder is not a cache artifact. Telling a
+ * live copy from an abandoned one is the caller's age gate, not this scan's.
  */
-const ABANDONED_TEMP_NAME = /\.vtt\.[0-9a-f-]+\.tmp$/i;
+const ABANDONED_TEMP_NAME = /(?:\.vtt\.[0-9a-f-]+|manifest\.json\.[0-9a-f-]+)\.tmp$/i;
 
 /** Reads the abandoned temporary copies under the known cache roots; missing roots are skipped. */
 export async function scanSubtitleTemporaryArtifacts(
