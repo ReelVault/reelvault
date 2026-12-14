@@ -29,6 +29,8 @@ const probeSemaphore = createSemaphore(() => systemResourcesService.getFfprobeCo
 interface ProbeWaiters {
 	controller: AbortController;
 	waiters: number;
+	/** Set once a waiter of this entry starts the shared load; until then a pending cache load still belongs to a previous entry. */
+	loadStarted: boolean;
 }
 
 // A cached probe is shared between its waiters, so the process may only be
@@ -37,13 +39,20 @@ interface ProbeWaiters {
 // key and the loader runs under the entry's combined signal.
 const probeWaitersByKey = new Map<string, ProbeWaiters>();
 
-function joinProbeWaiters(cacheKey: string, signal: AbortSignal | undefined): { combinedSignal: AbortSignal; release: () => void } {
+function joinProbeWaiters(
+	cacheKey: string,
+	signal: AbortSignal | undefined,
+): { combinedSignal: AbortSignal; awaitPreviousLoad: boolean; markLoadStarted: () => void; release: () => void } {
 	let entry = probeWaitersByKey.get(cacheKey);
 	if (entry === undefined || entry.controller.signal.aborted) {
-		entry = { controller: new AbortController(), waiters: 0 };
+		entry = { controller: new AbortController(), waiters: 0, loadStarted: false };
 		probeWaitersByKey.set(cacheKey, entry);
 	}
 	entry.waiters++;
+	// A fresh entry (or one whose first waiter is still waiting out a previous
+	// load) has not started its own load yet: a pending cache load at this
+	// moment belongs to the previous entry, whose combined signal is aborted.
+	const awaitPreviousLoad = !entry.loadStarted;
 
 	const current = entry;
 	let released = false;
@@ -59,7 +68,11 @@ function joinProbeWaiters(cacheKey: string, signal: AbortSignal | undefined): { 
 	}
 	signal?.addEventListener("abort", release, { once: true });
 
-	return { combinedSignal: current.controller.signal, release };
+	function markLoadStarted(): void {
+		current.loadStarted = true;
+	}
+
+	return { combinedSignal: current.controller.signal, awaitPreviousLoad, markLoadStarted, release };
 }
 
 function isFFProbeResult(value: unknown): value is FFProbeResult {
@@ -206,9 +219,15 @@ export class FFProbeBuilder {
 		const cacheKey = `${filePath}:${statSignature}:${shape}:${this.args.join(" ")}`;
 		const args = [...this.args];
 		const waiter = joinProbeWaiters(cacheKey, signal);
-		const promise = ffprobeCache.getOrSet(cacheKey, () => this.probe(filePath, args, waiter.combinedSignal, shape === "packets"));
 
 		try {
+			// A fresh entry first lets the aborted predecessor's load settle, or
+			// getOrSet would join that load and hand this caller the
+			// predecessor's rejection instead of a fresh probe.
+			if (waiter.awaitPreviousLoad) await ffprobeCache.peekPending(cacheKey)?.catch(() => null);
+			waiter.markLoadStarted();
+			const promise = ffprobeCache.getOrSet(cacheKey, () => this.probe(filePath, args, waiter.combinedSignal, shape === "packets"));
+
 			return await raceWithAbort(promise, signal, "FFprobe aborted");
 		} finally {
 			waiter.release();

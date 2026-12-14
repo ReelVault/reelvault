@@ -294,6 +294,62 @@ describe("FFProbeBuilder cancellation", () => {
 	});
 });
 
+describe("FFProbeBuilder aborted predecessor", () => {
+	test("a waiter arriving while the aborted predecessor probe settles probes afresh instead of inheriting its rejection", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getFfprobeConcurrency", () => 1));
+
+		let spawns = 0;
+		let markEntered: () => void = () => undefined;
+		const entered = new Promise<void>((resolve) => {
+			markEntered = resolve;
+		});
+		let openSettleGate: () => void = () => undefined;
+		const settleGate = new Promise<void>((resolve) => {
+			openSettleGate = resolve;
+		});
+		const builder = new FFProbeBuilder(async (options) => {
+			spawns++;
+			if (spawns > 1)
+				return { exitCode: 0, stdout: JSON.stringify({ format: { duration: "9" }, streams: [] }), stderr: "", timedOut: false };
+
+			markEntered();
+			await settleGate;
+
+			throw options.signal?.reason ?? new Error("probe aborted");
+		});
+		const first = new AbortController();
+		const reason = new Error("first caller went away");
+		const firstPending = builder.execute("/media/aborted-predecessor.mkv", first.signal);
+		firstPending.catch(() => undefined);
+
+		await entered;
+		first.abort(reason);
+
+		const second = new AbortController();
+		// The second waiter has joined once it registers its abort listener;
+		// forwarding that registration is the synchronization point for opening
+		// the settle gate below.
+		let markJoined: () => void = () => undefined;
+		const joined = new Promise<void>((resolve) => {
+			markJoined = resolve;
+		});
+		const secondSignal = second.signal;
+		const addAbortListener = secondSignal.addEventListener.bind(secondSignal);
+		secondSignal.addEventListener = (type: string, listener: EventListener, options?: boolean | AddEventListenerOptions) => {
+			if (type === "abort") markJoined();
+			addAbortListener(type, listener, options);
+		};
+		const secondPending = builder.execute("/media/aborted-predecessor.mkv", secondSignal);
+
+		await joined;
+		openSettleGate();
+
+		await expect(firstPending).rejects.toBe(reason);
+		await expect(secondPending).resolves.toMatchObject({ format: { duration: "9" } });
+		expect(spawns).toBe(2);
+	});
+});
+
 describe("FFProbeBuilder priority lane", () => {
 	test("runs a packet probe ahead of a queued format probe", async () => {
 		activeStubs.push(stubMethod(systemResourcesService, "getFfprobeConcurrency", () => 1));
