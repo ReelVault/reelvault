@@ -450,6 +450,19 @@ class StreamingManager {
 		return await this.releaseSessionsMatching((sessionId) => this.store.getContext(sessionId)?.authSessionId === authSessionId, reason);
 	}
 
+	/**
+	 * Ends every live session started under one API key. Cookie streams carry
+	 * no key id and are not matched.
+	 */
+	async releaseSessionsForApiKey(apiKeyId: string, reason: string): Promise<number> {
+		return await this.releaseSessionsMatching((sessionId) => this.store.getContext(sessionId)?.apiKeyId === apiKeyId, reason);
+	}
+
+	/** Ends every live session of one profile, whichever credential started it. */
+	async releaseSessionsForProfile(profileId: string, reason: string): Promise<number> {
+		return await this.releaseSessionsMatching((sessionId) => this.store.get(sessionId)?.profileId === profileId, reason);
+	}
+
 	private async releaseSessionsMatching(matches: (sessionId: string) => boolean, reason: string): Promise<number> {
 		const sessionIds = this.store
 			.values()

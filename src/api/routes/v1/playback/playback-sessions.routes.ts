@@ -130,7 +130,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	)
 	.post(
 		"/",
-		async ({ body, headers, request, status, user, profile, session: authSession }) => {
+		async ({ body, headers, request, status, user, profile, session: authSession, apiKey }) => {
 			await assertRouteMediaAccess({ user, profile }, body.mediaFileId);
 
 			const network = classifyNetwork(getStampedClientIp(request.headers));
@@ -139,6 +139,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 				userId: user?.id,
 				network,
 				authSessionId: authSession?.id,
+				apiKeyId: apiKey?.id,
 			});
 			const [chapters, delay] = await Promise.all([
 				mediaService.listChapters(body.mediaFileId),
@@ -168,12 +169,13 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	)
 	.post(
 		"/:sessionId/switch",
-		async ({ params, body, headers, user, profile, session: authSession }) => {
+		async ({ params, body, headers, user, profile, session: authSession, apiKey }) => {
 			await assertRouteSessionAccess({ user, profile }, params.sessionId);
 
 			return await sessionLifecycleService.switchPlaybackSession(params.sessionId, body, profile?.id, headers["idempotency-key"], {
 				userId: user?.id,
 				authSessionId: authSession?.id,
+				apiKeyId: apiKey?.id,
 			});
 		},
 		{

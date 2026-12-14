@@ -209,6 +209,20 @@ describe("session switch service", () => {
 		expect(contexts.get(result.sessionId)?.authSessionId).toBe("auth-session-7");
 	});
 
+	test("a switched session keeps the API key of the session it replaces", async () => {
+		const { mediaFileId } = await seed();
+		const { service, contexts } = createService(mediaFileId);
+		const created = await service.createPlaybackSession({ ...createBody, mediaFileId }, "profile-1", "create-key-api", {
+			userId: "user-1",
+			apiKeyId: "key-7",
+		});
+		expect(contexts.get(created.sessionId)?.apiKeyId).toBe("key-7");
+
+		const result = await service.switchPlaybackSession(created.sessionId, switchRequest({ maxBitrateKbps: 900 }), "profile-1");
+
+		expect(contexts.get(result.sessionId)?.apiKeyId).toBe("key-7");
+	});
+
 	test("quality switch returns a replacement at the same position after reserving the new slot", async () => {
 		const { mediaFileId } = await seed();
 		const { service, calls, scheduledReleases } = createService(mediaFileId);

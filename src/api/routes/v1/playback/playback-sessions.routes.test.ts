@@ -11,6 +11,7 @@ import { streamingManager } from "@/modules/streaming/runtime/streaming.manager"
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
@@ -388,6 +389,18 @@ function stubCreatedSession(): MethodStub {
 	return created;
 }
 
+/** A full-scope API key of `user-1`, as the derive resolves an `x-api-key` request. */
+function stubFullApiKey(): void {
+	stubs.push(
+		stubMethod(apiKeysService, "authenticate", async () => ({
+			id: "key-1",
+			scope: "full",
+			expiresAt: null,
+			user: { id: "user-1", name: "User", email: "user-1@example.com", role: "user", banned: false, banExpires: null },
+		})),
+	);
+}
+
 function createSessionRequest(mediaFileId: string, idempotencyKey: string): Request {
 	return new Request("http://localhost/playback-sessions", {
 		method: "POST",
@@ -552,6 +565,30 @@ test("playback session creation hands the signed-in auth session id to the lifec
 	expect(created.calls[0]?.[3]).toMatchObject({ userId: "user-1", authSessionId: "user-1-session" });
 });
 
+test("playback session creation hands the presented API key id to the lifecycle as its caller", async () => {
+	stubFullApiKey();
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-key-caller.mkv");
+	const created = stubCreatedSession();
+
+	const response = await app.handle(
+		new Request("http://localhost/playback-sessions", {
+			method: "POST",
+			headers: {
+				"x-api-key": "rv_test",
+				"x-profile-id": "profile-1",
+				"content-type": "application/json",
+				"idempotency-key": "caller-key-api-1",
+			},
+			body: JSON.stringify({ mediaFileId }),
+		}),
+	);
+
+	expect(response.status).toBe(201);
+	// The handed-over caller is the invariant: the lifecycle stamps it onto the
+	// session, and revoking the key later ends every stream started under it.
+	expect(created.calls[0]?.[3]).toMatchObject({ userId: "user-1", apiKeyId: "key-1" });
+});
+
 function commandRequest(path: string): Request {
 	return new Request(`http://localhost${path}`, {
 		method: "POST",
@@ -648,6 +685,25 @@ test("playback session switch hands the signed-in auth session id to the lifecyc
 	// The handed-over caller is the invariant: the lifecycle stamps it onto the
 	// replacement session, and session revocation later ends its streams.
 	expect(switched.calls[0]?.[4]).toMatchObject({ userId: "user-1", authSessionId: "user-1-session" });
+});
+
+test("playback session switch hands the presented API key id to the lifecycle as its caller", async () => {
+	stubFullApiKey();
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	const switched = stubSwitchedSession();
+
+	const response = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/switch", {
+			method: "POST",
+			headers: { "x-api-key": "rv_test", "x-profile-id": "profile-1", "content-type": "application/json" },
+			body: JSON.stringify({ maxBitrateKbps: 900 }),
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	// The handed-over caller is the invariant: the lifecycle stamps it onto the
+	// replacement session, and revoking the key later ends its streams.
+	expect(switched.calls[0]?.[4]).toMatchObject({ userId: "user-1", apiKeyId: "key-1" });
 });
 
 test("switch refuses another profile's session", async () => {

@@ -25,6 +25,13 @@ export interface SessionRegistration {
 	readonly durationMs?: number | null | undefined;
 }
 
+/** The credential a stream starts under: a sign-in, an API key, or neither (host-owned). */
+export interface SessionCaller {
+	userId?: string | undefined;
+	authSessionId?: string | undefined;
+	apiKeyId?: string | undefined;
+}
+
 export interface SessionAccessInfo {
 	readonly mediaFileId: string;
 	readonly profileId: string;
@@ -43,6 +50,8 @@ export interface SessionContext {
 	readonly userId: string | undefined;
 	/** The auth (sign-in) session the stream was started under; absent for API-key streams. Ending that sign-in ends its streams. */
 	readonly authSessionId?: string | undefined;
+	/** The API key the stream was started under; absent for cookie streams. Revoking that key ends its streams. */
+	readonly apiKeyId?: string | undefined;
 	readonly input: PlaybackSessionInput;
 	readonly signature: string;
 	/** Worker operation of the stream-init task; absent until the task is attached. */

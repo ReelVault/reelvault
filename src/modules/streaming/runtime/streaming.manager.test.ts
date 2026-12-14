@@ -233,3 +233,67 @@ describe("streaming sessions of one user", () => {
 		expect(streamingManager.getSessionAccess(other)).toEqual({ mediaFileId: "media-user", profileId: "profile-user-b" });
 	});
 });
+
+describe("streaming sessions of one credential or profile", () => {
+	const context = (extra: { userId?: string; apiKeyId?: string | undefined }) => ({
+		userId: extra.userId,
+		apiKeyId: extra.apiKeyId,
+		input: {},
+		signature: "sig",
+		subtitleLanguage: null,
+		subtitlesEnabled: false,
+		forcedSubtitlesOnly: false,
+		subtitleId: null,
+		subtitleStreamIndex: null,
+		subtitleType: null,
+	});
+
+	test("ending an API key's sessions leaves the cookie sessions of the same user playing", async () => {
+		const keySession = "session-key-a";
+		const cookieSession = "session-cookie-a";
+		const otherKeySession = "session-key-b";
+		sessionIds.push(keySession, cookieSession, otherKeySession);
+		for (const [sessionId, ctx] of [
+			[keySession, context({ userId: "user-a", apiKeyId: "key-a" })],
+			[cookieSession, context({ userId: "user-a" })],
+			[otherKeySession, context({ userId: "user-a", apiKeyId: "key-b" })],
+		] as const) {
+			streamingManager.registerSession(sessionId, {
+				mediaFileId: "media-key",
+				profileId: "profile-user-a",
+				decision,
+				inputPath: "/media/k.mkv",
+			});
+			streamingManager.setSessionContext(sessionId, ctx);
+		}
+
+		expect(await streamingManager.releaseSessionsForApiKey("key-a", "api-key-revoked")).toBe(1);
+
+		expect(streamingManager.getSessionAccess(keySession)).toBeUndefined();
+		expect(streamingManager.getSessionAccess(cookieSession)).toEqual({ mediaFileId: "media-key", profileId: "profile-user-a" });
+		expect(streamingManager.getSessionAccess(otherKeySession)).toEqual({ mediaFileId: "media-key", profileId: "profile-user-a" });
+	});
+
+	test("ending a profile's sessions leaves the sibling profile's sessions playing", async () => {
+		const deletedProfileSession = "session-profile-deleted";
+		const siblingSession = "session-profile-sibling";
+		sessionIds.push(deletedProfileSession, siblingSession);
+		for (const [sessionId, profileId] of [
+			[deletedProfileSession, "profile-kids"],
+			[siblingSession, "profile-adult"],
+		] as const) {
+			streamingManager.registerSession(sessionId, {
+				mediaFileId: "media-profile",
+				profileId,
+				decision,
+				inputPath: "/media/p.mkv",
+			});
+			streamingManager.setSessionContext(sessionId, context({ userId: "user-a" }));
+		}
+
+		expect(await streamingManager.releaseSessionsForProfile("profile-kids", "profile-deleted")).toBe(1);
+
+		expect(streamingManager.getSessionAccess(deletedProfileSession)).toBeUndefined();
+		expect(streamingManager.getSessionAccess(siblingSession)).toEqual({ mediaFileId: "media-profile", profileId: "profile-adult" });
+	});
+});

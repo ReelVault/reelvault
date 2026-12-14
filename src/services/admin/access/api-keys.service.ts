@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { ApiKey, ApiKeyCreated, ApiKeyScope, CreateApiKeyRequest, UpdateApiKeyRequest, User } from "@reelvault/sdk/common";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { type ApiKeyChanges, type ApiKeyRow, apiKeysRepository } from "@/repositories/auth/api-keys.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
@@ -208,6 +209,9 @@ class ApiKeysService {
 
 		authenticateCache.clear();
 		realtimeService.disconnectApiKey(id);
+		// A cast receiver holding a link minted under this key keeps pulling segments until the link
+		// expires, so revoking the key ends its streams together with its sockets.
+		await streamingManager.releaseSessionsForApiKey(id, "api-key-revoked");
 		this.logger.info("API key revoked", { keyId: id });
 		recordAuditSafe({ action: "delete", resourceType: "api_key", resourceId: id, context }, this.logger);
 	}
@@ -219,7 +223,10 @@ class ApiKeysService {
 	async revokeAllForUser(userId: string): Promise<number> {
 		const removedIds = await apiKeysRepository.removeForCreator(userId);
 		authenticateCache.clear();
-		for (const id of removedIds) realtimeService.disconnectApiKey(id);
+		for (const id of removedIds) {
+			realtimeService.disconnectApiKey(id);
+			await streamingManager.releaseSessionsForApiKey(id, "api-key-revoked");
+		}
 		if (removedIds.length > 0) this.logger.info("API keys revoked after a password reset", { userId, count: removedIds.length });
 
 		return removedIds.length;
