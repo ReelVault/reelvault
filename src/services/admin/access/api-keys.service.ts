@@ -132,7 +132,11 @@ class ApiKeysService {
 		const rawKey = this.newRawKey();
 		const keyPrefix = rawKey.slice(0, 12);
 
-		await apiKeysRepository.replaceSecret(id, hashKey(rawKey), keyPrefix, new Date());
+		const replaced = await apiKeysRepository.replaceSecret(id, hashKey(rawKey), keyPrefix, new Date());
+		// A revocation that landed between the read above and this swap leaves
+		// nothing to rotate: refuse instead of returning a secret stored nowhere.
+		if (replaced === 0) throw new DomainError("not_found", "API key not found", { code: "api_key.not_found" });
+
 		authenticateCache.clear();
 		realtimeService.disconnectApiKey(id);
 		// The old secret stops working at once: a cast receiver holding a link minted under it keeps

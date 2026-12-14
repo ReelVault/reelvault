@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+import { apiKeysRepository } from "@/repositories/auth/api-keys.repository";
+import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -67,6 +70,34 @@ describe("apiKeysService.rotate", () => {
 
 		expect(streamingManager.getSessionAccess("rotate-key-stream")).toBeUndefined();
 		expect(streamingManager.getSessionAccess("rotate-cookie-stream")).toEqual({ mediaFileId: "media-1", profileId: "profile-1" });
+	});
+
+	test("rotating a key revoked between the read and the secret swap refuses with api_key.not_found and returns no secret", async () => {
+		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
+		registerPlayback("rotate-revoked-key-stream", { userId: "user-1", apiKeyId: created.id });
+		const realReplaceSecret = apiKeysRepository.replaceSecret;
+		// The parallel revocation lands in the window between rotate's read and its swap.
+		const stub = stubMethod(apiKeysRepository, "replaceSecret", async (...args: Parameters<typeof realReplaceSecret>) => {
+			await apiKeysRepository.remove(args[0]);
+			return await realReplaceSecret(...args);
+		});
+
+		try {
+			await expect(apiKeysService.rotate(created.id)).rejects.toMatchObject({ category: "not_found", code: "api_key.not_found" });
+		} finally {
+			stub.restore();
+		}
+
+		expect(await apiKeysRepository.findById(created.id)).toBeUndefined();
+		// The refused rotation ran no success-path effects: it released no streams.
+		expect(streamingManager.getSessionAccess("rotate-revoked-key-stream")).toEqual({
+			mediaFileId: "media-1",
+			profileId: "profile-1",
+		});
+		// Let the fire-and-forget audit of the create above land, then prove the refused rotation audited no success.
+		await Bun.sleep(50);
+		const audits = await adminAuditService.getAll({});
+		expect(audits.data.filter((entry) => entry.resourceId === created.id && entry.summary === "rotated")).toEqual([]);
 	});
 });
 

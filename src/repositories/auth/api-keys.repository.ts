@@ -62,13 +62,15 @@ export const apiKeysRepository = {
 		await databaseFactory.getClient().update(apiKeys).set(changes).where(eq(apiKeys.id, id));
 	},
 
-	/** Swaps the stored hash in one statement, so the old secret stops matching as the new one is stored. */
-	async replaceSecret(id: string, keyHash: string, keyPrefix: string, now: Date): Promise<void> {
-		await databaseFactory
+	/** Swaps the stored hash in one statement, so the old secret stops matching as the new one is stored. Returns how many rows changed. */
+	async replaceSecret(id: string, keyHash: string, keyPrefix: string, now: Date): Promise<number> {
+		const result = await databaseFactory
 			.getClient()
 			.update(apiKeys)
 			.set({ keyHash, keyPrefix, lastUsedAt: null, updatedAt: now })
 			.where(eq(apiKeys.id, id));
+
+		return result.changes;
 	},
 
 	/** Returns how many rows were deleted. */
