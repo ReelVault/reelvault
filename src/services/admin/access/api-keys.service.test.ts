@@ -48,6 +48,13 @@ function registerPlayback(sessionId: string, context: { userId: string; authSess
 	});
 }
 
+/** Lets the fire-and-forget audits land, then proves no rotation of the key was audited. */
+async function expectNoRotatedAudit(keyId: string): Promise<void> {
+	await Bun.sleep(50);
+	const audits = await adminAuditService.getAll({});
+	expect(audits.data.filter((entry) => entry.resourceId === keyId && entry.summary === "rotated")).toEqual([]);
+}
+
 describe("apiKeysService.revoke", () => {
 	test("revoking a key ends its streams and leaves the owner's cookie streams playing", async () => {
 		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
@@ -96,9 +103,7 @@ describe("apiKeysService.rotate", () => {
 			profileId: "profile-1",
 		});
 		// Let the fire-and-forget audit of the create above land, then prove the refused rotation audited no success.
-		await Bun.sleep(50);
-		const audits = await adminAuditService.getAll({});
-		expect(audits.data.filter((entry) => entry.resourceId === created.id && entry.summary === "rotated")).toEqual([]);
+		await expectNoRotatedAudit(created.id);
 	});
 
 	test("rotating a key a competing rotation already swapped refuses with api_key.rotation_conflict and leaves the winner's secret in place", async () => {
@@ -129,9 +134,47 @@ describe("apiKeysService.rotate", () => {
 			profileId: "profile-1",
 		});
 		// Let the fire-and-forget audit of the create above land, then prove the refused rotation audited no success.
-		await Bun.sleep(50);
-		const audits = await adminAuditService.getAll({});
-		expect(audits.data.filter((entry) => entry.resourceId === created.id && entry.summary === "rotated")).toEqual([]);
+		await expectNoRotatedAudit(created.id);
+	});
+
+	test("rotating an expired key refuses with api_key.expired and leaves the stored secret and its streams untouched", async () => {
+		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
+		await apiKeysRepository.update(created.id, { expiresAt: new Date(Date.now() - 60_000), updatedAt: new Date() });
+		registerPlayback("rotate-expired-key-stream", { userId: "user-1", apiKeyId: created.id });
+
+		await expect(apiKeysService.rotate(created.id)).rejects.toMatchObject({ category: "conflict", code: "api_key.expired" });
+
+		const stored = await apiKeysRepository.findById(created.id);
+		expect(stored?.keyPrefix).toBe(created.keyPrefix);
+		// The refused rotation ran no success-path effects: it released no streams.
+		expect(streamingManager.getSessionAccess("rotate-expired-key-stream")).toEqual({
+			mediaFileId: "media-1",
+			profileId: "profile-1",
+		});
+		// Let the fire-and-forget audit of the create above land, then prove the refused rotation audited no success.
+		await expectNoRotatedAudit(created.id);
+	});
+
+	test("rotation answers with the name and expiry a parallel update landed between its read and its secret swap", async () => {
+		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
+		const realReplaceSecret = apiKeysRepository.replaceSecret;
+		// The parallel rename lands in the window between rotate's read and its swap.
+		const stub = stubMethod(apiKeysRepository, "replaceSecret", async (...args: Parameters<typeof realReplaceSecret>) => {
+			await apiKeysService.update(args[0], { name: "renamed", expiresAtDays: 30 });
+			return await realReplaceSecret(...args);
+		});
+
+		let rotated: Awaited<ReturnType<typeof apiKeysService.rotate>>;
+		try {
+			rotated = await apiKeysService.rotate(created.id);
+		} finally {
+			stub.restore();
+		}
+
+		const stored = await apiKeysRepository.findById(created.id);
+		expect(rotated.name).toBe("renamed");
+		expect(rotated.expiresAt).toBe(stored?.expiresAt?.toISOString() ?? null);
+		expect((await apiKeysService.authenticate(rotated.key))?.user.id).toBe("user-1");
 	});
 });
 

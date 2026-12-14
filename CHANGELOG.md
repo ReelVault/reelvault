@@ -146,6 +146,7 @@
 - **Rotating an API key also ends its playback under the old secret** — streams and cast links started before the rotation stop at once instead of playing to the end of the link, while the owner's signed-in streams keep playing.
 - **Rotating a just-revoked API key no longer answers with a dead secret** — when a key is revoked while its rotation is in flight, the rotation now reports the key as missing instead of returning a new secret that was never stored.
 - **Two rotations of the same API key at once no longer both answer with a secret** — when two rotations race, one succeeds and the other is refused instead of returning a secret the winner already replaced.
+- **Rotating an expired API key is refused instead of returning a dead secret** — the rotation answers with a conflict until the key's expiry is extended, instead of handing back a secret that can never authenticate.
 - **Deleting a profile also ends its playback** — streams and cast links of the removed profile stop at once, whether the profile was deleted by its owner or by an administrator.
 - **Preview and subtitle copies no longer wait on a dead library folder** — trickplay cue tracks, subtitle cache copies and manifest removals now run with a deadline, so startup, subtitle extraction and preview generation skip the unavailable folder instead of hanging.
 - **An interrupted subtitle copy is never served as a finished file** — a rendition copy abandoned on an unavailable folder leaves only an unpublished temporary file, so the next adoption copies the rendition again instead of returning the partial text. The daily subtitle cleanup also removes those unpublished temporary files once they are older than its grace period, so failed copies no longer leave files behind in the cache or beside the film. It likewise removes abandoned manifest copies from an interrupted manifest write.
@@ -212,11 +213,13 @@
 - **One failing connection check no longer stops the realtime revalidation** — that connection is closed for reauthentication and the rest are checked.
 - **The restore marker read is bounded on boot** — an unreadable marker is skipped with a warning instead of hanging startup.
 - **Abandoned backup upload staging files are swept during rotation** once they are older than a day.
-- **An interrupted SFTP backup check no longer leaves a full database copy behind** — abandoned verification downloads in the backups folder are swept during rotation once they are older than a day.
+- **An interrupted SFTP backup check no longer leaves a full database copy behind** — abandoned verification downloads in the backups folder are swept during rotation once they are older than a day, together with abandoned backup manifest copies from an interrupted manifest write.
 - **A subtitle record is kept when its renditions were not removed** so the files are not orphaned.
 - **The realtime message bucket is reset when a connection closes**, and a refused registration keeps no client state, so a churned connection cannot exhaust the limiter.
 - **The manifest status cache expires and a deleted backup is forgotten** so a replaced file cannot keep a stale valid badge.
 - **The write queue rejects queued writes on shutdown** instead of hanging until the shutdown timeout, and a transaction client used after its scope closed goes back through the queue.
+- **An interrupted plugin install no longer leaves the unpacked package behind** — package staging folders older than a day are removed from the tasks folder when the server starts.
+- **An interrupted plugin upgrade no longer leaves an orphaned rollback copy behind** — staging folders in the plugins directory are reconciled at startup against the lockfile, while a rollback point the lockfile still references is kept.
 
 ### Performance
 

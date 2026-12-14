@@ -127,9 +127,14 @@ class ApiKeysService {
 	 * Replaces a key's secret. One UPDATE swaps the stored hash, so the old secret stops matching in the
 	 * same statement that stores the new one. The swap compares against the hash just read, so of two
 	 * racing rotations exactly one stores its secret. The new secret is returned once; its last-used time resets.
+	 * An expired key is refused: rotation keeps its expiry, so the new secret could never authenticate.
 	 */
 	async rotate(id: string, context?: AdminAuditContext): Promise<ApiKeyCreated> {
 		const row = await this.requireRow(id);
+		if (!isNullish(row.expiresAt) && row.expiresAt <= new Date()) {
+			throw new DomainError("conflict", "API key is expired", { code: "api_key.expired" });
+		}
+
 		const rawKey = this.newRawKey();
 		const keyPrefix = rawKey.slice(0, 12);
 
@@ -144,6 +149,12 @@ class ApiKeysService {
 
 			throw new DomainError("conflict", "API key was rotated by a concurrent request", { code: "api_key.rotation_conflict" });
 		}
+
+		// The CAS guards only the secret columns; a parallel rename or expiry change landed in the
+		// database without touching them. Answer with the row as it stands now, like `update` does,
+		// instead of the snapshot this rotation read. A revocation landing here leaves nothing to
+		// answer with, so it is refused like the CAS-miss revocation above.
+		const after = await this.requireRow(id);
 
 		authenticateCache.clear();
 		realtimeService.disconnectApiKey(id);
@@ -161,11 +172,11 @@ class ApiKeysService {
 
 		return toApiKeyCreated({
 			id,
-			name: row.name,
+			name: after.name,
 			keyPrefix,
-			scope: toScope(row.scope),
-			expiresAt: row.expiresAt,
-			createdAt: row.createdAt,
+			scope: toScope(after.scope),
+			expiresAt: after.expiresAt,
+			createdAt: after.createdAt,
 			key: rawKey,
 		});
 	}

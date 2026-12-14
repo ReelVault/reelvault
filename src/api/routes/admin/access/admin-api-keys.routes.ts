@@ -63,7 +63,7 @@ export const adminApiKeysRoutes = adminShell()
 		response: { ...ROUTE_ERRORS.ADMIN, 404: "error.response", 409: "error.response", 200: ApiKeyCreatedSchema },
 		detail: {
 			description:
-				"Replace an API key's secret. The new secret is returned exactly once and the old one stops working at once. When another rotation lands first, the request is refused with api_key.rotation_conflict instead of returning a replaced secret.",
+				"Replace an API key's secret. The new secret is returned exactly once and the old one stops working at once. When another rotation lands first, the request is refused with api_key.rotation_conflict instead of returning a replaced secret. Rotating an expired key is refused with api_key.expired until its expiry is extended.",
 		},
 	})
 	.delete(
