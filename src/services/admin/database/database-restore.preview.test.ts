@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -273,6 +273,77 @@ describe("DatabaseRestoreService.preview hashing and free space", () => {
 
 		expect(preview.fileName).toBe(fileName);
 		expect(hashCalls - hashesBefore).toBe(1);
+	});
+
+	test("binds a valid backup's fingerprint to the digest its preview already hashed", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+		const manifest = JSON.parse(await readFile(join(backupsDir, `${fileName}.manifest.json`), "utf8")) as {
+			sha256: string;
+			sizeBytes: number;
+			migrationTags: string[];
+		};
+		const hashesBefore = hashCalls;
+
+		const { preview, fingerprint } = await service().previewWithFingerprint(fileName, backupsDir, "reelvault.sqlite", {
+			pathRemap: MAPPING,
+		});
+
+		expect(hashCalls - hashesBefore).toBe(1);
+		expect(preview.fileName).toBe(fileName);
+		expect(preview.manifestStatus).toBe("valid");
+		expect(fingerprint).toBe(
+			JSON.stringify({
+				fileName,
+				sha256: manifest.sha256,
+				sizeBytes: manifest.sizeBytes,
+				migrationTags: manifest.migrationTags,
+				manifestStatus: "valid",
+				force: false,
+				pathRemap: MAPPING,
+			}),
+		);
+	});
+
+	test("hashes a legacy backup once for its fingerprint", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+		await unlink(join(backupsDir, `${fileName}.manifest.json`));
+		const bytes = await readFile(join(backupsDir, fileName));
+		const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+		const { tags, applied } = databaseMaintenanceRepository.getMigrationStatus();
+		const hashesBefore = hashCalls;
+
+		const { preview, fingerprint } = await service().previewWithFingerprint(fileName, backupsDir, "reelvault.sqlite");
+
+		expect(hashCalls - hashesBefore).toBe(1);
+		expect(preview.manifestStatus).toBe("legacy");
+		expect(fingerprint).toBe(
+			JSON.stringify({
+				fileName,
+				sha256,
+				sizeBytes: bytes.length,
+				migrationTags: tags.slice(0, applied),
+				manifestStatus: "legacy",
+				force: false,
+				pathRemap: [],
+			}),
+		);
+	});
+
+	test("previews a legacy backup without hashing it", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+		await unlink(join(backupsDir, `${fileName}.manifest.json`));
+		const hashesBefore = hashCalls;
+
+		const preview = await service().preview(fileName, backupsDir, "reelvault.sqlite");
+
+		expect(preview.manifestStatus).toBe("legacy");
+		expect(hashCalls - hashesBefore).toBe(0);
 	});
 
 	test("refuses a preview whose free-space reading never settles at the deadline", async () => {

@@ -299,6 +299,7 @@
 - **Legacy raw uploads are streamed instead of buffered** – a 64 MiB upload peaks at **~38 MiB instead of ~350 MiB** and takes half the time (94–101 → 47–50 ms); an aborted upload now settles instead of hanging.
 - **Watch analytics group plays by integer day/hour keys** – the per-play aggregation drops **8.5–9.4 → 2.3–2.6 ms** (−70…−74%) and distribution building −39…−47%, bit-identical across 215 corpora in two time zones.
 - **Merge planning groups episodes once instead of rescanning per source** – the conflict check drops **4.76 → 1.50 ms** (−69%) and the full 20-source plan −43%, with a byte-identical plan.
+- **Restore previews hash the backup once, and the confirmation reuses that digest** – a dry-run drops **236 → 115 ms** (one full hash of a 202 MiB backup) and a confirm 416 → 301 ms, with identical fingerprints and responses.
 - **Image source versions are read fresh instead of cached** – an in-place rewrite is now detected immediately (previously invisible for 5 minutes); the warm descriptor path pays one bounded stat (+12.4 µs, stated), with pinned variant etags.
 - **Compat preview bodies get `dryRun` inserted as text** – **−42%** at 34 KB (82 → 49 µs) and −11…−14% at 225 B, falling back to the old parse path whenever the shape is not provable, with 32 identical inner values.
 - **New-content badges are hoisted per page and skipped where they would be stripped** – the by-ids card pipeline drops **80.6 → 37.8 µs** per 500-row page (−43 µs), list pages −5 µs, with identical badge output.

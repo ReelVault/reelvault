@@ -14,6 +14,7 @@ import { statfsWithTimeout, writeFileAtomic } from "@/utils/filesystem/file.util
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
+import { hashBackupFile } from "./backup-file-hash.utils";
 import type { BackupManifestInspection } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
 import { databaseMaintenanceService } from "./database-maintenance.service";
@@ -162,6 +163,12 @@ export interface RestorePreview {
 	};
 }
 
+/** A preview plus the confirmation fingerprint bound to it, for one request's token issue and verification. */
+export interface RestorePreviewWithFingerprint {
+	preview: RestorePreview;
+	fingerprint: string;
+}
+
 interface RestoreValidation {
 	backup: { fileName: string; filePath: string; sizeBytes: number; createdAt: string };
 	inspection: BackupManifestInspection;
@@ -187,6 +194,42 @@ function migrationDirection(backupApplied: number, liveApplied: number): "upgrad
 	if (backupApplied > liveApplied) return "downgrade";
 
 	return "same";
+}
+
+function toPreview(validation: RestoreValidation): RestorePreview {
+	const manifest = validation.inspection.manifest;
+
+	return {
+		fileName: validation.backup.fileName,
+		manifestStatus: validation.inspection.status === "legacy" ? "legacy" : "valid",
+		backup: {
+			fileName: validation.backup.fileName,
+			sizeBytes: validation.backup.sizeBytes,
+			createdAt: validation.backup.createdAt,
+			serverVersion: manifest?.serverVersion ?? "unknown",
+			schemaVersion: manifest?.schemaVersion ?? validation.migration.backupTags.at(-1) ?? null,
+			migrationTags: validation.migration.backupTags,
+		},
+		tables: validation.tableCounts,
+		migration: validation.migration,
+		activeStreams: validation.activeStreams,
+		blockedByStreams: validation.blockedByStreams,
+		diskSpace: validation.diskSpace,
+		pathRemap: validation.pathRemap,
+	};
+}
+
+/** The state a preview described, so a confirmation token cannot outlive a change to the backup. Fixed property order. */
+function restoreFingerprint(preview: RestorePreview, sha256: string, force: boolean): string {
+	return JSON.stringify({
+		fileName: preview.fileName,
+		sha256,
+		sizeBytes: preview.backup.sizeBytes,
+		migrationTags: preview.backup.migrationTags,
+		manifestStatus: preview.manifestStatus,
+		force,
+		pathRemap: preview.pathRemap.mappings,
+	});
 }
 
 /**
@@ -220,26 +263,33 @@ export class DatabaseRestoreService {
 	async preview(fileName: string, rootDir: string, dbFileName: string, options: RestoreOptions = {}): Promise<RestorePreview> {
 		return await runSafely(this, "preview", async () => {
 			const validation = await this.validate(fileName, join(rootDir, dbFileName), options);
-			const manifest = validation.inspection.manifest;
 
-			return {
-				fileName: validation.backup.fileName,
-				manifestStatus: validation.inspection.status === "legacy" ? "legacy" : "valid",
-				backup: {
-					fileName: validation.backup.fileName,
-					sizeBytes: validation.backup.sizeBytes,
-					createdAt: validation.backup.createdAt,
-					serverVersion: manifest?.serverVersion ?? "unknown",
-					schemaVersion: manifest?.schemaVersion ?? validation.migration.backupTags.at(-1) ?? null,
-					migrationTags: validation.migration.backupTags,
-				},
-				tables: validation.tableCounts,
-				migration: validation.migration,
-				activeStreams: validation.activeStreams,
-				blockedByStreams: validation.blockedByStreams,
-				diskSpace: validation.diskSpace,
-				pathRemap: validation.pathRemap,
-			};
+			return toPreview(validation);
+		});
+	}
+
+	/**
+	 * The preview plus its confirmation fingerprint from the same validation, for one request.
+	 * A valid manifest's inspection already hashed the bytes and matched the sidecar, so its
+	 * digest is the fingerprint; a legacy backup has no manifest to reuse and is hashed here, once.
+	 * Nothing is reused across requests: a confirm request previews again (a backup changed
+	 * between requests mismatches its token) and `restore` re-validates before the swap.
+	 * Bytes swapped to another valid backup after this validation are not re-inspected for the
+	 * fingerprint — the accepted round-49 #2 window (owner-only backups dir; the swap verifies).
+	 */
+	async previewWithFingerprint(
+		fileName: string,
+		rootDir: string,
+		dbFileName: string,
+		options: RestoreOptions = {},
+	): Promise<RestorePreviewWithFingerprint> {
+		return await runSafely(this, "preview", async () => {
+			const validation = await this.validate(fileName, join(rootDir, dbFileName), options);
+			const preview = toPreview(validation);
+			const manifestSha256 = validation.inspection.status === "valid" ? validation.inspection.manifest?.sha256 : undefined;
+			const sha256 = manifestSha256 ?? (await hashBackupFile(validation.backup.filePath)).sha256;
+
+			return { preview, fingerprint: restoreFingerprint(preview, sha256, options.force === true) };
 		});
 	}
 

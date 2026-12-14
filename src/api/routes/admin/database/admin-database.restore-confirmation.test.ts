@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middlewa
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { writeBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { databaseRestoreService } from "@/services/admin/database/database-restore.service";
 import { clearConfirmations } from "@/services/admin/database/maintenance-confirmation.service";
@@ -16,7 +17,7 @@ import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
-import { insertUsers, selectAdminAuditLogs } from "../../../../../tests/helpers/rows.fixture";
+import { insertLibraries, insertUsers, selectAdminAuditLogs } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../../tests/helpers/wait.helper";
 import { adminDatabaseRoutes } from "./admin-database.routes";
@@ -84,7 +85,8 @@ async function post(path: string, body: object): Promise<Response> {
 }
 
 async function createBackupName(): Promise<string> {
-	const response = await post("/database/backups", {});
+	// No JSON body: the create route's only body field is an uploaded file, so `{}` is refused as a missing file.
+	const response = await app.handle(new Request("http://localhost/admin/database/backups", { method: "POST", headers }));
 	const backup = (await response.json()) as { fileName: string };
 
 	return backup.fileName;
@@ -151,14 +153,67 @@ test("changing the requested force invalidates the preview token", async () => {
 	expect((await selectAdminAuditLogs(db.client())).some((row) => row.resourceType === "database_restore")).toBe(false);
 });
 
-test("hashes a valid backup once for its preview and once for the lookup behind the token, with no second hash for the fingerprint", async () => {
+test("hashes a valid backup once to issue its restore token", async () => {
 	const { fileName } = await databaseBackupService.createBackup();
 	const hashesBefore = hashCalls;
 
 	const response = await post("/database/restore", { fileName });
 
 	expect(response.status).toBe(200);
-	expect(hashCalls - hashesBefore).toBe(2);
+	expect(hashCalls - hashesBefore).toBe(1);
+});
+
+test("hashes a valid backup once to verify its restore token", async () => {
+	const { fileName } = await databaseBackupService.createBackup();
+	const confirmation = await preview(fileName);
+	const hashesBefore = hashCalls;
+
+	const response = await post("/database/restore", { dryRun: false, fileName, confirmToken: confirmation.confirmToken });
+
+	expect(response.status).toBe(202);
+	expect(hashCalls - hashesBefore).toBe(1);
+});
+
+test("a backup replaced between preview and confirm refuses the restore token", async () => {
+	const firstPath = join(backupsDir, "replaceable.sqlite");
+	db.sqlite().run(`VACUUM INTO '${firstPath}'`);
+	await writeBackupManifest(firstPath, {});
+	const confirmation = await preview("replaceable.sqlite");
+	await insertLibraries(db.client(), { id: "lib-after-preview", name: "After", type: "movies" });
+	const secondPath = join(backupsDir, "replacement.sqlite");
+	db.sqlite().run(`VACUUM INTO '${secondPath}'`);
+	await writeBackupManifest(secondPath, {});
+	copyFileSync(secondPath, firstPath);
+	copyFileSync(`${secondPath}.manifest.json`, `${firstPath}.manifest.json`);
+
+	const response = await post("/database/restore", {
+		dryRun: false,
+		fileName: "replaceable.sqlite",
+		confirmToken: confirmation.confirmToken,
+	});
+
+	expect(response.status).toBe(409);
+	expect(await response.json()).toMatchObject({ code: "maintenance.token_state_changed" });
+});
+
+test("refuses a restore preview for a missing backup", async () => {
+	const response = await post("/database/restore", { fileName: "missing.sqlite" });
+
+	expect(response.status).toBe(404);
+	expect(await response.json()).toMatchObject({ code: "database.backup_not_found" });
+});
+
+test("refuses a restore preview whose backup sidecar is corrupt", async () => {
+	const { fileName, filePath } = await databaseBackupService.createBackup();
+	writeFileSync(`${filePath}.manifest.json`, "{not json");
+
+	const response = await post("/database/restore", { fileName });
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({
+		code: "database.restore_invalid_manifest",
+		params: { fileName, reason: "malformed_manifest" },
+	});
 });
 
 test("hashes a legacy backup once in total when issuing a restore token", async () => {

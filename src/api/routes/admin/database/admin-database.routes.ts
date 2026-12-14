@@ -23,11 +23,10 @@ import { env } from "@/config/env.config";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
-import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils";
 import { backupTargetsService } from "@/services/admin/database/backup-targets/backup-targets.service";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database/database-maintenance.service";
-import { databaseRestoreService, type RestorePreview } from "@/services/admin/database/database-restore.service";
+import { databaseRestoreService } from "@/services/admin/database/database-restore.service";
 import { consumeConfirmation, issueConfirmation, verifyConfirmation } from "@/services/admin/database/maintenance-confirmation.service";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -75,25 +74,6 @@ const confirmedRestorePreviewSchema = t.Object({
 	expiresAt: t.String(),
 	operationId: t.String(),
 });
-
-/** Re-derives the state a preview described, so a token cannot outlive a change to the backup. */
-async function restoreFingerprint(preview: RestorePreview, force: boolean): Promise<string> {
-	const backup = await databaseBackupService.findBackupFile(preview.fileName);
-	// For a valid manifest the fresh inspection already hashed the bytes and matched the manifest, so its
-	// digest is the fingerprint. A legacy backup has no manifest to reuse and is hashed here.
-	const manifestSha256 = backup.inspection.status === "valid" ? backup.inspection.manifest?.sha256 : undefined;
-	const sha256 = manifestSha256 ?? (await hashBackupFile(backup.path)).sha256;
-
-	return JSON.stringify({
-		fileName: preview.fileName,
-		sha256,
-		sizeBytes: preview.backup.sizeBytes,
-		migrationTags: preview.backup.migrationTags,
-		manifestStatus: preview.manifestStatus,
-		force,
-		pathRemap: preview.pathRemap.mappings,
-	});
-}
 
 function recordBackupCreated(backupFileName: string, sizeBytes: number, origin: string, context: AdminAuditContext): void {
 	recordAuditSafe(
@@ -196,7 +176,7 @@ export const adminDatabaseRoutes = adminShell()
 	.post(
 		"/database/restore",
 		async ({ body, user, request, actor, status }) => {
-			const preview = await databaseRestoreService.preview(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, {
+			const { preview, fingerprint } = await databaseRestoreService.previewWithFingerprint(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, {
 				force: body.force,
 				pathRemap: body.pathRemap,
 			});
@@ -204,7 +184,7 @@ export const adminDatabaseRoutes = adminShell()
 				const confirmation = issueConfirmation({
 					action: "database-restore",
 					actorUserId: user?.id ?? "",
-					fingerprint: await restoreFingerprint(preview, body.force === true),
+					fingerprint,
 					plan: preview,
 				});
 
@@ -220,7 +200,7 @@ export const adminDatabaseRoutes = adminShell()
 				token: body.confirmToken,
 				action: "database-restore" as const,
 				actorUserId: user?.id ?? "",
-				fingerprint: await restoreFingerprint(preview, body.force === true),
+				fingerprint,
 			};
 			verifyConfirmation(verification);
 			const operationId = consumeConfirmation(verification);
