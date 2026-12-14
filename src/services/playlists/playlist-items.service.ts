@@ -9,8 +9,14 @@ import {
 } from "@reelvault/sdk/common";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { parseCommaSeparated } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { isUniqueConflict } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
-import { type PlaylistItemInsert, type PlaylistItemRow, playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
+import {
+	type PlaylistItemFilters,
+	type PlaylistItemInsert,
+	type PlaylistItemRow,
+	playlistItemsRepository,
+} from "@/repositories/playlists/playlist-items.repository";
 import { type PlaylistTitle, playlistTitlesReader } from "@/repositories/playlists/playlist-titles.reader";
 import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
@@ -19,6 +25,7 @@ import { withMetadataState } from "@/services/catalog/metadata/records/metadata-
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
+import { coerceBoolean } from "@/utils/types/type.utils";
 import { requireOwnedPlaylist } from "./playlist.access";
 import { toPlaylistItem } from "./playlist.mapper";
 import { planVisibleReorder } from "./playlist-reorder.utils";
@@ -26,6 +33,23 @@ import { classifyPlaylistItem, type PlaylistItemVisibility } from "./playlist-vi
 
 /** Page size when a client sends no `limit`. */
 export const DEFAULT_ITEM_PAGE_LIMIT = 100;
+
+/** Page bound for the system default list, which has no item cap: a client may page a long list in large pages. */
+export const DEFAULT_LIST_ITEMS_MAX_LIMIT = 5000;
+
+/** The catalog filters of an items query; `watched` is rebound to the active profile, never to a query-string id. */
+export function playlistItemFilters(profileId: string, query: PlaylistItemsQuery): PlaylistItemFilters {
+	const filters: PlaylistItemFilters = {};
+	if (query.q !== undefined) filters.q = query.q;
+	if (query.type !== undefined) filters.type = query.type;
+	if (query.libraryIds !== undefined) filters.libraryIds = parseCommaSeparated(query.libraryIds);
+	if (query.genreIds !== undefined) filters.genreIds = parseCommaSeparated(query.genreIds);
+	if (query.yearFrom !== undefined) filters.yearFrom = query.yearFrom;
+	if (query.yearTo !== undefined) filters.yearTo = query.yearTo;
+	if (query.watched !== undefined) filters.watched = { profileId, watched: coerceBoolean(query.watched) };
+
+	return filters;
+}
 
 interface ClassifiedItem {
 	item: PlaylistItemRow;
@@ -71,7 +95,7 @@ async function requireVisibleItem(
  * The title an item may be added for. A title the catalog lacks, a series, and a title the profile's rating ceiling
  * hides all read as missing, so a write cannot confirm a title that the reads would hide.
  */
-async function requireAddableTitle(profileId: string, metadataId: string): Promise<PlaylistTitle> {
+export async function requireAddableTitle(profileId: string, metadataId: string): Promise<PlaylistTitle> {
 	const policy = await resolveProfilePolicy(profileId);
 	const title = (await playlistTitlesReader.findByIds([metadataId])).get(metadataId);
 	if (title && classifyPlaylistItem(title, policy) !== "hidden") return title;
@@ -124,9 +148,14 @@ export async function listPlaylistItems(
 ): Promise<PlaylistItemsResponse> {
 	assertProfileId(profileId);
 	const playlist = await requireOwnedPlaylist(profileId, playlistId);
-	const pagination = resolvePageParams(query, { defaultLimit: DEFAULT_ITEM_PAGE_LIMIT, maxLimit: MAX_PLAYLIST_ITEMS });
+	const maxLimit = playlist.kind === "watchlist" ? DEFAULT_LIST_ITEMS_MAX_LIMIT : MAX_PLAYLIST_ITEMS;
+	const pagination = resolvePageParams(query, { defaultLimit: DEFAULT_ITEM_PAGE_LIMIT, maxLimit });
 	const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
-	const page = await playlistItemsRepository.findVisiblePage(playlist.id, contentRatingPolicy, pagination.offset, pagination.limit);
+	const page = await playlistItemsRepository.findVisiblePage(playlist.id, contentRatingPolicy, {
+		offset: pagination.offset,
+		limit: pagination.limit,
+		filters: playlistItemFilters(profileId, query),
+	});
 	const cards = await loadItemCards(
 		profileId,
 		page.items.map((entry) => entry.item),
@@ -145,6 +174,7 @@ export async function listPlaylistItems(
 			}),
 		}),
 		hiddenCount: page.hiddenCount,
+		counts: page.counts,
 	};
 }
 
@@ -179,7 +209,7 @@ export async function addPlaylistItem(
 
 	return await unitOfWorkRepository.run(async (tx) => {
 		const items = await playlistItemsRepository.listByPlaylist(playlist.id, tx);
-		if (items.length >= MAX_PLAYLIST_ITEMS) {
+		if (playlist.kind === "custom" && items.length >= MAX_PLAYLIST_ITEMS) {
 			throw new DomainError("conflict", "The playlist already holds the maximum number of items", {
 				code: "playlists.item_limit_reached",
 				params: { limit: MAX_PLAYLIST_ITEMS },

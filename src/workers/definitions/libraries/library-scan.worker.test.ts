@@ -67,8 +67,8 @@ function createHarness(options?: {
 		sidecarFlavor: "reelvault",
 		metadataLanguage: null,
 		scanTimeoutMinutes: options?.scanTimeoutMinutes ?? null,
-		createdAt: new Date(0),
-		updatedAt: new Date(0),
+		createdAt: new Date(0).toISOString(),
+		updatedAt: new Date(0).toISOString(),
 		paths: [],
 		mediaFiles: [],
 	};

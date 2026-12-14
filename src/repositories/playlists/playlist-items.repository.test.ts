@@ -123,7 +123,7 @@ const UP_TO_PG = { allowedRatings: ["G", "PG"], includeUnrated: false };
 test("returns the visible items with playable flags and counts the hidden ones under a rating policy", async () => {
 	await seedVisiblePagePlaylist();
 
-	const page = await playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, 0, 100);
+	const page = await playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, { offset: 0, limit: 100 });
 
 	expect(page.total).toBe(6);
 	expect(page.hiddenCount).toBe(3);
@@ -140,8 +140,8 @@ test("returns the visible items with playable flags and counts the hidden ones u
 test("pages the visible items only and keeps both counts on a page past the end", async () => {
 	await seedVisiblePagePlaylist();
 
-	const page = await playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, 4, 2);
-	const pastEnd = await playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, 60, 2);
+	const page = await playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, { offset: 4, limit: 2 });
+	const pastEnd = await playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, { offset: 60, limit: 2 });
 
 	expect(page.items.map((entry) => entry.item.metadataId)).toEqual(["meta-pgpad", "ep-g-nofile"]);
 	expect(page.total).toBe(6);
@@ -157,10 +157,9 @@ test("keeps unrated titles visible when the policy includes them and hides nothi
 	const unratedKept = await playlistItemsRepository.findVisiblePage(
 		"playlist-1",
 		{ allowedRatings: ["G", "PG"], includeUnrated: true },
-		0,
-		100,
+		{ offset: 0, limit: 100 },
 	);
-	const unrestricted = await playlistItemsRepository.findVisiblePage("playlist-1", undefined, 0, 100);
+	const unrestricted = await playlistItemsRepository.findVisiblePage("playlist-1", undefined, { offset: 0, limit: 100 });
 
 	expect(unratedKept.total).toBe(7);
 	expect(unratedKept.hiddenCount).toBe(2);

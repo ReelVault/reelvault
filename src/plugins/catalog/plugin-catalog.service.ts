@@ -1,12 +1,14 @@
-import type {
-	InstallCatalogPluginBody,
-	InstallCatalogPluginResponse,
-	PluginCatalogEntry,
-	PluginCatalogInstallStatus,
-	PluginCatalogResult,
-	PluginCatalogVersion,
-	PluginRepository,
-	PluginValidationResult,
+import {
+	type ErrorCode,
+	type InstallCatalogPluginBody,
+	type InstallCatalogPluginResponse,
+	isErrorCode,
+	type PluginCatalogEntry,
+	type PluginCatalogInstallStatus,
+	type PluginCatalogResult,
+	type PluginCatalogVersion,
+	type PluginRepository,
+	type PluginValidationResult,
 } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
@@ -50,7 +52,7 @@ function toVersionView(entry: PluginCatalogVersionEntry): PluginCatalogVersion {
 }
 
 /** Code for a repository whose manifest could not be read; the message stays in the server log. */
-const PLUGIN_REPOSITORY_UNAVAILABLE = "plugin.repository_unavailable";
+const PLUGIN_REPOSITORY_UNAVAILABLE: ErrorCode = "plugin.repository_unavailable";
 
 type RepositoryRow = Awaited<ReturnType<typeof pluginCatalogRepositoryData.list>>[number];
 
@@ -209,7 +211,7 @@ class PluginCatalogService {
 						unavailable: {
 							repositoryId: row.id,
 							repositoryName: row.name,
-							errorCode: error instanceof DomainError ? error.code : PLUGIN_REPOSITORY_UNAVAILABLE,
+							errorCode: error instanceof DomainError && isErrorCode(error.code) ? error.code : PLUGIN_REPOSITORY_UNAVAILABLE,
 						},
 					};
 				}
@@ -397,6 +399,11 @@ class PluginCatalogService {
 	}
 
 	private toView(row: RepositoryRow): PluginRepository {
+		const storedErrorCode = toErrorCode(row.lastError, PLUGIN_REPOSITORY_UNAVAILABLE);
+		let lastErrorCode: ErrorCode | null = PLUGIN_REPOSITORY_UNAVAILABLE;
+		if (storedErrorCode === null) lastErrorCode = null;
+		else if (isErrorCode(storedErrorCode)) lastErrorCode = storedErrorCode;
+
 		return {
 			id: row.id,
 			name: row.name,
@@ -404,7 +411,7 @@ class PluginCatalogService {
 			enabled: row.enabled,
 			hasToken: row.tokenEncrypted !== null && row.tokenEncrypted.length > 0,
 			lastRefreshedAt: row.lastRefreshedAt ? row.lastRefreshedAt.toISOString() : null,
-			lastErrorCode: toErrorCode(row.lastError, PLUGIN_REPOSITORY_UNAVAILABLE),
+			lastErrorCode,
 			createdAt: row.createdAt.toISOString(),
 			updatedAt: row.updatedAt.toISOString(),
 		};

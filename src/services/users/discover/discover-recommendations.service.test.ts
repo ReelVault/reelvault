@@ -1457,17 +1457,17 @@ describe("yielding vector loader", () => {
 	});
 	const expectedSharedParts = {
 		keys: ["b", "a", "c"],
-		aWeights: [["genre\u0000g1", 1]],
+		aWeights: [["genre\u0000g1", 1]] as Array<[string, number]>,
 		aFeatureIds: [0],
 		bWeights: [
 			["genre\u0000g1", 0.7920078215035281],
 			["keyword\u0000k1", 0.6105109423075362],
-		],
+		] as Array<[string, number]>,
 		bFeatureIds: [0, 1],
 		cWeights: [
 			["genre\u0000g1", 0.7920078215035281],
 			["keyword\u0000k1", 0.6105109423075362],
-		],
+		] as Array<[string, number]>,
 		cFeatureIds: [0, 1],
 	};
 

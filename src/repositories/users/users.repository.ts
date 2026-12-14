@@ -1,4 +1,4 @@
-import type { AdminUsersQuery, SelectFields, User } from "@reelvault/sdk/common";
+import type { AdminUsersQuery, SelectFields } from "@reelvault/sdk/common";
 import { and, eq, gte, inArray, lte, type SQL, sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { anyOf, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
@@ -14,6 +14,9 @@ import { normalizeLower } from "@/utils/types/type.utils";
 const users = defineTableAccess("users", {
 	primaryKeyColumn: "id",
 });
+
+/** The stored user row: timestamps stay real `Date` objects until a service fills an SDK DTO. */
+export type UserRow = typeof schema.users.$inferSelect;
 
 export type AdminUsersFilters = Pick<
 	AdminUsersQuery,
@@ -68,11 +71,11 @@ export const adminUsersQueryMap: QueryMap<AdminUsersFilters, AdminUsersSorting> 
 
 const overrides = {
 	// Better Auth stores e-mails lowercased, so the lookup folds case the same way.
-	async findByEmail(email: string): Promise<User | undefined> {
+	async findByEmail(email: string): Promise<UserRow | undefined> {
 		return await getUsersRepository().findFirst({ where: eq(users.table.email, normalizeLower(email)) });
 	},
 
-	async findById(userId: string): Promise<User | undefined> {
+	async findById(userId: string): Promise<UserRow | undefined> {
 		return await getUsersRepository().selectFirst({ where: eq(users.table.id, userId) });
 	},
 
@@ -109,7 +112,7 @@ const overrides = {
 		return await getUsersRepository().count({ where: eq(users.table.role, "admin") });
 	},
 
-	async findAllAdministrators(): Promise<User[]> {
+	async findAllAdministrators(): Promise<UserRow[]> {
 		return await getUsersRepository().selectMany({ where: eq(users.table.role, "admin") });
 	},
 
@@ -144,7 +147,7 @@ const overrides = {
 	/**
 	 * Get a single user by a custom WHERE clause, with optional field projection.
 	 */
-	async findFirst<F extends string>(params: FindFirstReadParams<F>): Promise<SelectFields<User, F> | undefined> {
+	async findFirst<F extends string>(params: FindFirstReadParams<F>): Promise<SelectFields<UserRow, F> | undefined> {
 		return await selectFirstWithFields(users, params);
 	},
 };

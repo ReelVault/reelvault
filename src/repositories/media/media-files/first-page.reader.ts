@@ -3,7 +3,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildOrderBy, buildWhereConditions, resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
-import { mediaFileQueryMap, mediaFiles } from "@/repositories/media/media-files.utils";
+import { mediaFileQueryMap, mediaFiles, toWireMediaFileWithRelations } from "@/repositories/media/media-files.utils";
 import { loadRelations } from "./queries.reader";
 
 /**
@@ -34,7 +34,7 @@ export async function findFirstPageByMetadataId(
 		const rel = related.get(item.id);
 		if (!rel) continue;
 
-		results.push({ ...item, ...rel });
+		results.push(toWireMediaFileWithRelations({ ...item, ...rel }));
 	}
 
 	return { data: results, hasMore: rows.length > limit };

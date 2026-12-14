@@ -95,7 +95,15 @@ class CollectionsService extends DictionaryCrudService<
 				(image) => image.id,
 			);
 
-			return posterImages.map((poster) => ({ imageType: "poster", data: imagesById.get(poster.imageId) ?? null }));
+			return posterImages.map((poster) => {
+				const image = imagesById.get(poster.imageId);
+				let data: Image | null = null;
+				if (image) {
+					data = { ...image, createdAt: image.createdAt.toISOString(), updatedAt: image.updatedAt.toISOString() };
+				}
+
+				return { imageType: "poster", data };
+			});
 		});
 	}
 

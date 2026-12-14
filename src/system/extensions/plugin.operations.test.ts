@@ -133,7 +133,7 @@ test("wraps execution with around handlers nested in reverse priority order", as
 			order.push(`outer:${value.q}`);
 			const result = await next();
 
-			return { ...result, total: result.total + 1 };
+			return { ...result, total: (result.total ?? 0) + 1 };
 		},
 	});
 	bus.register({
@@ -145,7 +145,7 @@ test("wraps execution with around handlers nested in reverse priority order", as
 			order.push(`inner:${value.q}`);
 			const result = await next();
 
-			return { ...result, total: result.total + 10 };
+			return { ...result, total: (result.total ?? 0) + 10 };
 		},
 	});
 
@@ -364,7 +364,7 @@ test("an after replacement becomes the next handler's frozen output and cannot c
 	const bus = new PluginOperationBus();
 	const coreOutput: UniversalSearchResponse = { ...output };
 	const replacement: UniversalSearchResponse = { ...output, total: 42 };
-	const seenTotals: number[] = [];
+	const seenTotals: Array<number | null> = [];
 	// After handlers run in reverse priority order, so the handler registered
 	// with the higher priority value produces the replacement the other reads.
 	bus.register({

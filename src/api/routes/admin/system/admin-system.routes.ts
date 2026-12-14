@@ -11,8 +11,7 @@ import {
 	MaintenanceStatusSchema,
 	NotificationWebhookSchema,
 	OperationQueuedResponseSchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 	UpdateNotificationWebhookBodySchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
@@ -71,7 +70,7 @@ const ImageCachePurgePreviewSchema = t.Object({
 export const adminSystemRoutes = adminShell()
 	.model({
 		"admin.stats": AdminStatsSchema,
-		"admin.audit": PaginatedResponseSchema(ProjectedResponseSchema(AdminAuditEntrySchema)),
+		"admin.audit": PageResponseSchema(AdminAuditEntrySchema),
 		"admin.filesystemBrowse": AdminFilesystemBrowseSchema,
 	})
 	.get(

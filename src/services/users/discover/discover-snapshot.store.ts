@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type DiscoverResponse, DiscoverResponseSchema } from "@reelvault/sdk/common";
+import { FormatRegistry } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
@@ -22,6 +23,10 @@ import {
 	type DiscoverSnapshot,
 	type DiscoverSnapshotFile,
 } from "./discover-snapshot.types";
+
+// The SDK wire-timestamp format, registered for raw `Value.Check` calls outside Elysia.
+const WIRE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+FormatRegistry.Set("date-time", (value: string) => WIRE_TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value)));
 
 const DATE_TAG = "__rvDiscoverDate";
 /** A serialized view occupies roughly three times its JSON bytes once parsed into objects and Dates. */

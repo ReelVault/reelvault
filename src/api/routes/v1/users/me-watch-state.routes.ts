@@ -15,7 +15,7 @@ export const meWatchStateRoutes = new Elysia({ prefix: "/me", tags: ["My Profile
 	.post(
 		"/watched-history/bulk-create",
 		async ({ body, user, profile }) => {
-			await assertRouteMediaAccessMany({ user, profile }, body.mediaFileIds);
+			await assertRouteMediaAccessMany({ user, profile }, body.ids);
 
 			return await playbackProgressService.setWatchStateBulk({ ...body, watched: true }, requireProfileId(profile));
 		},
@@ -34,7 +34,7 @@ export const meWatchStateRoutes = new Elysia({ prefix: "/me", tags: ["My Profile
 	.post(
 		"/watched-history/bulk-delete",
 		async ({ body, user, profile }) => {
-			await assertRouteMediaAccessMany({ user, profile }, body.mediaFileIds);
+			await assertRouteMediaAccessMany({ user, profile }, body.ids);
 
 			return await playbackProgressService.setWatchStateBulk({ ...body, watched: false }, requireProfileId(profile));
 		},

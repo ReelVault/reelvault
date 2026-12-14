@@ -102,13 +102,17 @@ async function seriesDelayReply(response: Response, parts: RequestParts): Promis
 	return jsonResponse({ metadataId: param(parts, "metadataId"), subtitleDelayMs: preferences.subtitleDelayMs ?? 0 });
 }
 
-/** 1.6 toggled the watchlist in one call; 1.7 sets and clears it, so the current membership decides. */
+/** 1.6 toggled the watchlist in one call; the default list is set and cleared, so the current membership decides. */
 async function toggleWatchlist(request: Request, parts: RequestParts, dispatch: Dispatch): Promise<Response> {
-	const path = `/me/watchlist/${enc(stringField(parts.body, "metadataId"))}`;
+	const metadataId = stringField(parts.body, "metadataId");
+	const path = `/me/playlists/default/items/${enc(metadataId)}`;
 	const current = await dispatch(targetRequest(request, { method: "GET", path }, NO_BYTES, { parseAnswer: true }));
 	if (!current.ok) return current;
-	const wasOnList = (await jsonOf(current)).inWatchlist === true;
-	const changed = await dispatch(targetRequest(request, { method: wasOnList ? "DELETE" : "PUT", path }, NO_BYTES, { parseAnswer: true }));
+	const wasOnList = (await jsonOf(current)).inDefaultList === true;
+	const target = wasOnList
+		? ({ method: "DELETE", path } as const)
+		: ({ method: "POST", path: "/me/playlists/default/items", body: { metadataId } } as const);
+	const changed = await dispatch(targetRequest(request, target, NO_BYTES, { parseAnswer: true }));
 
 	return changed.ok ? jsonResponse({ added: !wasOnList }) : changed;
 }
@@ -181,7 +185,17 @@ async function bulkRefreshImagesLegacy(request: Request, parts: RequestParts, di
 		request.signal,
 	);
 
-	return jsonResponse(result);
+	// 1.6 reported each title as `{ id, ok, code? }`; the service now answers the bulk envelope.
+	const results: unknown[] = [];
+	for (const row of result.results) {
+		results.push({
+			id: row.id,
+			ok: row.status === "ok",
+			...(typeof row.code === "string" ? { code: row.code } : {}),
+		});
+	}
+
+	return jsonResponse({ results });
 }
 
 /**
@@ -215,7 +229,7 @@ export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 		method: "GET",
 		from: "/me/watchlist/statuses",
 		to: (p) => ({ method: "GET", path: "/metadata", query: stateQuery(p.query) }),
-		reply: statusesReply((metadataId, state) => ({ metadataId, inWatchlist: state.inWatchlist === true })),
+		reply: statusesReply((metadataId, state) => ({ metadataId, inWatchlist: state.inDefaultList === true })),
 	},
 	{ method: "GET", from: "/metadata/statuses", to: () => ({ method: "GET", path: "/metadata/filter-options" }), reply: statusStringsReply },
 	{

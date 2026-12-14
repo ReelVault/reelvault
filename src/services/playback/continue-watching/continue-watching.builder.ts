@@ -30,7 +30,7 @@ export interface ContinueWatchingOptions {
 	ratingFilter?: ((metadataId: string) => boolean) | undefined;
 }
 
-type ContinueCandidate = ContinueWatchingItem & { updatedAt: Date; addedAt: number };
+type ContinueCandidate = ContinueWatchingItem & { updatedAt: Date; addedAt: number; pinned: boolean };
 
 type ProgressRow = ContinueWatchingData["progressRows"][0];
 type MetadataRow = ContinueWatchingData["metadataList"][0];
@@ -40,7 +40,7 @@ type MediaFileRow = ContinueWatchingData["mediaFiles"][0];
 
 interface CandidateContext {
 	backdropId: string | null;
-	backdropUpdatedAt: Date | null;
+	backdropUpdatedAt: string | null;
 	addedAt: number;
 	pinned: boolean;
 }
@@ -395,7 +395,7 @@ function candidateFor(
 	const backdrop = indexes.backdropByMetadataId.get(metadataId) ?? null;
 	const ctx: CandidateContext = {
 		backdropId: backdrop?.imageId ?? null,
-		backdropUpdatedAt: backdrop?.updatedAt ?? null,
+		backdropUpdatedAt: backdrop?.updatedAt.toISOString() ?? null,
 		addedAt: meta.addedAt?.getTime() ?? 0,
 		pinned: indexes.pinned.has(metadataId),
 	};
@@ -434,5 +434,5 @@ export function buildContinueWatching(
 
 	const clampedLimit = clamp(limit, 1, CONTINUE_WATCHING_PROBE_LIMIT);
 
-	return selected.slice(0, clampedLimit).map(({ updatedAt: _, addedAt: __, ...item }) => item);
+	return selected.slice(0, clampedLimit).map(({ pinned: _pinned, updatedAt: _, addedAt: __, ...item }) => item);
 }

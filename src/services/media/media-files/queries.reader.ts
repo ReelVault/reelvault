@@ -5,7 +5,8 @@ import type {
 	MediaFileSorting,
 	MediaFileWithRelation,
 	MediaMarker,
-	PaginatedResponse,
+	Metadata,
+	Page,
 	PaginationQuery,
 	PlaybackArtifact,
 	SelectFields,
@@ -14,7 +15,8 @@ import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-or
 import { type PublicMediaChapter, toPublicChapters } from "@/integrations/drizzle-orm/utils/media-chapter.mapper";
 import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.mapper";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
-import { mediaRepository, type PlaybackContext } from "@/repositories/media/media-files/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { toWireMediaFileWithRelations } from "@/repositories/media/media-files.utils";
 import { type MediaMarkerListQuery, mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
@@ -52,7 +54,7 @@ export async function getAll<F extends string>(
 	query?: PaginationQuery & FieldsQuery<F> & MediaFileFilters & MediaFileSorting,
 	viewerProfileId?: string,
 	included?: ReadonlySet<string>,
-): Promise<PaginatedResponse<SelectFields<MediaFileWithRelation, F>>> {
+): Promise<Page<SelectFields<MediaFileWithRelation, F>>> {
 	return await runSafely(mediaFilesLog, "getAll", async () => {
 		// Set after the client's query is spread in, so a `contentRatingPolicy` key sent by a client is replaced, never read.
 		const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
@@ -116,7 +118,7 @@ export async function getById<F extends string>(
 /** Playback view payload: the file, its markers and chapters, its root metadata row and its episode, read in one statement. */
 export interface PlaybackContextData {
 	mediaFile: MediaFileWithRelation;
-	metadata: PlaybackContext["metadata"];
+	metadata: Metadata | undefined;
 	episode: EpisodeWithRelations | undefined;
 	markers: MediaMarker[];
 	chapters: PublicMediaChapter[];
@@ -128,10 +130,33 @@ export async function getPlaybackContext(mediaFileId: string): Promise<PlaybackC
 		const context = await mediaRepository.findPlaybackContext(mediaFileId);
 		assertFound(context, "MediaFile", mediaFileId);
 
+		let metadata: Metadata | undefined;
+		if (context.metadata) {
+			metadata = {
+				...context.metadata,
+				createdAt: context.metadata.createdAt.toISOString(),
+				updatedAt: context.metadata.updatedAt.toISOString(),
+			};
+		}
+
+		let episode: EpisodeWithRelations | undefined;
+		if (context.episode) {
+			episode = {
+				...context.episode,
+				createdAt: context.episode.createdAt.toISOString(),
+				updatedAt: context.episode.updatedAt.toISOString(),
+				mediaFiles: context.episode.mediaFiles.map((file) => ({
+					...file,
+					createdAt: file.createdAt.toISOString(),
+					updatedAt: file.updatedAt.toISOString(),
+				})),
+			};
+		}
+
 		return {
-			mediaFile: context.mediaFile,
-			metadata: context.metadata,
-			episode: context.episode,
+			mediaFile: toWireMediaFileWithRelations(context.mediaFile),
+			metadata,
+			episode,
 			markers: context.markers.map((item) => toPublicMarker(item)),
 			chapters: toPublicChapters(context.chapters),
 		};

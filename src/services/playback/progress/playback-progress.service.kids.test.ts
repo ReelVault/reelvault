@@ -45,7 +45,7 @@ afterEach(clearPolicyState);
 test.each(RESTRICTED_PROFILE_IDS)("%s cannot mark a title above its ceiling watched", async (profileId) => {
 	const fileId = await mediaFileIdOf("movie-r");
 
-	await expect(createService().setWatchStateBulk({ mediaFileIds: [fileId], watched: true }, profileId)).rejects.toMatchObject({
+	await expect(createService().setWatchStateBulk({ ids: [fileId], watched: true }, profileId)).rejects.toMatchObject({
 		category: "not_found",
 		code: "entity.not_found",
 		params: { entityType: "Metadata", entityId: "movie-r" },
@@ -59,7 +59,7 @@ test("a batch naming one title above the ceiling leaves the allowed title unwrit
 	const [allowedFileId, blockedFileId] = await Promise.all([mediaFileIdOf("movie-g"), mediaFileIdOf("movie-r")]);
 
 	await expect(
-		createService().setWatchStateBulk({ mediaFileIds: [allowedFileId, blockedFileId], watched: true }, "profile-kids"),
+		createService().setWatchStateBulk({ ids: [allowedFileId, blockedFileId], watched: true }, "profile-kids"),
 	).rejects.toMatchObject({ code: "entity.not_found", params: { entityType: "Metadata", entityId: "movie-r" } });
 
 	expect(await selectPlaybackProgress(client())).toEqual([]);
@@ -69,7 +69,7 @@ test("a batch naming one title above the ceiling leaves the allowed title unwrit
 test("an unrestricted profile marks a title above any ceiling watched", async () => {
 	const fileId = await mediaFileIdOf("movie-r");
 
-	await expect(createService().setWatchStateBulk({ mediaFileIds: [fileId], watched: true }, "profile-adult")).resolves.toEqual({
+	await expect(createService().setWatchStateBulk({ ids: [fileId], watched: true }, "profile-adult")).resolves.toEqual({
 		updated: 1,
 	});
 
@@ -91,7 +91,7 @@ test("a restricted profile still marks a title above its ceiling unwatched", asy
 		completed: false,
 	});
 
-	await expect(createService().setWatchStateBulk({ mediaFileIds: [fileId], watched: false }, "profile-kids")).resolves.toEqual({
+	await expect(createService().setWatchStateBulk({ ids: [fileId], watched: false }, "profile-kids")).resolves.toEqual({
 		updated: 1,
 	});
 

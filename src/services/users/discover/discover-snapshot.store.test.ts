@@ -67,9 +67,9 @@ function snapshotEnvelopeDateReplacer(this: Record<string, unknown>, key: string
 }
 
 describe("DiscoverSnapshotStore", () => {
-	test("round-trips a full view and keeps Date values as Dates", async () => {
+	test("round-trips a full view and keeps timestamp strings intact", async () => {
 		const view = await buildDiscoverFullView("profile-1");
-		const createdAt = new Date("2026-01-02T03:04:05.000Z");
+		const createdAt = "2026-01-02T03:04:05.000Z";
 		const withDates = {
 			...view,
 			recentlyAddedMovies: view.recentlyAddedMovies.map((item) => ({ ...item, createdAt })),
@@ -78,14 +78,13 @@ describe("DiscoverSnapshotStore", () => {
 
 		const reloaded = await new DiscoverSnapshotStore(() => directory).get("profile-1");
 		expect(reloaded?.view.recentlyAddedMovies.map((item) => item.id)).toEqual(["meta-a"]);
-		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt).toBeInstanceOf(Date);
-		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt?.toISOString()).toBe("2026-01-02T03:04:05.000Z");
+		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt).toBe("2026-01-02T03:04:05.000Z");
 		expect(reloaded?.stale).toBe(false);
 	});
 
-	test("writes envelope bytes identical to the stringified envelope and reads them back with Dates intact", async () => {
+	test("writes envelope bytes identical to the stringified envelope and reads them back intact", async () => {
 		const view = await buildDiscoverFullView("profile-1");
-		const createdAt = new Date("2026-01-02T03:04:05.000Z");
+		const createdAt = "2026-01-02T03:04:05.000Z";
 		const withDates = {
 			...view,
 			recentlyAddedMovies: view.recentlyAddedMovies.map((item) => ({ ...item, createdAt })),
@@ -112,8 +111,7 @@ describe("DiscoverSnapshotStore", () => {
 		const coldStore = new DiscoverSnapshotStore(() => directory);
 		const reloaded = await coldStore.get("profile-1");
 		expect(reloaded?.view.recentlyAddedMovies.map((item) => item.id)).toEqual(["meta-a"]);
-		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt).toBeInstanceOf(Date);
-		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt?.toISOString()).toBe("2026-01-02T03:04:05.000Z");
+		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt).toBe("2026-01-02T03:04:05.000Z");
 		expect(reloaded?.generatedAt).toBe(generatedAt);
 		expect(reloaded?.stale).toBe(false);
 

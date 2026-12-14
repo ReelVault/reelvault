@@ -1,9 +1,11 @@
-import type { UserRatingFilters, UserRatingSorting } from "@reelvault/sdk/common";
+import type { FieldsQuery, PaginationQuery, SelectFields, UserRating, UserRatingFilters, UserRatingSorting } from "@reelvault/sdk/common";
 import { and, eq } from "drizzle-orm";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
-import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
+import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 
 const userRatings = defineTableAccess("userRatings", {
@@ -44,11 +46,29 @@ const overrides = {
 		return result;
 	},
 
-	findPage: definePagedFind({
-		access: userRatings,
-		queryMap: userRatingQueryMap,
-		findMany: (params) => userRatings.findMany(params),
-	}),
+	/** Serializes a stored rating row's timestamps into its SDK DTO shape. */
+	async findPage<F extends string>(
+		query?: PaginationQuery & FieldsQuery<F> & UserRatingFilters & UserRatingSorting,
+	): Promise<DefinedPage<SelectFields<UserRating, F>>> {
+		const page = await findPageWithQueryMap({
+			access: userRatings,
+			queryMap: userRatingQueryMap,
+			query,
+			findMany: async (params) => {
+				const { fields: _fields, ...rest } = params;
+				const rows = await userRatings.findMany(rest);
+
+				return rows.map((row) => ({
+					...row,
+					createdAt: row.createdAt.toISOString(),
+					updatedAt: row.updatedAt.toISOString(),
+				}));
+			},
+		});
+		const fields = parseFields({ fields: query?.fields });
+
+		return { ...page, data: page.data.map((row) => applyFields<UserRating, F>(row, fields)) };
+	},
 
 	async deleteForProfileMetadata({ profileId, metadataId, tx }: { profileId: string; metadataId: string; tx?: DatabaseTransaction }) {
 		await getUserRatingsRepository().delete({

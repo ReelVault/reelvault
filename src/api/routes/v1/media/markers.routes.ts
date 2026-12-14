@@ -1,4 +1,4 @@
-import { MarkerImportResultSchema, MediaMarkerFiltersSchema, MediaMarkerSchema, PaginatedResponseSchema } from "@reelvault/sdk/common";
+import { MarkerImportResultSchema, MediaMarkerFiltersSchema, MediaMarkerSchema, PageResponseSchema } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -59,7 +59,7 @@ export const markersRoutes = new Elysia({
 				t.Object({ page: t.Optional(t.Integer({ minimum: 1 })), limit: t.Optional(ClampedNumeric(1, 1000)) }),
 				MediaMarkerFiltersSchema,
 			]),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: PaginatedResponseSchema(MediaMarkerSchema) },
+			response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(MediaMarkerSchema) },
 			detail: {
 				description:
 					"List timeline markers across all media files (admin). `type`, `source` and `q` filter and `limit` sets the page size and `page` picks the page; the filters run in the database query.",

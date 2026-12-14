@@ -634,11 +634,11 @@ function movieTitleRequest(id: string, profileId = "profile-1"): Request {
 }
 
 const MANAGEMENT_DENIED = {
-	edit: { allowed: false, reason: "permission.denied" },
-	delete: { allowed: false, reason: "permission.denied" },
-	refresh: { allowed: false, reason: "permission.denied" },
-	identify: { allowed: false, reason: "permission.denied" },
-	manage: { allowed: false, reason: "permission.denied" },
+	edit: { allowed: false, code: "permission.denied" },
+	delete: { allowed: false, code: "permission.denied" },
+	refresh: { allowed: false, code: "permission.denied" },
+	identify: { allowed: false, code: "permission.denied" },
+	manage: { allowed: false, code: "permission.denied" },
 };
 
 test("a single title without media files refuses playback and download in its actions", async () => {
@@ -651,8 +651,8 @@ test("a single title without media files refuses playback and download in its ac
 	const body = (await response.json()) as { id: string; actions?: unknown };
 	expect(body.id).toBe("movie-none");
 	expect(body.actions).toEqual({
-		play: { allowed: false, reason: "play.no_files" },
-		download: { allowed: false, reason: "download.no_files" },
+		play: { allowed: false, code: "play.no_files" },
+		download: { allowed: false, code: "download.no_files" },
 		...MANAGEMENT_DENIED,
 	});
 });
@@ -667,8 +667,8 @@ test("a single title with one disabled file reports its actions as unavailable",
 	const body = (await response.json()) as { id: string; actions?: unknown };
 	expect(body.id).toBe("movie-one-disabled");
 	expect(body.actions).toEqual({
-		play: { allowed: false, reason: "play.unavailable" },
-		download: { allowed: false, reason: "download.unavailable" },
+		play: { allowed: false, code: "play.unavailable" },
+		download: { allowed: false, code: "download.unavailable" },
 		...MANAGEMENT_DENIED,
 	});
 });
@@ -702,8 +702,8 @@ test("a single title with every file disabled reports its actions as unavailable
 	const body = (await response.json()) as { id: string; actions?: unknown };
 	expect(body.id).toBe("movie-all-disabled");
 	expect(body.actions).toEqual({
-		play: { allowed: false, reason: "play.unavailable" },
-		download: { allowed: false, reason: "download.unavailable" },
+		play: { allowed: false, code: "play.unavailable" },
+		download: { allowed: false, code: "download.unavailable" },
 		...MANAGEMENT_DENIED,
 	});
 });
@@ -721,13 +721,13 @@ test("the metadata list reports each title's actions from its own files when act
 	const actionsById = Object.fromEntries(body.data.map((row) => [row.id, row.actions]));
 	expect(actionsById).toEqual({
 		"list-none": {
-			play: { allowed: false, reason: "play.no_files" },
-			download: { allowed: false, reason: "download.no_files" },
+			play: { allowed: false, code: "play.no_files" },
+			download: { allowed: false, code: "download.no_files" },
 			...MANAGEMENT_DENIED,
 		},
 		"list-one-disabled": {
-			play: { allowed: false, reason: "play.unavailable" },
-			download: { allowed: false, reason: "download.unavailable" },
+			play: { allowed: false, code: "play.unavailable" },
+			download: { allowed: false, code: "download.unavailable" },
 			...MANAGEMENT_DENIED,
 		},
 		"list-mixed": {
@@ -750,8 +750,8 @@ test("a single title refuses playback and download in its actions until a profil
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as { id: string; actions?: unknown };
 	expect(body.actions).toEqual({
-		play: { allowed: false, reason: "play.profile_required" },
-		download: { allowed: false, reason: "download.profile_required" },
+		play: { allowed: false, code: "play.profile_required" },
+		download: { allowed: false, code: "download.profile_required" },
 		...MANAGEMENT_DENIED,
 	});
 });
@@ -764,8 +764,8 @@ test("a single title refuses playback and download in its actions for an unknown
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as { id: string; actions?: unknown };
 	expect(body.actions).toEqual({
-		play: { allowed: false, reason: "play.profile_required" },
-		download: { allowed: false, reason: "download.profile_required" },
+		play: { allowed: false, code: "play.profile_required" },
+		download: { allowed: false, code: "download.profile_required" },
 		...MANAGEMENT_DENIED,
 	});
 });

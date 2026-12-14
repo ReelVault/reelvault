@@ -1,4 +1,3 @@
-import { ProjectedResponseSchema } from "@reelvault/sdk";
 import {
 	DiscoverListQuerySchema,
 	type DiscoverSection,
@@ -98,8 +97,8 @@ export const discoverRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"discover.titles.response": ProjectedResponseSchema(DiscoverTitlesSchema),
-		"discover.top10.response": ProjectedResponseSchema(Top10ResponseSchema),
+		"discover.titles.response": DiscoverTitlesSchema,
+		"discover.top10.response": Top10ResponseSchema,
 	})
 	.guard({ auth: true, profileRequired: true })
 	.get(

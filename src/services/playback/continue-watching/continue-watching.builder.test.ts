@@ -881,7 +881,6 @@ describe("continue watching builder: server-side sorting", () => {
 		const items = buildContinueWatching(sortedMovies(), 12);
 
 		expect(ids(items)).toEqual(["meta-c", "meta-b", "meta-a"]);
-		expect(items.map((item) => item.pinned)).toEqual([false, false, false]);
 	});
 
 	test("sorts titles alphabetically in ascending and descending order", () => {
@@ -917,11 +916,10 @@ describe("continue watching builder: server-side sorting", () => {
 		]);
 	});
 
-	test("lists pinned titles first and marks only those titles as pinned", () => {
+	test("lists pinned titles first", () => {
 		const items = buildContinueWatching(sortedMovies(), 12, 0, { pinnedIds: ["meta-a"] });
 
 		expect(ids(items)).toEqual(["meta-a", "meta-c", "meta-b"]);
-		expect(items.map((item) => item.pinned)).toEqual([true, false, false]);
 	});
 
 	test("sorts within the pinned group by the requested key", () => {
@@ -1004,8 +1002,7 @@ describe("continue watching builder: dismissed titles", () => {
 		});
 
 		expect(ids(items)).toEqual(["meta-c", "meta-a", "meta-b"]);
-		expect(items[0]).toMatchObject({ pinned: true, dismissedAt: "2026-01-05T00:00:00.000Z" });
-		expect(items.map((item) => item.pinned)).toEqual([true, false, false]);
+		expect(items[0]).toMatchObject({ dismissedAt: "2026-01-05T00:00:00.000Z" });
 	});
 
 	test("applies the same limit after adding paused titles", () => {

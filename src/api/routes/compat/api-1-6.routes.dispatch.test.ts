@@ -305,7 +305,7 @@ test("a reshaped 1.6 body reaches its 1.7 route as the reshaped JSON", async () 
 	);
 
 	expect(firstInner().url).toBe("http://localhost/v1/me/downloads/bulk-cancel");
-	expect(new TextDecoder().decode(firstInner().body)).toBe('{"jobIds":["j1"]}');
+	expect(new TextDecoder().decode(firstInner().body)).toBe('{"ids":["j1"]}');
 });
 
 test("a 1.6 route that becomes a DELETE still forwards its JSON body", async () => {
@@ -471,9 +471,9 @@ const credentialedInner = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddlewa
 		)
 		.get("/me/notifications", () => ({ data: [{ id: "n-1" }], total: 2 }), { auth: true })
 		.get("/server/capabilities", ({ user }) => ({ capabilities: [] as string[], userId: user?.id ?? null }))
-		.put("/me/watchlist/:metadataId", ({ params, user }) => ({ id: params.metadataId, userId: user?.id ?? null }), {
+		.post("/me/playlists/default/items", ({ user }) => ({ id: "movie-1", userId: user?.id ?? null }), {
 			auth: true,
-			rateLimit: routeLimit("compat-watchlist-add", 2),
+			rateLimit: routeLimit("compat-default-list-add", 2),
 		}),
 );
 
@@ -569,9 +569,15 @@ describe("compat dispatch through the real auth and rate-limit middleware", () =
 
 		clearRateLimitBuckets();
 
-		const directFirst = await credentialedApp.handle(credentialedRequest("PUT", "/v1/me/watchlist/movie-1"));
-		const directSecond = await credentialedApp.handle(credentialedRequest("PUT", "/v1/me/watchlist/movie-1"));
-		const directThird = await credentialedApp.handle(credentialedRequest("PUT", "/v1/me/watchlist/movie-1"));
+		const directFirst = await credentialedApp.handle(
+			credentialedRequest("POST", "/v1/me/playlists/default/items", { metadataId: "movie-1" }),
+		);
+		const directSecond = await credentialedApp.handle(
+			credentialedRequest("POST", "/v1/me/playlists/default/items", { metadataId: "movie-1" }),
+		);
+		const directThird = await credentialedApp.handle(
+			credentialedRequest("POST", "/v1/me/playlists/default/items", { metadataId: "movie-1" }),
+		);
 
 		expect([directFirst.status, directSecond.status, directThird.status]).toEqual([200, 200, 429]);
 	});

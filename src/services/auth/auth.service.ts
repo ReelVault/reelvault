@@ -15,6 +15,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { wireAuthSession, wireAuthUserCreated } from "@/integrations/better-auth/better-auth.ports";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { afterSessionLogin, beforeSessionLogin, runBeforeUserRegister } from "@/services/auth/auth.hooks";
@@ -51,13 +52,13 @@ export function twoFactorEnforcementEnabled(): boolean {
  * window to enroll; after it, the account needs a configured second factor.
  * Nothing in the request can grant a per-user exemption.
  */
-export function assertTwoFactorLoginAllowed(user: Pick<User, "role" | "createdAt" | "twoFactorEnabled">): void {
+export function assertTwoFactorLoginAllowed(user: Pick<User, "role" | "twoFactorEnabled"> & { createdAt: Date | string }): void {
 	const mode = serverConfig.auth.twoFactorMode;
 	const required = mode === "all" || (mode === "admins" && user.role === "admin") || serverConfig.auth.enforceTwoFactor;
 	if (!required || user.twoFactorEnabled) return;
 
 	const graceDays = serverConfig.auth.twoFactorEnrollmentGraceDays;
-	const createdAt = user.createdAt instanceof Date ? user.createdAt.getTime() : Number.NaN;
+	const createdAt = new Date(user.createdAt).getTime();
 	const ageMs = Date.now() - createdAt;
 	if (graceDays > 0 && Number.isFinite(ageMs) && ageMs >= 0 && ageMs < graceDays * DAY) return;
 
@@ -74,7 +75,10 @@ export function registerAuthListeners(): void {
 	wireAuthUserCreated({
 		onUserCreated: async (user) => {
 			const name = await runBeforeProfileCreate({ userId: user.id, name: user.name });
-			await profilesRepository.insert({ values: { userId: user.id, name } });
+			const profile = await profilesRepository.createAndRead(user.id, { name });
+			if (!profile) throw new DomainError("internal", "Profile was not stored", { code: "profile.save_failed" });
+			// Every profile owns its system default list from the moment it exists.
+			await playlistsRepository.ensureDefaultForProfile(profile.id);
 		},
 	});
 	wireAuthSession({

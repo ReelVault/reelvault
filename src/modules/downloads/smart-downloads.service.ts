@@ -1,4 +1,4 @@
-import type { BulkRefreshItem } from "@reelvault/sdk/common";
+import type { BulkItemResult, BulkResult } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
@@ -9,7 +9,7 @@ import { loadDownloadsEnabledForPath } from "@/services/policies/library-policy.
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { toMap } from "@/utils/array/array.utils";
-import { assertFound, DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
+import { assertFound, bulkErrorCodeOf, DomainError } from "@/utils/errors/domain.errors";
 import { clamp } from "@/utils/math/math.utils";
 import { isNullish } from "@/utils/types/type.utils";
 import { planSmartDownloads, type SmartDownloadEpisode, type SmartDownloadPlan } from "./smart-downloads.planner";
@@ -113,21 +113,23 @@ export async function queueSmartDownloadsForProfile(
 	body: SmartDownloadBody,
 	assertAccess: (mediaFileId: string) => Promise<void>,
 	prepare: (mediaFileId: string, downloadsEnabledForPath?: (filePath: string) => boolean) => Promise<unknown>,
-): Promise<{ plan: SmartDownloadPlan; results: BulkRefreshItem[] }> {
+): Promise<BulkResult & { plan: SmartDownloadPlan }> {
 	const plan = await planSmartDownloadsForProfile(profileId, body);
 	// One library-policy load for the planned window; each prepare checks its path at its own turn.
 	const downloadsEnabledForPath = await loadDownloadsEnabledForPath(plan.queue.length > 0);
-	const results: BulkRefreshItem[] = [];
+	const results: BulkItemResult[] = [];
 	for (const item of plan.queue) {
 		try {
 			// awaits: sequential — access is checked before the download is prepared
 			await assertAccess(item.mediaFileId);
 			await prepare(item.mediaFileId, downloadsEnabledForPath);
-			results.push({ id: item.episodeId, ok: true });
+			results.push({ id: item.episodeId, status: "ok" });
 		} catch (error) {
-			results.push({ id: item.episodeId, ok: false, code: errorCodeOf(error, "downloads.queue_failed") });
+			results.push({ id: item.episodeId, status: "error", code: bulkErrorCodeOf(error, "downloads.queue_failed") });
 		}
 	}
 
-	return { plan, results };
+	const failed = results.filter((result) => result.status === "error").length;
+
+	return { dryRun: false, summary: { ok: results.length - failed, failed, skipped: 0 }, results, plan };
 }

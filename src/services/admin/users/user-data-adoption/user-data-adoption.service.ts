@@ -1,12 +1,13 @@
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
+import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
+import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profileStreamPrefsRepository } from "@/repositories/users/profiles/profile-stream-prefs.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
-import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalidation.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -178,18 +179,22 @@ async function writeRow(row: PreparedAdoptionRow, tx: DatabaseTransaction): Prom
 				tx,
 			});
 			return;
-		case "watchlist":
-			await watchlistRepository.insert({
-				values: {
-					id: Bun.randomUUIDv7(),
-					profileId,
-					metadataId: requiredString(row.values, "metadataId"),
-					createdAt: new Date(),
-					updatedAt: new Date(),
-				},
+		case "watchlist": {
+			// Adopted watchlist titles land on the target profile's system default list.
+			const playlist = await playlistsRepository.ensureDefaultForProfile(profileId, tx);
+			await playlistItemsRepository.insertManyIgnoringDuplicates(
+				[
+					{
+						playlistId: playlist.id,
+						metadataId: requiredString(row.values, "metadataId"),
+						position: await playlistItemsRepository.nextPosition(playlist.id, tx),
+						addedAt: new Date(),
+					},
+				],
 				tx,
-			});
+			);
 			return;
+		}
 		case "history": {
 			const now = new Date();
 			await watchedHistoryRepository.insertAdoptedViewing(

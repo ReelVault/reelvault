@@ -1,14 +1,12 @@
 import type { Logger } from "@reelvault/sdk";
-import type { FieldsQuery, PaginatedResponse, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
+import type { FieldsQuery, Page, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { invalidateCatalogLists } from "./catalog.utils";
 
 interface DictionaryReadRepository<TEntity, TFilters, TSorting> {
-	findPage<F extends string>(
-		query?: PaginationQuery & FieldsQuery<F> & TFilters & TSorting,
-	): Promise<PaginatedResponse<SelectFields<TEntity, F>>>;
+	findPage<F extends string>(query?: PaginationQuery & FieldsQuery<F> & TFilters & TSorting): Promise<Page<SelectFields<TEntity, F>>>;
 	findByIdForRead<F extends string>(id: string, query?: FieldsQuery<F>): Promise<SelectFields<TEntity, F> | undefined>;
 }
 
@@ -38,9 +36,7 @@ export abstract class DictionaryReadService<
 		this.repository = repository;
 	}
 
-	async getAll<F extends string>(
-		query?: PaginationQuery & FieldsQuery<F> & TFilters & TSorting,
-	): Promise<PaginatedResponse<SelectFields<TEntity, F>>> {
+	async getAll<F extends string>(query?: PaginationQuery & FieldsQuery<F> & TFilters & TSorting): Promise<Page<SelectFields<TEntity, F>>> {
 		return await runSafely(this, "getAll", () => this.repository.findPage(query));
 	}
 

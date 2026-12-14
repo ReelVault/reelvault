@@ -6,7 +6,8 @@ import type {
 	EpisodeWithRelations,
 	FieldsConfig,
 	FieldsQuery,
-	PaginatedResponse,
+	MediaFile,
+	Page,
 	PaginationQuery,
 	SelectFields,
 } from "@reelvault/sdk/common";
@@ -135,7 +136,7 @@ const overrides = {
 	async findPage<F extends string>(
 		query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & EpisodeFilters & EpisodeSorting,
 		options?: { includeMediaFiles?: boolean | undefined },
-	): Promise<PaginatedResponse<SelectFields<EpisodeWithRelations, F>>> {
+	): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
 		return await findPageWithQueryMap({
 			access: episodes,
 			queryMap: episodeQueryMap,
@@ -336,7 +337,12 @@ const overrides = {
 			const [row] = await preparedEpisodeWithMediaFiles(databaseFactory.getClient({ tx })).execute({ id: primaryId });
 			if (!row) return undefined;
 
-			return applyFields<EpisodeWithRelations, F>(parseEpisodeWithMediaFiles(row), fields);
+			const parsed = parseEpisodeWithMediaFiles(row);
+
+			return applyFields<EpisodeWithRelations, F>(
+				{ ...serializeFullEpisodeDates(parsed), mediaFiles: parsed.mediaFiles.map(toWireMediaFile) },
+				fields,
+			);
 		}
 
 		if (includeMediaFiles === false) {
@@ -379,6 +385,45 @@ function getEpisodesRepository() {
 	return episodesRepository;
 }
 
+type DbEpisodeRow = typeof schema.episodes.$inferSelect;
+type DbMediaFileRow = typeof schema.mediaFiles.$inferSelect;
+
+/** The stored media-file row fills the SDK media-file DTO: timestamps serialize to ISO. */
+function toWireMediaFile(file: DbMediaFileRow): MediaFile {
+	return { ...file, createdAt: toIsoTimestamp(file.createdAt), updatedAt: toIsoTimestamp(file.updatedAt) };
+}
+
+/** Serializes a full row's timestamps for the SDK DTO. */
+/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
+function toIsoTimestamp(value: unknown): string {
+	if (value instanceof Date) return value.toISOString();
+	if (typeof value === "string") return value;
+
+	return new Date(0).toISOString();
+}
+
+function serializeFullEpisodeDates<T extends { createdAt: Date; updatedAt: Date }>(
+	row: T,
+): Omit<T, "createdAt" | "updatedAt"> & { createdAt: string; updatedAt: string } {
+	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+}
+
+/** Serializes whichever of the row's timestamps the projection kept; absent keys stay absent. */
+function serializeEpisodeDates<T extends Partial<DbEpisodeRow>>(
+	row: T,
+): Omit<T, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string } {
+	const { createdAt, updatedAt, ...rest } = row;
+
+	const result: Omit<T, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string } = { ...rest };
+
+	if (createdAt instanceof Date) result.createdAt = createdAt.toISOString();
+	else if (typeof createdAt === "string") result.createdAt = createdAt;
+	if (updatedAt instanceof Date) result.updatedAt = updatedAt.toISOString();
+	else if (typeof updatedAt === "string") result.updatedAt = updatedAt;
+
+	return result;
+}
+
 /**
  * Shared episodes page loader for `findMany` and the paged `findPage`. On a
  * cursor page (`pageLimit` set, `limit` carrying the lookahead row) the raw
@@ -401,12 +446,20 @@ async function loadEpisodes<F extends string>({
 	const hasMore = pageLimit !== undefined && data.length > pageLimit;
 	const pageData = pageLimit === undefined ? data : data.slice(0, pageLimit);
 	if (includeMediaFiles === false || (fields?.fields.length && !includesField(fields, "mediaFiles"))) {
-		return { rows: pageData.map((item) => applyFieldsToPartialRow<EpisodeWithRelations, F>(item, fields)), hasMore };
+		return { rows: pageData.map((item) => applyFieldsToPartialRow<EpisodeWithRelations, F>(serializeEpisodeDates(item), fields)), hasMore };
 	}
 
 	const rows = await findManyWithMediaFiles(pageData, { fields, relation: "episodeId", tx });
 
-	return { rows: rows.map((item) => applyFields<EpisodeWithRelations, F>(item, fields)), hasMore };
+	return {
+		rows: rows.map((item) =>
+			applyFields<EpisodeWithRelations, F>(
+				{ ...serializeFullEpisodeDates(item), mediaFiles: item.mediaFiles.map(toWireMediaFile) },
+				fields,
+			),
+		),
+		hasMore,
+	};
 }
 
 /** Single-row projection shared by the `where`- and primary-id reads: attaches media files, then applies `fields`. */
@@ -417,11 +470,14 @@ async function projectWithMediaFiles<F extends string>(
 	if (!data) return undefined;
 
 	if (options.includeMediaFiles === false || (options.fields?.fields.length && !includesField(options.fields, "mediaFiles"))) {
-		return applyFieldsToPartialRow<EpisodeWithRelations, F>(data, options.fields);
+		return applyFieldsToPartialRow<EpisodeWithRelations, F>(serializeEpisodeDates(data), options.fields);
 	}
 
 	const row = await findFirstWithMediaFiles(data, { fields: options.fields, relation: "episodeId", tx: options.tx });
 	if (!row) return undefined;
 
-	return applyFields<EpisodeWithRelations, F>(row, options.fields);
+	return applyFields<EpisodeWithRelations, F>(
+		{ ...serializeFullEpisodeDates(row), mediaFiles: row.mediaFiles.map(toWireMediaFile) },
+		options.fields,
+	);
 }

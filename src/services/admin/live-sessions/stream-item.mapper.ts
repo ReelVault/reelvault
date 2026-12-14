@@ -150,7 +150,7 @@ function mediaItemFields(media: NonNullable<ReturnType<SessionMaps["mediaMap"]["
 		episodeNumber: media.episodeNumber ?? null,
 		episodeTitle: media.episodeTitle ?? null,
 		posterUrl: media.posterImageId ? `${serverConfig.security.imageRoutePrefix}${media.posterImageId}` : null,
-		posterUpdatedAt: media.posterImageUpdatedAt ?? null,
+		posterUpdatedAt: media.posterImageUpdatedAt?.toISOString() ?? null,
 		bitrateKbps: media.bitRate ? Math.round(media.bitRate / 1000) : null,
 	};
 }

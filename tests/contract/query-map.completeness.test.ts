@@ -18,8 +18,6 @@ import {
 	MetadataSortingSchema,
 	WatchedHistoryFiltersSchema,
 	WatchedHistorySortingSchema,
-	WatchlistFiltersSchema,
-	WatchlistSortingSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { adminAuditQueryMap } from "@/repositories/admin/admin-audit.repository";
@@ -32,7 +30,6 @@ import { downloadJobQueryMap } from "@/repositories/downloads/downloads.reposito
 import { mediaFileQueryMap } from "@/repositories/media/media-files.utils";
 import { adminUsersQueryMap } from "@/repositories/users/users.repository";
 import { watchedHistoryQueryMap } from "@/repositories/users/watched-history/listing.reader";
-import { watchlistQueryMap } from "@/repositories/users/watchlist.repository";
 import { workerJobQueryMap } from "@/repositories/workers/worker-jobs/intake.repository";
 import { checkQueryMapCompleteness } from "../helpers/filter-map.helper";
 
@@ -45,16 +42,6 @@ const AUDIT_CONTROLS = ["fields", "sortBy", "sortOrder"] as const;
  * until its handler arrives. Behavioral filter cases stay with their owners.
  */
 const maps = [
-	{
-		name: "watchlist",
-		check: () =>
-			checkQueryMapCompleteness({
-				filters: WatchlistFiltersSchema,
-				sorting: WatchlistSortingSchema,
-				queryMap: watchlistQueryMap,
-				internalFilters: ["contentRatingPolicy"],
-			}),
-	},
 	{
 		name: "watched history",
 		check: () =>

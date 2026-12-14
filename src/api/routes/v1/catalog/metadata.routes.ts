@@ -1,7 +1,8 @@
 import {
 	BulkDeleteBodySchema,
-	BulkDeleteResultSchema,
+	BulkResultSchema,
 	CreateMetadataSchema,
+	type DiscoverMetadata,
 	DiscoverMetadataSchema,
 	FacetResultsSchema,
 	type IncludeQuery,
@@ -18,7 +19,6 @@ import {
 	MetadataMergeBodySchema,
 	MetadataMergePreviewSchema,
 	MetadataMergeResultSchema,
-	MetadataPageFragmentSchema,
 	MetadataRefreshBodySchema,
 	MetadataSchema,
 	MetadataSortingSchema,
@@ -28,7 +28,7 @@ import {
 	MetadataStateSchema,
 	OperationQueuedResponseSchema,
 	PageResponseSchema,
-	ProjectedResponseSchema,
+	RelationPageSchema,
 	RematchMetadataSchema,
 	SelectMetadataImageCandidateSchema,
 	SuccessResponseSchema,
@@ -115,12 +115,10 @@ const MetadataByIdQuerySchema = t.Composite([
 ]);
 
 /** The by-id response: the SDK core-plus-includes shape, with media files in their owning route's technical form. */
-const MetadataByIdRouteResponseSchema = ProjectedResponseSchema(
-	t.Object({
-		...MetadataByIdResponseSchema.properties,
-		mediaFiles: t.Optional(MetadataPageFragmentSchema(MediaFileWithTechnicalStreamsSchema)),
-	}),
-);
+const MetadataByIdRouteResponseSchema = t.Object({
+	...MetadataByIdResponseSchema.properties,
+	mediaFiles: t.Optional(RelationPageSchema(MediaFileWithTechnicalStreamsSchema)),
+});
 
 /**
  * List filters plus the bounded facet list. The names themselves are checked by the
@@ -149,14 +147,14 @@ const MetadataListQuerySchema = t.Object({
 });
 
 /** Group counts travel with the page so the client never groups a full catalog list itself. */
-const MetadataListSchema = PageResponseSchema(ProjectedResponseSchema(DiscoverMetadataSchema));
+const MetadataListSchema = PageResponseSchema(DiscoverMetadataSchema);
 
 /** The list row: the SDK list item (core plus new-content fields, with its `state` fragment) wrapped as a page. */
-const MetadataListResponseSchema = PageResponseSchema(ProjectedResponseSchema(MetadataListItemSchema));
+const MetadataListResponseSchema = PageResponseSchema(MetadataListItemSchema);
 
 /** Similar titles ride their full row; only the profile's `state` is added on request. */
 const MetadataSimilarSchema = PageResponseSchema(
-	ProjectedResponseSchema(t.Composite([DiscoverMetadataSchema, t.Object({ state: t.Optional(MetadataStateSchema) })])),
+	t.Composite([DiscoverMetadataSchema, t.Object({ state: t.Optional(MetadataStateSchema) })]),
 );
 
 async function listMetadata(
@@ -195,8 +193,9 @@ export const metadataRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"metadata.schema": ProjectedResponseSchema(DiscoverMetadataSchema),
-		"metadata.by-id.schema": MetadataByIdRouteResponseSchema,
+		// Unsafe: Elysia's schema resolution collapses the SDK's map-built provider entity-type union to never.
+		"metadata.schema": t.Unsafe<DiscoverMetadata>(DiscoverMetadataSchema),
+		"metadata.by-id.schema": t.Unsafe<(typeof MetadataByIdRouteResponseSchema)["static"]>(MetadataByIdRouteResponseSchema),
 		"metadata.paginated.schema": MetadataListSchema,
 		"metadata.list.schema": MetadataListResponseSchema,
 		"metadata.similar.schema": MetadataSimilarSchema,
@@ -212,7 +211,7 @@ export const metadataRoutes = new Elysia({
 			operationId: "listMetadata",
 			summary: "List titles",
 			description:
-				"Retrieve a paginated list of metadata entries for movies and TV shows. Each row is the core title by default; `include` adds only its own fragment: `state` (the active profile's watchlist flag and watch status), `actions` (the actions the caller may run), `images` or `genres`. An unknown include value answers 400 `validation.invalid_include`. `q` is the existing FTS5 prefix/title search; `groupBy=decade|genre` returns whole-result group counts in `groups` and orders the page by group, and `foldersFirst=true` orders by library path before the requested sort.",
+				"Retrieve a paginated list of metadata entries for movies and TV shows. Each row is the core title by default; `include` adds only its own fragment: `state` (the active profile's default-list flag and watch status), `actions` (the actions the caller may run), `images` or `genres`. An unknown include value answers 400 `validation.invalid_include`. `q` is the existing FTS5 prefix/title search; `groupBy=decade|genre` returns whole-result group counts in `groups` and orders the page by group, and `foldersFirst=true` orders by library path before the requested sort.",
 		},
 	})
 	.get("/facets", async ({ query, profile }) => await metadataService.getFacets(query, profile?.id), {
@@ -307,11 +306,26 @@ export const metadataRoutes = new Elysia({
 				loadSimilar(),
 			]);
 
+			type SeasonRow = NonNullable<typeof seasonsPage>["data"][number];
+			let seasons:
+				| { data: Array<Omit<SeasonRow, "createdAt" | "updatedAt"> & { createdAt: string; updatedAt: string }>; hasMore: boolean }
+				| undefined;
+			if (seasonsPage !== undefined) {
+				seasons = {
+					data: seasonsPage.data.map((season) => ({
+						...season,
+						createdAt: season.createdAt.toISOString(),
+						updatedAt: season.updatedAt.toISOString(),
+					})),
+					hasMore: seasonsPage.hasMore,
+				};
+			}
+
 			let result = {
 				...base,
 				...(includes.has("collection") ? { collection: collection ?? null } : {}),
 				...(externalIds === undefined ? {} : { externalIds }),
-				...(seasonsPage === undefined ? {} : { seasons: { data: seasonsPage.data, hasMore: seasonsPage.hasMore } }),
+				...(seasons === undefined ? {} : { seasons }),
 				...(mediaFilesPage === undefined ? {} : { mediaFiles: { data: mediaFilesPage.data, hasMore: mediaFilesPage.hasMore } }),
 				...(similarPage === undefined ? {} : { similar: { data: similarPage.data, hasMore: similarPage.hasMore } }),
 			};
@@ -332,7 +346,7 @@ export const metadataRoutes = new Elysia({
 			...cached({ maxAge: 120, private: true }),
 			detail: {
 				description:
-					"Retrieve a specific metadata entry by its ID. The response is the core row by default; `fields` projects the core, and each relation arrives only through its `include` value: `state` (the active profile's watchlist flag, watch status and progress percent), `actions` (the actions the caller may run), `images`, `genres`, `companies`, `keywords`, `cast`, `collection`, `seasons`, `mediaFiles`, `similar` and `externalIds`. An unknown include value answers 400 `validation.invalid_include`.",
+					"Retrieve a specific metadata entry by its ID. The response is the core row by default; `fields` projects the core, and each relation arrives only through its `include` value: `state` (the active profile's default-list flag, watch status and progress percent), `actions` (the actions the caller may run), `images`, `genres`, `companies`, `keywords`, `cast`, `collection`, `seasons`, `mediaFiles`, `similar` and `externalIds`. An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)
@@ -449,7 +463,7 @@ export const metadataRoutes = new Elysia({
 			},
 			detail: {
 				description:
-					"With `dryRun: true`, report the files, episodes, provider ids, collections, ratings, watchlist, progress and history that would move and write nothing. Otherwise merge duplicate titles into this one in one transaction. Media files and their progress/history follow the target; duplicate episodes with conflicting numbering are refused. Provider ids, collections, ratings, watchlist and user ratings keep the target's value on collision. Empty sources are deleted and the counts are audited.",
+					"With `dryRun: true`, report the files, episodes, provider ids, collections, ratings, playlist items, progress and history that would move and write nothing. Otherwise merge duplicate titles into this one in one transaction. Media files and their progress/history follow the target; duplicate episodes with conflicting numbering are refused. Provider ids, collections, ratings, playlist items and user ratings keep the target's value on collision. Empty sources are deleted and the counts are audited.",
 			},
 		},
 	)
@@ -500,7 +514,7 @@ export const metadataRoutes = new Elysia({
 			adminOnly: true,
 			rateLimit: routeLimit("metadata-bulk-delete", 10),
 			body: BulkDeleteBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkDeleteResultSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkResultSchema },
 			detail: {
 				description: "Remove up to 50 titles in turn. A title is held back while a stream plays one of its files, unless force is set.",
 			},

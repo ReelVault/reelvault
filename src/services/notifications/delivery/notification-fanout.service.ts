@@ -356,7 +356,7 @@ export async function createUserNotificationFanout(
 	return inserted.created.length;
 }
 
-/** The distinct profiles behind a set of viewer and watchlist rows. */
+/** The distinct profiles behind a set of viewer and default-list rows. */
 export function collectRecipients(
 	items: Array<{ userId: string; profileId: string | null }>,
 ): Map<string, { userId: string; profileId: string }> {

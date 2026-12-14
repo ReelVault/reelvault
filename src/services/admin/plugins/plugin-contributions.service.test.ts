@@ -39,7 +39,7 @@ const declaredManifest: PluginManifest = {
 	apiVersion: 2,
 	contributes: {
 		routes: [{ method: "GET", path: "/status", access: "public" }],
-		events: ["media.created"],
+		events: ["media.file.discovered"],
 		jobs: ["refresh"],
 		operations: [{ id: "search.query", phase: "before" }],
 		providers: [{ id: "catalog", kind: "metadata" }],
@@ -57,7 +57,7 @@ const loadedManifest: PluginManifest = {
 	apiVersion: 2,
 	contributes: {
 		routes: [{ method: "POST", path: "/sync", access: "admin" }],
-		events: ["media.created"],
+		events: ["media.file.discovered"],
 		jobs: ["refresh"],
 		operations: [{ id: "search.query", phase: "after" }],
 		providers: [{ id: "catalog", kind: "metadata" }],
@@ -80,7 +80,7 @@ test("reports the manifest's declared contributions with empty runtime lists whi
 	expect(await getPluginContributions(DECLARED_PLUGIN_ID)).toEqual({
 		declared: {
 			routes: [{ method: "GET", path: "/status", access: "public" }],
-			events: ["media.created"],
+			events: ["media.file.discovered"],
 			jobs: ["refresh"],
 			operations: [{ id: "search.query", phase: "before" }],
 			providers: [{ id: "catalog", kind: "metadata" }],
@@ -132,7 +132,7 @@ test("aggregates the live registrations and quota use of a loaded plugin", async
 
 	expect(view.declared).toEqual({
 		routes: [{ method: "POST", path: "/sync", access: "admin" }],
-		events: ["media.created"],
+		events: ["media.file.discovered"],
 		jobs: ["refresh"],
 		operations: [{ id: "search.query", phase: "after" }],
 		providers: [{ id: "catalog", kind: "metadata" }],

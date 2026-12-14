@@ -8,22 +8,43 @@ import {
 	insertMetadata,
 	insertMovies,
 	insertPlaybackProgress,
+	insertPlaylistItems,
+	insertPlaylists,
 	insertProfiles,
 	insertProviders,
 	insertSeasons,
 	insertUserRatings,
 	insertVerifiedUser,
 	insertWatchedHistory,
-	insertWatchlist,
 	selectAdminAuditLogs,
 	selectMediaFiles,
 	selectMetadata,
+	selectPlaylistItems,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { mergeMetadataTitles, previewMetadataMerge } from "./metadata-merge.service";
 
 const db = useTestDatabase();
+
+/** One profile's system default list holding the given titles in order. */
+async function seedDefaultList(playlistId: string, profileId: string, metadataIds: readonly string[]): Promise<void> {
+	const when = new Date("2026-01-01T00:00:00Z");
+	await insertPlaylists(db.client(), {
+		id: playlistId,
+		profileId,
+		kind: "watchlist",
+		name: null,
+		description: null,
+		autoRemoveWatched: true,
+		createdAt: when,
+		updatedAt: when,
+	});
+	await insertPlaylistItems(
+		db.client(),
+		metadataIds.map((metadataId, index) => ({ id: `${playlistId}-item-${index}`, playlistId, metadataId, position: index, addedAt: when })),
+	);
+}
 
 async function seedMovies(): Promise<{ libraryId: string }> {
 	const [library] = await insertLibraries(db.client(), { name: "Films", type: "movies" });
@@ -99,11 +120,8 @@ test("preview reports the moves and collisions without writing anything", async 
 	await insertRating("target", "imdb", 8, 100);
 	await insertRating("source-a", "imdb", 7, 10);
 	await insertRating("source-b", "tmdb", 6, 20);
-	await insertWatchlist(db.client(), [
-		{ id: "w-target", profileId: "p1", metadataId: "target" },
-		{ id: "w-a", profileId: "p1", metadataId: "source-a" },
-		{ id: "w-b", profileId: "p2", metadataId: "source-b" },
-	]);
+	await seedDefaultList("list-p1", "p1", ["target", "source-a"]);
+	await seedDefaultList("list-p2", "p2", ["source-b"]);
 	await insertUserRatings(db.client(), [
 		{ id: "r-target", profileId: "p1", metadataId: "target", rating: 1 },
 		{ id: "r-a", profileId: "p1", metadataId: "source-a", rating: 2 },
@@ -133,8 +151,8 @@ test("preview reports the moves and collisions without writing anything", async 
 			collectionsSkipped: 1,
 			providerRatingsMoved: 1,
 			providerRatingsSkipped: 1,
-			watchlistMoved: 1,
-			watchlistSkipped: 1,
+			playlistItemsMoved: 1,
+			playlistItemsSkipped: 1,
 			userRatingsMoved: 1,
 			userRatingsSkipped: 1,
 			progressMoved: 2,
@@ -194,10 +212,7 @@ test("collisions keep the target's collection order, rating and profile rows", a
 		]);
 	await insertRating("target", "imdb", 8, 100);
 	await insertRating("source-a", "imdb", 2, 10);
-	await insertWatchlist(db.client(), [
-		{ id: "w-target", profileId: "p1", metadataId: "target" },
-		{ id: "w-a", profileId: "p1", metadataId: "source-a" },
-	]);
+	await seedDefaultList("list-p1", "p1", ["target", "source-a"]);
 	await insertUserRatings(db.client(), [
 		{ id: "r-target", profileId: "p1", metadataId: "target", rating: 1 },
 		{ id: "r-a", profileId: "p1", metadataId: "source-a", rating: 2 },
@@ -209,7 +224,7 @@ test("collisions keep the target's collection order, rating and profile rows", a
 		{ metadataId: "target", collectionId: shared, sortOrder: 0 },
 	]);
 	expect(await db.client().select().from(schema.metadataRatings)).toMatchObject([{ metadataId: "target", source: "imdb", value: 8 }]);
-	expect(await db.client().select().from(schema.watchlist)).toMatchObject([{ id: "w-target", profileId: "p1", metadataId: "target" }]);
+	expect(await selectPlaylistItems(db.client())).toMatchObject([{ playlistId: "list-p1", metadataId: "target", position: 0 }]);
 	expect(await db.client().select().from(schema.userRatings)).toMatchObject([
 		{ id: "r-target", profileId: "p1", metadataId: "target", rating: 1 },
 	]);
@@ -450,12 +465,8 @@ test("lists target-wins collisions in source order then field order", async () =
 	await insertRating("target", "imdb", 8, 100);
 	await insertRating("source-a", "imdb", 1, 10);
 	await insertRating("source-b", "tmdb", 2, 10);
-	await insertWatchlist(db.client(), [
-		{ id: "w-target", profileId: "p1", metadataId: "target" },
-		{ id: "w-a", profileId: "p1", metadataId: "source-a" },
-		{ id: "w-a2", profileId: "p2", metadataId: "source-a" },
-		{ id: "w-b", profileId: "p2", metadataId: "source-b" },
-	]);
+	await seedDefaultList("list-p1", "p1", ["target", "source-a"]);
+	await seedDefaultList("list-p2", "p2", ["source-a", "source-b"]);
 	await insertUserRatings(db.client(), [
 		{ id: "r-target", profileId: "p1", metadataId: "target", rating: 1 },
 		{ id: "r-a", profileId: "p1", metadataId: "source-a", rating: 2 },
@@ -466,10 +477,10 @@ test("lists target-wins collisions in source order then field order", async () =
 	expect(preview.conflicts).toEqual([
 		{ sourceId: "source-a", kind: "external_id", detail: "tmdb", resolution: "target_wins" },
 		{ sourceId: "source-a", kind: "provider_rating", detail: "imdb", resolution: "target_wins" },
-		{ sourceId: "source-a", kind: "watchlist", detail: "p1", resolution: "target_wins" },
+		{ sourceId: "source-a", kind: "playlist_item", detail: "list-p1", resolution: "target_wins" },
 		{ sourceId: "source-a", kind: "user_rating", detail: "p1", resolution: "target_wins" },
 		{ sourceId: "source-b", kind: "external_id", detail: "tmdb", resolution: "target_wins" },
-		{ sourceId: "source-b", kind: "watchlist", detail: "p2", resolution: "target_wins" },
+		{ sourceId: "source-b", kind: "playlist_item", detail: "list-p2", resolution: "target_wins" },
 	]);
 });
 

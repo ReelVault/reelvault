@@ -5,6 +5,7 @@ import {
 	assertPresent,
 	assertProfileId,
 	assertUserId,
+	bulkErrorCodeOf,
 	DomainError,
 	errorCodeOf,
 	isMissingFile,
@@ -89,6 +90,21 @@ describe("errorCodeOf", () => {
 
 	test("any other failure gets the fallback, never its message", () => {
 		expect(errorCodeOf(new Error("ffmpeg crashed at /media/secret.mkv"), "download.failed")).toBe("download.failed");
+	});
+});
+
+describe("bulkErrorCodeOf", () => {
+	test("a domain error keeps its code when the code is catalogued", () => {
+		const error = new DomainError("not_found", "Gone", { code: "person.not_found" });
+
+		expect(bulkErrorCodeOf(error, "download.failed")).toBe("person.not_found");
+	});
+
+	test("an uncatalogued domain code and any other failure take the fallback", () => {
+		const error = new DomainError("conflict", "busy", { code: "stream.session_busy" });
+
+		expect(bulkErrorCodeOf(error, "download.failed")).toBe("download.failed");
+		expect(bulkErrorCodeOf(new Error("ffmpeg crashed at /media/secret.mkv"), "download.failed")).toBe("download.failed");
 	});
 });
 

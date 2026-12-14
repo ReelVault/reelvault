@@ -14,6 +14,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { type SessionActivity, sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
@@ -427,6 +428,8 @@ class AdminUsersService {
 				...(body.avatarUrl ? { avatarUrl: body.avatarUrl } : {}),
 			});
 			assertFound(profile, "Profile", body.name);
+			// Every profile owns its system default list from the moment it exists.
+			await playlistsRepository.ensureDefaultForProfile(profile.id);
 			const created = toAdminUserProfile(profile);
 			pluginEventBus.publish("profile.created", { profileId: profile.id, userId });
 			recordAuditSafe(

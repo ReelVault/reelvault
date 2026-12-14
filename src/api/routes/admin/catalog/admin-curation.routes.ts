@@ -1,4 +1,5 @@
 import {
+	BulkResultSchemaWith,
 	CurationBlockBodySchema,
 	CurationBlockResultSchema,
 	CurationCandidatesQuerySchema,
@@ -7,14 +8,13 @@ import {
 	CurationFindingSchema,
 	CurationFindingsQuerySchema,
 	CurationIgnoreBodySchema,
-	CurationIgnoreResultSchema,
 	CurationImportBodySchema,
 	CurationImportResultSchema,
+	CurationItemResultSchema,
 	CurationMatchBodySchema,
 	CurationMatchResultSchema,
 	OperationQueuedResponseSchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 } from "@reelvault/sdk/common";
 import { LIBRARY_REFRESH_WINDOW_MS } from "@/api/api.constants";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -30,6 +30,9 @@ import {
 import { queueCurationAudit, queueCurationDecodeCheck } from "@/services/admin/curation/curation-runs.service";
 import { importFinding } from "@/services/admin/curation/import.service";
 
+/** The ignore outcome: the shared bulk envelope over curation items (the SDK names the match and block envelopes only). */
+const CurationIgnoreResultSchema = BulkResultSchemaWith(CurationItemResultSchema, {}, "CurationIgnoreResult");
+
 /**
  * The curation queue: one server-paged list of everything that needs an
  * administrator — files scans could not ingest, suspect metadata matches from the
@@ -41,7 +44,7 @@ export const adminCurationRoutes = adminShell()
 	.get("/curation/findings", async ({ query }) => await listFindings(query), {
 		rateLimit: routeLimit("admin-curation-findings", 120),
 		query: CurationFindingsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: PaginatedResponseSchema(ProjectedResponseSchema(CurationFindingSchema)) },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(CurationFindingSchema) },
 		detail: {
 			description:
 				"List curation findings with server-side paging, library/status/source/reason/blocked filters and a substring search over the file path and name. `status` defaults to active; `blocked` marks paths a curator excluded from future scans.",

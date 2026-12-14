@@ -384,13 +384,20 @@ export function buildUserRatingFilter(filter: ProfileScopedStatusFilter): SQL | 
 	return undefined;
 }
 
-/** Watchlist membership (or its absence) for the viewer profile only. */
-function buildWatchlistFilter(filter: ProfileScopedBooleanFilter): SQL {
+/** Default-list membership (or its absence) for the viewer profile only. */
+function buildDefaultListFilter(filter: ProfileScopedBooleanFilter): SQL {
 	const probe = databaseFactory
 		.getClient()
 		.select({ one: sql`1` })
-		.from(schema.watchlist)
-		.where(and(eq(schema.watchlist.metadataId, schema.metadata.id), eq(schema.watchlist.profileId, filter.profileId)));
+		.from(schema.playlistItems)
+		.innerJoin(schema.playlists, eq(schema.playlists.id, schema.playlistItems.playlistId))
+		.where(
+			and(
+				eq(schema.playlistItems.metadataId, schema.metadata.id),
+				eq(schema.playlists.profileId, filter.profileId),
+				eq(schema.playlists.kind, "watchlist"),
+			),
+		);
 
 	return filter.enabled ? exists(probe) : notExists(probe);
 }
@@ -523,12 +530,12 @@ export interface ContentRatingPolicyFilter {
 
 export type MetadataRepositoryFilters = Omit<
 	MetadataFilters,
-	"watchedStatus" | "userRating" | "watchlist" | "lastWatchedFrom" | "lastWatchedTo" | "genreIds" | "genreMode"
+	"watchedStatus" | "userRating" | "inDefaultList" | "lastWatchedFrom" | "lastWatchedTo" | "genreIds" | "genreMode"
 > & {
 	genreMode?: "any" | "all" | undefined;
 	watchedStatus?: ProfileScopedStatusFilter | undefined;
 	userRating?: ProfileScopedStatusFilter | undefined;
-	watchlist?: ProfileScopedBooleanFilter | undefined;
+	inDefaultList?: ProfileScopedBooleanFilter | undefined;
 	lastWatchedFrom?: ProfileScopedDateFilter | undefined;
 	lastWatchedTo?: ProfileScopedDateFilter | undefined;
 	genreIds?: string | RepositoryGenreFilter | undefined;
@@ -601,7 +608,7 @@ export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorti
 		ratingTo: (value: number) => buildRatingBound("to", value),
 		watchedStatus: (value: ProfileScopedStatusFilter) => buildWatchedStatusFilter(value),
 		userRating: (value: ProfileScopedStatusFilter) => buildUserRatingFilter(value),
-		watchlist: (value: ProfileScopedBooleanFilter) => buildWatchlistFilter(value),
+		inDefaultList: (value: ProfileScopedBooleanFilter) => buildDefaultListFilter(value),
 		lastWatchedFrom: (value: ProfileScopedDateFilter) => buildLastWatchedFilter(value, "from"),
 		lastWatchedTo: (value: ProfileScopedDateFilter) => buildLastWatchedFilter(value, "to"),
 		metadataIds: (value: string) => filterInArray(schema.metadata.id, parseCommaSeparated(value)),

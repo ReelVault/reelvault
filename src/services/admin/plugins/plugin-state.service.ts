@@ -1,4 +1,10 @@
-import type { Permission, PluginAdminStatus, PluginBulkStateBody, PluginBulkStateResult } from "@reelvault/sdk/common";
+import {
+	isErrorCode,
+	type Permission,
+	type PluginAdminStatus,
+	type PluginBulkStateBody,
+	type PluginBulkStateResult,
+} from "@reelvault/sdk/common";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { adminLog } from "@/services/admin/admin.logger";
 import { recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
@@ -33,16 +39,16 @@ export async function getPluginStatus(pluginId: string, permissions?: readonly P
 export async function setPluginsEnabled(body: PluginBulkStateBody, context?: AdminAuditContext): Promise<PluginBulkStateResult> {
 	return await runSafely(adminLog, "setPluginsEnabled", async () => {
 		const results: PluginBulkStateResult["results"] = [];
-		for (const pluginId of body.pluginIds) {
+		for (const pluginId of body.ids) {
 			try {
-				await pluginManager.setEnabled(pluginId, body.enabled);
-				results.push({ pluginId, ok: true });
+				await pluginManager.setEnabled(pluginId, body.patch.enabled);
+				results.push({ id: pluginId, status: "ok" });
 			} catch (error) {
 				results.push({
-					pluginId,
-					ok: false,
+					id: pluginId,
+					status: "error",
 					error: errorMessage(error),
-					...(error instanceof DomainError ? { errorCode: error.code } : {}),
+					...(error instanceof DomainError && isErrorCode(error.code) ? { code: error.code } : {}),
 				});
 			}
 		}
@@ -50,14 +56,16 @@ export async function setPluginsEnabled(body: PluginBulkStateBody, context?: Adm
 		recordUpdateAudit(adminLog.logger, {
 			resourceType: "plugins",
 			after: {
-				action: body.enabled ? "bulk_enable" : "bulk_disable",
-				pluginIds: body.pluginIds,
-				failed: results.filter((result) => !result.ok).map((result) => result.pluginId),
+				action: body.patch.enabled ? "bulk_enable" : "bulk_disable",
+				pluginIds: body.ids,
+				failed: results.filter((result) => result.status === "error").map((result) => result.id),
 			},
 			context,
 		});
 
-		return { results };
+		const failed = results.filter((result) => result.status === "error").length;
+
+		return { dryRun: false, summary: { ok: results.length - failed, failed, skipped: 0 }, results };
 	});
 }
 

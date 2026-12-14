@@ -1,8 +1,8 @@
-import type { BulkRefreshItem, Permission } from "@reelvault/sdk/common";
+import type { BulkItemResult, BulkResult, Permission } from "@reelvault/sdk/common";
 import { systemResourcesService } from "@/config/system-resources.service";
 import type { DownloadRow } from "@/repositories/downloads/downloads.repository";
 import { mapConcurrent } from "@/utils/async/promise.utils";
-import { DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
+import { bulkErrorCodeOf, DomainError } from "@/utils/errors/domain.errors";
 
 const MAX_BULK_DOWNLOADS = 50;
 
@@ -24,7 +24,7 @@ export async function runBulkDownloadAction(
 	targets: DownloadBulkTargets,
 	assertAccess: (mediaFileId: string) => Promise<void>,
 	permissions?: readonly Permission[],
-): Promise<{ results: BulkRefreshItem[] }> {
+): Promise<BulkResult> {
 	const action = body.action;
 	if (body.jobIds.length > MAX_BULK_DOWNLOADS) {
 		throw new DomainError("validation", "Too many downloads in one bulk request", {
@@ -36,7 +36,7 @@ export async function runBulkDownloadAction(
 	const results = await mapConcurrent(
 		[...new Set(body.jobIds)],
 		systemResourcesService.getIoConcurrency(),
-		async (jobId): Promise<BulkRefreshItem> => {
+		async (jobId): Promise<BulkItemResult> => {
 			try {
 				if (action === "cancel") await targets.cancelForProfile(jobId, profileId);
 				else if (action === "delete") await targets.deleteForProfile(jobId, profileId);
@@ -47,12 +47,14 @@ export async function runBulkDownloadAction(
 					await targets.retryForRow(row, permissions);
 				}
 
-				return { id: jobId, ok: true };
+				return { id: jobId, status: "ok" };
 			} catch (error) {
-				return { id: jobId, ok: false, code: errorCodeOf(error, "downloads.bulk_failed") };
+				return { id: jobId, status: "error", code: bulkErrorCodeOf(error, "downloads.bulk_failed") };
 			}
 		},
 	);
 
-	return { results };
+	const failed = results.filter((result) => result.status === "error").length;
+
+	return { dryRun: false, summary: { ok: results.length - failed, failed, skipped: 0 }, results };
 }

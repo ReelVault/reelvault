@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { insertMovieMediaFile } from "./media.fixture";
-import { insertMetadata, insertWatchedHistory, type TestClient } from "./rows.fixture";
+import { insertWatchedHistory, type TestClient } from "./rows.fixture";
 
 /**
  * One row past 21 pages of the old 500-row rating probe: its 22nd page starts at
@@ -17,42 +17,6 @@ export function chunksOf<T>(values: readonly T[], size = INSERT_CHUNK): T[][] {
 	for (let start = 0; start < values.length; start += size) chunks.push(values.slice(start, start + size));
 
 	return chunks;
-}
-
-export interface LargeMovieCatalog {
-	allMetadataIds: string[];
-	allowedMetadataIds: string[];
-}
-
-/**
- * Rated movies alternating PG (allowed by the Kids/Capped policies) and R.
- * Ids are `large-movie-<index>` and the even indexes are the allowed ones.
- */
-export async function insertLargeMovieCatalog(client: TestClient, size = LARGE_LIST_SIZE): Promise<LargeMovieCatalog> {
-	const allMetadataIds: string[] = [];
-	const allowedMetadataIds: string[] = [];
-
-	for (let start = 0; start < size; start += INSERT_CHUNK) {
-		const rows: Array<typeof schema.metadata.$inferInsert> = [];
-		for (let index = start; index < Math.min(size, start + INSERT_CHUNK); index++) {
-			const id = `large-movie-${index}`;
-			const allowed = index % 2 === 0;
-			allMetadataIds.push(id);
-			if (allowed) allowedMetadataIds.push(id);
-			rows.push({
-				id,
-				stableKey: id,
-				title: `Large Movie ${index}`,
-				type: "movie",
-				releaseDate: "2020-01-01",
-				contentRating: allowed ? "PG" : "R",
-			});
-		}
-
-		await insertMetadata(client, rows);
-	}
-
-	return { allMetadataIds, allowedMetadataIds };
 }
 
 /**

@@ -5,7 +5,7 @@ import type {
 	FieldsQuery,
 	MediaFileSorting,
 	MediaFileWithRelation,
-	PaginatedResponse,
+	Page,
 	PaginationQuery,
 	SelectFields,
 } from "@reelvault/sdk/common";
@@ -46,6 +46,7 @@ import {
 	relationProjections,
 	streamsGateAllows,
 	toSdkLibraryRelation,
+	toWireMediaFileWithRelations,
 } from "@/repositories/media/media-files.utils";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
 import { unique } from "@/utils/array/array.utils";
@@ -59,7 +60,7 @@ import { normalizePath } from "@/utils/filesystem/path.utils";
 export async function findPage<F extends string>(
 	query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & MediaFileQueryFilters & MediaFileSorting,
 	options?: { includeStreams?: boolean | undefined },
-): Promise<PaginatedResponse<SelectFields<MediaFileWithRelation, F>>> {
+): Promise<Page<SelectFields<MediaFileWithRelation, F>>> {
 	return await findPageWithQueryMap({
 		access: mediaFiles,
 		queryMap: mediaFileQueryMap,
@@ -112,7 +113,7 @@ export async function findMany<F extends string>({
 		const rel = related.get(item.id);
 		if (!rel) continue;
 
-		results.push(applyFields<MediaFileWithRelation, F>({ ...item, ...rel }, fields));
+		results.push(applyFields<MediaFileWithRelation, F>(toWireMediaFileWithRelations({ ...item, ...rel }), fields));
 	}
 
 	return results;
@@ -339,7 +340,7 @@ export async function findByPrimaryId<F extends string>({
 		const merged = row ? parseMediaFileWithRelations(row) : undefined;
 		if (!merged) return undefined;
 
-		return applyFields<MediaFileWithRelation, F>(merged, fields);
+		return applyFields<MediaFileWithRelation, F>(toWireMediaFileWithRelations(merged), fields);
 	}
 
 	const media = await mediaFiles.selectFirstById({ primaryId, tx });
@@ -358,7 +359,7 @@ async function applyRelations<F extends string>(
 	const relations = (await loadRelations([media], tx, fields, includeStreams)).get(media.id);
 	if (!relations) return undefined;
 
-	return applyFields<MediaFileWithRelation, F>({ ...media, ...relations }, fields);
+	return applyFields<MediaFileWithRelation, F>(toWireMediaFileWithRelations({ ...media, ...relations }), fields);
 }
 
 export async function findByFilePath<F extends string>({

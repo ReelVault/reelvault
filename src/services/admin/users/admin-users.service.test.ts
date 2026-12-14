@@ -537,9 +537,15 @@ describe("admin user sessions", () => {
 			{ id: "session-3", userId: "blocked-1", token: "token-3", expiresAt: new Date("2027-01-03T00:00:00Z") },
 		]);
 
-		const result = await revokeSessionsForAdministration({ userIds: ["user-1"] }, { headers: new Headers() });
+		const result = await revokeSessionsForAdministration({ ids: ["user-1"] }, { headers: new Headers() });
 
-		expect(result).toEqual({ matched: 1, affected: 1, results: [{ id: "user-1", status: "revoked" }] });
+		expect(result).toEqual({
+			dryRun: false,
+			summary: { ok: 1, failed: 0, skipped: 0 },
+			matched: 1,
+			affected: 1,
+			results: [{ id: "user-1", status: "ok" }],
+		});
 		expect((await selectSessions(client())).map((session) => session.id)).toEqual(["session-3"]);
 	});
 });

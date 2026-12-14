@@ -353,7 +353,11 @@ test("a bulk refresh with ids reports each listed file's outcome", async () => {
 	const response = await app.handle(bulkRefreshRequest({ ids: ["missing-file"] }, "admin-refresh-ids-token", "profile-admin-refresh-ids"));
 
 	expect(response.status).toBe(202);
-	expect(await response.json()).toEqual({ results: [{ id: "missing-file", ok: false, code: "entity.not_found" }] });
+	expect(await response.json()).toEqual({
+		dryRun: false,
+		summary: { ok: 0, failed: 1, skipped: 0 },
+		results: [{ id: "missing-file", status: "error", code: "entity.not_found" }],
+	});
 });
 
 test("the removed POST /media-files/refresh path answers 404", async () => {

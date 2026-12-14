@@ -1,9 +1,9 @@
-import type { Permission, ResourceActions } from "@reelvault/sdk/common";
+import type { ErrorCode, Permission, ResourceActions } from "@reelvault/sdk/common";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { DownloadProfilePageRow, DownloadRow } from "@/repositories/downloads/downloads.repository";
 import { downloadActions } from "@/services/auth/permissions/admin-actions.service";
-import { toErrorCode } from "@/utils/errors/domain.errors";
+import { cataloguedErrorCode, toErrorCode } from "@/utils/errors/domain.errors";
 
 /** Display facts the server resolves for the downloads page; the client never joins catalog rows itself. */
 export interface DownloadDisplayFields {
@@ -38,7 +38,7 @@ export interface DownloadJobView {
 	sizeBytes: number | null;
 	fileName: string | null;
 	downloadUrl: string | null;
-	errorCode: string | null;
+	errorCode: ErrorCode | null;
 	/** Pinned downloads are kept out of the watched-retention sweep. */
 	pinned: boolean;
 	createdAt: string;
@@ -64,7 +64,7 @@ export function toDownloadView(
 		sizeBytes: row.status === "completed" ? row.sizeBytes : null,
 		fileName: row.fileName,
 		downloadUrl: row.status === "completed" ? `/v1/me/downloads/${row.id}/file` : null,
-		errorCode: toErrorCode(row.errorText, "download.failed"),
+		errorCode: cataloguedErrorCode(toErrorCode(row.errorText, "download.failed"), "download.failed"),
 		pinned,
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),

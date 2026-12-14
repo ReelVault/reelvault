@@ -47,9 +47,20 @@ export function emptyRelationData(): MetadataRelationData {
 	};
 }
 
+/** The JSON revival turns timestamps back into `Date` objects; the SDK DTO carries ISO strings, so they serialize again here. */
+function serializeRevivedDates(item: object, dateKeys: readonly string[]): void {
+	for (const key of dateKeys) {
+		const value: unknown = Reflect.get(item, key);
+		if (value instanceof Date) Reflect.set(item, key, value.toISOString());
+	}
+}
+
 /** Relation payloads arrive as JSON strings; the SQL builder fixes the shape. */
 function parsePayload<T extends object>(payload: string, keys: readonly string[], dateKeys: readonly string[]): T[] {
-	return parseJsonRelationArray<T>(payload, keys, { booleanKeys: [], dateKeys });
+	const items: T[] = parseJsonRelationArray<T>(payload, keys, { booleanKeys: [], dateKeys });
+	for (const item of items) serializeRevivedDates(item, dateKeys);
+
+	return items;
 }
 
 function parseStringPayload(payload: string): string[] {
@@ -74,12 +85,16 @@ function parseNestedPayload<T extends object>(
 	let dataShapeValidated = false;
 	return parseJsonRelationArrayWith<T>(payload, keys, (item) => {
 		reviveJsonItem(item, { booleanKeys: [], dateKeys: outerDateKeys });
+		if (isRecord(item)) serializeRevivedDates(item, outerDateKeys);
 		const data = isRecord(item) ? item.data : undefined;
 		if (!dataShapeValidated) {
 			if (!isRelationItem(data, dataKeys)) return;
 			dataShapeValidated = true;
 		}
-		if (isRecord(data)) reviveJsonItem(data, { booleanKeys: [], dateKeys: dataDateKeys });
+		if (isRecord(data)) {
+			reviveJsonItem(data, { booleanKeys: [], dateKeys: dataDateKeys });
+			serializeRevivedDates(data, dataDateKeys);
+		}
 	});
 }
 

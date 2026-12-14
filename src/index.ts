@@ -20,6 +20,7 @@ import {
 import { recommendationCensusStore } from "@/repositories/users/discover/recommendation-census.store";
 import { profilePoliciesService } from "@/services/admin/access/profile-policies.service";
 import { adminFailureNotificationService } from "@/services/admin/dashboard/admin-failure-notification.service";
+import { runDataMigrations } from "@/services/admin/database/data-migration.runner";
 import { consumeRestoreMarker } from "@/services/admin/database/database-restore.service";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
@@ -172,8 +173,12 @@ async function prepareRuntimeStorage(): Promise<void> {
 async function prepareDatabaseState(): Promise<void> {
 	// A detached helper swaps the database after the old process exits, so its terminal
 	// progress and audit entry can only be written against the restored database here.
-	// awaits: sequential — the restore audit is written before the backfills touch the restored database
+	// awaits: sequential — the restore audit is written before the data migrations and backfills touch the restored database
 	await consumeRestoreMarker(env.ROOT_DIR);
+
+	// Copy-only data migrations move old rows into new tables before any
+	// backfill or service reads them; completed steps skip via their marker.
+	await runDataMigrations();
 
 	// Fill the denormalized fields for databases that predate their columns, so
 	// catalog lists and the recently-added rank never miss a title. Steady-state

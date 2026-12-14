@@ -265,7 +265,7 @@ test("error categories map to stable problem titles and types", async () => {
 	]);
 });
 
-test("an unrecognised code keeps its code but uses the generic problem type", async () => {
+test("an uncatalogued code answers with its category code", async () => {
 	const app = new Elysia().use(domainErrorsMiddleware).get("/odd", () => {
 		throw new DomainError("validation", "Invalid input", { code: "mystery.unknown" });
 	});
@@ -274,11 +274,11 @@ test("an unrecognised code keeps its code but uses the generic problem type", as
 
 	expect(res.status).toBe(400);
 	expect(await res.json()).toMatchObject({
-		type: "about:blank",
+		type: "https://reelvault.org/problems/validation",
 		title: "Bad Request",
 		status: 400,
 		instance: "/odd",
-		code: "mystery.unknown",
+		code: "validation",
 	});
 });
 

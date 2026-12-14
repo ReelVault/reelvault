@@ -36,7 +36,7 @@ const LIMIT_CASES: LimitCase[] = [
 	{
 		method: "POST",
 		template: "/v1/admin/sessions/bulk-revoke",
-		body: (count) => ({ userIds: ids(count, "user") }),
+		body: (count) => ({ ids: ids(count, "user") }),
 		role: "admin",
 		max: 100,
 	},
@@ -53,7 +53,7 @@ const LIMIT_CASES: LimitCase[] = [
 	{
 		method: "POST",
 		template: "/v1/admin/live-activity/terminate",
-		body: (count) => ({ sessionIds: ids(count, "session"), reason: "limit test" }),
+		body: (count) => ({ ids: ids(count, "session"), reason: "limit test" }),
 		acceptsLimit: true,
 		role: "admin",
 		max: 100,
@@ -61,7 +61,7 @@ const LIMIT_CASES: LimitCase[] = [
 	{
 		method: "POST",
 		template: "/v1/admin/plugins/bulk-update",
-		body: (count) => ({ enabled: true, pluginIds: ids(count, "plugin") }),
+		body: (count) => ({ ids: ids(count, "plugin"), patch: { enabled: true } }),
 		role: "admin",
 		max: 100,
 	},
@@ -70,7 +70,7 @@ const LIMIT_CASES: LimitCase[] = [
 	{
 		method: "POST",
 		template: "/v1/me/watched-history/bulk-create",
-		body: (count) => ({ mediaFileIds: ids(count) }),
+		body: (count) => ({ ids: ids(count) }),
 		role: "user",
 		max: 500,
 	},

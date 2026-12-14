@@ -1,4 +1,4 @@
-import type { Logger, PluginMediaFile } from "@reelvault/sdk/common";
+import type { ErrorCode, Logger, PluginMediaFile } from "@reelvault/sdk/common";
 import type {
 	ConfigDefinition,
 	MediaAnalysis,
@@ -27,7 +27,7 @@ interface FailedPlugin {
 	version: string;
 	description?: string | undefined;
 	error: string;
-	errorCode: string;
+	errorCode: ErrorCode;
 	failurePhase?: PluginLoadPhase | undefined;
 	/** Kept so a plugin that fails to load can still be configured and reloaded. */
 	configDefinition?: ConfigDefinition | undefined;
@@ -164,7 +164,12 @@ export class PluginRegistry {
 
 	private storeFailure(
 		manifest: Pick<PluginManifest, "id" | "name" | "version" | "description">,
-		failure: { message: string; code: string; failurePhase: PluginLoadPhase | undefined; configDefinition: ConfigDefinition | undefined },
+		failure: {
+			message: string;
+			code: ErrorCode;
+			failurePhase: PluginLoadPhase | undefined;
+			configDefinition: ConfigDefinition | undefined;
+		},
 	): void {
 		this.failures.set(manifest.id, {
 			id: manifest.id,

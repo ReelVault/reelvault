@@ -1,4 +1,4 @@
-import type { ActionDecision, Permission } from "@reelvault/sdk/common";
+import type { ActionDecision, ErrorCode, Permission } from "@reelvault/sdk/common";
 import type { PluginCapabilityName, PluginPermission } from "@reelvault/sdk/plugin";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { adminLog } from "@/services/admin/admin.logger";
@@ -20,8 +20,8 @@ export interface PluginGrantView {
 	actions: { approve: ActionDecision; revoke: ActionDecision };
 }
 
-function decision(allowed: boolean, reason?: string): ActionDecision {
-	return reason === undefined ? { allowed } : { allowed, reason };
+function decision(allowed: boolean, code?: ErrorCode): ActionDecision {
+	return allowed ? { allowed: true } : { allowed: false, code: code ?? "permission.denied" };
 }
 
 /** A revoked grant stays revoked; a hash mismatch still needs a fresh approval. */

@@ -5,7 +5,6 @@ import {
 	MediaFileVideoStreamSchema,
 	MediaFileWithRelationSchema,
 	PlaybackViewResponseSchema,
-	ProjectedResponseSchema,
 	SubtitleEntitySchema,
 	SubtitleSchema,
 } from "@reelvault/sdk/common";
@@ -13,7 +12,7 @@ import { t } from "elysia";
 
 const videoStreamSchema = t.Object({
 	...MediaFileVideoStreamSchema.properties,
-	colorRange: t.Union([t.String(), t.Null()]),
+	colorRange: t.Optional(t.Nullable(t.String())),
 });
 
 const audioStreamSchema = t.Object({
@@ -44,27 +43,23 @@ const mediaFileWithTechnicalStreams = t.Object({
 });
 
 /** Media-file reads and playback view own these stream fields before the SDK contract catches up. */
-export const MediaFileWithTechnicalStreamsSchema = ProjectedResponseSchema(mediaFileWithTechnicalStreams);
+export const MediaFileWithTechnicalStreamsSchema = mediaFileWithTechnicalStreams;
 
 /** The by-id response: the SDK core-plus-includes shape, with streams in their technical form. */
-export const MediaFileByIdWithTechnicalStreamsSchema = ProjectedResponseSchema(
-	t.Object({
-		...MediaFileByIdResponseSchema.properties,
-		videoStreams: t.Optional(t.Array(videoStreamSchema)),
-		audioStreams: t.Optional(t.Array(audioStreamSchema)),
-		subtitles: t.Optional(t.Array(subtitleEntityWithFlags)),
-	}),
-);
+export const MediaFileByIdWithTechnicalStreamsSchema = t.Object({
+	...MediaFileByIdResponseSchema.properties,
+	videoStreams: t.Optional(t.Array(videoStreamSchema)),
+	audioStreams: t.Optional(t.Array(audioStreamSchema)),
+	subtitles: t.Optional(t.Array(subtitleEntityWithFlags)),
+});
 
 /** The list response: the SDK core-plus-includes row, with streams in their technical form. */
-export const MediaFileListItemWithTechnicalStreamsSchema = ProjectedResponseSchema(
-	t.Object({
-		...MediaFileListItemSchema.properties,
-		videoStreams: t.Optional(t.Array(videoStreamSchema)),
-		audioStreams: t.Optional(t.Array(audioStreamSchema)),
-		subtitles: t.Optional(t.Array(subtitleEntityWithFlags)),
-	}),
-);
+export const MediaFileListItemWithTechnicalStreamsSchema = t.Object({
+	...MediaFileListItemSchema.properties,
+	videoStreams: t.Optional(t.Array(videoStreamSchema)),
+	audioStreams: t.Optional(t.Array(audioStreamSchema)),
+	subtitles: t.Optional(t.Array(subtitleEntityWithFlags)),
+});
 
 /** The player's initial payload: full file rows plus the server-only subtitle flags. */
 export const PlaybackViewWithTechnicalStreamsSchema = t.Object({

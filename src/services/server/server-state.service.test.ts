@@ -15,7 +15,7 @@ afterEach(() => {
 	systemSettingsStore.clearRuntimeValues();
 });
 
-const NOW = new Date("2026-01-01T00:00:00.000Z");
+const NOW = "2026-01-01T00:00:00.000Z";
 const user: User = {
 	id: "user-1",
 	name: "Ada",
@@ -72,7 +72,7 @@ test("an admin account acting as a switch-locked profile is offered no admin per
 	const permissions = await serverStateService.getMePermissions(admin, locked);
 	const navigation = await serverStateService.getMeNavigation(admin, locked);
 
-	expect(permissions.permissions).toEqual(["playback.play", "watchlist.manage.own"]);
+	expect(permissions.permissions).toEqual(["playback.play", "playlists.manage.own"]);
 	expect(navigation.admin).toEqual([]);
 	expect(navigation.hidden).toContain("admin.settings");
 });

@@ -14,6 +14,7 @@ import {
 	insertUsers,
 	type ProfileInsert,
 	type ProfileRow,
+	selectPlaylists,
 	selectProfilePreferenceOverrides,
 	selectProfiles,
 } from "../../../../tests/helpers/rows.fixture";
@@ -345,6 +346,14 @@ describe("profilesService.create", () => {
 		const profile = await profilesService.create({ name: "Kids", policyId: "policy-kids" }, undefined, "user-1");
 
 		expect((await storedProfile(profile.id))?.policyId).toBe("policy-kids");
+	});
+
+	test("creates the profile's system default list alongside the profile", async () => {
+		const profile = await profilesService.create({ name: "Alex" }, undefined, "user-1");
+
+		const lists = (await selectPlaylists(db.client())).filter((row) => row.profileId === profile.id);
+		expect(lists).toHaveLength(1);
+		expect(lists[0]).toMatchObject({ kind: "watchlist", name: null, autoRemoveWatched: true });
 	});
 
 	test("refuses a policy id that names no policy and stores no profile", async () => {

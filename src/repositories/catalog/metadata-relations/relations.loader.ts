@@ -10,6 +10,42 @@ function sortCastByOrder(data: MetadataRelationData): void {
 	data.cast.sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+/** A stored timestamp fills the SDK DTO as an ISO string; explicit projections that dropped the column keep the epoch placeholder the field mask then drops. */
+function toIsoTimestamp(value: unknown): string {
+	if (value instanceof Date) return value.toISOString();
+	if (typeof value === "string") return value;
+
+	return new Date(0).toISOString();
+}
+
+function toWireCollection(row: typeof schema.collections.$inferSelect): RelationItem<"collections"> {
+	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+}
+
+function toWireCompany(row: typeof schema.companies.$inferSelect): RelationItem<"companies"> {
+	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+}
+
+function toWireGenre(row: typeof schema.genres.$inferSelect): RelationItem<"genres"> {
+	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+}
+
+function toWireKeyword(row: typeof schema.keywords.$inferSelect): RelationItem<"keywords"> {
+	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+}
+
+function toWireProvider(row: typeof schema.providers.$inferSelect): RelationItem<"providers"> {
+	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+}
+
+function toWirePerson(row: typeof schema.people.$inferSelect): NonNullable<RelationItem<"cast">["data"]> {
+	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+}
+
+function toWireImage(row: typeof schema.images.$inferSelect): NonNullable<RelationItem<"images">["data"]> {
+	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+}
+
 /** Runs `attach` for every row whose metadata has relation data; rows for unknown ids are dropped. */
 function forEachRelation<T extends { metadataId: string | number | null }>(
 	relationsByMetadataId: Map<string, MetadataRelationData>,
@@ -84,7 +120,7 @@ export function loadBatchedListRelations(
 		relationsByMetadataId.set(metadataId, emptyRelationData());
 	}
 
-	forEachRelation(relationsByMetadataId, genres, (data, row) => data.genres.push(row.data));
+	forEachRelation(relationsByMetadataId, genres, (data, row) => data.genres.push(toWireGenre(row.data)));
 
 	attachImages(relationsByMetadataId, images);
 	attachRatings(relationsByMetadataId, ratings);
@@ -93,9 +129,11 @@ export function loadBatchedListRelations(
 /** The image rows of a metadata, attached to its relation data. */
 function attachImages(
 	relationsByMetadataId: Map<string, MetadataRelationData>,
-	images: Array<{ metadataId: string; imageType: string; data: RelationItem<"images">["data"] }>,
+	images: Array<{ metadataId: string; imageType: string; data: typeof schema.images.$inferSelect }>,
 ): void {
-	forEachRelation(relationsByMetadataId, images, (data, row) => data.images.push({ imageType: row.imageType, data: row.data }));
+	forEachRelation(relationsByMetadataId, images, (data, row) =>
+		data.images.push({ imageType: row.imageType, data: toWireImage(row.data) }),
+	);
 }
 
 /** The rating rows of a metadata, attached to its relation data. */
@@ -127,20 +165,20 @@ export async function loadExplicitRelations<F extends string>(
 		relationsByMetadataId.set(metadataId, emptyRelationData());
 	}
 
-	forEachRelation(relationsByMetadataId, collections, (data, row) => data.collections.push(row.data));
+	forEachRelation(relationsByMetadataId, collections, (data, row) => data.collections.push(toWireCollection(row.data)));
 
-	forEachRelation(relationsByMetadataId, companies, (data, row) => data.companies.push(row.data));
+	forEachRelation(relationsByMetadataId, companies, (data, row) => data.companies.push(toWireCompany(row.data)));
 
-	forEachRelation(relationsByMetadataId, genres, (data, row) => data.genres.push(row.data));
+	forEachRelation(relationsByMetadataId, genres, (data, row) => data.genres.push(toWireGenre(row.data)));
 
-	forEachRelation(relationsByMetadataId, keywords, (data, row) => data.keywords.push(row.data));
+	forEachRelation(relationsByMetadataId, keywords, (data, row) => data.keywords.push(toWireKeyword(row.data)));
 
 	forEachRelation(relationsByMetadataId, cast, (data, row) =>
 		data.cast.push({
 			role: row.role ?? "",
 			character: row.character ?? null,
 			sortOrder: row.sortOrder ?? -1,
-			data: row.data,
+			data: toWirePerson(row.data),
 		}),
 	);
 
@@ -148,14 +186,14 @@ export async function loadExplicitRelations<F extends string>(
 		data.crew.push({
 			job: row.job ?? "",
 			department: row.department ?? "",
-			data: row.data,
+			data: toWirePerson(row.data),
 		}),
 	);
 
 	attachImages(relationsByMetadataId, images);
 	attachRatings(relationsByMetadataId, ratings);
 
-	forEachRelation(relationsByMetadataId, providers, (data, row) => data.providers.push(row.data));
+	forEachRelation(relationsByMetadataId, providers, (data, row) => data.providers.push(toWireProvider(row.data)));
 
 	forEachRelation(relationsByMetadataId, lockedFields, (data, row) => data.lockedFields.push(row.field));
 

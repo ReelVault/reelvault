@@ -103,5 +103,5 @@ export async function previewCancelPendingItems(
 export async function previewCancelAllOperations(): Promise<{ count: number }> {
 	const page = await workerService.listOperations({ status: "active", limit: 1 });
 
-	return { count: page.total };
+	return { count: page.total ?? 0 };
 }

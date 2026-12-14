@@ -422,7 +422,7 @@ test("include=preferences adds only the profile's preferences, as the preference
 			.toSorted()
 			.join(","),
 	).toBe(
-		"audioLanguage,audioLanguageMode,autoForcedSubtitles,autoSkipCredits,autoSkipIntro,autoSkipRecap,autoplay,continueWatchingMinutes,forcedSubtitlesOnly,hdrMode,hiddenPages,hideRatingOverlay,language,maxStreamingBitrateKbps,mutedNotificationTypes,preferHearingImpaired,profileId,resumeRewindSeconds,subtitleBackground,subtitleColor,subtitleFallbackLanguages,subtitleLanguage,subtitlePosition,subtitleSize,subtitlesEnabled,theme,watchlistAutoRemoveWatched",
+		"audioLanguage,audioLanguageMode,autoForcedSubtitles,autoSkipCredits,autoSkipIntro,autoSkipRecap,autoplay,continueWatchingMinutes,forcedSubtitlesOnly,hdrMode,hiddenPages,hideRatingOverlay,language,maxStreamingBitrateKbps,mutedNotificationTypes,preferHearingImpaired,profileId,resumeRewindSeconds,subtitleBackground,subtitleColor,subtitleFallbackLanguages,subtitleLanguage,subtitlePosition,subtitleSize,subtitlesEnabled,theme",
 	);
 });
 

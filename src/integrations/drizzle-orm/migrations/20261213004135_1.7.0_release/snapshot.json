@@ -1,8 +1,8 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "7afb562b-f52c-4bf5-b9e1-62b07952c54e",
-	"prevIds": ["8ad3a8bb-6140-4a01-8136-049064c0e48b"],
+	"id": "430b6ada-6dce-47d6-a06c-3d99ef66f711",
+	"prevIds": ["3d1a898c-8701-4827-90e1-5e079a48b5b7", "8ad3a8bb-6140-4a01-8136-049064c0e48b"],
 	"ddl": [
 		{
 			"name": "admin_audit_logs",
@@ -5740,9 +5740,19 @@
 		},
 		{
 			"table": "playlists",
-			"name": "name",
+			"name": "kind",
 			"type": "text",
 			"notNull": true,
+			"autoincrement": false,
+			"default": "'custom'",
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "playlists",
+			"name": "name",
+			"type": "text",
+			"notNull": false,
 			"autoincrement": false,
 			"default": null,
 			"generated": null,
@@ -5755,6 +5765,16 @@
 			"notNull": false,
 			"autoincrement": false,
 			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "playlists",
+			"name": "auto_remove_watched",
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "true",
 			"generated": null,
 			"entityType": "columns"
 		},
@@ -10831,6 +10851,20 @@
 			],
 			"isUnique": false,
 			"where": null,
+			"origin": "manual",
+			"entityType": "indexes"
+		},
+		{
+			"table": "playlists",
+			"name": "playlists_profile_default_unique",
+			"columns": [
+				{
+					"value": "profile_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": true,
+			"where": "\"playlists\".\"kind\" = 'watchlist'",
 			"origin": "manual",
 			"entityType": "indexes"
 		},

@@ -2,8 +2,7 @@ import {
 	DeletedOrphanSidecarsResponseSchema,
 	MovedOrphanSidecarsResponseSchema,
 	OrphanSidecarSchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 	SidecarTypeSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
@@ -78,7 +77,7 @@ export const adminSidecarsRoutes = adminShell()
 	.get("/sidecars/orphans", async ({ query }) => await orphanSidecarsService.list(query), {
 		rateLimit: routeLimit("admin-sidecars-list", 120),
 		query: OrphanSidecarsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: PaginatedResponseSchema(ProjectedResponseSchema(OrphanSidecarSchema)) },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(OrphanSidecarSchema) },
 		detail: {
 			description:
 				"List cached orphan NFO, subtitle and artwork sidecars in library folders as a paginated, filterable and sortable page. Each entry carries its path relative to the library root, type, size, modification time, library and available actions.",

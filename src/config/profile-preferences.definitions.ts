@@ -68,7 +68,6 @@ export const PROFILE_PREFERENCE_DEFINITIONS = {
 	preferHearingImpaired: { ...booleanCodec, default: false, adminDefault: true },
 	continueWatchingMinutes: { ...codecs.number(0, 240), default: 2, adminDefault: true, min: 0, max: 240 },
 	resumeRewindSeconds: { ...codecs.number(0, 30), default: 0, adminDefault: true, min: 0, max: 30 },
-	watchlistAutoRemoveWatched: { ...booleanCodec, default: false, adminDefault: true },
 	hideRatingOverlay: { ...booleanCodec, default: false, adminDefault: false },
 	hdrMode: { ...codecs.enum(HDR_MODE_OPTIONS), default: "auto", adminDefault: false, options: HDR_MODE_OPTIONS },
 	maxStreamingBitrateKbps: { ...codecs.number(0, 50000), default: 0, adminDefault: false, min: 0, max: 50000 },

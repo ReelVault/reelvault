@@ -20,6 +20,7 @@ import {
 	mediaFileAuditProjection,
 	mediaFileRelationsJson,
 	parseMediaFileWithRelations,
+	toWireMediaFileWithRelations,
 } from "@/repositories/media/media-files.utils";
 import { findByPrimaryId } from "./queries.reader";
 
@@ -174,7 +175,7 @@ export async function findPlaybackSessionData(
 	if (!merged) return undefined;
 
 	return {
-		file: applyFields(merged, playbackSessionFields),
+		file: applyFields(toWireMediaFileWithRelations(merged), playbackSessionFields),
 		existingProgress: parseJsonRelationObject<PlaybackSessionProgress>(row.existingProgress, sessionProgressKeys, sessionProgressRevive),
 		titleHasActiveProgress: row.titleHasActiveProgress === 1,
 		perTitlePreferences:

@@ -125,8 +125,10 @@ describe("admin curation routes", () => {
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({
+			dryRun: true,
+			summary: { ok: 0, failed: 0, skipped: 0 },
 			metadataId: "meta-1",
-			results: [{ id: "/media/Alpha.mkv", ok: true, mediaFileId: null }],
+			results: [{ id: "/media/Alpha.mkv", status: "wouldApply", mediaFileId: null }],
 		});
 		expect(await db.client().select().from(schema.mediaFiles)).toEqual([]);
 	});
@@ -154,7 +156,9 @@ describe("admin curation routes", () => {
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({
-			results: [{ id: "/media/Alpha.mkv", ok: true }],
+			dryRun: true,
+			summary: { ok: 0, failed: 0, skipped: 0 },
+			results: [{ id: "/media/Alpha.mkv", status: "wouldApply" }],
 			changedPaths: ["/media/Alpha.mkv"],
 		});
 		expect(await db.client().select().from(schema.scanBlockedPaths)).toEqual([]);

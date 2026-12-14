@@ -1,10 +1,9 @@
 import {
 	BulkRefreshIdsBodySchema,
-	type BulkRefreshResult,
-	BulkRefreshResultSchema,
+	type BulkResult,
+	BulkResultSchema,
 	CatalogRefreshBodySchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 } from "@reelvault/sdk/common";
 import type { Static, TObject, TSchema, TString } from "@sinclair/typebox";
 import { Elysia, t } from "elysia";
@@ -55,7 +54,7 @@ export interface CatalogResourceRefresh {
 	/** Forces a fresh thumbnail for one entity. */
 	refreshImage: (id: string) => Promise<unknown>;
 	/** Refreshes many entities, one by one. */
-	refreshMany: (ids: string[]) => Promise<BulkRefreshResult>;
+	refreshMany: (ids: string[]) => Promise<BulkResult>;
 	/** The route descriptions, which name the resource in prose. */
 	descriptions: { refresh: string; refreshMany: string };
 }
@@ -232,8 +231,8 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 		.use(commonModel)
 		.use(authMiddleware)
 		.model({
-			[detailModel]: ProjectedResponseSchema(detailIncludes?.response ?? options.entity),
-			[paginatedModel]: PaginatedResponseSchema(ProjectedResponseSchema(listIncludes?.response ?? options.entity)),
+			[detailModel]: detailIncludes?.response ?? options.entity,
+			[paginatedModel]: PageResponseSchema(listIncludes?.response ?? options.entity),
 		})
 		.guard({ auth: true })
 		.get(
@@ -334,7 +333,7 @@ export function createRefreshableCatalogResourceRoutes<TFilters extends TSchema,
 			adminOnly: true,
 			rateLimit: routeLimit(`${options.name}-bulk-refresh`, 30),
 			body: BulkRefreshIdsBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkRefreshResultSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkResultSchema },
 			detail: { description: descriptions.refreshMany },
 		});
 }

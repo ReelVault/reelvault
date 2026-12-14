@@ -2,8 +2,8 @@ import {
 	CollectionByIdResponseSchema,
 	CollectionFiltersSchema,
 	CollectionSortingSchema,
+	type CollectionWithRelations,
 	CollectionWithRelationsSchema,
-	ProjectedResponseSchema,
 	SuccessResponseSchema,
 	UpdateCollectionOrderSchema,
 	UpdateCollectionSchema,
@@ -95,7 +95,8 @@ export const collectionRoutes = createCatalogResourceRoutes({
 			params: CollectionIdParams,
 			body: UpdateCollectionSchema,
 			query: FieldsSchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: ProjectedResponseSchema(CollectionWithRelationsSchema) },
+			// Unsafe: Elysia's schema resolution collapses the SDK's map-built provider entity-type union to never.
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: t.Unsafe<CollectionWithRelations>(CollectionWithRelationsSchema) },
 			detail: { description: "Update a collection's display name or ordering mode." },
 		},
 	)

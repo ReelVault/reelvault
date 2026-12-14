@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { defaultListService } from "@/services/playlists/default-list.service";
 import { userRatingsService } from "@/services/users/ratings/user-ratings.service";
-import { watchlistService } from "@/services/users/watchlist/watchlist.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { insertMetadata } from "../helpers/rows.fixture";
+import { insertMetadata, selectPlaylists } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { waitFor } from "../helpers/wait.helper";
 
@@ -24,65 +24,81 @@ afterEach(() => {
 	for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
 });
 
-interface WatchlistChange {
+interface PlaylistChange {
 	profileId: string;
+	playlistId: string;
 	metadataIds: string[];
 	action: string;
 }
 
-/** Collects the watchlist events the test triggers, in the order they were published. */
-function observeWatchlist(): WatchlistChange[] {
-	const received: WatchlistChange[] = [];
+/** Collects the playlist events the test triggers, in the order they were published. */
+function observePlaylists(): PlaylistChange[] {
+	const received: PlaylistChange[] = [];
 	unsubscribers.push(
-		pluginEventBus.on("event-observer", "watchlist.changed", (payload) => {
-			received.push({ profileId: payload.profileId, metadataIds: [...payload.metadataIds], action: payload.action });
+		pluginEventBus.on("event-observer", "playlist.changed", (payload) => {
+			received.push({
+				profileId: payload.profileId,
+				playlistId: payload.playlistId,
+				metadataIds: [...payload.metadataIds],
+				action: payload.action,
+			});
 		}),
 	);
 
 	return received;
 }
 
-describe("watchlist.changed event", () => {
-	it("announces a title added to the watchlist", async () => {
-		const received = observeWatchlist();
+/** The id of the profile's system default list, read from the stored row. */
+async function defaultListId(): Promise<string> {
+	const row = (await selectPlaylists(db.client())).find((playlist) => playlist.kind === "watchlist");
+	if (!row) throw new Error("default list was not created");
 
-		await watchlistService.add("meta-1", "profile-1");
+	return row.id;
+}
+
+describe("playlist.changed event", () => {
+	it("announces a title added to the default list", async () => {
+		const received = observePlaylists();
+
+		await defaultListService.add("profile-1", "meta-1");
 		await waitFor(() => received.length === 1);
 
-		expect(received).toEqual([{ profileId: "profile-1", metadataIds: ["meta-1"], action: "added" }]);
+		expect(received).toEqual([{ profileId: "profile-1", playlistId: await defaultListId(), metadataIds: ["meta-1"], action: "added" }]);
 	});
 
-	it("announces a title removed from the watchlist", async () => {
-		await watchlistService.add("meta-1", "profile-1");
-		const received = observeWatchlist();
+	it("announces a title removed from the default list", async () => {
+		await defaultListService.add("profile-1", "meta-1");
+		const received = observePlaylists();
 
-		await watchlistService.remove("meta-1", "profile-1");
+		await defaultListService.remove("profile-1", "meta-1");
 		await waitFor(() => received.length === 1);
 
-		expect(received).toEqual([{ profileId: "profile-1", metadataIds: ["meta-1"], action: "removed" }]);
+		expect(received).toEqual([{ profileId: "profile-1", playlistId: await defaultListId(), metadataIds: ["meta-1"], action: "removed" }]);
 	});
 
-	it("announces the titles a bulk update added and removed", async () => {
-		await watchlistService.add("meta-2", "profile-1");
-		const received = observeWatchlist();
+	it("announces the titles bulk adds and removes on the default list", async () => {
+		await defaultListService.add("profile-1", "meta-2");
+		const received = observePlaylists();
 
-		await watchlistService.bulkUpdate({ add: ["meta-1"], remove: ["meta-2"] }, "profile-1");
+		await defaultListService.bulkAdd("profile-1", ["meta-1"]);
+		await defaultListService.bulkRemove("profile-1", ["meta-2"]);
 		await waitFor(() => received.length === 2);
 
+		const playlistId = await defaultListId();
 		expect(received).toEqual([
-			{ profileId: "profile-1", metadataIds: ["meta-1"], action: "added" },
-			{ profileId: "profile-1", metadataIds: ["meta-2"], action: "removed" },
+			{ profileId: "profile-1", playlistId, metadataIds: ["meta-1"], action: "added" },
+			{ profileId: "profile-1", playlistId, metadataIds: ["meta-2"], action: "removed" },
 		]);
 	});
 
-	it("announces a cleared watchlist with every removed title", async () => {
-		await watchlistService.add("meta-1", "profile-1");
-		const received = observeWatchlist();
+	it("announces a cleared default list with every removed title", async () => {
+		await defaultListService.add("profile-1", "meta-1");
+		const received = observePlaylists();
 
-		await watchlistService.clear("profile-1");
+		await defaultListService.clear("profile-1");
 		await waitFor(() => received.length === 1);
 
-		expect(received).toEqual([{ profileId: "profile-1", metadataIds: ["meta-1"], action: "cleared" }]);
+		expect(received).toEqual([{ profileId: "profile-1", playlistId: await defaultListId(), metadataIds: ["meta-1"], action: "cleared" }]);
 	});
 });
 

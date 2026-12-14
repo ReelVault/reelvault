@@ -1,15 +1,24 @@
-import { and, asc, count, eq, inArray, type SQL, sql } from "drizzle-orm";
+import type { PlaylistCounts } from "@reelvault/sdk/common";
+import { and, asc, count, eq, exists, inArray, notExists, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { filterGte, filterLte } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { episodes } from "@/integrations/drizzle-orm/schemas/catalog/episodes.schema";
-import { metadata } from "@/integrations/drizzle-orm/schemas/catalog/metadata.schema";
+import { metadata, metadataGenres } from "@/integrations/drizzle-orm/schemas/catalog/metadata.schema";
 import { movies } from "@/integrations/drizzle-orm/schemas/catalog/movies.schema";
 import { seasons } from "@/integrations/drizzle-orm/schemas/catalog/seasons.schema";
 import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
+import { playbackProgress } from "@/integrations/drizzle-orm/schemas/playback/playback-progress.schema";
 import { playlistItems } from "@/integrations/drizzle-orm/schemas/playlists/playlist-items.schema";
-import { buildContentRatingPolicyFilterFor, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { playlists } from "@/integrations/drizzle-orm/schemas/playlists/playlists.schema";
+import { profiles } from "@/integrations/drizzle-orm/schemas/users/profiles.schema";
+import {
+	buildContentRatingPolicyFilterFor,
+	buildQFilter,
+	type ContentRatingPolicyFilter,
+} from "@/repositories/catalog/metadata-filters.utils";
 import { chunk } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -35,10 +44,88 @@ export interface PlaylistItemPage {
 	total: number;
 	/** Items the profile's rating ceiling keeps out of the list. */
 	hiddenCount: number;
+	/** Visible filtered items per type, the `type` filter itself excluded. */
+	counts: { movie: number; tv_show: number };
+}
+
+/** The catalog filters of one items page; `watched` is scoped to the viewer profile by the service. */
+export interface PlaylistItemFilters {
+	q?: string | undefined;
+	type?: "movie" | "tv_show" | undefined;
+	libraryIds?: readonly string[] | undefined;
+	genreIds?: readonly string[] | undefined;
+	yearFrom?: number | undefined;
+	yearTo?: number | undefined;
+	watched?: { profileId: string; watched: boolean } | undefined;
 }
 
 const movieMetadata = alias(metadata, "playlist_item_movie_metadata");
 const showMetadata = alias(metadata, "playlist_item_show_metadata");
+const itemMetadata = alias(metadata, "playlist_item_own_metadata");
+
+/** Correlated catalog probe over the item's own metadata row, so filters stay usable by COUNT without a join. */
+function itemMetadataMatches(client: DatabaseTransaction, condition: SQL): SQL {
+	return exists(
+		client
+			.select({ one: sql`1` })
+			.from(metadata)
+			.where(and(eq(metadata.id, playlistItems.metadataId), condition)),
+	);
+}
+
+/** Whether a completed progress row of the profile plays one of the item's files (directly or as an episode). */
+function watchedMatches(client: DatabaseTransaction, watched: { profileId: string; watched: boolean }): SQL {
+	const filesOfItem = sql`(${mediaFiles.metadataId} = ${playlistItems.metadataId} or ${mediaFiles.episodeId} = ${playlistItems.metadataId})`;
+	const probe = client
+		.select({ one: sql`1` })
+		.from(mediaFiles)
+		.innerJoin(playbackProgress, eq(playbackProgress.mediaFileId, mediaFiles.id))
+		.where(and(filesOfItem, eq(playbackProgress.profileId, watched.profileId), eq(playbackProgress.completed, true)));
+
+	return watched.watched ? exists(probe) : notExists(probe);
+}
+
+/** The catalog-filter conditions of one items page over the joined item rows. */
+function catalogFilterConditions(client: DatabaseTransaction, filters: PlaylistItemFilters | undefined, ignoreType: boolean): SQL[] {
+	if (!filters) return [];
+	const conditions: SQL[] = [];
+
+	if (filters.q !== undefined) conditions.push(itemMetadataMatches(client, buildQFilter(filters.q) ?? sql`1 = 0`));
+	if (!ignoreType && filters.type !== undefined) conditions.push(itemMetadataMatches(client, eq(metadata.type, filters.type)));
+	if (filters.libraryIds !== undefined && filters.libraryIds.length > 0) {
+		const filesOfItem = sql`(${mediaFiles.metadataId} = ${playlistItems.metadataId} or ${mediaFiles.episodeId} = ${playlistItems.metadataId})`;
+		conditions.push(
+			exists(
+				client
+					.select({ one: sql`1` })
+					.from(mediaFiles)
+					.where(and(filesOfItem, inArray(mediaFiles.libraryId, [...filters.libraryIds]))),
+			),
+		);
+	}
+	if (filters.genreIds !== undefined && filters.genreIds.length > 0) {
+		conditions.push(
+			exists(
+				client
+					.select({ one: sql`1` })
+					.from(metadataGenres)
+					.where(and(eq(metadataGenres.metadataId, playlistItems.metadataId), inArray(metadataGenres.genreId, [...filters.genreIds]))),
+			),
+		);
+	}
+	if (filters.yearFrom !== undefined)
+		conditions.push(itemMetadataMatches(client, filterGte(metadata.releaseDate, `${filters.yearFrom}-01-01`)));
+	if (filters.yearTo !== undefined)
+		conditions.push(itemMetadataMatches(client, filterLte(metadata.releaseDate, `${filters.yearTo}-12-31`)));
+	if (filters.watched !== undefined) conditions.push(watchedMatches(client, filters.watched));
+
+	return conditions;
+}
+
+/** The type an item counts under: its show's for an episode, its own metadata row's otherwise. */
+function itemType(): SQL {
+	return sql`case when ${episodes.id} is not null and ${seasons.id} is not null and ${showMetadata.id} is not null then ${showMetadata.type} when ${movieMetadata.id} is not null then 'movie' else ${itemMetadata.type} end`;
+}
 
 /**
  * The hidden predicate for one playlist item over the joined title rows, mirroring `classifyPlaylistItem`: a
@@ -54,34 +141,44 @@ function hiddenPlaylistItem(contentRatingPolicy: ContentRatingPolicyFilter): SQL
 	return sql`case when ${episodes.id} is not null and ${seasons.id} is not null and ${showMetadata.id} is not null then ((${showAllowed}) is not 1) when ${movieMetadata.id} is not null then ((${movieAllowed}) is not 1) else 0 end`;
 }
 
-/** Item and hidden totals of one playlist; an unrestricted profile joins no title rows, since nothing is hidden. */
+/** The media type an item counts under: an episode or a series is a tv_show, a movie is a movie. */
+function playlistItemType(): SQL<string> {
+	return sql`case when ${episodes.id} is not null then 'tv_show' when ${itemMetadata.type} = 'tv_show' then 'tv_show' when ${itemMetadata.type} = 'movie' then 'movie' else 'other' end`;
+}
+
+/** Item, hidden and per-type visible totals of one playlist in one aggregate over the joined title rows. */
 async function countVisibleAndHidden(
 	client: DatabaseTransaction,
 	playlistId: string,
 	contentRatingPolicy: ContentRatingPolicyFilter | undefined,
-): Promise<{ totalItems: number; hiddenCount: number }> {
-	if (!contentRatingPolicy) {
-		const [row] = await client
-			.select({ totalItems: sql<number>`count(*)`.mapWith(Number) })
-			.from(playlistItems)
-			.where(eq(playlistItems.playlistId, playlistId));
-
-		return { totalItems: row?.totalItems ?? 0, hiddenCount: 0 };
-	}
-
+): Promise<{ totalItems: number; hiddenCount: number; counts: PlaylistCounts }> {
+	const hidden = contentRatingPolicy ? hiddenPlaylistItem(contentRatingPolicy) : sql`0`;
+	const itemTypeCase = playlistItemType();
 	const [row] = await client
 		.select({
 			totalItems: sql<number>`count(*)`.mapWith(Number),
-			hiddenCount: sql<number>`coalesce(sum(case when (${hiddenPlaylistItem(contentRatingPolicy)}) then 1 else 0 end), 0)`.mapWith(Number),
+			hiddenCount: sql<number>`coalesce(sum(case when (${hidden}) then 1 else 0 end), 0)`.mapWith(Number),
+			movieCount: sql<number>`coalesce(sum(case when not (${hidden}) and (${itemTypeCase}) = 'movie' then 1 else 0 end), 0)`.mapWith(
+				Number,
+			),
+			tvShowCount: sql<number>`coalesce(sum(case when not (${hidden}) and (${itemTypeCase}) = 'tv_show' then 1 else 0 end), 0)`.mapWith(
+				Number,
+			),
 		})
 		.from(playlistItems)
+		.leftJoin(itemMetadata, eq(itemMetadata.id, playlistItems.metadataId))
 		.leftJoin(movieMetadata, and(eq(movieMetadata.id, playlistItems.metadataId), eq(movieMetadata.type, "movie")))
 		.leftJoin(episodes, eq(episodes.id, playlistItems.metadataId))
 		.leftJoin(seasons, eq(seasons.id, episodes.seasonId))
 		.leftJoin(showMetadata, eq(showMetadata.id, seasons.metadataId))
 		.where(eq(playlistItems.playlistId, playlistId));
+	const totals = row ?? { totalItems: 0, hiddenCount: 0, movieCount: 0, tvShowCount: 0 };
 
-	return row ?? { totalItems: 0, hiddenCount: 0 };
+	return {
+		totalItems: totals.totalItems,
+		hiddenCount: totals.hiddenCount,
+		counts: { movie: totals.movieCount, tv_show: totals.tvShowCount },
+	};
 }
 
 /** Whether an enabled media file plays the item's title: through its joined movie row, or through a valid episode path. */
@@ -132,16 +229,44 @@ export const playlistItemsRepository = {
 	async findVisiblePage(
 		playlistId: string,
 		contentRatingPolicy: ContentRatingPolicyFilter | undefined,
-		offset: number,
-		limit: number,
-		tx?: DatabaseTransaction,
+		{
+			offset,
+			limit,
+			tx,
+			filters,
+		}: { offset: number; limit: number; tx?: DatabaseTransaction | undefined; filters?: PlaylistItemFilters | undefined },
 	): Promise<PlaylistItemPage> {
 		const client = databaseFactory.getClient({ tx });
-		const conditions: SQL[] = [eq(playlistItems.playlistId, playlistId)];
-		if (contentRatingPolicy) conditions.push(sql`not (${hiddenPlaylistItem(contentRatingPolicy)})`);
+		const visibleConditions = (ignoreType: boolean): SQL[] => {
+			const conditions: SQL[] = [eq(playlistItems.playlistId, playlistId)];
+			if (contentRatingPolicy) conditions.push(sql`not (${hiddenPlaylistItem(contentRatingPolicy)})`);
+			conditions.push(...catalogFilterConditions(client, filters, ignoreType));
 
-		const [counts, rows] = await Promise.all([
+			return conditions;
+		};
+
+		const filteredCounts = async (ignoreType: boolean): Promise<{ total: number; movie: number; tvShow: number }> => {
+			const [row] = await client
+				.select({
+					total: sql<number>`count(*)`.mapWith(Number),
+					movie: sql<number>`coalesce(sum(case when (${itemType()}) = 'movie' then 1 else 0 end), 0)`.mapWith(Number),
+					tvShow: sql<number>`coalesce(sum(case when (${itemType()}) = 'tv_show' then 1 else 0 end), 0)`.mapWith(Number),
+				})
+				.from(playlistItems)
+				.leftJoin(movieMetadata, and(eq(movieMetadata.id, playlistItems.metadataId), eq(movieMetadata.type, "movie")))
+				.leftJoin(episodes, eq(episodes.id, playlistItems.metadataId))
+				.leftJoin(seasons, eq(seasons.id, episodes.seasonId))
+				.leftJoin(showMetadata, eq(showMetadata.id, seasons.metadataId))
+				.leftJoin(itemMetadata, eq(itemMetadata.id, playlistItems.metadataId))
+				.where(and(...visibleConditions(ignoreType)));
+
+			return row ?? { total: 0, movie: 0, tvShow: 0 };
+		};
+
+		const [hidden, totals, typeCounts, rows] = await Promise.all([
 			countVisibleAndHidden(client, playlistId, contentRatingPolicy),
+			filteredCounts(false),
+			filteredCounts(true),
 			client
 				.select({
 					id: playlistItems.id,
@@ -157,7 +282,7 @@ export const playlistItemsRepository = {
 				.leftJoin(seasons, eq(seasons.id, episodes.seasonId))
 				.leftJoin(showMetadata, eq(showMetadata.id, seasons.metadataId))
 				.leftJoin(movies, eq(movies.metadataId, movieMetadata.id))
-				.where(and(...conditions))
+				.where(and(...visibleConditions(false)))
 				.orderBy(asc(playlistItems.position), asc(playlistItems.id))
 				.limit(limit)
 				.offset(offset),
@@ -168,8 +293,9 @@ export const playlistItemsRepository = {
 				item: { id: row.id, playlistId: row.playlistId, metadataId: row.metadataId, position: row.position, addedAt: row.addedAt },
 				playable: row.playable,
 			})),
-			total: counts.totalItems - counts.hiddenCount,
-			hiddenCount: counts.hiddenCount,
+			total: totals.total,
+			hiddenCount: hidden.hiddenCount,
+			counts: { movie: typeCounts.movie, tv_show: typeCounts.tvShow },
 		};
 	},
 
@@ -255,5 +381,119 @@ export const playlistItemsRepository = {
 					);
 			}
 		});
+	},
+
+	/** The item holding one title in one playlist, when the playlist holds it. */
+	async findByMetadataInPlaylist(playlistId: string, metadataId: string, tx?: DatabaseTransaction): Promise<PlaylistItemRow | undefined> {
+		const [row] = await databaseFactory
+			.getClient({ tx })
+			.select()
+			.from(playlistItems)
+			.where(and(eq(playlistItems.playlistId, playlistId), eq(playlistItems.metadataId, metadataId)))
+			.limit(1);
+
+		return row;
+	},
+
+	/** The next free position at the end of a playlist; 0 for an empty one. The default list has no item cap, so this never lists its rows. */
+	async nextPosition(playlistId: string, tx?: DatabaseTransaction): Promise<number> {
+		const [row] = await databaseFactory
+			.getClient({ tx })
+			.select({ max: sql<number>`coalesce(max(${playlistItems.position}), -1)`.mapWith(Number) })
+			.from(playlistItems)
+			.where(eq(playlistItems.playlistId, playlistId));
+
+		return (row?.max ?? -1) + 1;
+	},
+
+	/** Inserts the rows that are not stored yet and returns the stored ones. Ids are generated by the schema default. */
+	async insertManyIgnoringDuplicates(values: readonly PlaylistItemInsert[], tx?: DatabaseTransaction): Promise<PlaylistItemRow[]> {
+		if (values.length === 0) return [];
+
+		return await mapChunked([...values], async (chunkValues) => {
+			return await databaseFactory
+				.getClient({ tx })
+				.insert(playlistItems)
+				.values([...chunkValues])
+				.onConflictDoNothing()
+				.returning();
+		});
+	},
+
+	/** Removes the given titles from one playlist; returns the title ids actually removed. */
+	async deleteByMetadataIds(playlistId: string, metadataIds: readonly string[], tx?: DatabaseTransaction): Promise<string[]> {
+		if (metadataIds.length === 0) return [];
+
+		const removed = await mapChunked([...metadataIds], async (chunkIds) => {
+			return await databaseFactory
+				.getClient({ tx })
+				.delete(playlistItems)
+				.where(and(eq(playlistItems.playlistId, playlistId), inArray(playlistItems.metadataId, chunkIds)))
+				.returning({ metadataId: playlistItems.metadataId });
+		});
+
+		return removed.map((row) => row.metadataId);
+	},
+
+	/** Empties one playlist; returns the title ids it held. */
+	async clearPlaylist(playlistId: string, tx?: DatabaseTransaction): Promise<string[]> {
+		const removed = await databaseFactory
+			.getClient({ tx })
+			.delete(playlistItems)
+			.where(eq(playlistItems.playlistId, playlistId))
+			.returning({ metadataId: playlistItems.metadataId });
+
+		return removed.map((row) => row.metadataId);
+	},
+
+	/**
+	 * Takes the given titles off every list of the profile whose auto-remove toggle is on.
+	 * Used when a title is watched: the list itself decides, per list, whether watched titles leave it.
+	 */
+	async deleteWatchedFromAutoRemovePlaylists(profileId: string, metadataIds: readonly string[]): Promise<void> {
+		if (metadataIds.length === 0) return;
+
+		await forEachChunked([...metadataIds], async (chunkIds) => {
+			const autoRemoveList = exists(
+				databaseFactory
+					.getClient()
+					.select({ one: sql`1` })
+					.from(playlists)
+					.where(
+						and(eq(playlists.id, playlistItems.playlistId), eq(playlists.profileId, profileId), eq(playlists.autoRemoveWatched, true)),
+					),
+			);
+			await databaseFactory
+				.getClient()
+				.delete(playlistItems)
+				.where(and(autoRemoveList, inArray(playlistItems.metadataId, chunkIds)));
+		});
+	},
+
+	/** The subset of `metadataIds` on the profile's system default list. */
+	async findDefaultListIds(profileId: string, metadataIds: readonly string[], tx?: DatabaseTransaction): Promise<Set<string>> {
+		if (metadataIds.length === 0) return new Set();
+
+		const rows = await mapChunked([...metadataIds], async (chunkIds) => {
+			return await databaseFactory
+				.getClient({ tx })
+				.select({ metadataId: playlistItems.metadataId })
+				.from(playlistItems)
+				.innerJoin(playlists, eq(playlists.id, playlistItems.playlistId))
+				.where(and(eq(playlists.profileId, profileId), eq(playlists.kind, "watchlist"), inArray(playlistItems.metadataId, chunkIds)));
+		});
+
+		return new Set(rows.map((row) => row.metadataId));
+	},
+
+	/** Profiles (with their owning user) that have this title on their default list. */
+	async findDefaultListProfilesByMetadataId(metadataId: string): Promise<Array<{ profileId: string; userId: string }>> {
+		return await databaseFactory
+			.getClient()
+			.selectDistinct({ profileId: playlists.profileId, userId: profiles.userId })
+			.from(playlistItems)
+			.innerJoin(playlists, eq(playlists.id, playlistItems.playlistId))
+			.innerJoin(profiles, eq(profiles.id, playlists.profileId))
+			.where(and(eq(playlistItems.metadataId, metadataId), eq(playlists.kind, "watchlist")));
 	},
 };

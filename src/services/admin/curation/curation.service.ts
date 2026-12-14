@@ -1,4 +1,13 @@
-import { type CurationCandidatesResponse, type CurationFinding, type CurationSource, CurationSuspectSchema } from "@reelvault/sdk/common";
+import {
+	type BulkResult,
+	type CurationBlockResult,
+	type CurationCandidatesResponse,
+	type CurationFinding,
+	type CurationItemResult,
+	type CurationMatchResult,
+	type CurationSource,
+	CurationSuspectSchema,
+} from "@reelvault/sdk/common";
 import { Value } from "@sinclair/typebox/value";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
@@ -13,7 +22,7 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { getLibraryForScan } from "@/services/libraries/crud.service";
-import { assertFound, DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
+import { assertFound, bulkErrorCodeOf, DomainError } from "@/utils/errors/domain.errors";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 import { mapLibraryType } from "@/utils/media/media-metadata.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -38,11 +47,12 @@ export interface CurationListQuery {
 	limit?: number | undefined;
 }
 
-export interface CurationItemResult {
-	id: string;
-	ok: boolean;
-	code?: string;
-	mediaFileId?: string | null;
+/** The shared bulk summary for curation outcomes; dry-run previews (`wouldApply`) are not counted as applied. */
+function bulkSummary(results: CurationItemResult[]): BulkResult["summary"] {
+	const failed = results.filter((result) => result.status === "error").length;
+	const applied = results.filter((result) => result.status === "ok").length;
+
+	return { ok: applied, failed, skipped: 0 };
 }
 
 export interface CurationAction {
@@ -98,7 +108,7 @@ export async function listFindings(
 /** Matches one selection of findings to a single metadata id; each path reports its own outcome. */
 export async function bulkMatchFindings(
 	input: CurationAction & { filePaths: readonly string[]; metadataId: string },
-): Promise<{ metadataId: string; results: CurationItemResult[] }> {
+): Promise<CurationMatchResult> {
 	return await runSafely(curatorLog, "bulkMatchFindings", async () => {
 		if (input.filePaths.length > CURATION_BULK_LIMIT) {
 			throw tooManyIds(input.filePaths.length);
@@ -113,16 +123,16 @@ export async function bulkMatchFindings(
 		for (const filePath of new Set(input.filePaths)) {
 			const finding = await scanFindingsRepository.findByPath(input.libraryId, filePath);
 			if (!finding) {
-				results.push({ id: filePath, ok: false, code: "admin.curation.finding_not_found" });
+				results.push({ id: filePath, status: "error", code: "admin.curation.finding_not_found" });
 				continue;
 			}
 			const existing = await mediaRepository.findIdByFilePath(filePath);
 			if (existing) {
-				results.push({ id: filePath, ok: false, code: "admin.curation.duplicate_path" });
+				results.push({ id: filePath, status: "error", code: "admin.curation.duplicate_path" });
 				continue;
 			}
 			if (input.dryRun === true) {
-				results.push({ id: filePath, ok: true, mediaFileId: null });
+				results.push({ id: filePath, status: "wouldApply", mediaFileId: null });
 				continue;
 			}
 			try {
@@ -133,9 +143,9 @@ export async function bulkMatchFindings(
 					context: input.context,
 					dependencies: input.dependencies,
 				});
-				results.push({ id: filePath, ok: true, mediaFileId: imported.mediaFileId });
+				results.push({ id: filePath, status: "ok", mediaFileId: imported.mediaFileId });
 			} catch (error) {
-				results.push({ id: filePath, ok: false, code: errorCodeOf(error, "admin.curation.match_failed") });
+				results.push({ id: filePath, status: "error", code: bulkErrorCodeOf(error, "admin.curation.match_failed") });
 			}
 		}
 
@@ -152,14 +162,14 @@ export async function bulkMatchFindings(
 			);
 		}
 
-		return { metadataId: input.metadataId, results };
+		return { dryRun: input.dryRun === true, summary: bulkSummary(results), metadataId: input.metadataId, results };
 	});
 }
 
 /** Blocks or unblocks exact paths and their descendants so future scans skip them. */
 export async function setBlockedPaths(
 	input: CurationAction & { paths: readonly string[]; blocked: boolean },
-): Promise<{ results: CurationItemResult[]; changedPaths: string[] }> {
+): Promise<CurationBlockResult> {
 	return await runSafely(curatorLog, "setBlockedPaths", async () => {
 		await getLibraryForScan(input.libraryId, { fields: "id" });
 		const paths = [...new Set(input.paths.map(normalizePath))];
@@ -187,14 +197,16 @@ export async function setBlockedPaths(
 			);
 		}
 
-		return { results: paths.map((path) => ({ id: path, ok: true })), changedPaths };
+		const results: CurationItemResult[] = paths.map((path) => ({ id: path, status: input.dryRun === true ? "wouldApply" : "ok" }));
+
+		return { dryRun: input.dryRun === true, summary: bulkSummary(results), results, changedPaths };
 	});
 }
 
 /** Ignores findings of one source until they are restored; each path reports whether it had a finding. */
 export async function setFindingsIgnored(
 	input: CurationAction & { source: CurationSource; filePaths: readonly string[]; ignored: boolean },
-): Promise<{ results: CurationItemResult[] }> {
+): Promise<BulkResult> {
 	return await runSafely(curatorLog, "setFindingsIgnored", async () => {
 		const filePaths = [...new Set(input.filePaths)];
 		if (filePaths.length > CURATION_BULK_LIMIT) {
@@ -203,8 +215,8 @@ export async function setFindingsIgnored(
 
 		await getLibraryForScan(input.libraryId, { fields: "id" });
 		const updated = new Set(await scanFindingsRepository.setIgnored(input.libraryId, input.source, filePaths, input.ignored));
-		const results = filePaths.map((filePath) =>
-			updated.has(filePath) ? { id: filePath, ok: true } : { id: filePath, ok: false, code: "admin.curation.finding_not_found" },
+		const results: CurationItemResult[] = filePaths.map((filePath) =>
+			updated.has(filePath) ? { id: filePath, status: "ok" } : { id: filePath, status: "error", code: "admin.curation.finding_not_found" },
 		);
 
 		recordAuditSafe(
@@ -218,7 +230,7 @@ export async function setFindingsIgnored(
 			curatorLog.logger,
 		);
 
-		return { results };
+		return { dryRun: false, summary: bulkSummary(results), results };
 	});
 }
 

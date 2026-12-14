@@ -61,7 +61,7 @@ interface EpisodeBody {
 	title: string | null;
 	mediaFiles?: Array<{ id: string }>;
 	state?: { status: string; progressPercent: number | null };
-	actions?: { play?: { allowed: boolean; reason?: string }; edit?: { allowed: boolean } };
+	actions?: { play?: { allowed: boolean; code?: string }; edit?: { allowed: boolean } };
 }
 
 function refreshRequest(path: string, body?: unknown): Request {
@@ -680,7 +680,7 @@ test("actions answers unavailable for an episode whose named files are all disab
 	const body = (await response.json()) as EpisodeBody;
 
 	expect(response.status).toBe(200);
-	expect(body.actions?.play).toEqual({ allowed: false, reason: "play.unavailable" });
+	expect(body.actions?.play).toEqual({ allowed: false, code: "play.unavailable" });
 	expect(body).not.toHaveProperty("mediaFiles");
 });
 

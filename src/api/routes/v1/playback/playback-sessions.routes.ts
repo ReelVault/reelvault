@@ -10,7 +10,6 @@ import {
 	PlaybackCommandResponseSchema,
 	PlaybackCommandSchema,
 	PlaybackSessionByIdResponseSchema,
-	ProjectedResponseSchema,
 	SessionHdrStatusSchema,
 	SessionQueueResponseSchema,
 	SessionSegmentModesSchema,
@@ -331,7 +330,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		{
 			params: SessionIdParams,
 			query: PlaybackSessionByIdQuerySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: ProjectedResponseSchema(PlaybackSessionByIdResponseSchema) },
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: PlaybackSessionByIdResponseSchema },
 			detail: {
 				description:
 					"Retrieve one playback session as a resource. The response is the stored session core by default; `include` adds its transcode progress (`transcode`) or its buffer and segment diagnostics (`diagnostics`), exactly as the standalone routes answer them. An unknown include value answers 400 `validation.invalid_include`. A session of another profile answers the same 404 as a missing session.",

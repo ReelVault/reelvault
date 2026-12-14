@@ -3,7 +3,7 @@ import type {
 	CursorQuery as CursorPaginationQuery,
 	FieldsConfig,
 	FieldsQuery,
-	PaginatedResponse,
+	Page,
 	PaginationQuery,
 	PersonFilters,
 	PersonSorting,
@@ -55,11 +55,44 @@ function loadPersonByPrimaryId<F extends string>(
 	return getPeopleRepository().findByPrimaryId(params);
 }
 
+type DbPersonRow = typeof schema.people.$inferSelect;
+
+/** Serializes a full row's timestamps for the SDK DTO. */
+/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
+function toIsoTimestamp(value: unknown): string {
+	if (value instanceof Date) return value.toISOString();
+	if (typeof value === "string") return value;
+
+	return new Date(0).toISOString();
+}
+
+function serializeFullPersonDates<T extends { createdAt: Date; updatedAt: Date }>(
+	row: T,
+): Omit<T, "createdAt" | "updatedAt"> & { createdAt: string; updatedAt: string } {
+	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+}
+
+/** Serializes whichever of the row's timestamps the projection kept; absent keys stay absent. */
+function serializePersonDates<T extends Partial<DbPersonRow>>(
+	row: T,
+): Omit<T, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string } {
+	const { createdAt, updatedAt, ...rest } = row;
+
+	const result: Omit<T, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string } = { ...rest };
+
+	if (createdAt instanceof Date) result.createdAt = createdAt.toISOString();
+	else if (typeof createdAt === "string") result.createdAt = createdAt;
+	if (updatedAt instanceof Date) result.updatedAt = updatedAt.toISOString();
+	else if (typeof updatedAt === "string") result.updatedAt = updatedAt;
+
+	return result;
+}
+
 const overrides = {
 	async findPage<F extends string>(
 		query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & PersonFilters & PersonSorting,
 		options?: { includeImage?: boolean | undefined },
-	): Promise<PaginatedResponse<SelectFields<PersonWithRelations, F>>> {
+	): Promise<Page<SelectFields<PersonWithRelations, F>>> {
 		return await findPageWithQueryMap({
 			access: people,
 			queryMap: personQueryMap,
@@ -81,7 +114,7 @@ const overrides = {
 		if (!person) return undefined;
 
 		if (!(includesField(fields, "image") && person.imageId)) {
-			return applyFields<PersonWithRelations, F>({ ...person, image: null }, fields);
+			return applyFields<PersonWithRelations, F>({ ...serializeFullPersonDates(person), image: null }, fields);
 		}
 
 		return await getPeopleRepository().findByPrimaryId({ primaryId: person.id, fields });
@@ -281,7 +314,7 @@ function resolveCreditPerson(
  * that prune the relation before answering.
  */
 async function attachImage<F extends string>(
-	person: Omit<PersonWithRelations, "image">,
+	person: DbPersonRow,
 	fields: FieldsConfig<F> | undefined,
 	tx?: DatabaseTransaction,
 	includeImage?: boolean,
@@ -293,7 +326,10 @@ async function attachImage<F extends string>(
 		images = new Map<string, NonNullable<PersonWithRelations["image"]>>();
 	}
 
-	return applyFields<PersonWithRelations, F>({ ...person, image: person.imageId ? (images.get(person.imageId) ?? null) : null }, fields);
+	return applyFields<PersonWithRelations, F>(
+		{ ...serializeFullPersonDates(person), image: person.imageId ? (images.get(person.imageId) ?? null) : null },
+		fields,
+	);
 }
 
 /** One provider person row as built from a credit and handed to the changed-only upsert below. */
@@ -527,19 +563,26 @@ async function loadPeople<F extends string>({
 	}
 
 	if (fields?.fields.length && !includeImageField) {
-		return { rows: pageData.map((item) => applyFieldsToPartialRow<PersonWithRelations, F>(item, fields)), hasMore };
+		return { rows: pageData.map((item) => applyFieldsToPartialRow<PersonWithRelations, F>(serializePersonDates(item), fields)), hasMore };
 	}
 
 	return {
 		rows: pageData.map((item) =>
-			applyFields<PersonWithRelations, F>({ ...item, image: item.imageId ? (images.get(item.imageId) ?? null) : null }, fields),
+			applyFields<PersonWithRelations, F>(
+				{ ...serializeFullPersonDates(item), image: item.imageId ? (images.get(item.imageId) ?? null) : null },
+				fields,
+			),
 		),
 		hasMore,
 	};
 }
 
-async function loadImages<F extends string>(imageIds: string[], tx?: DatabaseTransaction, fields?: FieldsConfig<F>) {
-	if (imageIds.length === 0) return new Map<string, typeof schema.images.$inferSelect>();
+async function loadImages<F extends string>(
+	imageIds: string[],
+	tx?: DatabaseTransaction,
+	fields?: FieldsConfig<F>,
+): Promise<Map<string, NonNullable<PersonWithRelations["image"]>>> {
+	if (imageIds.length === 0) return new Map<string, NonNullable<PersonWithRelations["image"]>>();
 
 	const client = databaseFactory.getClient({ tx });
 	const projection = fields?.relations.image?.length ? buildRelationProjection(fields.relations.image, imageColumns, ["id"]) : undefined;
@@ -551,5 +594,13 @@ async function loadImages<F extends string>(imageIds: string[], tx?: DatabaseTra
 		images = await client.select().from(schema.images).where(inArray(schema.images.id, imageIds));
 	}
 
-	return toMap(images, (image) => image.id);
+	return toMap(
+		images,
+		(image) => image.id,
+		(image) => ({
+			...image,
+			createdAt: image.createdAt instanceof Date ? image.createdAt.toISOString() : image.createdAt,
+			updatedAt: image.updatedAt instanceof Date ? image.updatedAt.toISOString() : image.updatedAt,
+		}),
+	);
 }

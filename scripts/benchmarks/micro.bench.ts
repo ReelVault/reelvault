@@ -1839,7 +1839,7 @@ function serializeDiscoverSnapshotView(view: DiscoverResponse): string {
 }
 
 function discoverSnapshotItem(index: number): MetadataWithRelation {
-	const createdAt = new Date(Date.UTC(2025, 0, 1) + index * 86_400_000);
+	const createdAt = new Date(Date.UTC(2025, 0, 1) + index * 86_400_000).toISOString();
 	const person = (personIndex: number, name: string) => ({
 		id: `person-${personIndex}`,
 		stableKey: `person-${personIndex}`,

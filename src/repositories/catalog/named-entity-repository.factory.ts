@@ -1,9 +1,9 @@
-import type { FieldsQuery, PaginatedResponse, PaginationQuery, ProviderEntityType, SelectFields, SortQuery } from "@reelvault/sdk/common";
+import type { FieldsQuery, Page, PaginationQuery, ProviderEntityType, SelectFields, SortQuery } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { applyFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { parseStandardQuery, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
@@ -14,7 +14,7 @@ import type {
 	TableSelect,
 } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
-import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
+import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
 import { unique } from "@/utils/array/array.utils";
 import { type NamedProviderEntity, processNamedEntities, upsertNamedEntities } from "./provider-entity-sync.writer";
 
@@ -41,6 +41,19 @@ export interface NamedEntityRepositoryConfig<
 	/** metadata ↔ entity link insert — the FK column is entity-specific. */
 	insertMetadataLinks: (params: { metadataId: string; entityIds: string[]; tx?: DatabaseTransaction | undefined }) => Promise<void>;
 	queryMap: QueryMap<TFilters, TSorting>;
+}
+
+/** The stored row with its timestamps serialized for the SDK DTO. */
+export type WireEntityRow<TTableName extends NamedEntityTableName> = Omit<TableSelect<TTableName>, "createdAt" | "updatedAt"> & {
+	createdAt: string;
+	updatedAt: string;
+};
+
+/** Serializes a full stored row's timestamps into its SDK DTO shape. */
+function toWireEntityRow<TTableName extends NamedEntityTableName>(row: TableSelect<TTableName>): WireEntityRow<TTableName> {
+	const { createdAt, updatedAt, ...rest } = row;
+
+	return { ...rest, createdAt: createdAt.toISOString(), updatedAt: updatedAt.toISOString() };
 }
 
 /** Find-or-create keyed by a unique name column; the one path every name-keyed entity uses. */
@@ -105,29 +118,48 @@ export function defineNamedEntityRepository<
 
 		findPage: async <F extends string>(
 			query?: PaginationQuery & FieldsQuery<F> & TFilters & TSorting,
-		): Promise<PaginatedResponse<SelectFields<EntityRow, F>>> =>
-			await findPageWithQueryMap({ access: entity, queryMap: config.queryMap, query, findMany: (params) => entity.findMany<F>(params) }),
+		): Promise<Page<SelectFields<WireEntityRow<TTableName>, F>>> => {
+			const page = await findPageWithQueryMap({
+				access: entity,
+				queryMap: config.queryMap,
+				query,
+				findMany: async (params) => {
+					const { fields: _fields, ...rest } = params;
 
-		findByIdForRead: defineFindByIdForRead<EntityRow>((params) => entity.findById(params)),
+					return (await entity.findMany(rest)).map((row: EntityRow) => toWireEntityRow(row));
+				},
+			});
+			const fields = parseFields({ fields: query?.fields });
+
+			return { ...page, data: page.data.map((row: WireEntityRow<TTableName>) => applyFields<WireEntityRow<TTableName>, F>(row, fields)) };
+		},
+
+		findByIdForRead: defineFindByIdForRead<WireEntityRow<TTableName>>(async <F extends string>(params: ReadByIdParams<F>) => {
+			const row = await entity.findById({ primaryId: params.primaryId, tx: params.tx });
+			if (!row) return;
+
+			return applyFields<WireEntityRow<TTableName>, F>(toWireEntityRow(row), params.fields);
+		}),
 
 		createAndRead: async <F extends string>(
 			body: { name: string },
 			query?: FieldsQuery<F>,
-		): Promise<SelectFields<EntityRow, F> | undefined> => {
+		): Promise<SelectFields<WireEntityRow<TTableName>, F> | undefined> => {
 			const { fields } = parseStandardQuery(query);
 			const created = await findOrCreateByName({ name: body.name, values: body });
 
-			return created ? applyFields<EntityRow, F>(created, fields) : undefined;
+			return created ? applyFields<WireEntityRow<TTableName>, F>(toWireEntityRow(created), fields) : undefined;
 		},
 
 		updateAndRead: async <F extends string>(
 			entityId: string,
 			body: SQLiteUpdateSetSource<SchemaTable[TTableName]>,
 			query?: FieldsQuery<F>,
-		): Promise<SelectFields<EntityRow, F> | undefined> => {
+		): Promise<SelectFields<WireEntityRow<TTableName>, F> | undefined> => {
 			const { fields } = parseStandardQuery(query);
+			const updated = await entity.updateAndReturn({ primaryId: entityId, values: body });
 
-			return await entity.updateAndReturn({ primaryId: entityId, values: body, fields });
+			return updated ? applyFields<WireEntityRow<TTableName>, F>(toWireEntityRow(updated), fields) : undefined;
 		},
 
 		findOrCreateByName,

@@ -1,5 +1,6 @@
 import type {
 	ActionDecision,
+	ErrorCode,
 	Permission,
 	PluginOperationStatsEntry,
 	PluginOperationStatsView,
@@ -14,8 +15,8 @@ import { DomainError } from "@/utils/errors/domain.errors";
 /** Upper bound of one response; the kernel itself already caps tracked plugin/operation pairs. */
 export const MAX_REPORTED_OPERATION_STATS = 256;
 
-function decision(allowed: boolean, reason?: string): ActionDecision {
-	return reason === undefined ? { allowed } : { allowed, reason };
+function decision(allowed: boolean, code?: ErrorCode): ActionDecision {
+	return allowed ? { allowed: true } : { allowed: false, code: code ?? "permission.denied" };
 }
 
 function resetDecision(permissions: readonly Permission[] | undefined): ActionDecision {
@@ -36,7 +37,12 @@ function snapshot(pluginId?: string): PluginOperationStatsEntry[] {
 				left.operation.localeCompare(right.operation) ||
 				left.phase.localeCompare(right.phase),
 		)
-		.slice(0, MAX_REPORTED_OPERATION_STATS);
+		.slice(0, MAX_REPORTED_OPERATION_STATS)
+		.map((entry) => {
+			const { lastFailureAt, ...rest } = entry;
+
+			return { ...rest, lastFailureAtMs: lastFailureAt };
+		});
 }
 
 /** The kernel exposes in-memory counters only: a restart clears them, nothing is persisted. */

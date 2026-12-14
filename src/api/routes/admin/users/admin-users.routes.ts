@@ -7,9 +7,10 @@ import {
 	AdminUserSchema,
 	AdminUserSessionsPageSchema,
 	AdminUsersQuerySchema,
-	PaginatedResponseSchema,
+	PageResponseSchema,
 	ProfilePreferencesSchema,
-	ProjectedResponseSchema,
+	RevokeUsersSessionsResultSchema,
+	RevokeUsersSessionsSchema,
 	SeriesProgressTransferBodySchema,
 	SeriesProgressTransferPreviewSchema,
 	SeriesProgressTransferResultSchema,
@@ -26,28 +27,6 @@ import { adminUsersService } from "@/services/admin/users/admin-users.service";
 import { previewSeriesProgressTransfer, transferSeriesProgress } from "@/services/admin/users/progress-transfer.service";
 import { actionViewer } from "@/services/auth/permissions/admin-actions.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
-
-/** Explicit ids and/or a scope; the server resolves both and applies the safety guards. */
-const RevokeSessionsWithScopeSchema = t.Object({
-	userIds: t.Optional(t.Array(t.String({ minLength: 1, maxLength: 64 }), { minItems: 1, maxItems: 100 })),
-	role: t.Optional(t.Union([t.Literal("admin"), t.Literal("user")])),
-	banned: t.Optional(t.Boolean()),
-	inactiveDays: t.Optional(t.Integer({ minimum: 1, maximum: 3650 })),
-	excludeSelf: t.Optional(t.Boolean()),
-	dryRun: t.Optional(t.Boolean()),
-});
-
-const RevokeSessionsPreviewResultSchema = t.Object({
-	matched: t.Integer({ minimum: 0 }),
-	affected: t.Integer({ minimum: 0 }),
-	results: t.Array(
-		t.Object({
-			id: t.String(),
-			status: t.Union([t.Literal("revoked"), t.Literal("would_revoke"), t.Literal("skipped")]),
-			errorCode: t.Optional(t.String()),
-		}),
-	),
-});
 
 const USER_INCLUDES = ["profiles", "sessions"] as const;
 const USER_INCLUDE_NAMES: ReadonlySet<string> = new Set(USER_INCLUDES);
@@ -79,7 +58,7 @@ export const adminUsersRoutes = adminShell()
 	.model({
 		"admin.user": AdminUserSchema,
 		"admin.userProfile": AdminUserProfileSchema,
-		"admin.usersPage": PaginatedResponseSchema(ProjectedResponseSchema(AdminUserSchema)),
+		"admin.usersPage": PageResponseSchema(AdminUserSchema),
 		"admin.createUser": AdminCreateUserSchema,
 		"admin.createUserProfile": AdminCreateUserProfileSchema,
 		"admin.setUserPassword": AdminSetUserPasswordSchema,
@@ -154,9 +133,9 @@ export const adminUsersRoutes = adminShell()
 		},
 	)
 	.post("/sessions/bulk-revoke", async ({ body, actor }) => await revokeSessionsForAdministration(body, actor), {
-		body: RevokeSessionsWithScopeSchema,
+		body: RevokeUsersSessionsSchema,
 		rateLimit: routeLimit("admin-user-sessions-revoke", 10),
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: RevokeSessionsPreviewResultSchema },
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: RevokeUsersSessionsResultSchema },
 		detail: {
 			operationId: "bulkRevokeSessions",
 			summary: "End the sessions of several users",

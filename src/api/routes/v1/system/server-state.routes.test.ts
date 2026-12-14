@@ -42,7 +42,7 @@ const ALL_PERMISSIONS = [
 	"audit.read",
 	"download.manage",
 	"playback.play",
-	"watchlist.manage.own",
+	"playlists.manage.own",
 ];
 
 const { client } = useTestDatabase();
@@ -111,7 +111,7 @@ test("a user with a selected profile gets self-service permissions, app next and
 	const navigation = await read("/me/navigation", USER_AUTH);
 
 	expect(setup.body.next).toBe("app");
-	expect(permissions.body).toMatchObject({ permissions: ["playback.play", "watchlist.manage.own"], profileSelectionRequired: false });
+	expect(permissions.body).toMatchObject({ permissions: ["playback.play", "playlists.manage.own"], profileSelectionRequired: false });
 	expect(navigation.body).toEqual({ admin: [], user: USER_PAGES, hidden: ADMIN_PAGES, pluginPages: [] });
 });
 

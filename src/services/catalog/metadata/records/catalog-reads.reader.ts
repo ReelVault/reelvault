@@ -9,7 +9,7 @@ import {
 	type MetadataImageTypesQuery,
 	type MetadataSorting,
 	type MetadataWithRelation,
-	type PaginatedResponse,
+	type Page,
 	type PaginationQuery,
 	type SelectFields,
 } from "@reelvault/sdk/common";
@@ -33,7 +33,7 @@ import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { coerceBoolean } from "@/utils/types/type.utils";
 import { defaultFacetCache, defaultFacetCacheKey } from "./facets.cache";
 
-const PROFILE_SCOPED_FILTERS = ["watchedStatus", "userRating", "watchlist", "lastWatchedFrom", "lastWatchedTo"] as const;
+const PROFILE_SCOPED_FILTERS = ["watchedStatus", "userRating", "inDefaultList", "lastWatchedFrom", "lastWatchedTo"] as const;
 
 /** Dropping a profile-scoped filter would silently return the whole catalog. */
 function assertProfileForFilters(query: MetadataFilters | undefined, viewerProfileId: string | undefined): void {
@@ -77,7 +77,7 @@ async function toRepositoryFilters<F extends string>(
 	const {
 		watchedStatus: _clientWatchedStatus,
 		userRating: _clientUserRating,
-		watchlist: _clientWatchlist,
+		inDefaultList: _clientInDefaultList,
 		lastWatchedFrom: _clientLastWatchedFrom,
 		lastWatchedTo: _clientLastWatchedTo,
 		facets: _clientFacets,
@@ -85,7 +85,7 @@ async function toRepositoryFilters<F extends string>(
 	} = query ?? {};
 	const watchedStatus = composeProfileScopedFilter(viewerProfileId, query?.watchedStatus);
 	const userRating = composeProfileScopedFilter(viewerProfileId, query?.userRating);
-	const inWatchlist = composeProfileScopedBoolean(viewerProfileId, query?.watchlist);
+	const inDefaultList = composeProfileScopedBoolean(viewerProfileId, query?.inDefaultList);
 	const lastWatchedFrom = composeProfileScopedDate(viewerProfileId, query?.lastWatchedFrom);
 	const lastWatchedTo = composeProfileScopedDate(viewerProfileId, query?.lastWatchedTo);
 	const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
@@ -98,7 +98,7 @@ async function toRepositoryFilters<F extends string>(
 		...(contentRatingPolicy ? { contentRatingPolicy } : {}),
 		...(watchedStatus ? { watchedStatus } : {}),
 		...(userRating ? { userRating } : {}),
-		...(inWatchlist ? { watchlist: inWatchlist } : {}),
+		...(inDefaultList ? { inDefaultList } : {}),
 		...(lastWatchedFrom ? { lastWatchedFrom } : {}),
 		...(lastWatchedTo ? { lastWatchedTo } : {}),
 	};
@@ -240,7 +240,7 @@ export async function getSimilar<F extends string>(
 	metadataId: string,
 	query?: PaginationQuery & FieldsQuery<F> & MetadataImageTypesQuery,
 	viewerProfileId?: string,
-): Promise<PaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
+): Promise<Page<SelectFields<MetadataWithRelation, F>>> {
 	return await runSafely(metadataLog, "getSimilar", async () => {
 		const imageTypes = parseImageTypes(query?.imageTypes);
 		// A title above the profile ceiling is indistinguishable from a missing

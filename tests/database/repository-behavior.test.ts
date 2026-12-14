@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
-import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 import { useTestDatabase } from "../helpers/test-database.helper";
 
@@ -100,42 +99,42 @@ describe("repository write behavior", () => {
 describe("TableAccess batch and returning methods", () => {
 	test("insertReturning hands back both rows, and the batch reads find them", async () => {
 		await seedProfilesAndMetadata(["p1"], ["m1", "m2"]);
-		const [row1, row2] = await watchlistRepository.insertReturning({
+		const [row1, row2] = await userRatingsRepository.insertReturning({
 			values: [
-				{ profileId: "p1", metadataId: "m1" },
-				{ profileId: "p1", metadataId: "m2" },
+				{ profileId: "p1", metadataId: "m1", rating: 1 },
+				{ profileId: "p1", metadataId: "m2", rating: 2 },
 			],
 		});
 		if (!(row1 && row2)) throw new Error("Expected inserted rows");
 
 		expect([row1.profileId, row1.metadataId, row2.metadataId]).toEqual(["p1", "m1", "m2"]);
-		expect(await watchlistRepository.findByIds({ ids: [row1.id, row2.id] })).toHaveLength(2);
-		expect(await watchlistRepository.findByColumnIn(watchlistRepository.table.metadataId, ["m1", "m2"])).toHaveLength(2);
+		expect(await userRatingsRepository.findByIds({ ids: [row1.id, row2.id] })).toHaveLength(2);
+		expect(await userRatingsRepository.findByColumnIn(userRatingsRepository.table.metadataId, ["m1", "m2"])).toHaveLength(2);
 	});
 
 	test("update and delete variants return the affected rows", async () => {
 		await seedProfilesAndMetadata(["p1"], ["m1", "m2", "m3", "m4"]);
-		const [row1, row2] = await watchlistRepository.insertReturning({
+		const [row1, row2] = await userRatingsRepository.insertReturning({
 			values: [
-				{ profileId: "p1", metadataId: "m1" },
-				{ profileId: "p1", metadataId: "m2" },
+				{ profileId: "p1", metadataId: "m1", rating: 1 },
+				{ profileId: "p1", metadataId: "m2", rating: 2 },
 			],
 		});
 		if (!(row1 && row2)) throw new Error("Expected inserted rows");
 
-		const [updatedRow] = await watchlistRepository.updateReturning({ primaryId: row1.id, values: { metadataId: "m3" } });
+		const [updatedRow] = await userRatingsRepository.updateReturning({ primaryId: row1.id, values: { metadataId: "m3" } });
 		expect(updatedRow?.metadataId).toBe("m3");
 
-		const updatedAndRead = await watchlistRepository.updateAndReturn({ primaryId: row1.id, values: { metadataId: "m4" } });
+		const updatedAndRead = await userRatingsRepository.updateAndReturn({ primaryId: row1.id, values: { metadataId: "m4" } });
 		expect(updatedAndRead?.metadataId).toBe("m4");
 
-		expect((await watchlistRepository.deleteAndReturn({ primaryId: row1.id }))?.id).toBe(row1.id);
-		const deletedBatch = await watchlistRepository.deleteReturning({ ids: [row2.id] });
+		expect((await userRatingsRepository.deleteAndReturn({ primaryId: row1.id }))?.id).toBe(row1.id);
+		const deletedBatch = await userRatingsRepository.deleteReturning({ ids: [row2.id] });
 		expect(deletedBatch.map((row) => row.id)).toEqual([row2.id]);
 	});
 
 	test("batch reads given no ids return no rows", async () => {
-		expect(await watchlistRepository.findByIds({ ids: [] })).toEqual([]);
-		expect(await watchlistRepository.findByColumnIn(watchlistRepository.table.metadataId, [])).toEqual([]);
+		expect(await userRatingsRepository.findByIds({ ids: [] })).toEqual([]);
+		expect(await userRatingsRepository.findByColumnIn(userRatingsRepository.table.metadataId, [])).toEqual([]);
 	});
 });

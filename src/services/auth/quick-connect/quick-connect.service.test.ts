@@ -45,8 +45,8 @@ const mockUser: User = {
 	banExpires: null,
 	sessionLifetimeSeconds: null,
 	sessionIdleSeconds: null,
-	createdAt: new Date(),
-	updatedAt: new Date(),
+	createdAt: "2026-01-01T00:00:00.000Z",
+	updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
 const mockProfile: Profile = {
@@ -55,8 +55,8 @@ const mockProfile: Profile = {
 	name: "Main Profile",
 	avatarUrl: null,
 	pin: null,
-	createdAt: new Date(),
-	updatedAt: new Date(),
+	createdAt: "2026-01-01T00:00:00.000Z",
+	updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
 const mockIssueSession = (_userId: string, profileId?: string | null) => {

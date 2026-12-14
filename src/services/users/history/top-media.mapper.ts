@@ -9,7 +9,7 @@ export function toTopWatchedMedia(row: TopWatchedRow): TopWatchedMedia {
 		title: row.title,
 		type: row.type,
 		posterUrl: row.posterImageId ? `${serverConstants.security.imageRoutePrefix}${row.posterImageId}` : null,
-		posterUpdatedAt: row.posterImageUpdatedAt ?? null,
+		posterUpdatedAt: row.posterImageUpdatedAt?.toISOString() ?? null,
 		backdropUrl: null,
 		// The year is read from the date text: parsing it would shift a 1 January release into the previous year west of UTC.
 		releaseYear: extractYear(row.releaseDate ?? undefined) ?? null,

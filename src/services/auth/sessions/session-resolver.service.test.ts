@@ -137,8 +137,8 @@ describe("API-key account status", () => {
 	function keyOwner(overrides: Record<string, unknown> = {}): Record<string, unknown> {
 		return {
 			id: "key-owner-1",
-			createdAt: SIGNED_IN_AT,
-			updatedAt: SIGNED_IN_AT,
+			createdAt: SIGNED_IN_AT.toISOString(),
+			updatedAt: SIGNED_IN_AT.toISOString(),
 			name: "Key Owner",
 			email: "key-owner@example.com",
 			emailVerified: true,
@@ -163,7 +163,7 @@ describe("API-key account status", () => {
 			banned: false,
 			banExpires: null,
 			banReason: null,
-			createdAt: SIGNED_IN_AT,
+			createdAt: SIGNED_IN_AT.toISOString(),
 			email: "key-owner@example.com",
 			emailVerified: true,
 			id: "key-owner-1",
@@ -173,7 +173,7 @@ describe("API-key account status", () => {
 			sessionIdleSeconds: 600,
 			sessionLifetimeSeconds: 3_600,
 			twoFactorEnabled: true,
-			updatedAt: SIGNED_IN_AT,
+			updatedAt: SIGNED_IN_AT.toISOString(),
 		});
 		expect(resolved.session).toBeNull();
 		expect(resolved.profile).toBeNull();

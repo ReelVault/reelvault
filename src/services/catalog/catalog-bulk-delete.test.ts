@@ -48,9 +48,11 @@ describe("metadataService.deleteMany while streams are active", () => {
 		const outcome = await metadataService.deleteMany(["m1", "m2"], { force: true });
 
 		expect(outcome).toEqual({
+			dryRun: false,
+			summary: { ok: 2, failed: 0, skipped: 0 },
 			results: [
-				{ id: "m1", ok: true },
-				{ id: "m2", ok: true },
+				{ id: "m1", status: "ok" },
+				{ id: "m2", status: "ok" },
 			],
 		});
 		expect(await remainingTitleIds()).toEqual([]);
@@ -60,7 +62,11 @@ describe("metadataService.deleteMany while streams are active", () => {
 		await seedTitles();
 		stubs.push(stubMethod(streamingManager, "getActiveMediaFileIds", () => new Set(["unrelated-file"])));
 
-		expect(await metadataService.deleteMany(["m2"])).toEqual({ results: [{ id: "m2", ok: true }] });
+		expect(await metadataService.deleteMany(["m2"])).toEqual({
+			dryRun: false,
+			summary: { ok: 1, failed: 0, skipped: 0 },
+			results: [{ id: "m2", status: "ok" }],
+		});
 		expect(await remainingTitleIds()).toEqual(["m1"]);
 	});
 
@@ -70,7 +76,11 @@ describe("metadataService.deleteMany while streams are active", () => {
 
 		const outcome = await metadataService.deleteMany(["m2"]);
 
-		expect(outcome).toEqual({ results: [{ id: "m2", ok: true }] });
+		expect(outcome).toEqual({
+			dryRun: false,
+			summary: { ok: 1, failed: 0, skipped: 0 },
+			results: [{ id: "m2", status: "ok" }],
+		});
 		expect(await remainingTitleIds()).toEqual(["m1"]);
 	});
 });

@@ -736,7 +736,7 @@ interface PluginByIdBody {
 	id: string;
 	name: string;
 	state: string;
-	actions?: Record<string, { allowed: boolean; reason?: string }>;
+	actions?: Record<string, { allowed: boolean; code?: string }>;
 	contributions?: Record<string, unknown>;
 	config?: { id: string; name: string; version: string; config: Record<string, unknown>; fields: unknown[] };
 	grant?: {
@@ -746,7 +746,7 @@ interface PluginByIdBody {
 		permissions: Array<{ name: string; reason: string }>;
 		status: string;
 		grant: unknown;
-		actions: Record<string, { allowed: boolean; reason?: string }>;
+		actions: Record<string, { allowed: boolean; code?: string }>;
 	};
 }
 
@@ -860,7 +860,7 @@ test("include=grant adds only the plugin's consent view, as the grant route repo
 	expect(body.grant?.grant).toBeNull();
 	expect(body.grant?.actions).toEqual({
 		approve: { allowed: true },
-		revoke: { allowed: false, reason: "plugin.consent_not_granted" },
+		revoke: { allowed: false, code: "plugin.consent_not_granted" },
 	});
 	expect(body).not.toHaveProperty("contributions");
 	expect(body).not.toHaveProperty("config");

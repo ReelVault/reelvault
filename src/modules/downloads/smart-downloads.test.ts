@@ -183,9 +183,9 @@ describe("DownloadsService.queueSmartDownloads", () => {
 		const result = await downloadsService.queueSmartDownloads("profile-1", { metadataId: "show-1", quality: "480p-low" }, allowAccess);
 
 		expect(result.results).toEqual([
-			{ id: "ep-1", ok: true },
-			{ id: "ep-2", ok: true },
-			{ id: "ep-3", ok: true },
+			{ id: "ep-1", status: "ok" },
+			{ id: "ep-2", status: "ok" },
+			{ id: "ep-3", status: "ok" },
 		]);
 		const rows = await downloadsRepository.findByProfile("profile-1");
 		expect(rows.map((row) => row.mediaFileId).toSorted()).toEqual(["file-ep-1", "file-ep-2", "file-ep-3"]);
@@ -201,9 +201,9 @@ describe("DownloadsService.queueSmartDownloads", () => {
 		const result = await downloadsService.queueSmartDownloads("profile-1", { metadataId: "show-1" }, allowAccess);
 
 		expect(result.results).toEqual([
-			{ id: "ep-1", ok: true },
-			{ id: "ep-2", ok: true },
-			{ id: "ep-3", ok: true },
+			{ id: "ep-1", status: "ok" },
+			{ id: "ep-2", status: "ok" },
+			{ id: "ep-3", status: "ok" },
 		]);
 		const rows = await downloadsRepository.findByProfile("profile-1");
 		expect(rows).toHaveLength(3);
@@ -244,9 +244,9 @@ describe("DownloadsService.queueSmartDownloads", () => {
 		const result = await downloadsService.queueSmartDownloads("profile-1", { metadataId: "show-1" }, allowAccess);
 
 		expect(result.results).toEqual([
-			{ id: "ep-1", ok: false, code: "downloads.disabled" },
-			{ id: "ep-2", ok: false, code: "downloads.disabled" },
-			{ id: "ep-3", ok: false, code: "downloads.disabled" },
+			{ id: "ep-1", status: "error", code: "downloads.disabled" },
+			{ id: "ep-2", status: "error", code: "downloads.disabled" },
+			{ id: "ep-3", status: "error", code: "downloads.disabled" },
 		]);
 		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
 	});

@@ -1,4 +1,9 @@
-import { AdminEndedLiveSessionsResponseSchema, AdminLiveActivityResponseSchema } from "@reelvault/sdk/common";
+import {
+	AdminEndedLiveSessionsResponseSchema,
+	AdminLiveActivityResponseSchema,
+	BulkResultSchema,
+	BulkTerminateSessionsSchema,
+} from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
@@ -10,27 +15,6 @@ import { adminLiveSessionsService } from "@/services/admin/live-sessions/admin-l
 
 /** How many ended sessions the history returns when the request does not ask for a count. */
 const ENDED_SESSIONS_PAGE = 50;
-
-const BulkTerminateWithDryRunSchema = t.Object({
-	sessionIds: t.Array(t.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 100 }),
-	reason: t.Optional(t.String({ maxLength: 200 })),
-	dryRun: t.Optional(t.Boolean()),
-});
-
-const BulkTerminateWithDryRunResultSchema = t.Object({
-	terminated: t.Integer({ minimum: 0 }),
-	failed: t.Integer({ minimum: 0 }),
-	dryRun: t.Boolean(),
-	/** Present on a dry run: the number of sessions that would be terminated. */
-	wouldTerminate: t.Optional(t.Integer({ minimum: 0 })),
-	results: t.Array(
-		t.Object({
-			sessionId: t.String(),
-			success: t.Boolean(),
-			errorCode: t.Optional(t.String()),
-		}),
-	),
-});
 
 export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 	.get(
@@ -91,8 +75,8 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 	)
 	.post("/terminate", async ({ body, actor }) => await adminLiveSessionsService.terminateSessions(body, actor), {
 		rateLimit: routeLimit("admin-live-session-bulk-terminate", 10),
-		body: BulkTerminateWithDryRunSchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: BulkTerminateWithDryRunResultSchema },
+		body: BulkTerminateSessionsSchema,
+		response: { ...ROUTE_ERRORS.ADMIN, 200: BulkResultSchema },
 		detail: {
 			description:
 				"Terminate several playback streams at once. Each one is attempted on its own and reported, and the outcome is audited. With dryRun: true nothing is terminated and no playback events are emitted; the response reports what would happen.",

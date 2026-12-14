@@ -524,10 +524,20 @@ export class ProfilePreferencesRepository {
 		for (const key of Object.keys(body)) {
 			if (!isProfilePreferenceKey(key)) continue;
 
-			const value = normalizePreferenceValue(key, body[key]);
+			const rawValue: unknown = Reflect.get(body, key);
+			if (
+				rawValue !== undefined &&
+				rawValue !== null &&
+				typeof rawValue !== "string" &&
+				typeof rawValue !== "boolean" &&
+				typeof rawValue !== "number"
+			)
+				continue;
+
+			const value = normalizePreferenceValue(key, rawValue);
 			if (value === undefined) continue;
 
-			if (value === null || value === defaults[key]) removals.push(key);
+			if (value === null || value === Reflect.get(defaults, key)) removals.push(key);
 			else upserts.push({ key, value: serializeProfilePreference(key, value) });
 		}
 

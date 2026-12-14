@@ -1,4 +1,4 @@
-import type { PaginatedResponse, PaginationConfig, PaginationQuery } from "@reelvault/sdk/common";
+import type { CatalogGroup, Page, PaginationConfig, PaginationQuery } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { assertPaginationOffset, resolvePaginationInput } from "@/utils/http/pagination.utils";
 
@@ -20,8 +20,18 @@ export function resolvePageParams(
 	return { page, limit, offset };
 }
 
-/** Server-local page shape: the SDK still declares `PaginatedResponse` without `hasMore`. */
-export type PageResponseWithHasMore<T> = PaginatedResponse<T> & { hasMore: boolean };
+/**
+ * A page as the response schemas declare it: the optionals are spelled without
+ * `| undefined`, because a built page either carries the value or omits the key.
+ */
+export type DefinedPage<T, F = never> = Omit<Page<T, F>, "nextCursor" | "facets" | "groups"> & {
+	nextCursor?: string;
+	facets?: F;
+	groups?: CatalogGroup[];
+};
+
+/** The SDK page shape with its required `hasMore` flag spelled out for existing consumers. */
+export type PageResponseWithHasMore<T> = DefinedPage<T>;
 
 /** Pagination meta without rows, for admin lists that assemble their own `data`. */
 export interface PageMetaWithHasMore {

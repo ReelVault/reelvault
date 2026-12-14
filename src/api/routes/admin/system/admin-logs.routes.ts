@@ -4,7 +4,6 @@ import {
 	AdminLogsPageSchema,
 	AdminLogsQuerySchema,
 	LogCleanupResultSchema,
-	ProjectedResponseSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -14,10 +13,10 @@ import { LogFileParams } from "@/api/schemas/common/route-params.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { adminLogsService } from "@/services/admin/admin-logs/admin-logs.service";
 
-/** The log page keeps its tail metadata, but each line may be field-projected. */
-const ProjectedAdminLogsPageSchema = t.Object({
+/** The log page keeps its tail metadata next to the log lines. */
+const AdminLogsListPageSchema = t.Object({
 	...AdminLogsPageSchema.properties,
-	data: t.Array(ProjectedResponseSchema(AdminLogEntrySchema)),
+	data: t.Array(AdminLogEntrySchema),
 });
 
 export const adminLogsRoutes = adminShell()
@@ -29,7 +28,7 @@ export const adminLogsRoutes = adminShell()
 	})
 	.get("/logs", async ({ query }) => await adminLogsService.getLogs(query), {
 		query: AdminLogsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: ProjectedAdminLogsPageSchema },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminLogsListPageSchema },
 		detail: {
 			description: "Retrieve server log entries with level filtering, search, and pagination.",
 		},

@@ -1,7 +1,6 @@
 import {
 	AdminWorkerJobsQuerySchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 	PurgeWorkerHistoryOptionsSchema,
 	PurgeWorkerHistoryResponseSchema,
 	ResumeWorkerOperationResponseSchema,
@@ -53,10 +52,10 @@ export const adminWorkersRoutes = adminShell()
 	.model({
 		"admin.workerSummaries": t.Array(WorkerSummarySchema),
 		"admin.workerSummary": WorkerSummarySchema,
-		"admin.workerJobs": PaginatedResponseSchema(ProjectedResponseSchema(AdminWorkerJobSchema)),
+		"admin.workerJobs": PageResponseSchema(AdminWorkerJobSchema),
 		"admin.workerJob": AdminWorkerJobSchema,
 		"admin.workerOperation": AdminWorkerOperationSchema,
-		"admin.workerOperations": PaginatedResponseSchema(AdminWorkerOperationSchema),
+		"admin.workerOperations": PageResponseSchema(AdminWorkerOperationSchema),
 		"admin.workerOperationJobsResponse": WorkerOperationJobsResponseSchema,
 		"admin.workerRunResponse": t.Object({
 			success: t.Literal(true),

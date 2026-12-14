@@ -4,7 +4,7 @@ import type {
 	MergeEpisode,
 	MergeMediaFile,
 	MetadataSummary,
-	ProfileMetadataRow,
+	PlaylistMembershipRow,
 	ProviderRatingRow,
 	UserRatingRow,
 } from "@/repositories/catalog/metadata/metadata-merge-split.repository";
@@ -26,7 +26,7 @@ export interface MetadataSplitCounts {
 	moviesCreated: number;
 	collectionsCopied: number;
 	providerRatingsCopied: number;
-	watchlistCopied: number;
+	playlistItemsCopied: number;
 	userRatingsCopied: number;
 	progressMoved: number;
 	historyMoved: number;
@@ -83,7 +83,7 @@ export interface SplitData {
 	libraries: LibrarySummary[];
 	collections: CollectionRow[];
 	providerRatings: ProviderRatingRow[];
-	watchlist: ProfileMetadataRow[];
+	playlistItems: PlaylistMembershipRow[];
 	userRatings: UserRatingRow[];
 	progress: Map<string, number>;
 	history: Map<string, number>;
@@ -110,7 +110,7 @@ export const EMPTY_SPLIT_COUNTS: MetadataSplitCounts = {
 	moviesCreated: 0,
 	collectionsCopied: 0,
 	providerRatingsCopied: 0,
-	watchlistCopied: 0,
+	playlistItemsCopied: 0,
 	userRatingsCopied: 0,
 	progressMoved: 0,
 	historyMoved: 0,

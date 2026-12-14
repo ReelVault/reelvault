@@ -4,7 +4,7 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { refreshCastOrder } from "@/repositories/catalog/metadata/cast-order.writer";
 import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-summaries.writer";
-import { copyStreamPrefsToTarget } from "@/repositories/catalog/metadata/metadata-merge.repository";
+import { copyStreamPrefsToTarget, movePlaylistItems } from "@/repositories/catalog/metadata/metadata-merge.repository";
 import {
 	deleteEpisodeRows,
 	deleteMetadataRows,
@@ -67,12 +67,11 @@ async function applySourcePlan(targetId: string, source: SourcePlan, tx: Databas
 	// Per-title language choices describe the title and follow it; the target's
 	// choice wins where both titles store one for the same profile.
 	await copyStreamPrefsToTarget(targetId, source.sourceId, tx);
-	await moveProfileLinks({
-		table: schema.watchlist,
+	await movePlaylistItems({
 		sourceId: source.sourceId,
 		targetId,
-		duplicateProfileIds: source.watchlistDuplicates,
-		transferProfileIds: source.watchlist.map((row) => row.profileId),
+		duplicatePlaylistIds: source.playlistItemDuplicates,
+		transferPlaylistIds: source.playlistItems.map((row) => row.playlistId),
 		tx,
 	});
 	await moveProfileLinks({

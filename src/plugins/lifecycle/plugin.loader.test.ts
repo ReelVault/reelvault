@@ -370,7 +370,7 @@ export default {
 		await expect(loader.load("unconfigured")).rejects.toMatchObject({ category: "validation", code: "plugin.test.access_token_missing" });
 		expect(registry.get("org.reelvault.unconfigured")).toBeUndefined();
 		expect(registry.getFailedStatuses()).toMatchObject([
-			{ id: "org.reelvault.unconfigured", state: "failed", errorCode: "plugin.test.access_token_missing" },
+			{ id: "org.reelvault.unconfigured", state: "failed", errorCode: "plugin.load_failed" },
 		]);
 		expect(registry.getConfigDefinition("org.reelvault.unconfigured")?.descriptors).toEqual([
 			{ name: "accessToken", type: "secret", label: "Access token", required: true },

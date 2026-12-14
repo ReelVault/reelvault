@@ -15,13 +15,13 @@ test("attaches title actions while keeping the details view fields", async () =>
 	expect(view.actions).toEqual({
 		play: { allowed: true },
 		download: { allowed: true },
-		edit: { allowed: false, reason: "permission.denied" },
-		delete: { allowed: false, reason: "permission.denied" },
-		refresh: { allowed: false, reason: "permission.denied" },
-		identify: { allowed: false, reason: "permission.denied" },
-		manage: { allowed: false, reason: "permission.denied" },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
 	});
 	expect(view.metadata.title).toBe("Heat");
 	expect(view.mediaFiles[0]?.fileName).toBe("heat.mkv");
-	expect(view.userState.inWatchlist).toBe(false);
+	expect(view.userState.inDefaultList).toBe(false);
 });

@@ -1,7 +1,7 @@
 import {
 	CopyProfilePreferencesSchema,
 	CreateProfileSchema,
-	PaginatedResponseSchema,
+	PageResponseSchema,
 	ProfileAvatarResponseSchema,
 	ProfileByIdResponseSchema,
 	ProfileFiltersSchema,
@@ -9,7 +9,6 @@ import {
 	ProfilePreferencesSchema,
 	ProfileSortingSchema,
 	ProfileWithPinSchema,
-	ProjectedResponseSchema,
 	SwitchProfileResponseSchema,
 	SwitchProfileSchema,
 	UpdateProfilePreferencesSchema,
@@ -55,9 +54,9 @@ export const profilesRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"profile.schema": ProjectedResponseSchema(ProfileWithPinSchema),
-		"profile.by-id.schema": ProjectedResponseSchema(ProfileByIdResponseSchema),
-		"profiles.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(ProfileWithPinSchema)),
+		"profile.schema": ProfileWithPinSchema,
+		"profile.by-id.schema": ProfileByIdResponseSchema,
+		"profiles.paginated.schema": PageResponseSchema(ProfileWithPinSchema),
 		"profile.create.body": CreateProfileSchema,
 		"profile.update.body": UpdateProfileSchema,
 		"profile.preferences": ProfilePreferencesSchema,

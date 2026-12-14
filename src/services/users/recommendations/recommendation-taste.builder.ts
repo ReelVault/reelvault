@@ -100,7 +100,7 @@ export function buildRecommendationTasteProfile(
 ): RecommendationTasteProfile | null {
 	const positiveEntries: Array<{ vector: RecommendationItemVector; weight: number }> = [];
 	const seedVectors: RecommendationSeedVector[] = [];
-	const allSeeds = seedSet.positive.length > 0 ? seedSet.positive : seedSet.watchlist;
+	const allSeeds = seedSet.positive.length > 0 ? seedSet.positive : seedSet.defaultList;
 	const strongSeeds = allSeeds.filter((seed) => seed.weight >= RECOMMENDATION_MIN_SEED_WEIGHT);
 	const seeds = strongSeeds.length > 0 ? strongSeeds : allSeeds;
 

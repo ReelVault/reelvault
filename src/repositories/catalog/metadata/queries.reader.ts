@@ -5,7 +5,7 @@ import type {
 	MetadataImageKind,
 	MetadataSorting,
 	MetadataWithRelation,
-	PaginatedResponse,
+	Page,
 	PaginationQuery,
 	ProviderEntityType,
 	SelectFields,
@@ -510,7 +510,7 @@ export async function findSimilarPage<F extends string>(
 	query?: PaginationQuery & FieldsQuery<F> & { imageTypes?: readonly MetadataImageKind[] | undefined },
 	source?: MoreLikeThisSource,
 	contentRatingPolicy?: ContentRatingPolicyFilter,
-): Promise<PaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
+): Promise<Page<SelectFields<MetadataWithRelation, F>>> {
 	const { pagination, fields: parsedFields } = parseStandardQuery(query);
 	const fields: FieldsConfig<F> = query?.imageTypes ? { ...parsedFields, imageTypes: query.imageTypes } : parsedFields;
 	const { total, data } = await getMoreLikeThis({

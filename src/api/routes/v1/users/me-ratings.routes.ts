@@ -2,8 +2,7 @@ import {
 	CreateUserRatingSchema,
 	IncludeQuerySchema,
 	MetadataWithRelationSchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 	UpdateUserRatingSchema,
 	UserRatingFiltersSchema,
 	UserRatingSchema,
@@ -24,9 +23,9 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"me.userRating.schema": ProjectedResponseSchema(UserRatingSchema),
-		"me.userRatings.paginated.schema": PaginatedResponseSchema(
-			ProjectedResponseSchema(t.Composite([UserRatingSchema, t.Object({ metadata: t.Optional(MetadataWithRelationSchema) })])),
+		"me.userRating.schema": UserRatingSchema,
+		"me.userRatings.paginated.schema": PageResponseSchema(
+			t.Composite([UserRatingSchema, t.Object({ metadata: t.Optional(MetadataWithRelationSchema) })]),
 		),
 		"me.userRating.create.body": CreateUserRatingSchema,
 		"me.userRating.update.body": UpdateUserRatingSchema,

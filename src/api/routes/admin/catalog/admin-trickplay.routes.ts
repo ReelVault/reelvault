@@ -1,4 +1,5 @@
 import {
+	type BulkStatus,
 	DerivativesSummarySchema,
 	PluginArtifactStatsSchema,
 	TrickplayDeleteResultSchema,
@@ -8,7 +9,9 @@ import {
 	TrickplayRegenerationQueuedSchema,
 	TrickplayRegenerationReportSchema,
 	TrickplayStatsSchema,
+	type TrickplayStorageMigrationItem,
 	TrickplayStorageMigrationRequestSchema,
+	type TrickplayStorageMigrationResult,
 	TrickplayStorageMigrationResultSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
@@ -23,15 +26,47 @@ import {
 	deleteOrphanTrickplayDirectories,
 	migrateTrickplayStorage,
 	reportTrickplayStorage,
+	type TrickplayStorageItemResult,
 } from "@/services/trickplay/trickplay-storage-migration.service";
 import { unique } from "@/utils/array/array.utils";
-import { DomainError } from "@/utils/errors/domain.errors";
+import { cataloguedErrorCode, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 const trickplayAuditLogger = createLogger("AdminTrickplayRoutes");
 const derivativesAuditLogger = createLogger("AdminDerivativesRoutes");
 /** Most files one regeneration request queues; the rest are reported as remaining for a later request. */
 const REGENERATE_MAX_FILES = 2000;
+
+/** One migration outcome in the bulk-result item shape the route answers. */
+function toMigrationItem(item: TrickplayStorageItemResult): TrickplayStorageMigrationItem {
+	let status: BulkStatus;
+	switch (item.status) {
+		case "moved": {
+			status = "ok";
+			break;
+		}
+		case "dry-run": {
+			status = "wouldApply";
+			break;
+		}
+		case "failed": {
+			status = "error";
+			break;
+		}
+		case "skipped": {
+			status = "skipped";
+			break;
+		}
+	}
+	const result: TrickplayStorageMigrationItem = { id: item.mediaFileId, status };
+
+	if (item.code) result.code = cataloguedErrorCode(item.code, "trickplay.migration_failed") ?? "trickplay.migration_failed";
+	if (item.from) result.from = item.from;
+	if (item.to) result.to = item.to;
+	if (item.reason) result.reason = item.reason;
+
+	return result;
+}
 
 export const adminTrickplayRoutes = adminShell()
 	.get("/trickplay", async () => await trickplayAdminService.stats(), {
@@ -49,7 +84,7 @@ export const adminTrickplayRoutes = adminShell()
 		"/trickplay/bulk-delete",
 		async ({ body, actor }) => {
 			const dryRun = body.dryRun === true;
-			const result = await trickplayAdminService.deletePreviews(body.mediaFileIds, { dryRun });
+			const result = await trickplayAdminService.deletePreviews(body.ids, { dryRun });
 			// A dry run removes nothing, so there is no change to put on record.
 			if (!dryRun) {
 				recordAuditSafe(
@@ -57,7 +92,7 @@ export const adminTrickplayRoutes = adminShell()
 						action: "delete",
 						resourceType: "trickplay",
 						summary: `${result.artifacts} trickplay artifact(s) removed from ${result.mediaFiles} media file(s)`,
-						after: { mediaFileIds: body.mediaFileIds },
+						after: { ids: body.ids },
 						context: actor,
 					},
 					trickplayAuditLogger,
@@ -69,7 +104,7 @@ export const adminTrickplayRoutes = adminShell()
 		{
 			rateLimit: routeLimit("admin-trickplay-delete-bulk", 10),
 			body: t.Object({
-				mediaFileIds: t.Array(t.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 500 }),
+				ids: t.Array(t.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 500 }),
 				dryRun: t.Optional(t.Boolean()),
 			}),
 			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayDeleteResultSchema },
@@ -149,14 +184,25 @@ export const adminTrickplayRoutes = adminShell()
 	.post(
 		"/derivatives/trickplay/bulk-migrate",
 		async ({ body, actor }) => {
-			const result = await migrateTrickplayStorage(body);
+			const migrated = await migrateTrickplayStorage(body);
+			const results = migrated.items.map(toMigrationItem);
+			const result: TrickplayStorageMigrationResult = {
+				dryRun: migrated.dryRun,
+				summary: {
+					ok: results.filter((entry) => entry.status === "ok").length,
+					failed: results.filter((entry) => entry.status === "error").length,
+					skipped: results.filter((entry) => entry.status === "skipped").length,
+				},
+				results,
+				to: migrated.to,
+			};
 			if (!body.dryRun) {
 				recordAuditSafe(
 					{
 						action: "update",
 						resourceType: "trickplay",
 						resourceId: "storage",
-						summary: `${result.items.filter((item) => item.status === "moved").length} generation(s) moved to ${result.to}`,
+						summary: `${result.summary.ok} generation(s) moved to ${result.to}`,
 						after: { to: result.to, libraryId: body.libraryId },
 						context: actor,
 					},

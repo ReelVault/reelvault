@@ -1,6 +1,5 @@
 import type {
 	CreateSubtitleRequest,
-	PaginatedResponse,
 	PaginationQuery,
 	SelectFields,
 	SubtitleEntity,
@@ -13,6 +12,7 @@ import { and, asc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { anyOf, filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
@@ -79,13 +79,22 @@ const subtitleQueryMap: QueryMap<SubtitleListFilters, SubtitleSorting> = {
 };
 
 const overrides = {
-	async findPage(query?: PaginationQuery & SubtitleListFilters & SubtitleSorting): Promise<PaginatedResponse<SubtitleEntity>> {
-		return await findPageWithQueryMap({
+	async findPage(query?: PaginationQuery & SubtitleListFilters & SubtitleSorting): Promise<DefinedPage<SubtitleEntity>> {
+		const page = await findPageWithQueryMap({
 			access: subtitles,
 			queryMap: subtitleQueryMap,
 			query,
 			findMany: (params) => subtitles.findMany(params),
 		});
+
+		return {
+			...page,
+			data: page.data.map((row) => ({
+				...row,
+				createdAt: row.createdAt.toISOString(),
+				updatedAt: row.updatedAt.toISOString(),
+			})),
+		};
 	},
 
 	async findByMediaFileId(mediaFileId: string, tx?: DatabaseTransaction) {

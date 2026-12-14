@@ -470,7 +470,7 @@ describe("PluginManager install and upgrade", () => {
 			previousVersion: "1.0.0",
 			direction: "upgrade",
 			state: "rolled_back",
-			errorCode: "plugin.test.setup_failed",
+			errorCode: "plugin.load_failed",
 		});
 		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.reverted", version: "1.0.0", state: "enabled" })]);
 	});

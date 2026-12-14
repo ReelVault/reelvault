@@ -1,4 +1,4 @@
-import type { FieldsConfig, SelectFields } from "@reelvault/sdk/common";
+import type { FieldsConfig, MediaFile, SelectFields } from "@reelvault/sdk/common";
 import { inArray } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -118,6 +118,18 @@ function excludesAllAugmentedKeys<F extends string>(fields: FieldsConfig<F> | un
 	return excluded;
 }
 
+/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
+function toIsoTimestamp(value: unknown): string {
+	if (value instanceof Date) return value.toISOString();
+	if (typeof value === "string") return value;
+
+	return new Date(0).toISOString();
+}
+
+function toWireMediaFile(file: typeof schema.mediaFiles.$inferSelect): MediaFile {
+	return { ...file, createdAt: toIsoTimestamp(file.createdAt), updatedAt: toIsoTimestamp(file.updatedAt) };
+}
+
 /** Builds the library DTO (relations applied) shared by `findMany` and `findById`. */
 export function toLibraryWithRelations<F extends string>(
 	item: typeof schema.libraries.$inferSelect,
@@ -125,7 +137,10 @@ export function toLibraryWithRelations<F extends string>(
 	fields?: FieldsConfig<F>,
 ): SelectFields<LocalLibraryWithRelations, F> {
 	if (excludesAllAugmentedKeys(fields)) {
-		return applyFieldsToPartialRow<LocalLibraryWithRelations, F>(item, fields);
+		return applyFieldsToPartialRow<LocalLibraryWithRelations, F>(
+			{ ...item, createdAt: item.createdAt.toISOString(), updatedAt: item.updatedAt.toISOString() },
+			fields,
+		);
 	}
 
 	const stats = relations.stats.get(item.id) ?? { totalMediaFiles: 0, totalSize: 0 };
@@ -133,11 +148,17 @@ export function toLibraryWithRelations<F extends string>(
 	return applyFields<LocalLibraryWithRelations, F>(
 		{
 			...item,
+			createdAt: item.createdAt.toISOString(),
+			updatedAt: item.updatedAt.toISOString(),
 			totalMediaFiles: stats.totalMediaFiles,
 			totalSize: stats.totalSize,
 			mediaFileCount: stats.totalMediaFiles,
-			paths: relations.paths.get(item.id) ?? [],
-			mediaFiles: relations.mediaFiles.get(item.id) ?? [],
+			paths: (relations.paths.get(item.id) ?? []).map((path) => ({
+				...path,
+				createdAt: path.createdAt.toISOString(),
+				updatedAt: path.updatedAt.toISOString(),
+			})),
+			mediaFiles: (relations.mediaFiles.get(item.id) ?? []).map((file) => toWireMediaFile(file)),
 		},
 		fields,
 	);

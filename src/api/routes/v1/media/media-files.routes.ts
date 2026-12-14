@@ -1,8 +1,7 @@
 import {
 	BulkDeleteBodySchema,
-	BulkDeleteResultSchema,
 	BulkRefreshBodySchema,
-	BulkRefreshResultSchema,
+	BulkResultSchema,
 	CreateMediaFileSchema,
 	MediaChapterSchema,
 	MediaFileFiltersSchema,
@@ -11,7 +10,7 @@ import {
 	MediaMarkerSchema,
 	type MetadataState,
 	OperationQueuedResponseSchema,
-	PaginatedResponseSchema,
+	PageResponseSchema,
 	PlaybackArtifactSchema,
 	ReassignMediaFileSchema,
 	SetMediaMarkersSchema,
@@ -102,14 +101,18 @@ async function mediaFileState(entity: unknown, profileId: string | undefined): P
 	return page.data[0]?.state;
 }
 
+type MediaFileByIdRow = (typeof MediaFileByIdWithTechnicalStreamsSchema)["static"];
+type MediaFileListRow = (typeof MediaFileListItemWithTechnicalStreamsSchema)["static"];
+type MediaFilePageRow = Awaited<ReturnType<typeof mediaService.getAll>>["data"][number];
+
 /** The fragments the by-id read does not already carry: artifacts, chapters and state, each only when asked for. */
 async function mediaFileFragments(
 	mediaFileId: string,
 	entity: unknown,
 	included: ReadonlySet<string>,
 	profileId: string | undefined,
-): Promise<Record<string, unknown>> {
-	const fragment: Record<string, unknown> = {};
+): Promise<Pick<MediaFileByIdRow, "artifacts" | "chapters" | "state">> {
+	const fragment: Pick<MediaFileByIdRow, "artifacts" | "chapters" | "state"> = {};
 
 	if (included.has("artifacts")) fragment.artifacts = await mediaService.listArtifacts(mediaFileId);
 	if (included.has("chapters")) fragment.chapters = await mediaService.listChapters(mediaFileId);
@@ -128,8 +131,8 @@ function mediaFileListFragment(
 	entity: unknown,
 	included: ReadonlySet<string>,
 	fragments: MediaFileListFragments,
-): Record<string, unknown> {
-	const fragment: Record<string, unknown> = {};
+): Pick<MediaFileListRow, "artifacts" | "chapters" | "state"> {
+	const fragment: Pick<MediaFileListRow, "artifacts" | "chapters" | "state"> = {};
 
 	if (included.has("artifacts")) fragment.artifacts = fragments.artifactsByFileId.get(mediaFileId) ?? [];
 	if (included.has("chapters")) fragment.chapters = fragments.chaptersByFileId.get(mediaFileId) ?? [];
@@ -207,14 +210,12 @@ async function mediaFileListFragments(
  * stream counts stay: `fields` asks for them by name.
  */
 function mediaFileListRow(
-	entity: unknown,
+	entity: MediaFilePageRow,
 	included: ReadonlySet<string>,
 	actionContext: ResourceActionContext | undefined,
 	fragments: MediaFileListFragments,
-): Record<string, unknown> {
-	if (!isRecord(entity)) return {};
-
-	const result: Record<string, unknown> = { ...entity };
+): MediaFileListRow {
+	const result = { ...entity };
 
 	// Neither is a list fragment: the library row, and the storage-only height column outside the core.
 	Reflect.deleteProperty(result, "library");
@@ -229,7 +230,9 @@ function mediaFileListRow(
 
 	let actions: ReturnType<typeof mediaFileActions> | undefined;
 	if (actionContext !== undefined) {
-		actions = mediaFileActions({ ...actionContext, mediaFile: { isEnabled: entity.isEnabled === false ? false : undefined } });
+		// A fields projection may drop isEnabled at runtime although the row type carries it.
+		const isEnabled: unknown = entity.isEnabled;
+		actions = mediaFileActions({ ...actionContext, mediaFile: { isEnabled: isEnabled === false ? false : undefined } });
 	}
 
 	return { ...result, ...(actions === undefined ? {} : { actions }), ...fragment };
@@ -245,8 +248,8 @@ export const mediaFilesRoutes = new Elysia({
 		// Keep requested relation fields (e.g. audioStreams, colorRange) in the serialized response.
 		"media-file.schema": MediaFileWithTechnicalStreamsSchema,
 		"media-file.by-id.schema": MediaFileByIdWithTechnicalStreamsSchema,
-		"media-files.paginated.schema": PaginatedResponseSchema(MediaFileWithTechnicalStreamsSchema),
-		"media-files.list.schema": PaginatedResponseSchema(MediaFileListItemWithTechnicalStreamsSchema),
+		"media-files.paginated.schema": PageResponseSchema(MediaFileWithTechnicalStreamsSchema),
+		"media-files.list.schema": PageResponseSchema(MediaFileListItemWithTechnicalStreamsSchema),
 		"media-files.create.body": CreateMediaFileSchema,
 		"media-files.update.body": UpdateMediaFileSchema,
 		"media-files.reassign.body": ReassignMediaFileSchema,
@@ -283,7 +286,7 @@ export const mediaFilesRoutes = new Elysia({
 			adminOnly: true,
 			rateLimit: routeLimit("media-files-bulk-delete", 10),
 			body: BulkDeleteBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkDeleteResultSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkResultSchema },
 			detail: {
 				description:
 					"Remove up to 50 media file records in turn. A delete is held back while a stream plays one of the files, unless force is set.",
@@ -301,7 +304,7 @@ export const mediaFilesRoutes = new Elysia({
 			adminOnly: true,
 			rateLimit: routeLimit("media-files-bulk-refresh", 30),
 			body: BulkRefreshBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 202: t.Union([BulkRefreshResultSchema, OperationQueuedResponseSchema]) },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 202: t.Union([BulkResultSchema, OperationQueuedResponseSchema]) },
 			detail: {
 				description:
 					"Queue a technical refresh for up to 50 media files in one request, each id reporting whether it was queued, or for all media files with `{ all: true }`, which answers the queued operation instead.",
@@ -470,7 +473,7 @@ export const mediaFilesRoutes = new Elysia({
 
 			// The service read keeps its full relation shape for every other caller; this
 			// route alone answers the core row, restoring each fragment only on request.
-			const result: Record<string, unknown> = { ...entity };
+			const result = { ...entity };
 
 			Reflect.deleteProperty(result, "library");
 			if (!included.has("streams")) {

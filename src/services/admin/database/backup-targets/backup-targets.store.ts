@@ -1,9 +1,10 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import type { BackupTargetStatus } from "./backup-targets.types";
 
 interface StoredStatus {
 	lastSuccessAt: string | null;
 	lastFailureAt: string | null;
-	lastErrorCode: string | null;
+	lastErrorCode: ErrorCode | null;
 }
 
 /** Process-local outcomes, like the backup worker's heartbeat: no migration, no extra table. */
@@ -26,7 +27,7 @@ export function recordTargetSuccess(id: string, at = new Date()): void {
 	status.lastErrorCode = null;
 }
 
-export function recordTargetFailure(id: string, code: string, at = new Date()): void {
+export function recordTargetFailure(id: string, code: ErrorCode, at = new Date()): void {
 	const status = statusFor(id);
 	status.lastFailureAt = at.toISOString();
 	status.lastErrorCode = code;

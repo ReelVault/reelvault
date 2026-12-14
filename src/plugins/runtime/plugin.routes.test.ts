@@ -13,7 +13,7 @@ function mustResolve(registry: PluginRouteRegistry, pluginId: string, method: st
 }
 
 function pluginRequest(overrides: Partial<PluginHttpRequest> = {}): PluginHttpRequest {
-	return { params: {}, query: {}, body: undefined, isPublic: false, user: { id: "user-1", role: "user" }, ...overrides };
+	return { params: {}, query: {}, headers: {}, body: undefined, isPublic: false, user: { id: "user-1", role: "user" }, ...overrides };
 }
 
 describe("plugin ROUTES registry", () => {
@@ -37,6 +37,7 @@ describe("plugin ROUTES registry", () => {
 			registry.dispatch(resolved, {
 				params: resolved.params,
 				query: {},
+				headers: {},
 				body: { force: true },
 				isPublic: false,
 				user: { id: "user-1", role: "user", profileId: "profile-1" },
@@ -49,8 +50,8 @@ describe("plugin ROUTES registry", () => {
 
 	test("keeps the routes a plugin registered earlier when it registers more", () => {
 		const registry = new PluginRouteRegistry();
-		const first: PluginHttpRoute = { method: "GET", path: "/first", body: objectSchema, handler: () => ({ body: {} }) };
-		const second: PluginHttpRoute = { method: "GET", path: "/second", body: objectSchema, handler: () => ({ body: {} }) };
+		const first: PluginHttpRoute = { method: "GET", path: "/first", access: "user", body: objectSchema, handler: () => ({ body: {} }) };
+		const second: PluginHttpRoute = { method: "GET", path: "/second", access: "user", body: objectSchema, handler: () => ({ body: {} }) };
 		registry.register("org.example.two", [first]);
 		registry.register("org.example.two", [second]);
 
@@ -63,6 +64,7 @@ describe("plugin ROUTES registry", () => {
 		const route: PluginHttpRoute = {
 			method: "GET",
 			path: "/status/:id",
+			access: "user",
 			body: objectSchema,
 			handler: () => ({ body: {} }),
 		};
@@ -80,6 +82,7 @@ describe("plugin ROUTES registry", () => {
 			registry.dispatch(resolved, {
 				params: resolved.params,
 				query: {},
+				headers: {},
 				body: "invalid",
 				isPublic: false,
 				user: { id: "user-1", role: "user" },
@@ -153,6 +156,7 @@ describe("plugin ROUTES request validation", () => {
 			{
 				method: "GET",
 				path: "/items/:id",
+				access: "user",
 				params: Type.Object({ id: Type.String(), mode: Type.String() }),
 				handler: () => ({ body: {} }),
 			},
@@ -173,6 +177,7 @@ describe("plugin ROUTES request validation", () => {
 			{
 				method: "GET",
 				path: "/items/:id",
+				access: "user",
 				query: Type.Object({ limit: Type.String() }),
 				handler: () => ({ body: {} }),
 			},
@@ -195,6 +200,7 @@ describe("plugin ROUTES default-free body parsing", () => {
 			{
 				method: "POST",
 				path: "/items",
+				access: "user",
 				body: Type.Object({
 					name: Type.String(),
 					count: Type.Number(),
@@ -219,6 +225,7 @@ describe("plugin ROUTES default-free body parsing", () => {
 			{
 				method: "POST",
 				path: "/items",
+				access: "user",
 				body: Type.Object({
 					items: Type.Array(Type.Object({ id: Type.Number(), label: Type.String() })),
 				}),
@@ -242,6 +249,7 @@ describe("plugin ROUTES default-free body parsing", () => {
 			{
 				method: "POST",
 				path: "/items",
+				access: "user",
 				body: Type.Object({ name: Type.String(), count: Type.Number() }),
 				handler: () => ({ body: {} }),
 			},
@@ -264,6 +272,7 @@ describe("plugin ROUTES interpreted body schemas", () => {
 			{
 				method: "POST",
 				path: "/items",
+				access: "user",
 				body: Type.Object({
 					name: Type.String(),
 					nested: Type.Object({ label: Type.String(), level: Type.Number({ default: 3 }) }),
@@ -285,6 +294,7 @@ describe("plugin ROUTES interpreted body schemas", () => {
 			{
 				method: "POST",
 				path: "/code",
+				access: "user",
 				body: Type.Object({ code: Type.RegExp("[0-9]+") }),
 				handler: (request) => ({ body: request.body }),
 			},
@@ -305,6 +315,7 @@ describe("plugin ROUTES response validation", () => {
 			{
 				method: "GET",
 				path: "/status",
+				access: "user",
 				response: Type.Object({ ok: Type.Boolean() }),
 				handler: () => ({ body: { ok: "yes" } }),
 			},
@@ -324,6 +335,7 @@ describe("plugin ROUTES response validation", () => {
 			{
 				method: "GET",
 				path: "/items/:id",
+				access: "user",
 				params: Type.Object({ id: Type.String(), value: Type.Unsafe<string>(Type.Ref("ExternalThing")) }),
 				handler: () => ({ body: {} }),
 			},
@@ -350,6 +362,7 @@ describe("plugin ROUTES response validation", () => {
 			{
 				method: "GET",
 				path: "/code",
+				access: "user",
 				response: Type.Object({ code: Type.RegExp("[0-9]+") }),
 				handler: () => ({ body: { code: 123 } }),
 			},
@@ -384,6 +397,7 @@ describe("plugin ROUTES public and stream dispatch", () => {
 		await registry.dispatch(resolved, {
 			params: {},
 			query: {},
+			headers: {},
 			body: undefined,
 			isPublic: false,
 			user: { id: "session-user", role: "admin" },
@@ -398,6 +412,7 @@ describe("plugin ROUTES public and stream dispatch", () => {
 			{
 				method: "GET",
 				path: "/events",
+				access: "user",
 				response: Type.String(),
 				handler: () =>
 					sse(
@@ -413,6 +428,7 @@ describe("plugin ROUTES public and stream dispatch", () => {
 		const response = await registry.dispatch(resolved, {
 			params: {},
 			query: {},
+			headers: {},
 			body: undefined,
 			isPublic: false,
 			user: { id: "user-1", role: "user" },

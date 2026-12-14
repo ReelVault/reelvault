@@ -15,7 +15,7 @@ function vector(weights: ReadonlyArray<readonly [string, number]>): Recommendati
 
 function seedVector(weights: ReadonlyArray<readonly [string, number]>): RecommendationSeedVector {
 	return {
-		seed: { metadataId: "seed", type: "movie", weight: 1, watchlistOnly: false },
+		seed: { metadataId: "seed", type: "movie", weight: 1, defaultListOnly: false },
 		vector: vector(weights),
 	};
 }
@@ -44,7 +44,7 @@ describe("seed similarity", () => {
 	// only the shared key contributes to the dot product.
 	function seedWithSimilarity(similarity: number, otherKey: string): RecommendationSeedVector {
 		return {
-			seed: { metadataId: otherKey, type: "movie", weight: 1, watchlistOnly: false },
+			seed: { metadataId: otherKey, type: "movie", weight: 1, defaultListOnly: false },
 			vector: vector([
 				[shared, similarity],
 				[recommendationFeatureKey("keyword", otherKey), Math.sqrt(Math.max(0, 1 - similarity * similarity))],
@@ -108,12 +108,12 @@ describe("taste profile vectors", () => {
 		stats,
 	);
 	const seedSet: RecommendationSeedSet = {
-		positive: [{ metadataId: "seed", type: "movie", weight: 1, watchlistOnly: false }],
-		watchlist: [],
+		positive: [{ metadataId: "seed", type: "movie", weight: 1, defaultListOnly: false }],
+		defaultList: [],
 		negative: [],
 		typeShare: { movie: 1, tv_show: 0 },
 		watchedWeight: 1,
-		watchlistWeight: 0,
+		defaultListWeight: 0,
 		preferredYear: null,
 	};
 

@@ -1,8 +1,8 @@
 import {
-	BulkSubtitleDeleteResultSchema,
+	BulkResultSchema,
 	BulkSubtitleDeleteSchema,
 	CreateSubtitleRequestSchema,
-	PaginatedResponseSchema,
+	PageResponseSchema,
 	SubtitleFiltersSchema,
 	SubtitleProviderDownloadRequestSchema,
 	SubtitleProviderInfoSchema,
@@ -42,7 +42,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 	.use(authMiddleware)
 	.model({
 		"subtitle.schema": SubtitleWithFlagsSchema,
-		"subtitles.paginated.schema": PaginatedResponseSchema(SubtitleWithFlagsSchema),
+		"subtitles.paginated.schema": PageResponseSchema(SubtitleWithFlagsSchema),
 		"subtitle.create.body": CreateSubtitleRequestSchema,
 		"subtitle.update.body": UpdateSubtitleRequestSchema,
 	})
@@ -149,7 +149,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		adminOnly: true,
 		rateLimit: routeLimit("subtitles-bulk-delete", 30),
 		body: BulkSubtitleDeleteSchema,
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkSubtitleDeleteResultSchema },
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkResultSchema },
 		detail: {
 			description:
 				"Permanently remove up to 200 subtitle records. Each id reports its own outcome, so one failure does not stop the others.",

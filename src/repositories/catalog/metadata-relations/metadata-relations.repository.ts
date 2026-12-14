@@ -51,11 +51,21 @@ export async function loadRelations<F extends string>(
 	return relationsByMetadataId;
 }
 
+/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
+function toIsoTimestamp(value: unknown): string {
+	if (value instanceof Date) return value.toISOString();
+	if (typeof value === "string") return value;
+
+	return new Date(0).toISOString();
+}
+
 export function withRelations(metadata: typeof schema.metadata.$inferSelect, relations?: MetadataRelationData): MetadataWithRelation {
 	const data = relations ?? emptyRelationData();
 
 	return {
 		...metadata,
+		createdAt: toIsoTimestamp(metadata.createdAt),
+		updatedAt: toIsoTimestamp(metadata.updatedAt),
 		...data,
 		cast: data.cast,
 		rating: {

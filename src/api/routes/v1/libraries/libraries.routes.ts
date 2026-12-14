@@ -11,8 +11,7 @@ import {
 	LibrarySortingSchema,
 	LibraryWithRelationsSchema,
 	OperationQueuedResponseSchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 	UpdateLibrarySchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -107,22 +106,18 @@ const LibraryListQuerySchema = t.Composite([
  * dedicated route's with-counters form. An explicit `siblings=true` answers
  * the full detail as before, so the relations shape and `siblings` ride along.
  */
-const LibraryByIdResponseWithCountersSchema = ProjectedResponseSchema(
-	t.Object({
-		...LibraryByIdResponseSchema.properties,
-		...LibraryWithRelationsSchema.properties,
-		scan: t.Optional(t.Union([LibraryScanProgressWithCountersSchema, t.Null()])),
-		siblings: t.Optional(t.Array(LibraryWithRelationsSchema)),
-	}),
-);
+const LibraryByIdResponseWithCountersSchema = t.Object({
+	...LibraryByIdResponseSchema.properties,
+	...LibraryWithRelationsSchema.properties,
+	scan: t.Optional(t.Union([LibraryScanProgressWithCountersSchema, t.Null()])),
+	siblings: t.Optional(t.Array(LibraryWithRelationsSchema)),
+});
 
 /** The list response: the SDK list-item row, with the scan in the with-counters form. */
-const LibraryListItemWithCountersSchema = ProjectedResponseSchema(
-	t.Object({
-		...LibraryListItemSchema.properties,
-		scan: t.Optional(t.Union([LibraryScanProgressWithCountersSchema, t.Null()])),
-	}),
-);
+const LibraryListItemWithCountersSchema = t.Object({
+	...LibraryListItemSchema.properties,
+	scan: t.Optional(t.Union([LibraryScanProgressWithCountersSchema, t.Null()])),
+});
 
 type LibraryScanProgressEntry = Awaited<ReturnType<typeof librariesService.getScanProgress>>["data"][number];
 type LibraryHealthEntry = Awaited<ReturnType<typeof librariesService.getHealth>>["data"][number];
@@ -168,23 +163,23 @@ interface LibraryListRowOptions {
 	actions: ReturnType<typeof libraryActions> | undefined;
 }
 
-function libraryListRow(entity: unknown, options: LibraryListRowOptions): Record<string, unknown> {
-	if (!isRecord(entity)) return {};
+type LibraryListRow = (typeof LibraryListItemWithCountersSchema)["static"];
+type LibraryPageRow = Awaited<ReturnType<typeof librariesService.getAll>>["data"][number];
 
+function libraryListRow(entity: LibraryPageRow, options: LibraryListRowOptions): LibraryListRow {
 	const { included, requested, scanByLibraryId, healthByLibraryId, actions } = options;
 
-	const result: Record<string, unknown> = { ...entity };
+	const result = { ...entity };
 
 	pruneLibraryRow(result, requested);
 	if (!included.has("paths")) Reflect.deleteProperty(result, "paths");
 	if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
 
-	const libraryId = typeof entity.id === "string" ? entity.id : undefined;
-	const fragment: Record<string, unknown> = {};
+	const fragment: Pick<LibraryListRow, "scan" | "health"> = {};
 
-	if (libraryId !== undefined && included.has("scan")) fragment.scan = scanByLibraryId.get(libraryId) ?? null;
-	if (libraryId !== undefined && included.has("health")) {
-		const entry = healthByLibraryId.get(libraryId);
+	if (included.has("scan")) fragment.scan = scanByLibraryId.get(entity.id) ?? null;
+	if (included.has("health")) {
+		const entry = healthByLibraryId.get(entity.id);
 
 		if (entry) fragment.health = entry;
 	}
@@ -200,9 +195,9 @@ export const librariesRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"library.schema": ProjectedResponseSchema(LibraryDetailSchema),
+		"library.schema": LibraryDetailSchema,
 		"library.by-id.schema": LibraryByIdResponseWithCountersSchema,
-		"libraries.paginated.schema": PaginatedResponseSchema(LibraryListItemWithCountersSchema),
+		"libraries.paginated.schema": PageResponseSchema(LibraryListItemWithCountersSchema),
 		"libraries.create.body": CreateLibrarySchema,
 		"libraries.update.body": UpdateLibrarySchema,
 		"libraries.order.body": t.Object({ libraryIds: t.Array(t.String({ minLength: 1 })) }),
@@ -304,7 +299,7 @@ export const librariesRoutes = new Elysia({
 
 			if (!isRecord(entity)) return entity;
 
-			const fragments: Record<string, unknown> = {};
+			const fragments: Pick<(typeof LibraryByIdResponseWithCountersSchema)["static"], "scan" | "health"> = {};
 
 			if (scanOutcomePromise) {
 				const scanOutcome = await scanOutcomePromise;
@@ -322,7 +317,7 @@ export const librariesRoutes = new Elysia({
 			// only on request (the service keeps its full shape for other callers).
 			if (withSiblings) return { ...entity, ...fragments };
 
-			const result: Record<string, unknown> = { ...entity };
+			const result = { ...entity };
 
 			pruneLibraryRow(result, requested);
 			if (!included.has("actions")) Reflect.deleteProperty(result, "actions");

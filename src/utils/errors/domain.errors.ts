@@ -1,3 +1,4 @@
+import { type ErrorCode, isErrorCode } from "@reelvault/sdk/common";
 import { isNullish, isRecord } from "@/utils/types/type.utils";
 
 /**
@@ -170,6 +171,18 @@ export function toErrorCode(stored: string | null | undefined, fallback: string)
 	if (!stored) return null;
 
 	return ERROR_CODE_PATTERN.test(stored) ? stored : fallback;
+}
+
+/** A recorded or dynamic code as a catalogued response code; an uncatalogued value becomes the fallback. */
+export function cataloguedErrorCode(value: string | null | undefined, fallback: ErrorCode): ErrorCode | null {
+	if (!value) return null;
+
+	return isErrorCode(value) ? value : fallback;
+}
+
+/** The catalogued code one bulk item's failure is reported with: a domain error keeps its own code when catalogued, anything else takes the fallback. */
+export function bulkErrorCodeOf(error: unknown, fallback: ErrorCode): ErrorCode {
+	return cataloguedErrorCode(errorCodeOf(error, fallback), fallback) ?? fallback;
 }
 
 /**

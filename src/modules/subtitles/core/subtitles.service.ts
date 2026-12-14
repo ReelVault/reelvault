@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import type {
-	BulkRefreshItem,
-	BulkSubtitleDeleteResult,
+	BulkItemResult,
+	BulkResult,
 	CreateSubtitleRequest,
-	PaginatedResponse,
 	PaginationQuery,
 	Subtitle,
-	SubtitleEntity,
 	SubtitleFilters,
 	SubtitleProviderDownloadRequest,
 	SubtitleProviderInfo,
@@ -16,6 +14,7 @@ import type {
 	SubtitleSorting,
 	UpdateSubtitleRequest,
 } from "@reelvault/sdk/common";
+import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { subtitleContentCache } from "@/modules/subtitles/content/subtitle-content.cache";
 import { type SubtitleContent, subtitleContentResolver } from "@/modules/subtitles/content/subtitle-content.resolver";
 import { subtitleExtractorService } from "@/modules/subtitles/extract/subtitle-extractor.service";
@@ -25,7 +24,7 @@ import { subtitleInfoCache } from "@/modules/subtitles/info/subtitle-info.cache"
 import { subtitleProviderService } from "@/plugins/capabilities/subtitle-provider.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
+import { type SubtitleEntityWithFlags, subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import {
 	computeSubtitleUploadKey,
 	resolveSubtitleUploadDirectory,
@@ -34,7 +33,7 @@ import {
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
-import { assertFound, DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
+import { assertFound, bulkErrorCodeOf, DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { deleteFile } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
@@ -46,10 +45,7 @@ export class SubtitlesService {
 	readonly serviceName = "SubtitlesService";
 	readonly logger = createLogger("SubtitlesService");
 
-	async getAll(
-		query?: PaginationQuery & SubtitleFilters & SubtitleSorting,
-		viewerProfileId?: string,
-	): Promise<PaginatedResponse<Subtitle>> {
+	async getAll(query?: PaginationQuery & SubtitleFilters & SubtitleSorting, viewerProfileId?: string): Promise<DefinedPage<Subtitle>> {
 		return await runSafely(this, "getAll", async () => {
 			// Set after the client's query is spread in, so a `contentRatingPolicy` key sent by a client is replaced, never read.
 			const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
@@ -257,24 +253,26 @@ export class SubtitlesService {
 	}
 
 	/** Removes the listed subtitles one after another; a failing id reports its code and the rest still go through. */
-	async bulkDelete(ids: string[]): Promise<BulkSubtitleDeleteResult> {
+	async bulkDelete(ids: string[]): Promise<BulkResult> {
 		return await runSafely(this, "bulkDelete", async () => {
-			const results: BulkRefreshItem[] = [];
+			const results: BulkItemResult[] = [];
 			let deletedAny = false;
 			for (const id of new Set(ids)) {
 				try {
 					await this.deleteSubtitle(id, false);
 					deletedAny = true;
-					results.push({ id, ok: true });
+					results.push({ id, status: "ok" });
 				} catch (error) {
-					results.push({ id, ok: false, code: errorCodeOf(error, "subtitle.delete_failed") });
+					results.push({ id, status: "error", code: bulkErrorCodeOf(error, "subtitle.delete_failed") });
 				}
 			}
 			// One flush for the whole bulk, not one per id: another request can
 			// read a stale body while the bulk runs, never after it returns.
 			if (deletedAny) invalidateResponseBodies();
 
-			return { results };
+			const failed = results.filter((result) => result.status === "error").length;
+
+			return { dryRun: false, summary: { ok: results.length - failed, failed, skipped: 0 }, results };
 		});
 	}
 
@@ -306,7 +304,7 @@ export class SubtitlesService {
 	}
 
 	/** Loads a subtitle row (asserting it exists under `id`) and maps it to the public contract. */
-	private async loadSubtitle(id: string, load: () => Promise<SubtitleEntity | null | undefined>): Promise<Subtitle> {
+	private async loadSubtitle(id: string, load: () => Promise<SubtitleEntityWithFlags | null | undefined>): Promise<Subtitle> {
 		const result = await load();
 		assertFound(result, "Subtitle", id);
 
@@ -319,7 +317,7 @@ function isMissingMediaFile(error: unknown): boolean {
 	return error instanceof DomainError && error.code === "entity.not_found" && error.params?.entityType === "Media file";
 }
 
-function findSubtitle(id: string): Promise<SubtitleEntity | undefined> {
+function findSubtitle(id: string): Promise<SubtitleEntityWithFlags | undefined> {
 	return subtitlesRepository.findByPrimaryId({ primaryId: id });
 }
 

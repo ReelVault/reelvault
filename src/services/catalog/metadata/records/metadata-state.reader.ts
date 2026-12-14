@@ -1,6 +1,6 @@
 import type { IncludeQuery, MetadataState } from "@reelvault/sdk/common";
+import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
-import { watchlistService } from "@/services/users/watchlist/watchlist.service";
 import { parseIncludes } from "@/utils/http/include.utils";
 
 const INCLUDE_NAMES: ReadonlySet<string> = new Set(["state"]);
@@ -27,7 +27,7 @@ export function parseMetadataIncludes(include: IncludeQuery["include"], allowed:
 	return parseIncludes(include, allowed);
 }
 
-/** Adds the profile's watchlist flag and watch status to every row that carries an `id`. */
+/** Adds the profile's default-list flag and watch status to every row that carries an `id`. */
 export async function withMetadataState<T extends { data: Array<{ id?: string }> }>(
 	page: T,
 	profileId: string,
@@ -36,12 +36,10 @@ export async function withMetadataState<T extends { data: Array<{ id?: string }>
 	for (const row of page.data) {
 		if (row.id !== undefined) ids.push(row.id);
 	}
-	const [watchlist, watch] = await Promise.all([
-		watchlistService.getStatuses(ids, profileId),
+	const [inDefaultList, watch] = await Promise.all([
+		playlistItemsRepository.findDefaultListIds(profileId, ids),
 		playbackProgressService.getWatchStatuses(ids, profileId),
 	]);
-	const inWatchlist = new Map<string, boolean>();
-	for (const status of watchlist.statuses) inWatchlist.set(status.metadataId, status.inWatchlist);
 	const watchById = new Map<string, (typeof watch.statuses)[number]>();
 	for (const status of watch.statuses) watchById.set(status.metadataId, status);
 
@@ -53,7 +51,7 @@ export async function withMetadataState<T extends { data: Array<{ id?: string }>
 
 			return {
 				...row,
-				state: { inWatchlist: inWatchlist.get(row.id) ?? false, status: status.status, progressPercent: status.progressPercent },
+				state: { inDefaultList: inDefaultList.has(row.id), status: status.status, progressPercent: status.progressPercent },
 			};
 		}),
 	};

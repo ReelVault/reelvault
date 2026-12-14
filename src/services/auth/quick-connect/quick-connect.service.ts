@@ -148,9 +148,21 @@ export class QuickConnectService {
 		knownUser?: User,
 		profilePin?: string | null,
 	): Promise<{ signedToken: string; cookies: string[]; user: User }> {
-		const user = knownUser ?? (await usersRepository.findById(userId));
-		if (!user) {
-			throw new DomainError("not_found", "User not found", { code: "quick_connect.user_not_found" });
+		let user: User;
+		if (knownUser) {
+			user = knownUser;
+		} else {
+			const row = await usersRepository.findById(userId);
+			if (!row) {
+				throw new DomainError("not_found", "User not found", { code: "quick_connect.user_not_found" });
+			}
+
+			user = {
+				...row,
+				createdAt: row.createdAt.toISOString(),
+				updatedAt: row.updatedAt.toISOString(),
+				banExpires: row.banExpires?.toISOString() ?? null,
+			};
 		}
 
 		// The active profile reached this point only through the PIN-checked auth
@@ -221,7 +233,12 @@ export class QuickConnectService {
 
 			const responseData: QuickConnectCheckResponse = {
 				authenticated: true,
-				user: toPublicUser(user),
+				user: toPublicUser({
+					...user,
+					createdAt: user.createdAt.toISOString(),
+					updatedAt: user.updatedAt.toISOString(),
+					banExpires: user.banExpires?.toISOString() ?? null,
+				}),
 				redirect: false,
 				// Browser clients authenticate via the Set-Cookie session and must not
 				// receive a JS-readable bearer token; native shells still need it.

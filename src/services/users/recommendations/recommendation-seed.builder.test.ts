@@ -26,7 +26,7 @@ function seed(overrides: Partial<RecommendationSeedRow> = {}): RecommendationSee
 		completionRatio: 0,
 		isFullWatch: false,
 		rating: null,
-		watchlistAddedAt: null,
+		defaultListAddedAt: null,
 		...overrides,
 	};
 }
@@ -49,7 +49,7 @@ describe("recommendation seeds", () => {
 		expect(result.positive[0]?.metadataId).toBe("title");
 		expect(result.positive[0]?.type).toBe("tv_show");
 		expect(result.positive[0]?.weight).toBeCloseTo(1, 10);
-		expect(result.positive[0]?.watchlistOnly).toBeFalse();
+		expect(result.positive[0]?.defaultListOnly).toBeFalse();
 	});
 
 	test("preferred year rejects implausible dates and accepts a plausible one", () => {
@@ -106,24 +106,24 @@ describe("recommendation seeds", () => {
 		const result = buildRecommendationSeeds([input], NOW);
 
 		expect(result.positive).toEqual([]);
-		expect(result.negative).toEqual([{ metadataId: "title", type: "movie", weight: 1, watchlistOnly: false }]);
+		expect(result.negative).toEqual([{ metadataId: "title", type: "movie", weight: 1, defaultListOnly: false }]);
 	});
 
-	test("files an unwatched saved title under watchlist, never positive", () => {
-		const input = seed({ watchlistAddedAt: new Date(NOW) });
+	test("files an unwatched saved title under defaultList, never positive", () => {
+		const input = seed({ defaultListAddedAt: new Date(NOW) });
 
 		const result = buildRecommendationSeeds([input], NOW);
 
 		expect(result.positive).toEqual([]);
-		expect(result.watchlist).toHaveLength(1);
-		expect(result.watchlist[0]?.type).toBe("movie");
-		expect(result.watchlist[0]?.weight).toBeCloseTo(0.15, 10);
-		expect(result.watchlist[0]?.watchlistOnly).toBeTrue();
+		expect(result.defaultList).toHaveLength(1);
+		expect(result.defaultList[0]?.type).toBe("movie");
+		expect(result.defaultList[0]?.weight).toBeCloseTo(0.15, 10);
+		expect(result.defaultList[0]?.defaultListOnly).toBeTrue();
 	});
 
-	test("counts a watched title once even when it is also on the watchlist", () => {
+	test("counts a watched title once even when it is also on the default list", () => {
 		const input = seed({
-			watchlistAddedAt: new Date(NOW),
+			defaultListAddedAt: new Date(NOW),
 			watchedEpisodes: 10,
 			totalEpisodes: 10,
 			watchCount: 1,
@@ -134,7 +134,7 @@ describe("recommendation seeds", () => {
 
 		const result = buildRecommendationSeeds([input], NOW);
 
-		expect(result.watchlist).toEqual([]);
+		expect(result.defaultList).toEqual([]);
 		expect(result.positive).toHaveLength(1);
 		expect(result.positive[0]?.weight).toBeCloseTo(1, 10);
 	});
@@ -160,7 +160,7 @@ describe("recommendation seed aggregates", () => {
 			lastWatchedAt: NOW,
 			completionRatio: 0.5,
 		});
-		const savedMovie = seed({ metadataId: "saved-movie", watchlistAddedAt: new Date(NOW) });
+		const savedMovie = seed({ metadataId: "saved-movie", defaultListAddedAt: new Date(NOW) });
 
 		const result = buildRecommendationSeeds([movie, show, savedMovie], NOW);
 
@@ -210,14 +210,14 @@ describe("recommendation seed caps", () => {
 		expect(result.positive.map((entry) => entry.metadataId)).not.toContain("seed-60");
 	});
 
-	test("keeps the earliest sixty watchlist seeds when weights tie at the cap", () => {
-		const inputs = Array.from({ length: 65 }, (_, index) => seed({ metadataId: `watch-${index}`, watchlistAddedAt: new Date(NOW) }));
+	test("keeps the earliest sixty default-list seeds when weights tie at the cap", () => {
+		const inputs = Array.from({ length: 65 }, (_, index) => seed({ metadataId: `watch-${index}`, defaultListAddedAt: new Date(NOW) }));
 
 		const result = buildRecommendationSeeds(inputs, NOW);
 
-		expect(result.watchlist).toHaveLength(60);
-		expect(result.watchlist[59]?.metadataId).toBe("watch-59");
-		expect(result.watchlist.map((entry) => entry.metadataId)).not.toContain("watch-60");
+		expect(result.defaultList).toHaveLength(60);
+		expect(result.defaultList[59]?.metadataId).toBe("watch-59");
+		expect(result.defaultList.map((entry) => entry.metadataId)).not.toContain("watch-60");
 	});
 
 	test("keeps the earliest twenty negative seeds when weights tie at the cap", () => {

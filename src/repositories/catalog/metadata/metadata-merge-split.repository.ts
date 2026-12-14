@@ -86,6 +86,12 @@ export interface ProfileMetadataRow {
 	profileId: string;
 }
 
+/** One playlist's hold on a title, for merge/split transfers. */
+export interface PlaylistMembershipRow {
+	metadataId: string;
+	playlistId: string;
+}
+
 export interface UserRatingRow extends ProfileMetadataRow {
 	rating: number;
 }
@@ -333,14 +339,14 @@ export async function findProviderRatingsByMetadata(ids: readonly string[], tx?:
 	);
 }
 
-export async function findWatchlistByMetadata(ids: readonly string[], tx?: DatabaseTransaction): Promise<ProfileMetadataRow[]> {
+export async function findPlaylistItemsByMetadata(ids: readonly string[], tx?: DatabaseTransaction): Promise<PlaylistMembershipRow[]> {
 	return await mapChunked([...ids], (chunk) =>
 		selectByFk(
-			schema.watchlist,
-			schema.watchlist.metadataId,
+			schema.playlistItems,
+			schema.playlistItems.metadataId,
 			{
-				metadataId: schema.watchlist.metadataId,
-				profileId: schema.watchlist.profileId,
+				metadataId: schema.playlistItems.metadataId,
+				playlistId: schema.playlistItems.playlistId,
 			},
 			chunk,
 			tx,
@@ -484,8 +490,11 @@ export async function insertCollectionRows(rows: CollectionRow[], tx?: DatabaseT
 	await insertIgnoring(schema.metadataCollections, rows, tx);
 }
 
-export async function insertWatchlistRows(rows: ProfileMetadataRow[], tx?: DatabaseTransaction): Promise<void> {
-	await insertIgnoring(schema.watchlist, rows, tx);
+export async function insertPlaylistItemRows(
+	rows: Array<PlaylistMembershipRow & { position: number }>,
+	tx?: DatabaseTransaction,
+): Promise<void> {
+	await insertIgnoring(schema.playlistItems, rows, tx);
 }
 
 export async function insertUserRatingRows(rows: UserRatingRow[], tx?: DatabaseTransaction): Promise<void> {
@@ -504,7 +513,7 @@ export async function moveProfileLinks({
 	transferProfileIds,
 	tx,
 }: {
-	table: typeof schema.watchlist | typeof schema.userRatings;
+	table: typeof schema.userRatings;
 	sourceId: string;
 	targetId: string;
 	duplicateProfileIds: readonly string[];

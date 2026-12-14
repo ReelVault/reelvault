@@ -1,3 +1,4 @@
+import type { MyPlaybackSessionsResponse } from "@reelvault/sdk/common";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -82,7 +83,7 @@ export function registerStreamingLifecycle(): void {
 }
 
 /** Active playback sessions owned by one profile, with media titles (remote-control page). */
-export async function listMinePlaybackSessions(profileId: string | undefined) {
+export async function listMinePlaybackSessions(profileId: string | undefined): Promise<MyPlaybackSessionsResponse> {
 	if (!profileId) return { data: [] };
 
 	const sessions = streamingManager.listSessionsForProfile(profileId);
@@ -96,11 +97,16 @@ export async function listMinePlaybackSessions(profileId: string | undefined) {
 			const media = mediaMap.get(session.mediaFileId);
 
 			return {
-				...session,
+				sessionId: session.sessionId,
+				mediaFileId: session.mediaFileId,
 				title: media?.title ?? null,
 				type: media?.type ?? null,
 				posterImageId: media?.posterImageId ?? null,
-				posterImageUpdatedAt: media?.posterImageUpdatedAt ?? null,
+				posterImageUpdatedAt: media?.posterImageUpdatedAt?.toISOString() ?? null,
+				mode: session.mode,
+				state: session.state,
+				startedAtMs: session.startedAt,
+				lastActivityMs: session.lastActivity,
 				positionSeconds: session.lastPositionSeconds ?? null,
 				durationSeconds: media?.duration ?? null,
 				paused: session.lastPaused ?? null,

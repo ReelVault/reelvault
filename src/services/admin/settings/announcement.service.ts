@@ -5,6 +5,7 @@ import {
 	AnnouncementLevelSchema,
 	AnnouncementSchema,
 } from "@reelvault/sdk/common";
+import { FormatRegistry } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
@@ -15,6 +16,10 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { systemSettingsService } from "./system-settings.service";
+
+// The SDK wire-timestamp format, registered for raw `Value.Check` calls outside Elysia.
+const WIRE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+FormatRegistry.Set("date-time", (value: string) => WIRE_TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value)));
 
 const SETTING_KEY = "system.announcement";
 const ANNOUNCEMENT_ID = "announcement";

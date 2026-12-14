@@ -13,7 +13,7 @@ import {
 	relationJsonArray,
 	relationJsonArrayOver,
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
-import { groupBy, toMap, unique } from "@/utils/array/array.utils";
+import { groupBy, toMap } from "@/utils/array/array.utils";
 import {
 	type EpisodeRow,
 	episodeKeys,
@@ -88,18 +88,12 @@ type SmartPlayProgressRow = Pick<
 type SmartPlayBatchProgressRow = SmartPlayProgressRow & { metadataId: string };
 type SmartPlayMetadataRow = Pick<typeof schema.metadata.$inferSelect, "type" | "numberingMode" | "title" | "releaseDate">;
 type SmartPlayBatchMetadataRow = SmartPlayMetadataRow & { id: string };
-interface SmartPlayWatchlistRow {
-	metadataId: string;
-}
-
 const mediaFileKeys = Object.keys(mediaFileColumns);
 const batchMediaFileKeys = [...mediaFileKeys, "metadataId"];
 const progressKeys = Object.keys(progressColumns);
 const batchProgressKeys = [...progressKeys, "metadataId"];
 const metadataKeys = Object.keys(metadataColumns);
 const batchMetadataKeys = [...metadataKeys, "id"];
-const watchlistColumns = { metadataId: schema.watchlist.metadataId };
-const watchlistKeys = Object.keys(watchlistColumns);
 const mediaFileRevive: RelationJsonKeys = { booleanKeys: booleanKeysOf(mediaFileColumns), dateKeys: dateKeysOf(mediaFileColumns) };
 const progressRevive: RelationJsonKeys = { booleanKeys: booleanKeysOf(progressColumns), dateKeys: dateKeysOf(progressColumns) };
 
@@ -110,8 +104,6 @@ const progressRevive: RelationJsonKeys = { booleanKeys: booleanKeysOf(progressCo
  * read and the title-row lookup (single and batch-50 measured equal or faster,
  * payloads identical). The batch shape carries `metadataId` on the media/progress
  * arrays and `id` on the title rows so the caller can group them; it also carries
- * the profile's watchlist flags for the same id list (measured 0.16 → 0.10 ms
- * for 50 ids, replacing the separate watchlist read).
  */
 /** The profile's progress rows for a metadata scope, newest first, as one JSON column. */
 function progressRowsJson(selectList: SQLChunk, pairs: SQLChunk[], metadataScope: SQL) {
@@ -126,11 +118,6 @@ function progressRowsJson(selectList: SQLChunk, pairs: SQLChunk[], metadataScope
 function smartPlayDataQuery(batch: boolean) {
 	const progress = aliasedColumns(batch ? { ...progressColumns, metadataId: schema.mediaFiles.metadataId } : progressColumns, "");
 	const metadataScope = batch ? sql`IN ${metadataIdsJsonTable}` : sql`= ${sql.placeholder("metadataId")}`;
-	const watchlistedIds = relationJsonArrayOver(
-		watchlistColumns,
-		sql`${schema.watchlist} WHERE ${schema.watchlist.profileId} = ${sql.placeholder("profileId")} AND ${schema.watchlist.metadataId} ${metadataScope}`,
-	);
-
 	return createPreparedQuery((client: PlaybackRelationClient) =>
 		client
 			.select({
@@ -144,7 +131,6 @@ function smartPlayDataQuery(batch: boolean) {
 					batch ? batchMetadataColumns : metadataColumns,
 					sql`${schema.metadata} WHERE ${schema.metadata.id} ${metadataScope}`,
 				),
-				...(batch ? { watchlistedIds } : {}),
 			})
 			.from(sql`(SELECT 1)`)
 			.prepare(),
@@ -480,8 +466,7 @@ export async function findSmartPlayData(metadataId: string, profileId: string) {
  * Batched smart-play source data for a card grid (bounded id list: ≤50 for smart
  * play, ≤500 for watch statuses): one
  * statement for media files, progress, title rows, (for series) seasons +
- * episodes and the profile's watchlist flags. Replaces the per-id
- * `findSmartPlayData` fan-out and the separate watchlist read.
+ * episodes. Replaces the per-id `findSmartPlayData` fan-out.
  */
 export async function findSmartPlayBatchData(metadataIds: readonly string[], profileId: string) {
 	if (metadataIds.length === 0) return [];
@@ -495,19 +480,15 @@ export async function findSmartPlayBatchData(metadataIds: readonly string[], pro
 	let progressRows: SmartPlayBatchProgressRow[] = [];
 	let seasons: SeasonRow[] = [];
 	let episodes: EpisodeRow[] = [];
-	let watchlistedEntries: SmartPlayWatchlistRow[] = [];
 	if (smartPlay) {
 		metadataRows = parseJsonRelationArray<SmartPlayBatchMetadataRow>(smartPlay.metadataRows, batchMetadataKeys, noRevive);
 		mediaFiles = parseJsonRelationArray<SmartPlayBatchMediaFile>(smartPlay.mediaFiles, batchMediaFileKeys, mediaFileRevive);
 		progressRows = parseJsonRelationArray<SmartPlayBatchProgressRow>(smartPlay.progressRows, batchProgressKeys, progressRevive);
 		seasons = parseJsonRelationArray<SeasonRow>(smartPlay.seasons, seasonKeys, noRevive);
 		episodes = parseJsonRelationArray<EpisodeRow>(smartPlay.episodes, episodeKeys, noRevive);
-		watchlistedEntries = parseJsonRelationArray<SmartPlayWatchlistRow>(smartPlay.watchlistedIds ?? "[]", watchlistKeys, noRevive);
 	}
 
 	const metadataById = toMap(metadataRows, (row) => row.id);
-	const watchlistedIds = new Set(unique(watchlistedEntries, (entry) => entry.metadataId));
-
 	const mediaFilesByMetadataId = groupBy(mediaFiles, (file) => file.metadataId);
 	const progressByMetadataId = groupBy(progressRows, (progress) => progress.metadataId);
 	const seasonMetadataId = toMap(
@@ -523,13 +504,11 @@ export async function findSmartPlayBatchData(metadataIds: readonly string[], pro
 	const episodesByMetadataId = groupBy(episodes, (episode) => seasonMetadataId.get(episode.seasonId));
 
 	return ids.map((metadataId) => {
-		const inWatchlist = watchlistedIds.has(metadataId);
 		const metadata = metadataById.get(metadataId);
-		if (!metadata) return { metadataId, data: null, inWatchlist };
+		if (!metadata) return { metadataId, data: null };
 
 		return {
 			metadataId,
-			inWatchlist,
 			data: {
 				metadata: {
 					type: metadata.type,

@@ -79,12 +79,12 @@ test("the default details view keeps the historical key order and statement coun
 	expect(baseline.specialsCount).toBe(0);
 	expect(baseline.actions).toEqual(explicit.actions);
 	// Logger-counted statements, cold caches: the merged detail row, the profile
-	// read, the smart-play preferences, the details bundle, the watchlist and the
-	// rating. The explicit call reuses the profile/preferences caches the baseline
-	// warmed, and its opt-in similar read adds the crew-role title scan plus the
-	// fallback ranking (the crew-credit scan streams through a raw cursor the
-	// logger does not count; the fixture's title has no collection, so the
-	// collection read adds none). Both calls therefore count six.
+	// read, the smart-play preferences, the details bundle, the default-list
+	// membership and the rating. The explicit call reuses the profile/preferences
+	// caches the baseline warmed, and its opt-in similar read adds the crew-role
+	// title scan plus the fallback ranking (the crew-credit scan streams through
+	// a raw cursor the logger does not count; the fixture's title has no
+	// collection, so the collection read adds none). Both calls therefore count six.
 	expect(baselineStatements).toBe(6);
 	expect(db.statements()).toBe(6);
 });
@@ -95,7 +95,7 @@ test("fields project only metadata, leaving the other sections full", async () =
 	expect(Object.keys(view.metadata)).toEqual(["id", "title"]);
 	expect(view.metadata.id).toBe("meta-series");
 	expect(view.metadata.title).toBe("Series");
-	expect(Object.keys(view.userState)).toEqual(["inWatchlist", "rating", "isWatched", "progress"]);
+	expect(Object.keys(view.userState)).toEqual(["inDefaultList", "rating", "isWatched", "progress"]);
 	expect(view.mediaFiles[0]?.fileName).toBe("e1.mkv");
 });
 

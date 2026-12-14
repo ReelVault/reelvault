@@ -235,7 +235,7 @@ test("media-file preferences are refused for a media file the stream-access poli
 	);
 
 	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "stream.region_blocked" });
+	expect(await response.json()).toMatchObject({ code: "forbidden" });
 });
 
 test("continue watching refuses an unknown sort key or direction", async () => {

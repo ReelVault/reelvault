@@ -237,7 +237,7 @@ describe("createPluginHost", () => {
 		await host.media.registerAnalyzer({ id: "a", name: "A", version: "1.0.0", analyze: () => ({}) });
 		await host.jobs.register({ name: "refresh", handler: () => undefined });
 		await host.tasks.register({ id: "t", name: "t", description: "t", defaultTriggers: [], run: async () => undefined });
-		await host.routes.register({ method: "GET", path: "/p", handler: async () => ({ body: null }) });
+		await host.routes.register({ method: "GET", path: "/p", access: "user", handler: async () => ({ body: null }) });
 
 		expect(scope.used).toEqual(["metadataProvider", "subtitleProvider", "mediaAnalyzer", "jobs", "jobs", "httpRoute"]);
 		expect(scope.providers.map((entry) => entry.id)).toEqual(["p"]);

@@ -1,7 +1,7 @@
 import type {
 	CursorPaginationQuery,
 	FieldsQuery,
-	PaginatedResponse,
+	Page,
 	WatchedHistoryFilters,
 	WatchedHistoryListItem,
 	WatchedHistorySorting,
@@ -287,18 +287,18 @@ export async function findWatchedWithMedia(
 export async function findWatchedPage(
 	profileId: string,
 	query: CursorPaginationQuery & FieldsQuery & WatchedHistoryRepositoryFilters & WatchedHistorySorting,
-): Promise<PaginatedResponse<WatchedHistoryWithRelations>>;
+): Promise<Page<WatchedHistoryWithRelations>>;
 /** With an include set the page carries only the named relations; an empty set is the history core alone. */
 export async function findWatchedPage(
 	profileId: string,
 	query: CursorPaginationQuery & FieldsQuery & WatchedHistoryRepositoryFilters & WatchedHistorySorting,
 	include: ReadonlySet<string>,
-): Promise<PaginatedResponse<WatchedHistoryListItem>>;
+): Promise<Page<WatchedHistoryListItem>>;
 export async function findWatchedPage(
 	profileId: string,
 	query: CursorPaginationQuery & FieldsQuery & WatchedHistoryRepositoryFilters & WatchedHistorySorting,
 	include?: ReadonlySet<string>,
-): Promise<PaginatedResponse<WatchedHistoryListItem>> {
+): Promise<Page<WatchedHistoryListItem>> {
 	const pagination = parsePagination(query);
 	const sortBy = query.sortBy ?? "watchedAt";
 	const sortOrder = query.sortOrder ?? "desc";
@@ -329,11 +329,52 @@ export async function findWatchedPage(
 	const pageRows = hasMoreRows ? lookaheadRows.slice(0, pagination.limit) : lookaheadRows;
 	const mediaRows = await attachWatchedRelations(pageRows, include);
 	const data: WatchedHistoryListItem[] = mediaRows.map((row) => {
-		const item: WatchedHistoryListItem = { ...row.history };
-		if (row.metadata !== undefined) item.metadata = row.metadata;
-		if (row.episode !== undefined) item.episode = row.episode;
-		if (row.season !== undefined) item.season = row.season;
-		if (row.backdrop !== undefined) item.backdrop = row.backdrop;
+		const item: WatchedHistoryListItem = {
+			...row.history,
+			createdAt: row.history.createdAt.toISOString(),
+			updatedAt: row.history.updatedAt.toISOString(),
+			watchedAt: row.history.watchedAt.toISOString(),
+		};
+		if (row.metadata !== undefined) {
+			item.metadata = {
+				...row.metadata,
+				createdAt: row.metadata.createdAt.toISOString(),
+				updatedAt: row.metadata.updatedAt.toISOString(),
+			};
+		}
+		if (row.episode !== undefined) {
+			if (row.episode) {
+				item.episode = {
+					...row.episode,
+					createdAt: row.episode.createdAt.toISOString(),
+					updatedAt: row.episode.updatedAt.toISOString(),
+				};
+			} else {
+				item.episode = null;
+			}
+		}
+		if (row.season !== undefined) {
+			if (row.season) {
+				item.season = {
+					...row.season,
+					createdAt: row.season.createdAt.toISOString(),
+					updatedAt: row.season.updatedAt.toISOString(),
+				};
+			} else {
+				item.season = null;
+			}
+		}
+		if (row.backdrop !== undefined) {
+			if (row.backdrop) {
+				item.backdrop = {
+					...row.backdrop,
+					createdAt: row.backdrop.createdAt.toISOString(),
+					updatedAt: row.backdrop.updatedAt.toISOString(),
+				};
+			} else {
+				item.backdrop = null;
+			}
+		}
 
 		return item;
 	});

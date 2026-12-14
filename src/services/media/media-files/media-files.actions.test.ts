@@ -35,11 +35,11 @@ test("keeps a regular user's playback but denies file management on the detail D
 	expect(file.actions).toEqual({
 		play: { allowed: true },
 		download: { allowed: true },
-		edit: { allowed: false, reason: "permission.denied" },
-		delete: { allowed: false, reason: "permission.denied" },
-		refresh: { allowed: false, reason: "permission.denied" },
-		identify: { allowed: false, reason: "permission.denied" },
-		manage: { allowed: false, reason: "permission.denied" },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
 	});
 	expect(file.metadataId).toBe("meta-1");
 });

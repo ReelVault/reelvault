@@ -124,7 +124,7 @@ describe("getLibraryById", () => {
 
 		const detail = await getLibraryById(library.id, undefined, undefined, context);
 
-		expect(detail.actions).toEqual({ manage: { allowed: false, reason: "permission.denied" } });
+		expect(detail.actions).toEqual({ manage: { allowed: false, code: "permission.denied" } });
 		expect(detail.name).toBe("Movies");
 	});
 

@@ -1,4 +1,4 @@
-import { PageResponseSchema, ProjectedResponseSchema, SearchResultSchema, UniversalSearchFiltersSchema } from "@reelvault/sdk/common";
+import { PageResponseSchema, SearchResultSchema, UniversalSearchFiltersSchema } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
@@ -6,8 +6,7 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limi
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { searchUniversal } from "@/services/catalog/universal-search.service";
 
-/** `fields` may omit card properties, so response validation uses the SDK's deep-partial projection. */
-const ProjectedSearchPageSchema = PageResponseSchema(ProjectedResponseSchema(SearchResultSchema));
+const SearchPageSchema = PageResponseSchema(SearchResultSchema);
 
 /**
  * The SDK's `types` field uses a transform that throws inside Elysia before the
@@ -27,7 +26,7 @@ export const searchRoutes = new Elysia({ prefix: "/search", tags: ["Search"] })
 	.get("/", async ({ query, profile }) => await searchUniversal(query, profile?.id), {
 		rateLimit: routeLimit("universal-search", 120),
 		query: UniversalSearchQuerySchema,
-		response: { ...ROUTE_ERRORS.VALIDATED, 200: ProjectedSearchPageSchema },
+		response: { ...ROUTE_ERRORS.VALIDATED, 200: SearchPageSchema },
 		...cached({ maxAge: 30, private: true }),
 		detail: {
 			description: "Search movies, TV shows, people, collections, genres, keywords and companies in one ranked, paginated page.",

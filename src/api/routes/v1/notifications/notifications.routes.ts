@@ -1,7 +1,7 @@
 import {
 	NotificationSchema,
 	NotificationTypesResponseSchema,
-	PaginatedResponseSchema,
+	PageResponseSchema,
 	PushDeviceListResponseSchema,
 	PushDeviceRegistrationSchema,
 	RegisterPushDeviceRequestSchema,
@@ -41,7 +41,7 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 					type: t.Optional(t.String({ maxLength: 64 })),
 				}),
 			]),
-			response: { ...ROUTE_ERRORS.AUTH, 200: PaginatedResponseSchema(NotificationSchema) },
+			response: { ...ROUTE_ERRORS.AUTH, 200: PageResponseSchema(NotificationSchema) },
 			detail: {
 				operationId: "listMeNotifications",
 				summary: "List notifications",

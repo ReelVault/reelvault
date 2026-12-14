@@ -1,7 +1,7 @@
 import type {
 	CreatePerson,
 	FieldsQuery,
-	PaginatedResponse,
+	Page,
 	PaginationQuery,
 	PersonFilters,
 	PersonSorting,
@@ -39,7 +39,7 @@ class PeopleService extends DictionaryCrudService<
 	override async getAll<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & PersonFilters & PersonSorting,
 		included?: ReadonlySet<string>,
-	): Promise<PaginatedResponse<SelectFields<PersonWithRelations, F>>> {
+	): Promise<Page<SelectFields<PersonWithRelations, F>>> {
 		return await runSafely(
 			this,
 			"getAll",

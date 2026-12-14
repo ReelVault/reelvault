@@ -20,10 +20,10 @@ export async function sync(body: CreateWatchedHistory, profileId?: string): Prom
 		await assertTitleAllowedForProfile(profileId, mediaFile.metadataId);
 
 		// A finished file takes the playback path: progress and history are written in one
-		// transaction (a second mark adds no history row), the title leaves the watchlist when
+		// transaction (a second mark adds no history row), the title leaves auto-remove lists when
 		// the profile asked for that, and the profile caches are dropped.
 		if (body.isFullWatch === true) {
-			await playbackProgressService.setWatchStateBulk({ mediaFileIds: [body.mediaFileId], watched: true }, profileId);
+			await playbackProgressService.setWatchStateBulk({ ids: [body.mediaFileId], watched: true }, profileId);
 
 			return { success: true };
 		}

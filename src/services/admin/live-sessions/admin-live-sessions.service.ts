@@ -3,8 +3,9 @@ import type {
 	AdminEndedLiveSessionsResponse,
 	AdminLiveActivityResponse,
 	AdminLiveStreamItem,
+	BulkResult,
 	BulkTerminateSessions,
-	BulkTerminateSessionsResult,
+	ErrorCode,
 } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -21,7 +22,7 @@ import { toOwnedBytes } from "@/services/admin/filesystem/admin-files.utils";
 import { toMap, unique } from "@/utils/array/array.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
-import { DomainError } from "@/utils/errors/domain.errors";
+import { bulkErrorCodeOf, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { serializeDate } from "@/utils/time/time.utils";
@@ -164,9 +165,9 @@ class AdminLiveSessionsService {
 	private computeMaintenanceStatus(
 		activeStreams: AdminLiveStreamItem[],
 		activeDevices: AdminActiveDeviceItem[],
-	): { canSafelyUpdate: boolean; warning: { code: string; params?: Record<string, string | number | boolean | null> } | null } {
+	): { canSafelyUpdate: boolean; warning: { code: ErrorCode; params?: Record<string, string | number | boolean | null> } | null } {
 		const canSafelyUpdate = activeStreams.length === 0;
-		let warning: { code: string; params?: Record<string, string | number | boolean | null> } | null = null;
+		let warning: { code: ErrorCode; params?: Record<string, string | number | boolean | null> } | null = null;
 
 		if (activeStreams.length > 0) {
 			const names = unique(activeStreams, (s) => s.profileName);
@@ -186,26 +187,28 @@ class AdminLiveSessionsService {
 	async terminateSessions(
 		body: BulkTerminateSessions & { dryRun?: boolean | undefined },
 		context?: AdminAuditContext,
-	): Promise<BulkTerminateSessionsResult & { dryRun: boolean; wouldTerminate?: number }> {
+	): Promise<BulkResult> {
 		const dryRun = body.dryRun === true;
-		const results: BulkTerminateSessionsResult["results"] = [];
-		for (const sessionId of unique(body.sessionIds)) {
+		const results: BulkResult["results"] = [];
+		for (const sessionId of unique(body.ids)) {
 			if (dryRun) {
 				const known = Boolean(streamingManager.getSessionAccess(sessionId) ?? streamingManager.getTerminatedSession(sessionId));
-				results.push(known ? { sessionId, success: true } : { sessionId, success: false, errorCode: "stream.session_not_found" });
+				results.push(
+					known ? { id: sessionId, status: "wouldApply" } : { id: sessionId, status: "error", code: "stream.session_not_found" },
+				);
 				continue;
 			}
 
 			try {
 				await this.terminateSession(sessionId, body.reason);
-				results.push({ sessionId, success: true });
+				results.push({ id: sessionId, status: "ok" });
 			} catch (error) {
-				results.push({ sessionId, success: false, errorCode: error instanceof DomainError ? error.code : "internal" });
+				results.push({ id: sessionId, status: "error", code: bulkErrorCodeOf(error, "internal") });
 			}
 		}
 
-		const terminated = results.filter((result) => result.success).length;
-		const failed = results.length - terminated;
+		const applied = results.filter((result) => result.status === "ok" || result.status === "wouldApply").length;
+		const failed = results.filter((result) => result.status === "error").length;
 		// A dry run changes nothing, so there is no outcome to put on record.
 		if (!dryRun) {
 			recordAuditSafe(
@@ -213,14 +216,14 @@ class AdminLiveSessionsService {
 					action: "delete",
 					resourceType: "stream_session",
 					summary: body.reason ?? "admin.terminated",
-					after: { sessionIds: body.sessionIds, reason: body.reason, terminated, failed },
+					after: { sessionIds: body.ids, reason: body.reason, terminated: applied, failed },
 					context,
 				},
 				this.logger,
 			);
 		}
 
-		return { terminated, failed, results, dryRun, ...(dryRun ? { wouldTerminate: terminated } : {}) };
+		return { dryRun, summary: { ok: applied, failed, skipped: 0 }, results };
 	}
 
 	/** The FFmpeg logs of a live or recently ended session as one zip, with a timeline of its runs. */

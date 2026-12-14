@@ -131,7 +131,7 @@ test("a plugin hit above the ceiling is dropped and does not inflate the total",
 					{ type: "movie", id: "allowed-other", title: "Injected G" },
 					...output.data,
 				],
-				total: output.total + 2,
+				total: (output.total ?? 0) + 2,
 			}),
 		}),
 	);

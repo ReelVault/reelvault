@@ -23,9 +23,9 @@ const ADMIN_PERMISSIONS: Permission[] = [
 	"audit.read",
 	"download.manage",
 	"playback.play",
-	"watchlist.manage.own",
+	"playlists.manage.own",
 ];
-const USER_PERMISSIONS: Permission[] = ["playback.play", "watchlist.manage.own"];
+const USER_PERMISSIONS: Permission[] = ["playback.play", "playlists.manage.own"];
 const CAPABILITIES = { trickplay: false, downloads: true };
 const DOWNLOADS_DISABLED = { trickplay: false, downloads: false };
 const PLAYABLE_FILES = [{ isEnabled: true }];
@@ -76,11 +76,11 @@ test("offers a regular user playback and download but denies catalog management"
 	).toEqual({
 		play: { allowed: true },
 		download: { allowed: true },
-		edit: { allowed: false, reason: "permission.denied" },
-		delete: { allowed: false, reason: "permission.denied" },
-		refresh: { allowed: false, reason: "permission.denied" },
-		identify: { allowed: false, reason: "permission.denied" },
-		manage: { allowed: false, reason: "permission.denied" },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
 	});
 });
 
@@ -93,8 +93,8 @@ test("refuses playback and download until a profile is selected", () => {
 			mediaFiles: PLAYABLE_FILES,
 		}),
 	).toEqual({
-		play: { allowed: false, reason: "play.profile_required" },
-		download: { allowed: false, reason: "download.profile_required" },
+		play: { allowed: false, code: "play.profile_required" },
+		download: { allowed: false, code: "download.profile_required" },
 		edit: { allowed: true },
 		delete: { allowed: true },
 		refresh: { allowed: true },
@@ -112,8 +112,8 @@ test("refuses playback and download when a title has no media files", () => {
 			mediaFiles: [],
 		}),
 	).toEqual({
-		play: { allowed: false, reason: "play.no_files" },
-		download: { allowed: false, reason: "download.no_files" },
+		play: { allowed: false, code: "play.no_files" },
+		download: { allowed: false, code: "download.no_files" },
 		edit: { allowed: true },
 		delete: { allowed: true },
 		refresh: { allowed: true },
@@ -131,8 +131,8 @@ test("refuses playback and download when every file is disabled", () => {
 			mediaFiles: [{ isEnabled: false }, { isEnabled: false }],
 		}),
 	).toEqual({
-		play: { allowed: false, reason: "play.unavailable" },
-		download: { allowed: false, reason: "download.unavailable" },
+		play: { allowed: false, code: "play.unavailable" },
+		download: { allowed: false, code: "download.unavailable" },
 		edit: { allowed: true },
 		delete: { allowed: true },
 		refresh: { allowed: true },
@@ -151,12 +151,12 @@ test("keeps playback but refuses download when the server disables downloads", (
 		}),
 	).toEqual({
 		play: { allowed: true },
-		download: { allowed: false, reason: "download.disabled" },
-		edit: { allowed: false, reason: "permission.denied" },
-		delete: { allowed: false, reason: "permission.denied" },
-		refresh: { allowed: false, reason: "permission.denied" },
-		identify: { allowed: false, reason: "permission.denied" },
-		manage: { allowed: false, reason: "permission.denied" },
+		download: { allowed: false, code: "download.disabled" },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
 	});
 });
 
@@ -169,8 +169,8 @@ test("refuses playback and download from zero file counts even for an admin with
 			mediaFileCounts: { fileCount: 0, enabledCount: 0 },
 		}),
 	).toEqual({
-		play: { allowed: false, reason: "play.no_files" },
-		download: { allowed: false, reason: "download.no_files" },
+		play: { allowed: false, code: "play.no_files" },
+		download: { allowed: false, code: "download.no_files" },
 		edit: { allowed: true },
 		delete: { allowed: true },
 		refresh: { allowed: true },
@@ -190,11 +190,11 @@ test("allows playback and download from many counts when one file is enabled", (
 	).toEqual({
 		play: { allowed: true },
 		download: { allowed: true },
-		edit: { allowed: false, reason: "permission.denied" },
-		delete: { allowed: false, reason: "permission.denied" },
-		refresh: { allowed: false, reason: "permission.denied" },
-		identify: { allowed: false, reason: "permission.denied" },
-		manage: { allowed: false, reason: "permission.denied" },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
 	});
 });
 
@@ -207,13 +207,13 @@ test("refuses playback and download from many counts when no file is enabled", (
 			mediaFileCounts: { fileCount: 300, enabledCount: 0 },
 		}),
 	).toEqual({
-		play: { allowed: false, reason: "play.unavailable" },
-		download: { allowed: false, reason: "download.unavailable" },
-		edit: { allowed: false, reason: "permission.denied" },
-		delete: { allowed: false, reason: "permission.denied" },
-		refresh: { allowed: false, reason: "permission.denied" },
-		identify: { allowed: false, reason: "permission.denied" },
-		manage: { allowed: false, reason: "permission.denied" },
+		play: { allowed: false, code: "play.unavailable" },
+		download: { allowed: false, code: "download.unavailable" },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
 	});
 });
 
@@ -226,8 +226,8 @@ test("refuses playback and download from counts until a profile is selected", ()
 			mediaFileCounts: { fileCount: 1, enabledCount: 1 },
 		}),
 	).toEqual({
-		play: { allowed: false, reason: "play.profile_required" },
-		download: { allowed: false, reason: "download.profile_required" },
+		play: { allowed: false, code: "play.profile_required" },
+		download: { allowed: false, code: "download.profile_required" },
 		edit: { allowed: true },
 		delete: { allowed: true },
 		refresh: { allowed: true },
@@ -256,8 +256,8 @@ test("reports an unavailable file while keeping the admin's media permissions", 
 			mediaFile: { isEnabled: false },
 		}),
 	).toEqual({
-		play: { allowed: false, reason: "play.unavailable" },
-		download: { allowed: false, reason: "download.unavailable" },
+		play: { allowed: false, code: "play.unavailable" },
+		download: { allowed: false, code: "download.unavailable" },
 		edit: { allowed: true },
 		delete: { allowed: true },
 		refresh: { allowed: true },
@@ -277,11 +277,11 @@ test("refuses a regular user's media-file management while allowing playback", (
 	).toEqual({
 		play: { allowed: true },
 		download: { allowed: true },
-		edit: { allowed: false, reason: "permission.denied" },
-		delete: { allowed: false, reason: "permission.denied" },
-		refresh: { allowed: false, reason: "permission.denied" },
-		identify: { allowed: false, reason: "permission.denied" },
-		manage: { allowed: false, reason: "permission.denied" },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
 	});
 });
 
@@ -289,7 +289,7 @@ test("offers collection management only to a catalog editor", () => {
 	const context = { permissions: ADMIN_PERMISSIONS, capabilities: CAPABILITIES, hasProfile: true };
 	expect(collectionActions(context)).toEqual({ manage: { allowed: true } });
 	expect(collectionActions({ ...context, permissions: USER_PERMISSIONS })).toEqual({
-		manage: { allowed: false, reason: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
 	});
 });
 
@@ -297,6 +297,6 @@ test("offers library management only to a library manager", () => {
 	const context = { permissions: ADMIN_PERMISSIONS, capabilities: CAPABILITIES, hasProfile: true };
 	expect(libraryActions(context)).toEqual({ manage: { allowed: true } });
 	expect(libraryActions({ ...context, permissions: USER_PERMISSIONS })).toEqual({
-		manage: { allowed: false, reason: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
 	});
 });

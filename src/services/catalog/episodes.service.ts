@@ -4,7 +4,7 @@ import type {
 	EpisodeWithRelations,
 	FieldsQuery,
 	Image,
-	PaginatedResponse,
+	Page,
 	PaginationQuery,
 	SelectFields,
 } from "@reelvault/sdk/common";
@@ -53,7 +53,7 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 	override async getAll<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & EpisodeFilters & EpisodeSorting,
 		included?: ReadonlySet<string>,
-	): Promise<PaginatedResponse<SelectFields<EpisodeWithRelations, F>>> {
+	): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
 		return await runSafely(this, "getAll", async () => await episodesRepository.findPage(query, mediaFilesGate(included, query?.fields)));
 	}
 
@@ -144,7 +144,12 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 				}),
 			});
 
-			return [{ imageType: "thumbnail", data: image ?? null }];
+			let data: Image | null = null;
+			if (image) {
+				data = { ...image, createdAt: image.createdAt.toISOString(), updatedAt: image.updatedAt.toISOString() };
+			}
+
+			return [{ imageType: "thumbnail", data }];
 		});
 	}
 
@@ -158,7 +163,18 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 		const byId = new Map(images.map((image) => [image.id, image]));
 
 		for (const episode of episodes) {
-			artwork.set(episode.id, episode.imageId === null ? [] : [{ imageType: "thumbnail", data: byId.get(episode.imageId) ?? null }]);
+			if (episode.imageId === null) {
+				artwork.set(episode.id, []);
+				continue;
+			}
+
+			const image = byId.get(episode.imageId);
+			let data: Image | null = null;
+			if (image) {
+				data = { ...image, createdAt: image.createdAt.toISOString(), updatedAt: image.updatedAt.toISOString() };
+			}
+
+			artwork.set(episode.id, [{ imageType: "thumbnail", data }]);
 		}
 
 		return artwork;

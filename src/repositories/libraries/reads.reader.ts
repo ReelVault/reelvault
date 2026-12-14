@@ -2,7 +2,7 @@ import type {
 	FieldsQuery,
 	LibrarySorting,
 	MetadataStorageMode,
-	PaginatedResponse,
+	Page,
 	PaginationQuery,
 	SelectFields,
 	SidecarFlavor,
@@ -189,7 +189,7 @@ export async function findPage<F extends string>(
 	caches: LibraryStatsCaches,
 	query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
 	options?: LibraryRelationsLoadOptions,
-): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
+): Promise<Page<SelectFields<LocalLibraryWithRelations, F>>> {
 	return await findPageWithQueryMap({
 		access: libraries,
 		queryMap: query?.sortBy === undefined && query?.sortOrder === undefined ? libraryPositionQueryMap : libraryQueryMap,

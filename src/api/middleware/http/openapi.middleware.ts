@@ -109,7 +109,7 @@ export const openApiDocumentation = {
 		{ name: "Profiles", description: "User profile management and switching" },
 		{ name: "Discover", description: "Home dashboard and content discovery" },
 		{ name: "Downloads", description: "Offline download jobs" },
-		{ name: "My Profile & Playback", description: "Current account, playback progress, watchlist and history" },
+		{ name: "My Profile & Playback", description: "Current account, playback progress, lists and history" },
 		{ name: "Metadata", description: "Movies and TV show metadata" },
 		{ name: "Seasons", description: "TV show seasons" },
 		{ name: "Episodes", description: "TV show episodes" },

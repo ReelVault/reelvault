@@ -1,4 +1,4 @@
-import type { ActionDecision, Permission, ResourceActions, ServerCapabilities, User } from "@reelvault/sdk/common";
+import type { ActionDecision, ErrorCode, Permission, ResourceActions, ServerCapabilities, User } from "@reelvault/sdk/common";
 import { getPermissions } from "./permission.service";
 
 /** The session facts an action map may depend on. No request, database or clock is read here. */
@@ -46,8 +46,8 @@ export function withActions<T extends object>(dto: T, actions: ResourceActions |
 
 const ALLOWED: ActionDecision = Object.freeze({ allowed: true });
 
-function denied(reason: string): ActionDecision {
-	return { allowed: false, reason };
+function denied(code: ErrorCode): ActionDecision {
+	return { allowed: false, code };
 }
 
 function permissionDecision(context: ResourceActionContext, permission: Permission): ActionDecision {
