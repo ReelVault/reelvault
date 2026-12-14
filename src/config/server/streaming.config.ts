@@ -1,4 +1,5 @@
 import { env } from "@/config/env.config";
+import { bootConfig } from "@/config/server/boot.config";
 import { serverConstants } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -17,13 +18,6 @@ function resolveToolPath(key: "ffmpeg.path" | "ffprobe.path", envPath: string | 
 
 	return value;
 }
-
-/**
- * The HLS segment length is baked into every running transcode (segment names, playlists,
- * buffer maths), so changing it live would corrupt open sessions. It is read once, when
- * first needed after a server start, and a changed setting applies after a restart.
- */
-let hlsSegmentDurationAtBoot: number | undefined;
 
 /** Streaming, transcoding, FFmpeg/FFprobe, trickplay, artifacts and downloads. */
 export const streamingConfig = {
@@ -67,10 +61,10 @@ export const streamingConfig = {
 		get seekDebounceMs() {
 			return systemSettingsStore.get("stream.seekDebounceMs");
 		},
+		// Boot-lifetime (baked into every running transcode): the snapshot lives in
+		// bootConfig; this getter only keeps the legacy stream section's shape.
 		get hlsSegmentDurationSeconds() {
-			hlsSegmentDurationAtBoot ??= systemSettingsStore.get("stream.hlsSegmentDurationSeconds");
-
-			return hlsSegmentDurationAtBoot;
+			return bootConfig.stream.hlsSegmentDurationSeconds;
 		},
 		get inactivityTimeoutMs() {
 			return systemSettingsStore.get("stream.inactivityTimeoutMs");

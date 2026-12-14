@@ -1,4 +1,5 @@
 import type { ClientCapabilities, PlaybackDecision, PlaybackReasonPart } from "@reelvault/sdk/common";
+import { bootConfig } from "@/config/server/boot.config";
 import { serverConfig } from "@/config/server/server.config";
 import { type AudioFilterPlan, resolveAudioFilterPlan } from "@/integrations/ffmpeg/args/ffmpeg.transcode-args";
 import type { MediaFileInfo } from "@/modules/streaming/streaming.types";
@@ -37,7 +38,7 @@ function canCopyAudioIntoFmp4(
 	if (FMP4_UNCOPYABLE_AUDIO_CODECS.has(audioCodec)) return false;
 	if (!FMP4_FIRST_PACKET_AUDIO_CODECS.has(audioCodec)) return true;
 
-	return !isNullish(audioStartOffsetSeconds) && audioStartOffsetSeconds < serverConfig.stream.hlsSegmentDurationSeconds;
+	return !isNullish(audioStartOffsetSeconds) && audioStartOffsetSeconds < bootConfig.stream.hlsSegmentDurationSeconds;
 }
 
 export const HDR_STATUS_VALUES = ["toneMapped", "direct", "unsupportedDevice"] as const;

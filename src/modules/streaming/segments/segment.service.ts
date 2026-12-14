@@ -1,5 +1,5 @@
 import type { PlaybackDecision } from "@reelvault/sdk/common";
-import { serverConfig } from "@/config/server/server.config";
+import { bootConfig } from "@/config/server/boot.config";
 import { defaultRequireSession } from "@/modules/streaming/contracts.utils";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
 import type { SeekResult } from "@/modules/streaming/streaming.types";
@@ -86,7 +86,7 @@ export class SegmentService {
 		runtime.beginSegment(sessionId);
 
 		try {
-			const segmentDuration = serverConfig.stream.hlsSegmentDurationSeconds;
+			const segmentDuration = bootConfig.stream.hlsSegmentDurationSeconds;
 			const sessionStartTime = runtime.getSessionStartTime(sessionId);
 			const segmentInfo = segment === INIT_SEGMENT_FILE_NAME ? null : runtime.getSegmentInfo(segment);
 

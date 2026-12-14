@@ -73,13 +73,6 @@ export const platformConfig = {
 		},
 	},
 
-	/** Session cookie Max-Age override (better-auth snapshot: restart to apply). */
-	session: {
-		get lifetimeDays() {
-			return systemSettingsStore.get("auth.sessionLifetimeDays");
-		},
-	},
-
 	/** Admin analytics look-back (the dashboard's "all" view) */
 	analytics: {
 		get windowDays() {
@@ -141,16 +134,6 @@ export const platformConfig = {
 		},
 		get shareCookiesAcrossSubdomains(): boolean {
 			return systemSettingsStore.get("network.shareCookiesAcrossSubdomains");
-		},
-	},
-
-	/** LAN discovery listener. Read at boot: the socket is bound once, when the server starts. */
-	discovery: {
-		get enabled(): boolean {
-			return systemSettingsStore.get("discovery.enabled");
-		},
-		get port(): number {
-			return systemSettingsStore.get("discovery.port");
 		},
 	},
 

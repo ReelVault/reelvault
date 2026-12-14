@@ -33,9 +33,11 @@ function errorCode(error: unknown, fallback: string): string {
 }
 
 function effectNames(effects: SettingsSideEffects): string[] {
-	return Object.entries(effects)
-		.filter(([, active]) => active === true)
-		.map(([name]) => name);
+	return [
+		...effects.services,
+		...effects.invalidate.map((domain) => `invalidate:${domain}`),
+		...(effects.restartRequired ? ["restartRequired"] : []),
+	];
 }
 
 async function parseProposedValue(key: SettingKey, target: unknown): Promise<{ ok: true; value: unknown } | { ok: false; code: string }> {

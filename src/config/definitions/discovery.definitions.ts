@@ -8,6 +8,6 @@ const creator = SystemSettingsCreator("network");
  * Ports below 1024 need privileges the server does not have.
  */
 export const DISCOVERY_SETTINGS_DEFINITIONS = defineSettings(
-	creator.boolean("discovery.enabled", true, { restartRequired: true }),
-	creator.number("discovery.port", 1024, 65_535, SERVER_DISCOVERY_DEFAULT_PORT, { restartRequired: true }),
+	creator.boolean("discovery.enabled", true, { onChange: { class: "restart" } }),
+	creator.number("discovery.port", 1024, 65_535, SERVER_DISCOVERY_DEFAULT_PORT, { onChange: { class: "restart" } }),
 );

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { env } from "@/config/env.config";
+import { bootConfig, resetBootConfigSnapshot } from "@/config/server/boot.config";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -79,13 +80,17 @@ describe("serverConfig downloads worker concurrency", () => {
 });
 
 describe("serverConfig HLS segment length", () => {
-	afterEach(() => systemSettingsStore.clearRuntimeValues());
+	afterEach(() => {
+		resetBootConfigSnapshot();
+		systemSettingsStore.clearRuntimeValues();
+	});
 
 	test("is fixed for the lifetime of the process so running transcodes keep their segment grid", () => {
 		const atBoot = serverConfig.stream.hlsSegmentDurationSeconds;
 		systemSettingsStore.setRuntimeValue("stream.hlsSegmentDurationSeconds", atBoot + 4);
 
 		expect(serverConfig.stream.hlsSegmentDurationSeconds).toBe(atBoot);
+		expect(bootConfig.stream.hlsSegmentDurationSeconds).toBe(atBoot);
 	});
 });
 

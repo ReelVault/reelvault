@@ -37,6 +37,7 @@ import { flushLogs, logger, setLogLevel } from "@/utils/logging/logger.utils";
 import { acquireInstanceLock, INSTANCE_LOCK_FILE_NAME, releaseInstanceLock } from "@/utils/process/instance-lock.utils";
 import { createHttpApp } from "./api/http-app.factory";
 import { env } from "./config/env.config";
+import { freezeBootConfig } from "./config/server/boot.config";
 import { serverConfig } from "./config/server/server.config";
 import { MAX_REQUEST_BODY_BYTES, RECOMMENDED_FFMPEG_MAJOR } from "./config/server/server.constants";
 import { resolveWebApiContractVersion } from "./config/server/web-dist.utils";
@@ -207,6 +208,9 @@ async function prepareDatabaseState(): Promise<void> {
 async function loadRuntimeSettings(): Promise<void> {
 	logger.info("Loading system settings...");
 	await systemSettingsService.init();
+	// Freeze the restart-required settings now that the stored rows are loaded;
+	// later writes update the store (liveSettings) but never this snapshot.
+	freezeBootConfig();
 	// A stored override replaces the LOG_LEVEL this boot started with; the debug file still requires restart.
 	setLogLevel(serverConfig.logs.level);
 

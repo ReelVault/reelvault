@@ -1,5 +1,5 @@
 import { AUTH_SESSION_LIFETIME_SECONDS, sessionLifetimeSeconds } from "@/config/definitions/system.definitions";
-import { systemSettingsStore } from "@/config/system-settings.store";
+import { bootConfig } from "@/config/server/boot.config";
 
 /** Nothing shorter than a minute is useful, and nothing longer than the server ceiling is safe. */
 export const MIN_SESSION_LIFETIME_SECONDS = 60;
@@ -19,9 +19,9 @@ function positiveSeconds(value: number | null | undefined): number | null {
 	return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
 }
 
-/** The live server-wide ceiling; the boot default applies when the setting is absent. */
+/** The boot-frozen server-wide ceiling (`auth.sessionLifetimeDays` is restart-required). */
 export function serverSessionLifetimeSeconds(): number {
-	const days = systemSettingsStore.get("auth.sessionLifetimeDays");
+	const days = bootConfig.session.lifetimeDays;
 
 	return Number.isFinite(days) && days >= 1 ? sessionLifetimeSeconds(days) : AUTH_SESSION_LIFETIME_SECONDS;
 }

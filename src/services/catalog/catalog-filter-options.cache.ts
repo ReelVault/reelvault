@@ -1,5 +1,6 @@
 import type { CatalogFilterOptions } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { detach } from "@/utils/async/promise.utils";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -13,6 +14,8 @@ interface CatalogFilterOptionsCacheEntry {
 	values: CatalogFilterValues;
 	computedAt: number;
 	forcedStale: boolean;
+	/** Settings-store revision the values were computed under; a write moves it and stales the entry. */
+	settingsRevision: number;
 }
 
 export interface CatalogFilterOptionsCacheOptions {
@@ -20,6 +23,8 @@ export interface CatalogFilterOptionsCacheOptions {
 	maxStaleMs?: number | undefined;
 	enabled?: boolean | undefined;
 	now?: (() => number) | undefined;
+	/** Current settings revision; defaults to the system-settings store's counter. */
+	settingsRevision?: (() => number) | undefined;
 	onRefreshError?: ((error: unknown) => void) | undefined;
 }
 
@@ -46,6 +51,7 @@ export function createCatalogFilterOptionsCache(options: CatalogFilterOptionsCac
 	const maxStaleMs = options.maxStaleMs ?? CATALOG_FILTER_OPTIONS_MAX_STALE_MS;
 	const enabled = options.enabled ?? true;
 	const now = options.now ?? (() => Date.now());
+	const settingsRevision = options.settingsRevision ?? (() => systemSettingsStore.revision);
 	const onRefreshError =
 		options.onRefreshError ??
 		((error: unknown) => {
@@ -71,7 +77,12 @@ export function createCatalogFilterOptionsCache(options: CatalogFilterOptionsCac
 			loadGeneration = generation;
 			values = await loader();
 		}
-		const freshEntry: CatalogFilterOptionsCacheEntry = { values, computedAt: now(), forcedStale: false };
+		const freshEntry: CatalogFilterOptionsCacheEntry = {
+			values,
+			computedAt: now(),
+			forcedStale: false,
+			settingsRevision: settingsRevision(),
+		};
 		if (enabled && loadGeneration === generation) entry = freshEntry;
 
 		return freshEntry;
@@ -111,7 +122,10 @@ export function createCatalogFilterOptionsCache(options: CatalogFilterOptionsCac
 	async function getCatalogFilterOptions(loader: () => Promise<CatalogFilterValues>): Promise<CatalogFilterOptions> {
 		if (enabled && entry) {
 			const ageMs = now() - entry.computedAt;
-			if (!entry.forcedStale && ageMs < ttlMs) return toOptions(entry);
+			// A settings write (e.g. the new-content window) moves the revision; the
+			// entry then refreshes like a forced-stale one instead of serving to TTL.
+			const revisionStale = entry.settingsRevision !== settingsRevision();
+			if (!(entry.forcedStale || revisionStale) && ageMs < ttlMs) return toOptions(entry);
 			if (ageMs < maxStaleMs) {
 				refreshInBackground(loader);
 
