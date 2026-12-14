@@ -42,6 +42,7 @@ class ImageOptimizationService {
 	private readonly inflight = createInFlightCache<OptimizedImage>();
 
 	async getOptimizedImage(sourcePath: string, request: ImageQuery, imageId?: string, signal?: AbortSignal): Promise<OptimizedImage> {
+		throwIfAborted(signal);
 		const options = parseImageRequest(request, serverConfig.images);
 		const cacheDir = getOptimizedImageCacheDir();
 		// Stated fresh on every request (never a cached stamp), so a source
@@ -88,10 +89,10 @@ class ImageOptimizationService {
 					return { file: variant.file, contentType: CONTENT_TYPE, options, etag: variant.etag, lastModifiedMs: variant.lastModifiedMs };
 				}
 
-				return await this.optimizeAndCache(cacheDir, derivedPath, parent.path, options, signal);
+				return await this.optimizeAndCache(cacheDir, derivedPath, parent.path, options);
 			}
 
-			return await this.optimizeAndCache(cacheDir, cachePath, sourcePath, options, signal);
+			return await this.optimizeAndCache(cacheDir, cachePath, sourcePath, options);
 		});
 	}
 
@@ -149,11 +150,12 @@ class ImageOptimizationService {
 		cachePath: string,
 		sourcePath: string,
 		options: SharpImageOptions,
-		signal?: AbortSignal,
 	): Promise<OptimizedImage> {
-		// Abandoned requests (client disconnect) must not consume sharp capacity.
-		throwIfAborted(signal);
-		const optimized = await optimizeImage(sourcePath, options, signal, true);
+		// Shared by every concurrent caller for the variant, so the encode runs
+		// without one request's signal: one disconnect must not fail the variant
+		// for the others. The sharp semaphore bounds an encode whose callers
+		// have all gone away, and its result still lands in the disk cache.
+		const optimized = await optimizeImage(sourcePath, options, undefined, true);
 		try {
 			// awaits: sequential — the cache directory exists before the optimized image is written
 			await createDirectory(cacheDir);

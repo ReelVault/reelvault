@@ -7,6 +7,7 @@ import sharp from "sharp";
 import { serverConfig } from "@/config/server/server.config";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { imageOptimizationService } from "./image-optimization.service";
 import { forgetImageVariant, getCachedImageVariant, invalidateImageVariants } from "./image-variant.cache";
 
@@ -91,6 +92,60 @@ describe("ImageOptimizationService", () => {
 		} finally {
 			serverConfig.paths.images = previousImagesPath;
 			await rm(testRoot, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("ImageOptimizationService shared variant load", () => {
+	it("one caller's disconnect does not fail a concurrent request for the same cold variant", async () => {
+		const fixture = await seedVariantProbeFixture("img-shared-abort");
+		let capturedSignal: AbortSignal | undefined;
+		let markEntered: () => void = () => undefined;
+		const entered = new Promise<void>((resolve) => {
+			markEntered = resolve;
+		});
+		let releaseEncode: (() => void) | undefined;
+		mockModuleWithRealExports("@/integrations/sharp/sharp.actions", {
+			optimizeImage: async (_input: string, _options: unknown, signal?: AbortSignal) => {
+				capturedSignal = signal;
+				markEntered();
+				// Like the real encode, an aborted signal ends the run instead of producing a variant.
+				await new Promise<void>((resolve, reject) => {
+					releaseEncode = resolve;
+					signal?.addEventListener("abort", () => reject(new Error("encode aborted")), { once: true });
+				});
+
+				return Buffer.from("shared-variant-bytes");
+			},
+		});
+
+		try {
+			const firstCaller = new AbortController();
+			const firstRead = imageOptimizationService.getOptimizedImage(
+				fixture.sourcePath,
+				{ width: 32, quality: 60 },
+				"img-shared-abort",
+				firstCaller.signal,
+			);
+			const secondRead = imageOptimizationService.getOptimizedImage(fixture.sourcePath, { width: 32, quality: 60 }, "img-shared-abort");
+
+			await entered;
+			// The second caller joins the in-flight encode while it is gated on the
+			// stub; yield so its source stat lands before the abort below.
+			await new Promise<void>((resolve) => {
+				setTimeout(() => resolve(), 0);
+			});
+			firstCaller.abort();
+			releaseEncode?.();
+			const first = await firstRead;
+			const second = await secondRead;
+
+			expect(new TextDecoder().decode(await second.file.arrayBuffer())).toBe("shared-variant-bytes");
+			expect(new TextDecoder().decode(await first.file.arrayBuffer())).toBe("shared-variant-bytes");
+			expect(capturedSignal).toBeUndefined();
+		} finally {
+			restoreModuleMocks();
+			await restoreVariantProbeFixture(fixture, "img-shared-abort");
 		}
 	});
 });
