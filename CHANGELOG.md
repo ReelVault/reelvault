@@ -141,6 +141,7 @@
 
 ### Fixes
 
+- **A show title no longer carries a bare episode number** - `/tv/Show/Season 1/Show - 05.mkv` is filed under one show instead of one show per episode, while marker words and real titles are kept.
 - **Plugin capability reads default their paging options** — `metadata.list()` and `history.read()` without options return the default bounded page instead of throwing, and a `NaN` limit no longer bypasses the page-size caps and returns the whole catalog.
 - **Plugin routes fail closed on access** — registering a plugin route without an access level is now refused instead of serving it to every signed-in account, and a route that somehow has none is reachable by administrators only.
 - **Shutdown keeps its order when a step runs over time** — steps that write before the database closes now finish before later steps start even when they exceed their time budget, so closing work is no longer skipped behind a timed-out step.
