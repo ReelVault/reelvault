@@ -141,6 +141,7 @@
 
 ### Fixes
 
+- **Plugin capability reads default their paging options** — `metadata.list()` and `history.read()` without options return the default bounded page instead of throwing, and a `NaN` limit no longer bypasses the page-size caps and returns the whole catalog.
 - **A shared cached response no longer leaks mutations between callers** — the leader's response is copied before its headers are shared.
 - **Cross-origin redirects no longer receive credentials** — the Authorization and Cookie headers are stripped by allowlist when a request follows a redirect to another origin.
 - **An undecryptable backup secret is refused instead of resealed** — re-encrypting a secret that cannot be decrypted now fails with an error instead of overwriting it.
