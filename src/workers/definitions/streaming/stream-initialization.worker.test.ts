@@ -66,6 +66,8 @@ describe("stream-initialization worker", () => {
 			attempt: 1,
 			signal,
 			logger,
+			updateProgress: () => Promise.resolve(),
+			extendTimeout: () => undefined,
 		});
 
 		expect(result).toEqual({ success: true, message: "delegated" });

@@ -24,6 +24,8 @@ function handlerContext(): WorkerHandlerContext {
 		data: undefined,
 		attempt: 1,
 		signal: new AbortController().signal,
+		updateProgress: () => Promise.resolve(),
+		extendTimeout: () => undefined,
 		logger: noopLogger(),
 	};
 }

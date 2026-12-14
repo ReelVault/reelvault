@@ -33,7 +33,8 @@ function handlerContext(
 		attempt: 1,
 		signal: new AbortController().signal,
 		logger: noopLogger(),
-		updateProgress,
+		updateProgress: updateProgress ?? (() => Promise.resolve()),
+		extendTimeout: () => undefined,
 	};
 }
 

@@ -68,6 +68,8 @@ async function runTrickplayHandler(mediaFileId: string) {
 		data: { mediaFileId },
 		attempt: 1,
 		signal: new AbortController().signal,
+		updateProgress: () => Promise.resolve(),
+		extendTimeout: () => undefined,
 		logger: noopLogger(),
 	});
 }

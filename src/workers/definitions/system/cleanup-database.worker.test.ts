@@ -46,6 +46,8 @@ async function runCleanup() {
 		data: undefined,
 		attempt: 1,
 		signal: new AbortController().signal,
+		updateProgress: () => Promise.resolve(),
+		extendTimeout: () => undefined,
 		logger: noopLogger(),
 	});
 }

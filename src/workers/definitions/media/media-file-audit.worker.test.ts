@@ -95,6 +95,8 @@ function reportHandlerContext(data: MediaFileAuditReportData): WorkerHandlerCont
 		data,
 		attempt: 1,
 		signal: new AbortController().signal,
+		updateProgress: () => Promise.resolve(),
+		extendTimeout: () => undefined,
 		logger: createLogger("audit-test"),
 	};
 }
