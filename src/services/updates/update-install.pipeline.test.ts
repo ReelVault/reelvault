@@ -612,6 +612,14 @@ function readPreviousVersionOf(root: string, component: "server" | "web"): strin
 	return readFileSync(join(root, ".previous", marker), "utf8").trim();
 }
 
+/**
+ * Blocks the discard area with a regular file, so `discardTree`'s mkdir of `.update-discard/` fails.
+ * Discards use unique names (`<label>-<pid>-<seq>`), so a leftover folder inside the area no longer collides.
+ */
+function blockDiscardArea(root: string): void {
+	writeFileSync(join(root, DISCARD_DIR), "discard area is not a directory\n");
+}
+
 describe("web UI rollback that cannot swap back", () => {
 	test("reports the failed rollback to the caller and records it as failed", async () => {
 		const root = makeRoot(OLD_SERVER, OLD_WEB);
@@ -625,8 +633,7 @@ describe("web UI rollback that cannot swap back", () => {
 
 		await service.startInstall("web");
 		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
-		// A leftover, non-empty discard folder makes the swap-back rename fail.
-		mkdirSync(join(root, DISCARD_DIR, "web", "leftover"), { recursive: true });
+		blockDiscardArea(root);
 
 		expect(() => service.startRollback("web")).toThrow(expect.objectContaining({ category: "internal", code: "update.rollback_failed" }));
 		expect(service.getLastError("web")).toBe("update.rollback_failed");
@@ -783,8 +790,7 @@ describe("combined update install failure, cancel and guards (local HTTP archive
 		});
 		stubs.push(...stubCheckState(serverRelease(), webRelease()));
 		stubPreUpdateCheck();
-		// A leftover, non-empty discard folder for the web UI makes its swap-back rename fail.
-		mkdirSync(join(root, DISCARD_DIR, "web", "leftover"), { recursive: true });
+		blockDiscardArea(root);
 
 		await service.startInstallAll();
 		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
