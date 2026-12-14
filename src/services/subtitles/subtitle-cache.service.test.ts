@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -11,7 +12,11 @@ import {
 } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { adoptCachedSubtitleVtt, adoptCachedSubtitleVttFromContext, createSubtitleAdoptionContext } from "./subtitle-cache.service";
+
+/** The real unlink, captured before any test replaces the fs/promises module. */
+const realUnlink = (createRequire(import.meta.url)("node:fs/promises") as typeof import("node:fs/promises")).unlink;
 
 let libraryRoot = "";
 let mediaFilePath = "";
@@ -167,6 +172,45 @@ describe("adoptCachedSubtitleVtt", () => {
 
 		expect(await adoptCachedSubtitleVtt({ mediaFilePath, streamIndex: 2, subtitleId: "new-sub" })).toBeUndefined();
 		expect(await Bun.file(subtitleVttPathFor("global", mediaFilePath, "new-sub")).exists()).toBe(false);
+	});
+});
+
+describe("adoptCachedSubtitleVtt abandoned copy", () => {
+	test("an abandoned copy leaves no rendition behind and the next adoption copies it in full", async () => {
+		await writeCacheForCurrentSource();
+		const context = await createSubtitleAdoptionContext(mediaFilePath);
+		const destination = subtitleVttPathFor("global", mediaFilePath, "new-sub");
+		const failure = Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+		const previousPort = getStorageHealthPort();
+		// No circuit breaker in front of the copy, so the abandoned copy and its
+		// failed cleanup fail the way they would on a mount that stopped answering.
+		registerStorageHealthPort(undefined);
+		mockModuleWithRealExports("node:fs/promises", {
+			copyFile: async (_from: string, to: string) => {
+				await writeFile(to, "partial-");
+				throw failure;
+			},
+			unlink: async (path: string) => {
+				if (path.startsWith(cacheDirectory)) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+
+				return await realUnlink(path);
+			},
+		});
+
+		try {
+			await expect(adoptCachedSubtitleVttFromContext(context, { mediaFilePath, streamIndex: 2, subtitleId: "new-sub" })).rejects.toBe(
+				failure,
+			);
+			restoreModuleMocks();
+
+			expect(await Bun.file(destination).exists()).toBe(false);
+			const adoptedPath = await adoptCachedSubtitleVttFromContext(context, { mediaFilePath, streamIndex: 2, subtitleId: "new-sub" });
+			expect(adoptedPath).toBe(destination);
+			expect(await Bun.file(destination).text()).toBe("WEBVTT\n\nhello");
+		} finally {
+			restoreModuleMocks();
+			registerStorageHealthPort(previousPort);
+		}
 	});
 });
 

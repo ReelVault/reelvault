@@ -1,4 +1,4 @@
-import { copyFile, unlink } from "node:fs/promises";
+import { copyFile, rename, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
 import type { SubtitleStorageMode } from "@/config/definitions/streaming.definitions";
@@ -15,7 +15,7 @@ import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storag
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
-import { boundedFileExists, getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
+import { boundedFileExists, createTempPath, getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import { withStorageHealth } from "@/utils/storage/storage-health.ports";
@@ -112,24 +112,38 @@ export async function adoptCachedSubtitleVtt(params: AdoptionParams): Promise<st
 /**
  * Copies a cached rendition within the storage deadline, like the manifest
  * read above: a cache directory on a dead mount must not hang the extraction
- * slot. The callbacks ignore the probe target and always run on the real
- * paths, so a recovery probe never aims the copy or the cleanup at the mount
- * root (the repeat copy after a successful probe rewrites the same bytes).
+ * slot. The copy lands in a temporary sibling and is renamed over the
+ * destination only once complete, so an abandoned copy can never leave a
+ * partial file at the destination for the next adoption to return as a
+ * finished rendition. The callbacks ignore the probe target and always run
+ * on the real paths, so a recovery probe never aims the copy, the rename or
+ * the cleanup at the mount root (the repeat copy-and-rename after a
+ * successful probe rewrites the same bytes).
  * False means adoption is skipped for this track; other failures propagate.
  */
 async function copyRenditionBounded(sourcePath: string, destination: string): Promise<boolean> {
+	const temporaryPath = createTempPath(destination);
 	try {
-		await withStorageHealth(destination, () => copyFile(sourcePath, destination), { label: `copy ${destination}` });
+		await withStorageHealth(
+			destination,
+			async () => {
+				// awaits: sequential — the rename publishes the rendition only once this copy is complete
+				await copyFile(sourcePath, temporaryPath);
+				await rename(temporaryPath, destination);
+			},
+			{ label: `copy ${destination}` },
+		);
 
 		return true;
 	} catch (error) {
-		// An abandoned copy may leave a partial destination that would poison the
-		// next adoption's exists check; remove it best-effort (itself bounded, so a
-		// dead mount cannot wedge the cleanup either), as moveArtifact does.
+		// Remove the unpublished temp copy best-effort (itself bounded, so a dead
+		// mount cannot wedge the cleanup either), as moveArtifact does. A failed
+		// cleanup only leaves the temp file behind, which adoption never returns:
+		// the destination appears solely through the rename of a complete copy.
 		try {
-			await withStorageHealth(destination, () => unlink(destination), { label: `remove partial ${destination}` });
+			await withStorageHealth(destination, () => unlink(temporaryPath), { label: `remove partial ${destination}` });
 		} catch {
-			// Best-effort: a failed cleanup leaves the partial file for the next adoption to overwrite.
+			// Best-effort: see above — the destination itself was never touched.
 		}
 		if (error instanceof PromiseTimeoutError || (error instanceof DomainError && error.code === "storage.unavailable")) return false;
 		throw error;
