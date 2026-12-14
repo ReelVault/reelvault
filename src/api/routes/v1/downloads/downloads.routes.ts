@@ -19,7 +19,7 @@ import {
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { BinaryResponseSchema, commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { BinaryResponseSchema, commonModel, FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { JobIdParams } from "@/api/schemas/common/route-params.schema";
 import { assertRouteMediaAccess, createRouteMediaAccessChecker, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
@@ -32,7 +32,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 /** `GET /` response: the page envelope and quota around the job rows. */
 const DownloadsListPageSchema = t.Object({
 	...DownloadsListResponseSchema.properties,
-	data: t.Array(DownloadsListItemSchema),
+	data: t.Array(projectedResponseSchema(DownloadsListItemSchema)),
 });
 
 /** The `include` values the list route accepts; every fragment is off by default. */
@@ -239,7 +239,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		{
 			params: JobIdParams,
 			query: t.Composite([FieldsSchema, IncludeQuerySchema]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: DownloadsListItemSchema },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: projectedResponseSchema(DownloadsListItemSchema) },
 			detail: {
 				operationId: "getMeDownload",
 				summary: "Read one download",

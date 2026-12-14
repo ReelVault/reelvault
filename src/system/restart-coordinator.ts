@@ -58,7 +58,22 @@ export interface SwapApplicationDirsAction {
 	discardDir: string;
 }
 
-export type PostExitAction = SwapDatabaseAction | SwapApplicationDirsAction;
+/**
+ * After this process exits on Windows, move the backed-up application directories back into place.
+ * Each name moves only when its backup exists — a name never backed up (the bundled `bin/` of a `-full`
+ * install) stays live, exactly as the POSIX rollback leaves it. The displaced live trees go to the discard
+ * area, the replaced-version marker is deleted, and `.previous/` itself survives for the other component.
+ */
+export interface SwapBackApplicationDirsAction {
+	kind: "swapBackApplicationDirs";
+	root: string;
+	dirNames: readonly string[];
+	previousDir: string;
+	discardDir: string;
+	markerName: string;
+}
+
+export type PostExitAction = SwapDatabaseAction | SwapApplicationDirsAction | SwapBackApplicationDirsAction;
 
 export function swapDatabase(stagedPath: string, targetPath: string): SwapDatabaseAction {
 	return { kind: "swapDatabase", stagedPath, targetPath };
@@ -66,6 +81,10 @@ export function swapDatabase(stagedPath: string, targetPath: string): SwapDataba
 
 export function swapApplicationDirs(action: Omit<SwapApplicationDirsAction, "kind">): SwapApplicationDirsAction {
 	return { kind: "swapApplicationDirs", ...action };
+}
+
+export function swapBackApplicationDirs(action: Omit<SwapBackApplicationDirsAction, "kind">): SwapBackApplicationDirsAction {
+	return { kind: "swapBackApplicationDirs", ...action };
 }
 
 /** Written by the post-exit helper: the completed or failed contents land at `path` once the actions settle. */
@@ -275,25 +294,52 @@ function batchValue(value: string): string {
 
 function windowsScriptName(actions: readonly PostExitAction[]): "apply-update.cmd" | "database-restore.cmd" {
 	for (const action of actions) {
-		if (action.kind === "swapApplicationDirs") return "apply-update.cmd";
+		if (action.kind !== "swapDatabase") return "apply-update.cmd";
 	}
 
 	return "database-restore.cmd";
 }
 
 function windowsSwapApplicationDirsLines(action: SwapApplicationDirsAction): string[] {
-	const lines = [
-		`if exist "%ROOT%\\${action.previousDir}" rmdir /s /q "%ROOT%\\${action.previousDir}"`,
-		`mkdir "%ROOT%\\${action.previousDir}"`,
-	];
+	const lines = [`if not exist "%ROOT%\\${action.previousDir}" mkdir "%ROOT%\\${action.previousDir}"`];
 	for (const name of action.dirNames) {
+		const pendingTree = `%ROOT%\\${action.pendingDir}\\${action.pendingSubdir}\\${name}`;
+		const previousTree = `%ROOT%\\${action.previousDir}\\${name}`;
+		// Only a name the pending release carries displaces the live tree (and its superseded backup): a name
+		// the archive never carries — `bin/` — stays live, exactly as the POSIX swap leaves it.
 		lines.push(
-			`if exist "%ROOT%\\${name}" move "%ROOT%\\${name}" "%ROOT%\\${action.previousDir}\\${name}" >NUL`,
-			`if exist "%ROOT%\\${action.pendingDir}\\${action.pendingSubdir}\\${name}" move "%ROOT%\\${action.pendingDir}\\${action.pendingSubdir}\\${name}" "%ROOT%\\${name}" >NUL`,
+			`if exist "${pendingTree}" (`,
+			`if exist "${previousTree}" del /f /q "${previousTree}" >NUL 2>&1`,
+			`if exist "${previousTree}" rmdir /s /q "${previousTree}"`,
+			`if exist "%ROOT%\\${name}" move "%ROOT%\\${name}" "${previousTree}" >NUL`,
+			`move "${pendingTree}" "%ROOT%\\${name}" >NUL`,
+			")",
 		);
 	}
 	lines.push(
 		`if exist "%ROOT%\\${action.pendingDir}" rmdir /s /q "%ROOT%\\${action.pendingDir}"`,
+		`if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
+	);
+
+	return lines;
+}
+
+function windowsSwapBackApplicationDirsLines(action: SwapBackApplicationDirsAction): string[] {
+	const lines = [
+		`if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
+		`mkdir "%ROOT%\\${action.discardDir}"`,
+	];
+	for (const name of action.dirNames) {
+		const previousTree = `%ROOT%\\${action.previousDir}\\${name}`;
+		lines.push(
+			`if exist "${previousTree}" (`,
+			`if exist "%ROOT%\\${name}" move "%ROOT%\\${name}" "%ROOT%\\${action.discardDir}\\${name}" >NUL`,
+			`move "${previousTree}" "%ROOT%\\${name}" >NUL`,
+			")",
+		);
+	}
+	lines.push(
+		`if exist "%ROOT%\\${action.previousDir}\\${action.markerName}" del "%ROOT%\\${action.previousDir}\\${action.markerName}"`,
 		`if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
 	);
 
@@ -325,6 +371,7 @@ function windowsSwapDatabaseLines(index: number, hasMarker: boolean): string[] {
 
 function windowsActionLines(action: PostExitAction, index: number, hasMarker: boolean): string[] {
 	if (action.kind === "swapDatabase") return windowsSwapDatabaseLines(index, hasMarker);
+	if (action.kind === "swapBackApplicationDirs") return windowsSwapBackApplicationDirsLines(action);
 
 	return windowsSwapApplicationDirsLines(action);
 }

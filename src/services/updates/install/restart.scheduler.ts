@@ -1,5 +1,17 @@
-import { DISCARD_DIR, LAUNCHER_FILE_NAMES, PENDING_DIR, PREVIOUS_DIR, SERVER_DIR_NAMES } from "@/services/updates/update-environment.utils";
-import { type RestartCoordinator, restartCoordinator as sharedRestartCoordinator, swapApplicationDirs } from "@/system/restart-coordinator";
+import {
+	DISCARD_DIR,
+	LAUNCHER_FILE_NAMES,
+	PENDING_DIR,
+	PREVIOUS_DIR,
+	SERVER_DIR_NAMES,
+	SERVER_VERSION_MARKER,
+} from "@/services/updates/update-environment.utils";
+import {
+	type RestartCoordinator,
+	restartCoordinator as sharedRestartCoordinator,
+	swapApplicationDirs,
+	swapBackApplicationDirs,
+} from "@/system/restart-coordinator";
 import type { RestartScheduler } from "./update-install.types";
 
 /**
@@ -20,6 +32,20 @@ export function defaultRestartScheduler(coordinator: RestartCoordinator = shared
 						pendingDir: PENDING_DIR,
 						pendingSubdir: "ReelVault",
 						discardDir: DISCARD_DIR,
+					}),
+				],
+			});
+		},
+		scheduleRollbackRestart(root: string): void {
+			coordinator.scheduleRestart({
+				launchDir: root,
+				afterExit: [
+					swapBackApplicationDirs({
+						root,
+						dirNames: [...SERVER_DIR_NAMES, ...LAUNCHER_FILE_NAMES],
+						previousDir: PREVIOUS_DIR,
+						discardDir: DISCARD_DIR,
+						markerName: SERVER_VERSION_MARKER,
 					}),
 				],
 			});

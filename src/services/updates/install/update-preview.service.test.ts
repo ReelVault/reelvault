@@ -61,7 +61,11 @@ function emptyRoot(): string {
 function scheduler(): RestartScheduler & { calls: string[] } {
 	const calls: string[] = [];
 
-	return { calls, scheduleRestart: () => calls.push("restart") };
+	return {
+		calls,
+		scheduleRestart: () => calls.push("restart"),
+		scheduleRollbackRestart: () => calls.push("rollback-restart"),
+	};
 }
 
 function release(): AdminUpdateRelease {

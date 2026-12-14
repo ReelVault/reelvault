@@ -10,6 +10,7 @@ import {
 	type RestartScheduleRequest,
 	resolveRestartStrategy,
 	swapApplicationDirs,
+	swapBackApplicationDirs,
 	swapDatabase,
 } from "./restart-coordinator";
 
@@ -242,18 +243,37 @@ test("a Windows update writes the directory swap script", async () => {
 		":wait",
 		'tasklist /FI "PID eq 4242" 2>NUL | find "4242" >NUL',
 		"if not errorlevel 1 ( timeout /t 1 /nobreak >NUL & goto wait )",
-		String.raw`if exist "%ROOT%\.previous" rmdir /s /q "%ROOT%\.previous"`,
-		String.raw`mkdir "%ROOT%\.previous"`,
+		String.raw`if not exist "%ROOT%\.previous" mkdir "%ROOT%\.previous"`,
+		String.raw`if exist "%ROOT%\.update-pending\ReelVault\server" (`,
+		String.raw`if exist "%ROOT%\.previous\server" del /f /q "%ROOT%\.previous\server" >NUL 2>&1`,
+		String.raw`if exist "%ROOT%\.previous\server" rmdir /s /q "%ROOT%\.previous\server"`,
 		String.raw`if exist "%ROOT%\server" move "%ROOT%\server" "%ROOT%\.previous\server" >NUL`,
-		String.raw`if exist "%ROOT%\.update-pending\ReelVault\server" move "%ROOT%\.update-pending\ReelVault\server" "%ROOT%\server" >NUL`,
+		String.raw`move "%ROOT%\.update-pending\ReelVault\server" "%ROOT%\server" >NUL`,
+		")",
+		String.raw`if exist "%ROOT%\.update-pending\ReelVault\bun" (`,
+		String.raw`if exist "%ROOT%\.previous\bun" del /f /q "%ROOT%\.previous\bun" >NUL 2>&1`,
+		String.raw`if exist "%ROOT%\.previous\bun" rmdir /s /q "%ROOT%\.previous\bun"`,
 		String.raw`if exist "%ROOT%\bun" move "%ROOT%\bun" "%ROOT%\.previous\bun" >NUL`,
-		String.raw`if exist "%ROOT%\.update-pending\ReelVault\bun" move "%ROOT%\.update-pending\ReelVault\bun" "%ROOT%\bun" >NUL`,
+		String.raw`move "%ROOT%\.update-pending\ReelVault\bun" "%ROOT%\bun" >NUL`,
+		")",
+		String.raw`if exist "%ROOT%\.update-pending\ReelVault\bin" (`,
+		String.raw`if exist "%ROOT%\.previous\bin" del /f /q "%ROOT%\.previous\bin" >NUL 2>&1`,
+		String.raw`if exist "%ROOT%\.previous\bin" rmdir /s /q "%ROOT%\.previous\bin"`,
 		String.raw`if exist "%ROOT%\bin" move "%ROOT%\bin" "%ROOT%\.previous\bin" >NUL`,
-		String.raw`if exist "%ROOT%\.update-pending\ReelVault\bin" move "%ROOT%\.update-pending\ReelVault\bin" "%ROOT%\bin" >NUL`,
+		String.raw`move "%ROOT%\.update-pending\ReelVault\bin" "%ROOT%\bin" >NUL`,
+		")",
+		String.raw`if exist "%ROOT%\.update-pending\ReelVault\start.sh" (`,
+		String.raw`if exist "%ROOT%\.previous\start.sh" del /f /q "%ROOT%\.previous\start.sh" >NUL 2>&1`,
+		String.raw`if exist "%ROOT%\.previous\start.sh" rmdir /s /q "%ROOT%\.previous\start.sh"`,
 		String.raw`if exist "%ROOT%\start.sh" move "%ROOT%\start.sh" "%ROOT%\.previous\start.sh" >NUL`,
-		String.raw`if exist "%ROOT%\.update-pending\ReelVault\start.sh" move "%ROOT%\.update-pending\ReelVault\start.sh" "%ROOT%\start.sh" >NUL`,
+		String.raw`move "%ROOT%\.update-pending\ReelVault\start.sh" "%ROOT%\start.sh" >NUL`,
+		")",
+		String.raw`if exist "%ROOT%\.update-pending\ReelVault\start.bat" (`,
+		String.raw`if exist "%ROOT%\.previous\start.bat" del /f /q "%ROOT%\.previous\start.bat" >NUL 2>&1`,
+		String.raw`if exist "%ROOT%\.previous\start.bat" rmdir /s /q "%ROOT%\.previous\start.bat"`,
 		String.raw`if exist "%ROOT%\start.bat" move "%ROOT%\start.bat" "%ROOT%\.previous\start.bat" >NUL`,
-		String.raw`if exist "%ROOT%\.update-pending\ReelVault\start.bat" move "%ROOT%\.update-pending\ReelVault\start.bat" "%ROOT%\start.bat" >NUL`,
+		String.raw`move "%ROOT%\.update-pending\ReelVault\start.bat" "%ROOT%\start.bat" >NUL`,
+		")",
 		String.raw`if exist "%ROOT%\.update-pending" rmdir /s /q "%ROOT%\.update-pending"`,
 		String.raw`if exist "%ROOT%\.update-discard" rmdir /s /q "%ROOT%\.update-discard"`,
 		String.raw`start "" "%LAUNCH_DIR%\start.bat"`,
@@ -261,4 +281,54 @@ test("a Windows update writes the directory swap script", async () => {
 	];
 
 	expect(script).toBe(expectedLines.join("\r\n"));
+});
+
+test("a Windows rollback writes the restore script that puts the previous directories back and clears only its marker", async () => {
+	const layout = await makeLayout();
+	const coordinator = createRestartCoordinator({
+		platform: "win32",
+		pid: 4242,
+		spawnDetached: () => undefined,
+		requestRestart: () => true,
+	});
+
+	coordinator.scheduleRestart({
+		launchDir: layout.launchDir,
+		afterExit: [
+			swapBackApplicationDirs({
+				root: layout.launchDir,
+				dirNames: ["server", "bin"],
+				previousDir: ".previous",
+				discardDir: ".update-discard",
+				markerName: "SERVER_VERSION",
+			}),
+		],
+	});
+
+	const script = await readFile(join(layout.launchDir, "apply-update.cmd"), "utf8");
+	const expectedLines = [
+		"@echo off",
+		'set "ROOT=%~dp0"',
+		`set "LAUNCH_DIR=${layout.launchDir}"`,
+		":wait",
+		'tasklist /FI "PID eq 4242" 2>NUL | find "4242" >NUL',
+		"if not errorlevel 1 ( timeout /t 1 /nobreak >NUL & goto wait )",
+		String.raw`if exist "%ROOT%\.update-discard" rmdir /s /q "%ROOT%\.update-discard"`,
+		String.raw`mkdir "%ROOT%\.update-discard"`,
+		String.raw`if exist "%ROOT%\.previous\server" (`,
+		String.raw`if exist "%ROOT%\server" move "%ROOT%\server" "%ROOT%\.update-discard\server" >NUL`,
+		String.raw`move "%ROOT%\.previous\server" "%ROOT%\server" >NUL`,
+		")",
+		String.raw`if exist "%ROOT%\.previous\bin" (`,
+		String.raw`if exist "%ROOT%\bin" move "%ROOT%\bin" "%ROOT%\.update-discard\bin" >NUL`,
+		String.raw`move "%ROOT%\.previous\bin" "%ROOT%\bin" >NUL`,
+		")",
+		String.raw`if exist "%ROOT%\.previous\SERVER_VERSION" del "%ROOT%\.previous\SERVER_VERSION"`,
+		String.raw`if exist "%ROOT%\.update-discard" rmdir /s /q "%ROOT%\.update-discard"`,
+		String.raw`start "" "%LAUNCH_DIR%\start.bat"`,
+		'del "%~f0"',
+	];
+
+	expect(script).toBe(expectedLines.join("\r\n"));
+	expect(script).not.toContain(String.raw`rmdir /s /q "%ROOT%\.previous"`);
 });

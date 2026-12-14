@@ -18,7 +18,14 @@ import { Elysia, t } from "elysia";
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, FieldsSchema, includeFieldSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import {
+	commonModel,
+	FieldsSchema,
+	includeFieldSchema,
+	listQuerySchema,
+	projectedResponseSchema,
+	ROUTE_ERRORS,
+} from "@/api/schemas/common/common.schema";
 import { IdParams } from "@/api/schemas/common/route-params.schema";
 import { PROFILE_AVATAR_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
@@ -54,9 +61,9 @@ export const profilesRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"profile.schema": ProfileSchema,
-		"profile.by-id.schema": ProfileByIdResponseSchema,
-		"profiles.paginated.schema": PageResponseSchema(ProfileSchema),
+		"profile.schema": projectedResponseSchema(ProfileSchema),
+		"profile.by-id.schema": projectedResponseSchema(ProfileByIdResponseSchema),
+		"profiles.paginated.schema": PageResponseSchema(projectedResponseSchema(ProfileSchema)),
 		"profile.create.body": CreateProfileSchema,
 		"profile.update.body": UpdateProfileSchema,
 		"profile.preferences": ProfilePreferencesSchema,
@@ -76,8 +83,11 @@ export const profilesRoutes = new Elysia({
 	})
 	.post(
 		"/",
-		async ({ body, query, user, profile, status }) =>
-			status(201, await profilesService.create(body, query, user?.id, { activeProfileId: profile?.id })),
+		async ({ body, query, user, profile, set }) => {
+			set.status = 201;
+
+			return await profilesService.create(body, query, user?.id, { activeProfileId: profile?.id });
+		},
 		{
 			rateLimit: routeLimit("profile-create", 10),
 			body: "profile.create.body",

@@ -40,7 +40,7 @@ describe("updateInstallService concurrent starts", () => {
 		const service = new UpdateInstallService({
 			installType: "archive",
 			root: emptyInstallRoot(),
-			restartScheduler: { scheduleRestart: () => undefined },
+			restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
 		});
 
 		const first = service.startInstall("web");
@@ -58,7 +58,7 @@ describe("updateInstallService concurrent starts", () => {
 		const service = new UpdateInstallService({
 			installType: "archive",
 			root: emptyInstallRoot(),
-			restartScheduler: { scheduleRestart: () => undefined },
+			restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
 		});
 
 		await expect(service.startInstall("web")).rejects.toMatchObject({ category: "validation", code: "update.up_to_date" });
@@ -69,7 +69,10 @@ describe("updateInstallService concurrent starts", () => {
 describe("updateInstallService preflight", () => {
 	test("refuses to install on a non-archive install type", async () => {
 		for (const installType of ["docker", "dev"] as const) {
-			const service = new UpdateInstallService({ installType, restartScheduler: { scheduleRestart: () => undefined } });
+			const service = new UpdateInstallService({
+				installType,
+				restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
+			});
 			await expect(service.startInstall("server")).rejects.toHaveProperty("code", "update.install_unsupported_install_type");
 			await expect(service.startInstall("web")).rejects.toHaveProperty("code", "update.install_unsupported_install_type");
 		}
@@ -81,7 +84,7 @@ describe("updateInstallService preflight", () => {
 		const service = new UpdateInstallService({
 			installType: "archive",
 			root: emptyInstallRoot(),
-			restartScheduler: { scheduleRestart: () => undefined },
+			restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
 		});
 
 		await expect(service.startInstall("web")).rejects.toHaveProperty("code", "update.up_to_date");
@@ -91,7 +94,7 @@ describe("updateInstallService preflight", () => {
 		const service = new UpdateInstallService({
 			installType: "archive",
 			root: emptyInstallRoot(),
-			restartScheduler: { scheduleRestart: () => undefined },
+			restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
 		});
 
 		expect(() => service.startRollback("server")).toThrow(
@@ -107,7 +110,7 @@ describe("updateInstallService preflight", () => {
 		const service = new UpdateInstallService({
 			installType: "archive",
 			root: emptyInstallRoot(),
-			restartScheduler: { scheduleRestart: () => undefined },
+			restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
 		});
 
 		await expect(service.startInstall("server")).rejects.toHaveProperty("code", "update.no_release_info");

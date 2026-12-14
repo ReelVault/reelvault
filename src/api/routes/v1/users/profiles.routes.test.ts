@@ -397,6 +397,44 @@ test("a profile answers exactly its core row without its preferences", async () 
 	expect(body).not.toHaveProperty("preferences");
 });
 
+test("fields projects a profile answer to only the asked fields", async () => {
+	signInAsUser1();
+
+	const response = await app.handle(profileByIdRequest("?fields=hasPin"));
+	const body: { hasPin?: boolean } = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body).toEqual({ hasPin: false });
+});
+
+test("fields projects each profile row in the list answer", async () => {
+	signInAsUser1();
+
+	const response = await app.handle(
+		new Request("http://localhost/me/profiles?fields=id,name", { headers: { authorization: "Bearer test" } }),
+	);
+	const body: { data: Array<{ id: string; name: string }> } = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.data.map((row) => `${row.id}:${row.name}`).toSorted()).toEqual(["profile-1:Ada", "profile-2:Bob"]);
+	expect(Object.keys(body.data[0] ?? {}).toSorted()).toEqual(["id", "name"]);
+});
+
+test("fields projects the created profile answer to only the asked fields", async () => {
+	signInAsUser1();
+
+	const response = await app.handle(
+		new Request("http://localhost/me/profiles?fields=name", {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: "Bearer test" },
+			body: JSON.stringify({ name: "Cy" }),
+		}),
+	);
+
+	expect(response.status).toBe(201);
+	expect(await response.json()).toEqual({ name: "Cy" });
+});
+
 test("include=preferences adds only the profile's preferences, as the preferences route returns them", async () => {
 	signInAsUser1();
 	await app.handle(

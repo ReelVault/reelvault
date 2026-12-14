@@ -162,6 +162,38 @@ describe("server component swap", () => {
 	});
 });
 
+describe("server component rollback guards", () => {
+	test("server rollback after an update from an archive without bin/ keeps the bundled ffmpeg", async () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		mkdirSync(join(root, "bin"), { recursive: true });
+		writeFileSync(join(root, "bin", "ffmpeg"), "ffmpeg-binary");
+		writeFileSync(join(root, "bin", "ffprobe"), "ffprobe-binary");
+		const staged = tempDir("rv-update-staged-");
+		makeAppLayout(staged, "1.1.0");
+		swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0");
+
+		const restored = swapBackFromPrevious(root, "server");
+
+		expect(restored).toBe("1.0.0");
+		expect(readFileSync(join(root, "server", "src", "index.ts"), "utf8")).toContain("1.0.0");
+		expect(readFileSync(join(root, "bin", "ffmpeg"), "utf8")).toBe("ffmpeg-binary");
+		expect(readFileSync(join(root, "bin", "ffprobe"), "utf8")).toBe("ffprobe-binary");
+		await expectDiscardEmpty(root);
+	});
+
+	test("a rollback marker without any backed-up tree refuses and leaves the live server untouched", () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		mkdirSync(join(root, ".previous"), { recursive: true });
+		writeFileSync(join(root, ".previous", "SERVER_VERSION"), "1.0.0");
+
+		expect(() => swapBackFromPrevious(root, "server")).toThrow(
+			expect.objectContaining({ category: "validation", code: "update.no_previous_version" }),
+		);
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("1.0.0");
+		expect(readFileSync(join(root, "start.sh"), "utf8")).toContain("v1.0.0");
+	});
+});
+
 describe("server component swap: marker failure", () => {
 	test("a marker that cannot be written leaves the live server set and the staged release untouched", () => {
 		const root = makeInstalledRoot("1.0.0", "0.1.0");

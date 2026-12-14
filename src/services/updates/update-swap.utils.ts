@@ -227,20 +227,52 @@ export function swapWebDirectory(root: string, extractedDir: string, replacedVer
 	}
 }
 
+/** Names of the component whose previous tree exists in `.previous/` — the only names a rollback may displace. */
+function previousBackupNames(root: string, component: UpdateComponent): string[] {
+	const previous = join(root, PREVIOUS_DIR);
+
+	return componentNames(component).filter((name) => existsSync(join(previous, name)));
+}
+
+/**
+ * Refuses a rollback whose marker has no backed-up tree behind it. A marker is written before the live set
+ * moves, so a process stopping in between (or a first web install with no live dist) can leave a marker with
+ * no `.previous/` trees; rolling back then would discard live trees and restore nothing.
+ */
+export function assertPreviousVersionBackup(root: string, component: UpdateComponent): void {
+	if (previousBackupNames(root, component).length === 0) {
+		throw new DomainError("validation", `No previous ${component} version is available to roll back to`, {
+			code: "update.no_previous_version",
+		});
+	}
+}
+
+/** Records the version a swap is about to replace, before any live tree moves. */
+export function writePreviousVersionMarker(root: string, component: UpdateComponent, version: string): void {
+	const previous = join(root, PREVIOUS_DIR);
+	mkdirSync(previous, { recursive: true });
+	writeFileSync(join(previous, componentMarkerName(component)), version);
+}
+
 /** Restores the `.previous/` set of `component`; the displaced version goes to `.update-discard/`. */
 export function swapBackFromPrevious(root: string, component: UpdateComponent): string {
 	const previous = join(root, PREVIOUS_DIR);
 	const restoredVersion = readPreviousVersion(root, component);
+	assertPreviousVersionBackup(root, component);
 
 	for (const name of componentNames(component)) {
+		const backup = join(previous, name);
+		// Only a name with a backed-up tree is displaced: `bin/` of a `-full` install is never backed up
+		// (a server archive carries none), so it stays live across the rollback exactly as across the update.
+		if (!existsSync(backup)) continue;
+
 		const current = join(root, name);
 		// The displaced version goes through discardTree like every other discard: a unique
 		// name plus asynchronous deletion, so a second rollback in the same process cannot
 		// collide with the copy this rollback set aside.
 		if (existsSync(current)) discardTree(root, current, name);
 
-		const backup = join(previous, name);
-		if (existsSync(backup)) renameSync(backup, join(root, name));
+		renameSync(backup, join(root, name));
 	}
 	// One marker file: a single unlink, not a tree delete.
 	const markerPath = join(previous, componentMarkerName(component));

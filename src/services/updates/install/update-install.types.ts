@@ -32,6 +32,8 @@ export interface UpdateJob {
  */
 export interface RestartScheduler {
 	scheduleRestart(root: string): void;
+	/** A server rollback: POSIX swaps back in-process before scheduling; on Windows the post-exit script restores `.previous/`. */
+	scheduleRollbackRestart(root: string): void;
 }
 
 /** The install service's collaborators and its mutable run state. */

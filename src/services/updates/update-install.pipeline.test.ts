@@ -202,7 +202,11 @@ function serverRelease(): AdminUpdateRelease {
 function fakeScheduler(): RestartScheduler & { calls: string[] } {
 	const calls: string[] = [];
 
-	return { calls, scheduleRestart: () => calls.push("restart") };
+	return {
+		calls,
+		scheduleRestart: () => calls.push("restart"),
+		scheduleRollbackRestart: () => calls.push("rollback-restart"),
+	};
 }
 
 async function historyRows() {
@@ -719,6 +723,9 @@ describe("combined update install failure, cancel and guards (local HTTP archive
 				scheduleRestart: () => {
 					throw new Error("restart unavailable");
 				},
+				scheduleRollbackRestart: () => {
+					throw new Error("restart unavailable");
+				},
 			},
 			archiveFetcher: localFetcher,
 		});
@@ -766,6 +773,9 @@ describe("combined update install failure, cancel and guards (local HTTP archive
 			installType: "archive",
 			restartScheduler: {
 				scheduleRestart: () => {
+					throw new Error("restart unavailable");
+				},
+				scheduleRollbackRestart: () => {
 					throw new Error("restart unavailable");
 				},
 			},

@@ -35,7 +35,7 @@ function release(): AdminUpdateRelease {
 function state(archiveFetcher: ArchiveFetcher): UpdateInstallState {
 	return {
 		logger: createLogger("install-runner-test"),
-		restartScheduler: { scheduleRestart: () => undefined },
+		restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
 		archiveFetcher,
 		countActiveStreams: () => 0,
 		root: join(tmpdir(), "rv-install-runner-test"),

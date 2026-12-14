@@ -8,7 +8,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 function installState(root: string): UpdateInstallState {
 	return {
 		logger: createLogger("PreconditionsGuardTest"),
-		restartScheduler: { scheduleRestart: () => undefined },
+		restartScheduler: { scheduleRestart: () => undefined, scheduleRollbackRestart: () => undefined },
 		archiveFetcher: undefined,
 		countActiveStreams: () => 0,
 		root,

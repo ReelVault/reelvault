@@ -1,7 +1,7 @@
 import { SERVER_VERSION } from "@/config/version.constants";
 import type { UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
-import { swapBackFromPrevious } from "@/services/updates/update-swap.utils";
+import { assertPreviousVersionBackup, swapBackFromPrevious } from "@/services/updates/update-swap.utils";
 import { errorCodeOf } from "@/utils/errors/domain.errors";
 import type { UpdateInstallState } from "./update-install.types";
 import { publishJobProgress, recordComponentFailure, setJob } from "./update-install.utils";
@@ -20,7 +20,9 @@ export function runRollback(state: UpdateInstallState, target: UpdateComponent):
 			if (job) publishJobProgress(job, "completed", null, "completed");
 			state.logger.info(`Web UI rolled back to ${restoredVersion} — live without a restart`, {});
 		} else if (process.platform === "win32") {
-			// The swap of locked directories happens in the post-exit script.
+			// The swap of locked directories happens in the post-exit script; refuse here, as the POSIX
+			// swap-back does, when the marker has no backed-up tree behind it.
+			assertPreviousVersionBackup(state.root, "server");
 			setJob(state, "restarting", 97, null);
 		} else {
 			const restoredVersion = swapBackFromPrevious(state.root, "server");
@@ -65,5 +67,5 @@ export async function recordRollback(
 		return;
 	}
 
-	state.restartScheduler.scheduleRestart(state.root);
+	state.restartScheduler.scheduleRollbackRestart(state.root);
 }
