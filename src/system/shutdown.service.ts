@@ -79,6 +79,12 @@ export interface ShutdownStep {
 	readonly onTimeout?: (() => unknown) | undefined;
 	/** Run together with neighbouring concurrent steps. Only for steps that stop their own timers/watchers and observe nothing about each other. */
 	readonly concurrent?: boolean | undefined;
+	/**
+	 * When the step misses its budget, wait for it to settle before the next step starts instead of
+	 * abandoning it. For steps whose late writes must land before later steps run (e.g. before the
+	 * database closes). The step still counts as failed; the global deadline remains the backstop.
+	 */
+	readonly awaitSettleOnTimeout?: boolean | undefined;
 }
 
 /** One executed step's outcome; the caller reports a failure so a concurrent group logs them in step order. */
@@ -156,12 +162,21 @@ export class Shutdown {
 	private async executeStep(step: ShutdownStep): Promise<StepOutcome> {
 		logger.info(step.message);
 		const timeoutMs = step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
+		let running: Promise<unknown> | undefined;
 
 		try {
-			await withTimeout(Promise.resolve(step.run()), timeoutMs, `shutdown step ${step.name}`);
+			running = Promise.resolve(step.run());
+			await withTimeout(running, timeoutMs, `shutdown step ${step.name}`);
 
 			return { step, timeoutMs, failed: false, error: undefined };
 		} catch (error) {
+			if (step.awaitSettleOnTimeout && error instanceof PromiseTimeoutError && running) {
+				// The step is still reported as timed out, but later steps (and the database close)
+				// must not start while its writes are still in flight. A late failure is swallowed
+				// here: the timeout is already the reported failure.
+				await running.catch(() => null);
+			}
+
 			return { step, timeoutMs, failed: true, error };
 		}
 	}

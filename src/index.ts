@@ -419,6 +419,7 @@ const shutdownSteps: ShutdownStep[] = [
 		message: "Flushing playback progress...",
 		run: () => heartbeatService.shutdown(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+		awaitSettleOnTimeout: true,
 	},
 	// Digest and quiet-hours deliveries wait in memory for their window. They are delivered
 	// here, while realtime, plugins and the database are still open, instead of being lost.
@@ -427,6 +428,7 @@ const shutdownSteps: ShutdownStep[] = [
 		message: "Delivering pending notifications...",
 		run: () => notificationsService.flushPendingDeliveries(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+		awaitSettleOnTimeout: true,
 	},
 	// Realtime next: app.stop() waits for open sockets to drain, and a connected
 	// events WebSocket never closes on its own — stopping the server before telling
@@ -497,6 +499,7 @@ const shutdownSteps: ShutdownStep[] = [
 		message: "Shutting down queue system...",
 		run: () => workerService.shutdown(),
 		timeoutMs: SHUTDOWN_WORKERS_STEP_MS,
+		awaitSettleOnTimeout: true,
 	},
 	// The pooled XML parse workers are unref'd while idle, so this only has to
 	// reject parses still pending once every job that could start one has stopped.
@@ -516,6 +519,7 @@ const shutdownSteps: ShutdownStep[] = [
 			await flushSidecarArtworkBatch();
 		},
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+		awaitSettleOnTimeout: true,
 	},
 	// Retention sweeps query the database, so they stop before it closes.
 	{
@@ -523,6 +527,7 @@ const shutdownSteps: ShutdownStep[] = [
 		message: "Stopping download retention sweeps...",
 		run: () => downloadsService.shutdown(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+		awaitSettleOnTimeout: true,
 	},
 	{
 		name: "ffmpeg",
@@ -536,6 +541,7 @@ const shutdownSteps: ShutdownStep[] = [
 		message: "Unloading plugins...",
 		run: () => pluginManager.shutdown(),
 		timeoutMs: SHUTDOWN_PLUGINS_STEP_MS,
+		awaitSettleOnTimeout: true,
 	},
 	// Idle bulk-download sockets self-expire within 30 s; close drops them now
 	// that HTTP and workers have stopped, so no download is in flight.

@@ -182,6 +182,49 @@ describe("Shutdown per-step budget", () => {
 		expect(exit.calls).toEqual([[1]]);
 	});
 
+	test("holds the next step until a flagged step settles past its budget, and still counts it failed", async () => {
+		const events: string[] = [];
+		let releaseStep: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			releaseStep = resolve;
+		});
+		const steps: ShutdownStep[] = [
+			{
+				name: "flush",
+				message: "flush step",
+				timeoutMs: 20,
+				awaitSettleOnTimeout: true,
+				run: async () => {
+					events.push("start:flush");
+					await gate;
+					events.push("end:flush");
+				},
+			},
+			{
+				name: "database",
+				message: "database step",
+				run: () => {
+					events.push("start:database");
+				},
+			},
+		];
+		const exit = stubExit();
+		const startedAt = Date.now();
+
+		const stopping = new Shutdown(steps).shutdown("test");
+		try {
+			// Past the 20 ms budget: an abandoned step would already have let the next step start.
+			await waitUntil(() => Date.now() - startedAt >= 80);
+			expect(events).toEqual(["start:flush"]);
+		} finally {
+			releaseStep();
+			await stopping;
+		}
+
+		expect(events).toEqual(["start:flush", "end:flush", "start:database"]);
+		expect(exit.calls).toEqual([[1]]);
+	});
+
 	test("runs the forced fallback when the step times out", async () => {
 		let fallbackRan = false;
 		const steps: ShutdownStep[] = [
