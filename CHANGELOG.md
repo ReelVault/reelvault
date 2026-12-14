@@ -141,6 +141,10 @@
 
 ### Fixes
 
+- **Previews removed outside the artifact store no longer block new writes** — bytes freed by a media, library or scanner cleanup while a write was in flight are no longer counted afterwards, so writes are not wrongly rejected as over quota while space is free.
+- **A trickplay migration that runs out of space can be retried after freeing space** — a move across disks that fails partway leaves no partial preview behind, so the retry moves the generation instead of reporting the destination as taken.
+- **A plugin hook that cleans up its own previews no longer stalls artifact writes** — such cleanup is refused immediately with a clear error instead of hanging until the hook times out and then removing the artifact that was just written.
+- **A partly failed preview removal no longer blocks new writes** — when removing previews fails partway, the freed space is counted right away, so the next write is not wrongly rejected as over quota.
 - **A failed trickplay storage migration no longer blocks the generation** — when a move fails partway, including across disks, the previews and their records return to the previous location, so retrying the migration works instead of reporting the destination as taken.
 - **Artifact writes are no longer refused for space a concurrent cleanup just freed** — removing previews while a new one is being written no longer leaves the removed bytes counted, so the next write is not wrongly rejected as over quota.
 - **Subtitle orphan cleanup covers sidecar caches beside films in library subfolders** — the sweep and the pre-extraction budget now count the `.reelvault-subtitles` folder next to each indexed film, not only the one at the library root, so orphaned renditions there are removed instead of leaking.
