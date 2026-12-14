@@ -408,6 +408,19 @@ describe("plugin loader lifecycle: disabled plugin in the lockfile", () => {
 		expect(registry.get("org.reelvault.lifecycle")?.state).toBe("enabled");
 	});
 
+	test("a second loadAll keeps an enabled plugin loaded without running its setup again", async () => {
+		const { loader, registry } = await createLoaderFixture();
+
+		await loader.loadAll();
+		expect(registry.get("org.reelvault.lifecycle")?.state).toBe("enabled");
+		expect(lifecycleEvents()).toEqual(["initialize", "subtitle-initialize", "enable", "event:enabled"]);
+
+		await loader.loadAll();
+
+		expect(registry.get("org.reelvault.lifecycle")?.state).toBe("enabled");
+		expect(lifecycleEvents()).toEqual(["initialize", "subtitle-initialize", "enable", "event:enabled"]);
+	});
+
 	test("preserves the configuration phase when loading fails before module import", async () => {
 		const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
 		temporaryDirectories.push(pluginsDirectory);
@@ -717,7 +730,7 @@ describe("plugin loader manifest contributions", () => {
 		const source = `export default {
   async setup(host) {
     await host.jobs.register({ name: "refresh", handler() {} });
-    await host.routes.register({ method: "GET", path: "/items", handler() { return { body: { ok: true } }; } });
+    await host.routes.register({ method: "GET", path: "/items", access: "user", handler() { return { body: { ok: true } }; } });
     host.operations.before("search.query", (input) => input);
     host.services.provide({ id: "example.catalog", version: "1.0.0" }, { ping() {} });
     host.events.on("library.scan.started", () => undefined);

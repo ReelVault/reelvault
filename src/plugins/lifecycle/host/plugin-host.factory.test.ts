@@ -98,13 +98,13 @@ class ScopeSpy implements PluginScopeApi {
 	readonly policies: PluginAccessPolicy[] = [];
 	readonly operations: Array<{ pluginId: string; id: PluginOperationId; phase: PluginOperationPhase }> = [];
 
-	private httpHosts: readonly string[] = [];
+	private httpHosts: readonly string[] | undefined = undefined;
 
-	setHttpHosts(hosts: readonly string[]): void {
+	setHttpHosts(hosts: readonly string[] | undefined): void {
 		this.httpHosts = hosts;
 	}
 
-	getHttpHosts(): readonly string[] {
+	getHttpHosts(): readonly string[] | undefined {
 		return this.httpHosts;
 	}
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
@@ -195,6 +195,16 @@ describe("PluginManager enable and disable", () => {
 
 		expect(readControl().events).toEqual([]);
 		expect(afterRestart.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.toggle", state: "disabled" })]);
+	});
+
+	test("resolves a renamed installed directory through the manifest scan when the indexed directory is gone", async () => {
+		const manager = new PluginManager();
+		await manager.installFromDirectory(await writePackage("org.reelvault.moved", "1.0.0"), { source: "test" });
+		expect(await manager.getPluginDirectoryName("org.reelvault.moved")).toBe("org.reelvault.moved");
+
+		await rename(join(serverConfig.paths.plugins, "org.reelvault.moved"), join(serverConfig.paths.plugins, "moved-away"));
+
+		expect(await manager.getPluginDirectoryName("org.reelvault.moved")).toBe("moved-away");
 	});
 
 	test("enabling a disabled plugin loads it again", async () => {
