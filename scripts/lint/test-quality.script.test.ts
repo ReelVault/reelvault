@@ -134,3 +134,32 @@ describe("test quality gate: dynamic titles", () => {
 		expect(scanTestFile("example.test.ts", source)).toEqual([]);
 	});
 });
+
+describe("test quality gate: conditional assertions", () => {
+	function conditionalFinding(title: string) {
+		return [
+			{
+				file: "example.test.ts:4",
+				problem: `an assertion of "${title}" sits inside an if, else, catch, try-with-catch or while block — it passes when the branch or loop body does not run or the failure is caught`,
+			},
+		];
+	}
+
+	test("names an assertion inside an if block as conditional", () => {
+		const source = ['test("if case names its outcome", () => {', "\tif (cond) {", "\t\texpect(1).toBe(1);", "\t}", "});"].join("\n");
+
+		expect(scanTestFile("example.test.ts", source)).toEqual(conditionalFinding("if case names its outcome"));
+	});
+
+	test("names an assertion inside a while loop as conditional", () => {
+		const source = [
+			'test("while case names its outcome", () => {',
+			"\twhile (running) {",
+			"\t\texpect(running).toBeTrue();",
+			"\t}",
+			"});",
+		].join("\n");
+
+		expect(scanTestFile("example.test.ts", source)).toEqual(conditionalFinding("while case names its outcome"));
+	});
+});

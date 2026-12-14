@@ -19,8 +19,12 @@
  *  - R6  a bare `not.toThrow()` may not stand in for an assertion;
  *  - R7  a test file under `src/` must exercise a module from its own folder —
  *       a test that covers another area's code belongs to that area;
- *  - R8  an assertion may not sit inside an `if`, `else` or `catch` block — it
- *       passes without running when the branch is not taken;
+ *  - R8  an assertion may not sit inside an `if`, `else` or `catch` block, or
+ *       a `while` loop — it passes without running when the branch is not
+ *       taken. `for` loops are deliberately not covered: the corpus uses them
+ *       as guaranteed repetitions (literal-bound index loops, iteration over
+ *       literal tables), which a header-only check cannot tell from a loop
+ *       that may run zero times;
  *  - R9  a test title may not say "works", "handles" or "should" — it names the
  *       condition and the outcome.
  *
@@ -166,7 +170,7 @@ const TS_EXTENSION = /\.ts$/;
 const RESOLVES_PREFIX = /^resolves\./;
 const REJECTS_PREFIX = /^rejects\./;
 const THROW_MATCHER = /^not\.toThrow|^toThrow/;
-const CONDITIONAL_KEYWORD_PATTERN = /\b(?:if|else|catch|try)\b/g;
+const CONDITIONAL_KEYWORD_PATTERN = /\b(?:if|else|catch|try|while)\b/g;
 const CATCH_AFTER_BLOCK_PATTERN = /^\s*catch\b/;
 const BAD_TITLE_PATTERN = /\b(?:works|handles|should)\b/i;
 const WHITESPACE_PATTERN = /\s/;
@@ -312,7 +316,7 @@ function isGuardingBlock(keyword: string, masked: string, block: [number, number
 	return CATCH_AFTER_BLOCK_PATTERN.test(masked.slice(block[1] + 1));
 }
 
-/** The `if`, `else`, `catch` and swallowing `try` blocks of a case body, as [open, close] offsets. */
+/** The `if`, `else`, `catch`, swallowing `try` and `while` blocks of a case body, as [open, close] offsets. */
 function conditionalBlocks(body: string): Array<[number, number]> {
 	const masked = maskLiterals(body);
 	const blocks: Array<[number, number]> = [];
@@ -498,7 +502,7 @@ function scanConditionalAssertions(file: string, testCase: TestCase, assertions:
 		.filter((assertion) => blocks.some(([open, close]) => assertion.offset > open && assertion.offset < close))
 		.map((assertion) => ({
 			file: `${file}:${testCase.line + assertion.line}`,
-			problem: `an assertion of "${testCase.title}" sits inside an if, else, catch or try-with-catch block — it passes when the branch does not run or the failure is caught`,
+			problem: `an assertion of "${testCase.title}" sits inside an if, else, catch, try-with-catch or while block — it passes when the branch or loop body does not run or the failure is caught`,
 		}));
 }
 
