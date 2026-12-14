@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
-import { serverConfig } from "@/config/server/server.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 
 /** Which streams a command takes from the source. */
@@ -98,7 +98,7 @@ export function buildHlsOutputPath(outputDir: string, fileName: string): string 
 export function buildHlsMuxerArgs(config: TranscodeConfig, startNumber: number, segmentPattern: string): string[] {
 	return [
 		"-max_muxing_queue_size",
-		`${serverConfig.stream.hlsMaxMuxingQueueSize}`,
+		`${systemSettingsStore.get("stream.hlsMaxMuxingQueueSize")}`,
 		"-avoid_negative_ts",
 		"make_zero",
 		"-f",
