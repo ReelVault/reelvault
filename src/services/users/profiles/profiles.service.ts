@@ -19,6 +19,7 @@ import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/que
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { endProfileStreams } from "@/services/auth/sessions/session-revocation.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { verifyProfilePin } from "@/utils/crypto/crypto.utils";
 import { assertFound, assertUserId, DomainError } from "@/utils/errors/domain.errors";
@@ -322,6 +323,7 @@ class ProfilesService {
 			await assertCanManage(actor, profile, { deletion: true });
 
 			await profilesRepository.deleteOwned({ profileId, userId });
+			await endProfileStreams(profileId);
 			pluginEventBus.publish("profile.deleted", { profileId, userId: profile.userId });
 
 			return { success: true };

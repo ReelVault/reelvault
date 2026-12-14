@@ -139,6 +139,11 @@ export async function revokeUserSession(userId: string, sessionId: string): Prom
  * verifications are dropped by the sign-out itself; the account's push devices stay, as a sign-out
  * of one session must not unregister the account's other sign-ins.
  */
+/** Ends the streams a deleted profile started: a cast receiver keeps pulling segments under it (its missing policy resolves unrestricted) until it stops. */
+export async function endProfileStreams(profileId: string): Promise<void> {
+	await streamingManager.releaseSessionsForProfile(profileId, "profile-deleted");
+}
+
 export async function endSignedOutSession({ userId, sessionId }: { userId: string; sessionId: string }): Promise<void> {
 	await streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked");
 	realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });

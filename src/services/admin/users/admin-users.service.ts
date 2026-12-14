@@ -26,7 +26,7 @@ import {
 	MIN_SESSION_LIFETIME_SECONDS,
 	serverSessionLifetimeSeconds,
 } from "@/services/auth/sessions/session-policy.service";
-import { revokeUserSession, revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
+import { endProfileStreams, revokeUserSession, revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
 import { toSessionView } from "@/services/auth/sessions/sessions.service";
 import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
 import { assertPolicyExists } from "@/services/users/profiles/profile-policy.service";
@@ -535,16 +535,12 @@ class AdminUsersService {
 	async deleteProfile(userId: string, profileId: string, context?: AdminAuditContext): Promise<SuccessResponse> {
 		return await runSafely(this, "deleteProfile", async () => {
 			const profile = await this.getOwnedProfile(userId, profileId);
+			// awaits: sequential — the profile row goes first, so a failed delete never ends its streams
 			await profilesRepository.deleteOwned({ profileId: profile.id, userId });
+			await endProfileStreams(profile.id);
 			pluginEventBus.publish("profile.deleted", { profileId: profile.id, userId });
 			recordAuditSafe(
-				{
-					action: "delete",
-					resourceType: "profile",
-					resourceId: profileId,
-					before: toAdminUserProfile(profile),
-					context,
-				},
+				{ action: "delete", resourceType: "profile", resourceId: profileId, before: toAdminUserProfile(profile), context },
 				this.logger,
 			);
 

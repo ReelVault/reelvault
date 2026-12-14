@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { env } from "@/config/env.config";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto/crypto.utils";
 import { verifyProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
@@ -16,6 +17,7 @@ import {
 	selectProfilePreferenceOverrides,
 	selectProfiles,
 } from "../../../../tests/helpers/rows.fixture";
+import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { clearWrongPins, recordWrongPin } from "./profile-pin-attempts.limiter";
 import { profilesService } from "./profiles.service";
@@ -640,5 +642,48 @@ describe("profilesService.update", () => {
 		await profilesService.update("profile-1", { name: "Renamed" }, undefined, "user-1");
 
 		expect(await storedProfile("profile-1")).toMatchObject({ name: "Renamed", pin, avatarUrl: "/v1/images/old.png" });
+	});
+});
+
+describe("profilesService.delete", () => {
+	test("deleting a profile ends its streams and leaves the sibling profile's streams playing", async () => {
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids" });
+		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult" });
+		const decision = createMockPlaybackDecision({ mode: "direct-stream", videoTranscode: false, audioTranscode: false, reason: "test" });
+		for (const [sessionId, profileId] of [
+			["delete-profile-kids-stream", "profile-kids"],
+			["delete-profile-adult-stream", "profile-adult"],
+		] as const) {
+			streamingManager.registerSession(sessionId, {
+				mediaFileId: "media-1",
+				profileId,
+				decision,
+				inputPath: "/media/a.mkv",
+			});
+			streamingManager.setSessionContext(sessionId, {
+				userId: "user-1",
+				input: {},
+				signature: "sig",
+				subtitleLanguage: null,
+				subtitlesEnabled: false,
+				forcedSubtitlesOnly: false,
+				subtitleId: null,
+				subtitleStreamIndex: null,
+				subtitleType: null,
+			});
+		}
+
+		try {
+			await profilesService.delete("profile-kids", "user-1");
+
+			expect(await storedProfile("profile-kids")).toBeUndefined();
+			expect(streamingManager.getSessionAccess("delete-profile-kids-stream")).toBeUndefined();
+			expect(streamingManager.getSessionAccess("delete-profile-adult-stream")).toEqual({
+				mediaFileId: "media-1",
+				profileId: "profile-adult",
+			});
+		} finally {
+			await streamingManager.discardSession("delete-profile-adult-stream");
+		}
 	});
 });

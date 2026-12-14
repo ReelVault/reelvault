@@ -644,6 +644,42 @@ describe("admin user profiles", () => {
 	});
 });
 
+describe("admin profile deletion cleanup", () => {
+	test("deleting a profile ends its streams and leaves the sibling profile's streams playing", async () => {
+		await insertProfiles(client(), [
+			{ id: "profile-1", userId: "user-1", name: "Main" },
+			{ id: "profile-2", userId: "user-1", name: "Second" },
+		]);
+		const decision = createMockPlaybackDecision({ mode: "direct-stream", videoTranscode: false, audioTranscode: false, reason: "test" });
+		for (const [sessionId, profileId] of [
+			["admin-delete-profile-stream", "profile-1"],
+			["admin-delete-sibling-stream", "profile-2"],
+		] as const) {
+			streamingManager.registerSession(sessionId, { mediaFileId: "media-1", profileId, decision, inputPath: "/media/a.mkv" });
+			streamingManager.setSessionContext(sessionId, {
+				userId: "user-1",
+				input: {},
+				signature: "sig",
+				subtitleLanguage: null,
+				subtitlesEnabled: false,
+				forcedSubtitlesOnly: false,
+				subtitleId: null,
+				subtitleStreamIndex: null,
+				subtitleType: null,
+			});
+		}
+
+		try {
+			await adminUsersService.deleteProfile("user-1", "profile-1", { headers: new Headers() });
+
+			expect(streamingManager.getSessionAccess("admin-delete-profile-stream")).toBeUndefined();
+			expect(streamingManager.getSessionAccess("admin-delete-sibling-stream")).toEqual({ mediaFileId: "media-1", profileId: "profile-2" });
+		} finally {
+			await streamingManager.discardSession("admin-delete-sibling-stream");
+		}
+	});
+});
+
 describe("admin profile creation", () => {
 	test("an administrator creates a profile even when a profile of the account blocks creation", async () => {
 		await insertProfilePolicies(client(), { id: "policy-kids", name: "Kids", rules: { "profiles.blockCreation": true } });
