@@ -29,8 +29,8 @@ function createServerManifest(root: string): void {
 
 /**
  * Copies the real module to `<root>/server/src/services/updates`, the depth the updater runs at in a release layout,
- * and imports the copy. Its `@/utils/...` imports are rewritten to sit next to it, so a new dependency on a util does
- * not break this test.
+ * and imports the copy. Its `@/utils/...` and `@/system/...` imports are rewritten to sit next to it, so a new
+ * dependency on a util or a system helper does not break this test.
  * Regression: resolving two levels up instead of four reported `server/src` as the install root, so archive installs
  * detected as "dev" and the panel refused updates with `update.install_unsupported_install_type`.
  */
@@ -39,11 +39,13 @@ async function importReleaseLayoutModule(root: string): Promise<{ resolveInstall
 	const utilsDir = join(moduleDir, "utils");
 	mkdirSync(utilsDir, { recursive: true });
 	const source = readFileSync(join(import.meta.dir, "update-environment.utils.ts"), "utf8");
-	const module = source.replaceAll(/@\/utils\/([\w./-]+)/g, (_match, subpath: string) => {
+	const module = source.replaceAll(/@\/(utils|system)\/([\w./-]+)/g, (_match, folder: string, subpath: string) => {
 		const name = subpath.split("/").pop() ?? subpath;
-		copyFileSync(join(import.meta.dir, "../../utils", `${subpath}.ts`), join(utilsDir, `${name}.ts`));
+		const targetDir = join(moduleDir, folder);
+		mkdirSync(targetDir, { recursive: true });
+		copyFileSync(join(import.meta.dir, "../..", folder, `${subpath}.ts`), join(targetDir, `${name}.ts`));
 
-		return `./utils/${name}.ts`;
+		return `./${folder}/${name}.ts`;
 	});
 	const modulePath = join(moduleDir, "update-environment.utils.ts");
 	writeFileSync(modulePath, module);

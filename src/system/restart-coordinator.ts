@@ -1,0 +1,411 @@
+// blocks: ok-file — writes a restart script and marker payloads of a few lines just before the process exits
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { systemdNotify } from "@/config/env.config";
+import { detach } from "@/utils/async/promise.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isShutdownInProgress, requestApplicationRestart } from "./shutdown.service";
+import { detectSystemdScope, type SystemdScope } from "./systemd-scope.utils";
+
+const RESTART_FALLBACK_MS = 10_000;
+const logger = createLogger("ServerRestart");
+
+export type RestartStrategyKind = "systemd" | "windows" | "standalone";
+
+export interface RestartDetection {
+	platform: string;
+	systemdScope: SystemdScope | null;
+	underSystemd: boolean;
+}
+
+/** A unit file can remain installed after the server was started by hand or in a container. */
+function isRunningUnderSystemd(): boolean {
+	return Boolean(systemdNotify.socketPath ?? systemdNotify.invocationId);
+}
+
+/** Systemd owns the stop/start pair only for a process it actually started. */
+export function shouldRequestSystemdRestart(scope: SystemdScope | null, underSystemd: boolean): boolean {
+	return scope !== null && underSystemd;
+}
+
+/** Windows always takes the batch-script path; systemd only when it started this process; otherwise a detached shell helper relaunches. */
+export function resolveRestartStrategy(detection: RestartDetection): RestartStrategyKind {
+	if (detection.platform === "win32") return "windows";
+	if (shouldRequestSystemdRestart(detection.systemdScope, detection.underSystemd)) return "systemd";
+
+	return "standalone";
+}
+
+/** After this process exits, move the staged database over the live one (removing WAL/SHM sidecars on success). */
+export interface SwapDatabaseAction {
+	kind: "swapDatabase";
+	stagedPath: string;
+	targetPath: string;
+}
+
+/**
+ * After this process exits on Windows, move the pending application directories into place.
+ * POSIX callers swap in-process before scheduling (running files are unlocked there), so on
+ * POSIX this action renders nothing; the Windows batch script is the deferred swap.
+ */
+export interface SwapApplicationDirsAction {
+	kind: "swapApplicationDirs";
+	root: string;
+	dirNames: readonly string[];
+	previousDir: string;
+	pendingDir: string;
+	pendingSubdir: string;
+	discardDir: string;
+}
+
+export type PostExitAction = SwapDatabaseAction | SwapApplicationDirsAction;
+
+export function swapDatabase(stagedPath: string, targetPath: string): SwapDatabaseAction {
+	return { kind: "swapDatabase", stagedPath, targetPath };
+}
+
+export function swapApplicationDirs(action: Omit<SwapApplicationDirsAction, "kind">): SwapApplicationDirsAction {
+	return { kind: "swapApplicationDirs", ...action };
+}
+
+/** Written by the post-exit helper: the completed or failed contents land at `path` once the actions settle. */
+export interface RestartMarkerRequest {
+	path: string;
+	completedContent: string;
+	failedContent: string;
+}
+
+export interface RestartScheduleRequest {
+	afterExit?: readonly PostExitAction[] | undefined;
+	marker?: RestartMarkerRequest | undefined;
+	/** Directory holding `start.sh`/`start.bat`; also where the Windows script is written. Defaults to the process working directory. */
+	launchDir?: string | undefined;
+}
+
+export interface RestartCoordinator {
+	scheduleRestart(request: RestartScheduleRequest): void;
+}
+
+type SpawnDetached = (command: string, args: readonly string[]) => void;
+type WriteTextFile = (path: string, content: string) => void;
+
+export interface RestartCoordinatorDependencies {
+	platform?: string | undefined;
+	pid?: number | undefined;
+	systemdScope?: (() => SystemdScope | null) | undefined;
+	underSystemd?: (() => boolean) | undefined;
+	spawnDetached?: SpawnDetached | undefined;
+	requestRestart?: (() => boolean) | undefined;
+	isShutdownInProgress?: (() => boolean) | undefined;
+	fallbackMs?: number | undefined;
+	writeFile?: WriteTextFile | undefined;
+}
+
+interface CoordinatorRuntime {
+	platform: string;
+	pid: number;
+	systemdScope: () => SystemdScope | null;
+	underSystemd: () => boolean;
+	spawnDetached: SpawnDetached;
+	requestRestart: () => boolean;
+	isShutdownInProgress: () => boolean;
+	fallbackMs: number;
+	writeFile: WriteTextFile;
+}
+
+function spawnDetached(command: string, args: readonly string[]): void {
+	Bun.spawn([command, ...args], {
+		detached: true,
+		stdio: ["ignore", "ignore", "ignore"],
+	});
+}
+
+function resolveRuntime(dependencies: RestartCoordinatorDependencies): CoordinatorRuntime {
+	return {
+		platform: dependencies.platform ?? process.platform,
+		pid: dependencies.pid ?? process.pid,
+		systemdScope: dependencies.systemdScope ?? detectSystemdScope,
+		underSystemd: dependencies.underSystemd ?? isRunningUnderSystemd,
+		spawnDetached: dependencies.spawnDetached ?? spawnDetached,
+		requestRestart: dependencies.requestRestart ?? requestApplicationRestart,
+		isShutdownInProgress: dependencies.isShutdownInProgress ?? isShutdownInProgress,
+		fallbackMs: dependencies.fallbackMs ?? RESTART_FALLBACK_MS,
+		writeFile: dependencies.writeFile ?? ((path, content) => writeFileSync(path, content)),
+	};
+}
+
+type PosixRelaunch = { kind: "exec" } | { kind: "systemd"; scope: SystemdScope };
+
+interface PosixPlan {
+	/** Spawn arguments with a placeholder at index 1 for the script being built. `$1` is the pid; actions, marker and launch directory follow in that order. */
+	args: string[];
+	actionIndexes: Array<{ staged: number; target: number } | null>;
+	markerIndexes: { path: number; completed: number; failed: number } | undefined;
+	launchIndex: number;
+}
+
+function planPosixArgs(request: RestartScheduleRequest, pid: number): PosixPlan {
+	let nextIndex = 2;
+	const take = (): number => {
+		const value = nextIndex;
+		nextIndex++;
+
+		return value;
+	};
+	const actions = request.afterExit ?? [];
+	const actionIndexes = actions.map((action) => {
+		if (action.kind !== "swapDatabase") return null;
+
+		return { staged: take(), target: take() };
+	});
+	let markerIndexes: PosixPlan["markerIndexes"];
+	if (request.marker) markerIndexes = { path: take(), completed: take(), failed: take() };
+	const launchIndex = take();
+	const values: string[] = [];
+	for (const action of actions) {
+		if (action.kind === "swapDatabase") values.push(action.stagedPath, action.targetPath);
+	}
+	if (request.marker) values.push(request.marker.path, request.marker.completedContent, request.marker.failedContent);
+	values.push(request.launchDir ?? process.cwd());
+
+	return { args: ["-c", "", "sh", String(pid), ...values], actionIndexes, markerIndexes, launchIndex };
+}
+
+/** The staged database replaces the live file by rename, falling back to a copy; sidecars go only on success. */
+function posixSwapDatabaseSnippet(indexes: { staged: number; target: number } | null | undefined): string {
+	const staged = indexes?.staged ?? 0;
+	const target = indexes?.target ?? 0;
+
+	return `( [ ! -e "$${staged}" ] || [ -w "$${target}" ] ) && mv "$${staged}" "$${target}" || cp "$${staged}" "$${target}" && rm -f "$${staged}" "$${target}-wal" "$${target}-shm"`;
+}
+
+function posixSnippet(action: PostExitAction, indexes: { staged: number; target: number } | null | undefined): string {
+	if (action.kind === "swapDatabase") return posixSwapDatabaseSnippet(indexes);
+
+	return "";
+}
+
+function posixMarkerSnippet(indexes: { path: number; completed: number; failed: number }): string {
+	return `if [ "$ok" = 1 ]; then printf "%s" "$${indexes.completed}" > "$${indexes.path}"; else printf "%s" "$${indexes.failed}" > "$${indexes.path}"; fi`;
+}
+
+function posixRelaunchSnippet(relaunch: PosixRelaunch, launchIndex: number): string {
+	const execStart = `cd "$${launchIndex}" && exec ./start.sh`;
+	if (relaunch.kind === "exec") return execStart;
+
+	const userFlag = relaunch.scope === "user" ? " --user" : "";
+
+	return `systemctl${userFlag} restart reelvault || { ${execStart}; }`;
+}
+
+/** A detached helper waits for this process to exit, runs the post-exit actions, records the marker and relaunches. */
+function spawnPosixHelper(request: RestartScheduleRequest, runtime: CoordinatorRuntime, relaunch: PosixRelaunch): void {
+	const actions = request.afterExit ?? [];
+	const plan = planPosixArgs(request, runtime.pid);
+	const snippets = actions.map((action, index) => posixSnippet(action, plan.actionIndexes[index])).filter((snippet) => snippet.length > 0);
+	const parts = ['while kill -0 "$1" 2>/dev/null; do sleep 0.5; done'];
+	if (plan.markerIndexes) {
+		parts.push("ok=1", ...snippets.map((snippet) => `${snippet} || ok=0`), posixMarkerSnippet(plan.markerIndexes));
+	} else {
+		parts.push(...snippets);
+	}
+	parts.push(posixRelaunchSnippet(relaunch, plan.launchIndex));
+	plan.args[1] = parts.join("; ");
+	runtime.spawnDetached("sh", plan.args);
+}
+
+/** Runs `systemctl restart` and logs why it failed; the fallback timer alone never said (permissions, wrong scope, no bus). */
+function requestSystemdRestart(scope: SystemdScope): void {
+	let child: Bun.Subprocess<"ignore", "ignore", "pipe">;
+	try {
+		child = Bun.spawn(["systemctl", ...(scope === "user" ? ["--user"] : []), "restart", "reelvault"], {
+			detached: true,
+			stdio: ["ignore", "ignore", "pipe"],
+		});
+	} catch (error) {
+		// No systemctl binary: the fallback timer still restarts the process.
+		logger.warn("systemctl could not be started", { scope, error: String(error) });
+
+		return;
+	}
+
+	detach(
+		(async () => {
+			try {
+				const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+				if (exitCode !== 0) logger.warn("systemctl restart failed", { scope, exitCode, stderr: stderr.trim().slice(0, 500) });
+			} catch (error) {
+				logger.warn("systemctl result could not be read", { scope, error: String(error) });
+			}
+		})(),
+	);
+}
+
+function scheduleSystemd(request: RestartScheduleRequest, scope: SystemdScope, runtime: CoordinatorRuntime): void {
+	const needsHelper = (request.afterExit ?? []).some((action) => action.kind === "swapDatabase");
+	if (!needsHelper) {
+		// No deferred swap (the caller already swapped in-process): systemd owns the
+		// stop/start pair — it sends SIGTERM, the normal shutdown path runs, and a
+		// second in-process restart would race that signal and force-exit mid-shutdown.
+		logger.info("Requesting systemd restart", { scope });
+		requestSystemdRestart(scope);
+		// A wrong scope or a failed daemon-reload leaves the process alive with
+		// the new files swapped in. Restart ourselves when no shutdown follows.
+		const fallback = setTimeout(() => {
+			if (!runtime.isShutdownInProgress()) {
+				logger.warn("Systemd restart did not reach the process; restarting in-process");
+				runtime.requestRestart();
+			}
+		}, runtime.fallbackMs);
+		fallback.unref();
+
+		return;
+	}
+
+	// A deferred swap must land before the new process opens its files, so the
+	// helper waits for exit, swaps, records the marker, then asks the unit to
+	// restart (falling back to a direct launch only when systemctl fails).
+	spawnPosixHelper(request, runtime, { kind: "systemd", scope });
+	runtime.requestRestart();
+}
+
+function batchValue(value: string): string {
+	return value.replaceAll("%", "%%");
+}
+
+function windowsScriptName(actions: readonly PostExitAction[]): "apply-update.cmd" | "database-restore.cmd" {
+	for (const action of actions) {
+		if (action.kind === "swapApplicationDirs") return "apply-update.cmd";
+	}
+
+	return "database-restore.cmd";
+}
+
+function windowsSwapApplicationDirsLines(action: SwapApplicationDirsAction): string[] {
+	const lines = [
+		`if exist "%ROOT%\\${action.previousDir}" rmdir /s /q "%ROOT%\\${action.previousDir}"`,
+		`mkdir "%ROOT%\\${action.previousDir}"`,
+	];
+	for (const name of action.dirNames) {
+		lines.push(
+			`if exist "%ROOT%\\${name}" move "%ROOT%\\${name}" "%ROOT%\\${action.previousDir}\\${name}" >NUL`,
+			`if exist "%ROOT%\\${action.pendingDir}\\${action.pendingSubdir}\\${name}" move "%ROOT%\\${action.pendingDir}\\${action.pendingSubdir}\\${name}" "%ROOT%\\${name}" >NUL`,
+		);
+	}
+	lines.push(
+		`if exist "%ROOT%\\${action.pendingDir}" rmdir /s /q "%ROOT%\\${action.pendingDir}"`,
+		`if exist "%ROOT%\\${action.discardDir}" rmdir /s /q "%ROOT%\\${action.discardDir}"`,
+	);
+
+	return lines;
+}
+
+function windowsSwapDatabaseLines(index: number, hasMarker: boolean): string[] {
+	const stagedVar = `STAGED_${index}`;
+	const targetVar = `TARGET_${index}`;
+	const lines = [
+		`move /y "%${stagedVar}%" "%${targetVar}%" >NUL 2>&1`,
+		`if not errorlevel 1 goto db_swap_ok_${index}`,
+		`copy /y "%${stagedVar}%" "%${targetVar}%" >NUL`,
+		`if not errorlevel 1 goto db_swap_ok_${index}`,
+	];
+	if (hasMarker) lines.push('copy /y "%FAILED_FILE%" "%MARKER%" >NUL');
+	lines.push(
+		`goto db_swap_done_${index}`,
+		`:db_swap_ok_${index}`,
+		`if exist "%${stagedVar}%" del "%${stagedVar}%"`,
+		`if exist "%${targetVar}%-wal" del "%${targetVar}%-wal"`,
+		`if exist "%${targetVar}%-shm" del "%${targetVar}%-shm"`,
+	);
+	if (hasMarker) lines.push('copy /y "%COMPLETED_FILE%" "%MARKER%" >NUL');
+	lines.push(`:db_swap_done_${index}`);
+
+	return lines;
+}
+
+function windowsActionLines(action: PostExitAction, index: number, hasMarker: boolean): string[] {
+	if (action.kind === "swapDatabase") return windowsSwapDatabaseLines(index, hasMarker);
+
+	return windowsSwapApplicationDirsLines(action);
+}
+
+/**
+ * Builds the batch script that waits for this process to exit, runs the post-exit
+ * actions (the application-directory swap, the database swap and the marker copy)
+ * and relaunches via `start.bat`. Spawned detached, it outlives the shutting-down server.
+ */
+function buildWindowsScript(request: RestartScheduleRequest, pid: number): string {
+	const actions = request.afterExit ?? [];
+	const launchDir = request.launchDir ?? process.cwd();
+	const lines = ["@echo off", 'set "ROOT=%~dp0"', `set "LAUNCH_DIR=${batchValue(launchDir)}"`];
+	for (const [index, action] of actions.entries()) {
+		if (action.kind === "swapDatabase") {
+			lines.push(`set "STAGED_${index}=${batchValue(action.stagedPath)}"`, `set "TARGET_${index}=${batchValue(action.targetPath)}"`);
+		}
+	}
+	if (request.marker) {
+		lines.push(
+			`set "MARKER=${batchValue(request.marker.path)}"`,
+			`set "COMPLETED_FILE=${batchValue(`${request.marker.path}.completed`)}"`,
+			`set "FAILED_FILE=${batchValue(`${request.marker.path}.failed`)}"`,
+		);
+	}
+	lines.push(
+		":wait",
+		`tasklist /FI "PID eq ${pid}" 2>NUL | find "${pid}" >NUL`,
+		"if not errorlevel 1 ( timeout /t 1 /nobreak >NUL & goto wait )",
+	);
+	for (const [index, action] of actions.entries()) {
+		lines.push(...windowsActionLines(action, index, request.marker !== undefined));
+	}
+	if (request.marker) {
+		lines.push('if exist "%COMPLETED_FILE%" del "%COMPLETED_FILE%"', 'if exist "%FAILED_FILE%" del "%FAILED_FILE%"');
+	}
+	lines.push(String.raw`start "" "%LAUNCH_DIR%\start.bat"`, 'del "%~f0"');
+
+	return lines.join("\r\n");
+}
+
+function scheduleWindows(request: RestartScheduleRequest, runtime: CoordinatorRuntime): void {
+	const launchDir = request.launchDir ?? process.cwd();
+	if (request.marker) {
+		// The script copies a payload over the marker, so the JSON never passes through batch quoting.
+		runtime.writeFile(`${request.marker.path}.completed`, request.marker.completedContent);
+		runtime.writeFile(`${request.marker.path}.failed`, request.marker.failedContent);
+	}
+	const scriptPath = join(launchDir, windowsScriptName(request.afterExit ?? []));
+	runtime.writeFile(scriptPath, buildWindowsScript(request, runtime.pid));
+	runtime.spawnDetached("cmd", ["/c", "start", "", scriptPath]);
+	runtime.requestRestart();
+}
+
+export function createRestartCoordinator(dependencies: RestartCoordinatorDependencies = {}): RestartCoordinator {
+	const runtime = resolveRuntime(dependencies);
+
+	return {
+		scheduleRestart(request: RestartScheduleRequest): void {
+			const detection: RestartDetection = {
+				platform: runtime.platform,
+				systemdScope: runtime.platform === "win32" ? null : runtime.systemdScope(),
+				underSystemd: runtime.underSystemd(),
+			};
+			const strategy = resolveRestartStrategy(detection);
+			switch (strategy) {
+				case "windows":
+					scheduleWindows(request, runtime);
+
+					return;
+				case "systemd":
+					// The resolver only returns systemd for a non-null scope.
+					if (detection.systemdScope !== null) scheduleSystemd(request, detection.systemdScope, runtime);
+
+					return;
+				case "standalone":
+					spawnPosixHelper(request, runtime, { kind: "exec" });
+					runtime.requestRestart();
+			}
+		},
+	};
+}
+
+export const restartCoordinator: RestartCoordinator = createRestartCoordinator();

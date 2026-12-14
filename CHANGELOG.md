@@ -141,6 +141,7 @@
 
 ### Fixes
 
+- **A database restore now restarts the server on Windows and under systemd** — restoring a backup swaps the database after the old process exits and relaunches through the platform's own path, instead of leaving the server stopped on Windows or started outside its service unit.
 - **Subtitle orphan cleanup covers sidecar caches beside films in library subfolders** — the sweep and the pre-extraction budget now count the `.reelvault-subtitles` folder next to each indexed film, not only the one at the library root, so orphaned renditions there are removed instead of leaking.
 - **An SRT that quotes `[Events]` uploads as SRT** — the format check reads the timing line before the ASS event marker, so a valid `.srt` whose dialogue contains that literal is no longer refused.
 - **BOM-less UTF-16 subtitles with CJK dialogue are served** — the encoding check now also reads the ASCII format structure at the file head, so a CJK subtitle without a byte-order mark decodes as itself instead of failing as unreadable.
