@@ -7,6 +7,7 @@ import { recognizeWithPluginHooks } from "./recognition.service";
 useTestDatabase();
 
 const MEDIA_PATH = "/library/Example Movie (2024)/Example Movie (2024).mkv";
+const EPISODE_PATH = "/library/Example Show/Season 1/Example Show S01E01.mkv";
 const unsubscribers: Array<() => void> = [];
 
 afterEach(() => {
@@ -42,6 +43,42 @@ describe("recognition plugin hooks", () => {
 		);
 
 		await expect(recognizeWithPluginHooks(MEDIA_PATH)).resolves.toBeNull();
+	});
+
+	test("returns null when a plugin drops the candidate title", async () => {
+		unsubscribers.push(
+			pluginHookBus.register(
+				"org.example.parser",
+				"beforeMediaRecognition",
+				({ candidate }) => ({ ...candidate, title: undefined }) as unknown as typeof candidate,
+			),
+		);
+
+		await expect(recognizeWithPluginHooks(MEDIA_PATH)).resolves.toBeNull();
+	});
+
+	test("returns null when a plugin replaces the candidate title with a number", async () => {
+		unsubscribers.push(
+			pluginHookBus.register(
+				"org.example.parser",
+				"beforeMediaRecognition",
+				({ candidate }) => ({ ...candidate, title: 42 }) as unknown as typeof candidate,
+			),
+		);
+
+		await expect(recognizeWithPluginHooks(MEDIA_PATH)).resolves.toBeNull();
+	});
+
+	test("returns null when a plugin makes the episode range descend on an episode candidate", async () => {
+		unsubscribers.push(
+			pluginHookBus.register("org.example.parser", "beforeMediaRecognition", ({ candidate }) => ({
+				...candidate,
+				episode: 5,
+				episodeEnd: 2,
+			})),
+		);
+
+		await expect(recognizeWithPluginHooks(EPISODE_PATH)).resolves.toBeNull();
 	});
 
 	test("returns null when a plugin sets a negative year on the candidate", async () => {

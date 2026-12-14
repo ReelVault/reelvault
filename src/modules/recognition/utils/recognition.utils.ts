@@ -27,6 +27,8 @@ const DOT_UNDERSCORE_PATTERN = /[._]/g;
 const WHITESPACE_PATTERN = /\s+/g;
 /** Separators and an opening bracket left dangling in front of the year that was cut off. */
 const TITLE_TAIL_PATTERN = /[\s._([-]+$/;
+/** A bare episode marker word (`Episode`, `EP`, `odcinek`, `E`) left at the end of the title prefix before a bare episode number. */
+const EPISODE_MARKER_WORD_TAIL_PATTERN = /(?:^|\s+)(?:episode|odcinek|ep|e)$/i;
 /** A provider tag opens with one of these brackets; without one the strip cannot match. */
 const PROVIDER_TAG_OPEN_PATTERN = /[[{(]/;
 /**
@@ -146,8 +148,11 @@ function parseEpisodeWithMarker(nameWithoutExt: string): MediaIdentity | null {
 	const { season, episode, episodeEnd } = extractSeasonEpisode(episodeMarker ?? "");
 	if (episode === undefined) return null;
 
+	const cleanedTitle = cleanTitle((title ?? nameWithoutExt).replace(RESOLUTION_NOISE, ""));
+	if (!cleanedTitle) return null;
+
 	return {
-		title: cleanTitle((title ?? nameWithoutExt).replace(RESOLUTION_NOISE, "")),
+		title: cleanedTitle,
 		type: "episode",
 		season,
 		episode,
@@ -267,6 +272,32 @@ export function resolveEpisodeNumbers(
 }
 
 /**
+ * Drops a bare episode number from the fallback title: `Show - 05.mkv` parses as a movie titled
+ * "Show - 05" and only the extractor knows 5 is the episode, so the title the strategies adopt as
+ * the show title would otherwise put each episode in a show of its own. The text before the bare
+ * number match, parsed on its own, is the show title; an empty or marker-only prefix (`05 - Pilot`,
+ * `Episode 02`) leaves the identity untouched, as does any SxxExx/NxN identity, whose title never
+ * carried the number.
+ */
+function identityWithoutBareEpisodeNumber(fileName: string, identity: MediaIdentity | null): MediaIdentity | null {
+	if (!identity || identity.episode !== undefined) return identity;
+
+	const match = fileName.match(EPISODE_FILE_PATTERN);
+	if (!match?.groups?.episode_only) return identity;
+
+	const prefixIdentity = parseFileName(fileName.slice(0, match.index));
+	if (!prefixIdentity) return identity;
+
+	const title = prefixIdentity.title
+		.replace(TITLE_TAIL_PATTERN, "")
+		.replace(EPISODE_MARKER_WORD_TAIL_PATTERN, "")
+		.replace(TITLE_TAIL_PATTERN, "");
+	if (!title || title.length >= identity.title.length) return identity;
+
+	return { ...identity, title };
+}
+
+/**
  * The episode a series file names, with its parsed identity for the title step. `null` when the file names no
  * season and episode, so the strategy does not claim it.
  */
@@ -278,7 +309,7 @@ export function resolveFileEpisode(
 	const { season, episode, episodeEnd } = resolveEpisodeNumbers(fileName, fileIdentity, folderSeason);
 	if (season === undefined || episode === undefined) return null;
 
-	return { fileIdentity, season, episode, episodeEnd };
+	return { fileIdentity: identityWithoutBareEpisodeNumber(fileName, fileIdentity), season, episode, episodeEnd };
 }
 
 /** Season number of a season folder name (`Season 3`, `Sezon 3`, `S3`); `Specials` is season 0. `undefined` for any other name. */

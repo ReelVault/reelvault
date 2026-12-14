@@ -189,6 +189,7 @@ describe("parseFileName corpus edges", () => {
 		["\tMovie\tWith\tTabs\t2023.mkv", { title: "Movie With Tabs", type: "movie", year: 2023 }],
 		["Movie.2019.[tmdbid-42].1080p.mkv", { title: "Movie", type: "movie", year: 2019 }],
 		["Show Name S01E02 720p WEB-DL.mkv", { title: "Show Name", type: "episode", season: 1, episode: 2, year: undefined }],
+		["1080p.S01E02.mkv", { title: "1080p S01E02", type: "movie", year: undefined }],
 		["", null],
 		[".mkv", null],
 		["   ", null],

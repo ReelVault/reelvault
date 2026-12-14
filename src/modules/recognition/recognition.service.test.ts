@@ -35,6 +35,15 @@ describe("recognition service", () => {
 		expect(result?.identity.episode).toBe(2);
 	});
 
+	test("recognizes a categorized episode whose file name repeats the show title with a bare episode number", () => {
+		const result = recognitionService.recognize("/tv/Show/Season 1/Show - 05.mkv");
+
+		expect(result?.type).toBe("tv_show");
+		expect(result?.identity.title).toBe("Show");
+		expect(result?.identity.season).toBe(1);
+		expect(result?.identity.episode).toBe(5);
+	});
+
 	test("recognizes TV show in basic structure (Breaking Bad (2008) / Breaking.Bad.S02E04.1080p.mkv)", () => {
 		const result = recognitionService.recognize("/media/Series/Breaking Bad (2008)/Breaking.Bad.S02E04.1080p.mkv");
 
@@ -67,6 +76,17 @@ describe("recognition service: categorized episode under a generic grandparent",
 		expect(result?.identity.title).toBe("Show");
 		expect(result?.identity.season).toBe(1);
 		expect(result?.identity.episode).toBe(1);
+	});
+});
+
+describe("recognition service: categorized episode with a bare episode number under a generic grandparent", () => {
+	test("takes the show title without the bare episode number when the grandparent is a generic library folder", () => {
+		const result = recognitionService.recognize("/library/tv/Season 1/Show - 05.mkv");
+
+		expect(result?.type).toBe("tv_show");
+		expect(result?.identity.title).toBe("Show");
+		expect(result?.identity.season).toBe(1);
+		expect(result?.identity.episode).toBe(5);
 	});
 });
 

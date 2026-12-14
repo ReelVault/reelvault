@@ -107,11 +107,16 @@ export async function recognizeWithPluginHooks(
 }
 
 function isValidRecognitionCandidate(type: "movie" | "tv_show", candidate: MediaRecognitionCandidate): boolean {
-	if (candidate.type !== type || !candidate.title.trim()) return false;
+	// A plugin runs as plain JS in this process, so the replacement's shape is
+	// rechecked at runtime instead of trusting the compile-time types: a
+	// non-string title must drop the recognition, not throw out of the hook.
+	const title: unknown = candidate.title;
+	if (candidate.type !== type || typeof title !== "string" || !title.trim()) return false;
 	if (!isValidOptionalCount(candidate.year)) return false;
 	if (!isValidOptionalCount(candidate.season)) return false;
 	if (!isValidOptionalCount(candidate.episode)) return false;
 	if (!isValidOptionalCount(candidate.episodeEnd)) return false;
+	if (candidate.episode !== undefined && candidate.episodeEnd !== undefined && candidate.episodeEnd < candidate.episode) return false;
 
 	return candidate.type !== "tv_show" || (candidate.season !== undefined && candidate.episode !== undefined);
 }
