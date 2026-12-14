@@ -13,6 +13,12 @@ describe("detectUploadedSubtitleFormat", () => {
 		expect(detectUploadedSubtitleFormat("movie.vtt", "\uFEFFWEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n")).toBe("vtt");
 	});
 
+	it("accepts SRT whose dialogue quotes the ASS event marker", () => {
+		const srt = "1\n00:00:01,000 --> 00:00:02,000\nThe sign reads [Events]\n";
+		expect(detectUploadedSubtitleFormat("movie.srt", srt)).toBe("srt");
+		expect(detectSubtitleText(srt)).toBe("srt");
+	});
+
 	it("accepts ASS with an [Events] section", () => {
 		expect(detectUploadedSubtitleFormat("movie.ass", "[Script Info]\nTitle: x\n[Events]\nFormat: Layer\n")).toBe("ass");
 	});

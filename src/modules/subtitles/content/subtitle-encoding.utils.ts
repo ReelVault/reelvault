@@ -4,11 +4,26 @@ const UTF16BE_BOM = [0xfe, 0xff] as const;
 const UTF16_SAMPLE_BYTES = 4 * 1024;
 /** A UTF-16 subtitle is mostly ASCII; its high byte is zero on every other byte. */
 const UTF16_NUL_RATIO = 0.2;
+/** Head pairs inspected for a plain-ASCII start; a format's first bytes (cue index, WEBVTT header, timing) are ASCII in every subtitle format. */
+const UTF16_HEAD_PAIRS = 16;
 
 function startsWith(bytes: Uint8Array, prefix: readonly number[]): boolean {
 	if (bytes.length < prefix.length) return false;
 
 	return prefix.every((byte, index) => bytes[index] === byte);
+}
+
+/** Whether the first pairs all carry a zero high byte: plain-ASCII text in the given byte order. */
+function hasAsciiHead(bytes: Uint8Array, length: number, highByteAtOddIndex: boolean): boolean {
+	const pairs = Math.min(UTF16_HEAD_PAIRS, length / 2);
+	if (pairs < 4) return false;
+
+	for (let pair = 0; pair < pairs; pair++) {
+		const highIndex = pair * 2 + (highByteAtOddIndex ? 1 : 0);
+		if (bytes[highIndex] !== 0) return false;
+	}
+
+	return true;
 }
 
 /** BOM-less UTF-16 has no marker; the NUL pattern of the first chunk identifies the byte order. */
@@ -25,6 +40,14 @@ function detectBomlessUtf16(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
 	const pairs = length / 2;
 	if (oddNuls / pairs >= UTF16_NUL_RATIO && evenNuls / pairs < UTF16_NUL_RATIO) return "utf-16le";
 	if (evenNuls / pairs >= UTF16_NUL_RATIO && oddNuls / pairs < UTF16_NUL_RATIO) return "utf-16be";
+
+	// CJK dialogue breaks the ratio: its high bytes are the syllable ranges,
+	// never zero. The head still identifies the order, because the format
+	// structure every subtitle opens with is ASCII.
+	const headLe = hasAsciiHead(bytes, length, true);
+	const headBe = hasAsciiHead(bytes, length, false);
+	if (headLe && !headBe) return "utf-16le";
+	if (headBe && !headLe) return "utf-16be";
 
 	return null;
 }

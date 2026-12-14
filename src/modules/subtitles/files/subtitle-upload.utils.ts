@@ -15,9 +15,12 @@ export function detectSubtitleText(text: string): UploadedSubtitleFormat | null 
 	// A UTF-8 BOM is common in WebVTT files and is not whitespace for trimStart.
 	const header = text.replace(UTF8_BOM, "").trimStart();
 	if (WEBVTT_HEADER.test(header)) return "vtt";
-	if (text.includes("[Events]")) return "ass";
+	// SRT timing comes before the ASS marker: an SRT whose dialogue quotes
+	// "[Events]" is still SRT, and a real ASS track never carries an SRT
+	// timing arrow.
+	if (SRT_TIMING.test(text)) return "srt";
 
-	return SRT_TIMING.test(text) ? "srt" : null;
+	return text.includes("[Events]") ? "ass" : null;
 }
 
 /**
