@@ -23,7 +23,9 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 	creator.string("auth.registrationAllowedDomains", ""),
 	creator.number("auth.registrationInviteTtlHours", 1, 168, 24, { unit: "hours" }),
 
-	creator.number("plugins.providers.detailsCacheTtlMs", 10_000, Number.MAX_SAFE_INTEGER, 300_000),
+	creator.number("plugins.providers.detailsCacheTtlMs", 10_000, Number.MAX_SAFE_INTEGER, 300_000, {
+		onChange: { class: "cache", invalidate: ["providerDetails"] },
+	}),
 	creator.string("plugins.http.allowedDomains", ""),
 	// Maximum lifetime of a plugin blob in days — plugin-declared TTLs are capped by it.
 	creator.number("plugins.blobs.retentionDays", 1, 365, 30),
@@ -40,7 +42,9 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 	creator.number("system.database.operationRetentionDays", 1, 365, 7),
 	creator.number("system.logs.retentionDays", 1, 365, 7),
 	// Runtime log level; the default follows LOG_LEVEL from the environment.
-	creator.enum("system.logs.level", ["trace", "debug", "info", "warn", "error", "fatal"], env.LOG_LEVEL),
+	creator.enum("system.logs.level", ["trace", "debug", "info", "warn", "error", "fatal"], env.LOG_LEVEL, {
+		onChange: { class: "service", services: ["logLevel"] },
+	}),
 
 	// Legacy switch kept for compatibility; the mode below is the preferred control.
 	creator.boolean("auth.enforceTwoFactor", false),
@@ -50,7 +54,7 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 	creator.boolean("profiles.policies.seedDefaults", true),
 	creator.number("auth.sessionLifetimeDays", 1, 365, AUTH_SESSION_LIFETIME_DAYS, {
 		unit: "days",
-		restartRequired: true,
+		onChange: { class: "restart" },
 	}),
 	creator.number("auth.rateLimit.loginAccountMaxAttempts", 3, 100, 10),
 	// Off ignores a plugin identity provider's role claim; on lets it promote an existing account to administrator.

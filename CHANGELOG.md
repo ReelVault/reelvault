@@ -141,6 +141,7 @@
 
 ### Fixes
 
+- **Settings take effect when they say they will** — changing the new-content window or the watched threshold now refreshes cached catalog and playback views at once instead of after their cache expires, and changing a restart-required setting no longer applies to part of the server until the next start.
 - **Previews removed outside the artifact store no longer block new writes** — bytes freed by a media, library or scanner cleanup while a write was in flight are no longer counted afterwards, so writes are not wrongly rejected as over quota while space is free.
 - **A trickplay migration that runs out of space can be retried after freeing space** — a move across disks that fails partway leaves no partial preview behind, so the retry moves the generation instead of reporting the destination as taken.
 - **A plugin hook that cleans up its own previews no longer stalls artifact writes** — such cleanup is refused immediately with a clear error instead of hanging until the hook times out and then removing the artifact that was just written.

@@ -11,7 +11,7 @@ import {
 	type SystemSettingValue,
 } from "@/config/system-settings.definitions";
 import { serializeSettingValue, systemSettingsStore } from "@/config/system-settings.store";
-import type { SettingGroup } from "@/config/system-settings.types";
+import type { SettingCacheDomain, SettingGroup, SettingServiceAction } from "@/config/system-settings.types";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
 import { assertFFProbeAvailable } from "@/integrations/ffprobe/ffprobe.environment";
 import { realtimeService } from "@/modules/realtime/realtime.service";
@@ -27,6 +27,8 @@ import {
 	redactSettingValue,
 	sealBackupTargetSecrets,
 } from "@/services/admin/database/backup-targets/backup-targets.validator";
+import { markCatalogFilterValuesStale } from "@/services/catalog/catalog-filter-options.cache";
+import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { isKnownNotificationCategory } from "@/services/notifications/preferences/notification-categories.policy";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -364,34 +366,40 @@ class SystemSettingsService {
 	}
 
 	/**
-	 * Runtime side effects a settings write requires (watcher re-sync, FFmpeg
-	 * reload, log level). Always runs after persistence, so a failed write never
-	 * triggers them; the same key rules apply to updates and resets.
+	 * Runtime side effects a settings write requires, derived from each changed
+	 * key's declared `onChange` effect. Always runs after persistence, so a
+	 * failed write never triggers them; the same declarations apply to updates
+	 * and resets.
 	 */
 	private async applySettingsSideEffects(keys: readonly SystemSettingKey[]): Promise<void> {
 		const effects = requiredSideEffects(keys);
+		const invalidate = new Set(effects.invalidate);
+		const services = new Set(effects.services);
 
-		// Profiles inherit these defaults; any cached response that embeds effective preferences is stale now.
-		if (effects.changesProfileDefaults) invalidateResponseBodies();
+		// Profiles inherit their defaults, and cached catalog/smart-play reads embed
+		// settings like the new-content window: a declared flush drops them now.
+		if (invalidate.has("responseBodies")) invalidateResponseBodies();
+		if (invalidate.has("facets")) clearDefaultFacetCache();
+		if (invalidate.has("filterOptions")) markCatalogFilterValuesStale();
 
 		// The stored level overrides LOG_LEVEL from here on; the debug file still requires a restart.
-		if (effects.changesLogLevel) setLogLevel(serverConfig.logs.level);
+		if (services.has("logLevel")) setLogLevel(serverConfig.logs.level);
 
-		if (effects.changesProviderCacheTtl) providerService.resetCaches();
+		if (invalidate.has("providerDetails")) providerService.resetCaches();
 
 		// The derived budgets are cached for 1.5 s; a settings write must not leave
 		// the old concurrency/timeout values in effect for the rest of that window.
-		if (effects.changesCpuMetrics) systemResourcesService.clearMetricsCache();
+		if (services.has("cpuMetrics")) systemResourcesService.clearMetricsCache();
 
-		if (effects.changesMonitoring) resourceAllocator.rescheduleMonitoring();
+		if (services.has("monitoring")) resourceAllocator.rescheduleMonitoring();
 
 		// The monitor latches `system.rescue.enabled` when it arms; a change must
 		// arm or disarm it without a restart.
-		if (effects.changesRescue) serverRescueService.reschedule();
+		if (services.has("rescue")) serverRescueService.reschedule();
 
-		if (effects.needsWatcherSync) await libraryWatcherService.syncWatchers();
+		if (services.has("watcherSync")) await libraryWatcherService.syncWatchers();
 
-		if (effects.needsFfmpegReload) await this.reloadFfmpeg();
+		if (services.has("ffmpegReload")) await this.reloadFfmpeg();
 	}
 
 	private async reloadFfmpeg(): Promise<void> {
@@ -406,60 +414,34 @@ class SystemSettingsService {
 	}
 }
 
-/** The side effects a set of changed setting keys requires. */
+/** The side effects a set of changed setting keys requires, derived from their declarations. */
 export interface SettingsSideEffects {
-	needsWatcherSync: boolean;
-	needsFfmpegReload: boolean;
-	changesProfileDefaults: boolean;
-	changesLogLevel: boolean;
-	changesProviderCacheTtl: boolean;
-	changesMonitoring: boolean;
-	changesRescue: boolean;
-	changesCpuMetrics: boolean;
+	/** Service actions to run (watcher re-sync, FFmpeg reload, log level, ...), in first-declared order. */
+	services: SettingServiceAction[];
+	/** Cache domains to flush, in first-declared order. */
+	invalidate: SettingCacheDomain[];
+	/** At least one changed key is restart-required; its new value applies after a restart. */
+	restartRequired: boolean;
 }
 
-/** Which runtime side effects the changed setting keys require. */
+/** Which runtime side effects the changed setting keys require, from each definition's `onChange`. */
 export function requiredSideEffects(keys: readonly SystemSettingKey[]): SettingsSideEffects {
-	const effects: SettingsSideEffects = {
-		needsWatcherSync: false,
-		needsFfmpegReload: false,
-		changesProfileDefaults: false,
-		changesLogLevel: false,
-		changesProviderCacheTtl: false,
-		changesMonitoring: false,
-		changesRescue: false,
-		changesCpuMetrics: false,
-	};
+	const services: SettingServiceAction[] = [];
+	const invalidate: SettingCacheDomain[] = [];
+	let restartRequired = false;
 
 	for (const key of keys) {
-		// The watcher reads its fallback interval when arming timers, so a change
-		// must re-arm them; the same applies to the periodic rescan deadline.
-		if (
-			key.startsWith("scanning.autoWatcher") ||
-			key === "scanning.watcherFallbackIntervalMinutes" ||
-			key === "scanning.scheduledScanIntervalHours"
-		) {
-			effects.needsWatcherSync = true;
+		const onChange = SYSTEM_SETTINGS[key].onChange;
+		if (onChange.class === "restart") restartRequired = true;
+		for (const action of onChange.services ?? []) {
+			if (!services.includes(action)) services.push(action);
 		}
-
-		if (key.startsWith("profiles.defaultPreferences.")) effects.changesProfileDefaults = true;
-
-		if (key.startsWith("ffmpeg.") || key === "ffprobe.path") effects.needsFfmpegReload = true;
-
-		if (key === "system.logs.level") effects.changesLogLevel = true;
-
-		if (key === "plugins.providers.detailsCacheTtlMs") effects.changesProviderCacheTtl = true;
-
-		if (key === "system.resources.monitoringIntervalMs" || key === "system.resources.monitoringEnabled") {
-			effects.changesMonitoring = true;
+		for (const domain of onChange.invalidate ?? []) {
+			if (!invalidate.includes(domain)) invalidate.push(domain);
 		}
-
-		if (key.startsWith("system.rescue.")) effects.changesRescue = true;
-
-		if (key.startsWith("system.resources.")) effects.changesCpuMetrics = true;
 	}
 
-	return effects;
+	return { services, invalidate, restartRequired };
 }
 
 /** Per-key rules that reject a value before anything is persisted or mutated. */

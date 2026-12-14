@@ -13,6 +13,7 @@ function timeOfDaySetting<K extends string>(key: K): KeyedDefinition<K, string> 
 		group: "system",
 		type: "string",
 		default: "",
+		onChange: { class: "none" },
 		parse: (raw) => (TIME_OF_DAY.test(raw.trim()) ? raw.trim() : ""),
 		validate: (raw) => {
 			const value = raw.trim();

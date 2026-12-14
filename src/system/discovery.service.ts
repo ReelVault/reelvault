@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { SERVER_DISCOVERY_PROBE, type ServerDiscoveryReply } from "@reelvault/sdk/common";
 import type { udp } from "bun";
 import { env } from "@/config/env.config";
+import { bootConfig } from "@/config/server/boot.config";
 import { serverConfig } from "@/config/server/server.config";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 import { fileExists } from "@/utils/filesystem/file.utils";
@@ -243,8 +244,8 @@ export class DiscoveryService {
 
 	constructor(options: DiscoveryOptions = {}) {
 		this.options = {
-			enabled: options.enabled ?? (() => serverConfig.discovery.enabled),
-			port: options.port ?? (() => serverConfig.discovery.port),
+			enabled: options.enabled ?? (() => bootConfig.discovery.enabled),
+			port: options.port ?? (() => bootConfig.discovery.port),
 			announceable: options.announceable ?? announceableOnThisServer,
 			identity: options.identity ?? defaultIdentity,
 			advertisedAddress: options.advertisedAddress ?? advertisedAddressForSender,

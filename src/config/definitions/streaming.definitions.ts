@@ -24,25 +24,26 @@ const SUBTITLE_STORAGE_MODES = ["global", "sidecar"] as const;
 export type SubtitleStorageMode = (typeof SUBTITLE_STORAGE_MODES)[number];
 
 const creator = SystemSettingsCreator("streaming");
+const ffmpegCreator = SystemSettingsCreator("streaming", { onChange: { class: "service", services: ["ffmpegReload"] } });
 
 export const STREAMING_SETTINGS_DEFINITIONS = defineSettings(
-	creator.string("ffmpeg.path", "ffmpeg"),
-	creator.enum("ffmpeg.preset", FFMPEG_PRESET_OPTIONS, "veryfast"),
+	ffmpegCreator.string("ffmpeg.path", "ffmpeg"),
+	ffmpegCreator.enum("ffmpeg.preset", FFMPEG_PRESET_OPTIONS, "veryfast"),
 
-	creator.number("ffmpeg.crf", 0, 51, 23),
-	creator.number("ffmpeg.threads", 0, 64, 0),
+	ffmpegCreator.number("ffmpeg.crf", 0, 51, 23),
+	ffmpegCreator.number("ffmpeg.threads", 0, 64, 0),
 
-	creator.enum("ffmpeg.hwaccel", FFMPEG_HWACCEL_OPTIONS, "auto"),
-	creator.string("ffmpeg.hwaccelDevice", ""),
+	ffmpegCreator.enum("ffmpeg.hwaccel", FFMPEG_HWACCEL_OPTIONS, "auto"),
+	ffmpegCreator.string("ffmpeg.hwaccelDevice", ""),
 	// `auto` = tone-map HDR10/HLG/DV sources to SDR during transcode when a
 	// supported filter (tonemapx / zscale+tonemap) is available in this ffmpeg.
-	creator.enum("ffmpeg.toneMapping", FFMPEG_TONE_MAPPING_OPTIONS, "auto"),
-	creator.enum("ffmpeg.toneMapAlgorithm", FFMPEG_TONE_MAP_ALGORITHM_OPTIONS, "bt2390"),
-	creator.number("ffmpeg.gracefulShutdownTimeoutMs", 1000, Number.MAX_SAFE_INTEGER, 5000),
+	ffmpegCreator.enum("ffmpeg.toneMapping", FFMPEG_TONE_MAPPING_OPTIONS, "auto"),
+	ffmpegCreator.enum("ffmpeg.toneMapAlgorithm", FFMPEG_TONE_MAP_ALGORITHM_OPTIONS, "bt2390"),
+	ffmpegCreator.number("ffmpeg.gracefulShutdownTimeoutMs", 1000, Number.MAX_SAFE_INTEGER, 5000),
 	// Bitrate of transcoded AAC audio in kbps; 192 is the value used before this setting existed.
-	creator.number("ffmpeg.audioBitrateKbps", 64, 512, 192),
+	ffmpegCreator.number("ffmpeg.audioBitrateKbps", 64, 512, 192),
 	// Downmix transcoded audio to stereo; off keeps the source channel layout.
-	creator.boolean("ffmpeg.downmixToStereo", false),
+	ffmpegCreator.boolean("ffmpeg.downmixToStereo", false),
 	// EBU R128 normalization of transcoded multichannel audio. `auto` applies it
 	// only on a downmix; `on` applies it to every multichannel transcode.
 	creator.enum("audio.loudnorm", AUDIO_LOUDNORM_OPTIONS, "off"),
@@ -62,7 +63,7 @@ export const STREAMING_SETTINGS_DEFINITIONS = defineSettings(
 	// the profile and the reason whenever the cap lowers the quality.
 	creator.number("stream.lanQualityProfileKbps", 0, 50_000, 0),
 	creator.number("stream.wanQualityProfileKbps", 0, 50_000, 0),
-	creator.number("stream.hlsSegmentDurationSeconds", 1, 30, 6, { unit: "s", restartRequired: true }),
+	creator.number("stream.hlsSegmentDurationSeconds", 1, 30, 6, { unit: "s", onChange: { class: "restart" } }),
 	// 90 s = 6× heartbeat (10 s) — covers hidden-tab timer throttling (~1/min)
 	// without holding dead sessions longer than a browser outage would justify.
 	creator.number("stream.inactivityTimeoutMs", 5000, Number.MAX_SAFE_INTEGER, 90_000),

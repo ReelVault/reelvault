@@ -3,13 +3,14 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
+import { clearDefaultFacetCache, defaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/cache/response-body.cache";
 import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { systemSettingsService } from "./system-settings.service";
+import { requiredSideEffects, systemSettingsService } from "./system-settings.service";
 
 // Saved settings are read back from the migrated test database. Stubbed: the watcher
 // re-sync (filesystem watchers), the provider cache reset and the admin realtime broadcast,
@@ -333,5 +334,67 @@ describe("systemSettingsService change tracking", () => {
 		expect(broadcast.calls).toEqual([
 			["settings:changed", { keys: ["stream.maxSessions"], actorUserId: "admin-1", updatedAt: expect.any(String) }],
 		]);
+	});
+});
+
+describe("systemSettingsService declared side effects", () => {
+	test("derives the required effects from the changed keys' declarations", () => {
+		expect(requiredSideEffects(["scanning.autoWatcherEnabled"])).toEqual({
+			services: ["watcherSync"],
+			invalidate: [],
+			restartRequired: false,
+		});
+		expect(requiredSideEffects(["ffmpeg.path", "ffprobe.path"])).toEqual({
+			services: ["ffmpegReload"],
+			invalidate: [],
+			restartRequired: false,
+		});
+		expect(requiredSideEffects(["catalog.newContentWindowDays"])).toEqual({
+			services: [],
+			invalidate: ["facets", "filterOptions", "responseBodies"],
+			restartRequired: false,
+		});
+		expect(requiredSideEffects(["system.resources.monitoringIntervalMs"])).toEqual({
+			services: ["monitoring", "cpuMetrics"],
+			invalidate: [],
+			restartRequired: false,
+		});
+		expect(requiredSideEffects(["stream.hlsSegmentDurationSeconds"])).toEqual({ services: [], invalidate: [], restartRequired: true });
+	});
+
+	test("a new-content window write drops cached facets and cached responses", async () => {
+		const key = responseCacheKey({ pathWithQuery: "/v1/metadata?limit=20", cookie: "c", profileId: "p", auth: "", apiKey: "" });
+		setCachedResponseBody(key, {
+			etag: "e",
+			body: new TextEncoder().encode("{}"),
+			bodyByteLength: 2,
+			expiresAt: Date.now() + 60_000,
+			encoded: new Map(),
+		});
+		defaultFacetCache.set("probe-key", {});
+
+		try {
+			await systemSettingsService.updateSettings({ "catalog.newContentWindowDays": 30 });
+
+			expect(getCachedResponseBody(key)).toBeUndefined();
+			expect(defaultFacetCache.get("probe-key")).toBeNull();
+		} finally {
+			clearDefaultFacetCache();
+		}
+	});
+
+	test("a completion-threshold write drops cached responses that embed smart-play state", async () => {
+		const key = responseCacheKey({ pathWithQuery: "/v1/metadata/m1?include=smartPlay", cookie: "c", profileId: "p", auth: "", apiKey: "" });
+		setCachedResponseBody(key, {
+			etag: "e",
+			body: new TextEncoder().encode("{}"),
+			bodyByteLength: 2,
+			expiresAt: Date.now() + 60_000,
+			encoded: new Map(),
+		});
+
+		await systemSettingsService.updateSettings({ "playback.completionThreshold": 0.5 });
+
+		expect(getCachedResponseBody(key)).toBeUndefined();
 	});
 });

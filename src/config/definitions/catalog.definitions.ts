@@ -6,4 +6,9 @@ import { defineSettings, SystemSettingsCreator } from "@/config/system-settings.
 const creator = SystemSettingsCreator("system");
 
 /** Number of days a new title or a new media file for an existing title keeps its badge. 0 disables both badges. */
-export const CATALOG_SETTINGS_DEFINITIONS = defineSettings(creator.number("catalog.newContentWindowDays", 0, 365, 14, { unit: "days" }));
+export const CATALOG_SETTINGS_DEFINITIONS = defineSettings(
+	creator.number("catalog.newContentWindowDays", 0, 365, 14, {
+		unit: "days",
+		onChange: { class: "cache", invalidate: ["facets", "filterOptions", "responseBodies"] },
+	}),
+);

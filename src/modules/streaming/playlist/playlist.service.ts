@@ -1,4 +1,4 @@
-import { serverConfig } from "@/config/server/server.config";
+import { bootConfig } from "@/config/server/boot.config";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
 import { PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
 import { DomainError, errorMessage, isMissingFile } from "@/utils/errors/domain.errors";
@@ -44,7 +44,7 @@ export class PlaylistService {
 		// The generation is the playlist revision: an ffmpeg restart reuses segment
 		// names with new bytes, so the URLs must change with it (see playlist.cache).
 		const generation = runtime.getSessionState(sessionId)?.generation;
-		const result = await fileCache.read(sessionId, playlistPath, serverConfig.stream.hlsSegmentDurationSeconds, generation);
+		const result = await fileCache.read(sessionId, playlistPath, bootConfig.stream.hlsSegmentDurationSeconds, generation);
 		if (!result.ok) {
 			if (isMissingFile(result.error)) {
 				throw new DomainError("timeout", "Playlist is being rebuilt (seek in progress) — retry shortly", {

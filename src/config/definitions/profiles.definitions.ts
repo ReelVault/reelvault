@@ -1,7 +1,7 @@
 import { nullablePreferenceSettingDefault, PROFILE_PREFERENCE_DEFINITIONS } from "@/config/profile-preferences.definitions";
 import { defineSettings, SystemSettingsCreator } from "@/config/system-settings.utils";
 
-const creator = SystemSettingsCreator("playback_defaults");
+const creator = SystemSettingsCreator("playback_defaults", { onChange: { class: "cache", invalidate: ["responseBodies"] } });
 // Administrative quota — belongs with the other system-level knobs, not the
 // per-profile playback defaults.
 const systemCreator = SystemSettingsCreator("system");

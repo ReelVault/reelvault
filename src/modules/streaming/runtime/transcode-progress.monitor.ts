@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { TranscodeProgressResponse } from "@reelvault/sdk/common";
 import type { Subprocess } from "bun";
+import { bootConfig } from "@/config/server/boot.config";
 import { serverConfig } from "@/config/server/server.config";
 import type { FFmpegProgress } from "@/integrations/ffmpeg/args/ffmpeg.builder";
 import { realtimeService } from "@/modules/realtime/realtime.service";
@@ -231,7 +232,7 @@ export class TranscodeProgressMonitor {
 
 	/** Mirrors `DiagnosticsService.getTranscodeProgress`: same playlist cache read (path, segment duration, generation) and duration lookup the REST route uses. */
 	private async buildTranscodeProgress(session: StreamingSession): Promise<TranscodeProgressResponse> {
-		const segmentDurationSeconds = serverConfig.stream.hlsSegmentDurationSeconds;
+		const segmentDurationSeconds = bootConfig.stream.hlsSegmentDurationSeconds;
 		const playlistPath = join(serverConfig.paths.transcodes, session.id, PLAYLIST_FILE_NAME);
 		const [file, analysis] = await Promise.all([
 			mediaRepository.findForStreamingDuration(session.mediaFileId),

@@ -26,12 +26,35 @@ type SettingType = "string" | "number" | "boolean" | "enum" | "string_array";
  */
 export type SettingRedaction = "secret" | "structured";
 
+/**
+ * What a write to a setting must do beyond storing the value. Every definition
+ * declares one class (see `SettingOnChange`); the settings service derives the
+ * side effects from these declarations, so no write path keeps its own key list.
+ */
+export type SettingEffectClass = "none" | "cache" | "service" | "restart";
+
+/** Cache domains a `cache`-class write flushes before the response returns. */
+export type SettingCacheDomain = "responseBodies" | "facets" | "filterOptions" | "providerDetails";
+
+/** Runtime services a `service`-class write must re-arm or reload. */
+export type SettingServiceAction = "watcherSync" | "ffmpegReload" | "logLevel" | "monitoring" | "rescue" | "cpuMetrics";
+
+export interface SettingOnChange {
+	class: SettingEffectClass;
+	/** Cache domains to flush; required for class `cache`, absent otherwise. */
+	invalidate?: readonly SettingCacheDomain[];
+	/** Service actions to run; required for class `service`, absent otherwise. */
+	services?: readonly SettingServiceAction[];
+}
+
 /** Optional metadata a definition can carry for clients (see `SettingDefinition`). */
 export interface SettingMeta {
 	unit?: string;
 	restartRequired?: boolean;
 	/** Sensitive value: the definition, not the call site, decides how it is masked. */
 	redaction?: SettingRedaction;
+	/** Write side effects; `restart` is the boot/live split (see `SettingDefinition.restartRequired`). */
+	onChange?: SettingOnChange;
 }
 
 export interface SettingDefinition<T = unknown> {
@@ -45,6 +68,12 @@ export interface SettingDefinition<T = unknown> {
 	max?: number;
 	/** Display unit of a number setting (`ms`, `s`, `days`, ...). */
 	unit?: string;
+	/**
+	 * The write side effects this setting declares. `restart` means the value is
+	 * read only at boot (`bootConfig`); every other class is read live through
+	 * the store on every use.
+	 */
+	onChange: SettingOnChange;
 	/** The value is read only at startup or when a session begins, so a change takes effect after a restart. */
 	restartRequired?: boolean;
 	/** Set when a reads/exports/audit snapshot must mask the value; see `SettingRedaction`. */

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { PlaybackDecision, SessionLifecycleState, TranscodeConfig } from "@reelvault/sdk/common";
+import { bootConfig } from "@/config/server/boot.config";
 import { serverConfig } from "@/config/server/server.config";
 import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";
@@ -591,6 +592,6 @@ export const streamingManager = new StreamingManager({
 		return serverConfig.paths.transcodes;
 	},
 	get hlsSegmentDuration() {
-		return serverConfig.stream.hlsSegmentDurationSeconds;
+		return bootConfig.stream.hlsSegmentDurationSeconds;
 	},
 });

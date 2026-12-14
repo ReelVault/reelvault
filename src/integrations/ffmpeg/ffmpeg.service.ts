@@ -17,7 +17,7 @@ export interface FfmpegRunOptions {
 	timeoutMs?: number | undefined;
 	/**
 	 * Maximum number of stdout bytes to accept; defaults to
-	 * `DEFAULT_MAX_OUTPUT_BYTES`. Exceeding it kills the process and throws
+	 * the plugin ffmpeg ceiling. Exceeding it kills the process and throws
 	 * `ffmpeg.output_limit_exceeded` — output is never silently truncated.
 	 */
 	maxOutputBytes?: number | undefined;
@@ -41,7 +41,10 @@ const DEFAULT_MAX_STDERR_BYTES = 4 * MIB;
  * (`serverConfig.plugins.ffmpeg.maxOutputBytes`), so an uncapped call cannot
  * buffer a child's whole output without bound.
  */
-const DEFAULT_MAX_OUTPUT_BYTES = serverConfig.plugins.ffmpeg.maxOutputBytes;
+/** Read at call time, never captured at module scope: a frozen copy would silently outlive a config change. */
+function defaultMaxOutputBytes(): number {
+	return serverConfig.plugins.ffmpeg.maxOutputBytes;
+}
 
 interface FfmpegExecutionResult {
 	exitCode: number | null;
@@ -87,7 +90,7 @@ export const ffMpegService = {
 		const signal = options.signal;
 		const stdoutMode = options.stdout ?? "pipe";
 		const { timeoutMs } = options;
-		const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+		const maxOutputBytes = options.maxOutputBytes ?? defaultMaxOutputBytes();
 		const maxStderrBytes = options.maxStderrBytes ?? DEFAULT_MAX_STDERR_BYTES;
 
 		throwIfAborted(signal);

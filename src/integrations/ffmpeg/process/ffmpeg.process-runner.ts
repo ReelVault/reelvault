@@ -29,8 +29,10 @@ export interface SpawnCollectOptions {
 	signal?: AbortSignal | undefined;
 }
 
-/** Default Bun buffer cap for collected stdout: ffprobe's existing 8 MiB ceiling. */
-const DEFAULT_MAX_BUFFER_BYTES = serverConfig.ffprobe.maxOutputBytes;
+/** Default Bun buffer cap for collected stdout: ffprobe's existing 8 MiB ceiling. Read at call time, never captured at module scope. */
+function defaultMaxBufferBytes(): number {
+	return serverConfig.ffprobe.maxOutputBytes;
+}
 
 /**
  * Spawns a short-lived ffmpeg/ffprobe process, tracks it, enforces a hard
@@ -53,7 +55,7 @@ export async function spawnAndCollect({
 		cmd,
 		purpose,
 		stdout: stdoutMode,
-		maxBuffer: stdoutMode === "pipe" ? (maxBuffer ?? DEFAULT_MAX_BUFFER_BYTES) : undefined,
+		maxBuffer: stdoutMode === "pipe" ? (maxBuffer ?? defaultMaxBufferBytes()) : undefined,
 		timeoutMs,
 		signal,
 		onAbort: (process, boundReap) => {

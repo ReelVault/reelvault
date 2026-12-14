@@ -1,5 +1,5 @@
 import type { PlaybackDiagnostics, TranscodeProgressResponse } from "@reelvault/sdk/common";
-import { serverConfig } from "@/config/server/server.config";
+import { bootConfig } from "@/config/server/boot.config";
 import type { AudioFilterReason } from "@/integrations/ffmpeg/args/ffmpeg.transcode-args";
 import { type BufferProgress, buildTranscodeProgressResponse, toBufferProgress } from "@/modules/streaming/buffer/hls-buffer.utils";
 import { defaultFindForStreamingDuration, defaultRequireSession } from "@/modules/streaming/contracts.utils";
@@ -74,7 +74,7 @@ const defaultDependencies: ServiceDependencies = {
 	getBuffer: async (sessionId) => await streamingRuntimeService.getBuffer(sessionId).catch(() => null),
 	getSessionDiagnostics: (sessionId) => streamingRuntimeService.getDiagnostics(sessionId),
 	isSessionActive: (sessionId) => streamingRuntimeService.isSessionActive(sessionId),
-	segmentDurationSeconds: serverConfig.stream.hlsSegmentDurationSeconds,
+	segmentDurationSeconds: bootConfig.stream.hlsSegmentDurationSeconds,
 };
 
 type SessionDiagnostics = ReturnType<ServiceDependencies["getSessionDiagnostics"]>;

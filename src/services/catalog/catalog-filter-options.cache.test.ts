@@ -249,3 +249,38 @@ describe("catalog filter options cache write races", () => {
 		expect(calls).toBe(3);
 	});
 });
+
+describe("catalog filter options cache settings revision", () => {
+	test("a settings write inside the TTL refreshes the values instead of serving them to the TTL", async () => {
+		let revision = 3;
+		let calls = 0;
+		const loader = (): Promise<CatalogFilterValues> => {
+			calls++;
+
+			return Promise.resolve(calls === 1 ? FIRST_VALUES : SECOND_VALUES);
+		};
+		const revised = createCatalogFilterOptionsCache({
+			ttlMs: TTL_MS,
+			maxStaleMs: MAX_STALE_MS,
+			now: () => nowMs,
+			settingsRevision: () => revision,
+			onRefreshError: (error) => refreshErrors.push(error),
+		});
+
+		await revised.getCatalogFilterOptions(loader);
+		nowMs = COMPUTED_AT_MS + 30_000;
+		const cached = await revised.getCatalogFilterOptions(loader);
+		expect(cached.genres).toEqual([{ value: "action", label: "Action", count: 3 }]);
+		expect(calls).toBe(1);
+
+		revision++;
+		const served = await revised.getCatalogFilterOptions(loader);
+		expect(served.genres).toEqual([{ value: "action", label: "Action", count: 3 }]);
+
+		await flushBackgroundRefresh();
+		const refreshed = await revised.getCatalogFilterOptions(loader);
+
+		expect(refreshed.genres).toEqual([{ value: "drama", label: "Drama", count: 7 }]);
+		expect(calls).toBe(2);
+	});
+});
