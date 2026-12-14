@@ -7,6 +7,14 @@ import { clamp } from "@/utils/math/math.utils";
  * silently resolve to one mode. `page=1` with a cursor is the same first page.
  */
 export function assertPaginationMode(query: { cursor?: string | undefined; page?: number | undefined }): void {
+	// Every comparison against NaN is false, so a non-finite page would slip
+	// past the conflict check below just as it slips past `clamp`.
+	if (query.page !== undefined && !Number.isFinite(query.page)) {
+		throw new DomainError("validation", "Pagination page must be a finite number", {
+			code: "validation.pagination_not_finite",
+			params: { field: "page" },
+		});
+	}
 	if (query.cursor && (query.page ?? 1) > 1) {
 		throw new DomainError("validation", "Cursor and page cannot be combined", {
 			code: "validation.pagination_mode_conflict",
@@ -47,8 +55,13 @@ export function assertPaginationOffset(offset: number): void {
  */
 export function resolvePaginationInput(field: "page" | "limit", value: number | undefined, options?: PaginationBounds): number {
 	// `clamp` passes NaN straight through and every ceiling comparison against it
-	// is false, so a non-finite value would reach SQL unbounded.
-	if (value !== undefined && !Number.isFinite(value)) {
+	// is false, so a non-finite effective value or bound would reach SQL
+	// unbounded. Only the source actually used is checked: an explicit value
+	// makes a non-finite default irrelevant, and vice versa.
+	const fallback = field === "page" ? 1 : serverConstants.api.pagination.maxLimit;
+	const effective = value ?? (field === "page" ? options?.defaultPage : options?.defaultLimit) ?? fallback;
+	const maxLimit = field === "limit" ? (options?.maxLimit ?? serverConstants.api.pagination.maxLimit) : undefined;
+	if (!Number.isFinite(effective) || (maxLimit !== undefined && !Number.isFinite(maxLimit))) {
 		throw new DomainError("validation", "Pagination value must be a finite number", {
 			code: "validation.pagination_not_finite",
 			params: { field },
@@ -56,12 +69,8 @@ export function resolvePaginationInput(field: "page" | "limit", value: number | 
 	}
 
 	if (field === "page") {
-		return clamp(value ?? options?.defaultPage ?? 1, 1, serverConstants.api.pagination.maxPage);
+		return clamp(effective, 1, serverConstants.api.pagination.maxPage);
 	}
 
-	return clamp(
-		value ?? options?.defaultLimit ?? serverConstants.api.pagination.maxLimit,
-		1,
-		options?.maxLimit ?? serverConstants.api.pagination.maxLimit,
-	);
+	return clamp(effective, 1, maxLimit ?? serverConstants.api.pagination.maxLimit);
 }

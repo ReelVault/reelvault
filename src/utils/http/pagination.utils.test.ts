@@ -26,9 +26,41 @@ describe("resolvePaginationInput", () => {
 		}
 	});
 
+	test("refuses a non-finite default or limit bound with the stable validation code", () => {
+		for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+			expect(() => resolvePaginationInput("page", undefined, { defaultPage: value })).toThrow(
+				expect.objectContaining({ category: "validation", code: "validation.pagination_not_finite" }),
+			);
+			expect(() => resolvePaginationInput("limit", undefined, { defaultLimit: value })).toThrow(
+				expect.objectContaining({ category: "validation", code: "validation.pagination_not_finite" }),
+			);
+			expect(() => resolvePaginationInput("limit", 10, { maxLimit: value })).toThrow(
+				expect.objectContaining({ category: "validation", code: "validation.pagination_not_finite" }),
+			);
+		}
+	});
+
+	test("ignores a non-finite default an explicit value replaces", () => {
+		expect(resolvePaginationInput("page", 3, { defaultPage: Number.NaN })).toBe(3);
+		expect(resolvePaginationInput("limit", 10, { defaultLimit: Number.NaN, maxLimit: 100 })).toBe(10);
+	});
+
 	test("uses the route defaults when the value is missing", () => {
 		expect(resolvePaginationInput("page", undefined, { defaultPage: 3 })).toBe(3);
 		expect(resolvePaginationInput("limit", undefined, { defaultLimit: 25, maxLimit: 100 })).toBe(25);
+	});
+});
+
+describe("assertPaginationMode", () => {
+	test("refuses a non-finite page with the stable validation code, cursor or not", () => {
+		for (const page of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+			expect(() => assertPaginationMode({ cursor: "cursor-value", page })).toThrow(
+				expect.objectContaining({ category: "validation", code: "validation.pagination_not_finite" }),
+			);
+			expect(() => assertPaginationMode({ page })).toThrow(
+				expect.objectContaining({ category: "validation", code: "validation.pagination_not_finite" }),
+			);
+		}
 	});
 });
 
