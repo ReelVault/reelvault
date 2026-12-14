@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MetadataCandidate } from "@reelvault/sdk/common";
+import { sleep } from "bun";
 import { type MetadataRefreshDependencies, MetadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.service";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
 
@@ -707,5 +708,44 @@ describe("metadata refresh service: metadata save hook gate", () => {
 			code: "metadata.invalid_candidate",
 		});
 		expect(updated).toBeFalse();
+	});
+});
+
+describe("metadata refresh service: concurrent runs for one title", () => {
+	test("two concurrent refreshes never interleave their provider writes", async () => {
+		const events: string[] = [];
+		let releaseFetch!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			releaseFetch = resolve;
+		});
+		const dependencies = createDependencies();
+		dependencies.findMetadata = async () => ({
+			id: "metadata-1",
+			type: "movie",
+			providers: [{ name: "active-provider", externalId: "external-1" }],
+		});
+		dependencies.fetchProviderDetails = async (_providerId, _type, externalId) => {
+			events.push("fetch:start");
+			await gate;
+			events.push("fetch:end");
+
+			return { externalId, title: "Provider title", releaseDate: "2024-01-01" };
+		};
+		dependencies.transformMetadata = async (candidate) => candidate;
+		dependencies.updateMetadata = (_metadataId, values) => {
+			events.push(`update:${values.title}`);
+
+			return Promise.resolve();
+		};
+		const service = new MetadataRefreshService(dependencies);
+
+		const first = service.refresh("metadata-1");
+		await sleep(0);
+		const second = service.refresh("metadata-1");
+		releaseFetch();
+
+		await expect(first).resolves.toEqual({ metadataId: "metadata-1", providerId: "active-provider" });
+		await expect(second).resolves.toEqual({ metadataId: "metadata-1", providerId: "active-provider" });
+		expect(events).toEqual(["fetch:start", "fetch:end", "update:Provider title", "fetch:start", "fetch:end", "update:Provider title"]);
 	});
 });

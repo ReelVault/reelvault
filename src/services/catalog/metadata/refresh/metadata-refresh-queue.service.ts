@@ -7,9 +7,14 @@ import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { enqueueWithOperation } from "@/workers/core/worker-operation.service";
-import { enqueueManyMetadataRefresh, enqueueMetadataRefresh } from "@/workers/definitions/metadata/metadata-refresh.worker";
+import {
+	enqueueManyMetadataRefresh,
+	enqueueMetadataRefresh,
+	refreshMetadataTask,
+} from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { batchChunks } from "@/workers/utils/batch-chunker.utils";
 import { enqueueDeduped } from "@/workers/utils/enqueue-deduped.utils";
+import { metadataRefreshCoordinator } from "./metadata-refresh.coordinator";
 
 const logger = createLogger("MetadataRefreshQueueService");
 
@@ -26,6 +31,24 @@ export interface MetadataRefreshQueueInput {
 	scope?: "all" | "images" | undefined;
 }
 
+interface StoredRefreshItem {
+	operationId: string | null;
+	dedupeKey: string | null;
+	referenceId: string | null;
+}
+
+/** A bulk item that deduped onto an active job: prime the coordinator so the active run (or a trailing rerun) still covers this request's scope. */
+function primeDedupedBulkRefresh(stored: readonly StoredRefreshItem[], operationId: string, trigger?: "bulk"): void {
+	for (const item of stored) {
+		if (item.operationId === operationId) continue;
+
+		const metadataId = item.dedupeKey ?? item.referenceId;
+		if (!metadataId) continue;
+
+		metadataRefreshCoordinator.prime(metadataId, "all", (scope) => refreshMetadataTask({ metadataId, scope, trigger }), "refresh");
+	}
+}
+
 class MetadataRefreshQueueService {
 	async queue(input: MetadataRefreshQueueInput, context: AdminAuditContext): Promise<{ operationId: string } | undefined> {
 		if (input.metadataIds) {
@@ -40,6 +63,17 @@ class MetadataRefreshQueueService {
 				reference: { type: "metadata", id: metadataId },
 				label: "metadata refresh",
 				enqueue: (operationId) => enqueueMetadataRefresh({ metadataId, scope: input.scope }, { operationId }),
+				// A dedupe hit used to drop this request's scope with the enqueue.
+				// Priming the coordinator keeps it: the queued job's run unions
+				// the primed scope, or the primed batch trails a running job.
+				onDeduped: () => {
+					metadataRefreshCoordinator.prime(
+						metadataId,
+						input.scope ?? "all",
+						(scope) => refreshMetadataTask({ metadataId, scope }),
+						"refresh",
+					);
+				},
 			});
 			recordAuditSafe(
 				{
@@ -75,6 +109,8 @@ class MetadataRefreshQueueService {
 							{ operationId: opId },
 						);
 						if (stored.some((item) => item.operationId === opId)) attachment.attached = true;
+
+						primeDedupedBulkRefresh(stored, opId, "bulk");
 					},
 					betweenPages: () => sleep(0),
 				});
@@ -131,6 +167,7 @@ class MetadataRefreshQueueService {
 						{ operationId: opId },
 					);
 					attached ||= stored.some((item) => item.operationId === opId);
+					primeDedupedBulkRefresh(stored, opId);
 					enqueued += page.length;
 				}
 

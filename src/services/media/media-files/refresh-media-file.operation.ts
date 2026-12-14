@@ -1,11 +1,12 @@
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import type { ActiveWorkerItem } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { DomainError, toDomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import { enqueueMediaFileTechnicalRefresh } from "@/workers/definitions/media/media-file-technical-refresh.worker";
-import { enqueueMetadataRefresh } from "@/workers/definitions/metadata/metadata-refresh.worker";
+import { enqueueMetadataRefresh, refreshMetadataTask } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { assertOperationCompatibility } from "@/workers/utils/operation-compat.guard";
 import { workerService } from "@/workers/worker.service";
 
@@ -17,6 +18,8 @@ export interface MediaFileRefreshOperationDependencies {
 		data: { metadataId: string; trigger?: "scan" | "scheduled" | "bulk" },
 		options: TaskSchedulingOptions,
 	): Promise<ActiveWorkerItem>;
+	/** Records a full refresh behind the active metadata job reused below, so its scope is not dropped by the reuse. */
+	primeMetadata?(metadataId: string): void;
 }
 
 const defaultDependencies: MediaFileRefreshOperationDependencies = {
@@ -24,6 +27,9 @@ const defaultDependencies: MediaFileRefreshOperationDependencies = {
 	findActive: (workerId, dedupeKey) => workerService.findActiveItem(workerId, dedupeKey),
 	scheduleTechnical: enqueueMediaFileTechnicalRefresh,
 	scheduleMetadata: (data, options) => enqueueMetadataRefresh(data, options),
+	primeMetadata: (metadataId) => {
+		metadataRefreshCoordinator.prime(metadataId, "all", (scope) => refreshMetadataTask({ metadataId, scope, trigger: "scan" }), "refresh");
+	},
 };
 
 export class MediaFileRefreshService {
@@ -58,6 +64,8 @@ export class MediaFileRefreshService {
 				// the caller's refresh still needs the technical part, but scheduling a
 				// duplicate metadata refresh would conflict with the active operation.
 				const activeMetadata = await this.dependencies.findActive("metadata-refresh", metadataId);
+				if (activeMetadata) this.dependencies.primeMetadata?.(metadataId);
+
 				const metadataTask =
 					activeMetadata ??
 					(await this.dependencies.scheduleMetadata(
