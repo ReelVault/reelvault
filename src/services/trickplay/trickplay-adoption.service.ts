@@ -159,12 +159,23 @@ export async function hasOwnTrickplayManifest(directory: string, pathKey: string
 	return await isRegularFile(join(directory, trickplayManifestFileName(pathKey)));
 }
 
+/**
+ * Removes a manifest within the storage deadline, like the bounded reads: a
+ * sidecar directory on a dead mount must not hang the boot-time upgrade or the
+ * migration slot. The callback ignores the probe target and always removes
+ * `path` itself (`force` makes the probe's run idempotent), so recovery probes
+ * never aim the removal at the mount root.
+ */
+async function removeManifestFile(path: string): Promise<void> {
+	await withStorageHealth(path, () => rm(path, { force: true }), { label: `remove ${path}` });
+}
+
 /** Removes one video's manifest, leaving a legacy shared file alone when it describes another video. */
 export async function removeTrickplayManifest(directory: string, pathKey: string): Promise<void> {
 	// awaits: sequential — the own manifest goes first, so a failure never leaves only the legacy file behind
-	await rm(join(directory, trickplayManifestFileName(pathKey)), { force: true });
+	await removeManifestFile(join(directory, trickplayManifestFileName(pathKey)));
 	const legacy = await readManifestFile(join(directory, TRICKPLAY_MANIFEST_FILE));
-	if (legacy?.pathKey === pathKey) await rm(join(directory, TRICKPLAY_MANIFEST_FILE), { force: true });
+	if (legacy?.pathKey === pathKey) await removeManifestFile(join(directory, TRICKPLAY_MANIFEST_FILE));
 }
 
 /** Whether any readable manifest, of any video, sits in the directory. */
@@ -266,6 +277,6 @@ export async function writeTrickplayManifest(params: TrickplayManifestWriteParam
 	const legacy = await readManifestFile(join(directory, TRICKPLAY_MANIFEST_FILE));
 	if (legacy?.pathKey === params.pathKey) {
 		suppressWatcherPath(join(directory, TRICKPLAY_MANIFEST_FILE));
-		await rm(join(directory, TRICKPLAY_MANIFEST_FILE), { force: true });
+		await removeManifestFile(join(directory, TRICKPLAY_MANIFEST_FILE));
 	}
 }

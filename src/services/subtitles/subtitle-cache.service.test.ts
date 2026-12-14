@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -167,5 +167,33 @@ describe("adoptCachedSubtitleVtt", () => {
 
 		expect(await adoptCachedSubtitleVtt({ mediaFilePath, streamIndex: 2, subtitleId: "new-sub" })).toBeUndefined();
 		expect(await Bun.file(subtitleVttPathFor("global", mediaFilePath, "new-sub")).exists()).toBe(false);
+	});
+});
+
+describe("adoptCachedSubtitleVtt on unavailable storage", () => {
+	test("skips adoption when the cache destination sits on unavailable storage instead of waiting on the mount", async () => {
+		await writeCacheForCurrentSource();
+		const context = await createSubtitleAdoptionContext(mediaFilePath);
+		const destination = subtitleVttPathFor("global", mediaFilePath, "new-sub");
+		const previousPort = getStorageHealthPort();
+		// Degraded only through the resolved-root check, so the exists probe and the
+		// directory creation still answer; the copy's probe runs the real copy, which
+		// the read-only cache directory makes fail the way a dead mount would.
+		registerStorageHealthPort({
+			getRootForPath: (path) => path,
+			isRootDegraded: () => false,
+			isRootDegradedForRoot: (root) => root === destination,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+		await chmod(cacheDirectory, 0o555);
+
+		try {
+			expect(await adoptCachedSubtitleVttFromContext(context, { mediaFilePath, streamIndex: 2, subtitleId: "new-sub" })).toBeUndefined();
+			expect(await Bun.file(destination).exists()).toBe(false);
+		} finally {
+			await chmod(cacheDirectory, 0o755);
+			registerStorageHealthPort(previousPort);
+		}
 	});
 });

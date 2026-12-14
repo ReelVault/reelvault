@@ -1,4 +1,4 @@
-import { copyFile } from "node:fs/promises";
+import { copyFile, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
 import type { SubtitleStorageMode } from "@/config/definitions/streaming.definitions";
@@ -12,6 +12,7 @@ import {
 	serializeSubtitleManifest,
 } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
+import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { boundedFileExists, getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
@@ -108,6 +109,33 @@ export async function adoptCachedSubtitleVtt(params: AdoptionParams): Promise<st
 	return await adoptCachedSubtitleVttFromContext(context, params);
 }
 
+/**
+ * Copies a cached rendition within the storage deadline, like the manifest
+ * read above: a cache directory on a dead mount must not hang the extraction
+ * slot. The callbacks ignore the probe target and always run on the real
+ * paths, so a recovery probe never aims the copy or the cleanup at the mount
+ * root (the repeat copy after a successful probe rewrites the same bytes).
+ * False means adoption is skipped for this track; other failures propagate.
+ */
+async function copyRenditionBounded(sourcePath: string, destination: string): Promise<boolean> {
+	try {
+		await withStorageHealth(destination, () => copyFile(sourcePath, destination), { label: `copy ${destination}` });
+
+		return true;
+	} catch (error) {
+		// An abandoned copy may leave a partial destination that would poison the
+		// next adoption's exists check; remove it best-effort (itself bounded, so a
+		// dead mount cannot wedge the cleanup either), as moveArtifact does.
+		try {
+			await withStorageHealth(destination, () => unlink(destination), { label: `remove partial ${destination}` });
+		} catch {
+			// Best-effort: a failed cleanup leaves the partial file for the next adoption to overwrite.
+		}
+		if (error instanceof PromiseTimeoutError || (error instanceof DomainError && error.code === "storage.unavailable")) return false;
+		throw error;
+	}
+}
+
 export async function adoptCachedSubtitleVttFromContext(
 	context: SubtitleAdoptionContext,
 	params: AdoptionParams,
@@ -133,7 +161,7 @@ export async function adoptCachedSubtitleVttFromContext(
 			suppressWatcherPath(cachedPath);
 			suppressWatcherPath(destination);
 		}
-		await copyFile(realCachedPath.path, destination);
+		if (!(await copyRenditionBounded(realCachedPath.path, destination))) return undefined;
 
 		return destination;
 	}

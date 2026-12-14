@@ -223,4 +223,27 @@ describe("upgradeTrickplayManifests with unavailable storage", () => {
 		expect(await upgradeMarkerValues()).toEqual([]);
 		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 1, skipped: 0 });
 	});
+
+	test("skips a generation whose cue track sits on unavailable storage and retries it later", async () => {
+		const video = await seedGeneration("movie-degraded-cue", 1);
+		const cuePath = resolveArtifactPath(createTrickplayStorageKey("sidecar", video.filePath, video.pathKey, "movie-degraded-cue-vtt"));
+		const previousPort = getStorageHealthPort();
+		registerStorageHealthPort({
+			getRootForPath: (path) => (path === cuePath ? `${cuePath}-missing-root` : path),
+			isRootDegraded: (path) => path === cuePath,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		});
+
+		try {
+			expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 0, skipped: 1 });
+		} finally {
+			registerStorageHealthPort(previousPort);
+		}
+
+		expect(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(video.pathKey))).exists()).toBe(false);
+		expect(await upgradeMarkerValues()).toEqual([]);
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 1, skipped: 0 });
+		expect(await readOwnManifest(video)).toMatchObject({ filePath: video.filePath, frames: 1 });
+	});
 });

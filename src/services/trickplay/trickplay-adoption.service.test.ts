@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
@@ -18,7 +18,12 @@ import { getFileStats } from "@/utils/filesystem/file.utils";
 import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { adoptTrickplayPreviews, hasOwnTrickplayManifest, readTrickplayManifest } from "./trickplay-adoption.service";
+import {
+	adoptTrickplayPreviews,
+	hasOwnTrickplayManifest,
+	readTrickplayManifest,
+	removeTrickplayManifest,
+} from "./trickplay-adoption.service";
 
 const db = useTestDatabase();
 
@@ -325,5 +330,22 @@ describe("trickplay manifest reads on unavailable storage", () => {
 			category: "internal",
 			code: "storage.unavailable",
 		});
+	});
+
+	test("removing a manifest on unavailable storage reports storage.unavailable instead of waiting on the mount", async () => {
+		await writeManifest([await writeSpriteArtifact("sprite-1")]);
+		const manifestPath = join(manifestDirectory, trickplayManifestFileName(pathKey));
+		// The degraded probe runs the real removal, so the read-only directory makes it fail
+		// the way a dead mount would: the caller hears storage.unavailable and the file stays.
+		await chmod(manifestDirectory, 0o555);
+		try {
+			await expect(withDegradedPaths([manifestPath], () => removeTrickplayManifest(manifestDirectory, pathKey))).rejects.toMatchObject({
+				category: "internal",
+				code: "storage.unavailable",
+			});
+			expect(await Bun.file(manifestPath).exists()).toBe(true);
+		} finally {
+			await chmod(manifestDirectory, 0o755);
+		}
 	});
 });

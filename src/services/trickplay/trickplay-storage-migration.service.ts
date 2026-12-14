@@ -31,6 +31,7 @@ import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { fileExists, getFileStats } from "@/utils/filesystem/file.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { withStorageHealth } from "@/utils/storage/storage-health.ports";
 
 const migrationLog = createLogger("TrickplayStorageMigrationService");
 
@@ -100,9 +101,20 @@ export async function reconstructManifest(rows: readonly ArtifactRow[], filePath
 	const sprites = rows.filter((row) => row.contentType === "image/webp").length;
 	const cueTrack = rows.find((row) => row.contentType === "text/vtt");
 	if (sprites === 0 || !cueTrack) return undefined;
-	const vtt = await file(resolveArtifactPath(cueTrack.storageKey))
-		.text()
-		.catch(() => "");
+	// Bounded like every manifest read: a sidecar cue track on a dead mount must
+	// not hang the boot-time upgrade. `storage.unavailable` propagates; a
+	// timeout or a missing file reads as no cue track, exactly as before.
+	const cuePath = resolveArtifactPath(cueTrack.storageKey);
+	const stats = await getFileStats(cuePath);
+	if (!stats?.isFile()) return undefined;
+
+	let vtt: string;
+	try {
+		vtt = await withStorageHealth(cuePath, (target) => file(target).text(), { label: `read cue track ${cuePath}` });
+	} catch (error) {
+		if (error instanceof DomainError && error.code === "storage.unavailable") throw error;
+		vtt = "";
+	}
 	const frames = vtt.split("#xywh=").length - 1;
 	if (frames === 0) return undefined;
 
