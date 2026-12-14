@@ -12,6 +12,7 @@ import type {
 	PluginManifest,
 	PluginNotificationChannel,
 	PluginOperationId,
+	PluginRouteAccess,
 	PluginScheduledTaskDefinition,
 	PluginUiManifest,
 	SubtitleProvider,
@@ -23,7 +24,7 @@ import { removePluginRuntime } from "@/plugins/lifecycle/plugin-runtime.service"
 import { PluginEntityTable } from "@/plugins/lifecycle/registry/plugin-entity.registry";
 import { registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
 import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
-import { pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
+import { PLUGIN_ROUTE_ACCESS_LEVELS, pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { type ErasedPluginHandler, pluginEventBus } from "@/system/extensions/plugin.events";
 import { type PluginCandidateHook, type PluginHookName, pluginHookBus } from "@/system/extensions/plugin.hooks";
@@ -82,7 +83,7 @@ export class PluginScope {
 	private readonly subtitleProviders = new PluginEntityTable<SubtitleProvider>("subtitle provider");
 	private readonly analyzers = new PluginEntityTable<MediaAnalyzer>("media analyzer");
 	private readonly jobs: PluginJobDefinition[] = [];
-	private readonly httpRoutes: PluginHttpRoute[] = [];
+	private readonly httpRoutes: Array<PluginHttpRoute & { access: PluginRouteAccess }> = [];
 	/** Raw plugin-declared job names (duplicate checks and enqueue guards). */
 	private readonly jobNames = new Set<string>();
 	/** Namespaced worker ids registered for this scope — the only ids teardown may unregister. */
@@ -251,6 +252,14 @@ export class PluginScope {
 	}
 
 	addHttpRoute(route: PluginHttpRoute): void {
+		const access = route.access;
+		if (access === undefined || !PLUGIN_ROUTE_ACCESS_LEVELS.has(access)) {
+			throw new DomainError("validation", "Plugin HTTP route access must be declared as 'admin', 'public' or 'user'", {
+				code: "plugin.route_access_invalid",
+				params: { method: route.method, path: route.path },
+			});
+		}
+
 		const routeKey = `${route.method}:${route.path}`;
 		if (this.routeKeys.has(routeKey)) {
 			throw new DomainError("validation", `Plugin HTTP route ${route.method} ${route.path} is registered more than once`, {
@@ -260,7 +269,7 @@ export class PluginScope {
 		}
 
 		this.assertUnderLimit("plugin.registration_limit.routes", this.httpRoutes.length, serverConfig.plugins.registration.maxHttpRoutes);
-		this.httpRoutes.push(route);
+		this.httpRoutes.push({ ...route, access });
 		this.routeKeys.add(routeKey);
 	}
 
@@ -383,7 +392,7 @@ export class PluginScope {
 	/** What this scope registered during setup, in the shape the manifest reconciliation compares. */
 	runtimeContributions(): PluginScopeRuntimeContributions {
 		return {
-			routes: this.httpRoutes.map((route) => ({ method: route.method, path: route.path, access: route.access ?? "user" })),
+			routes: this.httpRoutes.map((route) => ({ method: route.method, path: route.path, access: route.access })),
 			events: [...this.eventNames],
 			jobs: [...this.jobNames],
 			operations: [...this.operations],

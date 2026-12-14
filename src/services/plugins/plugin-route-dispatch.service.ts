@@ -84,7 +84,9 @@ async function dispatch(input: PluginRouteDispatchInput): Promise<PluginRouteDis
 	const resolvedRoute = pluginRoutesRegistry.resolve(input.pluginId, input.method, input.path);
 	if (!resolvedRoute || pluginRegistry.get(input.pluginId)?.state !== "enabled") return { type: "not_found" };
 
-	const authorization = await authorize(input.user, resolvedRoute.route.access ?? "user");
+	// Fail closed: a route in the registry without a declared access level (registered before
+	// scope validation existed, or written straight to the registry) requires an administrator.
+	const authorization = await authorize(input.user, resolvedRoute.route.access ?? "admin");
 	if (authorization) return authorization;
 
 	const isPublic = resolvedRoute.route.access === "public";

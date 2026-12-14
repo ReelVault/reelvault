@@ -94,10 +94,19 @@ describe("pluginRouteDispatchService", () => {
 		expect(handled).toEqual([]);
 	});
 
-	test("a route without an access rule is open to any signed-in user", async () => {
+	test("a route without an access rule refuses a signed-in non-admin caller and the handler never runs", async () => {
 		registerPlugin([echoRoute()]);
 
 		await expect(pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-2", role: "user" } }))).resolves.toMatchObject({
+			type: "forbidden",
+		});
+		expect(handled).toEqual([]);
+	});
+
+	test("a route without an access rule runs for an administrator", async () => {
+		registerPlugin([echoRoute()]);
+
+		await expect(pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-1", role: "admin" } }))).resolves.toMatchObject({
 			type: "success",
 			status: 200,
 			body: { ok: true },
@@ -118,6 +127,16 @@ describe("pluginRouteDispatchService access rules", () => {
 		expect(handled[0]?.rawBody).toEqual(rawBody);
 		expect(handled[0]?.isPublic).toBe(true);
 		expect(handled[0]?.user).toEqual({ id: "", role: "public" });
+	});
+
+	test("user routes run for a signed-in non-admin caller", async () => {
+		registerPlugin([echoRoute({ access: "user" })]);
+
+		await expect(pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-2", role: "user" } }))).resolves.toMatchObject({
+			type: "success",
+			status: 200,
+			body: { ok: true },
+		});
 	});
 
 	test("user routes refuse a caller without a session", async () => {
@@ -180,7 +199,7 @@ describe("pluginRouteDispatchService access rules", () => {
 
 describe("pluginRouteDispatchService request handling", () => {
 	test("reports a body that breaks the route's schema as invalid_request without running the handler", async () => {
-		registerPlugin([echoRoute({ method: "POST", path: "/items", body: Type.Object({ count: Type.Number() }) })]);
+		registerPlugin([echoRoute({ method: "POST", path: "/items", access: "user", body: Type.Object({ count: Type.Number() }) })]);
 
 		await expect(
 			pluginRouteDispatchService.dispatch(createInput({ method: "POST", path: "/items", body: { bad: true } })),
@@ -190,13 +209,13 @@ describe("pluginRouteDispatchService request handling", () => {
 
 	test("rethrows an error the route handler throws", async () => {
 		const handlerFailure = new Error("handler exploded");
-		registerPlugin([echoRoute({ handler: () => Promise.reject(handlerFailure) })]);
+		registerPlugin([echoRoute({ access: "user", handler: () => Promise.reject(handlerFailure) })]);
 
 		await expect(pluginRouteDispatchService.dispatch(createInput())).rejects.toBe(handlerFailure);
 	});
 
 	test("passes params, query, headers and the caller to the handler, defaulting the role to user", async () => {
-		registerPlugin([echoRoute()]);
+		registerPlugin([echoRoute({ access: "user" })]);
 
 		await pluginRouteDispatchService.dispatch(createInput({ headers: { "x-custom": "1" }, user: { id: "user-9" } }));
 
@@ -214,7 +233,7 @@ describe("pluginRouteDispatchService request handling", () => {
 	});
 
 	test("withholds the caller's session and API key from the handler", async () => {
-		registerPlugin([echoRoute()]);
+		registerPlugin([echoRoute({ access: "user" })]);
 
 		await pluginRouteDispatchService.dispatch(
 			createInput({
@@ -250,7 +269,7 @@ describe("pluginRouteDispatchService request context", () => {
 	});
 
 	test("gives the handler the caller's plugin, user and profile", async () => {
-		registerPlugin([observeContext()]);
+		registerPlugin([observeContext({ access: "user" })]);
 
 		await pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-1", role: "admin", profileId: "profile-1" } }));
 

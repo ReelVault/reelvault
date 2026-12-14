@@ -19,8 +19,8 @@ export interface RuntimeContributions {
  */
 const RECONCILED_PROVIDER_KINDS = new Set(["analyzer", "auth", "metadata", "subtitle"]);
 
-function routeKeys(routes: ReadonlyArray<{ method: string; path: string; access?: string | undefined }>): string[] {
-	return routes.map((route) => `${route.method.toUpperCase()} ${route.path} ${route.access ?? "user"}`);
+function routeKeys(routes: ReadonlyArray<{ method: string; path: string; access: string }>): string[] {
+	return routes.map((route) => `${route.method.toUpperCase()} ${route.path} ${route.access}`);
 }
 
 function operationKeys(operations: ReadonlyArray<{ id: string; phase: string }>): string[] {

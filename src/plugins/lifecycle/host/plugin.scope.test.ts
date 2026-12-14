@@ -126,10 +126,22 @@ describe("PluginScope registration", () => {
 			expect.objectContaining({ category: "validation", code: "plugin.scheduled_task_invalid" }),
 		);
 
-		scope.addHttpRoute({ method: "GET", path: "/items", handler: async () => ({ body: null }) });
-		expect(() => scope.addHttpRoute({ method: "GET", path: "/items", handler: async () => ({ body: null }) })).toThrow(
+		scope.addHttpRoute({ method: "GET", path: "/items", access: "user", handler: async () => ({ body: null }) });
+		expect(() => scope.addHttpRoute({ method: "GET", path: "/items", access: "user", handler: async () => ({ body: null }) })).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.route_duplicate" }),
 		);
+	});
+});
+
+describe("PluginScope route access", () => {
+	test("refuses to register a route without a declared access level and registers nothing", () => {
+		const scope = new PluginScope();
+
+		expect(() => scope.addHttpRoute({ method: "GET", path: "/items", handler: async () => ({ body: null }) })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.route_access_invalid" }),
+		);
+
+		expect(scope.runtimeContributions().routes).toEqual([]);
 	});
 });
 
@@ -166,11 +178,13 @@ describe("PluginScope registration limits", () => {
 		const limits = serverConfig.plugins.registration;
 
 		for (let index = 0; index < limits.maxHttpRoutes; index++) {
-			scope.addHttpRoute({ method: "GET", path: `/items/${index}`, handler: async () => ({ body: null }) });
+			scope.addHttpRoute({ method: "GET", path: `/items/${index}`, access: "user", handler: async () => ({ body: null }) });
 		}
-		expect(limitCodeOf(() => scope.addHttpRoute({ method: "GET", path: "/one-too-many", handler: async () => ({ body: null }) }))).toBe(
-			"plugin.registration_limit.routes",
-		);
+		expect(
+			limitCodeOf(() =>
+				scope.addHttpRoute({ method: "GET", path: "/one-too-many", access: "user", handler: async () => ({ body: null }) }),
+			),
+		).toBe("plugin.registration_limit.routes");
 
 		for (let index = 0; index < limits.maxJobs; index++) {
 			scope.addJob({ name: `job-${index}`, handler: () => undefined });
@@ -350,10 +364,10 @@ describe("PluginScope accessors", () => {
 		scope.addProvider(createProvider("catalog"));
 		scope.addSubtitleProvider(createSubtitleProvider("subtitles"));
 		scope.addJob({ name: "refresh", handler: () => undefined });
-		scope.addHttpRoute({ method: "GET", path: "/items", handler: async () => ({ body: null }) });
+		scope.addHttpRoute({ method: "GET", path: "/items", access: "admin", handler: async () => ({ body: null }) });
 
 		expect(scope.runtimeContributions()).toEqual({
-			routes: [{ method: "GET", path: "/items", access: "user" }],
+			routes: [{ method: "GET", path: "/items", access: "admin" }],
 			events: [],
 			jobs: ["refresh"],
 			operations: [],
