@@ -69,14 +69,22 @@ class PluginFfmpegService {
 			useHardwareDecode?: boolean | undefined;
 		},
 	): Promise<{ exitCode: number; stderr: string; stdout?: Uint8Array }> {
-		const timeoutMs = clamp(options?.timeoutMs ?? FFMPEG_TIMEOUT_MS, 1_000, FFMPEG_TIMEOUT_MS);
+		// A non-finite timeout would reach setTimeout as NaN and fire at once; a non-finite cap
+		// would never trip its comparison. Both fall back to the server defaults.
+		const requestedTimeoutMs = options?.timeoutMs ?? FFMPEG_TIMEOUT_MS;
+		const timeoutMs = clamp(Number.isFinite(requestedTimeoutMs) ? requestedTimeoutMs : FFMPEG_TIMEOUT_MS, 1_000, FFMPEG_TIMEOUT_MS);
+		const requestedMaxStdoutBytes = options?.maxStdoutBytes;
+		const maxOutputBytes =
+			requestedMaxStdoutBytes !== undefined && Number.isFinite(requestedMaxStdoutBytes) && requestedMaxStdoutBytes > 0
+				? Math.floor(requestedMaxStdoutBytes)
+				: undefined;
 		const safeArgs = await hardenAnalyseArgs(args, options?.useHardwareDecode === true);
 
 		return await this.heavySubprocessSemaphore.run(async () => {
 			const result = await ffMpegService.runToCompletion(safeArgs, {
 				timeoutMs,
 				stdout: options?.captureStdout ? "pipe" : "ignore",
-				maxOutputBytes: options?.maxStdoutBytes,
+				maxOutputBytes,
 			});
 
 			return {

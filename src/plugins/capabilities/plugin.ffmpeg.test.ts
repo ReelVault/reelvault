@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
+import { type FfmpegRunOptions, ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { deleteFile as actualDeleteFile, fileExists as actualFileExists } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -35,6 +35,20 @@ let mediaFileId = "";
  * the stub fakes a successful encode by writing bytes to every output path. */
 function contentBytes(content: Blob | Uint8Array): number {
 	return content instanceof Uint8Array ? content.byteLength : content.size;
+}
+
+/** Records the options handed to each ffmpeg spawn, for option-normalization pins. */
+function stubRunOptions(): FfmpegRunOptions[] {
+	const seen: FfmpegRunOptions[] = [];
+	activeStubs.push(
+		stubMethod(ffMpegService, "runToCompletion", (_args: string[], options: FfmpegRunOptions) => {
+			seen.push(options);
+
+			return Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: "" });
+		}),
+	);
+
+	return seen;
 }
 
 function stubRunToCompletion(exitCode: number) {
@@ -124,6 +138,36 @@ describe("pluginFfmpegService.runAnalyse", () => {
 		await pluginFfmpegService.runAnalyse(["-i", await libraryInput(), "-f", "null", "-"], { timeoutMs: 500 });
 
 		expect(stub.calls[0]?.[1]).toMatchObject({ timeoutMs: 1_000 });
+	});
+
+	test("uses the default timeout when a plugin asks for a non-finite timeout", async () => {
+		const seen = stubRunOptions();
+		const input = await libraryInput();
+
+		await pluginFfmpegService.runAnalyse(["-i", input, "-f", "null", "-"], { timeoutMs: Number.NaN });
+		await pluginFfmpegService.runAnalyse(["-i", input, "-f", "null", "-"], { timeoutMs: Number.POSITIVE_INFINITY });
+
+		// 600_000 ms is the server ffmpeg timeout the default falls back to.
+		expect(seen.map((options) => options.timeoutMs)).toEqual([600_000, 600_000]);
+	});
+
+	test("drops a non-finite stdout cap so the service default applies", async () => {
+		const seen = stubRunOptions();
+		const input = await libraryInput();
+
+		await pluginFfmpegService.runAnalyse(["-i", input, "-f", "null", "-"], { maxStdoutBytes: Number.NaN });
+		await pluginFfmpegService.runAnalyse(["-i", input, "-f", "null", "-"], { maxStdoutBytes: Number.POSITIVE_INFINITY });
+
+		expect(seen.map((options) => options.maxOutputBytes)).toEqual([undefined, undefined]);
+	});
+
+	test("keeps a finite timeout and stdout cap, flooring the cap", async () => {
+		const seen = stubRunOptions();
+
+		await pluginFfmpegService.runAnalyse(["-i", await libraryInput(), "-f", "null", "-"], { timeoutMs: 5_000, maxStdoutBytes: 1234.9 });
+
+		expect(seen[0]?.timeoutMs).toBe(5_000);
+		expect(seen[0]?.maxOutputBytes).toBe(1234);
 	});
 
 	test("never pipes ffmpeg stdout when extracting a frame, because the result is read from the output file", async () => {
