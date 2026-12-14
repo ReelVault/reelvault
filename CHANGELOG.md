@@ -141,6 +141,9 @@
 
 ### Fixes
 
+- **Subtitle orphan cleanup covers sidecar caches beside films in library subfolders** — the sweep and the pre-extraction budget now count the `.reelvault-subtitles` folder next to each indexed film, not only the one at the library root, so orphaned renditions there are removed instead of leaking.
+- **An SRT that quotes `[Events]` uploads as SRT** — the format check reads the timing line before the ASS event marker, so a valid `.srt` whose dialogue contains that literal is no longer refused.
+- **BOM-less UTF-16 subtitles with CJK dialogue are served** — the encoding check now also reads the ASCII format structure at the file head, so a CJK subtitle without a byte-order mark decodes as itself instead of failing as unreadable.
 - **A show title no longer carries a bare episode number** - `/tv/Show/Season 1/Show - 05.mkv` is filed under one show instead of one show per episode, while marker words and real titles are kept.
 - **Plugin capability reads default their paging options** — `metadata.list()` and `history.read()` without options return the default bounded page instead of throwing, and a `NaN` limit no longer bypasses the page-size caps and returns the whole catalog.
 - **Plugin routes fail closed on access** — registering a plugin route without an access level is now refused instead of serving it to every signed-in account, and a route that somehow has none is reachable by administrators only.
