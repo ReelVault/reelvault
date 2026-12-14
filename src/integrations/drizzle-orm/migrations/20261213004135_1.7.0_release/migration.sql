@@ -130,3 +130,22 @@ PRAGMA foreign_keys=ON;--> statement-breakpoint
 CREATE INDEX `playlists_profile_created_idx` ON `playlists` (`profile_id`,`created_at`,`id`);--> statement-breakpoint
 CREATE UNIQUE INDEX `playlists_profile_default_unique` ON `playlists` (`profile_id`) WHERE "playlists"."kind" = 'watchlist';
 DROP INDEX IF EXISTS `people_popularity_idx`;
+--> statement-breakpoint
+CREATE TABLE `notification_deliveries` (
+	`id` text PRIMARY KEY,
+	`notification_id` text NOT NULL,
+	`channel` text NOT NULL,
+	`target` text NOT NULL,
+	`payload` text,
+	`attempt` integer DEFAULT 0 NOT NULL,
+	`next_attempt_at` integer NOT NULL,
+	`status` text DEFAULT 'pending' NOT NULL,
+	`last_error_code` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_notification_deliveries_notification_id_notifications_id_fk` FOREIGN KEY (`notification_id`) REFERENCES `notifications`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `notification_deliveries_channel_unique` ON `notification_deliveries` (`notification_id`,`channel`,`target`);--> statement-breakpoint
+CREATE INDEX `notification_deliveries_status_next_idx` ON `notification_deliveries` (`status`,`next_attempt_at`,`created_at`);--> statement-breakpoint
+CREATE INDEX `notification_deliveries_channel_target_idx` ON `notification_deliveries` (`channel`,`target`,`status`);

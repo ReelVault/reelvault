@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { sleep } from "bun";
 import { eq } from "drizzle-orm";
 import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -8,16 +7,15 @@ import type { NotificationEvent } from "@/services/notifications/core/notificati
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { waitFor } from "../../../../tests/helpers/wait.helper";
 import {
 	dispatchWebhook,
-	dispatchWebhookCatching,
 	getWebhookConfig,
 	setWebhookConfig,
 	shouldRouteToWebhook,
 	WEBHOOK_SECRET_KEY,
 	WEBHOOK_TYPES_KEY,
 	WEBHOOK_URL_KEY,
+	webhookRoutedForType,
 	webhookTransport,
 } from "./notification-webhook.service";
 
@@ -277,23 +275,18 @@ test("a malformed stored type list appears parsed in the config view", () => {
 	});
 });
 
-test("a catching dispatch with no routed types sends nothing", async () => {
+test("an unrouted type queues no webhook delivery row", () => {
 	configureWebhook({ types: "", secret: null });
-	const captured = captureWebhookCalls();
 
-	dispatchWebhookCatching(event);
-	await sleep(10);
-
-	expect(captured).toEqual([]);
+	expect(webhookRoutedForType(event.type, null)).toBe(false);
 });
 
-test("a catching dispatch with routed types and an empty URL still attempts the delivery to the empty URL", async () => {
+test("a routed dispatch with an empty URL still attempts the delivery to the empty URL", async () => {
 	systemSettingsStore.setRuntimeValue(WEBHOOK_URL_KEY, "");
 	systemSettingsStore.setRuntimeValue(WEBHOOK_TYPES_KEY, "new_episode");
 	const captured = captureWebhookCalls();
 
-	dispatchWebhookCatching(event);
-	await waitFor(() => captured.length > 0);
+	await dispatchWebhook(event);
 
 	expect(captured[0]?.url).toBe("");
 	expect(captured[0]?.init.method).toBe("POST");

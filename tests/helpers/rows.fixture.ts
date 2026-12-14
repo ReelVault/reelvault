@@ -118,6 +118,10 @@ export async function selectNotifications(client: TestClient) {
 	return await client.select().from(schema.notifications);
 }
 
+export async function selectNotificationDeliveries(client: TestClient) {
+	return await client.select().from(schema.notificationDeliveries);
+}
+
 export async function insertWorkerJobs(client: TestClient, values: Insertable<typeof schema.workerJobs>): Promise<void> {
 	await client.insert(schema.workerJobs).values(rowsOf(values));
 }

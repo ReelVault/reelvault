@@ -345,6 +345,8 @@ async function startServices(): Promise<void> {
 	await workerService.initialize(builtInWorkers);
 
 	downloadsService.start();
+	// Durable notification deliveries drain from the outbox table, including rows a previous run left pending.
+	notificationsService.startNotificationDeliveries();
 	// Downloads interrupted by a crash would otherwise pin their profile's only
 	// active-download slot forever; re-check and re-enqueue them.
 	try {
@@ -430,12 +432,13 @@ const shutdownSteps: ShutdownStep[] = [
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
 		awaitSettleOnTimeout: true,
 	},
-	// Digest and quiet-hours deliveries wait in memory for their window. They are delivered
-	// here, while realtime, plugins and the database are still open, instead of being lost.
+	// Notification deliveries are durable outbox rows: stopping the poller and waiting for the drain in
+	// flight is enough — rows not yet sent stay pending and drain on the next start, so there is no
+	// shutdown flush. Runs while realtime, plugins and the database are still open.
 	{
 		name: "notification-deliveries",
-		message: "Delivering pending notifications...",
-		run: () => notificationsService.flushPendingDeliveries(),
+		message: "Stopping notification deliveries...",
+		run: () => notificationsService.stopNotificationDeliveries(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
 		awaitSettleOnTimeout: true,
 	},

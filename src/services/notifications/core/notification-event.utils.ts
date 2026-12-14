@@ -1,7 +1,13 @@
 import type { RealtimePayload } from "@reelvault/sdk/common";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
+import type { NotificationDeliveryPayload } from "@/integrations/drizzle-orm/schemas/notifications/notification-deliveries.schema";
 import type { CoalesceOutcome } from "@/services/notifications/coalescer/notification-coalescer.types";
-import type { BufferedNotification } from "@/services/notifications/delivery/notification-delivery.buffer";
+import type { NotificationCategory } from "@/services/notifications/preferences/notification-categories.policy";
+
+/** One notification waiting for its digest window or the end of quiet hours, as stored on its delivery row. */
+export interface BufferedNotification extends Omit<NotificationDeliveryPayload, "category"> {
+	category: NotificationCategory;
+}
 
 /** Stable, human-readable digest sample entry, e.g. `S01E02`. */
 export function episodeLabel(season: number, episode: number): string {

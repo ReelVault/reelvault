@@ -289,8 +289,9 @@ resource-allocator, system-resources, server-rescue, workers, sidecar-artwork,
 download-sweeps, ffmpeg, plugins, database. (Streaming before realtime: ending
 sessions emits frames/events to still-live realtime; playback-progress flushes
 coalesced positions after streaming, before realtime/DB; notification-deliveries
-delivers digest/quiet-hours items while realtime, plugins and DB are still open;
-intake stops early, DB closes last.) A new long-running component (timer, socket,
+stops the durable outbox poller and waits for its drain in flight while realtime,
+plugins and DB are still open (unsent rows stay pending for the next start; there is
+no shutdown flush); intake stops early, DB closes last.) A new long-running component (timer, socket,
 child process, watcher, bounded cache) follows `docs/lifecycle.md` and gets a row
 in its shutdown table; the list in `src/index.ts` is the source of truth. Moves/
 renames are refactors: no CHANGELOG entry.
