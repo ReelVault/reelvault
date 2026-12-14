@@ -147,6 +147,26 @@ describe("deleteLogFile", () => {
 		expect((await lstat(linkPath, { throwIfNoEntry: false }))?.isSymbolicLink()).toBe(true);
 	});
 
+	test("truncates the active log when the root directory is reached through a symlink", async () => {
+		const linkRoot = join(root, "linked-root");
+		await symlink(root, linkRoot);
+		const originalPaths = mockedServerConfig.paths;
+		mockedServerConfig.paths = {
+			...originalPaths,
+			logs: join(linkRoot, "logs"),
+			logFile: join(linkRoot, "logs", "reelvault.log"),
+			debugLogFile: join(linkRoot, "logs", "debug.log"),
+		};
+		try {
+			await expect(deleteLogFile("reelvault.log")).resolves.toEqual({ success: true });
+
+			expect(await Bun.file(activeLog).exists()).toBe(true);
+			expect(await Bun.file(activeLog).text()).toBe("");
+		} finally {
+			mockedServerConfig.paths = originalPaths;
+		}
+	});
+
 	test("deletes an archived log and removes its empty parent directory", async () => {
 		await expect(deleteLogFile("solo/only.log")).resolves.toEqual({ success: true });
 
