@@ -93,7 +93,13 @@ async function dispatch(input: PluginRouteDispatchInput): Promise<PluginRouteDis
 	const context: PluginRequestContext = {
 		pluginId: input.pluginId,
 		// Public handlers never see a caller identity, and must not inherit its profile.
-		user: isPublic ? { id: "", role: "public" } : { id: input.user.id, role: input.user.role ?? "user" },
+		user: isPublic
+			? { id: "", role: "public" }
+			: {
+					id: input.user.id,
+					role: input.user.role ?? "user",
+					...(input.user.profileId ? { profileId: input.user.profileId } : {}),
+				},
 		...(isPublic || !input.user.profileId ? {} : { profileId: input.user.profileId }),
 		isPublic,
 	};

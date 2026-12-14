@@ -232,6 +232,14 @@ describe("pluginRouteDispatchService request handling", () => {
 		]);
 	});
 
+	test("gives the handler the caller's profile id on its user", async () => {
+		registerPlugin([echoRoute({ access: "user" })]);
+
+		await pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-1", role: "user", profileId: "profile-1" } }));
+
+		expect(handled[0]?.user).toEqual({ id: "user-1", role: "user", profileId: "profile-1" });
+	});
+
 	test("withholds the caller's session and API key from the handler", async () => {
 		registerPlugin([echoRoute({ access: "user" })]);
 
@@ -273,7 +281,9 @@ describe("pluginRouteDispatchService request context", () => {
 
 		await pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-1", role: "admin", profileId: "profile-1" } }));
 
-		expect(observed).toEqual([{ pluginId: PLUGIN_ID, user: { id: "user-1", role: "admin" }, profileId: "profile-1", isPublic: false }]);
+		expect(observed).toEqual([
+			{ pluginId: PLUGIN_ID, user: { id: "user-1", role: "admin", profileId: "profile-1" }, profileId: "profile-1", isPublic: false },
+		]);
 		expect(currentPluginRequestContext()).toBeUndefined();
 	});
 
