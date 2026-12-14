@@ -1,5 +1,5 @@
 import type { ProfilePreferences, UpdateProfilePreferences } from "@reelvault/sdk/common";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
 	DEFAULT_EPISODE_ORDER_MODE,
 	DEFAULT_NEXT_UP_RULES,
@@ -25,6 +25,7 @@ import { createValueCodecs } from "@/config/value-codecs.utils";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { splitCommaList, unique } from "@/utils/array/array.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
@@ -591,7 +592,7 @@ export class ProfilePreferencesRepository {
 		await preferences.upsert({
 			values: entries.map((entry) => ({ profileId, key: entry.key, value: entry.value, createdAt: now, updatedAt: now })),
 			target: [preferences.table.profileId, preferences.table.key],
-			set: { value: sql`excluded.value`, updatedAt: now },
+			set: { value: excludedColumn(preferences.table.value), updatedAt: now },
 			tx,
 		});
 		if (!tx) this.cache.delete(profileId);

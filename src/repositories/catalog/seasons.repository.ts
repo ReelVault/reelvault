@@ -1,7 +1,8 @@
 import type { Season, SeasonFilters, SeasonSorting, SelectFields } from "@reelvault/sdk/common";
-import { and, asc, eq, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, ne, or } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildOrderBy, buildWhereConditions, type QueryMap, resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
@@ -106,7 +107,10 @@ const overrides = {
 			stableKey,
 			values: { ...values, stableKey },
 			identityWhere: and(eq(seasons.table.metadataId, metadataId), eq(seasons.table.seasonNumber, seasonNumber)),
-			setWhere: or(ne(seasons.table.metadataId, sql`excluded.metadata_id`), ne(seasons.table.seasonNumber, sql`excluded.season_number`)),
+			setWhere: or(
+				ne(seasons.table.metadataId, excludedColumn(seasons.table.metadataId)),
+				ne(seasons.table.seasonNumber, excludedColumn(seasons.table.seasonNumber)),
+			),
 			reconcileValues: { ...values, stableKey },
 			tx,
 		});

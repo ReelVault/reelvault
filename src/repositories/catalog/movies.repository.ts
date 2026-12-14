@@ -7,9 +7,10 @@ import type {
 	PaginationQuery,
 	SelectFields,
 } from "@reelvault/sdk/common";
-import { eq, ne, sql } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
@@ -61,8 +62,8 @@ const overrides = {
 			stableKey,
 			values: { metadataId, stableKey },
 			identityWhere: eq(movies.table.metadataId, metadataId),
-			set: { metadataId: sql`excluded.metadata_id` },
-			setWhere: ne(movies.table.metadataId, sql`excluded.metadata_id`),
+			set: { metadataId: excludedColumn(movies.table.metadataId) },
+			setWhere: ne(movies.table.metadataId, excludedColumn(movies.table.metadataId)),
 			reconcileValues: { stableKey },
 			tx,
 		});

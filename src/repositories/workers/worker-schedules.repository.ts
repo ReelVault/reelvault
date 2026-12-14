@@ -1,8 +1,9 @@
 import type { TaskTrigger } from "@reelvault/sdk/common";
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
@@ -137,7 +138,7 @@ class WorkerSchedulesRepository {
 						nextRunAt: entry.nextRunAt,
 					})),
 					target: schedulesAccess.table.workerId,
-					set: { nextRunAt: sql`excluded.next_run_at`, updatedAt: now },
+					set: { nextRunAt: excludedColumn(schedulesAccess.table.nextRunAt), updatedAt: now },
 				});
 			});
 		}

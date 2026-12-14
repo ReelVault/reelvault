@@ -2,6 +2,7 @@ import { count, eq, inArray, type SQLWrapper, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 
 export interface MediaFileStatsRow {
@@ -286,11 +287,11 @@ export async function rebuildCatalogFromLibraries(tx?: DatabaseTransaction): Pro
 		.onConflictDoUpdate({
 			target: schema.catalogMediaStats.id,
 			set: {
-				fileCount: sql`excluded.file_count`,
-				totalSize: sql`excluded.total_size`,
-				movieCount: sql`excluded.movie_count`,
-				episodeCount: sql`excluded.episode_count`,
-				qualityCount: sql`excluded.quality_count`,
+				fileCount: excludedColumn(schema.catalogMediaStats.fileCount),
+				totalSize: excludedColumn(schema.catalogMediaStats.totalSize),
+				movieCount: excludedColumn(schema.catalogMediaStats.movieCount),
+				episodeCount: excludedColumn(schema.catalogMediaStats.episodeCount),
+				qualityCount: excludedColumn(schema.catalogMediaStats.qualityCount),
 			},
 		});
 	// A caller-owned transaction has not committed yet; its owner invalidates the cache.

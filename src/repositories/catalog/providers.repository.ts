@@ -1,7 +1,8 @@
 import type { ProviderEntityType } from "@reelvault/sdk/common";
-import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, or } from "drizzle-orm";
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
@@ -28,15 +29,15 @@ const overrides = {
 				values: chunkValues,
 				target: providers.table.stableKey,
 				set: {
-					name: sql`excluded.name`,
-					entityType: sql`excluded.entity_type`,
-					externalId: sql`excluded.external_id`,
+					name: excludedColumn(providers.table.name),
+					entityType: excludedColumn(providers.table.entityType),
+					externalId: excludedColumn(providers.table.externalId),
 					updatedAt: new Date(),
 				},
 				setWhere: or(
-					ne(providers.table.name, sql`excluded.name`),
-					ne(providers.table.entityType, sql`excluded.entity_type`),
-					ne(providers.table.externalId, sql`excluded.external_id`),
+					ne(providers.table.name, excludedColumn(providers.table.name)),
+					ne(providers.table.entityType, excludedColumn(providers.table.entityType)),
+					ne(providers.table.externalId, excludedColumn(providers.table.externalId)),
 				),
 				returning: true,
 				tx,

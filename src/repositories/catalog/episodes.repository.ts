@@ -14,6 +14,7 @@ import { and, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
@@ -276,9 +277,9 @@ const overrides = {
 				eq(episodes.table.episodeNumber, episodeNumber),
 			),
 			setWhere: or(
-				sql`${episodes.table.seasonId} <> excluded.season_id`,
-				sql`${episodes.table.episodeType} <> excluded.type`,
-				sql`${episodes.table.episodeNumber} <> excluded.episode_number`,
+				sql`${episodes.table.seasonId} <> ${excludedColumn(episodes.table.seasonId)}`,
+				sql`${episodes.table.episodeType} <> ${excludedColumn(episodes.table.episodeType)}`,
+				sql`${episodes.table.episodeNumber} <> ${excludedColumn(episodes.table.episodeNumber)}`,
 			),
 			reconcileValues: { ...values, episodeType, stableKey },
 			tx,

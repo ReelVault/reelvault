@@ -1,8 +1,9 @@
 import type { ProviderEntityType } from "@reelvault/sdk/common";
-import { inArray, ne, sql } from "drizzle-orm";
+import { inArray, ne } from "drizzle-orm";
 import type { AnySQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { createLocalStableKey, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { toMap } from "@/utils/array/array.utils";
@@ -140,7 +141,7 @@ export async function upsertNamedEntities(
 			.onConflictDoUpdate({
 				target: table.name,
 				set: { updatedAt: new Date() },
-				setWhere: ne(table.stableKey, sql`excluded.stable_key`),
+				setWhere: ne(table.stableKey, excludedColumn(table.stableKey)),
 			})
 			.returning({ id: table.id, name: table.name, stableKey: table.stableKey });
 		if (rows.length === values.length) return rows;

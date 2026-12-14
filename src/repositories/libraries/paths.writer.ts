@@ -1,9 +1,10 @@
 import { resolve } from "node:path";
 import type { CreateLibraryPath } from "@reelvault/sdk/common";
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { toMap } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -51,11 +52,11 @@ export async function replacePaths(libraryId: string, paths: CreateLibraryPath[]
 		})),
 		target: schema.libraryPaths.stableKey,
 		set: {
-			libraryId: sql`excluded.library_id`,
-			path: sql`excluded.path`,
-			metadataStorageMode: sql`excluded.metadata_storage_mode`,
-			trickplayStorageMode: sql`excluded.trickplay_storage_mode`,
-			isActive: sql`excluded.is_active`,
+			libraryId: excludedColumn(schema.libraryPaths.libraryId),
+			path: excludedColumn(schema.libraryPaths.path),
+			metadataStorageMode: excludedColumn(schema.libraryPaths.metadataStorageMode),
+			trickplayStorageMode: excludedColumn(schema.libraryPaths.trickplayStorageMode),
+			isActive: excludedColumn(schema.libraryPaths.isActive),
 			updatedAt: new Date(),
 		},
 	});

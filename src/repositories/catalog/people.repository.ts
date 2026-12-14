@@ -16,6 +16,7 @@ import { asc, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { parseStandardQuery, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
@@ -362,11 +363,11 @@ async function upsertChangedPeople(peopleValues: PersonUpsertValue[], tx: Databa
 			values,
 			target: people.table.stableKey,
 			set: {
-				name: sql`excluded.name`,
-				popularity: sql`excluded.popularity`,
-				gender: sql`excluded.gender`,
-				providerName: sql`excluded.provider_name`,
-				providerExternalId: sql`excluded.provider_external_id`,
+				name: excludedColumn(people.table.name),
+				popularity: excludedColumn(people.table.popularity),
+				gender: excludedColumn(people.table.gender),
+				providerName: excludedColumn(people.table.providerName),
+				providerExternalId: excludedColumn(people.table.providerExternalId),
 				updatedAt: new Date(),
 			},
 			tx,
@@ -381,7 +382,7 @@ async function upsertChangedPeople(peopleValues: PersonUpsertValue[], tx: Databa
 			values,
 			target: people.table.stableKey,
 			set: {
-				popularity: sql`excluded.popularity`,
+				popularity: excludedColumn(people.table.popularity),
 				updatedAt: new Date(),
 			},
 			tx,

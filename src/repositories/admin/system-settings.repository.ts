@@ -1,7 +1,8 @@
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 
 const table = schema.systemSettings;
@@ -35,7 +36,11 @@ export const systemSettingsRepository = {
 				updatedAt: now,
 			})),
 			target: settingsAccess.table.key,
-			set: { value: sql`excluded.value`, lastModifiedBy: sql`excluded.last_modified_by`, updatedAt: now },
+			set: {
+				value: excludedColumn(settingsAccess.table.value),
+				lastModifiedBy: excludedColumn(settingsAccess.table.lastModifiedBy),
+				updatedAt: now,
+			},
 			tx,
 		});
 	},

@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
@@ -423,12 +424,12 @@ export async function upsertProgressBulk({
 		})),
 		target: [playbackProgress.table.profileId, playbackProgress.table.mediaFileId],
 		set: {
-			position: sql`excluded.position`,
-			duration: sql`excluded.duration`,
-			completed: sql`excluded.completed`,
-			audioStreamIndex: sql`excluded.audio_stream_index`,
-			subtitleId: sql`excluded.subtitle_id`,
-			updatedAt: sql`excluded.updated_at`,
+			position: excludedColumn(playbackProgress.table.position),
+			duration: excludedColumn(playbackProgress.table.duration),
+			completed: excludedColumn(playbackProgress.table.completed),
+			audioStreamIndex: excludedColumn(playbackProgress.table.audioStreamIndex),
+			subtitleId: excludedColumn(playbackProgress.table.subtitleId),
+			updatedAt: excludedColumn(playbackProgress.table.updatedAt),
 		},
 		tx,
 	});

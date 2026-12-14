@@ -1,3 +1,4 @@
+import { type SQL, sql } from "drizzle-orm";
 import {
 	type AnySQLiteColumn,
 	index,
@@ -7,6 +8,11 @@ import {
 	text,
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+
+/** The proposed-insert row's value for `column` in an upsert conflict clause; the identifier comes from the schema, so a column rename follows automatically. */
+export function excludedColumn(column: AnySQLiteColumn): SQL {
+	return sql`excluded.${sql.identifier(column.name)}`;
+}
 
 export const idColumn = text("id")
 	.primaryKey()

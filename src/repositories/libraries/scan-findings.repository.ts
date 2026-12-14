@@ -3,6 +3,7 @@ import type { ScanFindingReason, ScanFindingSource } from "@/integrations/drizzl
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { isSubpath } from "@/utils/filesystem/path.utils";
@@ -148,10 +149,10 @@ export class ScanFindingsRepository {
 					.onConflictDoUpdate({
 						target: [this.table.libraryId, this.table.filePath, this.table.source],
 						set: {
-							fileName: sql`excluded.file_name`,
-							reason: sql`excluded.reason`,
-							mediaFileId: sql`excluded.media_file_id`,
-							detail: sql`excluded.detail`,
+							fileName: excludedColumn(this.table.fileName),
+							reason: excludedColumn(this.table.reason),
+							mediaFileId: excludedColumn(this.table.mediaFileId),
+							detail: excludedColumn(this.table.detail),
 							updatedAt: now,
 						},
 					});
