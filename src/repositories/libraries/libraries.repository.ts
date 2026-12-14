@@ -1,4 +1,4 @@
-import type { FieldsQuery, LibrarySorting, PaginatedResponse, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
+import type { FieldsQuery, LibrarySorting, Page, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { defineRepository } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
@@ -73,7 +73,7 @@ const overrides = {
 	async findPage<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
 		options?: LibraryRelationsLoadOptions,
-	): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
+	): Promise<Page<SelectFields<LocalLibraryWithRelations, F>>> {
 		return await findPage(caches, query, options);
 	},
 

@@ -11,15 +11,15 @@ import {
 	findMediaFilesByMetadata,
 	findMetadataByIds,
 	findMoviesByMetadata,
+	findPlaylistItemsByMetadata,
 	findProviderLinksByMetadata,
 	findProviderRatingsByMetadata,
 	findSeasonsByMetadata,
 	findUserRatingsByMetadata,
-	findWatchlistByMetadata,
 	type MergeEpisode,
 	type MergeMovie,
 	type MetadataSummary,
-	type ProfileMetadataRow,
+	type PlaylistMembershipRow,
 	type ProviderLinkRow,
 	type ProviderRatingRow,
 	type UserRatingRow,
@@ -69,7 +69,7 @@ async function loadData(ids: readonly string[]): Promise<MergeData> {
 	const providerLinks = await findProviderLinksByMetadata(ids);
 	const collections = await findCollectionsByMetadata(ids);
 	const providerRatings = await findProviderRatingsByMetadata(ids);
-	const watchlist = await findWatchlistByMetadata(ids);
+	const playlistItems = await findPlaylistItemsByMetadata(ids);
 	const userRatings = await findUserRatingsByMetadata(ids);
 	const progress = await countProgressByMediaFiles(mediaFiles.map((file) => file.id));
 	const history = await countHistoryByMediaFiles(mediaFiles.map((file) => file.id));
@@ -84,7 +84,7 @@ async function loadData(ids: readonly string[]): Promise<MergeData> {
 		providerLinks,
 		collections,
 		providerRatings,
-		watchlist,
+		playlistItems,
 		userRatings,
 		progress,
 		history,
@@ -254,7 +254,7 @@ interface Transfers {
 	providerLinks: { move: ProviderLinkRow[]; duplicates: string[] };
 	collections: { move: CollectionRow[]; duplicates: string[] };
 	providerRatings: { move: ProviderRatingRow[]; duplicates: string[] };
-	watchlist: { move: ProfileMetadataRow[]; duplicates: string[] };
+	playlistItems: { move: PlaylistMembershipRow[]; duplicates: string[] };
 	userRatings: { move: UserRatingRow[]; duplicates: string[] };
 }
 
@@ -299,14 +299,14 @@ function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
 			movedField: "providerRatingsMoved",
 			skippedField: "providerRatingsSkipped",
 		}),
-		watchlist: partition({
+		playlistItems: partition({
 			...base,
-			rows: working.watchlistByMetadata.get(sourceId) ?? [],
-			keyOf: (row) => row.profileId,
-			taken: working.takenWatchlist,
-			kind: "watchlist",
-			movedField: "watchlistMoved",
-			skippedField: "watchlistSkipped",
+			rows: working.playlistItemsByMetadata.get(sourceId) ?? [],
+			keyOf: (row) => row.playlistId,
+			taken: working.takenPlaylistItems,
+			kind: "playlist_item",
+			movedField: "playlistItemsMoved",
+			skippedField: "playlistItemsSkipped",
 		}),
 		userRatings: partition({
 			...base,
@@ -333,8 +333,8 @@ function buildSourcePlan(target: MetadataSummary, sourceId: string, ctx: PlanCon
 		providerLinks: transfers.providerLinks.move,
 		collections: transfers.collections.move,
 		providerRatings: transfers.providerRatings.move,
-		watchlist: transfers.watchlist.move,
-		watchlistDuplicates: transfers.watchlist.duplicates,
+		playlistItems: transfers.playlistItems.move,
+		playlistItemDuplicates: transfers.playlistItems.duplicates,
 		userRatings: transfers.userRatings.move,
 		userRatingDuplicates: transfers.userRatings.duplicates,
 	};
@@ -358,7 +358,7 @@ function createWorkingState(data: MergeData, target: MetadataSummary): WorkingSt
 	const providerLinksByMetadata = groupByMetadataId(data.providerLinks);
 	const collectionsByMetadata = groupByMetadataId(data.collections);
 	const providerRatingsByMetadata = groupByMetadataId(data.providerRatings);
-	const watchlistByMetadata = groupByMetadataId(data.watchlist);
+	const playlistItemsByMetadata = groupByMetadataId(data.playlistItems);
 	const userRatingsByMetadata = groupByMetadataId(data.userRatings);
 	const movieByMetadata = new Map<string, MergeMovie>();
 	for (const movie of data.movies) {
@@ -384,13 +384,13 @@ function createWorkingState(data: MergeData, target: MetadataSummary): WorkingSt
 		providerLinksByMetadata,
 		collectionsByMetadata,
 		providerRatingsByMetadata,
-		watchlistByMetadata,
+		playlistItemsByMetadata,
 		userRatingsByMetadata,
 		takenExternalIds: new Set((externalIdsByMetadata.get(target.id) ?? []).map((row) => row.identifierType)),
 		takenProviders: new Set((providerLinksByMetadata.get(target.id) ?? []).map((row) => row.providerId)),
 		takenCollections: new Set((collectionsByMetadata.get(target.id) ?? []).map((row) => row.collectionId)),
 		takenRatings: new Set((providerRatingsByMetadata.get(target.id) ?? []).map((row) => row.source)),
-		takenWatchlist: new Set((watchlistByMetadata.get(target.id) ?? []).map((row) => row.profileId)),
+		takenPlaylistItems: new Set((playlistItemsByMetadata.get(target.id) ?? []).map((row) => row.playlistId)),
 		takenUserRatings: new Set((userRatingsByMetadata.get(target.id) ?? []).map((row) => row.profileId)),
 	};
 }
@@ -412,7 +412,7 @@ function hasNoChanges(counts: MergePlan["counts"]): boolean {
 		counts.providerLinksMoved === 0 &&
 		counts.collectionsMoved === 0 &&
 		counts.providerRatingsMoved === 0 &&
-		counts.watchlistMoved === 0 &&
+		counts.playlistItemsMoved === 0 &&
 		counts.userRatingsMoved === 0
 	);
 }

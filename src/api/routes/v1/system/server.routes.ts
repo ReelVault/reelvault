@@ -22,6 +22,7 @@ export const serverRoutes = new Elysia({ prefix: "/server", tags: ["Server"] })
 		}),
 		response: { 400: "error.response", 200: ServerInfoSchema },
 		detail: {
+			security: [],
 			operationId: "getServer",
 			summary: "Read the server state",
 			description:
@@ -32,6 +33,7 @@ export const serverRoutes = new Elysia({ prefix: "/server", tags: ["Server"] })
 		rateLimit: routeLimit("server-capabilities", 120),
 		response: { 200: ServerCapabilitiesSchema },
 		detail: {
+			security: [],
 			operationId: "getServerCapabilities",
 			summary: "Read the optional features switched on",
 			description: "Public, needs no session. Which optional server features (trickplay, downloads) are switched on.",

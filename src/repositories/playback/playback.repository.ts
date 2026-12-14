@@ -10,6 +10,7 @@ import {
 	findMediaFileWithMetadata,
 	findProgressUpdateData,
 	findSeasonsMetadataIds,
+	findSeasonsProgressData,
 	findViewerProfilesByMetadataId,
 	findWatchStateBulkData,
 	upsertAdoptedProgress,
@@ -34,6 +35,8 @@ export const playbackRepository = {
 	/** Many episodes' lean progress rows in one statement per chunk, for the episode list's state fragment. */
 	findEpisodesProgressData,
 	findSeasonsMetadataIds,
+	/** Many seasons' lean progress rows in one statement per chunk, for the seasons' progress fragment. */
+	findSeasonsProgressData,
 	findPlaybackProgressAndSmartPlayData,
 	findSmartPlayData,
 	/** Details-view bundle: full files/seasons/episodes, progress and watched flag in one statement. */

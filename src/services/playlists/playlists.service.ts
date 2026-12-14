@@ -4,8 +4,8 @@ import {
 	type PaginationQuery,
 	type Playlist,
 	type PlaylistPage,
-	type RenamePlaylistRequest,
 	type SuccessResponse,
+	type UpdatePlaylistRequest,
 } from "@reelvault/sdk/common";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
@@ -60,7 +60,7 @@ export async function createPlaylist(profileId: string | undefined, body: Create
 	const description = normalizeDescription(body.description);
 
 	return await unitOfWorkRepository.run(async (tx) => {
-		const total = await playlistsRepository.countForProfile(profileId, tx);
+		const total = await playlistsRepository.countCustomForProfile(profileId, tx);
 		if (total >= MAX_PLAYLISTS_PER_PROFILE) {
 			throw new DomainError("conflict", "The profile already has the maximum number of playlists", {
 				code: "playlists.limit_reached",
@@ -69,29 +69,58 @@ export async function createPlaylist(profileId: string | undefined, body: Create
 		}
 
 		const now = new Date();
-		const row = await playlistsRepository.insert({ profileId, name, description, createdAt: now, updatedAt: now }, tx);
+		const row = await playlistsRepository.insert(
+			{
+				profileId,
+				kind: "custom",
+				name,
+				description,
+				autoRemoveWatched: body.autoRemoveWatched ?? true,
+				createdAt: now,
+				updatedAt: now,
+			},
+			tx,
+		);
 
 		return toPlaylist(row, 0);
 	});
 }
 
-export async function renamePlaylist(profileId: string | undefined, playlistId: string, body: RenamePlaylistRequest): Promise<Playlist> {
+/**
+ * Merge-patch of a playlist: renames a custom list and toggles remove-after-watched on any list.
+ * The system default list has no name, so sending one for it is refused.
+ */
+export async function updatePlaylist(profileId: string | undefined, playlistId: string, body: UpdatePlaylistRequest): Promise<Playlist> {
 	assertProfileId(profileId);
-	const name = normalizeName(body.name);
+	const name = body.name === undefined ? undefined : normalizeName(body.name);
 
 	return await unitOfWorkRepository.run(async (tx) => {
 		const playlist = await requireOwnedPlaylist(profileId, playlistId, tx);
-		const row = await playlistsRepository.update(playlist.id, { name, updatedAt: new Date() }, tx);
+		if (name !== undefined && playlist.kind === "watchlist") {
+			throw new DomainError("validation", "The default list has no name", { code: "playlists.name_invalid" });
+		}
+
+		const changes: { name?: string; autoRemoveWatched?: boolean; updatedAt: Date } = { updatedAt: new Date() };
+		if (name !== undefined) changes.name = name;
+		if (body.autoRemoveWatched !== undefined) changes.autoRemoveWatched = body.autoRemoveWatched;
+		const row = await playlistsRepository.update(playlist.id, changes, tx);
 		const itemCount = await playlistItemsRepository.countForPlaylist(playlist.id, tx);
 
 		return toPlaylist(row, itemCount);
 	});
 }
 
-/** Deletes the playlist and its items. The titles it referred to stay in the library. */
+export async function renamePlaylist(profileId: string | undefined, playlistId: string, body: { name: string }): Promise<Playlist> {
+	return await updatePlaylist(profileId, playlistId, { name: body.name });
+}
+
+/** Deletes the playlist and its items. The titles it referred to stay in the library. The system default list cannot be deleted. */
 export async function deletePlaylist(profileId: string | undefined, playlistId: string): Promise<SuccessResponse> {
 	assertProfileId(profileId);
 	const playlist = await requireOwnedPlaylist(profileId, playlistId);
+	if (playlist.kind === "watchlist") {
+		throw new DomainError("conflict", "The default list cannot be deleted", { code: "playlists.default_not_deletable" });
+	}
 	await playlistsRepository.delete(playlist.id);
 
 	return { success: true };
@@ -102,5 +131,6 @@ export const playlistsService = {
 	get: getPlaylist,
 	create: createPlaylist,
 	rename: renamePlaylist,
+	update: updatePlaylist,
 	remove: deletePlaylist,
 };

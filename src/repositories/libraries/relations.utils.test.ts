@@ -15,12 +15,14 @@ async function seedLibrary() {
 	return library;
 }
 
-test("a read naming no relations answers only the named fields", async () => {
+test("a read naming no relations answers the named fields plus the internal configuration columns", async () => {
 	const library = await seedLibrary();
 
 	const result = toLibraryWithRelations(library, emptyRelations, parseFields({ fields: "id,name" }));
 
-	expect(Object.keys(result).toSorted().join(",")).toBe("id,name");
+	expect(Object.keys(result).toSorted().join(",")).toBe(
+		"artworkPolicy,downloadsPolicy,id,metadataLanguage,metadataRefreshPolicy,metadataStorageMode,name,nfoCaseInsensitive,nfoLookupDepth,recognitionStrategy,scanIgnorePatterns,scanMaxDepth,sidecarFlavor,subtitleStorageMode,trickplayAutoOnRefresh,trickplayStorageMode",
+	);
 	expect(result.id).toBe("lib-1");
 	expect(result.name).toBe("Movies");
 });
@@ -35,6 +37,8 @@ test("a read naming the media count answers the stored aggregate", async () => {
 
 	const result = toLibraryWithRelations(library, relations, parseFields({ fields: "id,totalMediaFiles" }));
 
-	expect(Object.keys(result).toSorted().join(",")).toBe("id,totalMediaFiles");
+	expect(Object.keys(result).toSorted().join(",")).toBe(
+		"artworkPolicy,downloadsPolicy,id,metadataLanguage,metadataRefreshPolicy,metadataStorageMode,nfoCaseInsensitive,nfoLookupDepth,recognitionStrategy,scanIgnorePatterns,scanMaxDepth,sidecarFlavor,subtitleStorageMode,totalMediaFiles,trickplayAutoOnRefresh,trickplayStorageMode",
+	);
 	expect(result.totalMediaFiles).toBe(7);
 });

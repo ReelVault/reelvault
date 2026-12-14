@@ -1,4 +1,11 @@
-import type { CreateMediaFile, FieldsConfig, MediaFileFilters, MediaFileSorting, MediaFileWithRelation } from "@reelvault/sdk/common";
+import type {
+	CreateMediaFile,
+	FieldsConfig,
+	MediaFileConfiguration,
+	MediaFileFilters,
+	MediaFileSorting,
+	MediaFileWithRelation,
+} from "@reelvault/sdk/common";
 import { eq, getTableColumns, inArray, type SQL, type SQLChunk, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -360,10 +367,15 @@ export function relationProjections<F extends string>(fields?: FieldsConfig<F>) 
 }
 
 /** Local videos are movies in the SDK media-file contract. */
-export function toSdkLibraryRelation<T extends { id: string; type?: string }>(
+export function toSdkLibraryRelation<T extends { id: string; type?: string; createdAt?: unknown; updatedAt?: unknown }>(
 	library: T,
-): Omit<T, "type"> & { type: "movies" | "tv_shows" } {
-	return { ...library, type: library.type === "tv_shows" ? "tv_shows" : "movies" };
+): Omit<T, "type" | "createdAt" | "updatedAt"> & { type: "movies" | "tv_shows"; createdAt: string; updatedAt: string } {
+	return {
+		...library,
+		type: library.type === "tv_shows" ? "tv_shows" : "movies",
+		createdAt: toIsoTimestamp(library.createdAt),
+		updatedAt: toIsoTimestamp(library.updatedAt),
+	};
 }
 
 export interface MediaFileRelationsRow {
@@ -382,12 +394,51 @@ const audioStreamKeys = Object.keys(audioStreamColumns);
 const subtitleKeys = Object.keys(subtitleColumns);
 const libraryKeys = Object.keys(libraryTableColumns);
 
+/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
+function toIsoTimestamp(value: unknown): string {
+	if (value instanceof Date) return value.toISOString();
+	if (typeof value === "string") return value;
+
+	return new Date(0).toISOString();
+}
+
+/** The stored file row and its relations fill the SDK media-file DTO: every timestamp serializes to ISO. */
+export interface LocalMediaFileWithRelation extends MediaFileWithRelation, MediaFileConfiguration {
+	defaultVideoHeight: number;
+}
+
+export function toWireMediaFileWithRelations(
+	row: typeof schema.mediaFiles.$inferSelect & LoadedMediaFileRelations,
+): LocalMediaFileWithRelation {
+	return {
+		...row,
+		createdAt: toIsoTimestamp(row.createdAt),
+		updatedAt: toIsoTimestamp(row.updatedAt),
+		subtitles: row.subtitles.map((subtitle) => ({
+			...subtitle,
+			createdAt: toIsoTimestamp(subtitle.createdAt),
+			updatedAt: toIsoTimestamp(subtitle.updatedAt),
+		})),
+		library: {
+			...row.library,
+			createdAt: toIsoTimestamp(row.library.createdAt),
+			updatedAt: toIsoTimestamp(row.library.updatedAt),
+		},
+	};
+}
+
 /** Reads the single-row bundle back into DTO items; `undefined` when the file's library row is gone (logged, like `assembleRelations`). */
 export function parseMediaFileRelations(
 	mediaFile: { id: string; libraryId: string },
 	row: MediaFileRelationsRow,
 ): LoadedMediaFileRelations | undefined {
 	const library = parseJsonRelationObject<MediaFileWithRelation["library"]>(row.library, libraryKeys, libraryRevive);
+	if (library) {
+		for (const key of ["createdAt", "updatedAt"] as const) {
+			const value: unknown = Reflect.get(library, key);
+			if (value instanceof Date) Reflect.set(library, key, value.toISOString());
+		}
+	}
 	if (!library) {
 		logger.warn("Media file references a missing library — omitted from results", {
 			mediaFileId: mediaFile.id,

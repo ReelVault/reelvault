@@ -35,6 +35,25 @@ function legacyRating(p: RequestParts): unknown {
 	return 2;
 }
 
+/** 1.6 reported each bulk download as `{ id, ok, code? }`; 1.7 answers the bulk envelope with `status` per id. */
+async function downloadsBulkReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const bulk = await jsonOf(response);
+	const rows = Array.isArray(bulk.results) ? bulk.results : [];
+	const results: unknown[] = [];
+
+	for (const row of rows) {
+		if (!isRecord(row)) continue;
+		results.push({
+			id: row.id,
+			ok: row.status === "ok",
+			...(typeof row.code === "string" ? { code: row.code } : {}),
+		});
+	}
+
+	return jsonResponse({ results });
+}
+
 /** 1.6 answered the active scans as `{ data: [...] }`; 1.7 puts each scan on its library row (`null` when idle), so only the rows with one answer. */
 async function scanProgressReply(response: Response): Promise<Response> {
 	if (!response.ok) return response;
@@ -131,10 +150,11 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 		}),
 	},
 	{ method: "POST", from: "/me/watch-state/bulk", to: watchStateTarget },
+	// The 1.6 watchlist is the 1.7 system default list; the add answers `{ success }` as it did.
 	{
 		method: "POST",
 		from: "/me/watchlist",
-		to: (p) => ({ method: "PUT", path: `/me/watchlist/${enc(stringField(p.body, "metadataId"))}` }),
+		to: (p) => ({ method: "POST", path: "/me/playlists/default/items", body: { metadataId: stringField(p.body, "metadataId") } }),
 		reply: successReply,
 	},
 	// Playlists are caller-owned, so they live under /me; the deletes and the reorder answered `{ success }`.
@@ -184,7 +204,7 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 		from: "/downloads/auto-delete/preview",
 		to: () => ({ method: "GET", path: "/me/downloads/auto-delete/preview" }),
 	},
-	{ method: "POST", from: "/downloads/bulk", to: downloadsBulkTarget },
+	{ method: "POST", from: "/downloads/bulk", to: downloadsBulkTarget, reply: downloadsBulkReply },
 	// Libraries.
 	{ method: "POST", from: "/libraries/scan", to: () => ({ method: "POST", path: "/libraries/bulk-scan", body: { all: true } }) },
 	{

@@ -1,17 +1,16 @@
 import type {
 	CreatePerson,
 	FieldsQuery,
-	PaginatedResponse,
+	Page,
 	PaginationQuery,
 	PersonFilters,
 	PersonSorting,
-	PersonWithRelations,
 	SelectFields,
 	UpdatePerson,
 } from "@reelvault/sdk/common";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { peopleRepository } from "@/repositories/catalog/people.repository";
+import { type LocalPersonWithRelations, peopleRepository } from "@/repositories/catalog/people.repository";
 import type { ResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { resolvePersonLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { assertFound } from "@/utils/errors/domain.errors";
@@ -20,7 +19,7 @@ import { findFirstProviderResult, invalidateCatalogLists, runBulkItems } from ".
 import { DictionaryCrudService } from "./dictionary-crud.service";
 
 class PeopleService extends DictionaryCrudService<
-	PersonWithRelations,
+	LocalPersonWithRelations,
 	CreatePerson,
 	UpdatePerson,
 	PersonFilters,
@@ -39,7 +38,7 @@ class PeopleService extends DictionaryCrudService<
 	override async getAll<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & PersonFilters & PersonSorting,
 		included?: ReadonlySet<string>,
-	): Promise<PaginatedResponse<SelectFields<PersonWithRelations, F>>> {
+	): Promise<Page<SelectFields<LocalPersonWithRelations, F>>> {
 		return await runSafely(
 			this,
 			"getAll",
@@ -52,7 +51,7 @@ class PeopleService extends DictionaryCrudService<
 		query?: FieldsQuery<F>,
 		_actionContext?: ResourceActionContext,
 		included?: ReadonlySet<string>,
-	): Promise<SelectFields<PersonWithRelations, F>> {
+	): Promise<SelectFields<LocalPersonWithRelations, F>> {
 		return await runSafely(this, "getById", async () => {
 			const item = await peopleRepository.findByIdForRead(
 				id,

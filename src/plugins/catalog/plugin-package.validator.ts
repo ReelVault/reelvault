@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { PluginValidationIssue, PluginValidationResult } from "@reelvault/sdk/common";
+import { type ErrorCode, isErrorCode, type PluginValidationIssue, type PluginValidationResult } from "@reelvault/sdk/common";
 import { validatePluginUiManifest } from "@/plugins/lifecycle/manifest/ui.validator";
 import { installDirection } from "@/plugins/lifecycle/plugin.installer";
 import { loadPluginManifest, resolvePluginEntry, resolvePluginUiSchemas } from "@/plugins/lifecycle/plugin.manifest";
@@ -17,18 +17,24 @@ function issue(
 	code: string,
 	message: string,
 	params?: PluginValidationIssue["params"],
+	fallback: ErrorCode = "validation.failed",
 ): PluginValidationIssue {
-	return { severity, code, message, ...(params ? { params } : {}) };
+	// The SDK issue code is a catalogued ErrorCode; a detailed server code that
+	// is not catalogued yet reports under the caller's catalogued fallback while
+	// its message and params keep the specific finding.
+	const catalogued: ErrorCode = isErrorCode(code) ? code : fallback;
+
+	return { severity, code: catalogued, message, ...(params ? { params } : {}) };
 }
 
 /**
  * A domain error keeps its own code and params, so the report can be translated
  * field by field; any other failure is reported under the fallback code.
  */
-function issueFromError(severity: PluginValidationIssue["severity"], error: unknown, fallbackCode: string): PluginValidationIssue {
-	if (error instanceof DomainError) return issue(severity, error.code, error.message, definedParams(error.params));
+function issueFromError(severity: PluginValidationIssue["severity"], error: unknown, fallbackCode: ErrorCode): PluginValidationIssue {
+	if (error instanceof DomainError) return issue(severity, error.code, error.message, definedParams(error.params), fallbackCode);
 
-	return issue(severity, fallbackCode, errorMessage(error));
+	return issue(severity, fallbackCode, errorMessage(error), undefined, fallbackCode);
 }
 
 /** Result for an archive that could not be unpacked at all. */

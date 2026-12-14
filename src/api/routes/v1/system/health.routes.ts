@@ -30,7 +30,12 @@ export const healthRoutes = new Elysia({
 	.get("/live", () => ({ status: "ok" as const, uptime: process.uptime() }), {
 		rateLimit: routeLimit("health-live", 120),
 		response: { 200: HealthLiveResponseSchema },
-		detail: { description: "Liveness probe: the process is up. Probes no dependency, so it never fails while the server runs." },
+		detail: {
+			operationId: "getHealthLive",
+			summary: "Liveness probe: the process is up",
+			security: [],
+			description: "Liveness probe: the process is up. Probes no dependency, so it never fails while the server runs.",
+		},
 	})
 	.get(
 		"/ready",
@@ -42,7 +47,12 @@ export const healthRoutes = new Elysia({
 		{
 			rateLimit: routeLimit("health-ready", 120),
 			response: { 200: "health.response", 503: "health.response" },
-			detail: { description: "Readiness probe: 200 when the database responds, 503 otherwise. Public and unauthenticated." },
+			detail: {
+				operationId: "getHealthReady",
+				summary: "Readiness probe: 200 when the database responds, 503 otherwise",
+				security: [],
+				description: "Readiness probe: 200 when the database responds, 503 otherwise. Public and unauthenticated.",
+			},
 		},
 	)
 	.get(
@@ -75,6 +85,9 @@ export const healthRoutes = new Elysia({
 				503: "health.response",
 			},
 			detail: {
+				operationId: "getHealth",
+				summary: "Check API health status and subsystem diagnostics",
+				security: [],
 				description: "Check API health status and subsystem diagnostics. Use ?fresh=true (admin only) to bypass cache.",
 			},
 		},

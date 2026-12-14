@@ -1,10 +1,10 @@
-import type { BulkRefreshItem } from "@reelvault/sdk/common";
+import type { BulkItemResult, BulkResult, ErrorCode } from "@reelvault/sdk/common";
 import type { ProviderSeasonResult } from "@reelvault/sdk/plugin";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { clearUniversalSearchNamedCache } from "@/repositories/catalog/universal-search.reader";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { CATALOG_LIST_PATH_PREFIXES, invalidateResponseBodiesForPathPrefixes } from "@/utils/cache/response-body.cache";
-import { errorCodeOf } from "@/utils/errors/domain.errors";
+import { bulkErrorCodeOf } from "@/utils/errors/domain.errors";
 
 /** Maps raw provider entries to the { providerId, externalId } shape used by fetcher APIs. */
 export function mapProviderLinks(providers: ReadonlyArray<{ name: string; externalId: string }>) {
@@ -68,32 +68,34 @@ export function invalidateCatalogLists(): void {
  * Runs one item of a bulk action. A failure becomes the item's code (a domain error keeps its own code), so one
  * bad item never stops the rest of the selection, and no exception text is returned.
  */
-export async function runBulkItem(id: string, refresh: () => Promise<unknown>, fallbackCode: string): Promise<BulkRefreshItem> {
+export async function runBulkItem(id: string, refresh: () => Promise<unknown>, fallbackCode: ErrorCode): Promise<BulkItemResult> {
 	try {
 		await refresh();
 
-		return { id, ok: true };
+		return { id, status: "ok" };
 	} catch (error) {
-		return { id, ok: false, code: errorCodeOf(error, fallbackCode) };
+		return { id, status: "error", code: bulkErrorCodeOf(error, fallbackCode) };
 	}
 }
 
 /**
  * Runs a bulk action over `ids` one after another (order preserved, duplicates
  * dropped): every item reports its own outcome and one failure never stops the
- * rest. Returns the same `{ results }` envelope every bulk endpoint expects.
+ * rest. Returns the shared `BulkResult` envelope every bulk endpoint expects.
  */
 export async function runBulkItems(
 	ids: readonly string[],
 	runOne: (id: string) => Promise<unknown>,
-	fallbackCode: string,
+	fallbackCode: ErrorCode,
 	signal?: AbortSignal,
-): Promise<{ results: BulkRefreshItem[] }> {
-	const results: BulkRefreshItem[] = [];
+): Promise<BulkResult> {
+	const results: BulkItemResult[] = [];
 	for (const id of new Set(ids)) {
 		throwIfAborted(signal);
 		results.push(await runBulkItem(id, () => runOne(id), fallbackCode));
 	}
 
-	return { results };
+	const failed = results.filter((result) => result.status === "error").length;
+
+	return { dryRun: false, summary: { ok: results.length - failed, failed, skipped: 0 }, results };
 }

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
-import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
@@ -15,22 +15,23 @@ import {
 	insertMediaFiles,
 	insertMetadata,
 	insertPlaybackProgress,
+	insertPlaylistItems,
+	insertPlaylists,
 	insertProfiles,
 	insertSeasons,
 	insertUsers,
-	insertWatchlist,
 	selectMediaFiles,
 	selectPlaybackProgress,
+	selectPlaylistItems,
 	selectProfileStreamPrefs,
 	selectWatchedHistory,
-	selectWatchlist,
 	updateMediaFileDuration,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import type { PlaybackProgressUpdateEvent } from "./playback-progress.publisher";
 import { createPlaybackProgressService } from "./playback-progress.service";
 
-// Progress, history, stream prefs, watchlist and profile preferences go through the real
+// Progress, history, stream prefs, lists and profile preferences go through the real
 // repositories against the migrated test database. Stubbed: the realtime publisher (the
 // emitted payload is the assertion), the discover cache clear (only observable through this
 // call), and one smart-play read that fails, to simulate an outage.
@@ -186,20 +187,44 @@ async function seedProgress(
 }
 
 async function seedWatchlist(metadataId: string): Promise<void> {
-	await insertWatchlist(db.client(), { profileId: "profile-1", metadataId });
+	const when = new Date("2026-01-01T00:00:00Z");
+	const [existingPlaylist] = await db
+		.client()
+		.select({ id: schema.playlists.id })
+		.from(schema.playlists)
+		.where(eq(schema.playlists.id, "list-1"));
+	if (!existingPlaylist) {
+		await insertPlaylists(db.client(), {
+			id: "list-1",
+			profileId: "profile-1",
+			kind: "watchlist",
+			name: null,
+			description: null,
+			autoRemoveWatched: false,
+			createdAt: when,
+			updatedAt: when,
+		});
+	}
+	const existing = await selectPlaylistItems(db.client());
+	await insertPlaylistItems(db.client(), {
+		id: `list-1-item-${existing.length}`,
+		playlistId: "list-1",
+		metadataId,
+		position: existing.length,
+		addedAt: when,
+	});
 }
 
-/** Goes through the repository so its per-profile overrides cache is invalidated, as it is in the app. */
+/** The per-list toggle lives on the default list row itself. */
 async function setAutoRemoveWatched(enabled: boolean): Promise<void> {
-	await profilePreferencesRepository.applyUpdate({ profileId: "profile-1", body: { watchlistAutoRemoveWatched: enabled } });
+	await db.client().update(schema.playlists).set({ autoRemoveWatched: enabled }).where(eq(schema.playlists.id, "list-1"));
 }
-
 async function storedProgress() {
 	return await selectPlaybackProgress(db.client());
 }
 
 async function storedWatchlist() {
-	return await selectWatchlist(db.client());
+	return await selectPlaylistItems(db.client());
 }
 
 async function storedEvents() {
@@ -303,7 +328,7 @@ describe("playback progress service: resets and bulk changes", () => {
 		await seedProgress(fileA, { position: 100 });
 		await seedProgress(fileB, { position: 200 });
 
-		const result = await createService().setWatchStateBulk({ mediaFileIds: [fileA, fileB, fileA], watched: false }, "profile-1");
+		const result = await createService().setWatchStateBulk({ ids: [fileA, fileB, fileA], watched: false }, "profile-1");
 
 		expect(result).toEqual({ updated: 2 });
 		expect(await storedProgress()).toEqual([]);
@@ -313,7 +338,7 @@ describe("playback progress service: resets and bulk changes", () => {
 		const fileA = await seedMovie();
 		const fileB = await seedSecondFile(fileA);
 
-		await createService().setWatchStateBulk({ mediaFileIds: [fileA, fileB], watched: true }, "profile-1");
+		await createService().setWatchStateBulk({ ids: [fileA, fileB], watched: true }, "profile-1");
 
 		const rows = await storedProgress();
 		expect(rows).toHaveLength(2);
@@ -332,7 +357,7 @@ describe("playback progress service: resets and bulk changes", () => {
 		const fileB = await seedSecondFile(fileA);
 		await seedProgress(fileA, { position: 100, audioStreamIndex: 2, subtitleId: "sub-pl" });
 
-		await createService().setWatchStateBulk({ mediaFileIds: [fileA, fileB], watched: true }, "profile-1");
+		await createService().setWatchStateBulk({ ids: [fileA, fileB], watched: true }, "profile-1");
 
 		expect(cleared.calls).toEqual([["profile-1"]]);
 
@@ -349,7 +374,7 @@ describe("playback progress service: resets and bulk changes", () => {
 		expect(published.map((event) => event.mediaFileId).toSorted()).toEqual([fileA, fileB].toSorted());
 
 		// A second bulk of already-watched files must not add another play per file.
-		await createService().setWatchStateBulk({ mediaFileIds: [fileA, fileB], watched: true }, "profile-1");
+		await createService().setWatchStateBulk({ ids: [fileA, fileB], watched: true }, "profile-1");
 
 		expect(await selectWatchedHistory(db.client())).toHaveLength(2);
 	});
@@ -358,16 +383,17 @@ describe("playback progress service: resets and bulk changes", () => {
 		const fileA = await seedMovie();
 		await seedProgress(fileA, { position: 100 });
 
-		await expect(
-			createService().setWatchStateBulk({ mediaFileIds: [fileA, "missing-file"], watched: false }, "profile-1"),
-		).rejects.toHaveProperty("code", "entity.not_found");
+		await expect(createService().setWatchStateBulk({ ids: [fileA, "missing-file"], watched: false }, "profile-1")).rejects.toHaveProperty(
+			"code",
+			"entity.not_found",
+		);
 
 		expect(await storedProgress()).toEqual([expect.objectContaining({ mediaFileId: fileA, position: 100 })]);
 	});
 });
 
-describe("playback progress service: watchlist", () => {
-	test("finishing a title takes it off the watchlist when the profile asked for that", async () => {
+describe("playback progress service: auto-remove lists", () => {
+	test("finishing a title takes it off the default list when the list removes watched titles", async () => {
 		const fileId = await seedMovie();
 		await seedWatchlist("meta-1");
 		await setAutoRemoveWatched(true);
@@ -377,7 +403,7 @@ describe("playback progress service: watchlist", () => {
 		expect(await storedWatchlist()).toEqual([]);
 	});
 
-	test("keeps the watchlist when the profile has not asked for removal", async () => {
+	test("keeps the title on the list when its auto-remove toggle is off", async () => {
 		const fileId = await seedMovie();
 		await seedWatchlist("meta-1");
 
@@ -396,7 +422,7 @@ describe("playback progress service: watchlist", () => {
 		expect(await storedWatchlist()).toHaveLength(1);
 	});
 
-	test("removes a series from the watchlist once every episode is watched", async () => {
+	test("removes a series from the default list once every episode is watched", async () => {
 		const [episodeOne, episodeTwo] = await seedSeries();
 		await seedWatchlist("show-1");
 		await setAutoRemoveWatched(true);
@@ -408,14 +434,14 @@ describe("playback progress service: watchlist", () => {
 		expect(await storedWatchlist()).toEqual([]);
 	});
 
-	test("bulk watch removes every finished title from the watchlist when removal is on", async () => {
+	test("bulk watch removes every finished title from auto-remove lists", async () => {
 		const fileA = await seedMovie();
 		const fileB = await seedMovie("meta-2");
 		await seedWatchlist("meta-1");
 		await seedWatchlist("meta-2");
 		await setAutoRemoveWatched(true);
 
-		const result = await createService().setWatchStateBulk({ mediaFileIds: [fileA, fileB], watched: true }, "profile-1");
+		const result = await createService().setWatchStateBulk({ ids: [fileA, fileB], watched: true }, "profile-1");
 
 		expect(result).toEqual({ updated: 2 });
 		expect(await storedWatchlist()).toEqual([]);
@@ -424,12 +450,12 @@ describe("playback progress service: watchlist", () => {
 		expect(progress.find((row) => row.mediaFileId === fileB)).toMatchObject({ completed: true });
 	});
 
-	test("bulk watch keeps a series on the watchlist while one episode is still unwatched", async () => {
+	test("bulk watch keeps a series on the list while one episode is still unwatched", async () => {
 		const [episodeOne] = await seedSeries();
 		await seedWatchlist("show-1");
 		await setAutoRemoveWatched(true);
 
-		await createService().setWatchStateBulk({ mediaFileIds: [episodeOne], watched: true }, "profile-1");
+		await createService().setWatchStateBulk({ ids: [episodeOne], watched: true }, "profile-1");
 
 		expect(await storedWatchlist()).toHaveLength(1);
 		expect(await storedProgress()).toEqual([expect.objectContaining({ mediaFileId: episodeOne, completed: true })]);
@@ -441,16 +467,16 @@ describe("playback progress service: watchlist", () => {
 		await seedWatchlist("show-1");
 		await setAutoRemoveWatched(true);
 
-		await createService().setWatchStateBulk({ mediaFileIds: [episodeTwo], watched: true }, "profile-1");
+		await createService().setWatchStateBulk({ ids: [episodeTwo], watched: true }, "profile-1");
 
 		expect(await storedWatchlist()).toEqual([]);
 	});
 
-	test("bulk watch keeps the watchlist when the profile has not asked for removal", async () => {
+	test("bulk watch keeps the title on the list when its auto-remove toggle is off", async () => {
 		const fileId = await seedMovie();
 		await seedWatchlist("meta-1");
 
-		await createService().setWatchStateBulk({ mediaFileIds: [fileId], watched: true }, "profile-1");
+		await createService().setWatchStateBulk({ ids: [fileId], watched: true }, "profile-1");
 
 		expect(await storedWatchlist()).toHaveLength(1);
 	});
@@ -461,7 +487,7 @@ describe("playback progress service: watchlist", () => {
 		await seedWatchlist("meta-1");
 		await setAutoRemoveWatched(true);
 
-		await createService().setWatchStateBulk({ mediaFileIds: [fileId], watched: true }, "profile-1");
+		await createService().setWatchStateBulk({ ids: [fileId], watched: true }, "profile-1");
 
 		expect(await storedWatchlist()).toHaveLength(1);
 	});
@@ -622,7 +648,7 @@ describe("playback progress service: progress fragment reads", () => {
 });
 
 describe("playback progress service: continue watching wiring", () => {
-	test("forwards the stored pin and the include-dismissed flag to the builder", async () => {
+	test("forwards the stored pin ordering and the include-dismissed flag to the builder", async () => {
 		const fileId = await seedMovie();
 		const dismissedAt = new Date("2026-01-03T04:05:06Z");
 		await seedProgress(fileId, { position: 600, dismissedAt, updatedAt: new Date("2026-01-02T00:00:00Z") });
@@ -633,7 +659,7 @@ describe("playback progress service: continue watching wiring", () => {
 		const { data } = await service.getContinueWatching("profile-1", 12, { includeDismissed: true });
 
 		expect(data).toHaveLength(1);
-		expect(data[0]).toMatchObject({ metadata: { id: "meta-1" }, pinned: true });
+		expect(data[0]).toMatchObject({ metadata: { id: "meta-1" } });
 	});
 });
 
@@ -660,7 +686,7 @@ describe("playback progress service: paused titles", () => {
 		await seedProgress(episodeOne, { position: 300, updatedAt: new Date("2026-01-01T00:00:00Z") });
 		await createService().dismissContinueWatching("show-1", "profile-1");
 
-		await createService().setWatchStateBulk({ mediaFileIds: [episodeOne, episodeTwo], watched: true }, "profile-1");
+		await createService().setWatchStateBulk({ ids: [episodeOne, episodeTwo], watched: true }, "profile-1");
 
 		expect(await pausedTitleIds()).toEqual([]);
 	});
@@ -670,7 +696,7 @@ describe("playback progress service: paused titles", () => {
 		await seedProgress(fileId, { position: 600, updatedAt: new Date("2026-01-01T00:00:00Z") });
 		await createService().dismissContinueWatching("meta-1", "profile-1");
 
-		await createService().setWatchStateBulk({ mediaFileIds: [fileId], watched: true }, "profile-1");
+		await createService().setWatchStateBulk({ ids: [fileId], watched: true }, "profile-1");
 
 		expect(await pausedTitleIds()).toEqual([]);
 	});
@@ -692,7 +718,7 @@ describe("playback progress service: paused titles", () => {
 		await createService().dismissContinueWatching("show-1", "profile-1");
 		expect(await pausedTitleIds()).toEqual(["show-1"]);
 
-		await createService().setWatchStateBulk({ mediaFileIds: [episodeOne, episodeTwo], watched: false }, "profile-1");
+		await createService().setWatchStateBulk({ ids: [episodeOne, episodeTwo], watched: false }, "profile-1");
 
 		expect(await pausedTitleIds()).toEqual([]);
 	});
@@ -715,9 +741,8 @@ describe("playback progress service: smart play batch", () => {
 		}
 	}
 
-	test("batches smart play with watchlist flags and maps per-id repository data", async () => {
+	test("batches smart play and maps per-id repository data", async () => {
 		const fileId = await seedMovie();
-		await seedWatchlist("meta-1");
 
 		const result = await createService().getSmartPlayBatch(["meta-1", "meta-2", "  "], "profile-1");
 
@@ -725,9 +750,8 @@ describe("playback progress service: smart play batch", () => {
 		expect(result.suggestions[0]).toEqual({
 			metadataId: "meta-1",
 			suggestion: { type: "new", mediaFileId: fileId, seriesTitle: "meta-1", year: 2020 },
-			inWatchlist: true,
 		});
-		expect(result.suggestions[1]).toEqual({ metadataId: "meta-2", suggestion: null, inWatchlist: false });
+		expect(result.suggestions[1]).toEqual({ metadataId: "meta-2", suggestion: null });
 	});
 
 	test("reads one preference set alongside the batch statement", async () => {
@@ -746,24 +770,8 @@ describe("playback progress service: smart play batch", () => {
 			{
 				metadataId: "meta-1",
 				suggestion: { type: "new", mediaFileId: fileId, seriesTitle: "meta-1", year: 2020 },
-				inWatchlist: false,
 			},
 		]);
-	});
-
-	test("reads watchlist flags from the batch statement instead of a separate watchlist query", async () => {
-		const fileId = await seedMovie();
-		await seedWatchlist("meta-1");
-		stubs.push(stubMethod(watchlistRepository, "findWatchlistedIds", () => Promise.reject(new Error("watchlist read must not run"))));
-
-		const result = await createService().getSmartPlayBatch(["meta-1", "meta-2"], "profile-1");
-
-		expect(result.suggestions[0]).toEqual({
-			metadataId: "meta-1",
-			suggestion: { type: "new", mediaFileId: fileId, seriesTitle: "meta-1", year: 2020 },
-			inWatchlist: true,
-		});
-		expect(result.suggestions[1]).toEqual({ metadataId: "meta-2", suggestion: null, inWatchlist: false });
 	});
 
 	test("batch smart play answers every one of sixty ids", async () => {
@@ -801,8 +809,8 @@ describe("playback progress service: smart play batch", () => {
 		const result = await createService().getSmartPlayBatch(["meta-1", "meta-2"], "profile-1");
 
 		expect(result.suggestions).toHaveLength(2);
-		expect(result.suggestions[0]).toMatchObject({ metadataId: "meta-1", suggestion: null, inWatchlist: true });
-		expect(result.suggestions[1]).toMatchObject({ metadataId: "meta-2", suggestion: null, inWatchlist: false });
+		expect(result.suggestions[0]).toMatchObject({ metadataId: "meta-1", suggestion: null });
+		expect(result.suggestions[1]).toMatchObject({ metadataId: "meta-2", suggestion: null });
 	});
 });
 

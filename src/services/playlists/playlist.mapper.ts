@@ -6,8 +6,10 @@ export function toPlaylist(row: PlaylistRow, itemCount: number): Playlist {
 	return {
 		id: row.id,
 		name: row.name,
+		kind: row.kind,
 		description: row.description,
 		itemCount,
+		autoRemoveWatched: row.autoRemoveWatched,
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 	};

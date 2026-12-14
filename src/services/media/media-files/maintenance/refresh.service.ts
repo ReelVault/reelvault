@@ -1,5 +1,6 @@
-import type { FieldsQuery, MediaFileWithRelation, SelectFields, UpdateMediaFile } from "@reelvault/sdk/common";
+import type { FieldsQuery, SelectFields, UpdateMediaFile } from "@reelvault/sdk/common";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import type { LocalMediaFileWithRelation } from "@/repositories/media/media-files.utils";
 import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { invalidateCatalogLists, runBulkItems } from "@/services/catalog/catalog.utils";
@@ -15,7 +16,7 @@ export async function update<F extends string>(
 	body: UpdateMediaFile,
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
-): Promise<SelectFields<MediaFileWithRelation, F>> {
+): Promise<SelectFields<LocalMediaFileWithRelation, F>> {
 	return await runSafely(mediaFilesLog, "update", async () => {
 		// awaits: sequential — the before snapshot is read before the update changes the row
 		const before = await mediaRepository.findByIdForRead(mediaFileId, auditBeforeFields(body, query));

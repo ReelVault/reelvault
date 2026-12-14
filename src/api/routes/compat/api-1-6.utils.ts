@@ -373,13 +373,13 @@ export function downloadsBulkTarget(p: RequestParts): Target {
 	const action = bodyField(p.body, "action");
 	const verb = action === "cancel" || action === "retry" ? action : "delete";
 
-	return { method: "POST", path: `/me/downloads/bulk-${verb}`, body: { jobIds: bodyField(p.body, "jobIds") } };
+	return { method: "POST", path: `/me/downloads/bulk-${verb}`, body: { ids: bodyField(p.body, "jobIds") } };
 }
 
 export function watchStateTarget(p: RequestParts): Target {
 	const path = bodyField(p.body, "watched") === true ? "/me/watched-history/bulk-create" : "/me/watched-history/bulk-delete";
 
-	return { method: "POST", path, body: { mediaFileIds: bodyField(p.body, "mediaFileIds") } };
+	return { method: "POST", path, body: { ids: bodyField(p.body, "mediaFileIds") } };
 }
 
 /** `unreadOnly=true` of 1.6 is the 1.7 `read=false` filter. */

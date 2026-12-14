@@ -1,22 +1,15 @@
-import type {
-	CollectionWithRelations,
-	DetailsViewSection,
-	MetadataDetailsViewQuery,
-	MetadataDetailsViewResponse,
-	MetadataPlaybackProgress,
-	MetadataWithRelation,
-	PaginatedResponse,
-	SeasonWithEpisodes,
-} from "@reelvault/sdk/common";
+import type { CollectionWithRelations, MetadataPlaybackProgress, Page } from "@reelvault/sdk/common";
+import type { DetailsViewSection, MetadataDetailsViewQuery, MetadataDetailsViewResponse, SeasonWithEpisodes } from "@reelvault/sdk/compat";
 import { DEFAULT_NEXT_UP_RULES, type EpisodeOrdering, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
+import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
-import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { computePlaybackProgress, computeSmartPlay } from "@/services/playback/progress/playback-progress.aggregator";
@@ -41,6 +34,13 @@ interface DetailsReadSelection {
 	wantSeasons: boolean;
 }
 
+/** Whether the title sits on the profile's system default list. */
+async function isInDefaultList(profileId: string, metadataId: string): Promise<boolean> {
+	const ids = await playlistItemsRepository.findDefaultListIds(profileId, [metadataId]);
+
+	return ids.has(metadataId);
+}
+
 /** All aggregate reads that back the details view, skipped when their section is not requested. */
 async function loadDetailsReads(selection: DetailsReadSelection) {
 	const { metadataId, profileId, isTv, wantUserState, wantSmartPlay, wantFiles } = selection;
@@ -59,15 +59,20 @@ async function loadDetailsReads(selection: DetailsReadSelection) {
 	const needsBundle = wantFiles || wantUserState || wantSmartPlay || isTv;
 	const bundlePromise = needsBundle ? playbackRepository.findMetadataDetailsData(metadataId, profileId) : Promise.resolve(null);
 
-	const [bundle, inWatchlist, ratingRecord] = await Promise.all([
+	let inDefaultListPromise: Promise<boolean> = Promise.resolve(false);
+	if (profileId && wantUserState) {
+		inDefaultListPromise = isInDefaultList(profileId, metadataId);
+	}
+
+	const [bundle, inDefaultList, ratingRecord] = await Promise.all([
 		bundlePromise,
-		profileId && wantUserState ? watchlistRepository.isWatchlisted(profileId, metadataId) : Promise.resolve(false),
+		inDefaultListPromise,
 		profileId && wantUserState ? userRatingsRepository.findByProfileAndMetadata(profileId, metadataId) : Promise.resolve(null),
 	]);
 
 	const gated = gateBundleReads(bundle, selection);
 
-	return { ...gated, inWatchlist, ratingRecord, policies, rules, episodeOrders };
+	return { ...gated, inDefaultList, ratingRecord, policies, rules, episodeOrders };
 }
 
 type DetailsBundle = Awaited<ReturnType<typeof playbackRepository.findMetadataDetailsData>>;
@@ -90,7 +95,7 @@ type DetailsReads = Awaited<ReturnType<typeof loadDetailsReads>>;
 
 /** Grouping and playback derivation shared by the `seasons`, `userState` and `smartPlay` sections. */
 function deriveDetailsProgress(
-	metadata: MetadataWithRelation,
+	metadata: LocalMetadataCard,
 	reads: DetailsReads,
 	profileId: string | undefined,
 	wantUserState: boolean,
@@ -108,7 +113,18 @@ function deriveDetailsProgress(
 	const episodesBySeason = groupBy(enrichedEpisodes, (episode) => episode.seasonId);
 	const seasons: SeasonWithEpisodes[] = reads.seasons.map((season) => ({
 		...season,
-		episodes: orderEpisodes(episodesBySeason.get(season.id) ?? [], episodeOrder),
+		createdAt: season.createdAt.toISOString(),
+		updatedAt: season.updatedAt.toISOString(),
+		episodes: orderEpisodes(episodesBySeason.get(season.id) ?? [], episodeOrder).map((episode) => ({
+			...episode,
+			createdAt: episode.createdAt.toISOString(),
+			updatedAt: episode.updatedAt.toISOString(),
+			mediaFiles: episode.mediaFiles.map((file) => ({
+				...file,
+				createdAt: file.createdAt.toISOString(),
+				updatedAt: file.updatedAt.toISOString(),
+			})),
+		})),
 	}));
 
 	let progress: MetadataPlaybackProgress | null = null;
@@ -138,7 +154,7 @@ function deriveDetailsProgress(
 	return { seasons, progress, smartPlay };
 }
 
-type SimilarRows = PaginatedResponse<MetadataWithRelation>["data"];
+type SimilarRows = Page<LocalMetadataCard>["data"];
 interface RelatedSections {
 	similar?: SimilarRows;
 	collection?: CollectionWithRelations | null;
@@ -147,7 +163,7 @@ type FullDetailsView = (MetadataDetailsViewResponse & { specialsCount: number })
 
 /** `similar` and `collection` are opt-in reads; neither runs for the default view. */
 async function loadRelatedSections(
-	metadata: MetadataWithRelation,
+	metadata: LocalMetadataCard,
 	fields: string | undefined,
 	wants: (section: DetailsViewSection) => boolean,
 	policy: ResolvedProfilePolicy,
@@ -172,7 +188,7 @@ async function loadRelatedSections(
 }
 
 interface AssembleDetailsInput {
-	metadata: MetadataWithRelation;
+	metadata: LocalMetadataCard;
 	reads: DetailsReads;
 	derived: ReturnType<typeof deriveDetailsProgress>;
 	related: RelatedSections;
@@ -190,10 +206,14 @@ function assembleDetailsView(input: AssembleDetailsInput): FullDetailsView {
 
 	const view: FullDetailsView = {
 		metadata: applyFields(metadata, fields),
-		mediaFiles: reads.mediaFiles,
+		mediaFiles: reads.mediaFiles.map((file) => ({
+			...file,
+			createdAt: file.createdAt.toISOString(),
+			updatedAt: file.updatedAt.toISOString(),
+		})),
 		seasons: derived.seasons,
 		userState: {
-			inWatchlist: reads.inWatchlist,
+			inDefaultList: reads.inDefaultList,
 			rating: reads.ratingRecord?.rating ?? null,
 			isWatched: reads.isWatchedRecord,
 			progress: derived.progress,

@@ -1,4 +1,4 @@
-import type { PaginatedResponse } from "@reelvault/sdk/common";
+import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 
 /** The sidecar families ReelVault manages next to library media. */
 export type OrphanSidecarType = "nfo" | "subtitle" | "artwork";
@@ -32,7 +32,7 @@ export interface OrphanSidecarsQuery {
 	sortOrder?: "asc" | "desc" | undefined;
 }
 
-export type OrphanSidecarsPage = PaginatedResponse<OrphanSidecarEntry>;
+export type OrphanSidecarsPage = DefinedPage<OrphanSidecarEntry>;
 
 /** Internal record: absolute paths stay server-side, only the relative path is exposed. */
 export interface OrphanSidecarRecord {

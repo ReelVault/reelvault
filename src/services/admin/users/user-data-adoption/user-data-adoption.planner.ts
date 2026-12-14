@@ -13,12 +13,12 @@ import {
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
+import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profileStreamPrefsRepository } from "@/repositories/users/profiles/profile-stream-prefs.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
-import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 import {
@@ -232,7 +232,7 @@ async function processPagedRow(resolution: AdoptionResolution, row: AdoptionSour
 		return;
 	}
 
-	const existing = await watchlistRepository.isWatchlisted(targetProfileId, target.id);
+	const existing = (await playlistItemsRepository.findDefaultListIds(targetProfileId, [target.id])).has(target.id);
 	if (existing) {
 		resolution.items.push(conflictItem(row.kind, row.sourceId, ADOPTION_CODES.alreadyExists));
 		return;

@@ -39,10 +39,12 @@ test("bulk delete removes each subtitle once and reports a missing one by its co
 	const outcome = await subtitlesService.bulkDelete(["sub-1", "sub-missing", "sub-1", "sub-2"]);
 
 	expect(outcome).toEqual({
+		dryRun: false,
+		summary: { ok: 2, failed: 1, skipped: 0 },
 		results: [
-			{ id: "sub-1", ok: true },
-			{ id: "sub-missing", ok: false, code: "entity.not_found" },
-			{ id: "sub-2", ok: true },
+			{ id: "sub-1", status: "ok" },
+			{ id: "sub-missing", status: "error", code: "entity.not_found" },
+			{ id: "sub-2", status: "ok" },
 		],
 	});
 	expect(await client.select({ id: schema.subtitles.id }).from(schema.subtitles)).toEqual([]);
@@ -56,7 +58,7 @@ test("bulk delete of one subtitle flushes the response cache once", async () => 
 	const epochBefore = responseBodyEpoch();
 	const outcome = await subtitlesService.bulkDelete(["sub-1"]);
 
-	expect(outcome).toEqual({ results: [{ id: "sub-1", ok: true }] });
+	expect(outcome).toEqual({ dryRun: false, summary: { ok: 1, failed: 0, skipped: 0 }, results: [{ id: "sub-1", status: "ok" }] });
 	expect(responseBodyEpoch()).toBe(epochBefore + 1);
 	expect(await client.select({ id: schema.subtitles.id }).from(schema.subtitles)).toEqual([]);
 });
@@ -70,10 +72,12 @@ test("bulk delete reports a failing id mid-bulk and flushes the response cache o
 	const outcome = await subtitlesService.bulkDelete(["sub-1", "sub-missing", "sub-2"]);
 
 	expect(outcome).toEqual({
+		dryRun: false,
+		summary: { ok: 2, failed: 1, skipped: 0 },
 		results: [
-			{ id: "sub-1", ok: true },
-			{ id: "sub-missing", ok: false, code: "entity.not_found" },
-			{ id: "sub-2", ok: true },
+			{ id: "sub-1", status: "ok" },
+			{ id: "sub-missing", status: "error", code: "entity.not_found" },
+			{ id: "sub-2", status: "ok" },
 		],
 	});
 	expect(responseBodyEpoch()).toBe(epochBefore + 1);
@@ -90,9 +94,9 @@ test("bulk delete of 200 subtitles flushes the response cache once and removes e
 	const outcome = await subtitlesService.bulkDelete(ids);
 
 	expect(outcome.results.length).toBe(200);
-	expect(outcome.results.every((result) => result.ok)).toBe(true);
-	expect(outcome.results[0]).toEqual({ id: "sub-1", ok: true });
-	expect(outcome.results[199]).toEqual({ id: "sub-200", ok: true });
+	expect(outcome.results.every((result) => result.status === "ok")).toBe(true);
+	expect(outcome.results[0]).toEqual({ id: "sub-1", status: "ok" });
+	expect(outcome.results[199]).toEqual({ id: "sub-200", status: "ok" });
 	expect(responseBodyEpoch()).toBe(epochBefore + 1);
 	expect(await client.select({ id: schema.subtitles.id }).from(schema.subtitles)).toEqual([]);
 });
@@ -106,9 +110,11 @@ test("bulk delete of only missing subtitles leaves the response cache unflushed"
 	const outcome = await subtitlesService.bulkDelete(["sub-missing-a", "sub-missing-b"]);
 
 	expect(outcome).toEqual({
+		dryRun: false,
+		summary: { ok: 0, failed: 2, skipped: 0 },
 		results: [
-			{ id: "sub-missing-a", ok: false, code: "entity.not_found" },
-			{ id: "sub-missing-b", ok: false, code: "entity.not_found" },
+			{ id: "sub-missing-a", status: "error", code: "entity.not_found" },
+			{ id: "sub-missing-b", status: "error", code: "entity.not_found" },
 		],
 	});
 	expect(responseBodyEpoch()).toBe(epochBefore);
@@ -129,9 +135,11 @@ test("bulk delete removes a source file shared by two subtitles", async () => {
 	const outcome = await subtitlesService.bulkDelete(["sub-1", "sub-2"]);
 
 	expect(outcome).toEqual({
+		dryRun: false,
+		summary: { ok: 2, failed: 0, skipped: 0 },
 		results: [
-			{ id: "sub-1", ok: true },
-			{ id: "sub-2", ok: true },
+			{ id: "sub-1", status: "ok" },
+			{ id: "sub-2", status: "ok" },
 		],
 	});
 	expect(await Bun.file(sharedPath).exists()).toBeFalse();
@@ -161,9 +169,11 @@ test("bulk delete succeeds when the subtitle files are already gone", async () =
 	const outcome = await subtitlesService.bulkDelete(["sub-1", "sub-2"]);
 
 	expect(outcome).toEqual({
+		dryRun: false,
+		summary: { ok: 2, failed: 0, skipped: 0 },
 		results: [
-			{ id: "sub-1", ok: true },
-			{ id: "sub-2", ok: true },
+			{ id: "sub-1", status: "ok" },
+			{ id: "sub-2", status: "ok" },
 		],
 	});
 	expect(await client.select({ id: schema.subtitles.id }).from(schema.subtitles)).toEqual([]);
@@ -186,7 +196,7 @@ test("bulk delete removes the cached rendition of an embedded subtitle without a
 
 	const outcome = await subtitlesService.bulkDelete(["sub-1"]);
 
-	expect(outcome).toEqual({ results: [{ id: "sub-1", ok: true }] });
+	expect(outcome).toEqual({ dryRun: false, summary: { ok: 1, failed: 0, skipped: 0 }, results: [{ id: "sub-1", status: "ok" }] });
 	expect(await Bun.file(vttPath).exists()).toBeFalse();
 	expect(await client.select({ id: schema.subtitles.id }).from(schema.subtitles)).toEqual([]);
 });

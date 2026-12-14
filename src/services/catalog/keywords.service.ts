@@ -1,9 +1,10 @@
-import type { CreateKeyword, Keyword, KeywordFilters, KeywordSorting, UpdateKeyword } from "@reelvault/sdk/common";
+import type { CreateKeyword, KeywordFilters, KeywordSorting, UpdateKeyword } from "@reelvault/sdk/common";
 import { keywordsRepository } from "@/repositories/catalog/keywords.repository";
+import type { WireEntityRow } from "@/repositories/catalog/named-entity-repository.factory";
 import { DictionaryCrudService } from "./dictionary-crud.service";
 
 class KeywordsService extends DictionaryCrudService<
-	Keyword,
+	WireEntityRow<"keywords">,
 	CreateKeyword,
 	UpdateKeyword,
 	KeywordFilters,

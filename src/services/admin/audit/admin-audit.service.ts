@@ -1,13 +1,5 @@
-import type {
-	AdminAuditEntry,
-	AdminAuditOptions,
-	AdminAuditPage,
-	AdminAuditSummary,
-	FieldsQuery,
-	Logger,
-	PaginationQuery,
-} from "@reelvault/sdk/common";
-import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import type { AdminAuditEntry, AdminAuditOptions, AdminAuditSummary, FieldsQuery, Logger, PaginationQuery } from "@reelvault/sdk/common";
+import { createPageResponse, type DefinedPage, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import {
 	type AdminAuditFilters,
@@ -115,7 +107,7 @@ export const adminAuditService = {
 		});
 	},
 
-	async getAll(query: AdminAuditQuery & PaginationQuery): Promise<AdminAuditPage> {
+	async getAll(query: AdminAuditQuery & PaginationQuery): Promise<DefinedPage<AdminAuditEntry>> {
 		return await runSafely(adminAuditService, "getAll", async () => {
 			assertDateRange(query.from, query.to);
 

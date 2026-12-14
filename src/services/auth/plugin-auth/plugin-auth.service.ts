@@ -11,7 +11,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthRepository } from "@/repositories/plugins/plugin-auth.repository";
-import { usersRepository } from "@/repositories/users/users.repository";
+import { type UserRow, usersRepository } from "@/repositories/users/users.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { assertTwoFactorLoginAllowed, toPublicUser } from "@/services/auth/auth.service";
@@ -91,9 +91,19 @@ interface SuccessAuditInput {
 	claims: PluginAuthClaims | undefined;
 }
 
+/** The stored row fills the SDK user DTO: timestamps serialize to ISO at this boundary. */
+function toSdkUser(row: UserRow): User {
+	return {
+		...row,
+		createdAt: row.createdAt.toISOString(),
+		updatedAt: row.updatedAt.toISOString(),
+		banExpires: row.banExpires?.toISOString() ?? null,
+	};
+}
+
 /** A ban without an expiry holds until it is lifted; a timed ban ends once its expiry has passed. */
 function isBlocked(user: User): boolean {
-	return user.banned && (!user.banExpires || user.banExpires.getTime() > Date.now());
+	return user.banned && (!user.banExpires || new Date(user.banExpires).getTime() > Date.now());
 }
 
 /** Scheme + host of a parsed URL — the origin key for schemes whose `URL.origin` is the string "null". */
@@ -390,7 +400,8 @@ export class AuthPluginService {
 			displayName: claims?.displayName,
 			promoteToAdmin: claims?.role === "admin",
 		});
-		const currentUser = (await usersRepository.findById(user.id)) ?? user;
+		const currentRow = await usersRepository.findById(user.id);
+		const currentUser = currentRow ? toSdkUser(currentRow) : user;
 
 		// awaits: sequential — the session is issued before the identity mapping so a failed link does not fail the login; the mapping is stored before the reply so later logins resolve it even if the email changes.
 		const { signedToken, cookies } = await this.sessionIssuer(currentUser.id);
@@ -477,11 +488,15 @@ export class AuthPluginService {
 	private async resolveUser(providerId: string, result: PluginAuthResult): Promise<User | undefined> {
 		if (result.email && result.emailVerified === true) {
 			const byEmail = await usersRepository.findByEmail(normalizeLower(result.email));
-			if (byEmail) return byEmail;
+			if (byEmail) return toSdkUser(byEmail);
 		}
 
 		const mappedUserId = await pluginAuthRepository.findUserId(providerId, result.externalId);
-		if (mappedUserId) return await usersRepository.findById(mappedUserId);
+		if (mappedUserId) {
+			const mapped = await usersRepository.findById(mappedUserId);
+
+			return mapped ? toSdkUser(mapped) : undefined;
+		}
 
 		return undefined;
 	}

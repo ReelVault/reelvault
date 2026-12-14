@@ -10,7 +10,6 @@ import {
 	PlaybackCommandResponseSchema,
 	PlaybackCommandSchema,
 	PlaybackSessionByIdResponseSchema,
-	ProjectedResponseSchema,
 	SessionHdrStatusSchema,
 	SessionQueueResponseSchema,
 	SessionSegmentModesSchema,
@@ -123,6 +122,8 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			},
 			deduplicate: {},
 			detail: {
+				operationId: "getPlaybackSessionsView",
+				summary: "Initial payload for starting playback",
 				description:
 					"Initial payload for starting playback. The core — the media file, its title and the effective preferences — is always returned; `include` adds the named sections (episode, markers, subtitles, progress, nextEpisode, actions, chapters, subtitleDelayMs, segments, segmentModes). An unknown section name answers 400 `validation.invalid_include`.",
 			},
@@ -164,7 +165,11 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 					SessionHdrStatusSchema,
 				]),
 			},
-			detail: { description: "Create one idempotent, profile-owned HLS playback session." },
+			detail: {
+				operationId: "createPlaybackSession",
+				summary: "Create one idempotent, profile-owned HLS playback session",
+				description: "Create one idempotent, profile-owned HLS playback session.",
+			},
 		},
 	)
 	.post(
@@ -190,6 +195,8 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 				200: SwitchPlaybackSessionResponseSchema,
 			},
 			detail: {
+				operationId: "switchPlaybackSession",
+				summary: "Switch a playback session to a new playlist",
 				description:
 					"Replace an active playback session at its current position with a new HLS playlist using the requested quality/audio/subtitle. Controlled by playback.liveSwitchEnabled (changes apply immediately, no restart).",
 			},
@@ -205,7 +212,11 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			params: SessionIdParams,
 			// Binary HLS manifest — handler returns a Response (m3u8 body), not JSON.
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
-			detail: { description: "Get the HLS manifest for an active playback session." },
+			detail: {
+				operationId: "getPlaybackSessionPlaylist",
+				summary: "Get the HLS manifest for an active playback session",
+				description: "Get the HLS manifest for an active playback session.",
+			},
 		},
 	)
 	.get(
@@ -220,7 +231,11 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			params: SessionSegmentParams,
 			// Binary HLS segment — handler returns a Response (fMP4 body), not JSON.
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
-			detail: { description: "Get an HLS fMP4 initialization or media segment." },
+			detail: {
+				operationId: "getPlaybackSessionSegment",
+				summary: "Get an HLS fMP4 initialization or media segment",
+				description: "Get an HLS fMP4 initialization or media segment.",
+			},
 		},
 	)
 	.post(
@@ -245,6 +260,8 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			params: SessionIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 429: "error.response", 200: CastUrlResponseSchema },
 			detail: {
+				operationId: "createPlaybackSessionCastLink",
+				summary: "Mint a time-limited playlist URL that a cast receiver opens without a session cookie",
 				description:
 					"Mint a time-limited playlist URL that a cast receiver opens without a session cookie. Refused with cast.disabled while the cast setting is off.",
 			},
@@ -267,7 +284,11 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			// Server clamps missing/null/non-finite positions into [0, duration].
 			body: t.Object({ position: t.Optional(t.Nullable(t.Number())) }),
 			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: StreamSeekResponseSchema },
-			detail: { description: "Seek the active session to a position; restarts the ffmpeg process when the target is not buffered." },
+			detail: {
+				operationId: "seekPlaybackSession",
+				summary: "Seek the active session to a position; restarts the ffmpeg process when the target is not buffered",
+				description: "Seek the active session to a position; restarts the ffmpeg process when the target is not buffered.",
+			},
 		},
 	)
 	.post(
@@ -289,7 +310,11 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			params: SessionIdParams,
 			body: PlaybackCommandSchema,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: PlaybackCommandResponseSchema },
-			detail: { description: "Send a remote playback command (play, pause, seek, stop, setVolume) to an active session." },
+			detail: {
+				operationId: "createPlaybackSessionCommand",
+				summary: "Send a remote playback command (play, pause, seek, stop, setVolume) to an active session",
+				description: "Send a remote playback command (play, pause, seek, stop, setVolume) to an active session.",
+			},
 		},
 	)
 	.get(
@@ -331,8 +356,10 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		{
 			params: SessionIdParams,
 			query: PlaybackSessionByIdQuerySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: ProjectedResponseSchema(PlaybackSessionByIdResponseSchema) },
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: PlaybackSessionByIdResponseSchema },
 			detail: {
+				operationId: "getPlaybackSession",
+				summary: "Retrieve one playback session as a resource",
 				description:
 					"Retrieve one playback session as a resource. The response is the stored session core by default; `include` adds its transcode progress (`transcode`) or its buffer and segment diagnostics (`diagnostics`), exactly as the standalone routes answer them. An unknown include value answers 400 `validation.invalid_include`. A session of another profile answers the same 404 as a missing session.",
 			},
@@ -348,7 +375,11 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		{
 			params: SessionIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: TranscodeProgressResponseSchema },
-			detail: { description: "How far the server has gotten transcoding/remuxing the file for this session." },
+			detail: {
+				operationId: "getPlaybackSessionTranscodeProgress",
+				summary: "How far the server has gotten transcoding/remuxing the file for this session",
+				description: "How far the server has gotten transcoding/remuxing the file for this session.",
+			},
 		},
 	)
 	.get(
@@ -361,7 +392,11 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		{
 			params: SessionIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: PlaybackDiagnosticsWithColorRangeSchema },
-			detail: { description: "Buffer and segment diagnostics for the active session." },
+			detail: {
+				operationId: "getPlaybackSessionDiagnostics",
+				summary: "Buffer and segment diagnostics for the active session",
+				description: "Buffer and segment diagnostics for the active session.",
+			},
 		},
 	)
 	.post(
@@ -377,6 +412,8 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			body: HeartbeatBodySchema,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: StreamHeartbeatResponseSchema },
 			detail: {
+				operationId: "heartbeatPlaybackSession",
+				summary: "Keep a playback session alive",
 				description: "Keep a playback session alive and report the current position; call it periodically while the player is open.",
 			},
 		},
@@ -394,7 +431,11 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			rateLimit: routeLimit("playback-session-stop", 60),
 			params: SessionIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
-			detail: { description: "Release a playback session without waiting for asynchronous cleanup." },
+			detail: {
+				operationId: "deletePlaybackSession",
+				summary: "Release a playback session without waiting for asynchronous cleanup",
+				description: "Release a playback session without waiting for asynchronous cleanup.",
+			},
 		},
 	);
 

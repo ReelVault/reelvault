@@ -1,10 +1,11 @@
-import type { FieldsQuery, MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
+import type { FieldsQuery } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
@@ -41,7 +42,7 @@ export async function rematch<F extends string>(
 	body: { providerId: string; externalId: string; overwriteLocked?: boolean | undefined },
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
-): Promise<SelectFields<MetadataWithRelation, F>> {
+): Promise<LocalMetadataCard<F>> {
 	return await runSafely(metadataLog, "rematch", async () => {
 		const existing = await metadataRepository.findByIdForRead(metadataId, { fields: "id,type" });
 		assertFound(existing, "Metadata", metadataId);
@@ -118,7 +119,7 @@ export async function linkProvider<F extends string>(
 	body: { providerId: string; externalId: string },
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
-): Promise<SelectFields<MetadataWithRelation, F>> {
+): Promise<LocalMetadataCard<F>> {
 	return await runSafely(metadataLog, "linkProvider", async () => {
 		const existing = await metadataRepository.findByIdForRead(metadataId, { fields: "id,type,providers" });
 		assertFound(existing, "Metadata", metadataId);
@@ -150,7 +151,7 @@ async function updateLinkedProvider<F extends string>(
 		persist: (providerMetadata: ProviderMetadataResult) => Promise<void>;
 		afterInvalidate?: () => void;
 	},
-): Promise<SelectFields<MetadataWithRelation, F>> {
+): Promise<LocalMetadataCard<F>> {
 	const { metadataId, existing, link } = target;
 	const providerMetadata = await providerService.fetchDetailsByProvider(link.providerId, existing.type, link.externalId, {
 		language: await resolveMetadataLanguage(metadataId),

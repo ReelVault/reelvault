@@ -2,16 +2,19 @@
 
 ### Features
 
+- **The watchlist is the default playlist** - Every profile now has one system default list among its playlists, always present and never deletable, and saved titles live there. Existing watchlists are copied over on upgrade, each list can remove watched titles on its own toggle, and the old watchlist routes keep working for 1.6 clients.
 - **A second server instance refuses to start** - Starting ReelVault while another instance is already running now fails immediately, naming the running process, instead of opening the same database and logs. A lock left behind by a crashed process is taken over automatically on the next start.
 - **A profile is core by default** - `GET /me/profiles/:id` returns the profile row and adds each related part only when `include` asks for it.
 - **A user is core by default** - `GET /admin/users/:id` returns the user row and adds its profiles only when `include` asks for them.
 - **A plugin is core by default** - `GET /plugins/:id` returns the plugin row and adds each related part only when `include` asks for it.
+- **Plugins can see the host contract they run under** - A plugin's setup now receives the newest plugin format version this server supports and the list of capabilities it implements, so a plugin can adapt to the server it runs on instead of discovering missing support by failing.
 - **A library is core by default** - `GET /libraries/:id` returns the library row and adds its actions, scan, health or paths only when `include` asks for them.
 - **The library list is core by default** - `GET /libraries` returns each library row and adds its actions, scan, health or paths only when `include` asks for them.
 - **The library scan and health reads are includes** - the global scan-progress and health routes are gone; `GET /libraries?include=scan,health` and `GET /libraries/:id?include=health` answer the same data, and the old paths stay served for 1.6 clients.
 - **A media file is core by default** - `GET /media-files/:id` and each `GET /media-files` row return the file row and add its streams, artifacts, chapters, state or actions only when `include` asks for them.
 - **A collection is core by default** - `GET /collections/:id` returns the collection row and adds each related part only when `include` asks for it.
 - **A season is core by default** - `GET /seasons/:id` returns the season row and adds each related part only when `include` asks for it.
+- **A season can carry its watch progress** - `GET /seasons` and `GET /seasons/:id` add each season's `progress` (the watched and total countable episodes, with the percent null when none) only when `include=progress` is asked for.
 - **A title is core by default** - `GET /metadata/:id` returns the core row and each relation only when its `include` value asks for it, from watch state and actions to images, genres, companies, keywords, cast, collection, seasons, media files, similar titles and external ids.
 - **An episode is core by default** - `GET /episodes/:id` returns the episode row and adds its media files, watch state or actions only when `include` asks for them.
 - **A person is core by default** - `GET /people/:id` returns the person row and adds the image only when `include` asks for it.
@@ -141,6 +144,7 @@
 
 ### Fixes
 
+- **The OpenAPI document names every operation** — every route now carries an explicit operation id and summary, public routes are documented as needing no session instead of a cookie, every tag is declared, and the published spec is pinned by a snapshot test so changes to it are deliberate.
 - **A library folder that stops answering no longer hangs startup or adoption** — trickplay and subtitle sidecar manifests are now read with a deadline, so an unavailable library directory is skipped instead of blocking boot and subtitle extraction.
 - **Revoking an API key also ends its playback** — streams and cast links started under the key stop at once instead of playing to the end of the link, while the owner's signed-in streams keep playing.
 - **Rotating an API key also ends its playback under the old secret** — streams and cast links started before the rotation stop at once instead of playing to the end of the link, while the owner's signed-in streams keep playing.

@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
@@ -10,9 +10,11 @@ import { profilePreferencesRepository } from "@/repositories/users/profiles/prof
 import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { workerService } from "@/workers/worker.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import {
 	insertCollections,
 	insertCompanies,
+	insertDefaultList,
 	insertEpisodes,
 	insertGenres,
 	insertKeywords,
@@ -28,15 +30,22 @@ import {
 	insertProviders,
 	insertSeasons,
 	insertUsers,
-	insertWatchlist,
 } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { metadataRoutes } from "./metadata.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(metadataRoutes).use(meSeriesRoutes).use(episodeNeighborsRoutes);
 const { client, sqlite } = useTestDatabase();
+const stubs: MethodStub[] = [];
+
+function signIn(userId = "user-1", role = "user"): void {
+	stubs.push(stubSignedInSession(userId, role));
+}
 
 afterAll(() => clearRateLimitBuckets());
+afterEach(() => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+});
 
 beforeEach(async () => {
 	clearRateLimitBuckets();
@@ -71,7 +80,7 @@ function upNextRequest(metadataId: string, query = ""): Request {
 }
 
 test("POST /metadata answers 201 with the created title", async () => {
-	stubSignedInSession("user-1", "admin");
+	signIn("user-1", "admin");
 
 	const response = await app.handle(
 		new Request("http://localhost/metadata", {
@@ -86,7 +95,7 @@ test("POST /metadata answers 201 with the created title", async () => {
 });
 
 test("the metadata list refuses the profile-scoped lastWatchedAt sort", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(
 		new Request("http://localhost/metadata?sortBy=lastWatchedAt", {
@@ -141,20 +150,20 @@ async function seedSimilarShowImages(): Promise<void> {
 }
 
 test("the metadata list adds the profile's watch state to the requested rows with include=state", async () => {
-	stubSignedInSession("user-1");
-	await insertWatchlist(client(), { profileId: "profile-1", metadataId: "show-1" });
+	signIn();
+	await insertDefaultList(client(), { profileId: "profile-1", metadataId: "show-1" });
 
 	const response = await app.handle(listRequest("metadataIds=show-1&fields=id&include=state"));
 
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as {
-		data: Array<{ id: string; state?: { inWatchlist: boolean; status: string; progressPercent: number | null } }>;
+		data: Array<{ id: string; state?: { inDefaultList: boolean; status: string; progressPercent: number | null } }>;
 	};
-	expect(body.data[0]).toMatchObject({ id: "show-1", state: { inWatchlist: true, status: "unwatched", progressPercent: null } });
+	expect(body.data[0]).toMatchObject({ id: "show-1", state: { inDefaultList: true, status: "unwatched", progressPercent: null } });
 });
 
 test("the metadata list leaves state out unless it is asked for", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await refreshMediaSummaries(["show-1"]);
 
 	const response = await app.handle(listRequest("metadataIds=show-1&fields=id"));
@@ -165,7 +174,7 @@ test("the metadata list leaves state out unless it is asked for", async () => {
 });
 
 test("the metadata list refuses an unknown include name", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(listRequest("include=secrets"));
 
@@ -174,23 +183,23 @@ test("the metadata list refuses an unknown include name", async () => {
 });
 
 test("the similar list adds the profile's watch state with include=state", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedSimilarShow();
-	await insertWatchlist(client(), { profileId: "profile-1", metadataId: "show-2" });
+	await insertDefaultList(client(), { profileId: "profile-1", metadataId: "show-2" });
 
 	const response = await app.handle(similarRequest("?fields=id,title&include=state"));
 
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as {
-		data: Array<{ id: string; title: string; state?: { inWatchlist: boolean; status: string; progressPercent: number | null } }>;
+		data: Array<{ id: string; title: string; state?: { inDefaultList: boolean; status: string; progressPercent: number | null } }>;
 	};
 	expect(body.data.map((row) => row.id)).toEqual(["show-2"]);
 	expect(body.data[0]?.title).toBe("Other Show");
-	expect(body.data[0]?.state).toEqual({ inWatchlist: true, status: "unwatched", progressPercent: null });
+	expect(body.data[0]?.state).toEqual({ inDefaultList: true, status: "unwatched", progressPercent: null });
 });
 
 test("the similar list leaves state out unless it is asked for", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedSimilarShow();
 
 	const response = await app.handle(similarRequest());
@@ -203,7 +212,7 @@ test("the similar list leaves state out unless it is asked for", async () => {
 });
 
 test("the similar list keeps only the requested image kinds", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedSimilarShow();
 	await seedSimilarShowImages();
 
@@ -220,7 +229,7 @@ test("the similar list keeps only the requested image kinds", async () => {
 });
 
 test("the similar list refuses an unknown image kind", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedSimilarShow();
 
 	const response = await app.handle(similarRequest("?imageTypes=banner"));
@@ -236,23 +245,23 @@ function titleRequest(query: string): Request {
 }
 
 test("a single title carries the profile's watch state when state is requested", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(titleRequest("fields=id&include=state"));
 
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as {
 		id: string;
-		state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
+		state?: { inDefaultList: boolean; status: string; progressPercent: number | null };
 	};
 	expect(body.id).toBe("show-1");
-	expect(body.state?.inWatchlist).toBe(false);
+	expect(body.state?.inDefaultList).toBe(false);
 	expect(body.state?.status).toBe("unwatched");
 	expect(body.state?.progressPercent).toBeNull();
 });
 
 test("a single title leaves state out unless it is asked for", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(titleRequest("fields=id"));
 
@@ -263,7 +272,7 @@ test("a single title leaves state out unless it is asked for", async () => {
 });
 
 test("a single title carries the actions the caller may run when actions is requested", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(titleRequest("fields=id&include=actions"));
 
@@ -274,7 +283,7 @@ test("a single title carries the actions the caller may run when actions is requ
 });
 
 test("a single title leaves actions out unless it is asked for", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(titleRequest("fields=id"));
 
@@ -285,18 +294,18 @@ test("a single title leaves actions out unless it is asked for", async () => {
 });
 
 test("a single title carries watch state and actions when both are requested", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(titleRequest("fields=id&include=state,actions"));
 
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as {
 		id: string;
-		state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
+		state?: { inDefaultList: boolean; status: string; progressPercent: number | null };
 		actions?: { play: { allowed: boolean } };
 	};
 	expect(body.id).toBe("show-1");
-	expect(body.state?.inWatchlist).toBe(false);
+	expect(body.state?.inDefaultList).toBe(false);
 	expect(body.state?.status).toBe("unwatched");
 	expect(body.state?.progressPercent).toBeNull();
 	expect(body.actions?.play).toEqual({ allowed: true });
@@ -323,7 +332,7 @@ async function seedTitleRelations(): Promise<void> {
 }
 
 test("a single title answers with only its core fields by default", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedTitleRelations();
 
 	const response = await app.handle(titleRequest(""));
@@ -332,25 +341,16 @@ test("a single title answers with only its core fields by default", async () => 
 	const body = (await response.json()) as Record<string, unknown>;
 	expect(body.title).toBe("Show");
 	expect(Object.keys(body).toSorted()).toEqual([
-		"budget",
 		"contentRating",
 		"createdAt",
-		"hasMissingTranslation",
 		"id",
 		"latestMediaCreatedAt",
-		"matchScore",
 		"newContent",
-		"numberingMode",
 		"originCountry",
 		"originalTitle",
 		"overview",
-		"popularity",
-		"primaryProviderId",
 		"releaseDate",
-		"revenue",
 		"runtimeSeconds",
-		"sortTitle",
-		"stableKey",
 		"status",
 		"tagline",
 		"title",
@@ -360,7 +360,7 @@ test("a single title answers with only its core fields by default", async () => 
 });
 
 test("the metadata list answers with only the core fields by default", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedTitleRelations();
 
 	const response = await app.handle(listRequest("metadataIds=show-1"));
@@ -369,25 +369,16 @@ test("the metadata list answers with only the core fields by default", async () 
 	const body = (await response.json()) as { data: Array<Record<string, unknown>> };
 	expect(body.data[0]?.title).toBe("Show");
 	expect(Object.keys(body.data[0] ?? {}).toSorted()).toEqual([
-		"budget",
 		"contentRating",
 		"createdAt",
-		"hasMissingTranslation",
 		"id",
 		"latestMediaCreatedAt",
-		"matchScore",
 		"newContent",
-		"numberingMode",
 		"originCountry",
 		"originalTitle",
 		"overview",
-		"popularity",
-		"primaryProviderId",
 		"releaseDate",
-		"revenue",
 		"runtimeSeconds",
-		"sortTitle",
-		"stableKey",
 		"status",
 		"tagline",
 		"title",
@@ -397,22 +388,22 @@ test("the metadata list answers with only the core fields by default", async () 
 });
 
 test("the metadata list adds only the images fragment when images is requested", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedTitleRelations();
 
 	const response = await app.handle(listRequest("metadataIds=show-1&include=images"));
 
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as {
-		data: Array<{ images?: Array<{ imageType: string; data: { localPath: string } | null }> }>;
+		data: Array<{ images?: Array<{ imageType: string; data: { id: string } | null }> }>;
 	};
 	expect(body.data[0]?.images?.map((image) => image.imageType)).toEqual(["poster"]);
-	expect(body.data[0]?.images?.map((image) => image.data?.localPath)).toEqual(["/img/poster.jpg"]);
+	expect(body.data[0]?.images?.map((image) => image.data?.id)).toEqual(["img-poster"]);
 	expect(body.data[0]).not.toHaveProperty("genres");
 });
 
 test("the metadata list adds only the genres fragment when genres is requested", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedTitleRelations();
 
 	const response = await app.handle(listRequest("metadataIds=show-1&include=genres"));
@@ -424,7 +415,7 @@ test("the metadata list adds only the genres fragment when genres is requested",
 });
 
 test("the metadata list adds the caller's actions when actions is requested", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedTitleRelations();
 
 	const response = await app.handle(listRequest("metadataIds=show-1&include=actions"));
@@ -437,7 +428,7 @@ test("the metadata list adds the caller's actions when actions is requested", as
 });
 
 test("a single title adds only the attribute group its include value names", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedTitleRelations();
 
 	const genres = (await (await app.handle(titleRequest("include=genres"))).json()) as {
@@ -465,14 +456,14 @@ test("a single title adds only the attribute group its include value names", asy
 	expect(cast.cast?.map((credit) => ({ role: credit.role, character: credit.character }))).toEqual([{ role: "Lead", character: "Hero" }]);
 
 	const images = (await (await app.handle(titleRequest("include=images"))).json()) as {
-		images?: Array<{ imageType: string; data: { localPath: string } | null }>;
+		images?: Array<{ imageType: string; data: { id: string } | null }>;
 	};
 	expect(images.images?.map((image) => image.imageType)).toEqual(["poster"]);
-	expect(images.images?.map((image) => image.data?.localPath)).toEqual(["/img/poster.jpg"]);
+	expect(images.images?.map((image) => image.data?.id)).toEqual(["img-poster"]);
 });
 
 test("a single title adds its collection, seasons, media files, similar titles and external ids when requested", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedTitleRelations();
 	await insertMetadata(client(), { id: "show-2", stableKey: "show-2", title: "Other Show", type: "tv_show", releaseDate: "2026-01-01" });
 	await client().insert(schema.metadataGenres).values({ metadataId: "show-2", genreId: "genre-drama" });
@@ -547,7 +538,7 @@ function countedShowRequest(id: string): Request {
 }
 
 test("a single title reports no further page for exactly one page of seasons and media files", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedCountedShow("show-page", 20, 20);
 
 	const response = await app.handle(countedShowRequest("show-page"));
@@ -568,7 +559,7 @@ test("a single title reports no further page for exactly one page of seasons and
 });
 
 test("a single title reports a further page when one season and media file pass the first page", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedCountedShow("show-over", 21, 21);
 
 	const response = await app.handle(countedShowRequest("show-over"));
@@ -589,7 +580,7 @@ test("a single title reports a further page when one season and media file pass 
 });
 
 test("a single title projects its core with fields and still carries the requested group", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedTitleRelations();
 
 	const response = await app.handle(titleRequest("fields=id,title&include=genres"));
@@ -634,15 +625,15 @@ function movieTitleRequest(id: string, profileId = "profile-1"): Request {
 }
 
 const MANAGEMENT_DENIED = {
-	edit: { allowed: false, reason: "permission.denied" },
-	delete: { allowed: false, reason: "permission.denied" },
-	refresh: { allowed: false, reason: "permission.denied" },
-	identify: { allowed: false, reason: "permission.denied" },
-	manage: { allowed: false, reason: "permission.denied" },
+	edit: { allowed: false, code: "permission.denied" },
+	delete: { allowed: false, code: "permission.denied" },
+	refresh: { allowed: false, code: "permission.denied" },
+	identify: { allowed: false, code: "permission.denied" },
+	manage: { allowed: false, code: "permission.denied" },
 };
 
 test("a single title without media files refuses playback and download in its actions", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedMovieTitleActions("movie-none", []);
 
 	const response = await app.handle(movieTitleRequest("movie-none"));
@@ -651,14 +642,14 @@ test("a single title without media files refuses playback and download in its ac
 	const body = (await response.json()) as { id: string; actions?: unknown };
 	expect(body.id).toBe("movie-none");
 	expect(body.actions).toEqual({
-		play: { allowed: false, reason: "play.no_files" },
-		download: { allowed: false, reason: "download.no_files" },
+		play: { allowed: false, code: "play.no_files" },
+		download: { allowed: false, code: "download.no_files" },
 		...MANAGEMENT_DENIED,
 	});
 });
 
 test("a single title with one disabled file reports its actions as unavailable", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedMovieTitleActions("movie-one-disabled", [false]);
 
 	const response = await app.handle(movieTitleRequest("movie-one-disabled"));
@@ -667,14 +658,14 @@ test("a single title with one disabled file reports its actions as unavailable",
 	const body = (await response.json()) as { id: string; actions?: unknown };
 	expect(body.id).toBe("movie-one-disabled");
 	expect(body.actions).toEqual({
-		play: { allowed: false, reason: "play.unavailable" },
-		download: { allowed: false, reason: "download.unavailable" },
+		play: { allowed: false, code: "play.unavailable" },
+		download: { allowed: false, code: "download.unavailable" },
 		...MANAGEMENT_DENIED,
 	});
 });
 
 test("a single title with many files and one enabled allows playback and download in its actions", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedMovieTitleActions(
 		"movie-mixed",
 		Array.from({ length: 12 }, (_, index) => index === 11),
@@ -693,7 +684,7 @@ test("a single title with many files and one enabled allows playback and downloa
 });
 
 test("a single title with every file disabled reports its actions as unavailable", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedMovieTitleActions("movie-all-disabled", [false, false, false, false]);
 
 	const response = await app.handle(movieTitleRequest("movie-all-disabled"));
@@ -702,14 +693,14 @@ test("a single title with every file disabled reports its actions as unavailable
 	const body = (await response.json()) as { id: string; actions?: unknown };
 	expect(body.id).toBe("movie-all-disabled");
 	expect(body.actions).toEqual({
-		play: { allowed: false, reason: "play.unavailable" },
-		download: { allowed: false, reason: "download.unavailable" },
+		play: { allowed: false, code: "play.unavailable" },
+		download: { allowed: false, code: "download.unavailable" },
 		...MANAGEMENT_DENIED,
 	});
 });
 
 test("the metadata list reports each title's actions from its own files when actions is requested", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await seedMovieTitleActions("list-none", []);
 	await seedMovieTitleActions("list-one-disabled", [false]);
 	await seedMovieTitleActions("list-mixed", [true, false]);
@@ -721,13 +712,13 @@ test("the metadata list reports each title's actions from its own files when act
 	const actionsById = Object.fromEntries(body.data.map((row) => [row.id, row.actions]));
 	expect(actionsById).toEqual({
 		"list-none": {
-			play: { allowed: false, reason: "play.no_files" },
-			download: { allowed: false, reason: "download.no_files" },
+			play: { allowed: false, code: "play.no_files" },
+			download: { allowed: false, code: "download.no_files" },
 			...MANAGEMENT_DENIED,
 		},
 		"list-one-disabled": {
-			play: { allowed: false, reason: "play.unavailable" },
-			download: { allowed: false, reason: "download.unavailable" },
+			play: { allowed: false, code: "play.unavailable" },
+			download: { allowed: false, code: "download.unavailable" },
 			...MANAGEMENT_DENIED,
 		},
 		"list-mixed": {
@@ -739,7 +730,7 @@ test("the metadata list reports each title's actions from its own files when act
 });
 
 test("a single title refuses playback and download in its actions until a profile is selected", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(
 		new Request("http://localhost/metadata/show-1?fields=id&include=actions", {
@@ -750,28 +741,28 @@ test("a single title refuses playback and download in its actions until a profil
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as { id: string; actions?: unknown };
 	expect(body.actions).toEqual({
-		play: { allowed: false, reason: "play.profile_required" },
-		download: { allowed: false, reason: "download.profile_required" },
+		play: { allowed: false, code: "play.profile_required" },
+		download: { allowed: false, code: "download.profile_required" },
 		...MANAGEMENT_DENIED,
 	});
 });
 
 test("a single title refuses playback and download in its actions for an unknown profile", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(movieTitleRequest("show-1", "profile-missing"));
 
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as { id: string; actions?: unknown };
 	expect(body.actions).toEqual({
-		play: { allowed: false, reason: "play.profile_required" },
-		download: { allowed: false, reason: "download.profile_required" },
+		play: { allowed: false, code: "play.profile_required" },
+		download: { allowed: false, code: "download.profile_required" },
 		...MANAGEMENT_DENIED,
 	});
 });
 
 test("a single title above the profile ceiling stays not found with include=actions", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await insertProfilePolicies(client(), {
 		id: "policy-kids",
 		name: "Kids",
@@ -796,7 +787,7 @@ test("a single title above the profile ceiling stays not found with include=acti
 });
 
 test("a single title refuses an unknown include name", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(titleRequest("include=secrets"));
 
@@ -805,7 +796,7 @@ test("a single title refuses an unknown include name", async () => {
 });
 
 test("the metadata list accepts the indexed runtime and castOrder sorts", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	for (const sortBy of ["runtime", "castOrder"]) {
 		const response = await app.handle(
@@ -819,7 +810,7 @@ test("the metadata list accepts the indexed runtime and castOrder sorts", async 
 });
 
 test("up-next answers with a data envelope of effective-order episodes", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(upNextRequest("show-1"));
 
@@ -831,7 +822,7 @@ test("up-next answers with a data envelope of effective-order episodes", async (
 });
 
 test("up-next clamps an out-of-range limit to the 3–5 window", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const small = await app.handle(upNextRequest("show-1", "?limit=1"));
 	const large = await app.handle(upNextRequest("show-1", "?limit=99"));
@@ -841,7 +832,7 @@ test("up-next clamps an out-of-range limit to the 3–5 window", async () => {
 });
 
 test("up-next reports a missing title with the entity not-found code", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(upNextRequest("show-missing"));
 
@@ -850,7 +841,7 @@ test("up-next reports a missing title with the entity not-found code", async () 
 });
 
 test("up-next is limited to 30 requests per minute", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	for (let index = 0; index < 30; index++) await app.handle(upNextRequest("show-1"));
 
 	const response = await app.handle(upNextRequest("show-1"));
@@ -866,7 +857,7 @@ function neighborsRequest(episodeId: string): Request {
 }
 
 test("neighbors answers with the previous and next episode of the requested one", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(neighborsRequest("e-3"));
 
@@ -880,7 +871,7 @@ test("neighbors answers with the previous and next episode of the requested one"
 });
 
 test("neighbors refuses an unknown episode", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(neighborsRequest("e-foreign"));
 
@@ -889,7 +880,7 @@ test("neighbors refuses an unknown episode", async () => {
 });
 
 test("neighbors is limited to 30 requests per minute", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	for (let index = 0; index < 30; index++) await app.handle(neighborsRequest("e-2"));
 
 	const response = await app.handle(neighborsRequest("e-2"));
@@ -905,7 +896,7 @@ function progressRequest(metadataId: string): Request {
 }
 
 test("progress answers with watched and total counts and the next episode", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(progressRequest("show-1"));
 
@@ -921,7 +912,7 @@ test("progress answers with watched and total counts and the next episode", asyn
 });
 
 test("progress refuses an unknown title with the entity not-found code", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(progressRequest("show-missing"));
 
@@ -930,7 +921,7 @@ test("progress refuses an unknown title with the entity not-found code", async (
 });
 
 test("progress is limited to 30 requests per minute", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	for (let index = 0; index < 30; index++) await app.handle(progressRequest("show-1"));
 
 	const response = await app.handle(progressRequest("show-1"));
@@ -940,7 +931,7 @@ test("progress is limited to 30 requests per minute", async () => {
 });
 
 test("list route narrows titles by SDK resolution and stream-language filters", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await insertLibraries(client(), { id: "lib-movies", name: "Movies", type: "movies" });
 	await insertMetadata(client(), [
 		{
@@ -1013,7 +1004,7 @@ test("list route narrows titles by SDK resolution and stream-language filters", 
 });
 
 test("similar answers 404 for an unknown title", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(
 		new Request("http://localhost/metadata/00000000-0000-4000-8000-000000000000/similar", {
@@ -1032,7 +1023,7 @@ test("similar answers 404 for an unknown title", async () => {
  * request proves the rejected one built no SQL — not even a count or group read.
  */
 test("GET /v1/metadata accepts the exact offset ceiling and refuses one row past it without querying", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	const request = (search: string): Promise<Response> =>
 		app.handle(
 			new Request(`http://localhost/metadata?${search}`, {
@@ -1069,7 +1060,7 @@ function refreshRequest(scope: string): Request {
 }
 
 test("a full title refresh queues one operation and answers 202 with its id", async () => {
-	stubSignedInSession("user-1", "admin");
+	signIn("user-1", "admin");
 	workerService.registry.register(metadataRefreshWorker);
 	try {
 		const response = await app.handle(refreshRequest("all"));
@@ -1085,7 +1076,7 @@ test("a full title refresh queues one operation and answers 202 with its id", as
 });
 
 test("an artwork-only title refresh queues one operation and answers 202 with its id", async () => {
-	stubSignedInSession("user-1", "admin");
+	signIn("user-1", "admin");
 	workerService.registry.register(metadataRefreshWorker);
 	try {
 		const response = await app.handle(refreshRequest("images"));
@@ -1101,7 +1092,7 @@ test("an artwork-only title refresh queues one operation and answers 202 with it
 });
 
 test("a title refresh refuses an unknown scope", async () => {
-	stubSignedInSession("user-1", "admin");
+	signIn("user-1", "admin");
 
 	const response = await app.handle(refreshRequest("everything"));
 
@@ -1110,7 +1101,7 @@ test("a title refresh refuses an unknown scope", async () => {
 });
 
 test("a split dry run previews from the top-level metadata route", async () => {
-	stubSignedInSession("user-1", "admin");
+	signIn("user-1", "admin");
 	// Two libraries, one movie file each: the split has two groups to report.
 	await insertMetadata(client(), { id: "movie-1", stableKey: "movie-1", title: "Movie", type: "movie", releaseDate: "2020-01-01" });
 	await insertMovies(client(), { id: "movie-row-1", stableKey: "movie-1", metadataId: "movie-1" });
@@ -1133,7 +1124,7 @@ test("a split dry run previews from the top-level metadata route", async () => {
 });
 
 test("a non-admin is refused a metadata split", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(
 		new Request("http://localhost/metadata/show-1/split", {
@@ -1147,7 +1138,7 @@ test("a non-admin is refused a metadata split", async () => {
 });
 
 test("a merge dry run previews from the top-level metadata route", async () => {
-	stubSignedInSession("user-1", "admin");
+	signIn("user-1", "admin");
 	await insertMetadata(client(), [
 		{ id: "dup-1", stableKey: "dup-1", title: "Film", type: "movie", releaseDate: "2020-01-01" },
 		{ id: "dup-2", stableKey: "dup-2", title: "Film (duplicate)", type: "movie", releaseDate: "2020-01-01" },
@@ -1176,7 +1167,7 @@ test("a merge dry run previews from the top-level metadata route", async () => {
 
 test("provider linking moved to /metadata/:id/provider-links", async () => {
 	// An explicit viewer session keeps this independent of the stubs earlier tests leave installed.
-	stubSignedInSession("user-1");
+	signIn();
 	const headers = { authorization: "Bearer test", "content-type": "application/json" };
 	const body = JSON.stringify({ providerId: "tmdb", externalId: "1" });
 	const renamed = await app.handle(new Request("http://localhost/metadata/show-1/provider-links", { method: "POST", headers, body }));
@@ -1187,7 +1178,7 @@ test("provider linking moved to /metadata/:id/provider-links", async () => {
 });
 
 test("a single title carries crew, rating and collections when they are requested", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 	await insertCollections(client(), { id: "collection-1", stableKey: "collection-1", name: "Shelf" });
 	await client().insert(schema.metadataCollections).values({ metadataId: "show-1", collectionId: "collection-1", sortOrder: 0 });
 
@@ -1207,7 +1198,7 @@ test("a single title carries crew, rating and collections when they are requeste
 });
 
 test("a single title leaves crew, rating and collections out unless they are asked for", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(titleRequest("fields=id"));
 	const body = (await response.json()) as Record<string, unknown>;
@@ -1219,7 +1210,7 @@ test("a single title leaves crew, rating and collections out unless they are ask
 });
 
 test("the metadata list carries the rating when include=rating asks for it", async () => {
-	stubSignedInSession("user-1");
+	signIn();
 
 	const response = await app.handle(listRequest("metadataIds=show-1&include=rating"));
 	const body = (await response.json()) as { data: Array<{ id: string; rating?: { avgScore: number; scores: unknown[] } }> };

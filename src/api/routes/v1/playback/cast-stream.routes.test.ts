@@ -108,7 +108,7 @@ test("the stream-access policy still refuses a cast playlist for media it denies
 	const response = await app.handle(new Request(`http://localhost/playback-sessions/session-1/cast/${castLinkFor()}/playlist`));
 
 	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "stream.region_blocked" });
+	expect(await response.json()).toMatchObject({ code: "forbidden" });
 });
 
 test("a cast link no longer opens a session that has ended", async () => {

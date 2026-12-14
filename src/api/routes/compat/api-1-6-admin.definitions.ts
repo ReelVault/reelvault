@@ -52,6 +52,49 @@ async function refreshMetadataLegacy(request: Request, parts: RequestParts, disp
 	return jsonResponse({ success: true, operationId: task.operationId, status: "pending" }, 202);
 }
 
+/** 1.6 reported each bulk plugin toggle as `{ pluginId, ok, error?, errorCode? }`; 1.7 answers the bulk envelope with `status` per id. */
+async function pluginsBulkReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const bulk = await jsonOf(response);
+	const rows = Array.isArray(bulk.results) ? bulk.results : [];
+	const results: unknown[] = [];
+
+	for (const row of rows) {
+		if (!isRecord(row)) continue;
+		results.push({
+			pluginId: row.id,
+			ok: row.status === "ok",
+			...(typeof row.error === "string" ? { error: row.error } : {}),
+			...(typeof row.code === "string" ? { errorCode: row.code } : {}),
+		});
+	}
+
+	return jsonResponse({ results });
+}
+
+/** 1.6 reported each revoked user as `revoked`/`would_revoke`/`skipped`; 1.7 answers the bulk envelope with `ok`/`wouldApply`/`error`/`skipped`. */
+async function revokeSessionsReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const bulk = await jsonOf(response);
+	const rows = Array.isArray(bulk.results) ? bulk.results : [];
+	const dryRun = bulk.dryRun === true;
+	const results: unknown[] = [];
+
+	for (const row of rows) {
+		if (!isRecord(row)) continue;
+		let status = "skipped";
+		if (row.status === "ok") status = dryRun ? "would_revoke" : "revoked";
+		else if (row.status === "wouldApply") status = "would_revoke";
+		results.push({
+			id: row.id,
+			status,
+			...(typeof row.code === "string" ? { errorCode: row.code } : {}),
+		});
+	}
+
+	return jsonResponse({ matched: bulk.matched, affected: bulk.affected, results });
+}
+
 /** The 1.6 admin routes of accounts, jobs, system diagnostics, settings, updates and storage. */
 export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	// Accounts and access.
@@ -60,7 +103,17 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 		query: (p) => ({ ...Object.fromEntries(p.query), userId: p.params.userId ?? "" }),
 	}),
 	moved("DELETE", "/admin/users/:userId/sessions/:sessionId", "/admin/sessions/:sessionId", { reply: successReply }),
-	moved("POST", "/admin/users/sessions/revoke", "/admin/sessions/bulk-revoke"),
+	moved("POST", "/admin/users/sessions/revoke", "/admin/sessions/bulk-revoke", {
+		body: (p) => ({
+			ids: bodyField(p.body, "userIds"),
+			role: bodyField(p.body, "role"),
+			banned: bodyField(p.body, "banned"),
+			inactiveDays: bodyField(p.body, "inactiveDays"),
+			excludeSelf: bodyField(p.body, "excludeSelf"),
+			dryRun: bodyField(p.body, "dryRun"),
+		}),
+		reply: revokeSessionsReply,
+	}),
 	moved("POST", "/admin/users/:userId/password", "/admin/users/:userId/password", { as: "PUT" }),
 	moved("POST", "/admin/users/:userId/profiles/progress-transfer/preview", "/admin/users/:userId/profiles/progress-transfer", {
 		body: DRY_RUN,
@@ -99,7 +152,9 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("POST", "/admin/backups/targets/:id/run", "/admin/backup-targets/:id/run"),
 	moved("GET", "/admin/trickplay/stats", "/admin/trickplay"),
 	moved("GET", "/admin/trickplay/artifacts/stats", "/admin/trickplay/artifacts"),
-	moved("POST", "/admin/trickplay/media/delete", "/admin/trickplay/bulk-delete"),
+	moved("POST", "/admin/trickplay/media/delete", "/admin/trickplay/bulk-delete", {
+		body: (p) => ({ ids: bodyField(p.body, "mediaFileIds"), dryRun: bodyField(p.body, "dryRun") }),
+	}),
 	moved("DELETE", "/admin/trickplay/media/:id", "/media-files/:id/trickplay"),
 	moved("POST", "/admin/trickplay/generate/:id", "/media-files/:id/trickplay"),
 	moved("POST", "/admin/trickplay/generate-all", "/admin/trickplay/bulk-generate"),
@@ -113,8 +168,6 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("POST", "/admin/curation/block", "/admin/curation/findings/bulk-block"),
 	moved("POST", "/admin/curation/findings/ignore", "/admin/curation/findings/bulk-ignore"),
 	moved("POST", "/admin/curation/findings/match", "/admin/curation/findings/bulk-match"),
-	moved("POST", "/admin/metadata/:id/merge/preview", "/admin/metadata/:id/merge", { body: DRY_RUN }),
-	moved("POST", "/admin/metadata/:id/split/preview", "/admin/metadata/:id/split", { body: DRY_RUN }),
 	{ method: "GET", from: "/admin/dashboard-view", run: (request, _parts, dispatch) => composeDashboardView(request, dispatch) },
 	moved("POST", "/admin/workers/purge-history", "/admin/jobs/bulk-delete"),
 	{
@@ -138,7 +191,10 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("POST", "/admin/plugins/:pluginId/enable", "/admin/plugins/:pluginId", { as: "PATCH", body: () => ({ enabled: true }) }),
 	moved("POST", "/admin/plugins/:pluginId/disable", "/admin/plugins/:pluginId", { as: "PATCH", body: () => ({ enabled: false }) }),
 	moved("PUT", "/admin/plugins/:pluginId/pin", "/admin/plugins/:pluginId", { as: "PATCH" }),
-	moved("POST", "/admin/plugins/bulk", "/admin/plugins/bulk-update"),
+	moved("POST", "/admin/plugins/bulk", "/admin/plugins/bulk-update", {
+		body: (p) => ({ ids: bodyField(p.body, "pluginIds"), patch: { enabled: bodyField(p.body, "enabled") } }),
+		reply: pluginsBulkReply,
+	}),
 	moved("POST", "/admin/plugins/:pluginId/grant/approve", "/admin/plugins/:pluginId/grant", {
 		as: "PUT",
 		body: () => ({ approved: true }),

@@ -9,7 +9,13 @@ import {
 import { findMediaFileActionCounts, findMediaFileActionCountsByMetadataIds } from "./action-counts.reader";
 import { findFirstPageByMetadataId } from "./first-page.reader";
 import { findIngestProgress, markIngestDiscoveredEmitted, markIngestSidecarWritten } from "./ingest.writer";
-import { findFirstFilePathByMetadataId, findPathsAndLibrariesByMetadataId, findSidecarFilesByMetadataId } from "./metadata-paths.reader";
+import {
+	findByFilePaths,
+	findFirstFilePathByMetadataId,
+	findPathsAndLibrariesByMetadataId,
+	findSidecarFilesByMetadataId,
+	type MediaFileAdoptionSource,
+} from "./metadata-paths.reader";
 import {
 	findForPlaybackSession,
 	findForStreamingDiagnostics,
@@ -26,7 +32,6 @@ import { findPlaybackContext } from "./playback-context.reader";
 import { findEpisodeFileRowsForPlugins, findFileRowsPageForPlugins } from "./plugin-media.reader";
 import {
 	findByFilePath,
-	findByFilePaths,
 	findByIdForRead,
 	findByLibraryAndPaths,
 	findByPrimaryId,
@@ -47,7 +52,6 @@ import {
 	findSizesByIds,
 	findStatsByLibraryIdPage,
 	hasMediaFileInDirectory,
-	type MediaFileAdoptionSource,
 	ping,
 	scanAllIdentities,
 	scanAllStoragePaths,

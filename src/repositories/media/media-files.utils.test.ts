@@ -174,8 +174,8 @@ const EXPECTED_RELATIONS = {
 		nfoCaseInsensitive: true,
 		metadataLanguage: "en",
 		scanTimeoutMinutes: 0,
-		createdAt: new Date(1_690_000_000_000),
-		updatedAt: new Date(1_690_000_600_000),
+		createdAt: "2023-07-22T04:26:40.000Z",
+		updatedAt: "2023-07-22T04:36:40.000Z",
 	},
 };
 

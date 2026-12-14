@@ -1,4 +1,4 @@
-import type { MetadataWithRelation } from "@reelvault/sdk";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 import { toMap } from "@/utils/array/array.utils";
 
 /** Trending window: how many days back to count server-wide play activity. */
@@ -8,7 +8,7 @@ export const TRENDING_DAYS = 14;
 export const TRENDING_CANDIDATE_LIMIT = 100;
 
 export interface TrendingScore {
-	item: MetadataWithRelation;
+	item: LocalMetadataCard;
 	score: number;
 }
 
@@ -54,9 +54,9 @@ function takeTopByScore<T>(items: readonly T[], limit: number, scoreOf: (item: T
  */
 export function scoreTrending(
 	activityRows: Array<{ metadataId: string | null; playCount: number }>,
-	recentlyAdded: MetadataWithRelation[],
+	recentlyAdded: LocalMetadataCard[],
 	limit: number,
-	knownMap: Map<string, MetadataWithRelation>,
+	knownMap: Map<string, LocalMetadataCard>,
 ): TrendingScore[] {
 	const validActivity = activityRows.filter((row): row is { metadataId: string; playCount: number } => Boolean(row.metadataId));
 
@@ -80,7 +80,7 @@ export function scoreTrending(
 		(row) => row.metadataId,
 		(row) => row.playCount,
 	);
-	const scored: Array<{ item: MetadataWithRelation; score: number }> = [];
+	const scored: Array<{ item: LocalMetadataCard; score: number }> = [];
 
 	for (const id of trendingIds) {
 		const item = knownMap.get(id);

@@ -1,15 +1,14 @@
 import {
 	CopyProfilePreferencesSchema,
 	CreateProfileSchema,
-	PaginatedResponseSchema,
+	PageResponseSchema,
 	ProfileAvatarResponseSchema,
 	ProfileByIdResponseSchema,
 	ProfileFiltersSchema,
 	ProfilePreferenceDefaultsSchema,
 	ProfilePreferencesSchema,
+	ProfileSchema,
 	ProfileSortingSchema,
-	ProfileWithPinSchema,
-	ProjectedResponseSchema,
 	SwitchProfileResponseSchema,
 	SwitchProfileSchema,
 	UpdateProfilePreferencesSchema,
@@ -55,9 +54,9 @@ export const profilesRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"profile.schema": ProjectedResponseSchema(ProfileWithPinSchema),
-		"profile.by-id.schema": ProjectedResponseSchema(ProfileByIdResponseSchema),
-		"profiles.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(ProfileWithPinSchema)),
+		"profile.schema": ProfileSchema,
+		"profile.by-id.schema": ProfileByIdResponseSchema,
+		"profiles.paginated.schema": PageResponseSchema(ProfileSchema),
 		"profile.create.body": CreateProfileSchema,
 		"profile.update.body": UpdateProfileSchema,
 		"profile.preferences": ProfilePreferencesSchema,
@@ -70,6 +69,8 @@ export const profilesRoutes = new Elysia({
 		query: listQuerySchema({ filters: ProfileFiltersSchema, sorting: ProfileSortingSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "profiles.paginated.schema" },
 		detail: {
+			operationId: "listMeProfiles",
+			summary: "Retrieve all profiles associated with the authenticated user account",
 			description: "Retrieve all profiles associated with the authenticated user account.",
 		},
 	})
@@ -83,6 +84,8 @@ export const profilesRoutes = new Elysia({
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED, 201: "profile.schema" },
 			detail: {
+				operationId: "createMeProfile",
+				summary: "Create a new profile for the authenticated account",
 				description: "Create a new profile for the authenticated account.",
 			},
 		},
@@ -104,6 +107,8 @@ export const profilesRoutes = new Elysia({
 			query: ProfileByIdQuerySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.by-id.schema" },
 			detail: {
+				operationId: "getMeProfile",
+				summary: "Retrieve detailed information about a specific profile by its ID",
 				description:
 					"Retrieve detailed information about a specific profile by its ID. The response is the profile row by default; `fields` projects the row, and `include` adds its preferences (`preferences`, exactly as the preferences route returns them). An unknown include value answers 400 `validation.invalid_include`.",
 			},
@@ -120,6 +125,8 @@ export const profilesRoutes = new Elysia({
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.schema" },
 			detail: {
+				operationId: "updateMeProfile",
+				summary: "Modify an existing profile",
 				description: "Modify an existing profile. A restricted active profile may change only its own name and avatar.",
 			},
 		},
@@ -144,6 +151,8 @@ export const profilesRoutes = new Elysia({
 			params: IdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteMeProfile",
+				summary: "Permanently remove a profile from the account",
 				description: "Permanently remove a profile from the account.",
 			},
 		},
@@ -161,6 +170,8 @@ export const profilesRoutes = new Elysia({
 				200: ProfileAvatarResponseSchema,
 			},
 			detail: {
+				operationId: "putMeProfileAvatar",
+				summary: "Upload, optimize and set a custom avatar image for the profile",
 				description: "Upload, optimize and set a custom avatar image for the profile.",
 			},
 		},
@@ -168,7 +179,11 @@ export const profilesRoutes = new Elysia({
 	.get("/:id/preferences", async ({ params, user }) => await profilesService.getPreferences(params.id, user?.id), {
 		params: IdParams,
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
-		detail: { description: "Retrieve preferences for an authenticated user's profile." },
+		detail: {
+			operationId: "getMeProfilePreferences",
+			summary: "Retrieve preferences for an authenticated user's profile",
+			description: "Retrieve preferences for an authenticated user's profile.",
+		},
 	})
 	.patch(
 		"/:id/preferences",
@@ -179,7 +194,11 @@ export const profilesRoutes = new Elysia({
 			params: IdParams,
 			body: "profile.preferences.update.body",
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.preferences" },
-			detail: { description: "Update preferences for an authenticated user's profile. Accepts a partial delta." },
+			detail: {
+				operationId: "updateMeProfilePreferences",
+				summary: "Update preferences for an authenticated user's profile",
+				description: "Update preferences for an authenticated user's profile. Accepts a partial delta.",
+			},
 		},
 	)
 	.post(
@@ -191,6 +210,8 @@ export const profilesRoutes = new Elysia({
 			body: CopyProfilePreferencesSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.preferences" },
 			detail: {
+				operationId: "copyMeProfilePreferences",
+				summary: "Copy another profile's preferences",
 				description: "Replace this profile's preference overrides with a copy of another profile's, both owned by the same account.",
 			},
 		},
@@ -202,7 +223,11 @@ export const profilesRoutes = new Elysia({
 			rateLimit: routeLimit("profile-preferences-reset", 10),
 			params: IdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
-			detail: { description: "Reset preferences to server defaults by removing all stored overrides." },
+			detail: {
+				operationId: "deleteMeProfilePreferences",
+				summary: "Reset preferences to server defaults by removing all stored overrides",
+				description: "Reset preferences to server defaults by removing all stored overrides.",
+			},
 		},
 	);
 

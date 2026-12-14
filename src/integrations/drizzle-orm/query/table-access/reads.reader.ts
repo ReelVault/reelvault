@@ -2,7 +2,6 @@ import type {
 	CursorQuery as CursorPaginationQuery,
 	FieldsConfig,
 	FieldsQuery,
-	PaginatedResponse,
 	PaginationQuery,
 	SelectFields,
 	SortQuery,
@@ -17,7 +16,7 @@ import {
 	listKeysetCondition,
 	missingCursorRow,
 } from "@/integrations/drizzle-orm/query/keyset/list-keyset.utils";
-import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, type DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 import {
 	buildOrderBy,
 	buildWhereConditions,
@@ -85,7 +84,7 @@ export async function findPageWithQueryMap<
 	queryMap: QueryMap<TFilters, TSorting>;
 	query?: (PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & TFilters & TSorting) | undefined;
 	findMany: FindManyPageFn<F, TRow>;
-}): Promise<PaginatedResponse<TRow>> {
+}): Promise<DefinedPage<TRow>> {
 	const { pagination, fields, sorting, filters } = parseWithFilters<F, TFilters, TSorting>(query);
 	const where = buildWhereConditions(filters, queryMap.filters);
 	const cursor = query?.cursor;
@@ -221,7 +220,7 @@ async function findKeysetPage<TTable extends DatabaseTables, TFilters extends ob
 	sorting: TSorting | undefined;
 	where: SQL | undefined;
 	countKey: unknown;
-}): Promise<PaginatedResponse<TRow>> {
+}): Promise<DefinedPage<TRow>> {
 	const keysetSort = resolveKeysetSort(access, queryMap, sorting);
 	if (!keysetSort) {
 		throw new DomainError("validation", "Cursor pagination is not available for this sort", { code: "validation.cursor_unsupported_sort" });
@@ -281,7 +280,7 @@ export function definePagedFind<TTable extends DatabaseTables, TFilters extends 
 }) {
 	return async <F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & TFilters & TSorting,
-	): Promise<PaginatedResponse<SelectFields<TRow, F>>> =>
+	): Promise<DefinedPage<SelectFields<TRow, F>>> =>
 		await findPageWithQueryMap<TTable, TFilters, TSorting, F, SelectFields<TRow, F>>({
 			access: options.access,
 			queryMap: options.queryMap,

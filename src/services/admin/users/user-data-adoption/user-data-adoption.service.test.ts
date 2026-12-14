@@ -9,10 +9,11 @@ import {
 	insertProfiles,
 	insertVerifiedUser,
 	selectPlaybackProgress,
+	selectPlaylistItems,
+	selectPlaylists,
 	selectProfilePreferenceOverrides,
 	selectProfileStreamPrefs,
 	selectWatchedHistory,
-	selectWatchlist,
 } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { adoptUserData } from "./user-data-adoption.service";
@@ -78,6 +79,15 @@ async function userRatingsRows() {
 
 function ratingRow(targetProfileId: string, metadataId: string): PreparedAdoptionRow {
 	return { kind: "rating", sourceId: metadataId, targetProfileId, values: { metadataId, rating: 2 } };
+}
+
+/** Metadata ids adopted onto one profile's system default list, in stored order. */
+async function adoptedDefaultListMetadataIds(profileId: string): Promise<string[]> {
+	const listIds = new Set(
+		(await selectPlaylists(client())).filter((row) => row.profileId === profileId && row.kind === "watchlist").map((row) => row.id),
+	);
+
+	return (await selectPlaylistItems(client())).filter((row) => listIds.has(row.playlistId)).map((row) => row.metadataId);
 }
 
 function watchlistRow(targetProfileId: string, metadataId: string): PreparedAdoptionRow {
@@ -158,7 +168,7 @@ describe("user data adoption writes", () => {
 		expect(await userRatingsRows()).toEqual([
 			expect.objectContaining({ profileId: "target-profile", metadataId: "movie-apply", rating: 2 }),
 		]);
-		expect(await selectWatchlist(client())).toEqual([expect.objectContaining({ profileId: "target-profile", metadataId: "movie-apply" })]);
+		expect(await adoptedDefaultListMetadataIds("target-profile")).toEqual(["movie-apply"]);
 		expect(await selectWatchedHistory(client())).toEqual([
 			expect.objectContaining({ profileId: "target-profile", mediaFileId, durationWatched: 120, isFullWatch: true, watchedAt }),
 		]);
@@ -196,9 +206,7 @@ describe("user data adoption safeguards", () => {
 
 		const result = await adoptUserData({ manifest: manifestFor("target-profile") });
 
-		expect(await client().select({ metadataId: schema.watchlist.metadataId }).from(schema.watchlist)).toEqual([
-			{ metadataId: "movie-kept" },
-		]);
+		expect(await adoptedDefaultListMetadataIds("target-profile")).toEqual(["movie-kept"]);
 		expect(result).toMatchObject({ applied: 1, conflicts: 1 });
 	});
 
@@ -217,7 +225,7 @@ describe("user data adoption safeguards", () => {
 		}
 
 		expect(caught).toMatchObject({ category: "forbidden", code: ADOPTION_CODES.profileMissing });
-		expect(await selectWatchlist(client())).toEqual([]);
+		expect(await adoptedDefaultListMetadataIds("target-profile")).toEqual([]);
 		expect(audits).toEqual([]);
 	});
 
@@ -245,7 +253,7 @@ describe("user data adoption safeguards", () => {
 		}
 
 		expect(caught).toBeInstanceOf(Error);
-		expect(await selectWatchlist(client())).toEqual([]);
+		expect(await adoptedDefaultListMetadataIds("target-profile")).toEqual([]);
 		expect(await selectPlaybackProgress(client())).toEqual([]);
 		expect(audits).toEqual([]);
 		expect(invalidations).toEqual([]);

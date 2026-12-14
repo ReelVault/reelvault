@@ -91,7 +91,7 @@ test("returns the reordered page and extra hit an after handler supplied", async
 			handler: (_input, output) => ({
 				...output,
 				data: [{ type: "movie", id: "injected", title: "Injected Hit" }, ...output.data.toReversed()],
-				total: output.total + 1,
+				total: (output.total ?? 0) + 1,
 			}),
 		}),
 	);

@@ -19,22 +19,22 @@ describe("AdminLiveSessionsService.terminateSessions", () => {
 		stubs.push(
 			stubMethod(streamingManager, "getSessionAccess", () => ({ mediaFileId: "media-1", profileId: undefined })),
 			stubMethod(streamingManager, "releaseSession", (sessionId: string) => {
-				if (sessionId === "s-2") return Promise.reject(new DomainError("conflict", "Session is busy", { code: "stream.session_busy" }));
+				if (sessionId === "s-2")
+					return Promise.reject(new DomainError("conflict", "Session is busy", { code: "stream.session_not_active" }));
 
 				return Promise.resolve("released");
 			}),
 		);
 
-		const result = await adminLiveSessionsService.terminateSessions({ sessionIds: ["s-1", "s-2", "s-1", "s-3"], reason: "maintenance" });
+		const result = await adminLiveSessionsService.terminateSessions({ ids: ["s-1", "s-2", "s-1", "s-3"], reason: "maintenance" });
 
 		expect(result).toEqual({
-			terminated: 2,
-			failed: 1,
 			dryRun: false,
+			summary: { ok: 2, failed: 1, skipped: 0 },
 			results: [
-				{ sessionId: "s-1", success: true },
-				{ sessionId: "s-2", success: false, errorCode: "stream.session_busy" },
-				{ sessionId: "s-3", success: true },
+				{ id: "s-1", status: "ok" },
+				{ id: "s-2", status: "error", code: "stream.session_not_active" },
+				{ id: "s-3", status: "ok" },
 			],
 		});
 	});

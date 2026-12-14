@@ -142,7 +142,7 @@ test("the stats route exposes the server's denial when plugin.manage is missing"
 		const response = await app.handle(new Request("http://localhost/admin/plugins/call-stats", { headers }));
 
 		expect(response.status).toBe(200);
-		expect((await response.json()).actions).toEqual({ reset: { allowed: false, reason: "permission.denied" } });
+		expect((await response.json()).actions).toEqual({ reset: { allowed: false, code: "permission.denied" } });
 	} finally {
 		permissions.mockRestore();
 	}

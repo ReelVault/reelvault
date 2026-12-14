@@ -29,18 +29,30 @@ afterAll(() => clearRateLimitBuckets());
 test("publishes only provider ids and display names without a session", async () => {
 	stubs.push(
 		stubMethod(authPluginService, "listProviders", () => [
-			{ id: "ldap", displayName: "Company LDAP" },
-			{ id: "saml", displayName: "Enterprise SSO" },
+			{ id: "ldap", displayName: "Company LDAP", methods: [{ id: "password", displayName: "Password", type: "password" }] },
+			{ id: "saml", displayName: "Enterprise SSO", methods: [{ id: "login", displayName: "SSO", type: "redirect" }] },
 		]),
 	);
 
 	const response = await app.handle(new Request("http://localhost/auth/providers"));
-	const payload = (await response.json()) as Array<{ id: string; displayName: string }>;
+	const payload = (await response.json()) as Array<{
+		id: string;
+		displayName: string;
+		methods: Array<{ id: string; displayName: string; type: string }>;
+	}>;
 
 	expect(response.status).toBe(200);
 	expect(payload).toEqual([
-		{ id: "ldap", displayName: "Company LDAP" },
-		{ id: "saml", displayName: "Enterprise SSO" },
+		{
+			id: "ldap",
+			displayName: "Company LDAP",
+			methods: [{ id: "password", displayName: "Password", type: "password" }],
+		},
+		{
+			id: "saml",
+			displayName: "Enterprise SSO",
+			methods: [{ id: "login", displayName: "SSO", type: "redirect" }],
+		},
 	]);
 });
 

@@ -7,6 +7,7 @@ import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-q
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { mediaFiles } from "@/repositories/media/media-files.utils";
+import { unique } from "@/utils/array/array.utils";
 import { isNullish } from "@/utils/types/type.utils";
 
 const playbackProgress = defineTableAccess("playbackProgress", { primaryKeyColumn: "id" });
@@ -257,6 +258,57 @@ export async function findEpisodesProgressData(
 				and(eq(schema.playbackProgress.mediaFileId, schema.mediaFiles.id), eq(schema.playbackProgress.profileId, profileId)),
 			)
 			.where(and(inArray(schema.episodes.id, chunkIds), inArray(schema.seasons.metadataId, metadataIdList)))
+			.orderBy(asc(schema.mediaFiles.createdAt), sql`${schema.mediaFiles}.rowid ASC`),
+	);
+}
+
+/** One file row of {@link findSeasonsProgressData}: the episode it belongs to and the profile's progress on it, if any. */
+export interface SeasonProgressRow {
+	seasonId: string;
+	episodeId: string;
+	episodeType: string;
+	mediaFileId: string | null;
+	position: number | null;
+	duration: number | null;
+	completed: boolean | null;
+	updatedAt: Date | null;
+}
+
+/**
+ * The lean inputs of many seasons' watch progress in one statement per chunk:
+ * every episode of the given seasons with its media files (scoped to the
+ * season's title, as in {@link findEpisodesProgressData}) and the profile's
+ * progress row on each file, in media-file creation order. An episode with
+ * no file of its title keeps one row with a null file, so the caller can
+ * tell "no episodes" from "episodes without files"; with no profile every
+ * progress column is null.
+ */
+export async function findSeasonsProgressData(seasonIds: readonly string[], profileId: string | undefined): Promise<SeasonProgressRow[]> {
+	if (seasonIds.length === 0) return [];
+
+	const profileCondition = profileId === undefined ? sql`1 = 0` : eq(schema.playbackProgress.profileId, profileId);
+
+	return await mapChunked(unique(seasonIds), (chunkIds) =>
+		databaseFactory
+			.getClient()
+			.select({
+				seasonId: schema.episodes.seasonId,
+				episodeId: schema.episodes.id,
+				episodeType: schema.episodes.episodeType,
+				mediaFileId: schema.mediaFiles.id,
+				position: schema.playbackProgress.position,
+				duration: schema.playbackProgress.duration,
+				completed: schema.playbackProgress.completed,
+				updatedAt: schema.playbackProgress.updatedAt,
+			})
+			.from(schema.episodes)
+			.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
+			.leftJoin(
+				schema.mediaFiles,
+				and(eq(schema.mediaFiles.episodeId, schema.episodes.id), eq(schema.mediaFiles.metadataId, schema.seasons.metadataId)),
+			)
+			.leftJoin(schema.playbackProgress, and(eq(schema.playbackProgress.mediaFileId, schema.mediaFiles.id), profileCondition))
+			.where(inArray(schema.seasons.id, chunkIds))
 			.orderBy(asc(schema.mediaFiles.createdAt), sql`${schema.mediaFiles}.rowid ASC`),
 	);
 }

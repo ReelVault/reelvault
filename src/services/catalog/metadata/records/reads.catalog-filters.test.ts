@@ -58,9 +58,13 @@ async function seedProfilesAndHistory(): Promise<void> {
 		{ id: "p1", userId: "user-1", name: "Viewer One" },
 		{ id: "p2", userId: "user-2", name: "Viewer Two" },
 	]);
-	await client.insert(schema.watchlist).values([
-		{ id: "w1", profileId: "p1", metadataId: "m-1990" },
-		{ id: "w2", profileId: "p2", metadataId: "m-1999" },
+	await client.insert(schema.playlists).values([
+		{ id: "list-p1", profileId: "p1", kind: "watchlist", name: null, description: null, autoRemoveWatched: true },
+		{ id: "list-p2", profileId: "p2", kind: "watchlist", name: null, description: null, autoRemoveWatched: true },
+	]);
+	await client.insert(schema.playlistItems).values([
+		{ id: "i1", playlistId: "list-p1", metadataId: "m-1990", position: 0 },
+		{ id: "i2", playlistId: "list-p2", metadataId: "m-1999", position: 0 },
 	]);
 	await client.insert(schema.watchedHistory).values([
 		{ id: "h1", profileId: "p1", mediaFileId: "f-1", watchedAt: new Date(5_000_000), isFullWatch: true },
@@ -94,9 +98,9 @@ async function seedStreams(): Promise<void> {
 }
 
 describe("getAll profile-scoped catalog filters", () => {
-	test("watchlist uses the viewer profile even when the query names another one", async () => {
+	test("inDefaultList uses the viewer profile even when the query names another one", async () => {
 		await seedProfilesAndHistory();
-		const spoofed: MetadataFilters & { profileId?: string } = { watchlist: true, profileId: "p2" };
+		const spoofed: MetadataFilters & { profileId?: string } = { inDefaultList: true, profileId: "p2" };
 
 		const page = await getAll({ ...spoofed, limit: 10 }, "p1");
 
@@ -108,7 +112,7 @@ describe("getAll profile-scoped catalog filters", () => {
 		const queries = [
 			{ watchedStatus: "watched" },
 			{ userRating: "liked" },
-			{ watchlist: true },
+			{ inDefaultList: true },
 			{ lastWatchedFrom: "1970-01-01T00:00:00.000Z" },
 			{ lastWatchedTo: "2000-01-01T00:00:00.000Z" },
 		] as const;

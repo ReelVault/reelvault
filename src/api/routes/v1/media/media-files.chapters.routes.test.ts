@@ -50,7 +50,7 @@ test("the chapters route refuses a file denied by the stream access policy", asy
 	);
 
 	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "stream.region_blocked" });
+	expect(await response.json()).toMatchObject({ code: "forbidden" });
 });
 
 test("the chapters route returns a file's chapters in playback order", async () => {

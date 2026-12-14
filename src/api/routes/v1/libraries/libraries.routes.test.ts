@@ -342,9 +342,7 @@ test("a library answers exactly its core row without actions, scan, health or pa
 	const body = (await response.json()) as LibraryBody;
 
 	expect(response.status).toBe(200);
-	expect(Object.keys(body).toSorted().join(",")).toBe(
-		"artworkPolicy,createdAt,downloadsPolicy,icon,id,imageId,metadataLanguage,metadataRefreshPolicy,metadataStorageMode,name,nfoCaseInsensitive,nfoLookupDepth,recognitionStrategy,scanIgnorePatterns,scanMaxDepth,sidecarFlavor,subtitleStorageMode,trickplayAutoOnRefresh,trickplayStorageMode,type,updatedAt",
-	);
+	expect(Object.keys(body).toSorted().join(",")).toBe("createdAt,icon,id,imageId,name,type,updatedAt");
 	expect(body.id).toBe(libraryId);
 	expect(body.name).toBe("Core movies");
 	expect(body.type).toBe("movies");
@@ -495,9 +493,7 @@ test("the library list answers exactly each library's core row without actions, 
 
 	const row = await listedLibrary(libraryId);
 
-	expect(Object.keys(row).toSorted().join(",")).toBe(
-		"artworkPolicy,createdAt,downloadsPolicy,icon,id,imageId,metadataLanguage,metadataRefreshPolicy,metadataStorageMode,name,nfoCaseInsensitive,nfoLookupDepth,recognitionStrategy,scanIgnorePatterns,scanMaxDepth,sidecarFlavor,subtitleStorageMode,trickplayAutoOnRefresh,trickplayStorageMode,type,updatedAt",
-	);
+	expect(Object.keys(row).toSorted().join(",")).toBe("createdAt,icon,id,imageId,name,type,updatedAt");
 	expect(row.id).toBe(libraryId);
 	expect(row.name).toBe("List core movies");
 	expect(row.type).toBe("movies");

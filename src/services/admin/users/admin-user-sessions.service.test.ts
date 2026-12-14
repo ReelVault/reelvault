@@ -14,7 +14,7 @@ afterEach(() => {
 test("refuses more than one hundred explicit targets", async () => {
 	const userIds = Array.from({ length: 101 }, (_, index) => `user-${index}`);
 
-	await expect(revokeSessionsForAdministration({ userIds }, context)).rejects.toMatchObject({
+	await expect(revokeSessionsForAdministration({ ids: userIds }, context)).rejects.toMatchObject({
 		category: "validation",
 		code: "admin.session_revoke.too_many_targets",
 	});
@@ -28,7 +28,13 @@ test("the banned scope previews only blocked accounts", async () => {
 
 	const result = await revokeSessionsForAdministration({ banned: true, dryRun: true }, context);
 
-	expect(result).toEqual({ matched: 1, affected: 1, results: [{ id: "blocked-1", status: "would_revoke" }] });
+	expect(result).toEqual({
+		dryRun: true,
+		summary: { ok: 0, failed: 0, skipped: 0 },
+		matched: 1,
+		affected: 1,
+		results: [{ id: "blocked-1", status: "wouldApply" }],
+	});
 });
 
 test("a dry run writes no audit entry while a real revocation does", async () => {
@@ -44,11 +50,17 @@ test("a dry run writes no audit entry while a real revocation does", async () =>
 		summary: "seeded for the test",
 	});
 
-	await revokeSessionsForAdministration({ userIds: ["target-1"], dryRun: true }, context);
+	await revokeSessionsForAdministration({ ids: ["target-1"], dryRun: true }, context);
 	expect((await selectAdminAuditLogs(client())).map((entry) => entry.id)).toEqual(["existing-audit"]);
 
-	const revoked = await revokeSessionsForAdministration({ userIds: ["target-1"] }, context);
-	expect(revoked).toEqual({ matched: 1, affected: 1, results: [{ id: "target-1", status: "revoked" }] });
+	const revoked = await revokeSessionsForAdministration({ ids: ["target-1"] }, context);
+	expect(revoked).toEqual({
+		dryRun: false,
+		summary: { ok: 1, failed: 0, skipped: 0 },
+		matched: 1,
+		affected: 1,
+		results: [{ id: "target-1", status: "ok" }],
+	});
 	// Audits are detached writes; let the fire-and-forget insert settle before reading it back.
 	await new Promise<void>((resolve) => {
 		setTimeout(resolve, 0);

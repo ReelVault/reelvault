@@ -46,7 +46,7 @@ interface PersonBody {
 	id: string;
 	name: string;
 	imageId: string | null;
-	image?: { id: string; localPath: string; contentType: string } | null;
+	image?: { id: string; contentType: string } | null;
 }
 
 function refreshRequest(path: string, body?: unknown): Request {
@@ -62,7 +62,7 @@ function refreshRequest(path: string, body?: unknown): Request {
 }
 
 test("a person answers exactly its core row without the image", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(personRequest());
 	const body = (await response.json()) as PersonBody;
@@ -77,7 +77,7 @@ test("a person answers exactly its core row without the image", async () => {
 });
 
 test("include=image adds exactly the person's image", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(personRequest("p-1", "?include=image"));
 	const body = (await response.json()) as PersonBody;
@@ -87,12 +87,11 @@ test("include=image adds exactly the person's image", async () => {
 		"biography,birthday,createdAt,gender,id,image,imageId,knownCredits,name,popularity,stableKey,updatedAt",
 	);
 	expect(body.image?.id).toBe("img-1");
-	expect(body.image?.localPath).toBe("/img/ann.jpg");
 	expect(body.image?.contentType).toBe("image/jpeg");
 });
 
 test("an unknown include name is refused with validation.invalid_include", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(personRequest("p-1", "?include=secrets"));
 	const body = (await response.json()) as { code: string };
@@ -102,7 +101,7 @@ test("an unknown include name is refused with validation.invalid_include", async
 });
 
 test("a person in the list answers exactly its core row without the image", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(peopleRequest());
 	const body = (await response.json()) as { data: PersonBody[] };
@@ -120,7 +119,7 @@ test("a person in the list answers exactly its core row without the image", asyn
 });
 
 test("include=image adds exactly the person's image to each list row", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(peopleRequest("?include=image"));
 	const body = (await response.json()) as { data: PersonBody[] };
@@ -133,12 +132,11 @@ test("include=image adds exactly the person's image to each list row", async () 
 			.join(","),
 	).toBe("biography,birthday,createdAt,gender,id,image,imageId,knownCredits,name,popularity,stableKey,updatedAt");
 	expect(body.data[0]?.image?.id).toBe("img-1");
-	expect(body.data[0]?.image?.localPath).toBe("/img/ann.jpg");
 	expect(body.data[0]?.image?.contentType).toBe("image/jpeg");
 });
 
 test("an unknown list include name is refused with validation.invalid_include", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(peopleRequest("?include=secrets"));
 	const body = (await response.json()) as { code: string };
@@ -148,7 +146,7 @@ test("an unknown list include name is refused with validation.invalid_include", 
 });
 
 test("a fields projection naming the image answers without the image unless include=image", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(personRequest("p-1", "?fields=id,name,image"));
 	const body = (await response.json()) as PersonBody;
@@ -159,9 +157,9 @@ test("a fields projection naming the image answers without the image unless incl
 });
 
 test("include=image adds the projected image subfields", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
-	const response = await app.handle(personRequest("p-1", "?fields=id,name,image.id,image.localPath&include=image"));
+	const response = await app.handle(personRequest("p-1", "?fields=id,name,image.id,image.contentType&include=image"));
 	const body = (await response.json()) as PersonBody;
 
 	expect(response.status).toBe(200);
@@ -170,13 +168,13 @@ test("include=image adds the projected image subfields", async () => {
 		Object.keys(body.image ?? {})
 			.toSorted()
 			.join(","),
-	).toBe("id,localPath");
+	).toBe("contentType,id");
 	expect(body.image?.id).toBe("img-1");
-	expect(body.image?.localPath).toBe("/img/ann.jpg");
+	expect(body.image?.contentType).toBe("image/jpeg");
 });
 
 test("include=image adds no image when fields leave it out", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(personRequest("p-1", "?fields=id,name&include=image"));
 	const body = (await response.json()) as PersonBody;
@@ -187,7 +185,7 @@ test("include=image adds no image when fields leave it out", async () => {
 });
 
 test("a person without an image answers image null with include=image", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 	await insertPeople(client(), { id: "p-2", stableKey: "person:bob", name: "Bob" });
 
 	const response = await app.handle(personRequest("p-2", "?include=image"));
@@ -202,7 +200,7 @@ test("a person without an image answers image null with include=image", async ()
 });
 
 test("a list fields projection naming the image answers without the image unless include=image", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(peopleRequest("?fields=id,name,image"));
 	const body = (await response.json()) as { data: PersonBody[] };
@@ -217,7 +215,7 @@ test("a list fields projection naming the image answers without the image unless
 });
 
 test("a list row without an image answers image null with include=image", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 	await insertPeople(client(), { id: "p-2", stableKey: "person:bob", name: "Bob" });
 
 	const response = await app.handle(peopleRequest("?fields=id,name,image&include=image"));
@@ -230,7 +228,7 @@ test("a list row without an image answers image null with include=image", async 
 });
 
 test("a genre still answers its full row", async () => {
-	stubSignedInSession("user-1");
+	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(
 		new Request("http://localhost/genres/genre-1", {

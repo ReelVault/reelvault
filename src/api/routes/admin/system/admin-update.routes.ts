@@ -139,6 +139,8 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 		rateLimit: routeLimit("admin-update-status", 120),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.updateStatus" },
 		detail: {
+			operationId: "getAdminUpdate",
+			summary: "Read the server and web update status",
 			description:
 				"Version and update status for both components: running server and web UI versions, the latest releases on GitHub, whether an update (or rollback) is available per component, the state of a running install job, and the environment the server runs in (container engine, rootless, systemd scope).",
 		},
@@ -147,6 +149,8 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 		rateLimit: routeLimit("admin-update-check", 5),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.updateStatus" },
 		detail: {
+			operationId: "checkAdminUpdate",
+			summary: "Force a refresh of both GitHub release checks, bypassing the cache",
 			description: "Force a refresh of both GitHub release checks, bypassing the cache.",
 		},
 	})
@@ -225,6 +229,8 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 		body: TargetBody,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.updateCancel" },
 		detail: {
+			operationId: "cancelAdminUpdate",
+			summary: "Cancel a running install of the chosen component while it is still downloading, verifying or extracting",
 			description:
 				"Cancel a running install of the chosen component while it is still downloading, verifying or extracting. The download stops at once and the run is recorded as cancelled, with no failure. Once files are being replaced the install runs to completion and the request is refused with `update.not_cancellable`.",
 		},
@@ -234,6 +240,8 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 		query: PaginationQuerySchema({ maxLimit: 50 }),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.updateHistory" },
 		detail: {
+			operationId: "getAdminUpdateHistory",
+			summary: "List update and rollback history",
 			description: "Installs and rollbacks of the server and the web UI, newest first, with their status and error if they failed.",
 		},
 	});

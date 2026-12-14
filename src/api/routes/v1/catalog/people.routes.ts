@@ -28,6 +28,8 @@ export const peopleRoutes = createRefreshableCatalogResourceRoutes({
 		detail:
 			"Retrieve detailed information about a specific person by their ID. The response is the person row by default; `fields` projects the row, and `include` adds the person's image (`image`). An unknown include value answers 400 `validation.invalid_include`.",
 	},
+	summaries: { list: "List people", detail: "Read one person" },
+	operationIds: { list: "listPeople", detail: "getPerson" },
 	detailIncludes: {
 		names: PEOPLE_INCLUDES,
 		prune: ["image"],
@@ -48,5 +50,7 @@ export const peopleRoutes = createRefreshableCatalogResourceRoutes({
 			refresh: "Refresh a person: `scope: all` refreshes the record and its artwork, `scope: images` only the artwork.",
 			refreshMany: "Refresh up to 50 people in turn. Each id reports its own outcome, so one failure does not stop the others.",
 		},
+		summaries: { refresh: "Refresh a person", refreshMany: "Refresh many people" },
+		operationIds: { refresh: "refreshPerson", refreshMany: "bulkRefreshPeople" },
 	},
 });

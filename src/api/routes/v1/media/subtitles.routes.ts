@@ -1,8 +1,8 @@
 import {
-	BulkSubtitleDeleteResultSchema,
+	BulkResultSchema,
 	BulkSubtitleDeleteSchema,
 	CreateSubtitleRequestSchema,
-	PaginatedResponseSchema,
+	PageResponseSchema,
 	SubtitleFiltersSchema,
 	SubtitleProviderDownloadRequestSchema,
 	SubtitleProviderInfoSchema,
@@ -42,7 +42,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 	.use(authMiddleware)
 	.model({
 		"subtitle.schema": SubtitleWithFlagsSchema,
-		"subtitles.paginated.schema": PaginatedResponseSchema(SubtitleWithFlagsSchema),
+		"subtitles.paginated.schema": PageResponseSchema(SubtitleWithFlagsSchema),
 		"subtitle.create.body": CreateSubtitleRequestSchema,
 		"subtitle.update.body": UpdateSubtitleRequestSchema,
 	})
@@ -73,6 +73,8 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			body: t.Union([CreateSubtitleRequestSchema, SubtitleProviderDownloadRequestSchema, SubtitleUploadBodySchema]),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "subtitle.schema", 201: "subtitle.schema" },
 			detail: {
+				operationId: "createSubtitle",
+				summary: "Create or upload a subtitle",
 				description:
 					"Create a subtitle record (JSON), store an uploaded SRT, WebVTT or ASS file (multipart `file`, up to 1 MB), or download one through an installed provider (JSON `{ mediaFileId, providerId, resultId }`).",
 			},
@@ -83,6 +85,8 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		response: { ...ROUTE_ERRORS.AUTH, 200: "subtitles.paginated.schema" },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
+			operationId: "listSubtitles",
+			summary: "Retrieve a paginated list of subtitles",
 			description: "Retrieve a paginated list of subtitles.",
 		},
 	})
@@ -114,6 +118,8 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			deduplicate: {},
 			response: { ...BinaryNotModifiedSchema, ...ROUTE_ERRORS.NOT_FOUND },
 			detail: {
+				operationId: "getSubtitleContent",
+				summary: "Read a downloaded subtitle without exposing its storage path",
 				description: "Read a downloaded subtitle without exposing its storage path.",
 			},
 		},
@@ -131,6 +137,8 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "subtitle.schema" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
+				operationId: "getSubtitle",
+				summary: "Retrieve detailed information about a specific subtitle by its ID",
 				description: "Retrieve detailed information about a specific subtitle by its ID.",
 			},
 		},
@@ -142,6 +150,8 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		body: "subtitle.update.body",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "subtitle.schema" },
 		detail: {
+			operationId: "updateSubtitle",
+			summary: "Modify an existing subtitle record",
 			description: "Modify an existing subtitle record.",
 		},
 	})
@@ -149,8 +159,10 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		adminOnly: true,
 		rateLimit: routeLimit("subtitles-bulk-delete", 30),
 		body: BulkSubtitleDeleteSchema,
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkSubtitleDeleteResultSchema },
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkResultSchema },
 		detail: {
+			operationId: "bulkDeleteSubtitles",
+			summary: "Permanently remove up to 200 subtitle records",
 			description:
 				"Permanently remove up to 200 subtitle records. Each id reports its own outcome, so one failure does not stop the others.",
 		},
@@ -169,6 +181,8 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			params: IdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteSubtitle",
+				summary: "Permanently remove a subtitle record",
 				description: "Permanently remove a subtitle record.",
 			},
 		},
@@ -194,6 +208,8 @@ export const subtitleProvidersRoutes = new Elysia({ prefix: "/subtitle-providers
 		body: t.Object({ enabled: t.Boolean() }),
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: SubtitleProviderInfoSchema },
 		detail: {
+			operationId: "updateSubtitleProvider",
+			summary: "Turn a subtitle provider on or off",
 			description: "Turn a subtitle provider on or off. An off provider is not searched and cannot be downloaded from.",
 		},
 	});

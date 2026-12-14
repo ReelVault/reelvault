@@ -1,6 +1,6 @@
-import type { MetadataWithRelation } from "@reelvault/sdk/common";
 import { applyFields, includesField, type ParsedFieldsConfig, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 import { findTop10Ranking, type Top10Ranking, type Top10Type, type Top10Window } from "@/repositories/users/discover/discover-top10.reader";
 import { parseImageTypes } from "@/services/catalog/metadata/records/catalog-reads.reader";
 import { ratingPredicateForProfile } from "@/services/users/ratings/content-rating.service";
@@ -25,7 +25,7 @@ const CARD_RELATIONS: ReadonlySet<string> = new Set(["images", "genres", "rating
 export interface Top10Item {
 	rank: number;
 	plays: number;
-	metadata: MetadataWithRelation;
+	metadata: LocalMetadataCard;
 }
 
 export interface Top10Result {
@@ -55,7 +55,7 @@ async function getTop10(query: Top10Query, nowMs: number = Date.now(), profileId
 		{ fields, imageTypes, requiredFields: ["contentRating"], relations },
 	);
 	const byId = new Map(cards.map((card) => [card.id, card]));
-	const allowed = await ratingPredicateForProfile<MetadataWithRelation>(profileId, (card) => card.contentRating);
+	const allowed = await ratingPredicateForProfile<LocalMetadataCard>(profileId, (card) => card.contentRating);
 	// Ratings are filtered before field projection, as on the other discover lists.
 	const strip = top10CardStrip(fields);
 
@@ -122,7 +122,7 @@ function top10CardStrip(fields: ParsedFieldsConfig): Top10CardStrip {
 	};
 }
 
-function projectedTop10Card(metadata: MetadataWithRelation, fields: ParsedFieldsConfig, strip: Top10CardStrip): MetadataWithRelation {
+function projectedTop10Card(metadata: LocalMetadataCard, fields: ParsedFieldsConfig, strip: Top10CardStrip): LocalMetadataCard {
 	if (strip.newContentNeedsMaskOrder) return applyFields(metadata, fields);
 	if (!strip.stripRideAlongKeys) return metadata;
 

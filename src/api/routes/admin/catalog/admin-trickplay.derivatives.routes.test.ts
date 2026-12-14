@@ -68,7 +68,7 @@ describe("admin derivatives routes", () => {
 		);
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ to: "sidecar", dryRun: true, items: expect.any(Array) });
+		expect(await response.json()).toMatchObject({ to: "sidecar", dryRun: true, results: [], summary: { ok: 0, failed: 0, skipped: 0 } });
 	});
 
 	test("orphan cleanup previews by default", async () => {

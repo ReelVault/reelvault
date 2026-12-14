@@ -29,7 +29,7 @@ export function cached(options: CacheOptions) {
 
 /**
  * Builds the Cache-Control header for a route's cache options. A private body changes under the client
- * (a watchlist toggle, an admin edit) and no write can reach a copy the client holds, only the server's
+ * (a list toggle, an admin edit) and no write can reach a copy the client holds, only the server's
  * own body cache. So the client keeps it but revalidates by ETag before every reuse.
  */
 export function cacheControlFor(options: CacheOptions): string {

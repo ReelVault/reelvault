@@ -61,6 +61,9 @@ export const imagesRoutes = new Elysia({
 			}),
 			response: { ...BinaryNotModifiedSchema, 404: "error.response" },
 			detail: {
+				operationId: "getImage",
+				summary: "Retrieve an image file by its ID, with optional resizing support",
+				security: [],
 				description: "Retrieve an image file by its ID, with optional resizing support.",
 			},
 		},
@@ -80,6 +83,8 @@ export const imagesRoutes = new Elysia({
 			params: ImageIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteImage",
+				summary: "Permanently remove an image and optionally its physical file from storage",
 				description: "Permanently remove an image and optionally its physical file from storage.",
 			},
 		},

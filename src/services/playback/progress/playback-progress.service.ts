@@ -1,12 +1,11 @@
 import type {
 	BatchSmartPlayResponse,
-	ContinueWatchingItem,
 	ContinueWatchingQuery,
 	EpisodeState,
 	FieldsQuery,
 	PlaybackItemStatus,
 	UpdatePlaybackProgress,
-	WatchStateBulk,
+	WatchStateBulkIds,
 	WatchStateBulkResult,
 	WatchStateScope,
 	WatchStatus,
@@ -16,17 +15,20 @@ import type { SmartPlay, SmartPlaySuggestion } from "@/modules/streaming/streami
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { type PlaybackEventKind, playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
+import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profileStreamPrefsRepository } from "@/repositories/users/profiles/profile-stream-prefs.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
-import { watchlistRepository } from "@/repositories/users/watchlist.repository";
-import { buildContinueWatching, type LooseOptional } from "@/services/playback/continue-watching/continue-watching.builder";
+import {
+	buildContinueWatching,
+	type ContinueWatchingRow,
+	type LooseOptional,
+} from "@/services/playback/continue-watching/continue-watching.builder";
 import { resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
 import { resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/services/users/profiles/cache-invalidation.cache";
 import { assertTitlesAllowedForProfile } from "@/services/users/ratings/content-rating.service";
-import { MAX_STATUSES_IDS } from "@/services/users/watchlist/watchlist.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/errors/domain.errors";
@@ -38,7 +40,7 @@ import { getPlaybackItemStatus, watchStatusProgress } from "./playback-status.ut
 import { normalizeStreamPrefLanguage, resolveProgressState, resolveTracks, toWatchStatus } from "./progress.utils";
 
 /** Most ids one batch call (smart play or watch status) accepts; a longer list is refused, never cut. */
-const MAX_BATCH_IDS = MAX_STATUSES_IDS;
+const MAX_BATCH_IDS = 500;
 
 function assertBatchIds(ids: readonly string[]): void {
 	if (ids.length > MAX_BATCH_IDS) {
@@ -47,6 +49,15 @@ function assertBatchIds(ids: readonly string[]): void {
 			params: { count: ids.length, max: MAX_BATCH_IDS },
 		});
 	}
+}
+
+/**
+ * The bulk watch-state write this service runs: the SDK body (the file ids)
+ * plus the direction the route derived from its verb — `bulk-create` marks
+ * watched, `bulk-delete` unwatched — which is no longer part of the wire body.
+ */
+interface WatchStateBulkInput extends WatchStateBulkIds {
+	watched: boolean;
 }
 
 /** One file prepared for the bulk watch-state write. */
@@ -135,28 +146,21 @@ async function loadProgressState(metadataId: string, profileId: string | undefin
 	return includeFileProgress ? computePlaybackProgress(data) : computeCoreProgress(data);
 }
 
-/** Takes a title off the watchlist once it is watched, when the profile has asked for that. */
-async function removeWatchedTitleFromWatchlist(profileId: string, metadataId: string): Promise<void> {
-	const preferences = await profilePreferencesRepository.getEffective({ profileId });
-	if (!preferences.watchlistAutoRemoveWatched) return;
-
+/** Takes a watched title off every list of the profile whose auto-remove toggle is on. */
+async function removeWatchedTitleFromAutoRemoveLists(profileId: string, metadataId: string): Promise<void> {
 	const progress = await loadProgressState(metadataId, profileId);
 	if (progress.status !== "watched") return;
 
-	await watchlistRepository.remove(profileId, metadataId);
+	await playlistItemsRepository.deleteWatchedFromAutoRemovePlaylists(profileId, [metadataId]);
 }
 
 /**
- * The bulk form of {@link removeWatchedTitleFromWatchlist}: one preference read, one
- * batched progress read and one watchlist delete replace the per-title fan-out. The
- * decision is unchanged — a title leaves the watchlist only when auto-removal is on
- * and its status is `watched`.
+ * The bulk form of {@link removeWatchedTitleFromAutoRemoveLists}: one batched progress
+ * read and one delete replace the per-title fan-out. The decision is unchanged — a title
+ * leaves a list only when that list's auto-remove toggle is on and its status is `watched`.
  */
-async function removeWatchedTitlesFromWatchlist(profileId: string, metadataIds: string[]): Promise<void> {
+async function removeWatchedTitlesFromAutoRemoveLists(profileId: string, metadataIds: string[]): Promise<void> {
 	if (metadataIds.length === 0) return;
-
-	const preferences = await profilePreferencesRepository.getEffective({ profileId });
-	if (!preferences.watchlistAutoRemoveWatched) return;
 
 	const batch = await playbackRepository.findSmartPlayBatchData(metadataIds, profileId);
 	const watchedIds: string[] = [];
@@ -165,7 +169,7 @@ async function removeWatchedTitlesFromWatchlist(profileId: string, metadataIds: 
 		if (computePlaybackProgress(data).status === "watched") watchedIds.push(metadataId);
 	}
 
-	await watchlistRepository.removeMany(profileId, watchedIds);
+	await playlistItemsRepository.deleteWatchedFromAutoRemovePlaylists(profileId, watchedIds);
 }
 
 /** Files and the profile's saved rows in one read; the first unknown id throws `entity.not_found`. */
@@ -255,7 +259,7 @@ async function applyBulkWatchState(fileIds: string[], profileId: string, depende
 
 	// One batched title check over every affected title instead of one per file.
 	const touchedTitles = unique(updates.filter((update) => update.recordsPlay).map((update) => update.metadataId));
-	await removeWatchedTitlesFromWatchlist(profileId, touchedTitles);
+	await removeWatchedTitlesFromAutoRemoveLists(profileId, touchedTitles);
 
 	return touchedTitles.length;
 }
@@ -292,7 +296,7 @@ async function updatePlaybackProgress(
 		// write arrives after playback started, so a refusal would only lose the position and the
 		// completion row of a stream the server already serves (and a ceiling changed mid-session
 		// would leave that stream unable to report anything). The profile rating ceiling filters
-		// reads and guards manual watch-state writes (watchlist, ratings, history, bulk mark-watched);
+		// reads and guards manual watch-state writes (lists, ratings, history, bulk mark-watched);
 		// stopping playback is the `blockPlayback` policy rule, checked when a stream session starts.
 		const { mediaFile, existingProgress } = await playbackRepository.findProgressUpdateData(fileId, profileId);
 		assertFound(mediaFile, "MediaFile", fileId);
@@ -349,7 +353,7 @@ async function updatePlaybackProgress(
 			}
 		});
 
-		if (completesTitle) await removeWatchedTitleFromWatchlist(profileId, mediaFile.metadataId);
+		if (completesTitle) await removeWatchedTitleFromAutoRemoveLists(profileId, mediaFile.metadataId);
 
 		await saveStreamPreferences(body, profileId, mediaFile.metadataId);
 		publishCompletion(fileId, profileId, position, completesTitle, playbackContext);
@@ -393,13 +397,13 @@ async function dismissContinueWatching(metadataId: string, profileId?: string): 
  * batch is a handful of statements, not one round trip per file.
  */
 async function setWatchStateBulk(
-	body: WatchStateBulk,
+	body: WatchStateBulkInput,
 	profileId: string | undefined,
 	dependencies: PlaybackProgressDependencies,
 ): Promise<WatchStateBulkResult> {
 	return await runSafely(serviceContext, "setWatchStateBulk", async () => {
 		assertProfileId(profileId);
-		const fileIds = unique(body.mediaFileIds);
+		const fileIds = unique(body.ids);
 
 		let finishedTitles = 0;
 		if (body.watched) finishedTitles = await applyBulkWatchState(fileIds, profileId, dependencies);
@@ -525,7 +529,7 @@ async function getContinueWatching(
 	profileId?: string,
 	limit = 12,
 	query: LooseOptional<ContinueWatchingQuery> = {},
-): Promise<{ data: ContinueWatchingItem[] }> {
+): Promise<{ data: ContinueWatchingRow[] }> {
 	return await runSafely(serviceContext, "getContinueWatching", async () => {
 		assertProfileId(profileId);
 		const [data, preferences, pinnedIds, specialsPolicies, episodeOrders] = await Promise.all([
@@ -573,34 +577,23 @@ async function getWatchStatuses(metadataIds: string[], profileId?: string): Prom
 	});
 }
 
-/** Batch smart play + watchlist flags — one request for a whole grid of cards. */
+/** Batch smart play — one request for a whole grid of cards. */
 async function getSmartPlayBatch(metadataIds: string[], profileId?: string): Promise<BatchSmartPlayResponse> {
 	return await runSafely(serviceContext, "getSmartPlayBatch", async () => {
 		assertProfileId(profileId);
 		const ids = unique(trimAndFilter(metadataIds));
 		assertBatchIds(ids);
 		if (ids.length === 0) return { suggestions: [] };
-		// The batch statement carries the watchlist flags for the same id list.
-		// Only a failed batch falls back to the separate watchlist read, so an
-		// outage still reports flags for suggestion-less cards (previous behavior).
 		const [preferences, batch] = await Promise.all([
 			profilePreferencesRepository.getSmartPlayPreferences({ profileId }),
 			playbackRepository.findSmartPlayBatchData(ids, profileId).catch((error: unknown) => {
-				serviceContext.logger.warn("Smart-play batch read failed — reading the watchlist flags separately", { error: errorMessage(error) });
+				serviceContext.logger.warn("Smart-play batch read failed — reporting no suggestion for those cards", {
+					error: errorMessage(error),
+				});
 
 				return null;
 			}),
 		]);
-		let watchlisted: Set<string>;
-		if (batch) {
-			watchlisted = new Set(batch.filter((entry) => entry.inWatchlist).map((entry) => entry.metadataId));
-		} else {
-			watchlisted = await watchlistRepository.findWatchlistedIds(profileId, ids).catch((error: unknown) => {
-				serviceContext.logger.warn("Watchlist flags read failed — reporting no card as watchlisted", { error: errorMessage(error) });
-
-				return new Set<string>();
-			});
-		}
 		const suggestionByMetadataId = new Map<string, SmartPlaySuggestion | null>();
 		for (const entry of batch ?? []) {
 			if (!entry.data) {
@@ -619,7 +612,6 @@ async function getSmartPlayBatch(metadataIds: string[], profileId?: string): Pro
 			suggestions: ids.map((metadataId) => ({
 				metadataId,
 				suggestion: suggestionByMetadataId.get(metadataId) ?? null,
-				inWatchlist: watchlisted.has(metadataId),
 			})),
 		};
 	});
@@ -638,7 +630,7 @@ export function createPlaybackProgressService(deps: PlaybackProgressDependencies
 			playbackContext?: PlaybackCompletionContext,
 		) => updatePlaybackProgress(fileId, body, profileId, playbackContext, deps),
 		dismissContinueWatching,
-		setWatchStateBulk: (body: WatchStateBulk, profileId?: string) => setWatchStateBulk(body, profileId, deps),
+		setWatchStateBulk: (body: WatchStateBulkInput, profileId?: string) => setWatchStateBulk(body, profileId, deps),
 		resetPlaybackProgress,
 		getPlaybackOverview,
 		getPlaybackProgress,

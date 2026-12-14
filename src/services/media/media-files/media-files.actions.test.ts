@@ -8,7 +8,11 @@ const db = useTestDatabase();
 
 test("attaches server-owned actions to a media file detail without dropping its technical fields", async () => {
 	await seedTitle(db.client());
-	const context = toResourceActionContext({ role: "admin" }, { id: "profile-1" }, { trickplay: false, downloads: true });
+	const context = toResourceActionContext(
+		{ role: "admin" },
+		{ id: "profile-1" },
+		{ trickplay: false, downloads: true, cast: false, discovery: false },
+	);
 
 	const file = await getById("mf-1", undefined, context);
 
@@ -28,18 +32,22 @@ test("attaches server-owned actions to a media file detail without dropping its 
 
 test("keeps a regular user's playback but denies file management on the detail DTO", async () => {
 	await seedTitle(db.client());
-	const context = toResourceActionContext({ role: "user" }, { id: "profile-1" }, { trickplay: false, downloads: true });
+	const context = toResourceActionContext(
+		{ role: "user" },
+		{ id: "profile-1" },
+		{ trickplay: false, downloads: true, cast: false, discovery: false },
+	);
 
 	const file = await getById("mf-1", undefined, context);
 
 	expect(file.actions).toEqual({
 		play: { allowed: true },
 		download: { allowed: true },
-		edit: { allowed: false, reason: "permission.denied" },
-		delete: { allowed: false, reason: "permission.denied" },
-		refresh: { allowed: false, reason: "permission.denied" },
-		identify: { allowed: false, reason: "permission.denied" },
-		manage: { allowed: false, reason: "permission.denied" },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
 	});
 	expect(file.metadataId).toBe("meta-1");
 });

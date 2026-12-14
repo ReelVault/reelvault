@@ -1,3 +1,4 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { FFMPEG_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -7,7 +8,7 @@ import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createSemaphore } from "@/utils/async/promise.utils";
-import { assertFound, errorCodeOf } from "@/utils/errors/domain.errors";
+import { assertFound, cataloguedErrorCode, errorCodeOf } from "@/utils/errors/domain.errors";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { mediaFilesLog } from "./media-files.logger";
@@ -22,9 +23,9 @@ export interface MediaFileScanResult {
 	readable: boolean;
 	sizeBytes: number | null;
 	probeSuccess: boolean;
-	probeErrorCode: string | null;
+	probeErrorCode: ErrorCode | null;
 	decodeSuccess: boolean;
-	decodeErrorCode: string | null;
+	decodeErrorCode: ErrorCode | null;
 	isEnabled: boolean;
 }
 
@@ -48,14 +49,17 @@ async function probeFileStats(filePath: string): Promise<{ exists: boolean; read
 	return { exists, readable, sizeBytes };
 }
 
-async function probeMediaFile(filePath: string, signal?: AbortSignal): Promise<{ probeSuccess: boolean; probeErrorCode: string | null }> {
+async function probeMediaFile(
+	filePath: string,
+	signal?: AbortSignal,
+): Promise<{ probeSuccess: boolean; probeErrorCode: ErrorCode | null }> {
 	try {
 		const probe = await videoParser.probe(filePath, signal);
 		if (probe) return { probeSuccess: true, probeErrorCode: null };
 
 		return { probeSuccess: false, probeErrorCode: "media.probe_no_data" };
 	} catch (error) {
-		return { probeSuccess: false, probeErrorCode: errorCodeOf(error, "media.probe_failed") };
+		return { probeSuccess: false, probeErrorCode: cataloguedErrorCode(errorCodeOf(error, "media.probe_failed"), "media.probe_failed") };
 	}
 }
 
@@ -64,7 +68,7 @@ async function decodeMediaFile(
 	filePath: string,
 	durationSeconds: number | null | undefined,
 	signal?: AbortSignal,
-): Promise<{ decodeSuccess: boolean; decodeErrorCode: string | null }> {
+): Promise<{ decodeSuccess: boolean; decodeErrorCode: ErrorCode | null }> {
 	try {
 		const args = ["-v", "error"];
 		const scanDuration = durationSeconds === undefined ? 60 : durationSeconds;
@@ -83,7 +87,7 @@ async function decodeMediaFile(
 
 		return { decodeSuccess: false, decodeErrorCode: "media.decode_failed" };
 	} catch (error) {
-		return { decodeSuccess: false, decodeErrorCode: errorCodeOf(error, "media.decode_failed") };
+		return { decodeSuccess: false, decodeErrorCode: cataloguedErrorCode(errorCodeOf(error, "media.decode_failed"), "media.decode_failed") };
 	}
 }
 

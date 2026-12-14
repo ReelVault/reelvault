@@ -1,4 +1,4 @@
-import type { FieldsConfig, MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
+import type { FieldsConfig } from "@reelvault/sdk/common";
 import { eq, inArray, type SQL, sql } from "drizzle-orm";
 import { MINUTE } from "@/config/server/server.constants";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
@@ -6,6 +6,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 import { findCrewRoleWeights } from "@/repositories/users/discover/recommendation-census.reader";
 import { pluckValidIds, toMap } from "@/utils/array/array.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
@@ -90,7 +91,7 @@ export interface MoreLikeThisHost {
 		where?: SQL | undefined;
 		fields?: FieldsConfig<F> | undefined;
 		tx?: DatabaseTransaction | undefined;
-	}): Promise<Array<SelectFields<MetadataWithRelation, F>>>;
+	}): Promise<Array<LocalMetadataCard<F>>>;
 }
 
 type MoreLikeThisClient = ReturnType<typeof databaseFactory.getClient>;
@@ -399,7 +400,7 @@ export async function getMoreLikeThis<F extends string>(
 		offset: number;
 		tx?: DatabaseTransaction | undefined;
 	},
-): Promise<{ total: number; data: Array<SelectFields<MetadataWithRelation, F>> }> {
+): Promise<{ total: number; data: Array<LocalMetadataCard<F>> }> {
 	const client = databaseFactory.getClient({ tx });
 	// The generation prefix retires a window the moment a catalog write clears
 	// the cache, so a load that started before the write cannot republish old

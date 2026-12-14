@@ -2,8 +2,7 @@ import {
 	CreateUserRatingSchema,
 	IncludeQuerySchema,
 	MetadataWithRelationSchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 	UpdateUserRatingSchema,
 	UserRatingFiltersSchema,
 	UserRatingSchema,
@@ -13,7 +12,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { commonModel, listQuerySchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { userRatingsService } from "@/services/users/ratings/user-ratings.service";
@@ -24,9 +23,9 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"me.userRating.schema": ProjectedResponseSchema(UserRatingSchema),
-		"me.userRatings.paginated.schema": PaginatedResponseSchema(
-			ProjectedResponseSchema(t.Composite([UserRatingSchema, t.Object({ metadata: t.Optional(MetadataWithRelationSchema) })])),
+		"me.userRating.schema": projectedResponseSchema(UserRatingSchema),
+		"me.userRatings.paginated.schema": PageResponseSchema(
+			projectedResponseSchema(t.Composite([UserRatingSchema, t.Object({ metadata: t.Optional(MetadataWithRelationSchema) })])),
 		),
 		"me.userRating.create.body": CreateUserRatingSchema,
 		"me.userRating.update.body": UpdateUserRatingSchema,
@@ -37,6 +36,8 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.userRatings.paginated.schema" },
 		...cached({ maxAge: 10, private: true }),
 		detail: {
+			operationId: "listMeRatings",
+			summary: "List the active profile's ratings",
 			description:
 				"List ratings; filters and sort use the 0–2 `rating` bucket. `include=metadata` adds each rating's title card, projected by `fields`.",
 		},
@@ -69,6 +70,10 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 			rateLimit: routeLimit("rating-delete", 120),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
-			detail: { description: "Remove a rating for the active profile." },
+			detail: {
+				operationId: "deleteMeRating",
+				summary: "Remove a rating for the active profile",
+				description: "Remove a rating for the active profile.",
+			},
 		},
 	);

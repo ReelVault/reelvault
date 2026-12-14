@@ -58,17 +58,15 @@ afterEach(() => {
 });
 
 test("a bulk terminate preview reports live and missing sessions without releasing them", async () => {
-	const response = await app.handle(post({ sessionIds: ["live-1", "missing-1"], reason: "maintenance", dryRun: true }));
+	const response = await app.handle(post({ ids: ["live-1", "missing-1"], reason: "maintenance", dryRun: true }));
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({
-		terminated: 1,
-		failed: 1,
 		dryRun: true,
-		wouldTerminate: 1,
+		summary: { ok: 1, failed: 1, skipped: 0 },
 		results: [
-			{ sessionId: "live-1", success: true },
-			{ sessionId: "missing-1", success: false, errorCode: "stream.session_not_found" },
+			{ id: "live-1", status: "wouldApply" },
+			{ id: "missing-1", status: "error", code: "stream.session_not_found" },
 		],
 	});
 });

@@ -21,6 +21,8 @@ export const providersRoutes = new Elysia({
 	.get("/", async () => await providerService.getConfigurations(), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: t.Array(MetadataProviderConfigurationSchema) },
 		detail: {
+			operationId: "listProviders",
+			summary: "List metadata providers",
 			description:
 				"Retrieve every metadata provider with its status, priority and enabled flag - lets clients pick a provider, e.g. for identify-by-id.",
 		},
@@ -38,7 +40,11 @@ export const providersRoutes = new Elysia({
 				enabled: t.Optional(t.Boolean()),
 			}),
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: MetadataProviderConfigurationSchema },
-			detail: { description: "Update metadata provider priority or enabled state." },
+			detail: {
+				operationId: "updateProvider",
+				summary: "Update metadata provider priority or enabled state",
+				description: "Update metadata provider priority or enabled state.",
+			},
 		},
 	)
 	.put(
@@ -49,6 +55,10 @@ export const providersRoutes = new Elysia({
 			rateLimit: routeLimit("admin-provider-order", 30),
 			body: ReorderMetadataProvidersSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: t.Array(MetadataProviderConfigurationSchema) },
-			detail: { description: "Reorder metadata providers by priority (first = highest priority)." },
+			detail: {
+				operationId: "putProvidersOrder",
+				summary: "Reorder metadata providers by priority (first = highest priority)",
+				description: "Reorder metadata providers by priority (first = highest priority).",
+			},
 		},
 	);

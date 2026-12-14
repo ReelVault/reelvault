@@ -1,4 +1,4 @@
-import type { AdminDownloadJobsQuery, BulkRefreshItem, Permission } from "@reelvault/sdk/common";
+import type { AdminDownloadJobsQuery, BulkItemResult, BulkResult, Permission } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -10,7 +10,7 @@ import { loadDownloadsEnabledForPath } from "@/services/policies/library-policy.
 import { toMap } from "@/utils/array/array.utils";
 import { CancellationError, linkSignals, throwIfAborted } from "@/utils/async/cancellation.utils";
 import { detach } from "@/utils/async/promise.utils";
-import { assertFound, assertProfileId, DomainError, errorCodeOf, errorMessage } from "@/utils/errors/domain.errors";
+import { assertFound, assertProfileId, bulkErrorCodeOf, DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { assertDateRange } from "@/utils/time/time.utils";
@@ -208,7 +208,7 @@ class DownloadsService {
 		profileId: string | undefined,
 		body: { seasonId: string; quality?: string | undefined; force?: boolean | undefined },
 		assertAccess: (mediaFileId: string) => Promise<void>,
-	): Promise<{ results: BulkRefreshItem[] }> {
+	): Promise<BulkResult> {
 		return await runSafely(this, "queueSeason", async () => {
 			assertDownloadsAvailable(profileId);
 
@@ -227,7 +227,7 @@ class DownloadsService {
 				});
 			}
 
-			const results: BulkRefreshItem[] = [];
+			const results: BulkItemResult[] = [];
 			const downloadsEnabledForPath = await loadDownloadsEnabledForPath([...episodeFiles.values()].some((chosen) => chosen !== null));
 			// Prepared without promotion, promoted once after the loop. Every per-episode
 			// failure is caught inside the loop, so the promotion still runs when an
@@ -235,21 +235,23 @@ class DownloadsService {
 			const bulk = { queued: false, forceQuota: body.force === true, promote: false, downloadsEnabledForPath };
 			for (const [episodeId, chosen] of episodeFiles) {
 				if (!chosen) {
-					results.push({ id: episodeId, ok: false, code: "downloads.no_media_file" });
+					results.push({ id: episodeId, status: "error", code: "downloads.no_media_file" });
 					continue;
 				}
 
 				try {
 					await assertAccess(chosen.mediaFileId);
 					if ((await this.prepare(profileId, chosen.mediaFileId, body.quality, undefined, bulk)).status === "pending") bulk.queued = true;
-					results.push({ id: episodeId, ok: true });
+					results.push({ id: episodeId, status: "ok" });
 				} catch (error) {
-					results.push({ id: episodeId, ok: false, code: errorCodeOf(error, "downloads.queue_failed") });
+					results.push({ id: episodeId, status: "error", code: bulkErrorCodeOf(error, "downloads.queue_failed") });
 				}
 			}
 			if (bulk.queued) await this.promoteQueued(profileId);
 
-			return { results };
+			const failed = results.filter((result) => result.status === "error").length;
+
+			return { dryRun: false, summary: { ok: results.length - failed, failed, skipped: 0 }, results };
 		});
 	}
 
@@ -279,7 +281,7 @@ class DownloadsService {
 		profileId: string | undefined,
 		body: SmartDownloadBody,
 		assertAccess: (mediaFileId: string) => Promise<void>,
-	): Promise<{ plan: SmartDownloadPlan; results: BulkRefreshItem[] }> {
+	): Promise<BulkResult & { plan: SmartDownloadPlan }> {
 		return await runSafely(this, "queueSmartDownloads", async () => {
 			assertDownloadsAvailable(profileId);
 
@@ -401,7 +403,7 @@ class DownloadsService {
 		body: { action: "cancel" | "retry" | "delete"; jobIds: string[] },
 		assertAccess: (mediaFileId: string) => Promise<void>,
 		permissions?: readonly Permission[],
-	): Promise<{ results: BulkRefreshItem[] }> {
+	): Promise<BulkResult> {
 		return await runSafely(this, "bulk", async () => {
 			assertDownloadsAvailable(profileId);
 

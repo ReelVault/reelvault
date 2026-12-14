@@ -9,10 +9,10 @@ import {
 	findMediaFilesByMetadata,
 	findMetadataByIdentities,
 	findMetadataByIds,
+	findPlaylistItemsByMetadata,
 	findProviderRatingsByMetadata,
 	findSeasonsByMetadata,
 	findUserRatingsByMetadata,
-	findWatchlistByMetadata,
 	type LibrarySummary,
 	type MergeMediaFile,
 	type MetadataSummary,
@@ -99,16 +99,16 @@ async function loadData(metadata: MetadataSummary, input: MetadataSplitInput): P
 	const seasons = seasonRows.map((season) => ({ id: season.id, seasonNumber: season.seasonNumber }));
 	const episodes = await findEpisodesBySeasons(seasons.map((season) => season.id));
 	const libraries = await findLibrariesByIds([...new Set(files.map((file) => file.libraryId))]);
-	const [collections, providerRatings, watchlist, userRatings, progress, history] = await Promise.all([
+	const [collections, providerRatings, playlistItems, userRatings, progress, history] = await Promise.all([
 		findCollectionsByMetadata([metadata.id]),
 		findProviderRatingsByMetadata([metadata.id]),
-		findWatchlistByMetadata([metadata.id]),
+		findPlaylistItemsByMetadata([metadata.id]),
 		findUserRatingsByMetadata([metadata.id]),
 		countProgressByMediaFiles(files.map((file) => file.id)),
 		countHistoryByMediaFiles(files.map((file) => file.id)),
 	]);
 
-	return { files, seasons, episodes, libraries, collections, providerRatings, watchlist, userRatings, progress, history };
+	return { files, seasons, episodes, libraries, collections, providerRatings, playlistItems, userRatings, progress, history };
 }
 
 function buildGroups(params: {
@@ -222,7 +222,7 @@ function countSplits(plan: SplitPlan): MetadataSplitCounts {
 	counts.moviesCreated = plan.metadata.type === "movie" ? plan.newTitles.size : 0;
 	counts.collectionsCopied = plan.data.collections.length * plan.newTitles.size;
 	counts.providerRatingsCopied = plan.data.providerRatings.length * plan.newTitles.size;
-	counts.watchlistCopied = plan.data.watchlist.length * plan.newTitles.size;
+	counts.playlistItemsCopied = plan.data.playlistItems.length * plan.newTitles.size;
 	counts.userRatingsCopied = plan.data.userRatings.length * plan.newTitles.size;
 
 	return counts;

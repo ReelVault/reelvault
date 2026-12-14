@@ -45,7 +45,6 @@ export const PROFILES_SETTINGS_DEFINITIONS = defineSettings(
 		preference.resumeRewindSeconds.max,
 		preference.resumeRewindSeconds.default,
 	),
-	creator.boolean("profiles.defaultPreferences.watchlistAutoRemoveWatched", preference.watchlistAutoRemoveWatched.default),
 	creator.enum("profiles.defaultPreferences.subtitleSize", preference.subtitleSize.options, preference.subtitleSize.default),
 	creator.enum("profiles.defaultPreferences.subtitlePosition", preference.subtitlePosition.options, preference.subtitlePosition.default),
 	creator.enum("profiles.defaultPreferences.subtitleColor", preference.subtitleColor.options, preference.subtitleColor.default),

@@ -46,10 +46,14 @@ export function resolveSessionLimits(user: SessionPolicyInput): SessionLimits {
  * cache. Missing timestamps fall back to "now" only for stubbed sessions — a
  * real Better Auth row always carries both dates.
  */
-export function isSessionWithinPolicy(session: { createdAt: Date; updatedAt: Date }, user: SessionPolicyInput, now: Date): boolean {
+export function isSessionWithinPolicy(
+	session: { createdAt: Date | string; updatedAt: Date | string },
+	user: SessionPolicyInput,
+	now: Date,
+): boolean {
 	const { lifetimeSeconds, idleSeconds } = resolveSessionLimits(user);
-	const ageMs = now.getTime() - session.createdAt.getTime();
-	const idleMs = now.getTime() - session.updatedAt.getTime();
+	const ageMs = now.getTime() - new Date(session.createdAt).getTime();
+	const idleMs = now.getTime() - new Date(session.updatedAt).getTime();
 
 	if (ageMs > lifetimeSeconds * 1000) return false;
 	if (idleSeconds !== null && idleMs > idleSeconds * 1000) return false;

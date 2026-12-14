@@ -1,3 +1,4 @@
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { isRecord } from "@/utils/types/type.utils";
 import {
 	type Composed,
@@ -44,7 +45,7 @@ function idsOf(body: unknown, key: string): string[] {
 	return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-/** 1.6 added and removed watchlist titles in one request; 1.7 has one bulk route for each direction. */
+/** 1.6 added and removed watchlist titles in one request; the default list has one bulk route for each direction. */
 const bulkWatchlist: Composed = {
 	method: "POST",
 	from: "/me/watchlist/bulk",
@@ -52,8 +53,8 @@ const bulkWatchlist: Composed = {
 		let added = 0;
 		let removed = 0;
 		for (const [key, path] of [
-			["add", "/me/watchlist/bulk-create"],
-			["remove", "/me/watchlist/bulk-delete"],
+			["add", "/me/playlists/default/items/bulk-create"],
+			["remove", "/me/playlists/default/items/bulk-delete"],
 		] as const) {
 			const metadataIds = idsOf(parts.body, key);
 			if (metadataIds.length === 0) continue;
@@ -67,6 +68,191 @@ const bulkWatchlist: Composed = {
 		}
 
 		return jsonResponse({ success: true, added, removed });
+	},
+};
+
+/** 1.6 answered a watchlist membership check as `{ inWatchlist }`; the default list answers `{ inDefaultList }`. */
+async function watchlistStatusReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const body = await jsonOf(response);
+
+	return jsonResponse({ inWatchlist: body.inDefaultList === true });
+}
+
+/** 1.6 answered a watchlist removal as `{ success, removed }`; the default list answers 204. */
+function watchlistRemovedReply(response: Response): Response {
+	if (!response.ok) return response;
+
+	return jsonResponse({ success: true, removed: true });
+}
+
+interface LegacyDefaultItem {
+	id: string;
+	metadataId: string;
+	addedAt: string;
+	metadata?: Record<string, unknown> | undefined;
+}
+
+function positiveInt(raw: string | null, fallback: number): number {
+	const parsed = raw === null ? Number.NaN : Number.parseInt(raw, 10);
+
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/** The sort key of one legacy row: its save time, or a card field when the client sorted by the title. */
+function legacySortKey(item: LegacyDefaultItem, sortBy: string): string {
+	const metadata = item.metadata;
+	switch (sortBy) {
+		case "title":
+			return typeof metadata?.title === "string" ? metadata.title.toLowerCase() : "";
+		case "year":
+			return typeof metadata?.releaseDate === "string" ? metadata.releaseDate.slice(0, 4) : "";
+		case "releaseDate":
+			return typeof metadata?.releaseDate === "string" ? metadata.releaseDate : "";
+		default:
+			return item.addedAt;
+	}
+}
+
+function compareLegacyItems(left: LegacyDefaultItem, right: LegacyDefaultItem, sortBy: string, direction: 1 | -1): number {
+	const a = legacySortKey(left, sortBy);
+	const b = legacySortKey(right, sortBy);
+	if (a !== b) return (a < b ? -1 : 1) * direction;
+	// Same-second saves tie on the stamp; the later-saved (larger id) leads in the default direction.
+	if (left.id !== right.id) return (left.id < right.id ? -1 : 1) * direction;
+
+	return 0;
+}
+
+function toLegacyDefaultItem(row: unknown): LegacyDefaultItem | undefined {
+	if (!isRecord(row)) return undefined;
+	const metadata = isRecord(row.metadata) ? row.metadata : undefined;
+
+	return {
+		id: typeof row.id === "string" ? row.id : "",
+		metadataId: typeof row.metadataId === "string" ? row.metadataId : "",
+		addedAt: typeof row.addedAt === "string" ? row.addedAt : "",
+		...(metadata === undefined ? {} : { metadata }),
+	};
+}
+
+/** Reads every filtered item of the default list, one internal page at a time; a failed page answers as-is. */
+async function fetchLegacyDefaultItems(
+	request: Request,
+	dispatch: Dispatch,
+	query: Record<string, string>,
+): Promise<{ items: LegacyDefaultItem[]; total: number; counts: unknown } | Response> {
+	const items: LegacyDefaultItem[] = [];
+	let total = 0;
+	let counts: unknown;
+	for (let page = 1; ; page += 1) {
+		const answer = await dispatch(
+			targetRequest(
+				request,
+				{ method: "GET", path: "/me/playlists/default/items", query: { ...query, page: String(page), limit: "500" } },
+				NO_BYTES,
+				{
+					parseAnswer: true,
+				},
+			),
+		);
+		if (!answer.ok) return answer;
+		const body = await jsonOf(answer);
+		if (page === 1) {
+			total = typeof body.total === "number" ? body.total : 0;
+			counts = body.counts;
+		}
+		const data = Array.isArray(body.data) ? body.data : [];
+		for (const row of data) {
+			const item = toLegacyDefaultItem(row);
+			if (item !== undefined) items.push(item);
+		}
+		if (data.length === 0 || items.length >= total) break;
+	}
+
+	return { items, total, counts };
+}
+
+/** The active profile's id, for the `profileId` stamp of a legacy watchlist row. */
+async function activeProfileId(request: Request, dispatch: Dispatch): Promise<string> {
+	const answer = await dispatch(targetRequest(request, { method: "GET", path: "/me" }, NO_BYTES, { parseAnswer: true }));
+	if (!answer.ok) return "";
+	const session = await jsonOf(answer);
+
+	return isRecord(session.profile) && typeof session.profile.id === "string" ? session.profile.id : "";
+}
+
+function toLegacyWatchlistRow(
+	item: LegacyDefaultItem,
+	profileId: string,
+	hydrate: boolean,
+	fields: string | null,
+): Record<string, unknown> | undefined {
+	if (hydrate && item.metadata === undefined) return undefined;
+	const row: Record<string, unknown> = {
+		id: item.id,
+		profileId,
+		metadataId: item.metadataId,
+		createdAt: item.addedAt,
+		updatedAt: item.addedAt,
+	};
+	if (hydrate) row.metadata = item.metadata;
+	if (hydrate || !fields) return row;
+
+	const projected: Record<string, unknown> = {};
+	for (const key of fields.split(",")) {
+		const name = key.trim();
+		if (name in row) projected[name] = row[name];
+	}
+
+	return projected;
+}
+
+/**
+ * 1.6 read the watchlist as one page of `{ id, profileId, metadataId, createdAt, updatedAt }` rows, newest first,
+ * with optional embedded cards (`hydrate`). The default list's items carry `addedAt` instead of the two stamps and
+ * page in playlist order, so the legacy page is assembled here: every item is read (the filters still narrow
+ * server-side), sorted the 1.6 way, then cut to the requested page.
+ */
+const watchlistList: Composed = {
+	method: "GET",
+	from: "/me/watchlist",
+	run: async (request, parts, dispatch: Dispatch) => {
+		const hydrate = parts.query.get("hydrate") === "true";
+		const fields = parts.query.get("fields");
+		const query: Record<string, string> = {};
+		for (const key of ["q", "type", "libraryIds", "genreIds", "yearFrom", "yearTo", "watched"]) {
+			const value = parts.query.get(key);
+			if (value !== null) query[key] = value;
+		}
+		if (hydrate) {
+			query.include = "metadata";
+			if (fields) query.fields = fields;
+		}
+
+		const fetched = await fetchLegacyDefaultItems(request, dispatch, query);
+		if (fetched instanceof Response) return fetched;
+		const { items, total, counts } = fetched;
+
+		const sortBy = parts.query.get("sortBy") ?? "createdAt";
+		const direction: 1 | -1 = parts.query.get("sortOrder") === "asc" ? 1 : -1;
+		items.sort((left, right) => compareLegacyItems(left, right, sortBy, direction));
+
+		const pageNumber = positiveInt(parts.query.get("page"), 1);
+		const limit = positiveInt(parts.query.get("limit"), systemSettingsStore.get("api.pagination.defaultLimit"));
+		const pageItems = items.slice((pageNumber - 1) * limit, pageNumber * limit);
+		let profileId = "";
+		if (pageItems.length > 0) profileId = await activeProfileId(request, dispatch);
+
+		const data: Array<Record<string, unknown>> = [];
+		for (const item of pageItems) {
+			const row = toLegacyWatchlistRow(item, profileId, hydrate, fields);
+			if (row !== undefined) data.push(row);
+		}
+
+		const totalPages = total > 0 ? Math.ceil(total / limit) : 0;
+
+		return jsonResponse({ page: pageNumber, limit, total, totalPages, hasMore: pageNumber < totalPages, data, counts });
 	},
 };
 
@@ -159,5 +345,20 @@ export const ME_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 	moved("POST", "/downloads/:jobId/retry", "/me/downloads/:jobId/retry"),
 	moved("DELETE", "/downloads/:jobId", "/me/downloads/:jobId"),
 	bulkWatchlist,
+	// The 1.6 watchlist routes read and write the 1.7 system default list, in the 1.6 shapes.
+	watchlistList,
+	{ method: "DELETE", from: "/me/watchlist", to: () => ({ method: "DELETE", path: "/me/playlists/default/items" }) },
+	{
+		method: "GET",
+		from: "/me/watchlist/:metadataId",
+		to: (p) => ({ method: "GET", path: `/me/playlists/default/items/${enc(param(p, "metadataId"))}` }),
+		reply: watchlistStatusReply,
+	},
+	{
+		method: "DELETE",
+		from: "/me/watchlist/:metadataId",
+		to: (p) => ({ method: "DELETE", path: `/me/playlists/default/items/${enc(param(p, "metadataId"))}` }),
+		reply: watchlistRemovedReply,
+	},
 	discoverIndex,
 ];

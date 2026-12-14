@@ -2,8 +2,7 @@ import {
 	DeletedOrphanSidecarsResponseSchema,
 	MovedOrphanSidecarsResponseSchema,
 	OrphanSidecarSchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 	SidecarTypeSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
@@ -78,8 +77,10 @@ export const adminSidecarsRoutes = adminShell()
 	.get("/sidecars/orphans", async ({ query }) => await orphanSidecarsService.list(query), {
 		rateLimit: routeLimit("admin-sidecars-list", 120),
 		query: OrphanSidecarsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: PaginatedResponseSchema(ProjectedResponseSchema(OrphanSidecarSchema)) },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(OrphanSidecarSchema) },
 		detail: {
+			operationId: "listAdminSidecarsOrphans",
+			summary: "List orphan sidecars in library folders",
 			description:
 				"List cached orphan NFO, subtitle and artwork sidecars in library folders as a paginated, filterable and sortable page. Each entry carries its path relative to the library root, type, size, modification time, library and available actions.",
 		},
@@ -96,6 +97,8 @@ export const adminSidecarsRoutes = adminShell()
 			query: t.Composite([OrphanSidecarsQuerySchema, t.Object({ format: t.Optional(t.Literal("json")) })]),
 			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
+				operationId: "getAdminSidecarsOrphansExport",
+				summary: "Download orphan sidecars as JSON",
 				description:
 					"Download every orphan sidecar matching the list filters as a JSON attachment with a generation timestamp and item count.",
 			},

@@ -4,6 +4,7 @@ import type {
 	AdminUpdateStatus,
 	AdminUser,
 	DownloadStatus,
+	ErrorCode,
 	Permission,
 	PluginAdminStatus,
 	ResourceActions,
@@ -13,13 +14,13 @@ import { getPermissions } from "./permission.service";
 
 /**
  * Server-owned policy for the admin DTOs. A decision is either allowed or a
- * stable reason the client translates; it never carries a human-readable message.
+ * stable code the client translates; it never carries a human-readable message.
  *
  * Shared with the B2a catalog action module only by convention: each module
  * keeps its own tiny `decision` helper so the two branches merge cleanly.
  */
-function decision(allowed: boolean, reason?: string): ActionDecision {
-	return reason === undefined ? { allowed } : { allowed, reason };
+function decision(allowed: boolean, code?: ErrorCode): ActionDecision {
+	return allowed ? { allowed: true } : { allowed: false, code: code ?? "permission.denied" };
 }
 
 /** The caller whose permissions decide the actions attached to a DTO. */
@@ -46,22 +47,22 @@ export interface AdminUserActionsInput {
  */
 export function adminUserActions({ permissions, target, isSelf, isLastAdmin }: AdminUserActionsInput): ResourceActions {
 	const hasPermission = permissions.includes("user.manage");
-	let manageReason: string | undefined;
-	let deleteReason: string | undefined;
+	let manageCode: ErrorCode | undefined;
+	let deleteCode: ErrorCode | undefined;
 
 	if (!hasPermission) {
-		manageReason = "permission.denied";
-		deleteReason = "permission.denied";
+		manageCode = "permission.denied";
+		deleteCode = "permission.denied";
 	} else if (isSelf) {
-		manageReason = "user.self";
-		deleteReason = "user.self";
+		manageCode = "user.self";
+		deleteCode = "user.self";
 	} else if (isLastAdmin && target.role === "admin") {
-		deleteReason = "user.last_admin";
+		deleteCode = "user.last_admin";
 	}
 
 	return {
-		manage: decision(manageReason === undefined, manageReason),
-		delete: decision(deleteReason === undefined, deleteReason),
+		manage: decision(manageCode === undefined, manageCode),
+		delete: decision(deleteCode === undefined, deleteCode),
 	};
 }
 
@@ -84,33 +85,33 @@ export function pluginActions({ permissions, status }: PluginActionsInput): Reso
 	const disabled = status.state !== "enabled";
 
 	if (!hasPermission) {
-		const reason = "permission.denied";
+		const code: ErrorCode = "permission.denied";
 
 		return {
-			install: decision(false, reason),
-			edit: decision(false, reason),
-			manage: decision(false, reason),
-			delete: decision(false, reason),
+			install: decision(false, code),
+			edit: decision(false, code),
+			manage: decision(false, code),
+			delete: decision(false, code),
 		};
 	}
 
-	let installReason: string | undefined;
+	let installCode: ErrorCode | undefined;
 	if (status.pinned === true) {
-		installReason = "plugin.pinned";
+		installCode = "plugin.pinned";
 	} else if (incompatible) {
-		installReason = "plugin.incompatible";
+		installCode = "plugin.incompatible";
 	}
 
-	let configureReason: string | undefined;
+	let configureCode: ErrorCode | undefined;
 	if (incompatible) {
-		configureReason = "plugin.incompatible";
+		configureCode = "plugin.incompatible";
 	} else if (disabled) {
-		configureReason = "plugin.disabled";
+		configureCode = "plugin.disabled";
 	}
 
 	return {
-		install: decision(installReason === undefined, installReason),
-		edit: decision(configureReason === undefined, configureReason),
+		install: decision(installCode === undefined, installCode),
+		edit: decision(configureCode === undefined, configureCode),
 		manage: decision(!incompatible, incompatible ? "plugin.incompatible" : undefined),
 		delete: decision(status.pinned !== true, status.pinned === true ? "plugin.pinned" : undefined),
 	};
@@ -133,12 +134,12 @@ export function updateActions({ permissions, status, activeStreams }: UpdateActi
 	const hasPermission = permissions.includes("server.update");
 
 	if (!hasPermission) {
-		const reason = "permission.denied";
+		const code: ErrorCode = "permission.denied";
 
 		return {
-			install: decision(false, reason),
-			rollback: decision(false, reason),
-			cancel: decision(false, reason),
+			install: decision(false, code),
+			rollback: decision(false, code),
+			cancel: decision(false, code),
 		};
 	}
 
@@ -147,24 +148,24 @@ export function updateActions({ permissions, status, activeStreams }: UpdateActi
 	const selfUpdateSupported = status.installType === "archive";
 	const canInstall = selfUpdateSupported && updateAvailable;
 	const canRollback = selfUpdateSupported && rollbackAvailable;
-	let installReason: string | undefined;
+	let installCode: ErrorCode | undefined;
 	if (!canInstall) {
-		installReason = "update.no_update";
+		installCode = "update.no_update";
 	} else if (activeStreams > 0) {
-		installReason = "update.active_streams";
+		installCode = "update.active_streams";
 	}
 
-	let rollbackReason: string | undefined;
+	let rollbackCode: ErrorCode | undefined;
 	if (!canRollback) {
-		rollbackReason = "update.no_update";
+		rollbackCode = "update.no_update";
 	} else if (activeStreams > 0) {
-		rollbackReason = "update.active_streams";
+		rollbackCode = "update.active_streams";
 	}
 	const cancellable = status.job !== null && CANCELLABLE_JOB_STATES.has(status.job.state);
 
 	return {
-		install: decision(installReason === undefined, installReason),
-		rollback: decision(rollbackReason === undefined, rollbackReason),
+		install: decision(installCode === undefined, installCode),
+		rollback: decision(rollbackCode === undefined, rollbackCode),
 		cancel: decision(cancellable, cancellable ? undefined : "update.cancel_unavailable"),
 	};
 }
@@ -184,11 +185,11 @@ export function downloadActions({ permissions, status }: DownloadActionsInput): 
 	const hasPermission = permissions.includes("download.manage") || permissions.includes("playback.play");
 
 	if (!hasPermission) {
-		const reason = "permission.denied";
+		const code: ErrorCode = "permission.denied";
 
 		return {
-			cancel: decision(false, reason),
-			delete: decision(false, reason),
+			cancel: decision(false, code),
+			delete: decision(false, code),
 		};
 	}
 

@@ -60,7 +60,7 @@ function registerHistoryRoute(handler: PluginHttpRoute["handler"], access: "publ
 	};
 	pluginRegistry.register(runtime, []);
 	pluginRegistry.enable(ROUTE_PLUGIN_ID);
-	pluginRoutesRegistry.register(ROUTE_PLUGIN_ID, [{ method: "GET", path: "/history", ...(access ? { access } : {}), handler }]);
+	pluginRoutesRegistry.register(ROUTE_PLUGIN_ID, [{ method: "GET", path: "/history", access, handler }]);
 }
 
 beforeEach(async () => {

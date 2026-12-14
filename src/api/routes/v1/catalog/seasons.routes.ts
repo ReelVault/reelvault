@@ -1,11 +1,19 @@
-import { SeasonByIdResponseSchema, SeasonFiltersSchema, SeasonSchema, SeasonSortingSchema } from "@reelvault/sdk/common";
-import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
+import {
+	SeasonByIdResponseSchema,
+	SeasonFiltersSchema,
+	SeasonListItemSchema,
+	SeasonSchema,
+	SeasonSortingSchema,
+} from "@reelvault/sdk/common";
+import { createCatalogResourceRoutes, type DetailIncludeContext } from "@/api/routes/v1/shared/create-catalog-resource.routes";
 import { SeasonIdParams } from "@/api/schemas/common/route-params.schema";
 import { episodesService } from "@/services/catalog/episodes.service";
 import { seasonsService } from "@/services/catalog/seasons.service";
+import { getSeasonProgresses } from "@/services/playback/progress/season-progress.reader";
 import { isRecord } from "@/utils/types/type.utils";
 
-const SEASON_INCLUDES = ["episodes", "images"] as const;
+const SEASON_INCLUDES = ["episodes", "images", "progress"] as const;
+const SEASON_LIST_INCLUDES = ["progress"] as const;
 
 function stringField(entity: unknown, key: string): string | undefined {
 	if (!isRecord(entity)) return undefined;
@@ -13,6 +21,23 @@ function stringField(entity: unknown, key: string): string | undefined {
 	const value = entity[key];
 
 	return typeof value === "string" ? value : undefined;
+}
+
+/** The progress fragment of a whole page: one batch read for every row's season. */
+async function batchSeasonProgress(
+	rows: ReadonlyArray<Record<string, unknown>>,
+	included: ReadonlySet<string>,
+	context: DetailIncludeContext,
+): Promise<Map<string, Record<string, unknown>>> {
+	const fragments = new Map<string, Record<string, unknown>>();
+	if (!included.has("progress")) return fragments;
+
+	const ids = rows.flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
+	for (const [id, progress] of await getSeasonProgresses(ids, context.profileId)) {
+		fragments.set(id, { progress });
+	}
+
+	return fragments;
 }
 
 export const seasonsRoutes = createCatalogResourceRoutes({
@@ -26,14 +51,16 @@ export const seasonsRoutes = createCatalogResourceRoutes({
 	params: SeasonIdParams,
 	cacheMaxAge: { list: 60, detail: 120 },
 	descriptions: {
-		list: "Retrieve a paginated list of TV show seasons.",
+		list: "Retrieve a paginated list of TV show seasons. Each row is the season row by default; `include` adds the active profile's watch progress (`progress`: the season's watched and total countable episodes, with `percent` null when none). An unknown include value answers 400 `validation.invalid_include`.",
 		detail:
-			"Retrieve detailed information about a specific TV show season by its ID. The response is the season row by default; `fields` projects the row, and `include` adds its episodes (`episodes`, the first 20 with `hasMore`, exactly as the episodes route returns them) or its images (`images`). An unknown include value answers 400 `validation.invalid_include`.",
+			"Retrieve detailed information about a specific TV show season by its ID. The response is the season row by default; `fields` projects the row, and `include` adds its episodes (`episodes`, the first 20 with `hasMore`, exactly as the episodes route returns them), its images (`images`) or the active profile's watch progress (`progress`). An unknown include value answers 400 `validation.invalid_include`.",
 	},
+	summaries: { list: "List TV show seasons", detail: "Read one TV show season" },
+	operationIds: { list: "listSeasons", detail: "getSeason" },
 	detailIncludes: {
 		names: SEASON_INCLUDES,
 		response: SeasonByIdResponseSchema,
-		augment: async (entity, included) => {
+		augment: async (entity, included, context) => {
 			const fragment: Record<string, unknown> = {};
 			const seasonId = stringField(entity, "id");
 
@@ -45,8 +72,17 @@ export const seasonsRoutes = createCatalogResourceRoutes({
 			if (included.has("images") && seasonId !== undefined) {
 				fragment.images = await seasonsService.getImages(seasonId);
 			}
+			if (included.has("progress") && seasonId !== undefined) {
+				const progress = (await getSeasonProgresses([seasonId], context.profileId)).get(seasonId);
+				if (progress) fragment.progress = progress;
+			}
 
 			return fragment;
 		},
+	},
+	listIncludes: {
+		names: SEASON_LIST_INCLUDES,
+		response: SeasonListItemSchema,
+		batchAugment: batchSeasonProgress,
 	},
 });

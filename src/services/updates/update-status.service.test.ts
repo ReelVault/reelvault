@@ -26,8 +26,8 @@ const state: UpdateCheckState = {
 	webRequiresServerUpdate: false,
 	webUpdateAvailable: false,
 	lastCheckedAt: "2026-01-02T03:04:05.000Z",
-	serverLastError: "update.check_state_failed",
-	webLastError: "update.web_state_failed",
+	serverLastError: "update.check_failed",
+	webLastError: "update.check_failed",
 };
 
 const stubs: Array<{ restore(): void }> = [];
@@ -64,7 +64,7 @@ test("reports the detected flavor when the install is an archive", async () => {
 		serverRollbackAvailable: true,
 		webRollbackAvailable: false,
 		serverLastErrorCode: "update.install_failed",
-		webLastErrorCode: "update.web_state_failed",
+		webLastErrorCode: "update.check_failed",
 		job: null,
 	});
 });
@@ -83,8 +83,8 @@ test("attaches update actions and refuses a restart while streams play", async (
 
 	const status = await buildUpdateStatus(false, ["server.update"]);
 
-	expect(status.actions?.install).toEqual({ allowed: false, reason: "update.active_streams" });
-	expect(status.actions?.rollback).toEqual({ allowed: false, reason: "update.active_streams" });
+	expect(status.actions?.install).toEqual({ allowed: false, code: "update.active_streams" });
+	expect(status.actions?.rollback).toEqual({ allowed: false, code: "update.active_streams" });
 });
 
 test("hides the flavor when the install is not an archive", async () => {
@@ -112,10 +112,10 @@ describe("contract compatibility in the status", () => {
 		expect(await composeWith("archive")).toMatchObject({ contractCompatibility: "web_newer" });
 	});
 
-	test("leaves contractCompatibility out when the installed web UI's contract is unknown", async () => {
+	test("reports matching when the installed web UI's contract is unknown", async () => {
 		installedContract = null;
 
-		expect(await composeWith("archive")).not.toHaveProperty("contractCompatibility");
+		expect(await composeWith("archive")).toMatchObject({ contractCompatibility: "matching" });
 	});
 
 	test("reports updating while a combined install replaces both components, whatever the contracts", async () => {

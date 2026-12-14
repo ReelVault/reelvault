@@ -102,7 +102,7 @@ describe("curator bulk match", () => {
 	test("matches each selected finding and consumes it", async () => {
 		const outcome = await bulkMatchFindings({ libraryId: "lib-1", metadataId: "meta-1", filePaths: paths });
 
-		expect(outcome.results.map((result) => result.ok)).toEqual([true, true]);
+		expect(outcome.results.map((result) => result.status)).toEqual(["ok", "ok"]);
 		expect(await mediaFilePaths()).toEqual(paths);
 		expect(await db.client().select().from(schema.scanFindings)).toEqual([]);
 		await waitFor(async () => (await auditResourceTypes()).includes("curation_match"));
@@ -116,8 +116,8 @@ describe("curator bulk match", () => {
 		});
 
 		expect(outcome.results).toEqual([
-			{ id: paths[0], ok: true, mediaFileId: expect.any(String) },
-			{ id: "/media/Missing.mkv", ok: false, code: "admin.curation.finding_not_found" },
+			{ id: paths[0], status: "ok", mediaFileId: expect.any(String) },
+			{ id: "/media/Missing.mkv", status: "error", code: "admin.curation.finding_not_found" },
 		]);
 		expect(await mediaFilePaths()).toEqual([paths[0]]);
 	});
@@ -143,9 +143,10 @@ describe("curator bulk match", () => {
 		const outcome = await bulkMatchFindings({ libraryId: "lib-1", metadataId: "meta-1", filePaths: paths, dryRun: true });
 
 		expect(outcome.results).toEqual([
-			{ id: paths[0], ok: true, mediaFileId: null },
-			{ id: paths[1], ok: true, mediaFileId: null },
+			{ id: paths[0], status: "wouldApply", mediaFileId: null },
+			{ id: paths[1], status: "wouldApply", mediaFileId: null },
 		]);
+		expect(outcome.dryRun).toBe(true);
 		expect(await mediaFilePaths()).toEqual([]);
 		expect(await db.client().select().from(schema.scanFindings)).toHaveLength(2);
 		expect(await auditResourceTypes()).toEqual([]);
@@ -224,8 +225,8 @@ describe("curator ignore", () => {
 		});
 
 		expect(ignored.results).toEqual([
-			{ id: paths[0], ok: true },
-			{ id: "/media/missing.mkv", ok: false, code: "admin.curation.finding_not_found" },
+			{ id: paths[0], status: "ok" },
+			{ id: "/media/missing.mkv", status: "error", code: "admin.curation.finding_not_found" },
 		]);
 		expect((await listFindings({ status: "ignored" })).data.map((item) => item.filePath)).toEqual([paths[0]]);
 

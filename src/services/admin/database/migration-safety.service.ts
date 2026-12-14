@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -42,6 +42,23 @@ function preMigrationBackupName(now: Date): string {
 	return `pre-migration-${now.toISOString().replaceAll(":", "-")}.sqlite`;
 }
 
+function preDataMigrationBackupName(now: Date): string {
+	return `pre-data-migration-${now.toISOString().replaceAll(":", "-")}.sqlite`;
+}
+
+/** Writes one snapshot and its manifest; the manifest describes the completed snapshot, and a failed backup leaves no manifest behind it. */
+async function writeSnapshotBackup(
+	factory: DatabaseFactory,
+	backupPath: string,
+	createdAt: string,
+	migrationTags: string[],
+): Promise<void> {
+	// awaits: sequential — the folder exists before VACUUM INTO, and the manifest describes the completed snapshot
+	await createDirectory(dirname(backupPath));
+	await factory.backup(backupPath);
+	await writeBackupManifest(backupPath, { createdAt, migrationTags });
+}
+
 function migrate(factory: DatabaseFactory): { applied: number } {
 	const result = factory.migrate();
 	databaseMaintenanceService.invalidateIntegrityCache();
@@ -66,11 +83,29 @@ export async function migrateWithBackup({
 	const now = new Date();
 	const backupPath = join(targetDir, preMigrationBackupName(now));
 	migrationSafetyLog.info("Creating pre-migration backup", { path: backupPath });
-	// awaits: sequential — the folder exists before VACUUM INTO, and the manifest describes the completed snapshot
-	await createDirectory(targetDir);
-	await factory.backup(backupPath);
-	await writeBackupManifest(backupPath, { createdAt: now.toISOString(), migrationTags: tags.slice(0, applied) });
+	await writeSnapshotBackup(factory, backupPath, now.toISOString(), tags.slice(0, applied));
 	migrationSafetyLog.info("Pre-migration backup created", { path: backupPath });
 
 	return { ...migrate(factory), backupPath };
+}
+
+/**
+ * Takes the same manifest-backed snapshot as the pre-migration backup, before
+ * data migrations copy rows between tables. Callers must run no batch when
+ * this rejects: the snapshot is the safeguard a failed or partial copy is
+ * restored from, so a failed backup leaves the database untouched.
+ */
+export async function createPreDataMigrationBackup({
+	factory = databaseFactory,
+	backupsDir,
+}: MigrateWithBackupOptions = {}): Promise<string> {
+	const targetDir = backupsDir ?? (await configuredBackupsDirectory(factory));
+	const now = new Date();
+	const backupPath = join(targetDir, preDataMigrationBackupName(now));
+	migrationSafetyLog.info("Creating pre-data-migration backup", { path: backupPath });
+	const { tags, applied } = factory.getMigrationStatus();
+	await writeSnapshotBackup(factory, backupPath, now.toISOString(), tags.slice(0, applied));
+	migrationSafetyLog.info("Pre-data-migration backup created", { path: backupPath });
+
+	return backupPath;
 }

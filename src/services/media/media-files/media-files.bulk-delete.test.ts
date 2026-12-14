@@ -49,7 +49,11 @@ describe("mediaService.deleteMany while streams are active", () => {
 		stubs.push(stubMethod(streamingManager, "getActiveMediaFileIds", () => new Set(["unrelated-file"])));
 		const other = await fileIdByName("f2.mkv");
 
-		expect(await mediaService.deleteMany([other])).toEqual({ results: [{ id: other, ok: true }] });
+		expect(await mediaService.deleteMany([other])).toEqual({
+			dryRun: false,
+			summary: { ok: 1, failed: 0, skipped: 0 },
+			results: [{ id: other, status: "ok" }],
+		});
 		expect(await remainingFileIds()).toHaveLength(1);
 	});
 
@@ -62,10 +66,12 @@ describe("mediaService.deleteMany while streams are active", () => {
 		const outcome = await mediaService.deleteMany([streamed, "missing-file", other, streamed], { force: true });
 
 		expect(outcome).toEqual({
+			dryRun: false,
+			summary: { ok: 2, failed: 1, skipped: 0 },
 			results: [
-				{ id: streamed, ok: true },
-				{ id: "missing-file", ok: false, code: "entity.not_found" },
-				{ id: other, ok: true },
+				{ id: streamed, status: "ok" },
+				{ id: "missing-file", status: "error", code: "entity.not_found" },
+				{ id: other, status: "ok" },
 			],
 		});
 		expect(await remainingFileIds()).toEqual([]);

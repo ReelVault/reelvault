@@ -1,13 +1,18 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import { clearPolicyState, UP_TO_PG } from "../../../../../tests/helpers/kids-policy.fixture";
 import {
 	insertEpisodes,
 	insertGenres,
+	insertLibraries,
+	insertMediaFiles,
 	insertMetadata,
+	insertPlaybackProgress,
+	insertProfilePolicies,
 	insertProfiles,
 	insertSeasons,
 	insertUsers,
@@ -20,12 +25,20 @@ const app = new Elysia().use(domainErrorsMiddleware).use(seasonsRoutes).use(genr
 const { client } = useTestDatabase();
 
 afterAll(() => clearRateLimitBuckets());
+afterEach(clearPolicyState);
 
 beforeEach(async () => {
 	clearRateLimitBuckets();
 	await insertUsers(client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
 	await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Ann" });
-	await insertMetadata(client(), { id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2026-01-01" });
+	await insertMetadata(client(), {
+		id: "show-1",
+		stableKey: "show-1",
+		title: "Show",
+		type: "tv_show",
+		releaseDate: "2026-01-01",
+		contentRating: "R",
+	});
 	await client()
 		.insert(schema.images)
 		.values({ id: "img-1", stableKey: "img-1", localPath: "/img/season-poster.jpg", contentType: "image/jpeg" });
@@ -46,10 +59,37 @@ beforeEach(async () => {
 	await insertGenres(client(), { id: "genre-1", stableKey: "genre-1", name: "Drama" });
 });
 
-function seasonRequest(seasonId = "season-1", query = ""): Request {
+function seasonRequest(seasonId = "season-1", query = "", profileId = "profile-1"): Request {
 	return new Request(`http://localhost/seasons/${seasonId}${query}`, {
-		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		headers: { authorization: "Bearer test", "x-profile-id": profileId },
 	});
+}
+
+/** A media file of show-1 for each episode, with the profile's progress row on it: finished for `completed`, barely started for the rest. */
+async function seedEpisodeProgress(profileId: string, completed: readonly string[], inProgress: readonly string[]): Promise<void> {
+	const [library] = await insertLibraries(client(), { name: "Shows", type: "tv_shows" });
+	if (!library) throw new Error("Expected the library insert to return a row");
+
+	for (const episodeId of [...completed, ...inProgress]) {
+		const [file] = await insertMediaFiles(client(), {
+			libraryId: library.id,
+			metadataId: "show-1",
+			episodeId,
+			filePath: `/tv/show-1/${episodeId}.mkv`,
+			fileName: `${episodeId}.mkv`,
+			duration: 1000,
+		});
+		if (!file) throw new Error("Expected the media file insert to return a row");
+
+		const done = completed.includes(episodeId);
+		await insertPlaybackProgress(client(), {
+			profileId,
+			mediaFileId: file.id,
+			position: done ? 1000 : 100,
+			duration: 1000,
+			completed: done,
+		});
+	}
 }
 
 interface SeasonBody {
@@ -58,9 +98,10 @@ interface SeasonBody {
 	seasonNumber: number;
 	episodes?: { data: Array<{ id: string }>; hasMore: boolean };
 	images?: Array<{ imageType: string; data: { id: string } | null }>;
+	progress?: { watchedCount: number; totalCount: number; percent: number | null };
 }
 
-test("a season answers exactly its core row without episodes or images", async () => {
+test("a season answers exactly its core row without episodes, images or progress", async () => {
 	stubSignedInSession("user-1");
 
 	const response = await app.handle(seasonRequest());
@@ -120,6 +161,78 @@ test("an unknown include name is refused with validation.invalid_include", async
 
 	expect(response.status).toBe(400);
 	expect(body.code).toBe("validation.invalid_include");
+});
+
+test("include=progress counts the watched playable episodes of the season", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), {
+		id: "e-special",
+		stableKey: "e-special",
+		seasonId: "season-1",
+		episodeNumber: 99,
+		episodeType: "special",
+	});
+	await seedEpisodeProgress("profile-1", ["e-1", "e-2", "e-special"], ["e-3"]);
+
+	const response = await app.handle(seasonRequest("season-1", "?include=progress"));
+	const body = (await response.json()) as SeasonBody;
+
+	expect(response.status).toBe(200);
+	expect(body.progress).toEqual({ watchedCount: 2, totalCount: 3, percent: 67 });
+});
+
+test("include=progress answers a null percent for a season with no episodes", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(seasonRequest("season-2", "?include=progress"));
+	const body = (await response.json()) as SeasonBody;
+
+	expect(response.status).toBe(200);
+	expect(body.progress).toEqual({ watchedCount: 0, totalCount: 0, percent: null });
+});
+
+test("the list adds each season's progress only when include=progress is asked for", async () => {
+	stubSignedInSession("user-1");
+	await seedEpisodeProgress("profile-1", ["e-1"], ["e-2"]);
+
+	const withProgress = await app.handle(
+		new Request("http://localhost/seasons?include=progress", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const page = (await withProgress.json()) as { data: SeasonBody[] };
+	const byId = new Map(page.data.map((row) => [row.id, row]));
+
+	expect(withProgress.status).toBe(200);
+	expect(byId.get("season-1")?.progress).toEqual({ watchedCount: 1, totalCount: 2, percent: 50 });
+	expect(byId.get("season-2")?.progress).toEqual({ watchedCount: 0, totalCount: 0, percent: null });
+
+	const withoutProgress = await app.handle(
+		new Request("http://localhost/seasons", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const plainPage = (await withoutProgress.json()) as { data: SeasonBody[] };
+
+	expect(withoutProgress.status).toBe(200);
+	expect(plainPage.data.find((row) => row.id === "season-1")).not.toHaveProperty("progress");
+});
+
+test("a restricted profile's progress counts no episode of a season above its rating ceiling", async () => {
+	stubSignedInSession("user-1");
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await seedEpisodeProgress("profile-kids", ["e-1", "e-2"], []);
+
+	const response = await app.handle(seasonRequest("season-1", "?include=progress", "profile-kids"));
+	const body = (await response.json()) as SeasonBody;
+
+	expect(response.status).toBe(200);
+	expect(body.progress).toEqual({ watchedCount: 0, totalCount: 0, percent: null });
 });
 
 test("a genre still answers its full row", async () => {

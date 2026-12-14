@@ -1,6 +1,6 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { cachedBackupManifestInspection } from "@/services/admin/database/backup-manifest.utils";
-import { errorCodeOf, isMissingFile } from "@/utils/errors/domain.errors";
+import { cataloguedErrorCode, errorCodeOf, isMissingFile } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { getTargetStatus, pruneTargetStatuses, recordTargetFailure, recordTargetSuccess } from "./backup-targets.store";
 import type { BackupReplication, BackupTarget, BackupTargetView, ReplicableBackup, TargetResult } from "./backup-targets.types";
@@ -87,7 +87,10 @@ async function test(id: string, signal: AbortSignal): Promise<TargetResult> {
 
 		return { id, ok: true, code: null, fileName: null };
 	} catch (error) {
-		recordTargetFailure(id, errorCodeOf(error, "backup.target_unreachable"));
+		recordTargetFailure(
+			id,
+			cataloguedErrorCode(errorCodeOf(error, "backup.target_unreachable"), "backup.target_unreachable") ?? "backup.target_unreachable",
+		);
 		throw error;
 	}
 }
@@ -107,7 +110,10 @@ async function run(id: string, signal: AbortSignal): Promise<TargetResult> {
 
 		return { id, ok: true, code: null, fileName: latest.fileName };
 	} catch (error) {
-		recordTargetFailure(id, errorCodeOf(error, "backup.target_write_failed"));
+		recordTargetFailure(
+			id,
+			cataloguedErrorCode(errorCodeOf(error, "backup.target_write_failed"), "backup.target_write_failed") ?? "backup.target_write_failed",
+		);
 		throw error;
 	}
 }
@@ -138,7 +144,8 @@ async function replicate(backup: ReplicableBackup): Promise<TargetResult[]> {
 			recordTargetSuccess(target.id);
 			results.push({ id: target.id, ok: true, code: null, fileName: replication.fileName });
 		} catch (error) {
-			const code = errorCodeOf(error, "backup.target_write_failed");
+			const code =
+				cataloguedErrorCode(errorCodeOf(error, "backup.target_write_failed"), "backup.target_write_failed") ?? "backup.target_write_failed";
 			recordTargetFailure(target.id, code);
 			logger.error("Offsite backup replication failed", { targetId: target.id, code });
 			results.push({ id: target.id, ok: false, code, fileName: null });

@@ -21,7 +21,7 @@ export interface RecommendationSeedRow {
 	completionRatio: number;
 	isFullWatch: boolean;
 	rating: number | null;
-	watchlistAddedAt: Date | null;
+	defaultListAddedAt: Date | null;
 }
 
 export interface RecommendationCandidateRow {
@@ -48,7 +48,7 @@ interface RawSeedRow {
 	completionRatio: number;
 	isFullWatch: number;
 	rating: number | null;
-	watchlistAddedAt: number | null;
+	defaultListAddedAt: number | null;
 }
 
 interface RawCandidateRow {
@@ -89,19 +89,23 @@ function toCandidateRow(row: RawCandidateRow): RecommendationCandidateRow {
 }
 
 /**
- * Profiles worth a precomputed Discover view: any watch, rating or watchlist
+ * Profiles worth a precomputed Discover view: any watch, rating or default-list
  * entry. Rows with those children are cascade-deleted with the profile, so the
  * result cannot contain ids of profiles that no longer exist.
  */
 export async function findProfilesWithDiscoverActivity(): Promise<string[]> {
 	const client = databaseFactory.getClient();
-	const [watched, rated, watchlisted] = await Promise.all([
+	const [watched, rated, listed] = await Promise.all([
 		client.selectDistinct({ profileId: schema.watchedHistory.profileId }).from(schema.watchedHistory),
 		client.selectDistinct({ profileId: schema.userRatings.profileId }).from(schema.userRatings),
-		client.selectDistinct({ profileId: schema.watchlist.profileId }).from(schema.watchlist),
+		client
+			.selectDistinct({ profileId: schema.playlists.profileId })
+			.from(schema.playlistItems)
+			.innerJoin(schema.playlists, eq(schema.playlists.id, schema.playlistItems.playlistId))
+			.where(eq(schema.playlists.kind, "watchlist")),
 	]);
 
-	return [...new Set([...watched, ...rated, ...watchlisted].map((row) => row.profileId))].toSorted();
+	return [...new Set([...watched, ...rated, ...listed].map((row) => row.profileId))].toSorted();
 }
 
 export function findRecommendationSeedRows(profileId: string): RecommendationSeedRow[] {
@@ -118,9 +122,10 @@ export function findRecommendationSeedRows(profileId: string): RecommendationSee
 			INNER JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.playbackProgress.mediaFileId}
 			WHERE ${schema.playbackProgress.profileId} = ${profileId}
 			UNION
-			SELECT ${schema.watchlist.metadataId}
-			FROM ${schema.watchlist}
-			WHERE ${schema.watchlist.profileId} = ${profileId}
+			SELECT ${schema.playlistItems.metadataId}
+			FROM ${schema.playlistItems}
+			INNER JOIN ${schema.playlists} ON ${schema.playlists.id} = ${schema.playlistItems.playlistId}
+			WHERE ${schema.playlists.profileId} = ${profileId} AND ${schema.playlists.kind} = 'watchlist'
 			UNION
 			SELECT ${schema.userRatings.metadataId}
 			FROM ${schema.userRatings}
@@ -154,11 +159,12 @@ export function findRecommendationSeedRows(profileId: string): RecommendationSee
 			WHERE ${schema.userRatings.profileId} = ${profileId}
 			GROUP BY ${schema.userRatings.metadataId}
 		),
-		watchlist_items AS (
-			SELECT ${schema.watchlist.metadataId} AS metadata_id, MAX(${schema.watchlist.createdAt}) AS added_at
-			FROM ${schema.watchlist}
-			WHERE ${schema.watchlist.profileId} = ${profileId}
-			GROUP BY ${schema.watchlist.metadataId}
+		default_list_items AS (
+			SELECT ${schema.playlistItems.metadataId} AS metadata_id, MAX(${schema.playlistItems.addedAt}) AS added_at
+			FROM ${schema.playlistItems}
+			INNER JOIN ${schema.playlists} ON ${schema.playlists.id} = ${schema.playlistItems.playlistId}
+			WHERE ${schema.playlists.profileId} = ${profileId} AND ${schema.playlists.kind} = 'watchlist'
+			GROUP BY ${schema.playlistItems.metadataId}
 		),
 		episode_totals AS (
 			SELECT ${schema.seasons.metadataId} AS metadata_id, COUNT(*) AS total_episodes
@@ -178,14 +184,14 @@ export function findRecommendationSeedRows(profileId: string): RecommendationSee
 			COALESCE(p.completion_ratio, 0) AS completionRatio,
 			COALESCE(w.full_watch, 0) AS isFullWatch,
 			r.rating AS rating,
-			wl.added_at AS watchlistAddedAt,
+			dl.added_at AS defaultListAddedAt,
 			e.total_episodes AS totalEpisodes
 		FROM seed_ids s
 		INNER JOIN ${schema.metadata} m ON m.id = s.metadata_id
 		LEFT JOIN watched w ON w.metadata_id = s.metadata_id
 		LEFT JOIN progress p ON p.metadata_id = s.metadata_id
 		LEFT JOIN ratings r ON r.metadata_id = s.metadata_id
-		LEFT JOIN watchlist_items wl ON wl.metadata_id = s.metadata_id
+		LEFT JOIN default_list_items dl ON dl.metadata_id = s.metadata_id
 		LEFT JOIN episode_totals e ON e.metadata_id = s.metadata_id
 	`);
 
@@ -201,7 +207,7 @@ export function findRecommendationSeedRows(profileId: string): RecommendationSee
 		completionRatio: row.completionRatio,
 		isFullWatch: row.isFullWatch === 1,
 		rating: row.rating,
-		watchlistAddedAt: secondsToDate(row.watchlistAddedAt),
+		defaultListAddedAt: secondsToDate(row.defaultListAddedAt),
 	}));
 }
 

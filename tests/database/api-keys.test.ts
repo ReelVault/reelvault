@@ -138,8 +138,8 @@ describe("apiKeysService authenticated principal", () => {
 
 		expect(principal?.user).toEqual({
 			id: "owner-8",
-			createdAt: fixed,
-			updatedAt: fixed,
+			createdAt: fixed.toISOString(),
+			updatedAt: fixed.toISOString(),
 			name: "Creator owner-8",
 			email: "owner-8@example.com",
 			emailVerified: true,
@@ -147,7 +147,7 @@ describe("apiKeysService authenticated principal", () => {
 			role: "admin",
 			banned: true,
 			banReason: "Repeated abuse",
-			banExpires,
+			banExpires: banExpires.toISOString(),
 			twoFactorEnabled: true,
 			sessionLifetimeSeconds: 3_600,
 			sessionIdleSeconds: 600,

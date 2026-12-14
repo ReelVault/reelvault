@@ -22,6 +22,7 @@ function echoRoute(overrides: Partial<PluginHttpRoute> = {}): PluginHttpRoute {
 	return {
 		method: "GET",
 		path: "/items/:id",
+		access: "admin",
 		handler: (request) => {
 			handled.push(request);
 

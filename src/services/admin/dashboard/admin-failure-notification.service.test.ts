@@ -41,12 +41,12 @@ beforeEach(async () => {
 
 function failureDetails(workerId: string): WorkerFailureDetails {
 	return {
-		code: "worker.test_failed",
+		code: "worker.execution_failed",
 		params: { entityId: "media-1" },
 		jobType: workerId,
 		jobId: "job-42",
 		attempts: 2,
-		labelKey: "worker.test_failed",
+		labelKey: "worker.execution_failed",
 	};
 }
 
@@ -68,8 +68,8 @@ describe("AdminFailureNotificationService", () => {
 		const workerId = `worker-${crypto.randomUUID()}`;
 		adminFailureNotificationService.notifyWorkerFailed({
 			...failureDetails(workerId),
-			code: "scan.file_missing",
-			labelKey: "scan.file_missing",
+			code: "scan.failed",
+			labelKey: "scan.failed",
 		});
 		await flushDetachedWrites();
 
@@ -77,12 +77,12 @@ describe("AdminFailureNotificationService", () => {
 
 		expect(rows[0]?.data).toEqual({
 			workerId,
-			code: "scan.file_missing",
+			code: "scan.failed",
 			params: { entityId: "media-1" },
 			jobType: workerId,
 			jobId: "job-42",
 			attempts: 2,
-			labelKey: "scan.file_missing",
+			labelKey: "scan.failed",
 		});
 	});
 

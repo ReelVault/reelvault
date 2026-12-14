@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { FFMPEG_FILE_INPUT_ARGS, FFMPEG_LAVFI_INPUT_ARGS, FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
@@ -15,14 +16,14 @@ export interface HwaccelVerification {
 	encoder: string;
 	ok: boolean;
 	/** Stable failure code (frontend-translated); `null` on success. */
-	code: string | null;
+	code: ErrorCode | null;
 	/** Raw FFmpeg stderr tail — developer detail, never translated. */
 	detail: string | null;
 }
 
 export interface DecodeTestResult {
 	ok: boolean;
-	code: string | null;
+	code: ErrorCode | null;
 	detail: string | null;
 }
 
@@ -241,7 +242,7 @@ async function runTestEncode(hw: DetectedHwaccel, signal?: AbortSignal): Promise
 }
 
 /** Maps one diagnostic run to a test result: exit 0 passes, anything else fails with its stderr as detail. */
-function diagnosticResult(exitCode: number, stderr: string, code: string): DecodeTestResult {
+function diagnosticResult(exitCode: number, stderr: string, code: ErrorCode): DecodeTestResult {
 	if (exitCode === 0) return { ok: true, code: null, detail: null };
 
 	return { ok: false, code, detail: stderr.trim() || `FFmpeg exited with code ${exitCode}` };

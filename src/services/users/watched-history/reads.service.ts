@@ -1,7 +1,7 @@
 import type {
 	CursorPaginationQuery,
 	FieldsQuery,
-	PaginatedResponse,
+	Page,
 	SelectFields,
 	WatchedHistoryFilters,
 	WatchedHistoryListItem,
@@ -38,18 +38,18 @@ const ALL_WATCHED_HISTORY_INCLUDES: ReadonlySet<string> = new Set(["metadata", "
 export async function getAll<F extends string>(
 	query: CursorPaginationQuery & FieldsQuery<F> & WatchedHistoryFilters & WatchedHistorySorting,
 	profileId?: string,
-): Promise<PaginatedResponse<SelectFields<WatchedHistoryWithRelations, F>>>;
+): Promise<Page<SelectFields<WatchedHistoryWithRelations, F>>>;
 /** With an include set only the named relations load; an empty set is the history core alone. */
 export async function getAll<F extends string>(
 	query: CursorPaginationQuery & FieldsQuery<F> & WatchedHistoryFilters & WatchedHistorySorting,
 	profileId: string | undefined,
 	include: ReadonlySet<string>,
-): Promise<PaginatedResponse<SelectFields<WatchedHistoryListItem, F>>>;
+): Promise<Page<SelectFields<WatchedHistoryListItem, F>>>;
 export async function getAll<F extends string>(
 	query: CursorPaginationQuery & FieldsQuery<F> & WatchedHistoryFilters & WatchedHistorySorting,
 	profileId?: string,
 	include?: ReadonlySet<string>,
-): Promise<PaginatedResponse<SelectFields<WatchedHistoryListItem, F>>> {
+): Promise<Page<SelectFields<WatchedHistoryListItem, F>>> {
 	return await runSafely(watchedHistoryLog, "getAll", async () => {
 		assertProfileId(profileId);
 		assertPaginationMode(query);

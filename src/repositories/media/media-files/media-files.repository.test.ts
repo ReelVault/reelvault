@@ -332,6 +332,7 @@ const AUDIO_STREAM = {
 	isDefault: false,
 	isForced: false,
 	isCommentary: false,
+	isVisualImpaired: false,
 };
 
 /** Ingests one movie file with the given probed video streams through the real writer. */

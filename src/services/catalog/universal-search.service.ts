@@ -6,6 +6,7 @@ import {
 	UniversalSearchResponseSchema,
 } from "@reelvault/sdk/common";
 import type { SearchOperationInput } from "@reelvault/sdk/plugin";
+import { FormatRegistry } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { findCardContentRatings, type RatedCardKey } from "@/repositories/catalog/metadata/content-rating.reader";
@@ -17,6 +18,10 @@ import { resolvePaginationInput } from "@/utils/http/pagination.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
+// The SDK wire-timestamp format, registered for raw `Value.Check` calls outside Elysia.
+const WIRE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+FormatRegistry.Set("date-time", (value: string) => WIRE_TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value)));
 
 const searchLog: SafeExecuteContext = { serviceName: "UniversalSearchService", logger: createLogger("UniversalSearchService") };
 
@@ -178,8 +183,8 @@ export async function searchUniversal(query: UniversalSearchQuery, profileId?: s
 
 		const excludedKeys = new Set(excluded.map((hit) => hitKey(hit)));
 		const data = hits.data.filter((hit) => !excludedKeys.has(hitKey(hit)));
-		const total = hits.total - excluded.length;
-		const totalPages = total > 0 ? Math.ceil(total / hits.limit) : 0;
+		const total = hits.total === null ? null : hits.total - excluded.length;
+		const totalPages = total === null || total <= 0 ? 0 : Math.ceil(total / hits.limit);
 
 		return {
 			...hits,

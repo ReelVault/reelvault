@@ -25,6 +25,7 @@ function echoRoute(method: PluginHttpMethod, path: string): PluginHttpRoute {
 	return {
 		method,
 		path,
+		access: "user",
 		handler: async ({ query }) => ({ body: { method, title: query.title ?? null } }),
 	};
 }

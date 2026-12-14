@@ -157,6 +157,22 @@ So an incremental scan of three discovered files with two changed ones reports
 - A query-plan check belongs with any new exposed filter or sort: `bun run benchmark query-plan
   --strict` fails on a full scan or temp B-tree. See `.claude/rules/benchmarks.md`.
 
+### Data migrations
+
+Schema migrations change tables; data migrations copy rows between them. A release that moves
+existing rows into new tables registers ordered **copy-only** steps in
+`src/services/admin/database/data-migrations.registry.ts` (`DATA_MIGRATIONS`). Each step
+(`data-migration.types.ts`) has a stable, immutable `id`, a batched `runBatch` that upserts one
+transaction-sized slice, and a `verify` that throws unless the target matches the source (row
+counts, no duplicates). The runner (`data-migration.runner.ts`) executes at boot after the schema
+migrations and the restore-marker consumption, before the derived-column backfills: it skips
+steps whose `system.dataMigration.<id>` marker exists in `system_settings` (the value records the
+server version that completed the step), takes one manifest-backed pre-data-migration snapshot
+before the first pending step, commits one transaction per batch, and writes the marker only
+after `verify` passes. A failed step aborts the boot and leaves the marker unwritten, so the next
+boot resumes the step through its idempotent upserts — a crash mid-step duplicates nothing. Step
+ids are never edited or removed once shipped; a changed copy is a new step with a new id.
+
 ## Related documents
 
 - `architecture.md` — data ownership, dependency rules and "where to add a change".

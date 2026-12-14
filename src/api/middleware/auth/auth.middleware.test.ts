@@ -1,24 +1,24 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { Profile } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.middleware";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
-import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { stubNoProfileSessionLocks } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 
-function createMockProfile(overrides: Partial<Profile> = {}): Profile {
+function createMockProfile(overrides: Partial<ProfileRow> = {}): ProfileRow {
 	return {
 		id: "profile-1",
 		userId: "user-1",
 		name: "Default",
 		avatarUrl: null,
 		pin: null,
+		policyId: null,
 		createdAt: new Date("2026-08-01T00:00:00.000Z"),
 		updatedAt: new Date("2026-08-01T00:00:00.000Z"),
 		...overrides,
@@ -367,7 +367,7 @@ test("a public GET image request reads no cookie header with the cookie-scheme m
 
 test("the first current_profile_id cookie wins over a later duplicate", async () => {
 	mockSession();
-	const profiles: Record<string, Profile> = {
+	const profiles: Record<string, ProfileRow> = {
 		"profile-1": createMockProfile({ id: "profile-1", userId: "user-1" }),
 		"profile-2": createMockProfile({ id: "profile-2", userId: "user-2" }),
 	};
@@ -592,6 +592,6 @@ test("API keys cannot select a PIN-protected profile without an unlock token", a
 	expect((await unlocked.json()).profileId).toBe(profile.id);
 });
 
-function spyOnFindCached(value: Profile | null) {
+function spyOnFindCached(value: ProfileRow | null) {
 	return stubMethod(profilesRepository, "findByPrimaryIdCached", async () => value ?? undefined);
 }

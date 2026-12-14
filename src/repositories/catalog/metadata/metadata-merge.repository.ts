@@ -95,7 +95,7 @@ export function planTvShowMerge(
 
 /**
  * Transactional merge of two metadata rows (movie or tv_show): repoints media
- * files, resolves duplicate seasons/episodes, and de-duplicates watchlist and
+ * files, resolves duplicate seasons/episodes, and de-duplicates playlist items and
  * ratings before deleting the source row.
  */
 class MetadataMergeRepository {
@@ -108,7 +108,7 @@ class MetadataMergeRepository {
 				// The moved files now belong to the target; the source is deleted below.
 				await refreshMediaSummaries([targetId], tx);
 				await refreshCastOrder([targetId], tx);
-				await this.mergeJunctionTable(schema.watchlist, targetId, sourceId, tx);
+				await this.mergePlaylistItems(targetId, sourceId, tx);
 				await this.mergeJunctionTable(schema.userRatings, targetId, sourceId, tx);
 				await this.mergeCollectionMemberships(targetId, sourceId, tx);
 				// Provider links, external ids, provider ratings and per-profile stream
@@ -249,12 +249,7 @@ class MetadataMergeRepository {
 			.where(and(eq(schema.metadataCollections.metadataId, sourceId), inArray(schema.metadataCollections.collectionId, transferIds)));
 	}
 
-	private async mergeJunctionTable(
-		table: typeof schema.watchlist | typeof schema.userRatings,
-		targetId: string,
-		sourceId: string,
-		tx: DatabaseTransaction,
-	) {
+	private async mergeJunctionTable(table: typeof schema.userRatings, targetId: string, sourceId: string, tx: DatabaseTransaction) {
 		const client = databaseFactory.getClient({ tx });
 		const targetRows = await client.select({ profileId: table.profileId }).from(table).where(eq(table.metadataId, targetId));
 		const sourceRows = await client.select({ profileId: table.profileId }).from(table).where(eq(table.metadataId, sourceId));
@@ -272,18 +267,68 @@ class MetadataMergeRepository {
 		}
 
 		if (transferProfileIds.length > 0) {
-			if (table === schema.watchlist) {
-				await client
-					.update(schema.watchlist)
-					.set({ metadataId: targetId })
-					.where(and(eq(schema.watchlist.metadataId, sourceId), inArray(schema.watchlist.profileId, transferProfileIds)));
-			} else {
-				await client
-					.update(schema.userRatings)
-					.set({ metadataId: targetId })
-					.where(and(eq(schema.userRatings.metadataId, sourceId), inArray(schema.userRatings.profileId, transferProfileIds)));
-			}
+			await client
+				.update(schema.userRatings)
+				.set({ metadataId: targetId })
+				.where(and(eq(schema.userRatings.metadataId, sourceId), inArray(schema.userRatings.profileId, transferProfileIds)));
 		}
+	}
+
+	/**
+	 * Playlist items follow the title per playlist: an item in a playlist that already holds
+	 * the target is deleted (target wins); the rest keep their position and are repointed.
+	 */
+	private async mergePlaylistItems(targetId: string, sourceId: string, tx: DatabaseTransaction) {
+		const client = databaseFactory.getClient({ tx });
+		const targetRows = await client
+			.select({ playlistId: schema.playlistItems.playlistId })
+			.from(schema.playlistItems)
+			.where(eq(schema.playlistItems.metadataId, targetId));
+		const sourceRows = await client
+			.select({ playlistId: schema.playlistItems.playlistId })
+			.from(schema.playlistItems)
+			.where(eq(schema.playlistItems.metadataId, sourceId));
+		const existing = new Set(targetRows.map((r) => r.playlistId));
+		const duplicatePlaylistIds: string[] = [];
+		const transferPlaylistIds: string[] = [];
+		for (const item of sourceRows) {
+			if (existing.has(item.playlistId)) duplicatePlaylistIds.push(item.playlistId);
+			else transferPlaylistIds.push(item.playlistId);
+		}
+
+		await movePlaylistItems({ sourceId, targetId, duplicatePlaylistIds, transferPlaylistIds, tx });
+	}
+}
+
+/**
+ * Moves playlist items from source to target, per playlist. Items in a playlist that
+ * already holds the target are deleted (target wins); the rest keep their position and
+ * are repointed in place.
+ */
+export async function movePlaylistItems({
+	sourceId,
+	targetId,
+	duplicatePlaylistIds,
+	transferPlaylistIds,
+	tx,
+}: {
+	sourceId: string;
+	targetId: string;
+	duplicatePlaylistIds: readonly string[];
+	transferPlaylistIds: readonly string[];
+	tx?: DatabaseTransaction | undefined;
+}): Promise<void> {
+	const client = databaseFactory.getClient({ tx });
+	if (duplicatePlaylistIds.length > 0) {
+		await client
+			.delete(schema.playlistItems)
+			.where(and(eq(schema.playlistItems.metadataId, sourceId), inArray(schema.playlistItems.playlistId, [...duplicatePlaylistIds])));
+	}
+	if (transferPlaylistIds.length > 0) {
+		await client
+			.update(schema.playlistItems)
+			.set({ metadataId: targetId })
+			.where(and(eq(schema.playlistItems.metadataId, sourceId), inArray(schema.playlistItems.playlistId, [...transferPlaylistIds])));
 	}
 }
 

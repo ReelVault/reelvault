@@ -41,17 +41,17 @@ function loadStoredRelations() {
 }
 
 describe("nested relation payload timestamps", () => {
-	test("a stored detail row revives the nested person and image timestamps into the dates written", () => {
+	test("a stored detail row carries the nested person and image timestamps as the ISO strings written", () => {
 		seedNestedPayloads();
 
 		const relations = loadStoredRelations();
 
-		expect(relations.cast[0]?.data?.createdAt).toEqual(PERSON_CREATED);
-		expect(relations.cast[0]?.data?.updatedAt).toEqual(PERSON_UPDATED);
-		expect(relations.crew[0]?.data?.createdAt).toEqual(PERSON_CREATED);
-		expect(relations.crew[0]?.data?.updatedAt).toEqual(PERSON_UPDATED);
-		expect(relations.images[0]?.data?.createdAt).toEqual(IMAGE_CREATED);
-		expect(relations.images[0]?.data?.updatedAt).toEqual(IMAGE_UPDATED);
+		expect(relations.cast[0]?.data?.createdAt).toBe(PERSON_CREATED.toISOString());
+		expect(relations.cast[0]?.data?.updatedAt).toBe(PERSON_UPDATED.toISOString());
+		expect(relations.crew[0]?.data?.createdAt).toBe(PERSON_CREATED.toISOString());
+		expect(relations.crew[0]?.data?.updatedAt).toBe(PERSON_UPDATED.toISOString());
+		expect(relations.images[0]?.data?.createdAt).toBe(IMAGE_CREATED.toISOString());
+		expect(relations.images[0]?.data?.updatedAt).toBe(IMAGE_UPDATED.toISOString());
 	});
 
 	test("revives a truncated nested person only after a well-shaped nested person", () => {
@@ -91,9 +91,9 @@ describe("nested relation payload timestamps", () => {
 		const aheadCreatedAt: unknown = relations.crew[0]?.data?.createdAt;
 		expect(relations.crew.map((item) => item.data?.id)).toEqual(["p-ahead", "p-full", "p-truncated"]);
 		expect(aheadCreatedAt).toBe(1700000000);
-		expect(relations.crew[1]?.data?.createdAt).toEqual(new Date("2023-11-14T22:15:00.000Z"));
+		expect(relations.crew[1]?.data?.createdAt).toBe("2023-11-14T22:15:00.000Z");
 		expect(relations.crew[2]?.data?.name).toBeUndefined();
-		expect(relations.crew[2]?.data?.createdAt).toEqual(new Date("2023-11-14T22:16:40.000Z"));
-		expect(relations.crew[2]?.data?.updatedAt).toEqual(new Date("2023-11-14T22:18:20.000Z"));
+		expect(relations.crew[2]?.data?.createdAt).toBe("2023-11-14T22:16:40.000Z");
+		expect(relations.crew[2]?.data?.updatedAt).toBe("2023-11-14T22:18:20.000Z");
 	});
 });

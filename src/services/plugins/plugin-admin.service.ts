@@ -1,4 +1,4 @@
-import type { Permission, PluginAdminStatus } from "@reelvault/sdk/common";
+import { isErrorCode, type Permission, type PluginAdminStatus } from "@reelvault/sdk/common";
 import type { PluginStatus } from "@reelvault/sdk/plugin";
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
@@ -15,7 +15,13 @@ async function withAdminDetails(
 	permissions?: readonly Permission[],
 ): Promise<PluginAdminStatus> {
 	const details = await pluginManager.getPackageDetails(status.id);
-	const view: PluginAdminStatus = { ...status, ...details, updateAvailable: updatable.has(status.id) };
+	const { configReadError, ...packageDetails } = details;
+	const view: PluginAdminStatus = {
+		...status,
+		...packageDetails,
+		updateAvailable: updatable.has(status.id),
+		...(configReadError !== undefined && isErrorCode(configReadError) ? { configReadError } : {}),
+	};
 	if (!permissions) return view;
 
 	return { ...view, actions: pluginActions({ permissions, status: view }) };

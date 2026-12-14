@@ -2,10 +2,9 @@ import {
 	AutoDeletePreviewSchema,
 	BulkCreateDownloadsBodySchema,
 	BulkDownloadsBodySchema,
-	BulkDownloadsResponseSchema,
+	BulkResultSchema,
 	DownloadJobSchema,
 	DownloadPlanQuerySchema,
-	DownloadSeasonQueueResultSchema,
 	DownloadsListItemSchema,
 	DownloadsListQuerySchema,
 	DownloadsListResponseSchema,
@@ -13,7 +12,6 @@ import {
 	PinDownloadBodySchema,
 	PinDownloadResultSchema,
 	PrepareDownloadSchema,
-	ProjectedResponseSchema,
 	SmartDownloadPlanSchema,
 	SmartDownloadQueueResponseSchema,
 	SuccessResponseSchema,
@@ -31,10 +29,10 @@ import { getPermissions } from "@/services/auth/permissions/permission.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { DomainError } from "@/utils/errors/domain.errors";
 
-/** `GET /` response: the page envelope and quota, with each row projected by `fields` when asked. */
-const DownloadsListProjectedResponseSchema = t.Object({
+/** `GET /` response: the page envelope and quota around the job rows. */
+const DownloadsListPageSchema = t.Object({
 	...DownloadsListResponseSchema.properties,
-	data: t.Array(ProjectedResponseSchema(t.Object({ ...DownloadsListItemSchema.properties }))),
+	data: t.Array(DownloadsListItemSchema),
 });
 
 /** The `include` values the list route accepts; every fragment is off by default. */
@@ -79,8 +77,10 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		},
 		{
 			query: t.Composite([DownloadsListQuerySchema, FieldsSchema, IncludeQuerySchema]),
-			response: { ...ROUTE_ERRORS.AUTH, 200: DownloadsListProjectedResponseSchema },
+			response: { ...ROUTE_ERRORS.AUTH, 200: DownloadsListPageSchema },
 			detail: {
+				operationId: "listMeDownloads",
+				summary: "List the calling profile's downloads",
 				description:
 					"Page through the calling profile's offline downloads, filtered by status/type/text and sorted server-side, with the storage quota. Each row is the job core by default; `include=display` adds its pin and display fields. `fields` projects each row. An unknown include value answers 400 `validation.invalid_include`.",
 			},
@@ -90,6 +90,8 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		rateLimit: routeLimit("downloads-auto-delete-preview", 30),
 		response: { ...ROUTE_ERRORS.AUTH, 200: AutoDeletePreviewSchema },
 		detail: {
+			operationId: "getMeDownloadsAutoDeletePreview",
+			summary: "Count the finished downloads that the watched-retention sweep would delete right now",
 			description: "Count the finished downloads that the watched-retention sweep would delete right now.",
 		},
 	})
@@ -116,14 +118,14 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		async ({ body, user, profile }) =>
 			await downloadsService.bulk(
 				requireProfileId(profile),
-				{ action: "cancel", jobIds: body.jobIds },
+				{ action: "cancel", jobIds: body.ids },
 				(mediaFileId) => assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
 				getPermissions(user),
 			),
 		{
 			rateLimit: routeLimit("downloads-bulk-cancel", 30),
 			body: BulkDownloadsBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: BulkDownloadsResponseSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: BulkResultSchema },
 			detail: {
 				operationId: "bulkCancelMeDownloads",
 				summary: "Cancel downloads",
@@ -137,14 +139,14 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		async ({ body, user, profile }) =>
 			await downloadsService.bulk(
 				requireProfileId(profile),
-				{ action: "retry", jobIds: body.jobIds },
+				{ action: "retry", jobIds: body.ids },
 				(mediaFileId) => assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
 				getPermissions(user),
 			),
 		{
 			rateLimit: routeLimit("downloads-bulk-retry", 30),
 			body: BulkDownloadsBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: BulkDownloadsResponseSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: BulkResultSchema },
 			detail: {
 				operationId: "bulkRetryMeDownloads",
 				summary: "Retry downloads",
@@ -158,14 +160,14 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		async ({ body, user, profile }) =>
 			await downloadsService.bulk(
 				requireProfileId(profile),
-				{ action: "delete", jobIds: body.jobIds },
+				{ action: "delete", jobIds: body.ids },
 				(mediaFileId) => assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
 				getPermissions(user),
 			),
 		{
 			rateLimit: routeLimit("downloads-bulk-delete", 30),
 			body: BulkDownloadsBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: BulkDownloadsResponseSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: BulkResultSchema },
 			detail: {
 				operationId: "bulkDeleteMeDownloads",
 				summary: "Delete downloads",
@@ -195,7 +197,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			response: {
 				...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
 				429: "error.response",
-				200: t.Union([DownloadSeasonQueueResultSchema, SmartDownloadQueueResponseSchema, SmartDownloadPlanSchema]),
+				200: t.Union([BulkResultSchema, SmartDownloadQueueResponseSchema, SmartDownloadPlanSchema]),
 			},
 			detail: {
 				operationId: "bulkCreateMeDownloads",
@@ -237,7 +239,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		{
 			params: JobIdParams,
 			query: t.Composite([FieldsSchema, IncludeQuerySchema]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: ProjectedResponseSchema(DownloadsListItemSchema) },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: DownloadsListItemSchema },
 			detail: {
 				operationId: "getMeDownload",
 				summary: "Read one download",
@@ -258,7 +260,11 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			params: JobIdParams,
 			body: PinDownloadBodySchema,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PinDownloadResultSchema },
-			detail: { description: "Pin or unpin one of the calling profile's downloads; pinned downloads survive the watched sweep." },
+			detail: {
+				operationId: "putMeDownloadPin",
+				summary: "Pin or unpin one of the calling profile's downloads; pinned downloads survive the watched sweep",
+				description: "Pin or unpin one of the calling profile's downloads; pinned downloads survive the watched sweep.",
+			},
 		},
 	)
 	.get(
@@ -280,14 +286,22 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		{
 			params: JobIdParams,
 			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, ...BinaryResponseSchema },
-			detail: { description: "Download the finished MP4 file (completed jobs only)." },
+			detail: {
+				operationId: "getMeDownloadFile",
+				summary: "Download the finished MP4 file (completed jobs only)",
+				description: "Download the finished MP4 file (completed jobs only).",
+			},
 		},
 	)
 	.post("/:jobId/cancel", async ({ params, profile }) => await downloadsService.cancelForProfile(params.jobId, requireProfileId(profile)), {
 		rateLimit: routeLimit("downloads-cancel", 30),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.AUTH, 404: "error.response", 409: "error.response", 200: SuccessResponseSchema },
-		detail: { description: "Cancel a pending or running download; its partial file is removed." },
+		detail: {
+			operationId: "cancelMeDownload",
+			summary: "Cancel a pending or running download; its partial file is removed",
+			description: "Cancel a pending or running download; its partial file is removed.",
+		},
 	})
 	.post(
 		"/:jobId/retry",
@@ -301,7 +315,11 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			rateLimit: routeLimit("downloads-retry", 10),
 			params: JobIdParams,
 			response: { ...ROUTE_ERRORS.FORBIDDEN_CONFLICT, 200: DownloadJobSchema },
-			detail: { description: "Queue a new download of the same file and quality after a failed or cancelled one." },
+			detail: {
+				operationId: "retryMeDownload",
+				summary: "Queue a new download of the same file and quality after a failed or cancelled one",
+				description: "Queue a new download of the same file and quality after a failed or cancelled one.",
+			},
 		},
 	)
 	.delete(
@@ -316,6 +334,10 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			rateLimit: routeLimit("downloads-delete", 30),
 			params: JobIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
-			detail: { description: "Delete a download (and its file) owned by the calling profile." },
+			detail: {
+				operationId: "deleteMeDownload",
+				summary: "Delete a download (and its file) owned by the calling profile",
+				description: "Delete a download (and its file) owned by the calling profile.",
+			},
 		},
 	);

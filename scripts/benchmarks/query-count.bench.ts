@@ -54,8 +54,8 @@ const { resolveLocalTVShow } = await import("@/services/catalog/metadata/process
 const { createLogger } = await import("@/utils/logging/logger.utils");
 const { createInFlightCache } = await import("@/utils/cache/memory.cache");
 const { sessionResolver } = await import("@/services/auth/sessions/session-resolver.service");
-const { profilePreferencesRepository } = await import("@/repositories/users/profiles/profile-preferences.repository");
-const { watchlistRepository } = await import("@/repositories/users/watchlist.repository");
+const { playlistItemsRepository } = await import("@/repositories/playlists/playlist-items.repository");
+const { playlistsRepository } = await import("@/repositories/playlists/playlists.repository");
 const { downloadsService } = await import("@/modules/downloads/downloads.service");
 const { downloadsRepository } = await import("@/repositories/downloads/downloads.repository");
 const { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest } = await import(
@@ -75,7 +75,7 @@ const PRE_EXTRACTION_CASE = "preExtractTextSubtitles candidate scan (120 embedde
 const FIND_ID_BY_FILE_PATH_CASE = "mediaRepository.findIdByFilePath (existing file)";
 const RESOLVE_LOCAL_TV_CASE = "resolveLocalTVShow (existing episode)";
 const CREATE_SEASON_EPISODE_CASE = "metadataPersistenceRepository.createSeasonAndEpisode (existing episode)";
-const BULK_MARK_WATCHED_CASE = "playbackProgressService.setWatchStateBulk (50 files watched, watchlist auto-remove)";
+const BULK_MARK_WATCHED_CASE = "playbackProgressService.setWatchStateBulk (50 files watched, default-list auto-remove)";
 const TERMINAL_EVENT_CASE = "playbackProgressService.updatePlaybackProgress (stop, terminal event)";
 const GENRE_PROCESS_CASE = "genreRepository.process (existing + new + duplicate names)";
 const COLLECTION_PROCESS_CASE = "collectionRepository.process (existing + new + duplicate names)";
@@ -597,7 +597,7 @@ function playbackOperationCases(sidecar: SidecarFixture): OperationCase[] {
 		},
 		{
 			// The batch statement carries the media files, the profile's progress,
-			// the title rows, the seasons/episodes arrays and the watchlist flags;
+			// the title rows and the seasons/episodes arrays;
 			// the one additional read is the coalesced smart-play preferences.
 			name: `playbackProgressService.getSmartPlayBatch (${BATCH_SIZE} ids)`,
 			target: 2,
@@ -651,15 +651,24 @@ function playbackOperationCases(sidecar: SidecarFixture): OperationCase[] {
 		},
 		{
 			// Last case: it writes. The warmup enables watch-list auto-removal and
-			// watchlists the fifty titles (both unmeasured), so the measured run
-			// walks the post-write smart-play/watchlist pass over fifty titles.
+			// puts the fifty titles on the default list (unmeasured), so the measured run
+			// walks the post-write smart-play pass over fifty titles.
 			name: BULK_MARK_WATCHED_CASE,
 			target: 7,
 			warmup: async () => {
-				await profilePreferencesRepository.applyUpdate({ profileId: PROFILE_ID, body: { watchlistAutoRemoveWatched: true } });
-				await watchlistRepository.insertMany(PROFILE_ID, BULK_WATCHED_METADATA_IDS);
+				// The default list removes watched titles by default, so seeding it is the whole setup.
+				const playlist = await playlistsRepository.ensureDefaultForProfile(PROFILE_ID);
+				const start = await playlistItemsRepository.nextPosition(playlist.id);
+				await playlistItemsRepository.insertManyIgnoringDuplicates(
+					BULK_WATCHED_METADATA_IDS.map((metadataId, index) => ({
+						playlistId: playlist.id,
+						metadataId,
+						position: start + index,
+						addedAt: new Date(),
+					})),
+				);
 			},
-			run: () => playbackProgressService.setWatchStateBulk({ mediaFileIds: BULK_WATCHED_FILE_IDS, watched: true }, PROFILE_ID),
+			run: () => playbackProgressService.setWatchStateBulk({ ids: BULK_WATCHED_FILE_IDS, watched: true }, PROFILE_ID),
 		},
 	];
 }

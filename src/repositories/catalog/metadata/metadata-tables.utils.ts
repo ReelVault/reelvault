@@ -5,7 +5,6 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import type { NewContentFieldSelection } from "@/repositories/catalog/new-content.mapper";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -120,11 +119,6 @@ export interface MetadataSelectArgs<F extends string> {
 	requiredFields?: Array<keyof typeof metadataColumns> | undefined;
 	/** Relation names to load; every relation the projection asks for when absent. */
 	relations?: ReadonlySet<string> | undefined;
-	/**
-	 * Badge fields to compute; absent keeps both badges. Only the by-ids card
-	 * read sets it: its callers project away every badge they did not select.
-	 */
-	badgeSelection?: NewContentFieldSelection | undefined;
 	tx?: DatabaseTransaction | undefined;
 }
 

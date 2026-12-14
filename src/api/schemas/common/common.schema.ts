@@ -4,6 +4,7 @@ import Elysia, { t } from "elysia";
 import { serverConstants } from "@/config/server/server.constants";
 import { resolvePaginationInput } from "@/utils/http/pagination.utils";
 import { clamp } from "@/utils/math/math.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 /** An integer query value clamped to `[minimum, maximum]`. A fraction such as `1.5` is refused, not clamped: it would reach the response unchanged. */
 export function ClampedNumeric(minimum: number, maximum: number, options?: Parameters<typeof t.Integer>[0]) {
@@ -15,7 +16,8 @@ export function ClampedNumeric(minimum: number, maximum: number, options?: Param
 
 /** A pagination field decoded with the same resolver the repository parse uses. */
 function PaginationNumeric(field: "page" | "limit", maximum: number, options?: { default?: number | undefined }) {
-	const integer = options?.default === undefined ? t.Integer() : t.Integer({ default: options.default });
+	const description = field === "page" ? "Page number, starting at 1." : "Maximum number of entries per page.";
+	const integer = options?.default === undefined ? t.Integer({ description }) : t.Integer({ default: options.default, description });
 
 	return t
 		.Transform(integer)
@@ -65,11 +67,13 @@ export function PaginationQuerySchema(options?: {
 /** Cursor-capable pagination query — only routes whose repository honors `cursor`. */
 export const CursorPaginationSchema = t.Object({
 	...paginationQueryFields(),
-	cursor: t.Optional(t.String({ minLength: 1, maxLength: 512 })),
+	cursor: t.Optional(
+		t.String({ minLength: 1, maxLength: 512, description: "Opaque pagination cursor from a previous page's `nextCursor`." }),
+	),
 });
 
 export const FieldsSchema = t.Object({
-	fields: t.Optional(t.String({ maxLength: 2048 })),
+	fields: t.Optional(t.String({ maxLength: 2048, description: "Comma-separated field names to project; omitted means the full core." })),
 });
 
 const INCLUDE_NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}";
@@ -82,12 +86,15 @@ const INCLUDE_NAME_MAX_LENGTH = 64;
  */
 export function includeFieldSchema(maxNames: number, maxLength: number = maxNames * INCLUDE_NAME_MAX_LENGTH + (maxNames - 1)) {
 	return t.Optional(
-		t.Union([
-			t.String({ minLength: 1, maxLength, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${maxNames - 1}}$` }),
-			t.Array(t.String({ minLength: 1, maxLength: INCLUDE_NAME_MAX_LENGTH, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
-				maxItems: maxNames,
-			}),
-		]),
+		t.Union(
+			[
+				t.String({ minLength: 1, maxLength, pattern: `^${INCLUDE_NAME_PATTERN}(,${INCLUDE_NAME_PATTERN}){0,${maxNames - 1}}$` }),
+				t.Array(t.String({ minLength: 1, maxLength: INCLUDE_NAME_MAX_LENGTH, pattern: `^${INCLUDE_NAME_PATTERN}$` }), {
+					maxItems: maxNames,
+				}),
+			],
+			{ description: "Comma-separated opt-in fragments to add to the core response." },
+		),
 	);
 }
 
@@ -119,6 +126,51 @@ export function cursorListQuerySchema<TFilters extends TSchema, TSorting extends
 	sorting: TSorting;
 }) {
 	return t.Composite([CursorPaginationSchema, FieldsSchema, options.filters, options.sorting]);
+}
+
+function isSchema(value: unknown): value is TSchema {
+	return isRecord(value);
+}
+
+function projectedOptions(schema: TSchema): TSchema[] {
+	const value: unknown = Reflect.get(schema, "anyOf") ?? Reflect.get(schema, "oneOf") ?? Reflect.get(schema, "allOf");
+
+	return Array.isArray(value) ? value.filter((entry) => isSchema(entry)) : [];
+}
+
+/**
+ * The response schema of a projected read (`?fields=`): every object property
+ * at every depth becomes optional, so a projection naming one subfield (for
+ * example `image.id`) validates, while the full-row answer still passes.
+ * Array items and union members keep their shape; only optionality relaxes.
+ */
+export function projectedResponseSchema(schema: TSchema): TSchema {
+	const kind: unknown = Reflect.get(schema, "type");
+
+	if (kind === "object") {
+		const properties: unknown = Reflect.get(schema, "properties");
+		if (!isRecord(properties)) return schema;
+
+		const projected: Record<string, TSchema> = {};
+		for (const [key, value] of Object.entries(properties)) {
+			if (isSchema(value)) projected[key] = t.Optional(projectedResponseSchema(value));
+		}
+
+		const additionalProperties: unknown = Reflect.get(schema, "additionalProperties");
+
+		return additionalProperties === false ? t.Object(projected, { additionalProperties: false }) : t.Object(projected);
+	}
+	if (kind === "array") {
+		const items: unknown = Reflect.get(schema, "items");
+
+		return isSchema(items) ? t.Array(projectedResponseSchema(items)) : schema;
+	}
+
+	const options = projectedOptions(schema);
+	if (options.length === 0) return schema;
+	if (Reflect.get(schema, "allOf") !== undefined) return t.Intersect(options.map((option) => projectedResponseSchema(option)));
+
+	return t.Union(options.map((option) => projectedResponseSchema(option)));
 }
 
 export const commonModel = new Elysia().model({

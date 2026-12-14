@@ -258,7 +258,7 @@ describe("worker execution pool: failure details", () => {
 		await pool.drain();
 
 		const details = {
-			code: "scan.file_missing",
+			code: "worker.execution_failed",
 			params: { entityId: "media-1" },
 			jobType: WORKER_ID,
 			jobId: JOB_ID,

@@ -17,7 +17,7 @@ export async function authorizeRealtimeConnection(connection: {
 }): Promise<RealtimeConnectionVerdict> {
 	const user = await usersRepository.findById(connection.userId);
 	if (!user) return "revoked";
-	if (user.banned && (!user.banExpires || user.banExpires.getTime() > Date.now())) return "revoked";
+	if (user.banned && (!user.banExpires || new Date(user.banExpires).getTime() > Date.now())) return "revoked";
 
 	if (connection.apiKeyId) {
 		const key = await apiKeysRepository.findById(connection.apiKeyId);

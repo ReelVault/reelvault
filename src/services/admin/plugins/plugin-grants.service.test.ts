@@ -47,7 +47,7 @@ test("the consent view reports permissions, reasons and the current hash before 
 		],
 		status: "consent_required",
 		grant: null,
-		actions: { approve: { allowed: true }, revoke: { allowed: false, reason: "plugin.consent_not_granted" } },
+		actions: { approve: { allowed: true }, revoke: { allowed: false, code: "plugin.consent_not_granted" } },
 	});
 	expect((await getPluginGrant(PLUGIN_ID, ["plugin.manage"])).currentHash).toBe(PINNED_HASH);
 });
@@ -70,7 +70,7 @@ test("revocation withdraws consent and marks the view as revoked", async () => {
 
 	expect(view.status).toBe("revoked");
 	expect(view.grant?.revokedAt).not.toBeNull();
-	expect(view.actions.revoke).toEqual({ allowed: false, reason: "plugin.consent_not_granted" });
+	expect(view.actions.revoke).toEqual({ allowed: false, code: "plugin.consent_not_granted" });
 });
 
 test("a grant for different declarations is reported as outdated", async () => {
@@ -112,7 +112,7 @@ test("the consent view denies grant actions without the plugin.manage permission
 	stubManifest();
 
 	expect((await getPluginGrant(PLUGIN_ID, [])).actions).toEqual({
-		approve: { allowed: false, reason: "permission.denied" },
-		revoke: { allowed: false, reason: "permission.denied" },
+		approve: { allowed: false, code: "permission.denied" },
+		revoke: { allowed: false, code: "permission.denied" },
 	});
 });

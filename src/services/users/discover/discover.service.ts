@@ -1,4 +1,4 @@
-import type { DiscoverQuery, DiscoverResponse, DiscoverSection, MetadataImageTypesQuery } from "@reelvault/sdk/common";
+import type { DiscoverMetadata, DiscoverQuery, DiscoverSection, MetadataImageTypesQuery } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -10,6 +10,7 @@ import { queryTracingEnabled, runWithQueryScope } from "@/utils/http/query-scope
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp } from "@/utils/math/math.utils";
 import { discoverSnapshotStore } from "./discover-snapshot.store";
+import type { DiscoverView } from "./discover-snapshot.types";
 import { buildDiscoverFallback, loadDiscoverGlobalData } from "./discover-view.builder";
 
 /** Beyond this age a snapshot is too untrustworthy to serve whole rows from. */
@@ -19,7 +20,7 @@ const MAX_SNAPSHOT_AGE_MS = DAY;
 const REFRESH_ENQUEUE_COOLDOWN_MS = 10_000;
 
 export interface DiscoverViewResult {
-	view: DiscoverResponse;
+	view: DiscoverView;
 	stale: boolean;
 }
 
@@ -33,7 +34,7 @@ const DISCOVER_SECTIONS: readonly DiscoverSection[] = [
 	"trending",
 ];
 
-type DiscoverRows = NonNullable<DiscoverResponse["recommendedMovies"]>;
+type DiscoverRows = DiscoverMetadata[];
 
 /** The per-request view query: the SDK section/limit/fields shape plus the `imageTypes` narrowing. */
 type DiscoverViewQuery = DiscoverQuery & MetadataImageTypesQuery;
@@ -51,15 +52,15 @@ function servedDiscoverIds(sliced: Record<DiscoverSection, DiscoverRows>, reques
 }
 
 function buildDiscoverView(
-	full: DiscoverResponse,
+	full: DiscoverView,
 	sliced: Record<DiscoverSection, DiscoverRows>,
 	requested: Set<DiscoverSection> | undefined,
 	project: (rows: DiscoverRows) => DiscoverRows,
-): DiscoverResponse {
+): DiscoverView {
 	const rowsFor = (section: DiscoverSection, rows: DiscoverRows): DiscoverRows =>
 		requested === undefined || requested.has(section) ? project(rows) : [];
 	const served = servedDiscoverIds(sliced, requested);
-	const view: DiscoverResponse = {
+	const view: DiscoverView = {
 		recentlyAddedMovies: rowsFor("recentlyAddedMovies", sliced.recentlyAddedMovies),
 		recentlyAddedShows: rowsFor("recentlyAddedShows", sliced.recentlyAddedShows),
 		recommendations: rowsFor("recommendations", sliced.recommendations),
@@ -105,7 +106,7 @@ class DiscoverService {
 		const recommendations = forKids(full.recommendations).slice(0, limit);
 		const recommendedMovies = forKids(full.recommendedMovies ?? []).slice(0, limit);
 		const recommendedShows = forKids(full.recommendedShows ?? []).slice(0, limit);
-		const sliced: Record<DiscoverSection, NonNullable<DiscoverResponse["recommendedMovies"]>> = {
+		const sliced: Record<DiscoverSection, DiscoverRows> = {
 			recentlyAddedMovies: forKids(full.recentlyAddedMovies).slice(0, limit),
 			recentlyAddedShows: forKids(full.recentlyAddedShows).slice(0, limit),
 			recommendations,
@@ -132,7 +133,7 @@ class DiscoverService {
 	}
 
 	/** Snapshot → cheap placeholder. Full builds never run on a request path. */
-	private async loadFullView(profileId: string): Promise<{ full: DiscoverResponse; stale: boolean }> {
+	private async loadFullView(profileId: string): Promise<{ full: DiscoverView; stale: boolean }> {
 		const snapshot = await discoverSnapshotStore.get(profileId);
 		if (snapshot) {
 			if (Date.now() - snapshot.generatedAt > MAX_SNAPSHOT_AGE_MS) {
@@ -158,7 +159,7 @@ class DiscoverService {
 	}
 
 	/** Zero-cost fallback from a snapshot already in memory: keep global rows, drop recommendations. */
-	private fallbackFromView(view: DiscoverResponse): DiscoverResponse {
+	private fallbackFromView(view: DiscoverView): DiscoverView {
 		return {
 			...view,
 			recommendations: [],

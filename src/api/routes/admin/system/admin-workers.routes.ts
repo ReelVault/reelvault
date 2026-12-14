@@ -1,7 +1,6 @@
 import {
 	AdminWorkerJobsQuerySchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 	PurgeWorkerHistoryOptionsSchema,
 	PurgeWorkerHistoryResponseSchema,
 	ResumeWorkerOperationResponseSchema,
@@ -53,10 +52,10 @@ export const adminWorkersRoutes = adminShell()
 	.model({
 		"admin.workerSummaries": t.Array(WorkerSummarySchema),
 		"admin.workerSummary": WorkerSummarySchema,
-		"admin.workerJobs": PaginatedResponseSchema(ProjectedResponseSchema(AdminWorkerJobSchema)),
+		"admin.workerJobs": PageResponseSchema(AdminWorkerJobSchema),
 		"admin.workerJob": AdminWorkerJobSchema,
 		"admin.workerOperation": AdminWorkerOperationSchema,
-		"admin.workerOperations": PaginatedResponseSchema(AdminWorkerOperationSchema),
+		"admin.workerOperations": PageResponseSchema(AdminWorkerOperationSchema),
 		"admin.workerOperationJobsResponse": WorkerOperationJobsResponseSchema,
 		"admin.workerRunResponse": t.Object({
 			success: t.Literal(true),
@@ -74,18 +73,28 @@ export const adminWorkersRoutes = adminShell()
 	.get("/workers", async () => await adminWorkerOperationsService.getWorkerSummaries(), {
 		rateLimit: routeLimit("admin-workers-list", 120),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.workerSummaries" },
-		detail: { description: "List registered workers with queue statistics, schedules/triggers, and last execution state." },
+		detail: {
+			operationId: "listAdminWorkers",
+			summary: "List registered workers with queue statistics, schedules/triggers, and last execution state",
+			description: "List registered workers with queue statistics, schedules/triggers, and last execution state.",
+		},
 	})
 	.get("/workers/:workerId", async ({ params }) => await adminWorkerOperationsService.getWorkerSummary(params.workerId), {
 		rateLimit: routeLimit("admin-workers-get", 120),
 		params: WorkerIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.workerSummary" },
-		detail: { description: "Read one registered worker's queue statistics, schedule and last execution state." },
+		detail: {
+			operationId: "getAdminWorker",
+			summary: "Read one registered worker's queue statistics, schedule and last execution state",
+			description: "Read one registered worker's queue statistics, schedule and last execution state.",
+		},
 	})
 	.get("/workers/watchdog", () => adminWorkerOperationsService.getWatchdogState(), {
 		rateLimit: routeLimit("admin-workers-watchdog", 120),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: WorkerWatchdogStateSchema },
 		detail: {
+			operationId: "getAdminWorkersWatchdog",
+			summary: "Read worker watchdog recoveries",
 			description: "Polling stalls and orphaned-job recoveries of the worker watchdog, counted since this server process started.",
 		},
 	})
@@ -100,7 +109,11 @@ export const adminWorkersRoutes = adminShell()
 			// Arbitrary worker payload — each worker validates its own `data` shape.
 			body: t.Optional(t.Unknown()),
 			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: "admin.workerRunResponse" },
-			detail: { description: "Manually trigger immediate execution of a worker task." },
+			detail: {
+				operationId: "runAdminWorker",
+				summary: "Manually trigger immediate execution of a worker task",
+				description: "Manually trigger immediate execution of a worker task.",
+			},
 		},
 	)
 	.post(
@@ -130,7 +143,11 @@ export const adminWorkersRoutes = adminShell()
 			rateLimit: routeLimit("admin-workers-cancel", 20),
 			params: WorkerIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.cancelPendingResponse" },
-			detail: { description: "Cancel active and pending tasks in a specific worker queue." },
+			detail: {
+				operationId: "cancelAdminWorker",
+				summary: "Cancel active and pending tasks in a specific worker queue",
+				description: "Cancel active and pending tasks in a specific worker queue.",
+			},
 		},
 	)
 	.patch(
@@ -167,6 +184,8 @@ export const adminWorkersRoutes = adminShell()
 			body: CancelAllBodySchema,
 			response: { ...ROUTE_ERRORS.ADMIN, 200: CancelAllResponseSchema },
 			detail: {
+				operationId: "bulkCancelAdminWorkers",
+				summary: "Cancel all pending items across all worker queues",
 				description:
 					"Cancel all pending items across all worker queues. With dryRun: true nothing is cancelled and the response counts pending jobs per worker.",
 			},
@@ -194,32 +213,52 @@ export const adminWorkersRoutes = adminShell()
 		rateLimit: routeLimit("admin-workers-jobs-list", 120),
 		query: AdminWorkerJobsQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.workerJobs" },
-		detail: { description: "List queued, running, and finished worker jobs, one page at a time, filtered by worker and status." },
+		detail: {
+			operationId: "listAdminJobs",
+			summary: "List queued, running, and finished worker jobs, one page at a time, filtered by worker and status",
+			description: "List queued, running, and finished worker jobs, one page at a time, filtered by worker and status.",
+		},
 	})
 	.get("/jobs/:jobId", async ({ params }) => await adminWorkerOperationsService.getItem(params.jobId), {
 		rateLimit: routeLimit("admin-workers-jobs-get", 120),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.workerJob" },
-		detail: { description: "Retrieve a single worker job with its status, progress, and result/error." },
+		detail: {
+			operationId: "getAdminJob",
+			summary: "Retrieve a single worker job with its status, progress, and result/error",
+			description: "Retrieve a single worker job with its status, progress, and result/error.",
+		},
 	})
 	.post("/jobs/:jobId/cancel", async ({ params, actor }) => await adminWorkerOperationsService.cancelItem(params.jobId, actor), {
 		rateLimit: routeLimit("admin-workers-jobs-cancel", 30),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: SuccessResponseSchema },
-		detail: { description: "Cancel a pending or running worker job." },
+		detail: {
+			operationId: "cancelAdminJob",
+			summary: "Cancel a pending or running worker job",
+			description: "Cancel a pending or running worker job.",
+		},
 	})
 
 	.post("/jobs/:jobId/retry", async ({ params, actor }) => await adminWorkerOperationsService.retryItem(params.jobId, actor), {
 		rateLimit: routeLimit("admin-workers-jobs-retry", 30),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: WorkerRetryResponseSchema },
-		detail: { description: "Re-enqueue a failed worker job as a new task with the same payload; the failed job stays in its history." },
+		detail: {
+			operationId: "retryAdminJob",
+			summary: "Re-enqueue a failed worker job as a new task with the same payload; the failed job stays in its history",
+			description: "Re-enqueue a failed worker job as a new task with the same payload; the failed job stays in its history.",
+		},
 	})
 	.get("/operations", async ({ query }) => await adminWorkerOperationsService.getOperations(query), {
 		rateLimit: routeLimit("admin-workers-operations-list", 120),
 		query: t.Composite([PaginationSchema, t.Object({ status: t.Optional(WorkerStatusFilterSchema) })]),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.workerOperations" },
-		detail: { description: "List worker operations with progress percent and status." },
+		detail: {
+			operationId: "listAdminOperations",
+			summary: "List worker operations with progress percent and status",
+			description: "List worker operations with progress percent and status.",
+		},
 	})
 	.post(
 		"/operations/bulk-cancel",
@@ -239,6 +278,8 @@ export const adminWorkersRoutes = adminShell()
 			body: CancelAllBodySchema,
 			response: { ...ROUTE_ERRORS.ADMIN, 200: CancelAllResponseSchema },
 			detail: {
+				operationId: "bulkCancelAdminOperations",
+				summary: "Cancel all active worker operations and their underlying jobs",
 				description:
 					"Cancel all active worker operations and their underlying jobs. With dryRun: true nothing is cancelled and the response counts the active operations.",
 			},
@@ -251,14 +292,22 @@ export const adminWorkersRoutes = adminShell()
 			params: OperationIdParams,
 			rateLimit: routeLimit("admin-workers-operations-resume", 20),
 			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: ResumeWorkerOperationResponseSchema },
-			detail: { description: "Re-enqueue the cancelled tasks of a stopped worker operation." },
+			detail: {
+				operationId: "resumeAdminOperation",
+				summary: "Re-enqueue the cancelled tasks of a stopped worker operation",
+				description: "Re-enqueue the cancelled tasks of a stopped worker operation.",
+			},
 		},
 	)
 	.get("/operations/:operationId", async ({ params }) => await adminWorkerOperationsService.getOperation(params.operationId), {
 		rateLimit: routeLimit("admin-workers-operations-get", 120),
 		params: OperationIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.workerOperation" },
-		detail: { description: "Retrieve a specific worker operation batch with progress counters." },
+		detail: {
+			operationId: "getAdminOperation",
+			summary: "Retrieve a specific worker operation batch with progress counters",
+			description: "Retrieve a specific worker operation batch with progress counters.",
+		},
 	})
 	.get(
 		"/operations/:operationId/jobs",
@@ -274,7 +323,11 @@ export const adminWorkersRoutes = adminShell()
 				}),
 			]),
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.workerOperationJobsResponse" },
-			detail: { description: "List paginated jobs belonging to an operation." },
+			detail: {
+				operationId: "listAdminOperationJobs",
+				summary: "List paginated jobs belonging to an operation",
+				description: "List paginated jobs belonging to an operation.",
+			},
 		},
 	)
 	.post(
@@ -284,6 +337,10 @@ export const adminWorkersRoutes = adminShell()
 			rateLimit: routeLimit("admin-workers-operations-cancel", 20),
 			params: OperationIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: SuccessResponseSchema },
-			detail: { description: "Cancel an entire worker operation batch and all its underlying jobs." },
+			detail: {
+				operationId: "cancelAdminOperation",
+				summary: "Cancel an entire worker operation batch and all its underlying jobs",
+				description: "Cancel an entire worker operation batch and all its underlying jobs.",
+			},
 		},
 	);

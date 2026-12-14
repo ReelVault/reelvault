@@ -1665,8 +1665,8 @@ describe("DownloadsService.queueSeason", () => {
 		expect(results).toHaveLength(2);
 		expect(results).toEqual(
 			expect.arrayContaining([
-				{ id: "ep-1", ok: true },
-				{ id: "ep-2", ok: false, code: "downloads.no_media_file" },
+				{ id: "ep-1", status: "ok" },
+				{ id: "ep-2", status: "error", code: "downloads.no_media_file" },
 			]),
 		);
 		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId)).toEqual(["ep-file-1"]);
@@ -1680,8 +1680,8 @@ describe("DownloadsService.queueSeason", () => {
 
 		expect(results).toEqual(
 			expect.arrayContaining([
-				{ id: "ep-1", ok: true },
-				{ id: "ep-4", ok: true },
+				{ id: "ep-1", status: "ok" },
+				{ id: "ep-4", status: "ok" },
 			]),
 		);
 		const rows = await downloadsRepository.findByProfile("profile-1");
@@ -1700,15 +1700,15 @@ describe("DownloadsService.queueSeason", () => {
 		await seedExtraSeasonEpisode();
 		const denyEpisode = (mediaFileId: string) =>
 			mediaFileId === "ep-file-4"
-				? Promise.reject(new DomainError("forbidden", "No access to this file", { code: "stream.forbidden" }))
+				? Promise.reject(new DomainError("forbidden", "No access to this file", { code: "profile.downloads_blocked" }))
 				: Promise.resolve();
 
 		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, denyEpisode);
 
 		expect(results).toEqual(
 			expect.arrayContaining([
-				{ id: "ep-1", ok: true },
-				{ id: "ep-4", ok: false, code: "stream.forbidden" },
+				{ id: "ep-1", status: "ok" },
+				{ id: "ep-4", status: "error", code: "profile.downloads_blocked" },
 			]),
 		);
 		const rows = await downloadsRepository.findByProfile("profile-1");
@@ -1718,11 +1718,11 @@ describe("DownloadsService.queueSeason", () => {
 	});
 
 	test("reports an episode whose file the profile may not stream by its code and queues nothing for it", async () => {
-		const denyAccess = () => Promise.reject(new DomainError("forbidden", "No access to this file", { code: "stream.forbidden" }));
+		const denyAccess = () => Promise.reject(new DomainError("forbidden", "No access to this file", { code: "profile.downloads_blocked" }));
 
 		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, denyAccess);
 
-		expect(results).toEqual(expect.arrayContaining([{ id: "ep-1", ok: false, code: "stream.forbidden" }]));
+		expect(results).toEqual(expect.arrayContaining([{ id: "ep-1", status: "error", code: "profile.downloads_blocked" }]));
 		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
 	});
 });
@@ -1736,9 +1736,9 @@ describe("DownloadsService.queueSeason outcomes", () => {
 		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, allowAccess);
 
 		expect(results).toEqual([
-			{ id: "ep-1", ok: true },
-			{ id: "ep-2", ok: false, code: "downloads.no_media_file" },
-			{ id: "ep-4", ok: true },
+			{ id: "ep-1", status: "ok" },
+			{ id: "ep-2", status: "error", code: "downloads.no_media_file" },
+			{ id: "ep-4", status: "ok" },
 		]);
 		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId).toSorted()).toEqual([
 			"ep-file-1",
@@ -1755,9 +1755,9 @@ describe("DownloadsService.queueSeason outcomes", () => {
 		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, allowAccess);
 
 		expect(results).toEqual([
-			{ id: "ep-1", ok: true },
-			{ id: "ep-2", ok: false, code: "downloads.no_media_file" },
-			{ id: "ep-4", ok: false, code: "downloads.disabled" },
+			{ id: "ep-1", status: "ok" },
+			{ id: "ep-2", status: "error", code: "downloads.no_media_file" },
+			{ id: "ep-4", status: "error", code: "downloads.disabled" },
 		]);
 		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId)).toEqual(["ep-file-1"]);
 	});
@@ -1771,9 +1771,9 @@ describe("DownloadsService.queueSeason outcomes", () => {
 		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, vanishFile);
 
 		expect(results).toEqual([
-			{ id: "ep-1", ok: true },
-			{ id: "ep-2", ok: false, code: "downloads.no_media_file" },
-			{ id: "ep-4", ok: false, code: "entity.not_found" },
+			{ id: "ep-1", status: "ok" },
+			{ id: "ep-2", status: "error", code: "downloads.no_media_file" },
+			{ id: "ep-4", status: "error", code: "entity.not_found" },
 		]);
 		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId)).toEqual(["ep-file-1"]);
 	});
@@ -1788,9 +1788,9 @@ describe("DownloadsService.queueSeason outcomes", () => {
 			const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, allowAccess);
 
 			expect(results).toEqual([
-				{ id: "ep-1", ok: true },
-				{ id: "ep-2", ok: false, code: "downloads.no_media_file" },
-				{ id: "ep-4", ok: false, code: "plugin.hook_rejected" },
+				{ id: "ep-1", status: "ok" },
+				{ id: "ep-2", status: "error", code: "downloads.no_media_file" },
+				{ id: "ep-4", status: "error", code: "plugin.hook_rejected" },
 			]);
 			expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId)).toEqual(["ep-file-1"]);
 		} finally {

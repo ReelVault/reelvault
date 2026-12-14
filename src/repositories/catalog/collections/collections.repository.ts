@@ -163,6 +163,8 @@ const overrides = {
 		return applyFields<CollectionWithRelations, F>(
 			{
 				...collection,
+				createdAt: collection.createdAt.toISOString(),
+				updatedAt: collection.updatedAt.toISOString(),
 				providers: [],
 				metadataCount: 0,
 				posterImages: [],
@@ -330,7 +332,12 @@ async function hydrateRelations<F extends string>(
 	});
 
 	if (fields?.fields.length && !includeProviders && !includeMetadataCount && !includePosterImages) {
-		return items.map((item) => applyFieldsToPartialRow<CollectionWithRelations, F>(item, fields));
+		return items.map((item) =>
+			applyFieldsToPartialRow<CollectionWithRelations, F>(
+				{ ...item, createdAt: item.createdAt.toISOString(), updatedAt: item.updatedAt.toISOString() },
+				fields,
+			),
+		);
 	}
 
 	return items.map((item) => {
@@ -339,9 +346,15 @@ async function hydrateRelations<F extends string>(
 		return applyFields<CollectionWithRelations, F>(
 			{
 				...item,
-				providers: providersByCollectionId.get(item.id) ?? [],
+				createdAt: item.createdAt.toISOString(),
+				updatedAt: item.updatedAt.toISOString(),
+				providers: (providersByCollectionId.get(item.id) ?? []).map((provider) => ({
+					...provider,
+					createdAt: provider.createdAt.toISOString(),
+					updatedAt: provider.updatedAt.toISOString(),
+				})),
 				metadataCount: includeMetadataCount ? (meta?.count ?? 0) : 0,
-				posterImages: meta?.posterImages ?? [],
+				posterImages: (meta?.posterImages ?? []).map((poster) => ({ imageId: poster.imageId, updatedAt: poster.updatedAt.toISOString() })),
 			},
 			fields,
 		);

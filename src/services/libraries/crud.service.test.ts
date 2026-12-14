@@ -108,7 +108,7 @@ describe("getLibraryById", () => {
 	test("attaches manage to the detail read without dropping the library fields", async () => {
 		const [library] = await insertLibraries(db.client(), { name: "Polish", type: "movies", metadataLanguage: "pl" });
 		if (!library) throw new Error("Expected the library insert to return a row");
-		const context = toResourceActionContext({ role: "admin" }, null, { trickplay: false, downloads: true });
+		const context = toResourceActionContext({ role: "admin" }, null, { trickplay: false, downloads: true, cast: false, discovery: false });
 
 		const detail = await getLibraryById(library.id, undefined, undefined, context);
 
@@ -120,11 +120,11 @@ describe("getLibraryById", () => {
 	test("refuses library management to a regular user", async () => {
 		const [library] = await insertLibraries(db.client(), { name: "Movies", type: "movies" });
 		if (!library) throw new Error("Expected the library insert to return a row");
-		const context = toResourceActionContext({ role: "user" }, null, { trickplay: false, downloads: true });
+		const context = toResourceActionContext({ role: "user" }, null, { trickplay: false, downloads: true, cast: false, discovery: false });
 
 		const detail = await getLibraryById(library.id, undefined, undefined, context);
 
-		expect(detail.actions).toEqual({ manage: { allowed: false, reason: "permission.denied" } });
+		expect(detail.actions).toEqual({ manage: { allowed: false, code: "permission.denied" } });
 		expect(detail.name).toBe("Movies");
 	});
 

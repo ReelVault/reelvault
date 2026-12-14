@@ -5,6 +5,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { createHash } from "@/utils/crypto/crypto.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
+import { describeSpecParameters } from "./openapi-parameter-descriptions.utils";
 
 const logger = createLogger("OpenApiMiddleware");
 
@@ -56,7 +57,9 @@ export function createOpenApiSpecCache(): OpenApiSpecCache {
 		// caching it would keep `/openapi/json` at `{}` for the process lifetime.
 		const isPublishedSpec = isRecord(responseValue) && isRecord(responseValue.paths) && Object.keys(responseValue.paths).length > 0;
 		if (!isPublishedSpec) return undefined;
-		const body = JSON.stringify(responseValue);
+		// The plugin emits field schemas verbatim and never a parameter description;
+		// stamp the glossary onto this freshly generated document before serializing.
+		const body = JSON.stringify(describeSpecParameters(responseValue));
 		serializedSpec = {
 			body,
 			byteLength: Buffer.byteLength(body),
@@ -109,7 +112,7 @@ export const openApiDocumentation = {
 		{ name: "Profiles", description: "User profile management and switching" },
 		{ name: "Discover", description: "Home dashboard and content discovery" },
 		{ name: "Downloads", description: "Offline download jobs" },
-		{ name: "My Profile & Playback", description: "Current account, playback progress, watchlist and history" },
+		{ name: "My Profile & Playback", description: "Current account, playback progress, lists and history" },
 		{ name: "Metadata", description: "Movies and TV show metadata" },
 		{ name: "Seasons", description: "TV show seasons" },
 		{ name: "Episodes", description: "TV show episodes" },
@@ -129,6 +132,16 @@ export const openApiDocumentation = {
 		{ name: "Plugin UI", description: "Plugin UI asset serving" },
 		{ name: "Admin", description: "Server administration and diagnostics" },
 		{ name: "Health", description: "Server health check" },
+		{ name: "Account", description: "The signed-in account, its password and devices" },
+		{ name: "Announcement", description: "The public announcement banner" },
+		{ name: "Lookup", description: "External metadata and subtitle lookups" },
+		{ name: "Media Markers", description: "Timeline markers (intros, credits, chapters)" },
+		{ name: "Playlists", description: "The caller's playlists and their items" },
+		{ name: "Profile Policies", description: "Profile policies and the rules they can set" },
+		{ name: "Realtime", description: "Realtime event socket" },
+		{ name: "Search", description: "Catalog-wide search" },
+		{ name: "Server", description: "Public server state and capabilities" },
+		{ name: "Operations", description: "Prometheus metrics exposition" },
 	],
 	components: {
 		securitySchemes: {
@@ -137,12 +150,6 @@ export const openApiDocumentation = {
 				in: "cookie",
 				name: "better-auth.session_token",
 				description: "Session cookie set by the auth endpoint",
-			},
-			profileHeader: {
-				type: "apiKey",
-				in: "header",
-				name: "x-profile-id",
-				description: "Optional profile ID header (alternative to cookie)",
 			},
 		},
 	},

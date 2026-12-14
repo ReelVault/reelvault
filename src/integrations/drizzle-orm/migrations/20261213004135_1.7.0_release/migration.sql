@@ -110,4 +110,23 @@ CREATE INDEX `metadata_origin_country_title_id_idx` ON `metadata` (`origin_count
 UPDATE `people` SET `provider_name` = `pr`.`name`, `provider_external_id` = `pr`.`external_id` FROM `person_providers` AS `pp` INNER JOIN `providers` AS `pr` ON `pr`.`id` = `pp`.`provider_id` WHERE `pp`.`personId` = `people`.`id`;--> statement-breakpoint
 DELETE FROM `providers` WHERE `entity_type` = 'person';--> statement-breakpoint
 DROP TABLE `person_providers`;--> statement-breakpoint
-ALTER TABLE `user_ratings` DROP COLUMN `rating_value`;
+ALTER TABLE `user_ratings` DROP COLUMN `rating_value`;PRAGMA foreign_keys=OFF;--> statement-breakpoint
+CREATE TABLE `__new_playlists` (
+	`id` text PRIMARY KEY,
+	`profile_id` text NOT NULL,
+	`kind` text DEFAULT 'custom' NOT NULL,
+	`name` text,
+	`description` text,
+	`auto_remove_watched` integer DEFAULT true NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_playlists_profile_id_profiles_id_fk` FOREIGN KEY (`profile_id`) REFERENCES `profiles`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
+INSERT INTO `__new_playlists`(`id`, `profile_id`, `name`, `description`, `created_at`, `updated_at`) SELECT `id`, `profile_id`, `name`, `description`, `created_at`, `updated_at` FROM `playlists`;--> statement-breakpoint
+DROP TABLE `playlists`;--> statement-breakpoint
+ALTER TABLE `__new_playlists` RENAME TO `playlists`;--> statement-breakpoint
+PRAGMA foreign_keys=ON;--> statement-breakpoint
+CREATE INDEX `playlists_profile_created_idx` ON `playlists` (`profile_id`,`created_at`,`id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `playlists_profile_default_unique` ON `playlists` (`profile_id`) WHERE "playlists"."kind" = 'watchlist';
+DROP INDEX IF EXISTS `people_popularity_idx`;

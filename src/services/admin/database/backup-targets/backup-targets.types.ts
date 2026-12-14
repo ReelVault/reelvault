@@ -1,3 +1,4 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import type { BackupManifest } from "@/services/admin/database/backup-manifest.utils";
 
 interface BackupTargetBase {
@@ -44,7 +45,7 @@ export type RedactedBackupTarget =
 export interface BackupTargetStatus {
 	lastSuccessAt: string | null;
 	lastFailureAt: string | null;
-	lastErrorCode: string | null;
+	lastErrorCode: ErrorCode | null;
 	ageMs: number | null;
 }
 
@@ -66,6 +67,6 @@ export interface BackupReplication extends ReplicableBackup {
 export interface TargetResult {
 	id: string;
 	ok: boolean;
-	code: string | null;
+	code: ErrorCode | null;
 	fileName: string | null;
 }

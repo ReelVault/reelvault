@@ -26,14 +26,14 @@ describe("setPluginsEnabled", () => {
 		stubs.push(setEnabled);
 
 		const result = await setPluginsEnabled({
-			enabled: true,
-			pluginIds: ["org.example.a", "org.example.broken", "org.example.b"],
+			ids: ["org.example.a", "org.example.broken", "org.example.b"],
+			patch: { enabled: true },
 		});
 
 		expect(result.results).toHaveLength(3);
-		expect(result.results[0]).toEqual({ pluginId: "org.example.a", ok: true });
-		expect(result.results[1]).toMatchObject({ pluginId: "org.example.broken", ok: false, errorCode: "not_found" });
-		expect(result.results[2]).toEqual({ pluginId: "org.example.b", ok: true });
+		expect(result.results[0]).toEqual({ id: "org.example.a", status: "ok" });
+		expect(result.results[1]).toMatchObject({ id: "org.example.broken", status: "error", code: "not_found" });
+		expect(result.results[2]).toEqual({ id: "org.example.b", status: "ok" });
 	});
 });
 

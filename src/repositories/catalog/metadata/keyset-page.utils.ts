@@ -1,11 +1,4 @@
-import type {
-	CursorPaginationQuery,
-	MetadataSorting,
-	MetadataWithRelation,
-	PaginatedResponse,
-	PaginationConfig,
-	SelectFields,
-} from "@reelvault/sdk/common";
+import type { CursorPaginationQuery, MetadataSorting, PaginationConfig } from "@reelvault/sdk/common";
 import { and, type SQL, type SQLWrapper } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import {
@@ -17,15 +10,16 @@ import {
 	keysetRowValueWhere,
 	keysetWhere,
 } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
-import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, type DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { titleSortKey } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { metadataQueryMap } from "@/repositories/catalog/metadata-filters.utils";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 import type { CatalogGroup } from "./grouping.reader";
 import type { metadataColumns } from "./metadata-tables.utils";
 
 /** A page of metadata rows, keyset or offset, with the optional grouping the catalog list adds. */
-export type MetadataPage<T> = PaginatedResponse<T> & { groups?: CatalogGroup[] };
+export type MetadataPage<T> = DefinedPage<T>;
 
 /** Offset paging, or a keyset seek with the ordering it can encode. */
 export type PageMode =
@@ -105,12 +99,12 @@ export function keysetPageResponse<F extends string>({
 	total: number;
 	pagination: PaginationConfig;
 	groups: CatalogGroup[] | undefined;
-	keysetResult: { data: Array<SelectFields<MetadataWithRelation, F>>; cursor?: KeysetCursor; hasMore: boolean };
+	keysetResult: { data: Array<LocalMetadataCard<F>>; cursor?: KeysetCursor; hasMore: boolean };
 	mode: KeysetMode;
-}): MetadataPage<SelectFields<MetadataWithRelation, F>> {
+}): MetadataPage<LocalMetadataCard<F>> {
 	const { hasMore } = keysetResult;
 	const data = keysetResult.data;
-	const response: MetadataPage<SelectFields<MetadataWithRelation, F>> = {
+	const response: MetadataPage<LocalMetadataCard<F>> = {
 		...createPageResponse({
 			total,
 			pagination: { ...pagination, page: 1, offset: 0 },

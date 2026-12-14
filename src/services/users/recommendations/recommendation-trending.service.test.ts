@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { MetadataWithRelation } from "@reelvault/sdk";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
 import { toMap } from "@/utils/array/array.utils";
 import { insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -11,9 +11,9 @@ const db = useTestDatabase();
 /** The pre-bounded-selection algorithm: score every candidate, stable-sort descending, slice. */
 function sortAndSliceTrending(
 	activityRows: Array<{ metadataId: string | null; playCount: number }>,
-	recentlyAdded: MetadataWithRelation[],
+	recentlyAdded: LocalMetadataCard[],
 	limit: number,
-	knownMap: Map<string, MetadataWithRelation>,
+	knownMap: Map<string, LocalMetadataCard>,
 ): string[] {
 	const validActivity = activityRows.filter((row): row is { metadataId: string; playCount: number } => Boolean(row.metadataId));
 

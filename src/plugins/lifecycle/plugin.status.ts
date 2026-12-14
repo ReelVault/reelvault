@@ -1,3 +1,4 @@
+import { type ErrorCode, isErrorCode } from "@reelvault/sdk/common";
 import type { PluginLifecycleState, PluginLoadPhase, PluginStatus } from "@reelvault/sdk/plugin";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { pickDefined } from "@/utils/types/type.utils";
@@ -11,21 +12,22 @@ export interface PluginStatusInput {
 	subtitleProviders?: number | undefined;
 	jobs?: number | undefined;
 	description?: string | undefined;
-	errorCode?: string | undefined;
+	errorCode?: ErrorCode | undefined;
 	failurePhase?: PluginLoadPhase | undefined;
 }
 
 /**
- * Stable code for a plugin load failure. A domain error keeps its own code;
- * anything else is classified by the phase that failed, so an invalid manifest
- * is never reported as a generic load failure. A manifest failure always reports
- * `plugin.manifest_invalid`: the card shows the code without its parameters, and
- * the specific reason belongs to the archive check that reads the error itself.
+ * Stable code for a plugin load failure. A domain error keeps its own code when
+ * the SDK catalogues it; anything else is classified by the phase that failed,
+ * so an invalid manifest is never reported as a generic load failure. A manifest
+ * failure always reports `plugin.manifest_invalid`: the card shows the code
+ * without its parameters, and the specific reason belongs to the archive check
+ * that reads the error itself.
  */
-export function pluginErrorCode(error: unknown, failurePhase?: PluginLoadPhase): string {
+export function pluginErrorCode(error: unknown, failurePhase?: PluginLoadPhase): ErrorCode {
 	if (failurePhase === "manifest") return "plugin.manifest_invalid";
 
-	if (error instanceof DomainError && error.code !== error.category) return error.code;
+	if (error instanceof DomainError && error.code !== error.category && isErrorCode(error.code)) return error.code;
 
 	return "plugin.load_failed";
 }

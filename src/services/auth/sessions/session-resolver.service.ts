@@ -24,8 +24,8 @@ export interface ResolvedSession {
 }
 
 /** A ban without an expiry holds until it is lifted; a timed ban ends once its expiry has passed. */
-function isBlockedAccount(user: { banned: boolean; banExpires?: Date | null | undefined }, now: Date): boolean {
-	return user.banned && (!user.banExpires || user.banExpires.getTime() > now.getTime());
+function isBlockedAccount(user: { banned: boolean; banExpires?: string | null | undefined }, now: Date): boolean {
+	return user.banned && (!user.banExpires || new Date(user.banExpires).getTime() > now.getTime());
 }
 
 /**
@@ -62,11 +62,14 @@ async function resolveCurrentProfile(
 
 function toUser(value: Record<string, unknown>): User {
 	const banExpires = value.banExpires;
+	let banExpiresIso: string | null = null;
+	if (banExpires instanceof Date) banExpiresIso = banExpires.toISOString();
+	else if (isNonEmptyString(banExpires)) banExpiresIso = banExpires;
 
 	return {
 		id: String(value.id),
-		createdAt: toDate(value.createdAt),
-		updatedAt: toDate(value.updatedAt),
+		createdAt: toDate(value.createdAt).toISOString(),
+		updatedAt: toDate(value.updatedAt).toISOString(),
 		name: String(value.name),
 		email: String(value.email),
 		emailVerified: value.emailVerified === true,
@@ -74,7 +77,7 @@ function toUser(value: Record<string, unknown>): User {
 		role: isNonEmptyString(value.role) ? value.role : "user",
 		banned: value.banned === true,
 		banReason: isNonEmptyString(value.banReason) ? value.banReason : null,
-		banExpires: banExpires instanceof Date ? banExpires : null,
+		banExpires: banExpiresIso,
 		twoFactorEnabled: value.twoFactorEnabled === true,
 		sessionLifetimeSeconds: readPolicySeconds(value, "sessionLifetimeSeconds"),
 		sessionIdleSeconds: readPolicySeconds(value, "sessionIdleSeconds"),
@@ -86,14 +89,13 @@ function toSession(value: Record<string, unknown>): Session {
 
 	return {
 		id: typeof value.id === "string" ? value.id : "",
-		createdAt: value.createdAt ? toDate(value.createdAt) : now,
-		updatedAt: value.updatedAt ? toDate(value.updatedAt) : now,
+		createdAt: value.createdAt ? toDate(value.createdAt).toISOString() : now.toISOString(),
+		updatedAt: value.updatedAt ? toDate(value.updatedAt).toISOString() : now.toISOString(),
 		userId: typeof value.userId === "string" ? value.userId : "",
-		token: typeof value.token === "string" ? value.token : "",
 		ipAddress: isNonEmptyString(value.ipAddress) ? value.ipAddress : null,
 		userAgent: isNonEmptyString(value.userAgent) ? value.userAgent : null,
 		impersonatedBy: isNonEmptyString(value.impersonatedBy) ? value.impersonatedBy : null,
-		expiresAt: value.expiresAt ? toDate(value.expiresAt) : now,
+		expiresAt: value.expiresAt ? toDate(value.expiresAt).toISOString() : now.toISOString(),
 	};
 }
 

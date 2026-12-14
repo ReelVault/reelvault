@@ -1,8 +1,8 @@
 import type {
 	CreateProfile,
 	FieldsQuery,
-	PaginatedResponse,
 	PaginationQuery,
+	Profile,
 	ProfileFilters,
 	ProfilePreferenceDefaults,
 	ProfilePreferences,
@@ -14,10 +14,12 @@ import type {
 } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
-import { applyFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
+import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { endProfileStreams } from "@/services/auth/sessions/session-revocation.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -141,24 +143,35 @@ class ProfilesService {
 	readonly serviceName = "ProfilesService";
 	readonly logger = createLogger("ProfilesService");
 
-	#stripPin<T extends { pin: string | null }>(profile: T): T {
-		// The (hashed) PIN never leaves the server; `hasPin` tells the client a switch will ask for one.
-		return { ...profile, pin: null, hasPin: profile.pin !== null };
+	/** The API view of a profile row: the (hashed) PIN never leaves the server, `hasPin` tells the client a switch will ask for one, and timestamps are wire strings. */
+	#toProfileView(profile: ProfileRow): Profile {
+		return {
+			id: profile.id,
+			userId: profile.userId,
+			name: profile.name,
+			avatarUrl: profile.avatarUrl,
+			policyId: profile.policyId,
+			hasPin: profile.pin !== null,
+			createdAt: profile.createdAt.toISOString(),
+			updatedAt: profile.updatedAt.toISOString(),
+		};
 	}
 
 	async getAll<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & ProfileFilters & ProfileSorting,
 		userId?: string,
-	): Promise<PaginatedResponse<SelectFields<ProfileRow, F>>> {
+	): Promise<DefinedPage<SelectFields<Profile, F>>> {
 		return await runSafely(this, "getAll", async () => {
 			assertUserId(userId);
-			const page = await profilesRepository.findPage({ ...query, userId });
+			const { fields: _fields, ...restQuery } = query ?? {};
+			const page = await profilesRepository.findPage({ ...restQuery, userId });
+			const fields = parseFields({ fields: query?.fields });
 
-			return { ...page, data: page.data.map((row) => this.#stripPin(row)) };
+			return { ...page, data: page.data.map((row) => applyFields<Profile, F>(this.#toProfileView(row), fields)) };
 		});
 	}
 
-	async getById<F extends string>(profileId: string, query?: FieldsQuery<F>, userId?: string): Promise<SelectFields<ProfileRow, F>> {
+	async getById<F extends string>(profileId: string, query?: FieldsQuery<F>, userId?: string): Promise<SelectFields<Profile, F>> {
 		return await runSafely(this, "getById", async () => {
 			const profile = await this.findOwnedProfile(profileId, userId);
 
@@ -171,7 +184,7 @@ class ProfilesService {
 		profileId: string,
 		query?: FieldsQuery<F>,
 		userId?: string,
-	): Promise<SelectFields<ProfileRow, F> & { preferences: ProfilePreferences }> {
+	): Promise<SelectFields<Profile, F> & { preferences: ProfilePreferences }> {
 		return await runSafely(this, "getByIdWithPreferences", async () => {
 			const profile = await this.findOwnedProfile(profileId, userId);
 			const core = this.#projectOwnedProfile(profile, query);
@@ -181,10 +194,10 @@ class ProfilesService {
 		});
 	}
 
-	#projectOwnedProfile<F extends string>(profile: ProfileRow, query?: FieldsQuery<F>): SelectFields<ProfileRow, F> {
+	#projectOwnedProfile<F extends string>(profile: ProfileRow, query?: FieldsQuery<F>): SelectFields<Profile, F> {
 		const { fields } = parseStandardQuery(query);
 
-		return applyFields(this.#stripPin(profile), fields);
+		return applyFields<Profile, F>(this.#toProfileView(profile), fields);
 	}
 
 	/**
@@ -212,7 +225,7 @@ class ProfilesService {
 		query?: FieldsQuery<F>,
 		userId?: string,
 		actor: ProfileActorContext = {},
-	): Promise<SelectFields<ProfileRow, F>> {
+	): Promise<SelectFields<Profile, F>> {
 		return await runSafely(this, "create", async () => {
 			assertUserId(userId);
 			assertProfileFields(body);
@@ -252,14 +265,19 @@ class ProfilesService {
 			if (copyPreferencesFromProfileId) await this.findOwnedProfile(copyPreferencesFromProfileId, userId);
 
 			const payload = { ...profileBody, pin: await normalizeProfilePin(profileBody.pin, "leave") };
-			const profile = await profilesRepository.createAndRead(userId, payload, query);
+			const profile = await profilesRepository.createAndRead(userId, payload);
 			assertFound(profile, "Profile", "newly created");
+			// Every profile owns its system default list from the moment it exists.
+			await playlistsRepository.ensureDefaultForProfile(profile.id);
 			if (copyPreferencesFromProfileId) {
 				await copyProfilePreferences(copyPreferencesFromProfileId, profile.id);
 			}
 			pluginEventBus.publish("profile.created", { profileId: profile.id, userId });
 
-			return this.#stripPin(await this.localizeAndPersistAvatar(profile.id, profile));
+			const localized = await this.localizeAndPersistAvatar(profile.id, profile);
+			const fields = parseFields({ fields: query?.fields });
+
+			return applyFields<Profile, F>(this.#toProfileView(localized), fields);
 		});
 	}
 
@@ -268,18 +286,13 @@ class ProfilesService {
 	 * path omits `query` (responds with the projected `profile`); the update
 	 * path passes it so the persisted row is re-read with the caller's fields.
 	 */
-	private async localizeAndPersistAvatar<F extends string>(
-		profileId: string,
-		profile: SelectFields<ProfileRow, F>,
-		query?: FieldsQuery<F>,
-	): Promise<SelectFields<ProfileRow, F>> {
+	private async localizeAndPersistAvatar(profileId: string, profile: ProfileRow): Promise<ProfileRow> {
 		const localized = await this.#localizeExternalAvatar(profileId, profile.avatarUrl);
 		if (localized === undefined || localized === profile.avatarUrl) return profile;
 
-		const updated = await profilesRepository.updateAndRead(profileId, { avatarUrl: localized }, query);
-		if (!query) return { ...profile, avatarUrl: localized };
+		const updated = await profilesRepository.updateAndRead(profileId, { avatarUrl: localized });
 
-		return updated ?? profile;
+		return updated ?? { ...profile, avatarUrl: localized };
 	}
 
 	async update<F extends string>(
@@ -288,7 +301,7 @@ class ProfilesService {
 		query?: FieldsQuery<F>,
 		userId?: string,
 		actor: ProfileActorContext = {},
-	): Promise<SelectFields<ProfileRow, F>> {
+	): Promise<SelectFields<Profile, F>> {
 		return await runSafely(this, "update", async () => {
 			assertUserId(userId);
 			assertProfileFields(body);
@@ -308,10 +321,13 @@ class ProfilesService {
 			// An omitted PIN leaves the stored one alone; an explicit null removes it.
 			const pin = await normalizeProfilePin(body.pin, "leave");
 			const payload = { ...body, pin };
-			const result = await profilesRepository.updateAndRead(profileId, payload, query);
+			const result = await profilesRepository.updateAndRead(profileId, payload);
 			assertFound(result, "Profile", profileId);
 
-			return this.#stripPin(await this.localizeAndPersistAvatar(profileId, result, query));
+			const localized = await this.localizeAndPersistAvatar(profileId, result);
+			const parsedFields = parseFields({ fields: query?.fields });
+
+			return applyFields<Profile, F>(this.#toProfileView(localized), parsedFields);
 		});
 	}
 

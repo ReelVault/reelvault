@@ -107,7 +107,7 @@ test("list attaches server-owned plugin actions when the caller may manage plugi
 		manage: { allowed: true },
 		delete: { allowed: true },
 	});
-	expect(list[1]?.actions?.edit).toEqual({ allowed: false, reason: "plugin.disabled" });
+	expect(list[1]?.actions?.edit).toEqual({ allowed: false, code: "plugin.disabled" });
 });
 
 test("get returns the matching plugin with its details and update flag", async () => {

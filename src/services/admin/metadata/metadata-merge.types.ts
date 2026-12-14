@@ -6,7 +6,7 @@ import type {
 	MergeMovie,
 	MergeSeason,
 	MetadataSummary,
-	ProfileMetadataRow,
+	PlaylistMembershipRow,
 	ProviderLinkRow,
 	ProviderRatingRow,
 	UserRatingRow,
@@ -34,8 +34,8 @@ export interface MetadataMergeCounts {
 	collectionsSkipped: number;
 	providerRatingsMoved: number;
 	providerRatingsSkipped: number;
-	watchlistMoved: number;
-	watchlistSkipped: number;
+	playlistItemsMoved: number;
+	playlistItemsSkipped: number;
 	userRatingsMoved: number;
 	userRatingsSkipped: number;
 	progressMoved: number;
@@ -48,7 +48,7 @@ export type MergeConflictKind =
 	| "provider_link"
 	| "collection"
 	| "provider_rating"
-	| "watchlist"
+	| "playlist_item"
 	| "user_rating";
 
 export interface MetadataMergeConflict {
@@ -94,8 +94,8 @@ export interface SourcePlan {
 	providerLinks: ProviderLinkRow[];
 	collections: CollectionRow[];
 	providerRatings: ProviderRatingRow[];
-	watchlist: ProfileMetadataRow[];
-	watchlistDuplicates: string[];
+	playlistItems: PlaylistMembershipRow[];
+	playlistItemDuplicates: string[];
 	userRatings: UserRatingRow[];
 	userRatingDuplicates: string[];
 }
@@ -119,7 +119,7 @@ export interface MergeData {
 	providerLinks: ProviderLinkRow[];
 	collections: CollectionRow[];
 	providerRatings: ProviderRatingRow[];
-	watchlist: ProfileMetadataRow[];
+	playlistItems: PlaylistMembershipRow[];
 	userRatings: UserRatingRow[];
 	progress: Map<string, number>;
 	history: Map<string, number>;
@@ -137,13 +137,13 @@ export interface WorkingState {
 	providerLinksByMetadata: Map<string, ProviderLinkRow[]>;
 	collectionsByMetadata: Map<string, CollectionRow[]>;
 	providerRatingsByMetadata: Map<string, ProviderRatingRow[]>;
-	watchlistByMetadata: Map<string, ProfileMetadataRow[]>;
+	playlistItemsByMetadata: Map<string, PlaylistMembershipRow[]>;
 	userRatingsByMetadata: Map<string, UserRatingRow[]>;
 	takenExternalIds: Set<string>;
 	takenProviders: Set<string>;
 	takenCollections: Set<string>;
 	takenRatings: Set<string>;
-	takenWatchlist: Set<string>;
+	takenPlaylistItems: Set<string>;
 	takenUserRatings: Set<string>;
 }
 
@@ -181,8 +181,8 @@ export const EMPTY_MERGE_COUNTS: MetadataMergeCounts = {
 	collectionsSkipped: 0,
 	providerRatingsMoved: 0,
 	providerRatingsSkipped: 0,
-	watchlistMoved: 0,
-	watchlistSkipped: 0,
+	playlistItemsMoved: 0,
+	playlistItemsSkipped: 0,
 	userRatingsMoved: 0,
 	userRatingsSkipped: 0,
 	progressMoved: 0,

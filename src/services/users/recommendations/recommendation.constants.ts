@@ -81,9 +81,9 @@ export const RECOMMENDATION_SEED_DECAY = {
 } as const;
 
 export const RECOMMENDATION_SEED_MAX_WEIGHT = 1.5;
-export const RECOMMENDATION_WATCHLIST_WEIGHT = 0.15;
+export const RECOMMENDATION_DEFAULT_LIST_WEIGHT = 0.15;
 /** Watchlist intent must never outweigh actual viewing history. */
-export const RECOMMENDATION_WATCHLIST_SHARE_CAP = 0.3;
+export const RECOMMENDATION_DEFAULT_LIST_SHARE_CAP = 0.3;
 
 export const RECOMMENDATION_QUALITY_MIN_VOTES = 10;
 

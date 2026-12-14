@@ -141,7 +141,7 @@ function assertPinned(benchCase: PinnedCase, page: UniversalSearchResponse): voi
 	const ids = resultIds(page);
 	if (page.total !== benchCase.total || ids.join(",") !== benchCase.ids.join(",")) {
 		throw new Error(
-			`${benchCase.name}: expected total ${benchCase.total} and ${benchCase.ids.length} pinned ids, got total ${page.total} and ${ids.length}`,
+			`${benchCase.name}: expected total ${benchCase.total} and ${benchCase.ids.length} pinned ids, got total ${String(page.total)} and ${ids.length}`,
 		);
 	}
 }
@@ -167,12 +167,13 @@ function assertGolden(benchCase: PinnedCase, page: UniversalSearchResponse, gold
 	const expected = golden[benchCase.name];
 	if (!expected) {
 		if (!capturing) throw new Error(`${benchCase.name}: no golden entry; delete the golden file to recapture it`);
+		if (page.total === null) throw new Error(`${benchCase.name}: cannot capture a golden entry for a cursor page (total is null)`);
 		golden[benchCase.name] = { total: page.total, ids };
 		return;
 	}
 	if (page.total !== expected.total || ids.join(",") !== expected.ids.join(",")) {
 		throw new Error(
-			`${benchCase.name}: expected golden total ${expected.total} and ${expected.ids.length} ids, got total ${page.total} and ${ids.length}`,
+			`${benchCase.name}: expected golden total ${expected.total} and ${expected.ids.length} ids, got total ${String(page.total)} and ${ids.length}`,
 		);
 	}
 }

@@ -72,32 +72,36 @@ test("a scoped revocation preview matches users by role and revokes nothing", as
 	const body = await response.json();
 	expect(body).toMatchObject({ matched: 2, affected: 2 });
 	expect(body.results.map((result: { id: string; status: string }) => [result.id, result.status]).toSorted()).toEqual([
-		["user-1", "would_revoke"],
-		["user-2", "would_revoke"],
+		["user-1", "wouldApply"],
+		["user-2", "wouldApply"],
 	]);
 	expect((await selectSessions(db.client())).map((session) => session.id).toSorted()).toEqual(["admin-session", "session-1", "session-2"]);
 });
 
 test("the acting administrator is excluded even when explicitly listed", async () => {
-	const response = await app.handle(post({ userIds: ["revoke-admin"], excludeSelf: true }));
+	const response = await app.handle(post({ ids: ["revoke-admin"], excludeSelf: true }));
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({
+		dryRun: false,
+		summary: { ok: 0, failed: 0, skipped: 1 },
 		matched: 1,
 		affected: 0,
-		results: [{ id: "revoke-admin", status: "skipped", errorCode: "admin.session_revoke.self_excluded" }],
+		results: [{ id: "revoke-admin", status: "skipped", code: "admin.session_revoke.self_excluded" }],
 	});
 	expect((await selectSessions(db.client())).map((session) => session.id)).toEqual(["admin-session"]);
 });
 
 test("the last administrator keeps their session when self-exclusion is turned off", async () => {
-	const response = await app.handle(post({ userIds: ["revoke-admin"], excludeSelf: false }));
+	const response = await app.handle(post({ ids: ["revoke-admin"], excludeSelf: false }));
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({
+		dryRun: false,
+		summary: { ok: 0, failed: 0, skipped: 1 },
 		matched: 1,
 		affected: 0,
-		results: [{ id: "revoke-admin", status: "skipped", errorCode: "admin.last_admin_protected" }],
+		results: [{ id: "revoke-admin", status: "skipped", code: "admin.last_admin_protected" }],
 	});
 	expect((await selectSessions(db.client())).map((session) => session.id)).toEqual(["admin-session"]);
 });

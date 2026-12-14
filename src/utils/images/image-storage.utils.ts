@@ -1,11 +1,14 @@
 import { join } from "node:path";
-import type { MetadataImageOption } from "@reelvault/sdk/common";
+import type { Image, ImageConfiguration, MetadataImageOption } from "@reelvault/sdk/common";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createHash } from "@/utils/crypto/crypto.utils";
 import { normalizeCase, normalizeLower } from "@/utils/types/type.utils";
 
 /** Artwork slots the catalog stores; the SDK image DTO still lists only poster/backdrop. */
 export type CatalogImageType = "poster" | "backdrop" | "logo";
+
+/** Internal image row: the SDK core plus its administrator configuration (stable key, server path, optimization bookkeeping) carried flat. */
+export type LocalImage = Image & Omit<ImageConfiguration, "id">;
 
 export const CATALOG_IMAGE_TYPES: readonly CatalogImageType[] = ["poster", "backdrop", "logo"];
 

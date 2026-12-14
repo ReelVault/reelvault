@@ -8,13 +8,14 @@ import {
 	insertExternalIdRows,
 	insertMetadataRows,
 	insertMovieRows,
+	insertPlaylistItemRows,
 	insertProviderRatingRows,
 	insertUserRatingRows,
-	insertWatchlistRows,
 	updateMediaFiles,
 	updateSeasonMetadataIds,
 } from "@/repositories/catalog/metadata/metadata-merge-split.repository";
 import { refreshRatingValue } from "@/repositories/catalog/metadata/rating-value.writer";
+import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { adminLog } from "@/services/admin/admin.logger";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
@@ -66,8 +67,21 @@ async function applyGroup(plan: SplitPlan, group: MetadataSplitGroup, tx: Databa
 		plan.data.providerRatings.map((row) => ({ ...row, metadataId: id })),
 		tx,
 	);
-	await insertWatchlistRows(
-		plan.data.watchlist.map((row) => ({ ...row, metadataId: id })),
+	// Copies join the end of their playlist: positions are taken past every row now in it,
+	// so a later group copying the same source items never collides with an earlier copy.
+	const nextPositionByPlaylist = new Map<string, number>();
+	for (const row of plan.data.playlistItems) {
+		if (!nextPositionByPlaylist.has(row.playlistId)) {
+			nextPositionByPlaylist.set(row.playlistId, await playlistItemsRepository.nextPosition(row.playlistId, tx));
+		}
+	}
+	await insertPlaylistItemRows(
+		plan.data.playlistItems.map((row) => {
+			const position = nextPositionByPlaylist.get(row.playlistId) ?? 0;
+			nextPositionByPlaylist.set(row.playlistId, position + 1);
+
+			return { playlistId: row.playlistId, metadataId: id, position };
+		}),
 		tx,
 	);
 	await insertUserRatingRows(

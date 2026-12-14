@@ -124,7 +124,9 @@ export function parseJsonRelationArrayWith<T extends object>(payload: string, ke
 
 	const items: T[] = [];
 	let shapeValidated = false;
-	for (const item of parsed) {
+	for (const entry of parsed) {
+		// `Array.isArray` narrows to `any[]`; step through `unknown` so no `any` reaches the typed item.
+		const item: unknown = entry;
 		if (!isRelationItem<T>(item, shapeValidated ? NO_REQUIRED_KEYS : keys)) continue;
 
 		shapeValidated = true;

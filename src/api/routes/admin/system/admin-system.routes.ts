@@ -11,8 +11,7 @@ import {
 	MaintenanceStatusSchema,
 	NotificationWebhookSchema,
 	OperationQueuedResponseSchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 	UpdateNotificationWebhookBodySchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
@@ -71,7 +70,7 @@ const ImageCachePurgePreviewSchema = t.Object({
 export const adminSystemRoutes = adminShell()
 	.model({
 		"admin.stats": AdminStatsSchema,
-		"admin.audit": PaginatedResponseSchema(ProjectedResponseSchema(AdminAuditEntrySchema)),
+		"admin.audit": PageResponseSchema(AdminAuditEntrySchema),
 		"admin.filesystemBrowse": AdminFilesystemBrowseSchema,
 	})
 	.get(
@@ -87,7 +86,11 @@ export const adminSystemRoutes = adminShell()
 		{
 			params: OperationIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN, 200: MaintenanceStatusSchema },
-			detail: { description: "Poll fallback for the latest stage of a maintenance operation." },
+			detail: {
+				operationId: "getAdminMaintenanceOperation",
+				summary: "Poll fallback for the latest stage of a maintenance operation",
+				description: "Poll fallback for the latest stage of a maintenance operation.",
+			},
 		},
 	)
 	.get("/directories", async ({ query }) => await browseFilesystem(query.path), {
@@ -97,6 +100,8 @@ export const adminSystemRoutes = adminShell()
 		rateLimit: routeLimit("admin-filesystem-browse", 30),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.filesystemBrowse" },
 		detail: {
+			operationId: "listAdminDirectories",
+			summary: "Browse directories on the server filesystem for library configuration",
 			description: "Browse directories on the server filesystem for library configuration.",
 		},
 	})
@@ -111,6 +116,8 @@ export const adminSystemRoutes = adminShell()
 		{
 			response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.stats" },
 			detail: {
+				operationId: "getAdminSystem",
+				summary: "Retrieve runtime server information: memory usage, uptime, active streaming sessions, and queue health",
 				description: "Retrieve runtime server information: memory usage, uptime, active streaming sessions, and queue health.",
 			},
 		},
@@ -118,6 +125,8 @@ export const adminSystemRoutes = adminShell()
 	.get("/system/caches", async () => await adminService.cacheStats(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminCacheStatsSchema },
 		detail: {
+			operationId: "listAdminSystemCaches",
+			summary: "Read server cache statistics",
 			description:
 				"Retrieve server cache statistics: disk usage of transcode, image, and subtitle caches plus in-memory cache entry counts and hit rates.",
 		},
@@ -130,6 +139,8 @@ export const adminSystemRoutes = adminShell()
 			query: t.Object({ dryRun: t.Optional(t.Boolean()) }),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: ImageCachePurgePreviewSchema },
 			detail: {
+				operationId: "deleteAdminSystemCachesImages",
+				summary: "Preview or delete the optimized image copies",
 				description:
 					"Preview or delete the optimized image copies. Originals are kept; a deleted copy is rebuilt on its next request. Defaults to a dry run that removes nothing; pass dryRun: false to actually delete. The preview lists up to 100 cache paths.",
 			},
@@ -142,6 +153,8 @@ export const adminSystemRoutes = adminShell()
 		// bursts (compression memoized) without hiding live movement.
 		...cached({ maxAge: 2, private: true }),
 		detail: {
+			operationId: "listAdminSystemResources",
+			summary: "Read system resource metrics",
 			description: "Retrieve system resource metrics: CPU, memory, disk usage, alerts, and historical data for the last 24 hours.",
 		},
 	})
@@ -161,6 +174,8 @@ export const adminSystemRoutes = adminShell()
 			// Binary-style attachment: the handler returns a Response, not JSON.
 			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
+				operationId: "getAdminSystemResourcesExport",
+				summary: "Download every resource sample of the history window as CSV or JSON",
 				description: "Download every resource sample of the history window as CSV or JSON.",
 			},
 		},
@@ -169,6 +184,8 @@ export const adminSystemRoutes = adminShell()
 		rateLimit: routeLimit("admin-ffmpeg-capabilities", 30),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminFfmpegCapabilitiesSchema },
 		detail: {
+			operationId: "getAdminSystemFfmpeg",
+			summary: "Read FFmpeg and hardware accelerator capabilities",
 			description:
 				"Report what FFmpeg supports and which hardware accelerator the server actually uses: version, binary path, configured vs effective hwaccel, test-encode verification (with the failure reason), hardware APIs and encoders, and the detected DRM device.",
 		},
@@ -177,6 +194,8 @@ export const adminSystemRoutes = adminShell()
 		rateLimit: routeLimit("admin-ffmpeg-capabilities-refresh", 5),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminFfmpegCapabilitiesSchema },
 		detail: {
+			operationId: "refreshAdminSystemFfmpeg",
+			summary: "Re-run FFmpeg capability detection",
 			description:
 				"Re-run FFmpeg capability detection (encoder/hwaccel probes plus the test encode) and additionally run a one-off hardware decode test on the effective accelerator.",
 		},
@@ -185,17 +204,29 @@ export const adminSystemRoutes = adminShell()
 		query: AuditListQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.audit" },
 		...cached({ maxAge: 10, private: true }),
-		detail: { description: "Retrieve administrator audit events with pagination and resource filters." },
+		detail: {
+			operationId: "listAdminAudit",
+			summary: "Retrieve administrator audit events with pagination and resource filters",
+			description: "Retrieve administrator audit events with pagination and resource filters.",
+		},
 	})
 	.get("/audit/facets", async () => await adminAuditService.getFilterOptions(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminAuditOptionsSchema },
-		detail: { description: "Resource types and administrators in the audit log, for the audit filter dropdowns." },
+		detail: {
+			operationId: "listAdminAuditFacets",
+			summary: "Resource types and administrators in the audit log, for the audit filter dropdowns",
+			description: "Resource types and administrators in the audit log, for the audit filter dropdowns.",
+		},
 	})
 	.get("/audit/summary", async ({ query }) => await adminAuditService.getSummary(query), {
 		rateLimit: routeLimit("admin-audit-summary", 60),
 		query: t.Object({ ...AuditFilterFields, limit: t.Optional(ClampedNumeric(1, 50)) }),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminAuditSummarySchema },
-		detail: { description: "Activity per administrator for the audit filters: totals per action and the latest entry." },
+		detail: {
+			operationId: "getAdminAuditSummary",
+			summary: "Activity per administrator for the audit filters: totals per action and the latest entry",
+			description: "Activity per administrator for the audit filters: totals per action and the latest entry.",
+		},
 	})
 	.get(
 		"/audit/export",
@@ -213,6 +244,8 @@ export const adminSystemRoutes = adminShell()
 			// Attachment download: the handler returns a Response, not JSON.
 			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
+				operationId: "getAdminAuditExport",
+				summary: "Download the audit entries matching the filters as CSV or JSON Lines, up to 10 000 entries",
 				description: "Download the audit entries matching the filters as CSV or JSON Lines, up to 10 000 entries.",
 			},
 		},
@@ -231,6 +264,8 @@ export const adminSystemRoutes = adminShell()
 				202: OperationQueuedResponseSchema,
 			},
 			detail: {
+				operationId: "deleteAdminMetadataOrphans",
+				summary: "Queue a sweep that removes orphan metadata records without linked media files",
 				description: "Queue a sweep that removes orphan metadata records without linked media files.",
 			},
 		},
@@ -240,7 +275,11 @@ export const adminSystemRoutes = adminShell()
 			...ROUTE_ERRORS.ADMIN,
 			200: NotificationWebhookSchema,
 		},
-		detail: { description: "Read the core notification webhook routing; the signing secret is never returned." },
+		detail: {
+			operationId: "getAdminNotificationWebhook",
+			summary: "Read the core notification webhook routing; the signing secret is never returned",
+			description: "Read the core notification webhook routing; the signing secret is never returned.",
+		},
 	})
 	.patch("/notification-webhook", async ({ body, actor }) => await setWebhookConfig(body, actor), {
 		rateLimit: routeLimit("admin-notification-webhook-update", 10),
@@ -249,5 +288,9 @@ export const adminSystemRoutes = adminShell()
 			...ROUTE_ERRORS.ADMIN,
 			200: NotificationWebhookSchema,
 		},
-		detail: { description: "Configure the signed HTTPS webhook and which notification types it receives." },
+		detail: {
+			operationId: "updateAdminNotificationWebhook",
+			summary: "Configure the signed HTTPS webhook and which notification types it receives",
+			description: "Configure the signed HTTPS webhook and which notification types it receives.",
+		},
 	});

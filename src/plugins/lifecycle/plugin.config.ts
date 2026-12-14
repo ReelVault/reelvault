@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";
@@ -36,11 +37,11 @@ export class PluginConfig {
 	}
 
 	/** Stable code when `config.json` exists but is unreadable; undefined when it is absent or valid. */
-	async readError(pluginDir: string): Promise<string | undefined> {
+	async readError(pluginDir: string): Promise<ErrorCode | undefined> {
 		return (await this.read(pluginDir)).code;
 	}
 
-	private async read(pluginDir: string): Promise<{ values: Record<string, unknown>; code?: string; cause?: unknown }> {
+	private async read(pluginDir: string): Promise<{ values: Record<string, unknown>; code?: ErrorCode; cause?: unknown }> {
 		const configPath = join(pluginDir, CONFIG_FILENAME);
 		try {
 			if (!(await fileExists(configPath))) return { values: {} };

@@ -42,7 +42,7 @@ test("a manifest whose declared contributions match the runtime passes", () => {
 	const manifest = {
 		id: "org.test",
 		contributes: {
-			routes: [{ method: "get", path: "/items", access: "user" }],
+			routes: [{ method: "GET", path: "/items", access: "user" }],
 			events: ["library.scan.started"],
 			jobs: ["refresh"],
 			operations: [{ id: "search.query", phase: "before" }],

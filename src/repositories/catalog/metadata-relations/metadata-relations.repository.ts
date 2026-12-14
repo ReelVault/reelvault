@@ -1,4 +1,4 @@
-import type { FieldsConfig, MetadataWithRelation } from "@reelvault/sdk/common";
+import type { FieldsConfig } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -6,7 +6,7 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { calculateAverageScore } from "@/repositories/catalog/metadata/rating-aggregation.utils";
 import { emptyRelationData } from "./payload.mapper";
 import { loadBatchedListRelations, loadExplicitRelations, loadMergedDetailRelations } from "./relations.loader";
-import type { MetadataRelationData } from "./relations.types";
+import type { LocalMetadataWithRelation, MetadataRelationData } from "./relations.types";
 
 /** Keeps only the requested image kinds on relations loaded in full (no explicit `fields`). */
 function narrowLoadedImages(relationsByMetadataId: Map<string, MetadataRelationData>, imageTypes: readonly string[] | undefined): void {
@@ -51,11 +51,21 @@ export async function loadRelations<F extends string>(
 	return relationsByMetadataId;
 }
 
-export function withRelations(metadata: typeof schema.metadata.$inferSelect, relations?: MetadataRelationData): MetadataWithRelation {
+/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
+function toIsoTimestamp(value: unknown): string {
+	if (value instanceof Date) return value.toISOString();
+	if (typeof value === "string") return value;
+
+	return new Date(0).toISOString();
+}
+
+export function withRelations(metadata: typeof schema.metadata.$inferSelect, relations?: MetadataRelationData): LocalMetadataWithRelation {
 	const data = relations ?? emptyRelationData();
 
 	return {
 		...metadata,
+		createdAt: toIsoTimestamp(metadata.createdAt),
+		updatedAt: toIsoTimestamp(metadata.updatedAt),
 		...data,
 		cast: data.cast,
 		rating: {

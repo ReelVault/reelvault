@@ -1,8 +1,7 @@
-import type { SubtitleEntity } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { subtitleContentCache } from "@/modules/subtitles/content/subtitle-content.cache";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
+import { type SubtitleEntityWithFlags, subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -20,7 +19,7 @@ export interface SubtitleContentInfo {
 	revision?: number | undefined;
 }
 
-type SubtitleInfoRow = Pick<SubtitleEntity, "type" | "mediaFileId" | "streamIndex" | "format" | "filePath" | "updatedAt">;
+type SubtitleInfoRow = Pick<SubtitleEntityWithFlags, "type" | "mediaFileId" | "streamIndex" | "format" | "filePath" | "updatedAt">;
 
 interface ServiceDependencies {
 	findSubtitle: (id: string) => Promise<SubtitleInfoRow | null | undefined>;

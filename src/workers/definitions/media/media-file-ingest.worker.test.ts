@@ -28,8 +28,8 @@ function createMockLibrary(overrides: Partial<LocalLibraryWithRelations> = {}): 
 		scanTimeoutMinutes: null,
 		paths: [],
 		mediaFiles: [],
-		createdAt: new Date(),
-		updatedAt: new Date(),
+		createdAt: new Date().toISOString(),
+		updatedAt: new Date().toISOString(),
 		...overrides,
 	};
 }
@@ -309,8 +309,8 @@ describe("media-file-ingest worker: threaded policy entries", () => {
 					recognitionStrategy: "name_only",
 					nfoLookupDepth: 2,
 					nfoCaseInsensitive: false,
-					createdAt: new Date(0),
-					updatedAt: new Date(0),
+					createdAt: new Date(0).toISOString(),
+					updatedAt: new Date(0).toISOString(),
 				},
 				{
 					id: "path-2",
@@ -320,8 +320,8 @@ describe("media-file-ingest worker: threaded policy entries", () => {
 					isActive: false,
 					metadataStorageMode: null,
 					recognitionStrategy: "series_first",
-					createdAt: new Date(0),
-					updatedAt: new Date(0),
+					createdAt: new Date(0).toISOString(),
+					updatedAt: new Date(0).toISOString(),
 				},
 			],
 		});
@@ -383,8 +383,8 @@ describe("media-file-ingest worker: cached policy arrays", () => {
 					metadataStorageMode: null,
 					recognitionStrategy: "name_only",
 					nfoLookupDepth: 2,
-					createdAt: new Date(0),
-					updatedAt: new Date(0),
+					createdAt: new Date(0).toISOString(),
+					updatedAt: new Date(0).toISOString(),
 				},
 				{
 					id: "path-2",
@@ -393,8 +393,8 @@ describe("media-file-ingest worker: cached policy arrays", () => {
 					path: "/media/disabled",
 					isActive: false,
 					metadataStorageMode: null,
-					createdAt: new Date(0),
-					updatedAt: new Date(0),
+					createdAt: new Date(0).toISOString(),
+					updatedAt: new Date(0).toISOString(),
 				},
 			],
 		});

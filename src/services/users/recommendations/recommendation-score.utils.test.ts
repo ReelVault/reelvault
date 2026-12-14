@@ -45,7 +45,7 @@ function candidate(overrides: Partial<RecommendationCandidate> = {}): Recommenda
 
 function seedVector(weights: ReadonlyArray<readonly [string, number]>): RecommendationSeedVector {
 	return {
-		seed: { metadataId: "seed", type: "movie", weight: 1, watchlistOnly: false },
+		seed: { metadataId: "seed", type: "movie", weight: 1, defaultListOnly: false },
 		vector: { metadataId: "seed", weights: new Map(weights), norm: 1, features: new Map() },
 	};
 }
@@ -531,7 +531,7 @@ describe("genre and resemblance gates", () => {
 	test("floors the similarity scale for a profile with only weak matches", () => {
 		const theme = recommendationFeatureKey("keyword", "theme");
 		const vector = buildRecommendationItemVector("title", [feature("keyword", "theme")], catalogStats(new Map([[theme, 6]])));
-		const close = { seed: { metadataId: "seed", type: "movie" as const, weight: 1, watchlistOnly: false }, vector };
+		const close = { seed: { metadataId: "seed", type: "movie" as const, weight: 1, defaultListOnly: false }, vector };
 		const far = seedVector([["keyword\u0000other", 1]]);
 
 		expect(recommendationSimilarityScale([vector], profile(vector, { seedVectors: [close] }))).toBeCloseTo(1, 10);
@@ -580,11 +580,11 @@ describe("dense int-id vectors", () => {
 		expect(cosineSimilarity(denseSeed, plainCandidate)).toBe(cosineSimilarity(plainSeed, plainCandidate));
 
 		const denseSeedEntry: RecommendationSeedVector = {
-			seed: { metadataId: "seed", type: "movie", weight: 1, watchlistOnly: false },
+			seed: { metadataId: "seed", type: "movie", weight: 1, defaultListOnly: false },
 			vector: denseSeed,
 		};
 		const plainSeedEntry: RecommendationSeedVector = {
-			seed: { metadataId: "seed", type: "movie", weight: 1, watchlistOnly: false },
+			seed: { metadataId: "seed", type: "movie", weight: 1, defaultListOnly: false },
 			vector: plainSeed,
 		};
 		const denseResult = scoreRecommendationCandidate(

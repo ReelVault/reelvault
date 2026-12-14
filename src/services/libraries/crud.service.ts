@@ -1,12 +1,5 @@
 import { resolve } from "node:path";
-import type {
-	CreateLibraryPath,
-	FieldsQuery,
-	LibrarySorting,
-	PaginatedResponse,
-	PaginationQuery,
-	SelectFields,
-} from "@reelvault/sdk/common";
+import type { CreateLibraryPath, FieldsQuery, LibrarySorting, Page, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
 import type { LibraryCreationCandidate } from "@reelvault/sdk/plugin";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
@@ -84,7 +77,7 @@ export async function getLibraryForScan<F extends string>(libraryId: string, que
 export async function getAllLibraries<F extends string>(
 	query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
 	options?: LibraryRelationsLoadOptions,
-): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
+): Promise<Page<SelectFields<LocalLibraryWithRelations, F>>> {
 	return await runSafely(librariesLog, "getAll", async () => await librariesRepository.findPage(query, options));
 }
 

@@ -27,7 +27,7 @@ interface Top10Body {
 			type: string;
 			releaseDate: string;
 			images?: Array<{ imageType: string; data: { id: string } }>;
-			state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
+			state?: { inDefaultList: boolean; status: string; progressPercent: number | null };
 		};
 	}>;
 	code?: string;
@@ -167,7 +167,7 @@ test("adds the profile's watch state to the metadata cards with include=state", 
 
 	expect(response.status).toBe(200);
 	expect(body.items[0]?.metadata.id).toBe("movie-state");
-	expect(body.items[0]?.metadata.state).toEqual({ inWatchlist: false, status: "unwatched", progressPercent: null });
+	expect(body.items[0]?.metadata.state).toEqual({ inDefaultList: false, status: "unwatched", progressPercent: null });
 });
 
 test("leaves watch state out of the metadata cards unless it is asked for", async () => {

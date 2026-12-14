@@ -8,21 +8,42 @@ import {
 	insertMetadata,
 	insertMovies,
 	insertPlaybackProgress,
+	insertPlaylistItems,
+	insertPlaylists,
 	insertProfiles,
 	insertSeasons,
 	insertUserRatings,
 	insertVerifiedUser,
 	insertWatchedHistory,
-	insertWatchlist,
 	selectAdminAuditLogs,
 	selectMediaFiles,
 	selectMetadata,
+	selectPlaylistItems,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { previewMetadataSplit, splitMetadataTitle } from "./metadata-split.service";
 
 const db = useTestDatabase();
+
+/** One profile's system default list holding the given titles in order. */
+async function seedDefaultList(playlistId: string, profileId: string, metadataIds: readonly string[]): Promise<void> {
+	const when = new Date("2026-01-01T00:00:00Z");
+	await insertPlaylists(db.client(), {
+		id: playlistId,
+		profileId,
+		kind: "watchlist",
+		name: null,
+		description: null,
+		autoRemoveWatched: true,
+		createdAt: when,
+		updatedAt: when,
+	});
+	await insertPlaylistItems(
+		db.client(),
+		metadataIds.map((metadataId, index) => ({ id: `${playlistId}-item-${index}`, playlistId, metadataId, position: index, addedAt: when })),
+	);
+}
 
 async function seedLibraries(): Promise<{ first: string; second: string }> {
 	const rows = await insertLibraries(db.client(), [
@@ -253,7 +274,7 @@ test("dependent metadata rows are copied and progress follows the moved file", a
 	if (!collection) throw new Error("collection insert returned no row");
 	await db.client().insert(schema.metadataCollections).values({ metadataId: "original", collectionId: collection.id, sortOrder: 2 });
 	await db.client().insert(schema.metadataRatings).values({ metadataId: "original", source: "imdb", value: 8, votes: 10 });
-	await insertWatchlist(db.client(), { id: "w1", profileId: "p1", metadataId: "original" });
+	await seedDefaultList("list-p1", "p1", ["original"]);
 	await insertUserRatings(db.client(), { id: "r1", profileId: "p1", metadataId: "original", rating: 2 });
 	await insertPlaybackProgress(db.client(), [
 		{ id: "pg-b", profileId: "p1", mediaFileId: "f-b", position: 30, duration: 100, completed: false },
@@ -267,7 +288,7 @@ test("dependent metadata rows are copied and progress follows the moved file", a
 	expect(result.counts).toMatchObject({
 		collectionsCopied: 1,
 		providerRatingsCopied: 1,
-		watchlistCopied: 1,
+		playlistItemsCopied: 1,
 		userRatingsCopied: 1,
 		progressMoved: 1,
 		historyMoved: 1,
@@ -279,6 +300,10 @@ test("dependent metadata rows are copied and progress follows the moved file", a
 		{ metadataId: created?.id, sortOrder: 2 },
 	]);
 	expect(await db.client().select().from(schema.playbackProgress)).toMatchObject([{ id: "pg-b", mediaFileId: "f-b" }]);
+	expect(await selectPlaylistItems(db.client())).toMatchObject([
+		{ playlistId: "list-p1", metadataId: "original", position: 0 },
+		{ playlistId: "list-p1", metadataId: created?.id, position: 1 },
+	]);
 	expect(await db.client().select().from(schema.watchedHistory)).toMatchObject([{ id: "h-b", mediaFileId: "f-b" }]);
 });
 

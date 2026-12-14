@@ -32,7 +32,7 @@ export const pluginMetadataService = {
 			tagline: metadata.tagline ?? undefined,
 			releaseDate: metadata.releaseDate,
 			status: metadata.status ?? undefined,
-			contentRating: contentRating ?? undefined,
+			contentRating: contentRating ?? null,
 			externalIds: metadata.providers.map((provider) => ({
 				providerId: provider.name,
 				entityType: metadata.type,
@@ -74,6 +74,7 @@ export const pluginMetadataService = {
 			tagline: row.tagline ?? undefined,
 			releaseDate: row.releaseDate,
 			status: row.status ?? undefined,
+			contentRating: row.contentRating ?? null,
 			externalIds: externalIds.get(row.id) ?? [],
 		}));
 	},

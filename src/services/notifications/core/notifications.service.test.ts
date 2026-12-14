@@ -19,11 +19,12 @@ import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import {
 	insertMetadata,
 	insertNotifications,
+	insertPlaylistItems,
+	insertPlaylists,
 	insertProfilePreferenceOverrides,
 	insertProfiles,
 	insertPushDevices,
 	insertUsers,
-	insertWatchlist,
 	selectNotifications,
 	selectPushDevices,
 } from "../../../../tests/helpers/rows.fixture";
@@ -33,6 +34,23 @@ import { notificationsService, reportChannelFailureToAdministrators } from "./no
 import { unreadCountCache } from "./unread-count.cache";
 
 const db = useTestDatabase();
+
+/** Puts a title on the profile's system default list, making the profile a new-episode recipient. */
+async function seedDefaultListItem(profileId: string, metadataId: string): Promise<void> {
+	const playlistId = `list-${profileId}`;
+	const when = new Date("2026-01-01T00:00:00Z");
+	await insertPlaylists(db.client(), {
+		id: playlistId,
+		profileId,
+		kind: "watchlist",
+		name: null,
+		description: null,
+		autoRemoveWatched: true,
+		createdAt: when,
+		updatedAt: when,
+	});
+	await insertPlaylistItems(db.client(), { id: `${playlistId}-item`, playlistId, metadataId, position: 0, addedAt: when });
+}
 const stubs: MethodStub[] = [];
 
 beforeEach(async () => {
@@ -216,8 +234,8 @@ describe("notificationsService new episode batch", () => {
 			type: "tv_show",
 			releaseDate: "2020-01-01",
 		});
-		// A watchlist entry makes the profile a recipient without needing a media file.
-		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "meta-episode" });
+		// A default-list entry makes the profile a recipient without needing a media file.
+		await seedDefaultListItem("profile-1", "meta-episode");
 		const key = responseCacheKey({ pathWithQuery: "/v1/notifications", cookie: "c", profileId: "profile-1", auth: "", apiKey: "" });
 		setCachedResponseBody(key, {
 			etag: "e",
@@ -243,7 +261,7 @@ describe("notificationsService new episode batch", () => {
 			type: "tv_show",
 			releaseDate: "2020-01-01",
 		});
-		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "meta-bulk" });
+		await seedDefaultListItem("profile-1", "meta-bulk");
 
 		await notificationsService.notifyNewEpisodes({
 			metadataId: "meta-bulk",
@@ -278,7 +296,7 @@ describe("notificationsService new episode batch", () => {
 			type: "tv_show",
 			releaseDate: "2020-01-01",
 		});
-		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "meta-repeat" });
+		await seedDefaultListItem("profile-1", "meta-repeat");
 		const episode = { metadataId: "meta-repeat", showTitle: "Repeat Show", seasonNumber: 2, episodeNumber: 4 };
 
 		await notificationsService.notifyNewEpisode(episode);
@@ -297,7 +315,7 @@ describe("notificationsService new episode batch", () => {
 			type: "tv_show",
 			releaseDate: "2020-01-01",
 		});
-		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "meta-retry" });
+		await seedDefaultListItem("profile-1", "meta-retry");
 		const episode = { metadataId: "meta-retry", showTitle: "Retry Show", seasonNumber: 3, episodeNumber: 7 };
 		const failingInsert = stubMethod(notificationsRepository, "createBatch", () => Promise.reject(new Error("notification insert failed")));
 		stubs.push(failingInsert);
@@ -491,7 +509,7 @@ describe("notificationsService.getPage exact totals beside the unread cache", ()
 			notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1"),
 			notificationsService.markRead("cached-n4", "user-1", "profile-1"),
 		]);
-		expect([2, 3]).toContain(concurrent.total);
+		expect(concurrent.total === 2 || concurrent.total === 3).toBe(true);
 
 		const settled = await notificationsService.getPage({ unreadOnly: true }, "user-1", "profile-1");
 		expect(settled.total).toBe(2);
@@ -682,11 +700,11 @@ describe("notificationsService.createForUsers quota", () => {
 });
 
 describe("notificationsService new episode delivery", () => {
-	test("a new episode reaches a watchlisting profile as a live notification event", async () => {
+	test("a new episode reaches a default-list profile as a live notification event", async () => {
 		// An earlier test mutes new_episode for this profile; this one needs it unmuted.
 		await profilePreferencesRepository.applyUpdate({ profileId: "profile-1", body: { mutedNotificationTypes: "" } });
 		await insertMovieMediaFile(db.client(), "/media/Show (2020)/episode.mkv", "meta-1");
-		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "meta-1" });
+		await seedDefaultListItem("profile-1", "meta-1");
 		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
 		stubs.push(sendToProfile);
 
@@ -709,7 +727,7 @@ describe("notificationsService new episode delivery", () => {
 async function seedWatchingProfile(userId: string, profileId: string, metadataId: string): Promise<void> {
 	await insertUsers(db.client(), { id: userId, name: userId, email: `${userId}@example.com`, emailVerified: true });
 	await insertProfiles(db.client(), { id: profileId, userId, name: profileId });
-	await insertWatchlist(db.client(), { profileId, metadataId });
+	await seedDefaultListItem(profileId, metadataId);
 }
 
 async function seedShow(metadataId: string): Promise<void> {
@@ -814,9 +832,29 @@ describe("notificationsService new episode fan-out at scale", () => {
 			db.client(),
 			indexes.map((index) => ({ id: `fanout-big-profile-${index}`, userId: `fanout-big-user-${index}`, name: `Profile ${index}` })),
 		);
-		await insertWatchlist(
+		const fanoutWhen = new Date("2026-01-01T00:00:00Z");
+		await insertPlaylists(
 			db.client(),
-			indexes.map((index) => ({ profileId: `fanout-big-profile-${index}`, metadataId: "meta-fanout-big" })),
+			indexes.map((index) => ({
+				id: `list-fanout-big-${index}`,
+				profileId: `fanout-big-profile-${index}`,
+				kind: "watchlist" as const,
+				name: null,
+				description: null,
+				autoRemoveWatched: true,
+				createdAt: fanoutWhen,
+				updatedAt: fanoutWhen,
+			})),
+		);
+		await insertPlaylistItems(
+			db.client(),
+			indexes.map((index) => ({
+				id: `list-fanout-big-item-${index}`,
+				playlistId: `list-fanout-big-${index}`,
+				metadataId: "meta-fanout-big",
+				position: 0,
+				addedAt: fanoutWhen,
+			})),
 		);
 		await profilePreferencesRepository.applyUpdate({ profileId: "fanout-big-profile-250", body: { mutedNotificationTypes: "library" } });
 		await profilePreferencesRepository.applyUpdate({
@@ -1247,7 +1285,7 @@ describe("notificationsService pending deliveries at shutdown", () => {
 	async function queueDigestEpisode(id: string, showTitle: string): Promise<void> {
 		systemSettingsStore.setRuntimeValue("notifications.digestWindowMinutes", 60);
 		await insertMetadata(db.client(), { id, stableKey: id, title: showTitle, type: "tv_show", releaseDate: "2020-01-01" });
-		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: id });
+		await seedDefaultListItem("profile-1", id);
 		await notificationsService.notifyNewEpisode({ metadataId: id, showTitle, seasonNumber: 1, episodeNumber: 1 });
 	}
 

@@ -20,10 +20,16 @@ export const companiesRoutes = createCatalogResourceRoutes({
 		list: "Retrieve a paginated list of all production companies.",
 		detail: "Retrieve information about a specific production company by its ID.",
 	},
+	summaries: { list: "List production companies", detail: "Read one production company" },
+	operationIds: { list: "listCompanies", detail: "getCompany" },
 }).get("/:companyId/metadata", async ({ params, query }) => await companiesService.getMetadata(params.companyId, query.limit), {
 	params: CompanyIdParams,
 	query: t.Object({ limit: t.Optional(ClampedNumeric(1, 100)) }),
 	response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(MetadataWithNewContentSchema) },
 	...cached({ maxAge: 60, private: true }),
-	detail: { description: "List catalog titles associated with a production company." },
+	detail: {
+		operationId: "listCompanyMetadata",
+		summary: "List catalog titles associated with a production company",
+		description: "List catalog titles associated with a production company.",
+	},
 });

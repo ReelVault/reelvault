@@ -48,7 +48,6 @@ export function profileDefaultPreferences(): ProfilePreferenceDefaults {
 		preferHearingImpaired: adminPreferenceDefault("preferHearingImpaired"),
 		continueWatchingMinutes: adminPreferenceDefault("continueWatchingMinutes"),
 		resumeRewindSeconds: adminPreferenceDefault("resumeRewindSeconds"),
-		watchlistAutoRemoveWatched: adminPreferenceDefault("watchlistAutoRemoveWatched"),
 		hideRatingOverlay: fixedPreferenceDefault("hideRatingOverlay"),
 		hdrMode: fixedPreferenceDefault("hdrMode"),
 		maxStreamingBitrateKbps: fixedPreferenceDefault("maxStreamingBitrateKbps"),

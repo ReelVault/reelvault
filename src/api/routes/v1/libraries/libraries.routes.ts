@@ -1,18 +1,14 @@
 import {
 	CreateLibrarySchema,
-	LibraryByIdResponseSchema,
 	LibraryDetailSchema,
 	LibraryFiltersSchema,
 	LibraryIconResponseSchema,
 	LibraryImageResponseSchema,
-	LibraryListItemSchema,
 	LibraryScanAllResponseSchema,
 	LibraryScanCancelResponseSchema,
 	LibrarySortingSchema,
-	LibraryWithRelationsSchema,
 	OperationQueuedResponseSchema,
-	PaginatedResponseSchema,
-	ProjectedResponseSchema,
+	PageResponseSchema,
 	UpdateLibrarySchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -25,10 +21,10 @@ import {
 	FieldsSchema,
 	includeFieldSchema,
 	listQuerySchema,
+	projectedResponseSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common/common.schema";
 import { LibraryIdParams, LibraryPathParams } from "@/api/schemas/common/route-params.schema";
-import { LibraryScanProgressWithCountersSchema } from "@/api/schemas/libraries/library-scan.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
@@ -40,48 +36,29 @@ import { librariesService } from "@/services/libraries/libraries.service";
 import { LIBRARY_ICON_MAX_BYTES } from "@/services/libraries/library-icon.utils";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { isRecord } from "@/utils/types/type.utils";
+import {
+	LIBRARY_STAT_KEYS,
+	LibraryByIdResponseWithCountersSchema,
+	LibraryListItemWithCountersSchema,
+	libraryFragmentMaps,
+	libraryListRow,
+	pruneLibraryDetailConfiguration,
+	pruneLibraryRow,
+	requestedFields,
+	resolveLibraryFragments,
+	settled,
+} from "./libraries-list.utils";
 
 // The icon is a user-supplied file: no script, and no content from outside the response.
 const LIBRARY_ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 // The icon has no version of its own in the URL, so a client reloads it on every view and a 304 answers when the ETag still matches.
 const LIBRARY_ICON_CACHE_CONTROL = cacheControlFor({ maxAge: 0, private: true });
 
-const LIBRARY_INCLUDES = ["actions", "scan", "health", "paths"] as const;
+const LIBRARY_INCLUDES = ["actions", "scan", "health", "paths", "configuration"] as const;
 const LIBRARY_INCLUDE_NAMES: ReadonlySet<string> = new Set(LIBRARY_INCLUDES);
 
-/** Relation and stats keys the service read carries that are not part of the core row or any include fragment. */
-/** Keys the read carries beyond the core row: dropped unless the caller's `fields` projection names them. */
-const NON_CORE_LIBRARY_KEYS = [
-	"sortOrder",
-	"mediaFiles",
-	"totalMediaFiles",
-	"totalSize",
-	"mediaFileCount",
-	"providerPriorities",
-	"scanTimeoutMinutes",
-] as const;
-
-/** Keys that never ride the core answer, projected or not. */
-const ALWAYS_DROPPED_LIBRARY_KEYS = ["siblings"] as const;
-
-/** The stats keys pruned from the core answer unless `fields` names them. */
-const LIBRARY_STAT_KEYS = ["totalMediaFiles", "totalSize", "mediaFileCount"] as const;
-
-/** The field names of a projection, so a non-core key the caller asked for is kept. */
-function requestedFields(fields: string | undefined): ReadonlySet<string> {
-	return new Set((fields ?? "").split(",").map((field) => field.trim()));
-}
-
-/** Drops every non-core key the projection did not ask for. */
-function pruneLibraryRow(row: Record<string, unknown>, requested: ReadonlySet<string>): void {
-	for (const key of NON_CORE_LIBRARY_KEYS) {
-		if (!requested.has(key)) Reflect.deleteProperty(row, key);
-	}
-	for (const key of ALWAYS_DROPPED_LIBRARY_KEYS) Reflect.deleteProperty(row, key);
-}
-
 /**
- * The shared `include` query: at most four names. The names themselves are
+ * The shared `include` query: at most five names. The names themselves are
  * checked by the handler against `LIBRARY_INCLUDES`, so an unknown one answers
  * `validation.invalid_include` instead of a schema error.
  */
@@ -102,96 +79,6 @@ const LibraryListQuerySchema = t.Composite([
 	LibraryIncludeQuerySchema,
 ]);
 
-/**
- * The by-id response: the SDK core-plus-includes shape, with the scan in the
- * dedicated route's with-counters form. An explicit `siblings=true` answers
- * the full detail as before, so the relations shape and `siblings` ride along.
- */
-const LibraryByIdResponseWithCountersSchema = ProjectedResponseSchema(
-	t.Object({
-		...LibraryByIdResponseSchema.properties,
-		...LibraryWithRelationsSchema.properties,
-		scan: t.Optional(t.Union([LibraryScanProgressWithCountersSchema, t.Null()])),
-		siblings: t.Optional(t.Array(LibraryWithRelationsSchema)),
-	}),
-);
-
-/** The list response: the SDK list-item row, with the scan in the with-counters form. */
-const LibraryListItemWithCountersSchema = ProjectedResponseSchema(
-	t.Object({
-		...LibraryListItemSchema.properties,
-		scan: t.Optional(t.Union([LibraryScanProgressWithCountersSchema, t.Null()])),
-	}),
-);
-
-type LibraryScanProgressEntry = Awaited<ReturnType<typeof librariesService.getScanProgress>>["data"][number];
-type LibraryHealthEntry = Awaited<ReturnType<typeof librariesService.getHealth>>["data"][number];
-
-/** The current scans and path health, fetched once and mapped by library id, each only when asked for. */
-async function libraryFragmentMaps(included: ReadonlySet<string>): Promise<{
-	scanByLibraryId: Map<string, LibraryScanProgressEntry>;
-	healthByLibraryId: Map<string, LibraryHealthEntry>;
-}> {
-	const scanProgressPromise = included.has("scan") ? librariesService.getScanProgress() : undefined;
-	const healthPromise = included.has("health") ? librariesService.getHealth() : undefined;
-	const [scanProgress, health] = await Promise.all([scanProgressPromise, healthPromise]);
-
-	return {
-		scanByLibraryId: new Map((scanProgress?.data ?? []).map((scan) => [scan.libraryId, scan])),
-		healthByLibraryId: new Map((health?.data ?? []).map((item) => [item.libraryId, item])),
-	};
-}
-
-/**
- * A fragment read's outcome carried as a value. The detail route starts its fragments beside the
- * core read, whose error keeps precedence: a missing library answers 404 even when a fragment read
- * fails, so the core read is awaited first and only a started outcome is inspected afterwards.
- */
-type FragmentOutcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
-
-function settled<T>(promise: Promise<T>): Promise<FragmentOutcome<T>> {
-	return promise.then(
-		(value): FragmentOutcome<T> => ({ ok: true, value }),
-		(error: unknown): FragmentOutcome<T> => ({ ok: false, error }),
-	);
-}
-
-/**
- * One list row answers the core library row, restoring each fragment only on
- * request — the shape the by-id route answers for one library.
- */
-interface LibraryListRowOptions {
-	included: ReadonlySet<string>;
-	requested: ReadonlySet<string>;
-	scanByLibraryId: ReadonlyMap<string, LibraryScanProgressEntry>;
-	healthByLibraryId: ReadonlyMap<string, LibraryHealthEntry>;
-	actions: ReturnType<typeof libraryActions> | undefined;
-}
-
-function libraryListRow(entity: unknown, options: LibraryListRowOptions): Record<string, unknown> {
-	if (!isRecord(entity)) return {};
-
-	const { included, requested, scanByLibraryId, healthByLibraryId, actions } = options;
-
-	const result: Record<string, unknown> = { ...entity };
-
-	pruneLibraryRow(result, requested);
-	if (!included.has("paths")) Reflect.deleteProperty(result, "paths");
-	if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
-
-	const libraryId = typeof entity.id === "string" ? entity.id : undefined;
-	const fragment: Record<string, unknown> = {};
-
-	if (libraryId !== undefined && included.has("scan")) fragment.scan = scanByLibraryId.get(libraryId) ?? null;
-	if (libraryId !== undefined && included.has("health")) {
-		const entry = healthByLibraryId.get(libraryId);
-
-		if (entry) fragment.health = entry;
-	}
-
-	return { ...result, ...(actions === undefined ? {} : { actions }), ...fragment };
-}
-
 export const librariesRoutes = new Elysia({
 	prefix: "/libraries",
 	tags: ["Libraries"],
@@ -200,9 +87,9 @@ export const librariesRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"library.schema": ProjectedResponseSchema(LibraryDetailSchema),
-		"library.by-id.schema": LibraryByIdResponseWithCountersSchema,
-		"libraries.paginated.schema": PaginatedResponseSchema(LibraryListItemWithCountersSchema),
+		"library.schema": projectedResponseSchema(LibraryDetailSchema),
+		"library.by-id.schema": projectedResponseSchema(LibraryByIdResponseWithCountersSchema),
+		"libraries.paginated.schema": PageResponseSchema(projectedResponseSchema(LibraryListItemWithCountersSchema)),
 		"libraries.create.body": CreateLibrarySchema,
 		"libraries.update.body": UpdateLibrarySchema,
 		"libraries.order.body": t.Object({ libraryIds: t.Array(t.String({ minLength: 1 })) }),
@@ -222,7 +109,9 @@ export const librariesRoutes = new Elysia({
 			let actions: ReturnType<typeof libraryActions> | undefined;
 
 			if (included.has("actions")) actions = libraryActions(toResourceActionContext(user, profile, serverCapabilitiesService.get()));
-			const data = page.data.map((entity) => libraryListRow(entity, { included, requested, scanByLibraryId, healthByLibraryId, actions }));
+			const data = page.data.map((entity) =>
+				libraryListRow(entity, { included, requested, scanByLibraryId, healthByLibraryId, actions, isAdmin: user?.role === "admin" }),
+			);
 
 			return { ...page, data };
 		},
@@ -233,15 +122,20 @@ export const librariesRoutes = new Elysia({
 			// trims repeat HTTP work. Library mutations bust it via the short TTL.
 			...cached({ maxAge: 15, private: true }),
 			detail: {
+				operationId: "listLibraries",
+				summary: "Retrieve a paginated list of all media libraries defined in the system",
 				description:
-					"Retrieve a paginated list of all media libraries defined in the system. Each row is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`) or its paths (`paths`). An unknown include value answers 400 `validation.invalid_include`.",
+					"Retrieve a paginated list of all media libraries defined in the system. Each row is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`), its paths (`paths`) or, for administrators, its scan/storage/provider policy (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)
 	.post(
 		"/",
-		async ({ body, query, user, request, status }) =>
-			status(201, await librariesService.create(body, query, actorContext({ user, request }))),
+		async ({ body, query, user, request, set }) => {
+			set.status = 201;
+
+			return await librariesService.create(body, query, actorContext({ user, request }));
+		},
 		{
 			rateLimit: routeLimit("library-create", 10),
 			adminOnly: true,
@@ -249,6 +143,8 @@ export const librariesRoutes = new Elysia({
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "library.schema" },
 			detail: {
+				operationId: "createLibrary",
+				summary: "Add a new media library with specified paths and content type",
 				description: "Add a new media library with specified paths and content type.",
 			},
 		},
@@ -267,6 +163,8 @@ export const librariesRoutes = new Elysia({
 			body: "libraries.order.body",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 204: t.Null() },
 			detail: {
+				operationId: "putLibrariesOrder",
+				summary: "Set the order every client lists the libraries in",
 				description:
 					"Set the order every client lists the libraries in. Name each library exactly once, in the new order: each library's position becomes its sort order. A list that repeats, omits or invents a library is refused.",
 			},
@@ -304,25 +202,27 @@ export const librariesRoutes = new Elysia({
 
 			if (!isRecord(entity)) return entity;
 
-			const fragments: Record<string, unknown> = {};
-
-			if (scanOutcomePromise) {
-				const scanOutcome = await scanOutcomePromise;
-				if (!scanOutcome.ok) throw scanOutcome.error;
-				fragments.scan = scanOutcome.value.data.find((scan) => scan.libraryId === params.libraryId) ?? null;
-			}
-			if (healthOutcomePromise) {
-				const healthOutcome = await healthOutcomePromise;
-				if (!healthOutcome.ok) throw healthOutcome.error;
-				if (healthOutcome.value) fragments.health = healthOutcome.value;
-			}
+			const fragments = await resolveLibraryFragments({
+				entity,
+				libraryId: params.libraryId,
+				included,
+				isAdmin: user?.role === "admin",
+				scanOutcomePromise,
+				healthOutcomePromise,
+			});
 
 			// An explicit `siblings=true` keeps the full detail answer it always had;
 			// otherwise this route alone answers the core row, restoring each fragment
 			// only on request (the service keeps its full shape for other callers).
-			if (withSiblings) return { ...entity, ...fragments };
+			if (withSiblings) {
+				const detail = { ...entity, ...fragments };
 
-			const result: Record<string, unknown> = { ...entity };
+				pruneLibraryDetailConfiguration(detail);
+
+				return detail;
+			}
+
+			const result = { ...entity };
 
 			pruneLibraryRow(result, requested);
 			if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
@@ -336,8 +236,10 @@ export const librariesRoutes = new Elysia({
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "library.by-id.schema" },
 			...cached({ maxAge: 15, private: true }),
 			detail: {
+				operationId: "getLibrary",
+				summary: "Retrieve information about a specific library by its ID",
 				description:
-					"Retrieve information about a specific library by its ID. The response is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`) or its paths (`paths`). An unknown include value answers 400 `validation.invalid_include`. An explicit `siblings=true` answers the full detail including every other library.",
+					"Retrieve information about a specific library by its ID. The response is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`), its paths (`paths`) or, for administrators, its scan/storage/provider policy (`configuration`). An unknown include value answers 400 `validation.invalid_include`. An explicit `siblings=true` answers the full detail including every other library.",
 			},
 		},
 	)
@@ -360,6 +262,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: LibraryScanCancelResponseSchema },
 			detail: {
+				operationId: "deleteLibraryScan",
+				summary: "Cancel the queued and running scans of a library, including its path scans and catch-up passes",
 				description:
 					"Cancel the queued and running scans of a library, including its path scans and catch-up passes. A later scan of the library picks up from the checkpoint this one left behind.",
 			},
@@ -374,7 +278,11 @@ export const librariesRoutes = new Elysia({
 			...ROUTE_ERRORS.ADMIN_NOT_FOUND,
 			200: t.Array(t.Object({ path: t.String(), fileName: t.String(), reason: t.String() })),
 		},
-		detail: { description: "List ignored local sidecar assets inside configured library roots." },
+		detail: {
+			operationId: "getLibrarySidecarAssets",
+			summary: "List ignored local sidecar assets inside configured library roots",
+			description: "List ignored local sidecar assets inside configured library roots.",
+		},
 	})
 	.patch(
 		"/:libraryId",
@@ -388,6 +296,8 @@ export const librariesRoutes = new Elysia({
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "library.schema" },
 			detail: {
+				operationId: "updateLibrary",
+				summary: "Modify an existing library's name or paths",
 				description: "Modify an existing library's name or paths.",
 			},
 		},
@@ -406,6 +316,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteLibrary",
+				summary: "Permanently remove a library and its configuration from the system",
 				description: "Permanently remove a library and its configuration from the system.",
 			},
 		},
@@ -425,6 +337,8 @@ export const librariesRoutes = new Elysia({
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: LibraryImageResponseSchema },
 			detail: {
+				operationId: "putLibraryImage",
+				summary: "Upload and optimize an image for the library, replacing its previous image",
 				description: "Upload and optimize an image for the library, replacing its previous image. The source aspect ratio is preserved.",
 			},
 		},
@@ -443,6 +357,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteLibraryImage",
+				summary: "Remove the library image; clients fall back to the library name's initials",
 				description: "Remove the library image; clients fall back to the library name's initials.",
 			},
 		},
@@ -461,6 +377,8 @@ export const librariesRoutes = new Elysia({
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: LibraryIconResponseSchema },
 			detail: {
+				operationId: "putLibraryIcon",
+				summary: "Upload a PNG, WebP, JPEG or SVG icon for the library, up to 256 KB, replacing its previous uploaded icon",
 				description:
 					"Upload a PNG, WebP, JPEG or SVG icon for the library, up to 256 KB, replacing its previous uploaded icon. The reply carries the stored `icon` value.",
 			},
@@ -486,6 +404,8 @@ export const librariesRoutes = new Elysia({
 			query: t.Object({ v: t.Optional(t.String({ maxLength: 64 })) }),
 			response: { ...BinaryNotModifiedSchema, ...ROUTE_ERRORS.NOT_FOUND },
 			detail: {
+				operationId: "getLibraryIcon",
+				summary: "Read a library icon",
 				description:
 					"The uploaded icon of the library, with its content type. Any signed-in user who can see the library may read it. `v` is the icon value, so a replaced icon is not served from cache. 404 when the library has no uploaded icon.",
 			},
@@ -505,6 +425,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
+				operationId: "deleteLibraryIcon",
+				summary: "Remove the uploaded icon; the library falls back to the default icon of its type",
 				description: "Remove the uploaded icon; the library falls back to the default icon of its type.",
 			},
 		},
@@ -519,6 +441,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
 			detail: {
+				operationId: "scanLibrary",
+				summary: "Manually trigger a scan of the library's paths",
 				description:
 					"Manually trigger a scan of the library's paths. A positive `scanTimeoutMinutes` caps the run; null or zero uses the server default. On timeout the operation ends in `timed_out`, already queued ingest jobs continue, and the next scan resumes the unfinished enqueue phase.",
 			},
@@ -534,6 +458,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryPathParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
 			detail: {
+				operationId: "scanLibraryPath",
+				summary: "Manually trigger a scan of one configured library path",
 				description: "Manually trigger a scan of one configured library path.",
 			},
 		},

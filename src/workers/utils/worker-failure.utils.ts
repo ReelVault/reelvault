@@ -1,11 +1,12 @@
+import { type ErrorCode, isErrorCode } from "@reelvault/sdk/common";
 import type { WorkerFailureDetails, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 
 /** The notification title an admin can always translate, even for an unnamed failure. */
 const WORKER_FAILURE_LABEL_KEY = "notification.worker_failed";
-const GENERIC_FAILURE_CODE = "worker.execution_failed";
-const ABANDONED_FAILURE_CODE = "worker.execution_abandoned";
+const GENERIC_FAILURE_CODE: ErrorCode = "worker.execution_failed";
+const ABANDONED_FAILURE_CODE: ErrorCode = "worker.execution_abandoned";
 const MAX_CODE_LENGTH = 120;
 const MAX_PARAM_LENGTH = 200;
 const MAX_PARAMS = 8;
@@ -45,7 +46,8 @@ function stableCode(code: string | undefined): string | undefined {
 /** DomainError codes are the server's stable, translatable identifiers; every other error is unnamed. */
 export function buildWorkerFailureDetails(error: unknown, item: WorkerItem): WorkerFailureDetails {
 	const domainError = error instanceof DomainError ? error : undefined;
-	const code = stableCode(domainError?.code) ?? GENERIC_FAILURE_CODE;
+	const domainCode = stableCode(domainError?.code);
+	const code: ErrorCode = domainCode && isErrorCode(domainCode) ? domainCode : GENERIC_FAILURE_CODE;
 
 	return {
 		code,
@@ -53,7 +55,7 @@ export function buildWorkerFailureDetails(error: unknown, item: WorkerItem): Wor
 		jobType: item.workerId,
 		jobId: item.id,
 		attempts: item.attempts,
-		labelKey: domainError ? code : WORKER_FAILURE_LABEL_KEY,
+		labelKey: domainError ? (domainCode ?? code) : WORKER_FAILURE_LABEL_KEY,
 	};
 }
 
@@ -73,7 +75,7 @@ export function buildAbandonedWorkerFailureDetails(item: WorkerItem, reason: str
 export function isWorkerFailureDetails(value: unknown): value is WorkerFailureDetails {
 	if (!isRecord(value)) return false;
 	if (typeof value.code !== "string" || typeof value.labelKey !== "string") return false;
-	if (!(stableCode(value.code) && stableCode(value.labelKey))) return false;
+	if (!(isErrorCode(value.code) && stableCode(value.labelKey))) return false;
 	if (typeof value.jobType !== "string" || typeof value.jobId !== "string") return false;
 	if (typeof value.attempts !== "number" || !Number.isInteger(value.attempts) || value.attempts < 0) return false;
 	if (!isRecord(value.params)) return false;

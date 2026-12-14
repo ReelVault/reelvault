@@ -1,4 +1,4 @@
-import type { CreateLibrary, LibraryFilters, LibraryWithRelations, UpdateLibrary } from "@reelvault/sdk/common";
+import type { CreateLibrary, LibraryConfiguration, LibraryFilters, LibraryWithRelations, UpdateLibrary } from "@reelvault/sdk/common";
 
 /**
  * Library types the server accepts. The SDK contract predates local videos, so
@@ -20,8 +20,8 @@ export type LocalUpdateLibrary = Omit<UpdateLibrary, "type"> & {
 
 export type LocalLibraryFilters = Omit<LibraryFilters, "type"> & { type?: LocalLibraryType | undefined };
 
-/** The stored library DTO: the SDK union predates local videos. */
+/** The stored library DTO: the SDK union predates local videos. Administrator scan/storage/provider policy rides flat here (the stored columns); routes nest it under `configuration` for admins only. */
 export type LocalLibraryWithRelations = Omit<LibraryWithRelations, "type"> & {
 	type: LocalLibraryType;
 	scanTimeoutMinutes: number | null;
-};
+} & LibraryConfiguration;

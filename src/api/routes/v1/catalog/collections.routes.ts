@@ -2,8 +2,8 @@ import {
 	CollectionByIdResponseSchema,
 	CollectionFiltersSchema,
 	CollectionSortingSchema,
+	type CollectionWithRelations,
 	CollectionWithRelationsSchema,
-	ProjectedResponseSchema,
 	SuccessResponseSchema,
 	UpdateCollectionOrderSchema,
 	UpdateCollectionSchema,
@@ -63,6 +63,8 @@ export const collectionRoutes = createCatalogResourceRoutes({
 		detail:
 			"Retrieve detailed information about a specific collection by its ID. The response is the collection row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`) or its images (`images`). An unknown include value answers 400 `validation.invalid_include`.",
 	},
+	summaries: { list: "List collections", detail: "Read one collection" },
+	operationIds: { list: "listCollections", detail: "getCollection" },
 	detailIncludes: {
 		names: COLLECTION_INCLUDES,
 		prune: ["providers", "metadataCount", "posterImages", "actions"],
@@ -95,8 +97,13 @@ export const collectionRoutes = createCatalogResourceRoutes({
 			params: CollectionIdParams,
 			body: UpdateCollectionSchema,
 			query: FieldsSchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: ProjectedResponseSchema(CollectionWithRelationsSchema) },
-			detail: { description: "Update a collection's display name or ordering mode." },
+			// Unsafe: Elysia's schema resolution collapses the SDK's map-built provider entity-type union to never.
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: t.Unsafe<CollectionWithRelations>(CollectionWithRelationsSchema) },
+			detail: {
+				operationId: "updateCollection",
+				summary: "Update a collection's display name or ordering mode",
+				description: "Update a collection's display name or ordering mode.",
+			},
 		},
 	)
 	.put(
@@ -109,6 +116,10 @@ export const collectionRoutes = createCatalogResourceRoutes({
 			params: CollectionIdParams,
 			body: UpdateCollectionOrderSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
-			detail: { description: "Persist a manually configured order of metadata items within a collection." },
+			detail: {
+				operationId: "putCollectionOrder",
+				summary: "Persist a manually configured order of metadata items within a collection",
+				description: "Persist a manually configured order of metadata items within a collection.",
+			},
 		},
 	);

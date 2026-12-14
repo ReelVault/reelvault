@@ -1,12 +1,6 @@
-import type {
-	CreateNotification,
-	Notification,
-	NotificationTypesResponse,
-	PaginatedResponse,
-	RealtimePayload,
-} from "@reelvault/sdk/common";
+import type { CreateNotification, Notification, NotificationTypesResponse, RealtimePayload } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { createPageResponse, type DefinedPage, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import {
 	dispatchNotificationToChannels,
@@ -15,10 +9,10 @@ import {
 } from "@/plugins/runtime/notification-channel.registry";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
+import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
-import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
 import type { CoalesceItem } from "@/services/notifications/coalescer/notification-coalescer.types";
 import {
@@ -59,6 +53,18 @@ import {
 import { unreadCountCache, unreadCountKey } from "./unread-count.cache";
 
 export type { NotificationEvent } from "./notification-event.utils";
+
+type NotificationRow = Awaited<ReturnType<typeof notificationsRepository.findForRecipient>>[number];
+
+/** The stored row fills the SDK notification DTO: timestamps serialize to ISO at this boundary. */
+function toNotification(row: NotificationRow): Notification {
+	return {
+		...row,
+		createdAt: row.createdAt.toISOString(),
+		updatedAt: row.updatedAt.toISOString(),
+		readAt: row.readAt?.toISOString() ?? null,
+	};
+}
 
 class NotificationsService {
 	readonly serviceName = "NotificationsService";
@@ -288,7 +294,15 @@ class NotificationsService {
 		return await runSafely(this, "getAll", async () => {
 			assertUserId(userId);
 
-			return await notificationsRepository.findForRecipient(userId, profileId, unreadOnly, limit, await this.mutedTypesFor(profileId));
+			const rows = await notificationsRepository.findForRecipient(
+				userId,
+				profileId,
+				unreadOnly,
+				limit,
+				await this.mutedTypesFor(profileId),
+			);
+
+			return rows.map((row) => toNotification(row));
 		});
 	}
 
@@ -297,7 +311,7 @@ class NotificationsService {
 		query: { page?: number | undefined; limit?: number | undefined; unreadOnly?: boolean | undefined; type?: string | undefined },
 		userId?: string,
 		profileId?: string,
-	): Promise<PaginatedResponse<Notification>> {
+	): Promise<DefinedPage<Notification>> {
 		return await runSafely(this, "getPage", async () => {
 			assertUserId(userId);
 			const pagination = resolvePageParams(query, { defaultLimit: 25, maxLimit: 100 });
@@ -317,12 +331,12 @@ class NotificationsService {
 					notificationsRepository.findPageRowsForRecipient(filters),
 				]);
 
-				return createPageResponse({ total, pagination, data });
+				return createPageResponse({ total, pagination, data: data.map((row) => toNotification(row)) });
 			}
 
 			const result = await notificationsRepository.findPageForRecipient({ ...filters, type: query.type });
 
-			return createPageResponse({ total: result.total, pagination, data: result.data });
+			return createPageResponse({ total: result.total, pagination, data: result.data.map((row) => toNotification(row)) });
 		});
 	}
 
@@ -467,11 +481,11 @@ class NotificationsService {
 		await runSafely(this, "notifyNewEpisodes", async () => {
 			if (input.episodes.length === 0) return;
 
-			const [viewers, watchlistUsers] = await Promise.all([
+			const [viewers, defaultListUsers] = await Promise.all([
 				playbackRepository.findViewerProfilesByMetadataId(input.metadataId),
-				watchlistRepository.findProfilesByMetadataId(input.metadataId),
+				playlistItemsRepository.findDefaultListProfilesByMetadataId(input.metadataId),
 			]);
-			const recipients = [...collectRecipients([...viewers, ...watchlistUsers]).values()];
+			const recipients = [...collectRecipients([...viewers, ...defaultListUsers]).values()];
 			if (recipients.length === 0) return;
 
 			const candidates: CoalesceItem[] = input.episodes.map((episode) => ({

@@ -1,9 +1,13 @@
-import type { MediaFileWithRelation } from "@reelvault/sdk/common";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildOrderBy, buildWhereConditions, resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
-import { mediaFileQueryMap, mediaFiles } from "@/repositories/media/media-files.utils";
+import {
+	type LocalMediaFileWithRelation,
+	mediaFileQueryMap,
+	mediaFiles,
+	toWireMediaFileWithRelations,
+} from "@/repositories/media/media-files.utils";
 import { loadRelations } from "./queries.reader";
 
 /**
@@ -18,7 +22,7 @@ export async function findFirstPageByMetadataId(
 	metadataId: string,
 	limit: number,
 	contentRatingPolicy?: ContentRatingPolicyFilter,
-): Promise<{ data: MediaFileWithRelation[]; hasMore: boolean }> {
+): Promise<{ data: LocalMediaFileWithRelation[]; hasMore: boolean }> {
 	const where = buildWhereConditions({ metadataId, contentRatingPolicy }, mediaFileQueryMap.filters);
 	const orderBy = buildOrderBy(undefined, mediaFileQueryMap.orderBy, mediaFileQueryMap.defaults);
 	const tiebreakerOrder = resolveSortOrder(undefined, mediaFileQueryMap.defaults);
@@ -29,12 +33,12 @@ export async function findFirstPageByMetadataId(
 	const data = rows.slice(0, limit);
 	const related = await loadRelations(data);
 
-	const results: MediaFileWithRelation[] = [];
+	const results: LocalMediaFileWithRelation[] = [];
 	for (const item of data) {
 		const rel = related.get(item.id);
 		if (!rel) continue;
 
-		results.push({ ...item, ...rel });
+		results.push(toWireMediaFileWithRelations({ ...item, ...rel }));
 	}
 
 	return { data: results, hasMore: rows.length > limit };

@@ -40,7 +40,9 @@ interface DownloadsPage {
 }
 
 interface BulkResult {
-	results: Array<{ id: string; ok: boolean; code?: string }>;
+	dryRun: boolean;
+	summary: { ok: number; failed: number; skipped: number };
+	results: Array<{ id: string; status: string; code?: string }>;
 }
 
 interface SmartPlanBody {
@@ -707,12 +709,12 @@ test("the bulk download routes deletes each owned job in one bounded request", a
 	await seedDownload({ id: "dl-1", mediaFileId });
 	await seedDownload({ id: "dl-2", mediaFileId });
 
-	const { status, body } = await post("/v1/me/downloads/bulk-delete", { jobIds: ["dl-1", "dl-2"] });
+	const { status, body } = await post("/v1/me/downloads/bulk-delete", { ids: ["dl-1", "dl-2"] });
 
 	expect(status).toBe(200);
 	expect(body.results).toEqual([
-		{ id: "dl-1", ok: true },
-		{ id: "dl-2", ok: true },
+		{ id: "dl-1", status: "ok" },
+		{ id: "dl-2", status: "ok" },
 	]);
 	expect(await client().select().from(schema.downloads)).toEqual([]);
 });
@@ -722,12 +724,12 @@ test("the bulk download routes reports per-job failures without reversing succes
 	await seedDownload({ id: "dl-pending", mediaFileId, status: "pending" });
 	await seedDownload({ id: "dl-completed", mediaFileId, status: "completed" });
 
-	const { status, body } = await post("/v1/me/downloads/bulk-cancel", { jobIds: ["dl-pending", "dl-completed"] });
+	const { status, body } = await post("/v1/me/downloads/bulk-cancel", { ids: ["dl-pending", "dl-completed"] });
 
 	expect(status).toBe(200);
 	expect(body.results).toEqual([
-		{ id: "dl-pending", ok: true },
-		{ id: "dl-completed", ok: false, code: "completed_download_cancel" },
+		{ id: "dl-pending", status: "ok" },
+		{ id: "dl-completed", status: "error", code: "completed_download_cancel" },
 	]);
 	expect(
 		await client().select({ status: schema.downloads.status }).from(schema.downloads).where(eq(schema.downloads.id, "dl-pending")),
@@ -742,17 +744,17 @@ test("the bulk download routes retries a failed job through the per-item handler
 	await client().update(schema.mediaFiles).set({ duration: 3600 }).where(eq(schema.mediaFiles.id, mediaFileId));
 	await seedDownload({ id: "dl-failed", mediaFileId, status: "failed" });
 
-	const { status, body } = await post("/v1/me/downloads/bulk-retry", { jobIds: ["dl-failed"] });
+	const { status, body } = await post("/v1/me/downloads/bulk-retry", { ids: ["dl-failed"] });
 
 	expect(status).toBe(200);
-	expect(body.results).toEqual([{ id: "dl-failed", ok: true }]);
+	expect(body.results).toEqual([{ id: "dl-failed", status: "ok" }]);
 	const rows = await client().select({ id: schema.downloads.id, mediaFileId: schema.downloads.mediaFileId }).from(schema.downloads);
 	expect(rows.map((row) => row.mediaFileId)).toEqual([mediaFileId]);
 	expect(rows.map((row) => row.id)).not.toContain("dl-failed");
 });
 
 test("POST /v1/me/downloads/bulk-delete refuses too many ids with a stable code", async () => {
-	const tooMany = await post("/v1/me/downloads/bulk-delete", { jobIds: Array.from({ length: 51 }, (_, index) => `dl-${index}`) });
+	const tooMany = await post("/v1/me/downloads/bulk-delete", { ids: Array.from({ length: 51 }, (_, index) => `dl-${index}`) });
 
 	expect(tooMany.status).toBe(400);
 	expect(tooMany.body.code).toBe("downloads.bulk_too_many");
@@ -847,9 +849,9 @@ test("POST /v1/me/downloads/bulk-create with season scope queues every episode o
 
 	expect(status).toBe(200);
 	expect(body.results).toEqual([
-		{ id: "ep-show-g-1", ok: true },
-		{ id: "ep-show-g-2", ok: true },
-		{ id: "ep-show-g-3", ok: true },
+		{ id: "ep-show-g-1", status: "ok" },
+		{ id: "ep-show-g-2", status: "ok" },
+		{ id: "ep-show-g-3", status: "ok" },
 	]);
 	expect(
 		(await client().select({ mediaFileId: schema.downloads.mediaFileId }).from(schema.downloads)).map((row) => row.mediaFileId).toSorted(),
@@ -864,9 +866,9 @@ test("POST /v1/me/downloads/bulk-create with season scope reports each episode o
 
 	expect(status).toBe(200);
 	expect(body.results).toEqual([
-		{ id: "ep-show-r-1", ok: false, code: "entity.not_found" },
-		{ id: "ep-show-r-2", ok: false, code: "entity.not_found" },
-		{ id: "ep-show-r-3", ok: false, code: "entity.not_found" },
+		{ id: "ep-show-r-1", status: "error", code: "entity.not_found" },
+		{ id: "ep-show-r-2", status: "error", code: "entity.not_found" },
+		{ id: "ep-show-r-3", status: "error", code: "entity.not_found" },
 	]);
 	expect(await client().select().from(schema.downloads)).toEqual([]);
 });

@@ -177,10 +177,14 @@ async function seedCatalog(): Promise<void> {
 		{ id: "p1", userId: "user-1", name: "Viewer One" },
 		{ id: "p2", userId: "user-2", name: "Viewer Two" },
 	]);
-	await client.insert(schema.watchlist).values([
-		{ id: "w1", profileId: "p1", metadataId: "m-1990" },
-		{ id: "w2", profileId: "p1", metadataId: "m-2000" },
-		{ id: "w3", profileId: "p2", metadataId: "m-1999" },
+	await client.insert(schema.playlists).values([
+		{ id: "list-p1", profileId: "p1", kind: "watchlist", name: null, description: null, autoRemoveWatched: true },
+		{ id: "list-p2", profileId: "p2", kind: "watchlist", name: null, description: null, autoRemoveWatched: true },
+	]);
+	await client.insert(schema.playlistItems).values([
+		{ id: "i1", playlistId: "list-p1", metadataId: "m-1990", position: 0 },
+		{ id: "i2", playlistId: "list-p1", metadataId: "m-2000", position: 1 },
+		{ id: "i3", playlistId: "list-p2", metadataId: "m-1999", position: 0 },
 	]);
 	await client.insert(schema.watchedHistory).values([
 		{
@@ -307,12 +311,12 @@ describe("metadata catalog filters", () => {
 		expect(await idsOf({ runtimeTo: 70 })).toEqual(["m-2020"]);
 	});
 
-	test("watchlist membership is scoped to the injected profile", async () => {
+	test("default-list membership is scoped to the injected profile", async () => {
 		await seedCatalog();
 
-		expect(await idsOf({ watchlist: { profileId: "p1", enabled: true } })).toEqual(["m-1990", "m-2000"]);
-		expect(await idsOf({ watchlist: { profileId: "p1", enabled: false } })).toEqual(["m-1999", "m-2020"]);
-		expect(await idsOf({ watchlist: { profileId: "p2", enabled: true } })).toEqual(["m-1999"]);
+		expect(await idsOf({ inDefaultList: { profileId: "p1", enabled: true } })).toEqual(["m-1990", "m-2000"]);
+		expect(await idsOf({ inDefaultList: { profileId: "p1", enabled: false } })).toEqual(["m-1999", "m-2020"]);
+		expect(await idsOf({ inDefaultList: { profileId: "p2", enabled: true } })).toEqual(["m-1999"]);
 	});
 
 	test("lastWatchedFrom and lastWatchedTo use the injected profile's history", async () => {

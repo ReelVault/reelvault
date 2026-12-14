@@ -1,10 +1,10 @@
-import type { ApiErrorResponse, ApiProblemError } from "@reelvault/sdk/common";
+import type { ApiErrorResponse, ApiProblemError, ErrorCode } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { logRequestFailure } from "@/api/middleware/http/request-logger.middleware";
 import { applySecurityHeaders, type SecurityHeaderSet } from "@/api/middleware/security/security-headers.utils";
 import { problemDetails } from "@/api/utils/problem-details.utils";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
-import { DomainError, type DomainErrorCategory, definedParams } from "@/utils/errors/domain.errors";
+import { cataloguedErrorCode, DomainError, type DomainErrorCategory, definedParams } from "@/utils/errors/domain.errors";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
@@ -22,7 +22,7 @@ const statusByCategory: Record<DomainErrorCategory, number> = {
 
 interface ElysiaMappedError {
 	status: number;
-	code: string;
+	code: ErrorCode;
 	details?: unknown;
 	errors?: ApiProblemError[];
 }
@@ -31,7 +31,7 @@ interface ElysiaMappedError {
  * Maps Elysia's built-in errors (request validation, JSON parse, route miss,
  * cookie signature) onto the same `code` + `params` envelope as DomainError.
  */
-const ELYSIA_ERROR_MAP: Record<string, { status: number; code: string; hasDetails?: boolean }> = {
+const ELYSIA_ERROR_MAP: Record<string, { status: number; code: ErrorCode; hasDetails?: boolean }> = {
 	VALIDATION: { status: 400, code: "validation.invalid_request", hasDetails: true },
 	PARSE: { status: 400, code: "validation.invalid_request" },
 	// A file whose content does not match the declared `t.File` type is the client's input.
@@ -98,7 +98,7 @@ function projectValidationError(error: Record<string, unknown>): ValidationProje
 
 interface ErrorResponseOptions {
 	status: number;
-	code: string;
+	code: ErrorCode;
 	requestId: string | undefined;
 	instance: string;
 	params?: Record<string, string | number | boolean | null> | undefined;
@@ -161,9 +161,11 @@ export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onErr
 		const retryAfter = params?.retryAfterSeconds;
 		if (status === 429 && typeof retryAfter === "number" && retryAfter > 0) set.headers["retry-after"] = String(Math.ceil(retryAfter));
 
-		logRequestFailure(logContext, { status, code: error.code, error });
+		const code = cataloguedErrorCode(error.code, error.category) ?? error.category;
 
-		return errorResponse({ status, code: error.code, requestId, instance, params, details: error.details, request, set });
+		logRequestFailure(logContext, { status, code, error });
+
+		return errorResponse({ status, code, requestId, instance, params, details: error.details, request, set });
 	}
 
 	const mapped = mapElysiaError(error);

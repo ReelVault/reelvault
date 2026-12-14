@@ -4,8 +4,7 @@ import type {
 	FieldsConfig,
 	FieldsQuery,
 	MediaFileSorting,
-	MediaFileWithRelation,
-	PaginatedResponse,
+	Page,
 	PaginationQuery,
 	SelectFields,
 } from "@reelvault/sdk/common";
@@ -30,6 +29,7 @@ import {
 	assembleRelations,
 	canUseRelationBundle,
 	type LoadedMediaFileRelations,
+	type LocalMediaFileWithRelation,
 	loadStreamCounts,
 	type MediaFileQueryFilters,
 	type MediaRelationClient,
@@ -46,6 +46,7 @@ import {
 	relationProjections,
 	streamsGateAllows,
 	toSdkLibraryRelation,
+	toWireMediaFileWithRelations,
 } from "@/repositories/media/media-files.utils";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
 import { unique } from "@/utils/array/array.utils";
@@ -58,17 +59,18 @@ import { normalizePath } from "@/utils/filesystem/path.utils";
  */
 export async function findPage<F extends string>(
 	query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & MediaFileQueryFilters & MediaFileSorting,
-	options?: { includeStreams?: boolean | undefined },
-): Promise<PaginatedResponse<SelectFields<MediaFileWithRelation, F>>> {
+	options?: { includeStreams?: boolean | undefined; includeConfiguration?: boolean | undefined },
+): Promise<Page<SelectFields<LocalMediaFileWithRelation, F>>> {
 	return await findPageWithQueryMap({
 		access: mediaFiles,
 		queryMap: mediaFileQueryMap,
 		query,
-		findMany: (params) => findMany({ ...params, includeStreams: options?.includeStreams }),
+		findMany: (params) =>
+			findMany({ ...params, includeStreams: options?.includeStreams, includeConfiguration: options?.includeConfiguration }),
 	});
 }
 
-export const findByIdForRead = defineFindByIdForRead<MediaFileWithRelation>((params) => findByPrimaryId(params));
+export const findByIdForRead = defineFindByIdForRead<LocalMediaFileWithRelation>((params) => findByPrimaryId(params));
 
 export async function findIdByFilePath(filePath: string, tx?: DatabaseTransaction): Promise<{ id: string } | undefined> {
 	const [row] = await databaseFactory
@@ -95,10 +97,21 @@ export async function findMany<F extends string>({
 	offset,
 	tx,
 	includeStreams,
-}: ProjectedSelectParams<F> & { includeStreams?: boolean | undefined }): Promise<Array<SelectFields<MediaFileWithRelation, F>>> {
+	includeConfiguration,
+}: ProjectedSelectParams<F> & { includeStreams?: boolean | undefined; includeConfiguration?: boolean | undefined }): Promise<
+	Array<SelectFields<LocalMediaFileWithRelation, F>>
+> {
 	// Field-projected root rows skip the widest columns (filePath, formatName,
 	// …) right in SQL; id+libraryId are required so loadRelations can anchor.
-	const projectionParams = { fields, required: ["id", "libraryId"], where, orderBy, limit, offset, tx };
+	const projectionParams = {
+		fields,
+		required: ["id", "libraryId", ...(includeConfiguration ? ["filePath"] : [])],
+		where,
+		orderBy,
+		limit,
+		offset,
+		tx,
+	};
 	let data: Awaited<ReturnType<typeof mediaFiles.selectMany>>;
 	if (fields?.fields.length) {
 		data = await selectManyWithFields(mediaFiles, projectionParams);
@@ -107,12 +120,15 @@ export async function findMany<F extends string>({
 	}
 	const related = await loadRelations(data, tx, fields, includeStreams);
 
-	const results: Array<SelectFields<MediaFileWithRelation, F>> = [];
+	const results: Array<SelectFields<LocalMediaFileWithRelation, F>> = [];
 	for (const item of data) {
 		const rel = related.get(item.id);
 		if (!rel) continue;
 
-		results.push(applyFields<MediaFileWithRelation, F>({ ...item, ...rel }, fields));
+		const projected = applyFields<LocalMediaFileWithRelation, F>(toWireMediaFileWithRelations({ ...item, ...rel }), fields);
+		if (includeConfiguration) Reflect.set(projected, "filePath", item.filePath);
+
+		results.push(projected);
 	}
 
 	return results;
@@ -329,7 +345,10 @@ export async function findByPrimaryId<F extends string>({
 	fields,
 	tx,
 	includeStreams,
-}: PrimaryIdReadParams<F> & { includeStreams?: boolean | undefined }): Promise<SelectFields<MediaFileWithRelation, F> | undefined> {
+	includeConfiguration,
+}: PrimaryIdReadParams<F> & { includeStreams?: boolean | undefined; includeConfiguration?: boolean | undefined }): Promise<
+	SelectFields<LocalMediaFileWithRelation, F> | undefined
+> {
 	// Single-row bundle: the row and its relations in one statement, so the
 	// default read costs one query instead of row read + relation read. The
 	// gated route read (no `streams` include, no field naming them) takes the
@@ -339,13 +358,16 @@ export async function findByPrimaryId<F extends string>({
 		const merged = row ? parseMediaFileWithRelations(row) : undefined;
 		if (!merged) return undefined;
 
-		return applyFields<MediaFileWithRelation, F>(merged, fields);
+		const projected = applyFields<LocalMediaFileWithRelation, F>(toWireMediaFileWithRelations(merged), fields);
+		if (includeConfiguration) Reflect.set(projected, "filePath", merged.filePath);
+
+		return projected;
 	}
 
 	const media = await mediaFiles.selectFirstById({ primaryId, tx });
 	if (!media) return undefined;
 
-	return await applyRelations(media, fields, tx, includeStreams);
+	return await applyRelations(media, fields, tx, includeStreams, includeConfiguration);
 }
 
 /** The row with its relation bundle applied, projected to the requested fields. */
@@ -354,11 +376,15 @@ async function applyRelations<F extends string>(
 	fields: FieldsConfig<F> | undefined,
 	tx: DatabaseTransaction | undefined,
 	includeStreams?: boolean,
-): Promise<SelectFields<MediaFileWithRelation, F> | undefined> {
+	includeConfiguration?: boolean,
+): Promise<SelectFields<LocalMediaFileWithRelation, F> | undefined> {
 	const relations = (await loadRelations([media], tx, fields, includeStreams)).get(media.id);
 	if (!relations) return undefined;
 
-	return applyFields<MediaFileWithRelation, F>({ ...media, ...relations }, fields);
+	const projected = applyFields<LocalMediaFileWithRelation, F>(toWireMediaFileWithRelations({ ...media, ...relations }), fields);
+	if (includeConfiguration) Reflect.set(projected, "filePath", media.filePath);
+
+	return projected;
 }
 
 export async function findByFilePath<F extends string>({
@@ -369,48 +395,8 @@ export async function findByFilePath<F extends string>({
 	filePath: string;
 	fields?: FieldsConfig<F> | undefined;
 	tx?: DatabaseTransaction | undefined;
-}): Promise<SelectFields<MediaFileWithRelation, F> | undefined> {
+}): Promise<SelectFields<LocalMediaFileWithRelation, F> | undefined> {
 	return await findOneHydrated(eq(schema.mediaFiles.filePath, filePath), fields, tx);
-}
-
-export interface MediaFileAdoptionSource {
-	readonly id: string;
-	readonly filePath: string;
-	readonly size: number | null;
-	readonly sourceMtimeMs: number | null;
-}
-
-/**
- * The flat source fields download adoption reads, for many paths in chunked
- * narrow statements instead of one hydrated read per path. The library join
- * keeps the hydrating read's contract (a file whose library is gone reads as
- * absent), and the first row per path wins — a multi-episode file owns one
- * row per episode at the same path, and the single-row read returned the
- * first of them.
- */
-export async function findByFilePaths(filePaths: readonly string[]): Promise<Map<string, MediaFileAdoptionSource>> {
-	if (filePaths.length === 0) return new Map();
-
-	const rows = await mapChunked(filePaths, (chunkPaths) =>
-		databaseFactory
-			.getClient()
-			.select({
-				id: schema.mediaFiles.id,
-				filePath: schema.mediaFiles.filePath,
-				size: schema.mediaFiles.size,
-				sourceMtimeMs: schema.mediaFiles.sourceMtimeMs,
-			})
-			.from(schema.mediaFiles)
-			.innerJoin(schema.libraries, eq(schema.mediaFiles.libraryId, schema.libraries.id))
-			.where(inArray(schema.mediaFiles.filePath, chunkPaths)),
-	);
-
-	const byPath = new Map<string, MediaFileAdoptionSource>();
-	for (const row of rows) {
-		if (!byPath.has(row.filePath)) byPath.set(row.filePath, row);
-	}
-
-	return byPath;
 }
 
 /** Shared single-row read: flat row + relation bundle + field selection. */
@@ -418,7 +404,7 @@ async function findOneHydrated<F extends string>(
 	where: SQL,
 	fields?: FieldsConfig<F>,
 	tx?: DatabaseTransaction,
-): Promise<SelectFields<MediaFileWithRelation, F> | undefined> {
+): Promise<SelectFields<LocalMediaFileWithRelation, F> | undefined> {
 	const media = await mediaFiles.selectFirst({ where, tx });
 
 	if (!media) return undefined;
@@ -572,7 +558,7 @@ async function loadBatchedRelations<F extends string>(
 
 	// The SDK media-file contract predates local videos: expose them as movies
 	// there, while the library endpoints keep reporting the real type.
-	let librariesQuery: PromiseLike<Array<MediaFileWithRelation["library"]>>;
+	let librariesQuery: PromiseLike<Array<LocalMediaFileWithRelation["library"]>>;
 	if (libraryProjection) {
 		librariesQuery = (async () => {
 			const rows = await client.select(libraryProjection).from(schema.libraries).where(inArray(schema.libraries.id, libraryIds));

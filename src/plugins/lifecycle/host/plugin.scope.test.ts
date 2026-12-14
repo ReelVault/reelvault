@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { MetadataProvider, PluginNotificationChannel } from "@reelvault/sdk/plugin";
+import type { MetadataProvider, PluginHttpRoute, PluginNotificationChannel } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { dispatchNotificationToChannels } from "@/plugins/runtime/notification-channel.registry";
 import { createPluginRooms } from "@/plugins/runtime/plugin.rooms";
@@ -136,8 +136,11 @@ describe("PluginScope registration", () => {
 describe("PluginScope route access", () => {
 	test("refuses to register a route without a declared access level and registers nothing", () => {
 		const scope = new PluginScope();
+		// Runtime guard: a JS plugin can omit the required access level the type now demands.
+		const route: PluginHttpRoute = { method: "GET", path: "/items", access: "user", handler: async () => ({ body: null }) };
+		Reflect.deleteProperty(route, "access");
 
-		expect(() => scope.addHttpRoute({ method: "GET", path: "/items", handler: async () => ({ body: null }) })).toThrow(
+		expect(() => scope.addHttpRoute(route)).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.route_access_invalid" }),
 		);
 

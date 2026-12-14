@@ -23,7 +23,7 @@ describe("collectionsService.create", () => {
 
 	test("attaches manage to the detail read without dropping the collection fields", async () => {
 		await insertCollections(db.client(), { id: "c-1", stableKey: "collection:saga", name: "Saga" });
-		const context = toResourceActionContext({ role: "admin" }, null, { trickplay: false, downloads: true });
+		const context = toResourceActionContext({ role: "admin" }, null, { trickplay: false, downloads: true, cast: false, discovery: false });
 
 		const collection = await collectionsService.getById("c-1", undefined, context);
 

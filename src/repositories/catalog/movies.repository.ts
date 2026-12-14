@@ -1,6 +1,7 @@
 import type {
 	CursorQuery as CursorPaginationQuery,
 	FieldsQuery,
+	MediaFile,
 	MovieFilters,
 	MovieSorting,
 	MovieWithRelations,
@@ -82,6 +83,45 @@ const overrides = {
  * rows are sliced to the page before media files load, so the lookahead
  * movie's files are never fetched or projected.
  */
+type DbMovieRow = typeof schema.movies.$inferSelect;
+type DbMediaFileRow = typeof schema.mediaFiles.$inferSelect;
+
+/** The stored media-file row fills the SDK media-file DTO: timestamps serialize to ISO. */
+function toWireMediaFile(file: DbMediaFileRow): MediaFile {
+	return { ...file, createdAt: toIsoTimestamp(file.createdAt), updatedAt: toIsoTimestamp(file.updatedAt) };
+}
+
+/** Serializes a full row's timestamps for the SDK DTO. */
+/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
+function toIsoTimestamp(value: unknown): string {
+	if (value instanceof Date) return value.toISOString();
+	if (typeof value === "string") return value;
+
+	return new Date(0).toISOString();
+}
+
+function serializeFullMovieDates<T extends { createdAt: Date; updatedAt: Date }>(
+	row: T,
+): Omit<T, "createdAt" | "updatedAt"> & { createdAt: string; updatedAt: string } {
+	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+}
+
+/** Serializes whichever of the row's timestamps the projection kept; absent keys stay absent. */
+function serializeMovieDates<T extends Partial<DbMovieRow>>(
+	row: T,
+): Omit<T, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string } {
+	const { createdAt, updatedAt, ...rest } = row;
+
+	const result: Omit<T, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string } = { ...rest };
+
+	if (createdAt instanceof Date) result.createdAt = createdAt.toISOString();
+	else if (typeof createdAt === "string") result.createdAt = createdAt;
+	if (updatedAt instanceof Date) result.updatedAt = updatedAt.toISOString();
+	else if (typeof updatedAt === "string") result.updatedAt = updatedAt;
+
+	return result;
+}
+
 async function loadMovies<F extends string>({
 	fields,
 	where,
@@ -95,12 +135,17 @@ async function loadMovies<F extends string>({
 	const hasMore = pageLimit !== undefined && data.length > pageLimit;
 	const pageData = pageLimit === undefined ? data : data.slice(0, pageLimit);
 	if (fields?.fields.length && !includesField(fields, "mediaFiles")) {
-		return { rows: pageData.map((item) => applyFieldsToPartialRow<MovieWithRelations, F>(item, fields)), hasMore };
+		return { rows: pageData.map((item) => applyFieldsToPartialRow<MovieWithRelations, F>(serializeMovieDates(item), fields)), hasMore };
 	}
 
 	const rows = await findManyWithMediaFiles(pageData, { fields, relation: "movieId", tx });
 
-	return { rows: rows.map((item) => applyFields<MovieWithRelations, F>(item, fields)), hasMore };
+	return {
+		rows: rows.map((item) =>
+			applyFields<MovieWithRelations, F>({ ...serializeFullMovieDates(item), mediaFiles: item.mediaFiles.map(toWireMediaFile) }, fields),
+		),
+		hasMore,
+	};
 }
 
 export const moviesRepository = defineRepository(movies, overrides);

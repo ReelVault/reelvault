@@ -93,6 +93,8 @@ export const adminDatabaseRoutes = adminShell()
 	.get("/database/backups", async () => await databaseBackupService.listBackups(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminDatabaseBackupWithManifestListSchema },
 		detail: {
+			operationId: "listAdminDatabaseBackups",
+			summary: "List existing SQLite database backups",
 			description: "List existing SQLite database backups.",
 		},
 	})
@@ -116,6 +118,8 @@ export const adminDatabaseRoutes = adminShell()
 			body: t.Optional(t.Object({ file: t.File({ maxSize: MAX_REQUEST_BODY_BYTES }) })),
 			response: { ...ROUTE_ERRORS.ADMIN, 201: AdminDatabaseBackupWithManifestSchema },
 			detail: {
+				operationId: "createAdminDatabaseBackup",
+				summary: "Create a database backup or store an upload",
 				description:
 					"Create an online SQLite database backup immediately using VACUUM INTO, or store an uploaded SQLite backup (multipart `file`) after a SQLite check. Uploads are refused unless system.database.backupUploadEnabled is on.",
 			},
@@ -138,6 +142,8 @@ export const adminDatabaseRoutes = adminShell()
 			// Attachment download: the handler returns a Response, not JSON.
 			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
+				operationId: "getAdminDatabaseBackup",
+				summary: "Download an existing SQLite database backup as a file",
 				description:
 					"Download an existing SQLite database backup as a file. `X-Backup-Manifest-Status` reports `valid`, `legacy` or `invalid`.",
 			},
@@ -146,7 +152,11 @@ export const adminDatabaseRoutes = adminShell()
 	.get("/database/migrations", async () => await databaseMaintenanceService.getMigrationStatus(), {
 		rateLimit: routeLimit("admin-db-migrations", 30),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: DatabaseMigrationStatusSchema },
-		detail: { description: "Migration folders shipped with this server, and how many the database has applied." },
+		detail: {
+			operationId: "listAdminDatabaseMigrations",
+			summary: "Migration folders shipped with this server, and how many the database has applied",
+			description: "Migration folders shipped with this server, and how many the database has applied.",
+		},
 	})
 	.get(
 		"/database/integrity",
@@ -161,6 +171,8 @@ export const adminDatabaseRoutes = adminShell()
 			rateLimit: routeLimit("admin-db-integrity", 10),
 			response: { ...ROUTE_ERRORS.ADMIN, 200: DatabaseIntegritySchema },
 			detail: {
+				operationId: "getAdminDatabaseIntegrity",
+				summary: "SQLite's quick consistency check on the live database, cached for a short window",
 				description:
 					"SQLite's quick consistency check on the live database, cached for a short window. `X-Admin-Integrity-Checked-At` reports when the result was produced; `X-Admin-Integrity-Stale: 1` marks an expired result being refreshed in the background.",
 			},
@@ -170,6 +182,8 @@ export const adminDatabaseRoutes = adminShell()
 		rateLimit: routeLimit("admin-db-optimize", 5),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: SuccessResponseSchema },
 		detail: {
+			operationId: "optimizeAdminDatabase",
+			summary: "Merge FTS index segments and refresh SQLite's planner statistics (PRAGMA optimize)",
 			description: "Merge FTS index segments and refresh SQLite's planner statistics (PRAGMA optimize).",
 		},
 	})
@@ -234,6 +248,8 @@ export const adminDatabaseRoutes = adminShell()
 				202: AdminDatabaseRestoreWithManifestSchema,
 			},
 			detail: {
+				operationId: "restoreAdminDatabase",
+				summary: "Restore from an existing backup",
 				description:
 					"Restore from an existing backup. The default dry run validates the backup and reports what a restore would change without touching the live database — manifest status, row counts, migration direction, active streams, disk space and the library path remap plan — and issues a single-use `confirmToken` bound to the backup and options. `dryRun: false` with that token queues the restore (202). Refuses an invalid manifest, a newer schema or an invalid mapping with a stable error code; a missing, expired or stale token is refused with 409. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a newer schema is refused rather than downgraded. An optional `pathRemap` array rewrites library and media paths in the staged copy only. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
 			},
@@ -266,6 +282,8 @@ export const adminDatabaseRoutes = adminShell()
 				200: SuccessResponseSchema,
 			},
 			detail: {
+				operationId: "deleteAdminDatabaseBackup",
+				summary: "Delete an existing database backup",
 				description: "Delete an existing database backup.",
 			},
 		},
@@ -273,7 +291,11 @@ export const adminDatabaseRoutes = adminShell()
 	.get("/backup-targets", () => backupTargetsService.list(), {
 		rateLimit: routeLimit("admin-backup-targets-list", 60),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: BackupTargetListSchema },
-		detail: { description: "List offsite backup targets with their last success, failure and age. Secrets are redacted." },
+		detail: {
+			operationId: "listAdminBackupTargets",
+			summary: "List offsite backup targets with their last success, failure and age",
+			description: "List offsite backup targets with their last success, failure and age. Secrets are redacted.",
+		},
 	})
 	.post(
 		"/backup-targets/:id/test",
@@ -287,7 +309,11 @@ export const adminDatabaseRoutes = adminShell()
 			rateLimit: routeLimit("admin-backup-target-test", 10),
 			params: BackupTargetIdParamsSchema,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: BackupTargetResultSchema },
-			detail: { description: "Check connectivity to one offsite backup target without copying a backup." },
+			detail: {
+				operationId: "testAdminBackupTarget",
+				summary: "Check connectivity to one offsite backup target without copying a backup",
+				description: "Check connectivity to one offsite backup target without copying a backup.",
+			},
 		},
 	)
 	.post(
@@ -302,6 +328,10 @@ export const adminDatabaseRoutes = adminShell()
 			rateLimit: routeLimit("admin-backup-target-run", 5),
 			params: BackupTargetIdParamsSchema,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: BackupTargetResultSchema },
-			detail: { description: "Replicate the latest verified backup to one target and apply that target's retention." },
+			detail: {
+				operationId: "runAdminBackupTarget",
+				summary: "Replicate the latest verified backup to one target and apply that target's retention",
+				description: "Replicate the latest verified backup to one target and apply that target's retention.",
+			},
 		},
 	);

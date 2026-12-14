@@ -3,13 +3,13 @@ import type {
 	FieldsQuery,
 	IncludeQuery,
 	MetadataWithRelation,
-	PaginatedResponse,
 	PaginationQuery,
 	SelectFields,
 	UserRating,
 	UserRatingFilters,
 	UserRatingSorting,
 } from "@reelvault/sdk/common";
+import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { projectedCardsById } from "@/repositories/catalog/new-content.mapper";
@@ -33,9 +33,7 @@ export const userRatingsService = {
 	async getRatings<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & UserRatingFilters & UserRatingSorting & IncludeQuery,
 		profileId?: string,
-	): Promise<
-		PaginatedResponse<UserRating> | PaginatedResponse<SelectFields<UserRating, F> & { metadata?: SelectFields<MetadataWithRelation, F> }>
-	> {
+	): Promise<DefinedPage<UserRating> | DefinedPage<SelectFields<UserRating, F> & { metadata?: SelectFields<MetadataWithRelation, F> }>> {
 		return await runSafely(userRatingsService, "getRatings", async () => {
 			assertProfileId(profileId);
 			const { include, ...pageQuery } = query ?? {};
@@ -88,7 +86,7 @@ export const userRatingsService = {
 			invalidateProfileCaches(profileId);
 			pluginEventBus.publish("rating.changed", { profileId, metadataId: body.metadataId, rating: result.rating });
 
-			return result;
+			return { ...result, createdAt: result.createdAt.toISOString(), updatedAt: result.updatedAt.toISOString() };
 		});
 	},
 

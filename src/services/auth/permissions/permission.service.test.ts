@@ -16,12 +16,12 @@ const ALL_PERMISSIONS: Permission[] = [
 	"audit.read",
 	"download.manage",
 	"playback.play",
-	"watchlist.manage.own",
+	"playlists.manage.own",
 ];
 
-const SELF_SERVICE_PERMISSIONS: Permission[] = ["playback.play", "watchlist.manage.own"];
+const SELF_SERVICE_PERMISSIONS: Permission[] = ["playback.play", "playlists.manage.own"];
 
-const USER_PAGES = ["home", "library", "search", "history", "collections", "playlists", "player", "settings", "my", "watchlist"];
+const USER_PAGES = ["home", "library", "search", "history", "collections", "playlists", "player", "settings", "my"];
 const ADMIN_PAGES = [
 	"admin.dashboard",
 	"admin.libraries",
@@ -40,7 +40,7 @@ test("an admin holds every documented permission", () => {
 	expect(getPermissions({ role: "admin" })).toEqual(ALL_PERMISSIONS);
 });
 
-test("a regular user holds only playback and own-watchlist permissions", () => {
+test("a regular user holds only playback and own-playlists permissions", () => {
 	expect(getPermissions({ role: "user" })).toEqual(SELF_SERVICE_PERMISSIONS);
 });
 

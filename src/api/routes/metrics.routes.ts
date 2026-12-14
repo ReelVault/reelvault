@@ -54,6 +54,8 @@ export const metricsRoutes = new Elysia({ tags: ["Operations"] })
 		{
 			rateLimit: routeLimit("metrics", 60),
 			detail: {
+				operationId: "getMetrics",
+				summary: "Scrape server metrics",
 				description:
 					"Prometheus text exposition of process, stream, catalog, worker queue, backup and build metrics. " +
 					"Requires an authenticated admin session; when METRICS_TOKEN is configured, `Authorization: Bearer <token>` is accepted instead.",

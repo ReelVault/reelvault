@@ -1,27 +1,19 @@
 import {
 	BatchSmartPlayResponseSchema,
-	ContinueWatchingResponseSchema,
 	CreateWatchedHistorySchema,
 	IncludeQuerySchema,
 	InsightsRangeSchema,
 	MeNavigationSchema,
 	MePermissionsSchema,
 	MetadataPlaybackProgressItemSchema,
-	PaginatedResponseSchema,
+	PageResponseSchema,
 	ProfileInsightsSchema,
-	ProjectedResponseSchema,
 	SessionResponseSchema,
 	UpdatePlaybackProgressSchema,
 	WatchedHistoryFiltersSchema,
 	WatchedHistoryListItemSchema,
 	WatchedHistorySortingSchema,
 	WatchedHistoryWithRelationsSchema,
-	WatchlistBulkBodySchema,
-	WatchlistBulkResponseSchema,
-	WatchlistClearResponseSchema,
-	WatchlistFiltersSchema,
-	WatchlistSchema,
-	WatchlistSortingSchema,
 	WatchStateScopeSchema,
 	WrappedInsightsSchema,
 } from "@reelvault/sdk/common";
@@ -34,13 +26,12 @@ import {
 	commonModel,
 	cursorListQuerySchema,
 	FieldsSchema,
-	PaginationSchema,
+	projectedResponseSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common/common.schema";
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/common/route-params.schema";
-import { continueWatchingQuerySchema } from "@/api/schemas/playback/continue-watching.schema";
+import { continueWatchingQuerySchema, continueWatchingResponseSchema } from "@/api/schemas/playback/continue-watching.schema";
 import { SmartPlayWithSpecialsResponseSchema } from "@/api/schemas/playback/series-preferences.schema";
-import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/users/watchlist.schema";
 import { assertRouteMediaAccess, requireProfileId, requireUser } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
@@ -52,7 +43,6 @@ import { continueWatchingForProfile } from "@/services/users/discover/discover-r
 import { historyExportService } from "@/services/users/history/history-export.service";
 import { titleHistoryService } from "@/services/users/history/title-history.service";
 import { watchedHistoryService } from "@/services/users/history/watched-history.service";
-import { watchlistService } from "@/services/users/watchlist/watchlist.service";
 import { splitCommaList } from "@/utils/array/array.utils";
 
 /** 500 comma-joined ids of at most 36 characters each, plus separators. */
@@ -83,19 +73,12 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	.model({
 		"me.session.response": SessionResponseSchema,
 
-		"me.watchlist.schema": ProjectedResponseSchema(WatchlistSchema),
-		"me.watchlist.paginated.schema": watchlistPaginatedSchema,
-		"me.watchlist.hydrated.paginated.schema": hydratedWatchlistPaginatedSchema,
 		"me.playback-suggestions.batch.response": BatchSmartPlayResponseSchema,
 		"me.playback-suggestions.response": SmartPlayWithSpecialsResponseSchema,
-		"me.watchlist.bulk.body": WatchlistBulkBodySchema,
-		"me.watchlist.bulk.response": WatchlistBulkResponseSchema,
-		"me.watchlist.clear.response": WatchlistClearResponseSchema,
-		"me.watchlist.status.response": t.Object({ inWatchlist: t.Boolean() }),
 
 		"me.watchedHistory.schema": WatchedHistoryWithRelationsSchema,
 		// Field projections omit properties at any depth, so the list item is deep-partial.
-		"me.watchedHistory.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(WatchedHistoryListItemSchema)),
+		"me.watchedHistory.paginated.schema": PageResponseSchema(projectedResponseSchema(WatchedHistoryListItemSchema)),
 		"me.watchedHistory.sync.body": CreateWatchedHistorySchema,
 	})
 	// The profile picker calls `GET /me` before a profile is selected, so this
@@ -104,7 +87,11 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	.guard({ auth: true })
 	.get("/", async ({ session, user, profile }) => await authService.getMe(session, user, profile), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.session.response" },
-		detail: { description: "Returns information about current user, session, and active profile (null before a profile is selected)." },
+		detail: {
+			operationId: "getMe",
+			summary: "Returns information about current user, session, and active profile (null before a profile is selected)",
+			description: "Returns information about current user, session, and active profile (null before a profile is selected).",
+		},
 	})
 	.get("/permissions", async ({ user, profile }) => await serverStateService.getMePermissions(requireUser(user), profile), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: MePermissionsSchema },
@@ -132,9 +119,11 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		async ({ query, profile }) => await continueWatchingForProfile(requireProfileId(profile), query.limit, query),
 		{
 			query: continueWatchingQuerySchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: ContinueWatchingResponseSchema },
+			response: { ...ROUTE_ERRORS.AUTH, 200: continueWatchingResponseSchema },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
+				operationId: "getMeContinueWatching",
+				summary: "Retrieve items to continue watching for the active profile",
 				description:
 					"Retrieve items to continue watching for the active profile. `sortBy` accepts lastWatched (default), title, addedAt or pinned; `sortOrder` accepts asc or desc. Pinned titles are always listed first and carry `pinned: true`. `includeDismissed=true` adds paused titles with their `dismissedAt` stamp.",
 			},
@@ -152,7 +141,11 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			rateLimit: routeLimit("continue-watching-pin", 60),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
-			detail: { description: "Pin a title to the top of Continue Watching for the active profile." },
+			detail: {
+				operationId: "putMeContinueWatchingPin",
+				summary: "Pin a title to the top of Continue Watching for the active profile",
+				description: "Pin a title to the top of Continue Watching for the active profile.",
+			},
 		},
 	)
 	.delete(
@@ -167,7 +160,11 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			rateLimit: routeLimit("continue-watching-unpin", 60),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
-			detail: { description: "Remove a title from the active profile's Continue Watching pins." },
+			detail: {
+				operationId: "deleteMeContinueWatchingPin",
+				summary: "Remove a title from the active profile's Continue Watching pins",
+				description: "Remove a title from the active profile's Continue Watching pins.",
+			},
 		},
 	)
 	.delete(
@@ -183,6 +180,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			detail: {
+				operationId: "deleteMeContinueWatching",
+				summary: "Remove a title from Continue Watching",
 				description: "Remove a title from Continue Watching. Resume positions are kept; the title returns once it is played again.",
 			},
 		},
@@ -201,9 +200,11 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 				IncludeQuerySchema,
 				t.Object({ metadataId: t.String({ minLength: 1, maxLength: 128, description: "Title to read the progress of." }) }),
 			]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: ProjectedResponseSchema(MetadataPlaybackProgressItemSchema) },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: projectedResponseSchema(MetadataPlaybackProgressItemSchema) },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
+				operationId: "listMePlaybackProgress",
+				summary: "Retrieve playback progress for a specific title",
 				description:
 					"Retrieve playback progress for a specific title. The status and counts are answered by default; `include` adds only its own fragment: `fileProgress` or `episodes`. An unknown include value answers 400 `validation.invalid_include`.",
 			},
@@ -224,7 +225,11 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			params: MediaFileIdParams,
 			body: UpdatePlaybackProgressSchema,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
-			detail: { description: "Update playback progress position for a media file." },
+			detail: {
+				operationId: "putMePlaybackProgress",
+				summary: "Update playback progress position for a media file",
+				description: "Update playback progress position for a media file.",
+			},
 		},
 	)
 	.delete(
@@ -243,6 +248,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			query: t.Object({ scope: t.Optional(WatchStateScopeSchema) }),
 			detail: {
+				operationId: "deleteMePlaybackProgress",
+				summary: "Reset playback progress",
 				description:
 					"Reset playback progress. `scope=file` clears only this media file; the default `title` clears every file of its title (all versions of a movie, all episodes of a series).",
 			},
@@ -258,7 +265,9 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.playback-suggestions.batch.response" },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
-				description: "Batch smart-play suggestions + watchlist flags for card grids (up to 500 ids; more is a 400, never a silent cut).",
+				operationId: "listMePlaybackSuggestions",
+				summary: "Batch smart-play suggestions for card grids (up to 500 ids; more is a 400, never a silent cut)",
+				description: "Batch smart-play suggestions for card grids (up to 500 ids; more is a 400, never a silent cut).",
 			},
 		},
 	)
@@ -269,102 +278,10 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.playback-suggestions.response" },
 			...cached({ maxAge: 10, private: true }),
-			detail: { description: "Get smart play / next episode playback suggestion and the title's specials count." },
-		},
-	)
-
-	// --- WATCHLIST ---
-	.get("/watchlist", async ({ query, profile }) => await watchlistService.getAll(query, requireProfileId(profile)), {
-		query: t.Composite([
-			PaginationSchema,
-			FieldsSchema,
-			WatchlistFiltersSchema,
-			WatchlistSortingSchema,
-			t.Object({ hydrate: t.Optional(t.Union([t.Boolean(), t.BooleanString()])) }),
-		]),
-		response: {
-			...ROUTE_ERRORS.AUTH,
-			200: watchlistResponseSchema,
-		},
-		...cached({ maxAge: 10, private: true }),
-		detail: {
-			description:
-				"Retrieve watchlist items for the active profile. With hydrate=true every item embeds its metadata card (single-request hydration); in hydrate mode `fields` projects the embedded metadata card while the watchlist row stays complete. Every page also carries `counts` — the movie and TV-show totals of the filtered list, unaffected by the `type` filter and pagination.",
-		},
-	})
-	.put(
-		"/watchlist/:metadataId",
-		async ({ params, profile, set }) => {
-			await watchlistService.add(params.metadataId, requireProfileId(profile));
-			set.status = 204;
-
-			return null;
-		},
-		{
-			rateLimit: routeLimit("watchlist-add", 120),
-			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			detail: {
-				operationId: "addToWatchlist",
-				summary: "Put a title on the watchlist",
-				description: "Idempotent: putting a title that is already on the watchlist changes nothing. Requires an active profile.",
-			},
-		},
-	)
-	.delete("/watchlist", async ({ profile }) => await watchlistService.clear(requireProfileId(profile)), {
-		rateLimit: routeLimit("watchlist-clear", 10),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchlist.clear.response" },
-		detail: { description: "Remove every title from the watchlist of the active profile." },
-	})
-	.delete(
-		"/watchlist/:metadataId",
-		async ({ params, profile, set }) => {
-			await watchlistService.remove(params.metadataId, requireProfileId(profile));
-			set.status = 204;
-
-			return null;
-		},
-		{
-			rateLimit: routeLimit("watchlist-remove", 120),
-			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
-			detail: { description: "Remove a title from the watchlist." },
-		},
-	)
-	.get(
-		"/watchlist/:metadataId",
-		async ({ params, profile }) => await watchlistService.isWatchlisted(params.metadataId, requireProfileId(profile)),
-		{
-			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchlist.status.response" },
-			detail: { description: "Check if a title is in the watchlist." },
-		},
-	)
-	.post(
-		"/watchlist/bulk-create",
-		async ({ body, profile }) => await watchlistService.bulkUpdate({ add: body.metadataIds }, requireProfileId(profile)),
-		{
-			rateLimit: routeLimit("watchlist-bulk-create", 30),
-			body: "me.watchlist.bulk.body",
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.watchlist.bulk.response" },
-			detail: {
-				operationId: "bulkAddToWatchlist",
-				summary: "Put several titles on the watchlist",
-				description: "Puts up to 500 titles on the active profile's watchlist. Unknown or hidden titles reject the whole request.",
-			},
-		},
-	)
-	.post(
-		"/watchlist/bulk-delete",
-		async ({ body, profile }) => await watchlistService.bulkUpdate({ remove: body.metadataIds }, requireProfileId(profile)),
-		{
-			rateLimit: routeLimit("watchlist-bulk-delete", 30),
-			body: "me.watchlist.bulk.body",
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.watchlist.bulk.response" },
-			detail: {
-				operationId: "bulkRemoveFromWatchlist",
-				summary: "Take several titles off the watchlist",
-				description: "Removes up to 500 titles from the active profile's watchlist.",
+				operationId: "getMePlaybackSuggestion",
+				summary: "Get smart play / next episode playback suggestion and the title's specials count",
+				description: "Get smart play / next episode playback suggestion and the title's specials count.",
 			},
 		},
 	)
@@ -396,6 +313,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			rateLimit: routeLimit("me-history-export", 5),
 			response: { ...ROUTE_ERRORS.VALIDATED, ...BinaryResponseSchema },
 			detail: {
+				operationId: "getMeWatchedHistoryExport",
+				summary: "Export the active profile's watched history",
 				description:
 					"Stream the active profile's watch history as CSV (default) or JSON, newest first. Optional ISO `from`/`to` bounds are inclusive. Completion events already present in watched history are not repeated.",
 			},
@@ -416,6 +335,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchedHistory.paginated.schema" },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
+				operationId: "getMeWatchedHistory",
+				summary: "Retrieve filtered watched history for the active profile",
 				description:
 					"Retrieve filtered watched history for the active profile. Each row is the history core row by default; `include` adds only its own fragment: `metadata`, `episode`, `season` or `backdrop`. An unknown include value answers 400 `validation.invalid_include`. Supports title search, title/library/type filters, completion and watched-at ranges, field projection and keyset pagination.",
 			},
@@ -433,14 +354,22 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			rateLimit: routeLimit("watched-history-sync", 30),
 			body: "me.watchedHistory.sync.body",
 			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
-			detail: { description: "Log a watched history entry for the active profile." },
+			detail: {
+				operationId: "createMeWatchedHistory",
+				summary: "Log a watched history entry for the active profile",
+				description: "Log a watched history entry for the active profile.",
+			},
 		},
 	)
 	.get("/insights", async ({ query, profile }) => await watchedHistoryService.getInsights(query.range, requireProfileId(profile)), {
 		query: t.Object({ range: InsightsRangeSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: ProfileInsightsSchema },
 		...cached({ maxAge: 30, private: true }),
-		detail: { description: "Aggregate profile viewing activity insights." },
+		detail: {
+			operationId: "listMeInsights",
+			summary: "Aggregate profile viewing activity insights",
+			description: "Aggregate profile viewing activity insights.",
+		},
 	})
 	.get(
 		"/wrapped",
@@ -453,7 +382,11 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			query: t.Object({ year: t.Optional(t.Numeric({ minimum: 2000, maximum: 2100 })) }),
 			response: { ...ROUTE_ERRORS.AUTH, 200: WrappedInsightsSchema },
 			...cached({ maxAge: 60, private: true }),
-			detail: { description: "Get annual year-in-review summary for the active profile (ReelVault Wrapped)." },
+			detail: {
+				operationId: "getMeWrapped",
+				summary: "Get annual year-in-review summary for the active profile (ReelVault Wrapped)",
+				description: "Get annual year-in-review summary for the active profile (ReelVault Wrapped).",
+			},
 		},
 	)
 	.delete(
@@ -468,7 +401,11 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			rateLimit: routeLimit("watched-history-delete", 30),
 			params: t.Object({ historyId: t.String({ minLength: 1, maxLength: 128 }) }),
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
-			detail: { description: "Remove one of the active profile's own viewing rows." },
+			detail: {
+				operationId: "deleteMeWatchedHistoryEntry",
+				summary: "Remove one of the active profile's own viewing rows",
+				description: "Remove one of the active profile's own viewing rows.",
+			},
 		},
 	)
 	.delete(
@@ -482,6 +419,10 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			rateLimit: routeLimit("watched-history-clear", 10),
 			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
-			detail: { description: "Clear all watched history for the active profile." },
+			detail: {
+				operationId: "deleteMeWatchedHistory",
+				summary: "Clear all watched history for the active profile",
+				description: "Clear all watched history for the active profile.",
+			},
 		},
 	);

@@ -4,7 +4,6 @@ import {
 	AdminLogsPageSchema,
 	AdminLogsQuerySchema,
 	LogCleanupResultSchema,
-	ProjectedResponseSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -14,23 +13,27 @@ import { LogFileParams } from "@/api/schemas/common/route-params.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { adminLogsService } from "@/services/admin/admin-logs/admin-logs.service";
 
-/** The log page keeps its tail metadata, but each line may be field-projected. */
-const ProjectedAdminLogsPageSchema = t.Object({
+/** The log page keeps its tail metadata next to the log lines. */
+const AdminLogsListPageSchema = t.Object({
 	...AdminLogsPageSchema.properties,
-	data: t.Array(ProjectedResponseSchema(AdminLogEntrySchema)),
+	data: t.Array(AdminLogEntrySchema),
 });
 
 export const adminLogsRoutes = adminShell()
 	.get("/log-files", async () => await adminLogsService.listLogFiles(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: t.Array(AdminLogFileInfoSchema) },
 		detail: {
+			operationId: "listAdminLogFiles",
+			summary: "Retrieve a list of all server and FFmpeg log files",
 			description: "Retrieve a list of all server and FFmpeg log files.",
 		},
 	})
 	.get("/logs", async ({ query }) => await adminLogsService.getLogs(query), {
 		query: AdminLogsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: ProjectedAdminLogsPageSchema },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminLogsListPageSchema },
 		detail: {
+			operationId: "listAdminLogs",
+			summary: "Retrieve server log entries with level filtering, search, and pagination",
 			description: "Retrieve server log entries with level filtering, search, and pagination.",
 		},
 	})
@@ -45,6 +48,8 @@ export const adminLogsRoutes = adminShell()
 			rateLimit: routeLimit("admin-logs-bundle", 3),
 			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
+				operationId: "getAdminLogFilesBundle",
+				summary: "Download every log file (rotated and debug included) as a zip archive for a support request",
 				description: "Download every log file (rotated and debug included) as a zip archive for a support request.",
 			},
 		},
@@ -83,6 +88,8 @@ export const adminLogsRoutes = adminShell()
 				204: t.Null(),
 			},
 			detail: {
+				operationId: "deleteAdminLogFile",
+				summary: "Delete a server or FFmpeg log file",
 				description: "Delete a server or FFmpeg log file.",
 			},
 		},

@@ -1,4 +1,4 @@
-import type { FieldsConfig, SelectFields } from "@reelvault/sdk/common";
+import type { FieldsConfig, MediaFile, SelectFields } from "@reelvault/sdk/common";
 import { inArray } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -118,6 +118,36 @@ function excludesAllAugmentedKeys<F extends string>(fields: FieldsConfig<F> | un
 	return excluded;
 }
 
+/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
+function toIsoTimestamp(value: unknown): string {
+	if (value instanceof Date) return value.toISOString();
+	if (typeof value === "string") return value;
+
+	return new Date(0).toISOString();
+}
+
+function toWireMediaFile(file: typeof schema.mediaFiles.$inferSelect): MediaFile {
+	return { ...file, createdAt: toIsoTimestamp(file.createdAt), updatedAt: toIsoTimestamp(file.updatedAt) };
+}
+
+/** Administrator scan/storage/provider policy columns; always carried on the internal DTO so routes can nest them under `configuration` and internal readers can rely on them whatever the caller's projection. */
+export const LIBRARY_CONFIGURATION_KEYS = [
+	"metadataStorageMode",
+	"sidecarFlavor",
+	"trickplayStorageMode",
+	"trickplayAutoOnRefresh",
+	"subtitleStorageMode",
+	"downloadsPolicy",
+	"metadataRefreshPolicy",
+	"recognitionStrategy",
+	"artworkPolicy",
+	"scanIgnorePatterns",
+	"scanMaxDepth",
+	"nfoLookupDepth",
+	"nfoCaseInsensitive",
+	"metadataLanguage",
+] as const;
+
 /** Builds the library DTO (relations applied) shared by `findMany` and `findById`. */
 export function toLibraryWithRelations<F extends string>(
 	item: typeof schema.libraries.$inferSelect,
@@ -125,20 +155,44 @@ export function toLibraryWithRelations<F extends string>(
 	fields?: FieldsConfig<F>,
 ): SelectFields<LocalLibraryWithRelations, F> {
 	if (excludesAllAugmentedKeys(fields)) {
-		return applyFieldsToPartialRow<LocalLibraryWithRelations, F>(item, fields);
+		const projected = applyFieldsToPartialRow<LocalLibraryWithRelations, F>(
+			{ ...item, createdAt: toIsoTimestamp(item.createdAt), updatedAt: toIsoTimestamp(item.updatedAt) },
+			fields,
+		);
+
+		return withLibraryConfiguration(projected, item);
 	}
 
 	const stats = relations.stats.get(item.id) ?? { totalMediaFiles: 0, totalSize: 0 };
 
-	return applyFields<LocalLibraryWithRelations, F>(
-		{
-			...item,
-			totalMediaFiles: stats.totalMediaFiles,
-			totalSize: stats.totalSize,
-			mediaFileCount: stats.totalMediaFiles,
-			paths: relations.paths.get(item.id) ?? [],
-			mediaFiles: relations.mediaFiles.get(item.id) ?? [],
-		},
-		fields,
+	return withLibraryConfiguration(
+		applyFields<LocalLibraryWithRelations, F>(
+			{
+				...item,
+				createdAt: toIsoTimestamp(item.createdAt),
+				updatedAt: toIsoTimestamp(item.updatedAt),
+				totalMediaFiles: stats.totalMediaFiles,
+				totalSize: stats.totalSize,
+				mediaFileCount: stats.totalMediaFiles,
+				paths: (relations.paths.get(item.id) ?? []).map((path) => ({
+					...path,
+					createdAt: path.createdAt.toISOString(),
+					updatedAt: path.updatedAt.toISOString(),
+				})),
+				mediaFiles: (relations.mediaFiles.get(item.id) ?? []).map((file) => toWireMediaFile(file)),
+			},
+			fields,
+		),
+		item,
 	);
+}
+
+function withLibraryConfiguration<F extends string>(
+	row: SelectFields<LocalLibraryWithRelations, F>,
+	item: typeof schema.libraries.$inferSelect,
+): SelectFields<LocalLibraryWithRelations, F> {
+	const result = { ...row };
+	for (const key of LIBRARY_CONFIGURATION_KEYS) Reflect.set(result, key, item[key]);
+
+	return result;
 }

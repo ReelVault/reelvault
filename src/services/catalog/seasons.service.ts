@@ -44,7 +44,12 @@ class SeasonsService extends DictionaryReadService<Season, SeasonFilters, Season
 				}),
 			});
 
-			return [{ imageType: "poster", data: image ?? null }];
+			let data: Image | null = null;
+			if (image) {
+				data = { ...image, createdAt: image.createdAt.toISOString(), updatedAt: image.updatedAt.toISOString() };
+			}
+
+			return [{ imageType: "poster", data }];
 		});
 	}
 }

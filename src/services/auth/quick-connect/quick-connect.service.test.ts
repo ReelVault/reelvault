@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { Profile, User } from "@reelvault/sdk/common";
+import type { User } from "@reelvault/sdk/common";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
@@ -7,7 +7,7 @@ import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { QuickConnectService } from "./quick-connect.service";
+import { type QuickConnectProfile, QuickConnectService } from "./quick-connect.service";
 
 const CODE_REGEX = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const PUBLIC_ORIGIN = "https://reelvault.example";
@@ -45,18 +45,13 @@ const mockUser: User = {
 	banExpires: null,
 	sessionLifetimeSeconds: null,
 	sessionIdleSeconds: null,
-	createdAt: new Date(),
-	updatedAt: new Date(),
+	createdAt: "2026-01-01T00:00:00.000Z",
+	updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
-const mockProfile: Profile = {
+const mockProfile: QuickConnectProfile = {
 	id: "qc-profile-456",
-	userId: "qc-user-123",
-	name: "Main Profile",
-	avatarUrl: null,
 	pin: null,
-	createdAt: new Date(),
-	updatedAt: new Date(),
 };
 
 const mockIssueSession = (_userId: string, profileId?: string | null) => {
@@ -344,7 +339,7 @@ describe("quickConnectService pending entries and PIN", () => {
 
 			return Promise.resolve({ signedToken: "token.sig", cookies: [] as string[] });
 		};
-		const pinProfile: Profile = { ...mockProfile, pin: "hashed-pin" };
+		const pinProfile: QuickConnectProfile = { ...mockProfile, pin: "hashed-pin" };
 		const service = new QuickConnectService(issuer);
 
 		const pair = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));

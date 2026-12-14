@@ -37,17 +37,29 @@ export const profilePoliciesRoutes = new Elysia({
 	.get("/rules", () => profilePoliciesService.listRules(), {
 		rateLimit: routeLimit("profile-policies-rules", 60),
 		response: { ...ROUTE_ERRORS.AUTH, 200: ProfilePolicyRuleDefinitionListSchema },
-		detail: { description: "Every rule a policy can set, from core and enabled plugins, with its type and default." },
+		detail: {
+			operationId: "getProfilePolicyRules",
+			summary: "Every rule a policy can set, from core and enabled plugins, with its type and default",
+			description: "Every rule a policy can set, from core and enabled plugins, with its type and default.",
+		},
 	})
 	.get("/templates", () => profilePoliciesService.listTemplates(), {
 		rateLimit: routeLimit("profile-policies-templates", 60),
 		response: { ...ROUTE_ERRORS.AUTH, 200: ProfilePolicyTemplateListSchema },
-		detail: { description: "Suggested starting points for a new policy (Kids, Teens, ...); nothing enforces them." },
+		detail: {
+			operationId: "getProfilePolicyTemplates",
+			summary: "Suggested starting points for a new policy (Kids, Teens, ...); nothing enforces them",
+			description: "Suggested starting points for a new policy (Kids, Teens, ...); nothing enforces them.",
+		},
 	})
 	.get("/ratings", async () => await profilePoliciesService.getContentRatings(), {
 		rateLimit: routeLimit("profile-policies-ratings", 30),
 		response: { ...ROUTE_ERRORS.AUTH, 200: ContentRatingCatalogSchema },
-		detail: { description: "Content ratings present in the catalog with title counts, and the rating scales the server can order." },
+		detail: {
+			operationId: "getProfilePolicyRatings",
+			summary: "Content ratings present in the catalog with title counts, and the rating scales the server can order",
+			description: "Content ratings present in the catalog with title counts, and the rating scales the server can order.",
+		},
 	})
 	.post(
 		"/",
@@ -57,7 +69,11 @@ export const profilePoliciesRoutes = new Elysia({
 			rateLimit: routeLimit("profile-policies-write", 30),
 			body: CreateProfilePolicySchema,
 			response: { ...ROUTE_ERRORS.ADMIN, 201: ProfilePolicySchema },
-			detail: { description: "Create a profile policy. Unknown rule keys and invalid values are refused." },
+			detail: {
+				operationId: "createProfilePolicy",
+				summary: "Create a profile policy",
+				description: "Create a profile policy. Unknown rule keys and invalid values are refused.",
+			},
 		},
 	)
 	.patch(
@@ -70,6 +86,8 @@ export const profilePoliciesRoutes = new Elysia({
 			body: UpdateProfilePolicySchema,
 			response: { ...ROUTE_ERRORS.ADMIN, 200: ProfilePolicySchema },
 			detail: {
+				operationId: "updateProfilePolicy",
+				summary: "Rename a policy or patch its rules; a rule set to null returns to its default",
 				description: "Rename a policy or patch its rules; a rule set to null returns to its default. Applies to its profiles at once.",
 			},
 		},
@@ -79,5 +97,9 @@ export const profilePoliciesRoutes = new Elysia({
 		rateLimit: routeLimit("profile-policies-write", 30),
 		params: IdParams,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: DeleteProfilePolicyResponseSchema },
-		detail: { description: "Delete a policy. Its profiles become unrestricted; the response says how many." },
+		detail: {
+			operationId: "deleteProfilePolicy",
+			summary: "Delete a policy",
+			description: "Delete a policy. Its profiles become unrestricted; the response says how many.",
+		},
 	});

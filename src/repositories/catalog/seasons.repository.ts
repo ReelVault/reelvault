@@ -1,14 +1,14 @@
-import type { Season, SeasonFilters, SeasonSorting, SelectFields } from "@reelvault/sdk/common";
+import type { FieldsQuery, Page, PaginationQuery, Season, SeasonFilters, SeasonSorting, SelectFields } from "@reelvault/sdk/common";
 import { and, asc, eq, ne, or } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildOrderBy, buildWhereConditions, type QueryMap, resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { type FindFirstReadParams, type PrimaryIdReadParams, selectByPrimaryId } from "@/integrations/drizzle-orm/query/primary-id.reader";
-import { selectFirstWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
-import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
+import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { upsertByStableKeyIdentity } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
 import { createChildStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
@@ -41,12 +41,31 @@ function loadSeasonByPrimaryId<F extends string>(params: ReadByIdParams<F>): Pro
 	return getSeasonsRepository().findByPrimaryId(params);
 }
 
+/** Serializes a stored season row's timestamps into its SDK DTO shape. */
+function toWireSeasonRow(row: typeof schema.seasons.$inferSelect): Season {
+	const { createdAt, updatedAt, ...rest } = row;
+
+	return { ...rest, createdAt: createdAt.toISOString(), updatedAt: updatedAt.toISOString() };
+}
+
 const overrides = {
-	findPage: definePagedFind({
-		access: seasons,
-		queryMap: seasonQueryMap,
-		findMany: (params) => seasons.findMany(params),
-	}),
+	async findPage<F extends string>(
+		query?: PaginationQuery & FieldsQuery<F> & SeasonFilters & SeasonSorting,
+	): Promise<Page<SelectFields<Season, F>>> {
+		const page = await findPageWithQueryMap({
+			access: seasons,
+			queryMap: seasonQueryMap,
+			query,
+			findMany: async (params) => {
+				const { fields: _fields, ...rest } = params;
+
+				return (await seasons.findMany(rest)).map((row) => toWireSeasonRow(row));
+			},
+		});
+		const fields = parseFields({ fields: query?.fields });
+
+		return { ...page, data: page.data.map((row) => applyFields<Season, F>(row, fields)) };
+	},
 
 	findByIdForRead: defineFindByIdForRead<Season>(loadSeasonByPrimaryId),
 
@@ -121,7 +140,13 @@ const overrides = {
 	},
 
 	async findFirst<F extends string>(params: FindFirstReadParams<F>): Promise<SelectFields<Season, F> | undefined> {
-		return await selectFirstWithFields(seasons, params);
+		const row = await seasons.selectFirst({ where: params.where, tx: params.tx });
+		if (!row) return undefined;
+
+		return applyFields<Season, F>(
+			{ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() },
+			params.fields,
+		);
 	},
 
 	/**

@@ -97,10 +97,12 @@ test("reports each cancelled job in input order when the first job finishes last
 	const out = await runBulkDownloadAction("profile-1", { action: "cancel", jobIds: ["job-slow", "job-2", "job-3"] }, targets, assertAccess);
 
 	expect(out).toEqual({
+		dryRun: false,
+		summary: { ok: 3, failed: 0, skipped: 0 },
 		results: [
-			{ id: "job-slow", ok: true },
-			{ id: "job-2", ok: true },
-			{ id: "job-3", ok: true },
+			{ id: "job-slow", status: "ok" },
+			{ id: "job-2", status: "ok" },
+			{ id: "job-3", status: "ok" },
 		],
 	});
 });
@@ -118,10 +120,12 @@ test("keeps the jobs after a completed job that refuses to cancel", async () => 
 	);
 
 	expect(out).toEqual({
+		dryRun: false,
+		summary: { ok: 2, failed: 1, skipped: 0 },
 		results: [
-			{ id: "job-pending", ok: true },
-			{ id: "job-completed", ok: false, code: "completed_download_cancel" },
-			{ id: "job-after", ok: true },
+			{ id: "job-pending", status: "ok" },
+			{ id: "job-completed", status: "error", code: "completed_download_cancel" },
+			{ id: "job-after", status: "ok" },
 		],
 	});
 });
@@ -143,10 +147,12 @@ test("reports a per-job code for every job when all cancellations fail", async (
 	);
 
 	expect(out).toEqual({
+		dryRun: false,
+		summary: { ok: 0, failed: 3, skipped: 0 },
 		results: [
-			{ id: "job-completed", ok: false, code: "completed_download_cancel" },
-			{ id: "job-missing", ok: false, code: "entity.not_found" },
-			{ id: "job-broken", ok: false, code: "downloads.bulk_failed" },
+			{ id: "job-completed", status: "error", code: "completed_download_cancel" },
+			{ id: "job-missing", status: "error", code: "entity.not_found" },
+			{ id: "job-broken", status: "error", code: "downloads.bulk_failed" },
 		],
 	});
 });
@@ -156,7 +162,7 @@ test("returns no results for an empty selection", async () => {
 
 	const out = await runBulkDownloadAction("profile-1", { action: "cancel", jobIds: [] }, targets, assertAccess);
 
-	expect(out).toEqual({ results: [] });
+	expect(out).toEqual({ dryRun: false, summary: { ok: 0, failed: 0, skipped: 0 }, results: [] });
 });
 
 test("reports lookup, access and retry failures per job while the other retries succeed", async () => {
@@ -174,12 +180,14 @@ test("reports lookup, access and retry failures per job while the other retries 
 	);
 
 	expect(out).toEqual({
+		dryRun: false,
+		summary: { ok: 2, failed: 3, skipped: 0 },
 		results: [
-			{ id: "job-ok-1", ok: true },
-			{ id: "job-missing", ok: false, code: "entity.not_found" },
-			{ id: "job-blocked", ok: false, code: "media.access_denied" },
-			{ id: "job-refused", ok: false, code: "downloads.not_retryable" },
-			{ id: "job-ok-2", ok: true },
+			{ id: "job-ok-1", status: "ok" },
+			{ id: "job-missing", status: "error", code: "entity.not_found" },
+			{ id: "job-blocked", status: "error", code: "media.access_denied" },
+			{ id: "job-refused", status: "error", code: "downloads.not_retryable" },
+			{ id: "job-ok-2", status: "ok" },
 		],
 	});
 });
@@ -192,10 +200,12 @@ test("deletes the owned jobs around one that is already gone", async () => {
 	const out = await runBulkDownloadAction("profile-1", { action: "delete", jobIds: ["job-1", "job-gone", "job-2"] }, targets, assertAccess);
 
 	expect(out).toEqual({
+		dryRun: false,
+		summary: { ok: 2, failed: 1, skipped: 0 },
 		results: [
-			{ id: "job-1", ok: true },
-			{ id: "job-gone", ok: false, code: "entity.not_found" },
-			{ id: "job-2", ok: true },
+			{ id: "job-1", status: "ok" },
+			{ id: "job-gone", status: "error", code: "entity.not_found" },
+			{ id: "job-2", status: "ok" },
 		],
 	});
 });
@@ -211,9 +221,11 @@ test("runs a duplicated job id once", async () => {
 	);
 
 	expect(out).toEqual({
+		dryRun: false,
+		summary: { ok: 2, failed: 0, skipped: 0 },
 		results: [
-			{ id: "job-1", ok: true },
-			{ id: "job-2", ok: true },
+			{ id: "job-1", status: "ok" },
+			{ id: "job-2", status: "ok" },
 		],
 	});
 	expect(calls.filter((call) => call === "cancel:job-1")).toEqual(["cancel:job-1"]);
@@ -226,9 +238,11 @@ test("reads each owned job row once per bulk retry", async () => {
 	const out = await runBulkDownloadAction("profile-1", { action: "retry", jobIds: ["job-1", "job-2"] }, targets, assertAccess);
 
 	expect(out).toEqual({
+		dryRun: false,
+		summary: { ok: 2, failed: 0, skipped: 0 },
 		results: [
-			{ id: "job-1", ok: true },
-			{ id: "job-2", ok: true },
+			{ id: "job-1", status: "ok" },
+			{ id: "job-2", status: "ok" },
 		],
 	});
 	expect(calls.filter((call) => call.startsWith("owned:")).toSorted()).toEqual(["owned:job-1", "owned:job-2"]);

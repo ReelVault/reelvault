@@ -368,7 +368,6 @@ interface ProfileByIdBody {
 	id: string;
 	userId: string;
 	name: string;
-	pin: string | null;
 	hasPin: boolean;
 	preferences?: {
 		profileId: string;
@@ -377,7 +376,7 @@ interface ProfileByIdBody {
 	};
 }
 
-const PROFILE_CORE_KEYS = "avatarUrl,createdAt,hasPin,id,name,pin,policyId,updatedAt,userId";
+const PROFILE_CORE_KEYS = "avatarUrl,createdAt,hasPin,id,name,policyId,updatedAt,userId";
 
 function profileByIdRequest(query = ""): Request {
 	return new Request(`http://localhost/me/profiles/profile-1${query}`, { headers: { authorization: "Bearer test" } });
@@ -394,7 +393,6 @@ test("a profile answers exactly its core row without its preferences", async () 
 	expect(body.id).toBe("profile-1");
 	expect(body.userId).toBe("user-1");
 	expect(body.name).toBe("Ada");
-	expect(body.pin).toBeNull();
 	expect(body.hasPin).toBe(false);
 	expect(body).not.toHaveProperty("preferences");
 });
@@ -413,7 +411,7 @@ test("include=preferences adds only the profile's preferences, as the preference
 	const body: ProfileByIdBody = await response.json();
 
 	expect(response.status).toBe(200);
-	expect(Object.keys(body).toSorted().join(",")).toBe("avatarUrl,createdAt,hasPin,id,name,pin,policyId,preferences,updatedAt,userId");
+	expect(Object.keys(body).toSorted().join(",")).toBe("avatarUrl,createdAt,hasPin,id,name,policyId,preferences,updatedAt,userId");
 	expect(body.preferences?.profileId).toBe("profile-1");
 	expect(body.preferences?.theme).toBe("dark");
 	expect(body.preferences?.audioLanguageMode).toBe("pinned");
@@ -422,7 +420,7 @@ test("include=preferences adds only the profile's preferences, as the preference
 			.toSorted()
 			.join(","),
 	).toBe(
-		"audioLanguage,audioLanguageMode,autoForcedSubtitles,autoSkipCredits,autoSkipIntro,autoSkipRecap,autoplay,continueWatchingMinutes,forcedSubtitlesOnly,hdrMode,hiddenPages,hideRatingOverlay,language,maxStreamingBitrateKbps,mutedNotificationTypes,preferHearingImpaired,profileId,resumeRewindSeconds,subtitleBackground,subtitleColor,subtitleFallbackLanguages,subtitleLanguage,subtitlePosition,subtitleSize,subtitlesEnabled,theme,watchlistAutoRemoveWatched",
+		"audioLanguage,audioLanguageMode,autoForcedSubtitles,autoSkipCredits,autoSkipIntro,autoSkipRecap,autoplay,continueWatchingMinutes,forcedSubtitlesOnly,hdrMode,hiddenPages,hideRatingOverlay,language,maxStreamingBitrateKbps,mutedNotificationTypes,preferHearingImpaired,profileId,resumeRewindSeconds,subtitleBackground,subtitleColor,subtitleFallbackLanguages,subtitleLanguage,subtitlePosition,subtitleSize,subtitlesEnabled,theme",
 	);
 });
 

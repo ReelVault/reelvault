@@ -27,11 +27,11 @@ const ADMIN_PERMISSIONS: readonly Permission[] = Object.freeze([
 	"audit.read",
 	"download.manage",
 	"playback.play",
-	"watchlist.manage.own",
+	"playlists.manage.own",
 ]);
 
-/** Self-service defaults: play anything the profile may access, own its watchlist. */
-const USER_PERMISSIONS: readonly Permission[] = Object.freeze(["playback.play", "watchlist.manage.own"]);
+/** Self-service defaults: play anything the profile may access, own its playlists. */
+const USER_PERMISSIONS: readonly Permission[] = Object.freeze(["playback.play", "playlists.manage.own"]);
 
 /**
  * Stable client route ids. They are contract values, not URLs: the client maps
@@ -39,7 +39,7 @@ const USER_PERMISSIONS: readonly Permission[] = Object.freeze(["playback.play", 
  * collide with a user page id.
  *
  * - playback pages need `playback.play`
- * - the watchlist page needs `watchlist.manage.own`
+ * - the playlists page needs `playlists.manage.own`
  * - every admin page needs `admin.access`
  * - `hidden` lists the pages this session must not offer
  * - `pluginPages` is reserved for plugin-provided navigation (later WP)
@@ -55,7 +55,6 @@ const PLAYBACK_ROUTE_IDS: readonly string[] = Object.freeze([
 	"settings",
 	"my",
 ]);
-const WATCHLIST_ROUTE_IDS: readonly string[] = Object.freeze(["watchlist"]);
 const ADMIN_ROUTE_IDS: readonly string[] = Object.freeze([
 	"admin.dashboard",
 	"admin.libraries",
@@ -102,12 +101,7 @@ export function hasPermission(user: Principal, permission: Permission): boolean 
 export function getNavigation(permissions: readonly Permission[], policy?: NavigationPolicy): Navigation {
 	const isAdmin = permissions.includes("admin.access");
 	const canPlay = permissions.includes("playback.play");
-	const canManageWatchlist = permissions.includes("watchlist.manage.own");
-	const hidden = [
-		...(isAdmin ? [] : ADMIN_ROUTE_IDS),
-		...(canPlay ? [] : PLAYBACK_ROUTE_IDS),
-		...(canManageWatchlist ? [] : WATCHLIST_ROUTE_IDS),
-	];
+	const hidden = [...(isAdmin ? [] : ADMIN_ROUTE_IDS), ...(canPlay ? [] : PLAYBACK_ROUTE_IDS)];
 	// Profile management lives on "my"; a profile that forbids creating siblings
 	// must not offer that page even though its role still holds playback.play.
 	if (policy?.blockProfileCreation === true && !hidden.includes("my")) hidden.push("my");
@@ -116,7 +110,7 @@ export function getNavigation(permissions: readonly Permission[], policy?: Navig
 
 	return {
 		admin: isAdmin ? [...ADMIN_ROUTE_IDS] : [],
-		user: [...(canPlay ? PLAYBACK_ROUTE_IDS : []), ...(canManageWatchlist ? WATCHLIST_ROUTE_IDS : [])],
+		user: [...(canPlay ? PLAYBACK_ROUTE_IDS : [])],
 		hidden,
 		pluginPages: [],
 	};

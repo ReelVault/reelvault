@@ -23,8 +23,8 @@ function libraryWith(
 		metadataLanguage: null,
 		scanTimeoutMinutes: null,
 		trickplayStorageMode,
-		createdAt: new Date(0),
-		updatedAt: new Date(0),
+		createdAt: "1970-01-01T00:00:00.000Z",
+		updatedAt: "1970-01-01T00:00:00.000Z",
 		paths: paths.map((entry, index) => ({
 			id: `path-${index}`,
 			libraryId: "lib-1",
@@ -33,8 +33,8 @@ function libraryWith(
 			isActive: true,
 			metadataStorageMode: null,
 			trickplayStorageMode: entry.mode,
-			createdAt: new Date(0),
-			updatedAt: new Date(0),
+			createdAt: "1970-01-01T00:00:00.000Z",
+			updatedAt: "1970-01-01T00:00:00.000Z",
 		})),
 	};
 }

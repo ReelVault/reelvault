@@ -1,14 +1,16 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { insertCompanies, insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { companiesRoutes } from "./companies.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(companiesRoutes);
 const { client } = useTestDatabase();
+const stubs: MethodStub[] = [];
 
 interface CompanyPage {
 	data: Array<{ id?: string; name: string }>;
@@ -17,9 +19,13 @@ interface CompanyPage {
 }
 
 afterAll(() => clearRateLimitBuckets());
+afterEach(() => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+});
 
 beforeEach(async () => {
 	clearRateLimitBuckets();
+	stubs.push(stubSignedInSession("user-1"));
 	await insertUsers(client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
 	await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Ann" });
 	// Two companies share a creation time so the id tiebreaker has to carry the cursor across the tie.
@@ -35,7 +41,6 @@ beforeEach(async () => {
 });
 
 async function readPage(query: string): Promise<{ status: number; body: CompanyPage }> {
-	stubSignedInSession("user-1");
 	const response = await app.handle(
 		new Request(`http://localhost/companies?${query}`, { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
 	);
@@ -70,7 +75,7 @@ test("continues a name-only projection from the cursor of its first page and end
 	expect({ first: first.body.data, hasMore: first.body.hasMore, last: last.body.data, lastHasMore: last.body.hasMore }).toEqual({
 		first: [{ name: "Alpha" }, { name: "Bravo" }, { name: "Charlie" }, { name: "Delta" }],
 		hasMore: true,
-		last: [{ id: "c-5", name: "Echo" }],
+		last: [{ name: "Echo" }],
 		lastHasMore: false,
 	});
 	expect(last.body.nextCursor).toBeUndefined();
