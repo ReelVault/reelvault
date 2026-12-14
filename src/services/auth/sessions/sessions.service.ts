@@ -2,6 +2,7 @@ import type { ActiveSessionsResponse, PaginationQuery } from "@reelvault/sdk/com
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
 import { assertPresent, assertUserId, DomainError } from "@/utils/errors/domain.errors";
@@ -62,6 +63,9 @@ export const sessionsService = {
 			invalidateSessionCache();
 			// The phone behind the ended session cannot unregister itself, so the account's push devices go with it.
 			await pushDevicesRepository.deleteForUsers([userId]);
+			// A stream outlives the cookie that started it, so the ended sign-in's playback
+			// (cast receivers included) ends with it, not only its socket below.
+			await streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked");
 			realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId });
 			// Actually terminate the socket — the event alone left it fully usable.
 			realtimeService.disconnectAuthSession(sessionId);

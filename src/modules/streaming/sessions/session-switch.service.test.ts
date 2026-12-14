@@ -183,7 +183,10 @@ const createBody: CreatePlaybackSession = {
 };
 
 async function startSession(mediaFileId: string, service: SessionLifecycleService, network?: NetworkQualityProfile): Promise<string> {
-	const session = await service.createPlaybackSession({ ...createBody, mediaFileId }, "profile-1", "create-key", "user-1", network);
+	const session = await service.createPlaybackSession({ ...createBody, mediaFileId }, "profile-1", "create-key", {
+		userId: "user-1",
+		network,
+	});
 
 	return session.sessionId;
 }
@@ -193,6 +196,19 @@ function switchRequest(overrides: PlaybackSwitchRequest = {}): PlaybackSwitchReq
 }
 
 describe("session switch service", () => {
+	test("a switched session keeps the auth session id of the session it replaces", async () => {
+		const { mediaFileId } = await seed();
+		const { service, contexts } = createService(mediaFileId);
+		const created = await service.createPlaybackSession({ ...createBody, mediaFileId }, "profile-1", "create-key-auth", {
+			userId: "user-1",
+			authSessionId: "auth-session-7",
+		});
+
+		const result = await service.switchPlaybackSession(created.sessionId, switchRequest({ maxBitrateKbps: 900 }), "profile-1");
+
+		expect(contexts.get(result.sessionId)?.authSessionId).toBe("auth-session-7");
+	});
+
 	test("quality switch returns a replacement at the same position after reserving the new slot", async () => {
 		const { mediaFileId } = await seed();
 		const { service, calls, scheduledReleases } = createService(mediaFileId);
@@ -264,7 +280,9 @@ describe("session switch service", () => {
 		const { service, calls } = createService(mediaFileId);
 		const oldId = await startSession(mediaFileId, service);
 
-		const result = await service.switchPlaybackSession(oldId, switchRequest({ maxBitrateKbps: 900 }), "profile-1", undefined, "other-user");
+		const result = await service.switchPlaybackSession(oldId, switchRequest({ maxBitrateKbps: 900 }), "profile-1", undefined, {
+			userId: "other-user",
+		});
 
 		// The old session's saved user wins over a caller that merely presents a profile.
 		expect(calls.published.at(-1)).toEqual({ sessionId: result.sessionId, userId: "user-1" });
@@ -277,7 +295,9 @@ describe("switch at the session capacity", () => {
 		const { service } = createService(mediaFileId, { serverCap: 10, perUserCap: 1 });
 		const oldId = await startSession(mediaFileId, service);
 
-		const result = await service.switchPlaybackSession(oldId, switchRequest({ maxBitrateKbps: 900 }), "profile-1", undefined, "user-1");
+		const result = await service.switchPlaybackSession(oldId, switchRequest({ maxBitrateKbps: 900 }), "profile-1", undefined, {
+			userId: "user-1",
+		});
 
 		expect(result.replacedSessionId).toBe(oldId);
 		expect(result.sessionId).not.toBe(oldId);
@@ -288,7 +308,9 @@ describe("switch at the session capacity", () => {
 		const { service, calls } = createService(mediaFileId, { serverCap: 1 });
 		const oldId = await startSession(mediaFileId, service);
 
-		const result = await service.switchPlaybackSession(oldId, switchRequest({ maxBitrateKbps: 900 }), "profile-1", undefined, "user-1");
+		const result = await service.switchPlaybackSession(oldId, switchRequest({ maxBitrateKbps: 900 }), "profile-1", undefined, {
+			userId: "user-1",
+		});
 
 		expect(result.replacedSessionId).toBe(oldId);
 		expect(result.sessionId).not.toBe(oldId);

@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../../tests/helpers/rows.fixture";
+import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { sessionResolver } from "./session-resolver.service";
 import { sessionsService } from "./sessions.service";
@@ -94,6 +96,28 @@ function messageTypes(messages: string[]): string[] {
 	return messages.map((message) => JSON.parse(message).type);
 }
 
+/** A live playback session started under one auth session, as stream creation registers it. */
+function registerPlayback(sessionId: string, authSessionId: string): void {
+	streamingManager.registerSession(sessionId, {
+		mediaFileId: "media-1",
+		profileId: "profile-1",
+		decision: createMockPlaybackDecision({ mode: "direct-stream", videoTranscode: false, audioTranscode: false, reason: "test" }),
+		inputPath: "/media/a.mkv",
+	});
+	streamingManager.setSessionContext(sessionId, {
+		userId: "user-1",
+		authSessionId,
+		input: {},
+		signature: "sig",
+		subtitleLanguage: null,
+		subtitlesEnabled: false,
+		forcedSubtitlesOnly: false,
+		subtitleId: null,
+		subtitleStreamIndex: null,
+		subtitleType: null,
+	});
+}
+
 describe("SessionsService.list", () => {
 	test("lists the caller's unexpired sessions and marks only the current one", async () => {
 		const result = await sessionsService.list(headers, "session-1", "user-1");
@@ -138,6 +162,23 @@ describe("SessionsService.revoke", () => {
 		expect(sockets.other.closes).toEqual([{ code: 4001, reason: "Session revoked" }]);
 		expect(sockets.current.closes).toEqual([]);
 		expect(sockets.stranger.closes).toEqual([]);
+	});
+
+	test("revoking the owned session also ends only the playback started under it", async () => {
+		registerPlayback("revoke-service-playback-other", "session-2");
+		registerPlayback("revoke-service-playback-current", "session-1");
+
+		try {
+			await expect(sessionsService.revoke("session-2", headers, "session-1", "user-1")).resolves.toEqual({ success: true });
+
+			expect(streamingManager.getSessionAccess("revoke-service-playback-other")).toBeUndefined();
+			expect(streamingManager.getSessionAccess("revoke-service-playback-current")).toEqual({
+				mediaFileId: "media-1",
+				profileId: "profile-1",
+			});
+		} finally {
+			await streamingManager.discardSession("revoke-service-playback-current");
+		}
 	});
 
 	test("a revoked token stops resolving on the very next request", async () => {

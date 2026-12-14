@@ -41,6 +41,8 @@ export interface SessionAccessInfo {
  */
 export interface SessionContext {
 	readonly userId: string | undefined;
+	/** The auth (sign-in) session the stream was started under; absent for API-key streams. Ending that sign-in ends its streams. */
+	readonly authSessionId?: string | undefined;
 	readonly input: PlaybackSessionInput;
 	readonly signature: string;
 	/** Worker operation of the stream-init task; absent until the task is attached. */

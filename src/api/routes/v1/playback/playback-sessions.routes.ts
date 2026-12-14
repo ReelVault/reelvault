@@ -130,12 +130,16 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	)
 	.post(
 		"/",
-		async ({ body, headers, request, status, user, profile }) => {
+		async ({ body, headers, request, status, user, profile, session: authSession }) => {
 			await assertRouteMediaAccess({ user, profile }, body.mediaFileId);
 
 			const network = classifyNetwork(getStampedClientIp(request.headers));
 			// awaits: sequential — the session is created before its chapters and timing are read, so a replay sees current values
-			const session = await sessionLifecycleService.createPlaybackSession(body, profile?.id, headers["idempotency-key"], user?.id, network);
+			const session = await sessionLifecycleService.createPlaybackSession(body, profile?.id, headers["idempotency-key"], {
+				userId: user?.id,
+				network,
+				authSessionId: authSession?.id,
+			});
 			const [chapters, delay] = await Promise.all([
 				mediaService.listChapters(body.mediaFileId),
 				subtitleDelayService.getForFile(body.mediaFileId, requireProfileId(profile)),
@@ -164,10 +168,13 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	)
 	.post(
 		"/:sessionId/switch",
-		async ({ params, body, headers, user, profile }) => {
+		async ({ params, body, headers, user, profile, session: authSession }) => {
 			await assertRouteSessionAccess({ user, profile }, params.sessionId);
 
-			return await sessionLifecycleService.switchPlaybackSession(params.sessionId, body, profile?.id, headers["idempotency-key"], user?.id);
+			return await sessionLifecycleService.switchPlaybackSession(params.sessionId, body, profile?.id, headers["idempotency-key"], {
+				userId: user?.id,
+				authSessionId: authSession?.id,
+			});
 		},
 		{
 			rateLimit: routeLimit("playback-switch", 30),

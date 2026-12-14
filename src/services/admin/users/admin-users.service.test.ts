@@ -4,8 +4,10 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
 import {
 	insertProfilePolicies,
 	insertProfiles,
@@ -16,6 +18,7 @@ import {
 	selectSessions,
 	selectUsers,
 } from "../../../../tests/helpers/rows.fixture";
+import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { revokeSessionsForAdministration } from "./admin-user-sessions.service";
@@ -29,8 +32,31 @@ const ARGON2ID_PREFIX = /^\$argon2id\$/;
 afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 	for (const connectionId of connectionIds.splice(0)) realtimeService.unregister(connectionId);
+	unregisterSocketDoubles();
 	invalidateSessionCache();
 });
+
+/** A live playback session of one user, as stream creation registers it. */
+function registerPlayback(sessionId: string, userId: string, authSessionId: string): void {
+	streamingManager.registerSession(sessionId, {
+		mediaFileId: "media-1",
+		profileId: `profile-${userId}`,
+		decision: createMockPlaybackDecision({ mode: "direct-stream", videoTranscode: false, audioTranscode: false, reason: "test" }),
+		inputPath: "/media/a.mkv",
+	});
+	streamingManager.setSessionContext(sessionId, {
+		userId,
+		authSessionId,
+		input: {},
+		signature: "sig",
+		subtitleLanguage: null,
+		subtitlesEnabled: false,
+		forcedSubtitlesOnly: false,
+		subtitleId: null,
+		subtitleStreamIndex: null,
+		subtitleType: null,
+	});
+}
 
 /** A realtime connection as the website opens it, capturing the frames it receives. */
 function connect(connectionId: string, userId: string, sessionId: string): string[] {
@@ -280,6 +306,34 @@ describe("admin user mutations", () => {
 
 		expect(created).toMatchObject({ id: "created-1", name: "Created", email: "created@example.com", role: "user" });
 		expect((await selectUsers(client())).find((user) => user.id === "created-1")?.role).toBe("user");
+	});
+});
+
+describe("admin user deletion cleanup", () => {
+	test("deleting a user ends the user's playback and closes its sockets at once", async () => {
+		registerPlayback("delete-account-playback", "blocked-1", "s-deleted");
+		registerPlayback("delete-account-playback-other", "user-1", "s-survivor");
+		const socket = connectSocketDouble("conn-deleted-account", "blocked-1", "s-deleted");
+		stubs.push(
+			stubMethod(betterAuthApi, "removeUser", async ({ userId }: { userId: string }) => {
+				await client().delete(schema.users).where(eq(schema.users.id, userId));
+			}),
+		);
+
+		try {
+			const result = await adminUsersService.delete("blocked-1", { actorUserId: "admin-1", headers: new Headers() });
+
+			expect(result).toEqual({ success: true });
+			expect(streamingManager.getSessionAccess("delete-account-playback")).toBeUndefined();
+			expect(streamingManager.getSessionAccess("delete-account-playback-other")).toEqual({
+				mediaFileId: "media-1",
+				profileId: "profile-user-1",
+			});
+			expect(socket.eventTypes).toEqual(["auth:session:revoked"]);
+			expect(socket.closed).toBe(true);
+		} finally {
+			await streamingManager.discardSession("delete-account-playback-other");
+		}
 	});
 });
 

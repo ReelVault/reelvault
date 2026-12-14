@@ -118,8 +118,7 @@ export class SessionLifecycleService {
 		body: CreatePlaybackSessionWithHdr,
 		profileId: string | undefined,
 		idempotencyKey: string,
-		userId?: string,
-		network?: NetworkQualityProfile,
+		caller?: { userId?: string | undefined; network?: NetworkQualityProfile | undefined; authSessionId?: string | undefined },
 	): Promise<SessionWithSegmentModes> {
 		if (!profileId)
 			throw new DomainError("unauthorized", "An active profile is required to create a streaming session", {
@@ -134,7 +133,7 @@ export class SessionLifecycleService {
 		return await this.playbackSessionIdempotency.execute(profileId, idempotencyKey, body, async () => {
 			this.creationGuard.assertCooldown(profileId);
 
-			return await this.createPlaybackSessionInternal(body.mediaFileId, toPlaybackSessionInput(body, network), profileId, userId);
+			return await this.createPlaybackSessionInternal(body.mediaFileId, toPlaybackSessionInput(body, caller?.network), profileId, caller);
 		});
 	}
 
@@ -150,7 +149,7 @@ export class SessionLifecycleService {
 		request: PlaybackSwitchRequest,
 		profileId: string | undefined,
 		idempotencyKeyHeader?: string,
-		userId?: string,
+		caller?: { userId?: string | undefined; authSessionId?: string | undefined },
 	): Promise<SwitchedPlaybackSession> {
 		if (!systemSettingsStore.get("playback.liveSwitchEnabled")) {
 			throw new DomainError("forbidden", "Live quality and track switching is disabled", {
@@ -176,7 +175,7 @@ export class SessionLifecycleService {
 			profileId,
 			idempotencyKey,
 			idempotencyBody,
-			async () => await this.performSwitch(sessionId, request, profileId, userId),
+			async () => await this.performSwitch(sessionId, request, profileId, caller),
 		);
 	}
 
@@ -185,7 +184,7 @@ export class SessionLifecycleService {
 		sessionId: string,
 		request: PlaybackSwitchRequest,
 		profileId: string,
-		userId: string | undefined,
+		caller: { userId?: string | undefined; authSessionId?: string | undefined } | undefined,
 	): Promise<SwitchedPlaybackSession> {
 		const { runtime } = this.dependencies;
 		const state = runtime.getSessionState(sessionId);
@@ -216,7 +215,7 @@ export class SessionLifecycleService {
 			throw new DomainError("conflict", "Requested quality and tracks are already active", { code: "stream.switch_noop" });
 
 		const replacementId = crypto.randomUUID();
-		const replacementUserId = context.userId ?? userId;
+		const replacementUserId = context.userId ?? caller?.userId;
 		// The replacement is authorized and its encoder slot reserved before
 		// the old session is touched — a refusal leaves playback uninterrupted.
 		const softwareTranscode = await this.authorizeAndReserveSoftware(
@@ -231,7 +230,8 @@ export class SessionLifecycleService {
 			const replacement = await this.createSessionEntity({
 				sessionId: replacementId,
 				profileId,
-				userId: replacementUserId,
+				// The replacement continues the same viewing under the same sign-in, so ending that sign-in still ends the switched stream.
+				caller: { userId: replacementUserId, authSessionId: context.authSessionId ?? caller?.authSessionId },
 				input,
 				selected,
 				startTime: targetPosition,
@@ -391,7 +391,7 @@ export class SessionLifecycleService {
 		fileId: string,
 		capabilitiesQuery: PlaybackSessionInput,
 		profileId: string,
-		userId?: string,
+		caller: { userId?: string | undefined; authSessionId?: string | undefined } | undefined,
 	): Promise<SessionWithSegmentModes> {
 		return await runSafely(this, "createPlaybackSession", async () => {
 			const { runtime } = this.dependencies;
@@ -415,10 +415,10 @@ export class SessionLifecycleService {
 			const sessionId = crypto.randomUUID();
 			// Authorize before any slot is reserved: a plugin refusal must not hold a
 			// stream or software-transcode slot while it unwinds.
-			const softwareTranscode = await this.authorizeAndReserveSoftware(sessionId, selected.file.id, decision, profileId, userId);
+			const softwareTranscode = await this.authorizeAndReserveSoftware(sessionId, selected.file.id, decision, profileId, caller?.userId);
 
 			try {
-				return await this.createSessionEntity({ sessionId, profileId, userId, input, selected });
+				return await this.createSessionEntity({ sessionId, profileId, caller, input, selected });
 			} finally {
 				// Registration turns the reservation into an active session; on any
 				// earlier failure this drops the pending slot.
@@ -435,7 +435,7 @@ export class SessionLifecycleService {
 	private async createSessionEntity({
 		sessionId,
 		profileId,
-		userId,
+		caller,
 		input,
 		selected,
 		startTime = 0,
@@ -443,7 +443,7 @@ export class SessionLifecycleService {
 	}: {
 		sessionId: string;
 		profileId: string;
-		userId: string | undefined;
+		caller: { userId?: string | undefined; authSessionId?: string | undefined } | undefined;
 		input: PlaybackSessionInput;
 		selected: Awaited<ReturnType<SessionLifecycleService["selectPlayback"]>>;
 		startTime?: number | undefined;
@@ -453,6 +453,7 @@ export class SessionLifecycleService {
 		const { file, decision, videoCodec, audioStream, subtitle, playbackPreferences, segmentModes } = selected;
 		const selection = subtitleFields(subtitle, playbackPreferences);
 		const signature = switchSignature(decision, audioStream?.index, subtitle?.id);
+		const { userId, authSessionId } = caller ?? {};
 		// awaits: sequential — the queue is resolved from the reserved session's title before any stream side effect
 		await this.reserveSlot(sessionId, profileId, file.id, userId, preserveSessionId);
 		const queue = await episodeQueueService.getSessionQueue(file.metadataId, file.episodeId, profileId);
@@ -470,7 +471,7 @@ export class SessionLifecycleService {
 			// keeping them lets another switch reuse the same negotiation. The
 			// selection is stored verbatim so a later read answers the same tracks
 			// creation negotiated (a switch stores its replacement's selection here too).
-			runtime.setSessionContext(sessionId, { userId, input, signature, ...selection });
+			runtime.setSessionContext(sessionId, { userId, authSessionId, input, signature, ...selection });
 
 			// awaits: sequential — the runtime is prepared before the operation is created
 			await runtime.prepareSession(sessionId);
@@ -496,7 +497,7 @@ export class SessionLifecycleService {
 				throw new DomainError("internal", "Streaming operation was not attached to its task", { code: "stream.start_failed" });
 
 			runtime.setSessionOperation(sessionId, task.operationId);
-			runtime.setSessionContext(sessionId, { userId, input, signature, ...selection, operationId: task.operationId });
+			runtime.setSessionContext(sessionId, { userId, authSessionId, input, signature, ...selection, operationId: task.operationId });
 
 			if (hasStartedSubscribers()) {
 				publisher({

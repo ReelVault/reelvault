@@ -439,9 +439,21 @@ class StreamingManager {
 	 * count as deliberately killed and a client cannot recreate them from a stale link.
 	 */
 	async releaseSessionsForUser(userId: string, reason: string): Promise<number> {
+		return await this.releaseSessionsMatching((sessionId) => this.store.getContext(sessionId)?.userId === userId, reason);
+	}
+
+	/**
+	 * Ends every live session started under one auth (sign-in) session. Streams
+	 * started through an API key carry no auth session id and are not matched.
+	 */
+	async releaseSessionsForAuthSession(authSessionId: string, reason: string): Promise<number> {
+		return await this.releaseSessionsMatching((sessionId) => this.store.getContext(sessionId)?.authSessionId === authSessionId, reason);
+	}
+
+	private async releaseSessionsMatching(matches: (sessionId: string) => boolean, reason: string): Promise<number> {
 		const sessionIds = this.store
 			.values()
-			.filter((session) => this.store.getContext(session.id)?.userId === userId)
+			.filter((session) => matches(session.id))
 			.map((session) => session.id);
 		await Promise.all(sessionIds.map((sessionId) => this.releaseSession(sessionId, reason)));
 

@@ -129,7 +129,7 @@ describe("beforeStreamInit hook on playback session start", () => {
 		registerHook(({ candidate }) => ({ ...candidate, maxBitrate: 2000 }));
 		const { service, calls } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId, maxBitrate: 8000 }, "profile-1", "hook-cap", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId, maxBitrate: 8000 }, "profile-1", "hook-cap", { userId: "user-1" });
 
 		expect(session.mode).toBe("transcode");
 		expect(calls.published[0]).toMatchObject({ mode: "transcode", videoBitrateKbps: 2000 });
@@ -141,7 +141,7 @@ describe("beforeStreamInit hook on playback session start", () => {
 		registerHook(({ candidate }) => ({ ...candidate, maxBitrate: 2000 }));
 		const { service, calls } = createService();
 
-		await service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-cap-none", "user-1");
+		await service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-cap-none", { userId: "user-1" });
 
 		expect(calls.published[0]).toMatchObject({ mode: "transcode", videoBitrateKbps: 2000 });
 	});
@@ -152,7 +152,7 @@ describe("beforeStreamInit hook on playback session start", () => {
 		registerHook(({ candidate }) => ({ ...candidate, mode: "transcode" }));
 		const { service, calls } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-mode", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-mode", { userId: "user-1" });
 
 		expect(session.mode).toBe("transcode");
 		expect(calls.published[0]).toMatchObject({ mode: "transcode" });
@@ -164,7 +164,7 @@ describe("beforeStreamInit hook on playback session start", () => {
 		registerHook(({ candidate }) => ({ ...candidate, audioStreamIndex: 2 }));
 		const { service } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-audio", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-audio", { userId: "user-1" });
 
 		expect(session.audioStreamIndex).toBe(2);
 	});
@@ -175,7 +175,7 @@ describe("beforeStreamInit hook on playback session start", () => {
 		registerHook(({ candidate }) => ({ ...candidate, subtitleId: "sub-eng" }));
 		const { service } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-sub", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-sub", { userId: "user-1" });
 
 		expect(session.subtitleId).toBe("sub-eng");
 	});
@@ -189,7 +189,7 @@ describe("beforeStreamInit hook refusals", () => {
 		const { service, calls } = createService();
 
 		await expect(
-			service.createPlaybackSession({ mediaFileId, maxBitrate: 2000 }, "profile-1", "hook-back", "user-1"),
+			service.createPlaybackSession({ mediaFileId, maxBitrate: 2000 }, "profile-1", "hook-back", { userId: "user-1" }),
 		).rejects.toMatchObject({ category: "validation", code: "plugin.hook_candidate_invalid" });
 		expect(calls.reserved).toEqual([]);
 		expect(calls.registered).toEqual([]);
@@ -202,7 +202,7 @@ describe("beforeStreamInit hook refusals", () => {
 		const { service, calls } = createService();
 
 		await expect(
-			service.createPlaybackSession({ mediaFileId, maxBitrate: 2000 }, "profile-1", "hook-raise", "user-1"),
+			service.createPlaybackSession({ mediaFileId, maxBitrate: 2000 }, "profile-1", "hook-raise", { userId: "user-1" }),
 		).rejects.toMatchObject({ category: "validation", code: "plugin.hook_candidate_invalid" });
 		expect(calls.registered).toEqual([]);
 	});
@@ -213,10 +213,12 @@ describe("beforeStreamInit hook refusals", () => {
 		registerHook(({ candidate }) => ({ ...candidate, audioStreamIndex: 99 }));
 		const { service, calls } = createService();
 
-		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-bad-audio", "user-1")).rejects.toMatchObject({
-			category: "validation",
-			code: "plugin.hook_candidate_invalid",
-		});
+		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-bad-audio", { userId: "user-1" })).rejects.toMatchObject(
+			{
+				category: "validation",
+				code: "plugin.hook_candidate_invalid",
+			},
+		);
 		expect(calls.registered).toEqual([]);
 	});
 
@@ -226,7 +228,7 @@ describe("beforeStreamInit hook refusals", () => {
 		registerHook(({ candidate }) => ({ ...candidate, subtitleId: "sub-missing" }));
 		const { service, calls } = createService();
 
-		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-bad-sub", "user-1")).rejects.toMatchObject({
+		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-bad-sub", { userId: "user-1" })).rejects.toMatchObject({
 			category: "validation",
 			code: "plugin.hook_candidate_invalid",
 		});
@@ -241,7 +243,7 @@ describe("beforeStreamInit hook refusals", () => {
 		});
 		const { service, calls } = createService();
 
-		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-rejected", "user-1")).rejects.toMatchObject({
+		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "hook-rejected", { userId: "user-1" })).rejects.toMatchObject({
 			category: "forbidden",
 			code: "plugin.hook_rejected",
 		});
@@ -254,10 +256,12 @@ describe("beforeStreamInit hook on stream switch", () => {
 		await seedViewer();
 		const mediaFileId = await seedMovieFile();
 		const { service } = createService(mediaFileId);
-		const started = await service.createPlaybackSession({ mediaFileId }, "profile-1", "switch-start", "user-1");
+		const started = await service.createPlaybackSession({ mediaFileId }, "profile-1", "switch-start", { userId: "user-1" });
 		registerHook(({ candidate }) => ({ ...candidate, mode: "transcode" }));
 
-		const switched = await service.switchPlaybackSession(started.sessionId, { subtitleId: "sub-eng" }, "profile-1", undefined, "user-1");
+		const switched = await service.switchPlaybackSession(started.sessionId, { subtitleId: "sub-eng" }, "profile-1", undefined, {
+			userId: "user-1",
+		});
 
 		expect(switched.mode).toBe("transcode");
 	});
@@ -266,14 +270,14 @@ describe("beforeStreamInit hook on stream switch", () => {
 		await seedViewer();
 		const mediaFileId = await seedMovieFile();
 		const { service, calls } = createService(mediaFileId);
-		const started = await service.createPlaybackSession({ mediaFileId }, "profile-1", "switch-refused", "user-1");
+		const started = await service.createPlaybackSession({ mediaFileId }, "profile-1", "switch-refused", { userId: "user-1" });
 		const reservedBefore = calls.reserved.length;
 		registerHook(() => {
 			rejectPluginHook("switching is paused");
 		});
 
 		await expect(
-			service.switchPlaybackSession(started.sessionId, { audioStreamIndex: 2 }, "profile-1", undefined, "user-1"),
+			service.switchPlaybackSession(started.sessionId, { audioStreamIndex: 2 }, "profile-1", undefined, { userId: "user-1" }),
 		).rejects.toMatchObject({ category: "forbidden", code: "plugin.hook_rejected" });
 		expect(calls.reserved.slice(reservedBefore)).toEqual([]);
 	});

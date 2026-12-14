@@ -127,6 +127,7 @@ function createService(
 		releasedSessions: [] as string[],
 		discarded: [] as string[],
 		published: [] as unknown[],
+		contexts: [] as Array<{ sessionId: string; userId: string | undefined; authSessionId: string | undefined }>,
 	};
 
 	const dependencies: ServiceDependencies = {
@@ -158,7 +159,9 @@ function createService(
 			getSessionState: () => undefined,
 			getSessionPosition: () => 0,
 			getSessionContext: () => undefined,
-			setSessionContext: () => undefined,
+			setSessionContext: (sessionId, context) => {
+				calls.contexts.push({ sessionId, userId: context.userId, authSessionId: context.authSessionId });
+			},
 			getSession: () => undefined,
 			waitForPlaylist: async () => undefined,
 			releaseSessionReservation: (sessionId: string) => {
@@ -201,7 +204,7 @@ describe("session lifecycle service", () => {
 		const mediaFileId = await seedMovieFile();
 		const { service, calls } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-1", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-1", { userId: "user-1" });
 
 		const operations = await db.client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
 		expect(operations.map((row) => row.id)).toEqual([session.operationId]);
@@ -218,7 +221,7 @@ describe("session lifecycle service", () => {
 		systemSettingsStore.setRuntimeValue("markers.segmentMode.preview", "never");
 
 		const { service } = createService();
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-segments", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-segments", { userId: "user-1" });
 
 		expect(session.segmentModes).toMatchObject({ intro: "ask", preview: "never" });
 	});
@@ -229,7 +232,7 @@ describe("session lifecycle service", () => {
 		const mediaFileId = await seedMovieFile();
 		const { service, calls } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId, maxBitrate: 8000 }, "profile-1", "idem-cap", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId, maxBitrate: 8000 }, "profile-1", "idem-cap", { userId: "user-1" });
 
 		expect(session.mode).toBe("direct-stream");
 		expect(calls.published[0]).toMatchObject({ mode: "direct-stream", videoBitrateKbps: 5000 });
@@ -309,13 +312,28 @@ describe("session lifecycle service", () => {
 	});
 });
 
+describe("session lifecycle auth context", () => {
+	test("stores the auth session id on the created session's context", async () => {
+		await seedViewer();
+		const mediaFileId = await seedMovieFile();
+		const { service, calls } = createService();
+
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-auth-context", {
+			userId: "user-1",
+			authSessionId: "auth-session-9",
+		});
+
+		expect(calls.contexts.at(-1)).toEqual({ sessionId: session.sessionId, userId: "user-1", authSessionId: "auth-session-9" });
+	});
+});
+
 describe("session lifecycle started publishing", () => {
 	test("creates the session without publishing lifecycle started when no plugin subscribes", async () => {
 		await seedViewer();
 		const mediaFileId = await seedMovieFile();
 		const { service, calls } = createService({ sessionStartedSubscribers: false });
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-no-subscribers", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-no-subscribers", { userId: "user-1" });
 
 		expect(calls.published).toEqual([]);
 		expect(calls.registered).toEqual([session.sessionId]);
@@ -349,7 +367,7 @@ describe("session lifecycle authorization", () => {
 		});
 		const { service, calls } = createService();
 
-		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-denied", "user-1")).rejects.toMatchObject({
+		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-denied", { userId: "user-1" })).rejects.toMatchObject({
 			category: "forbidden",
 			code: "stream.plugin_denied",
 			params: { pluginId: "org.example.guard", reason: "region_blocked" },
@@ -374,7 +392,7 @@ describe("session lifecycle authorization", () => {
 		});
 		const { service, calls } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-allowed", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-allowed", { userId: "user-1" });
 
 		expect(calls.registered).toEqual([session.sessionId]);
 		expect(received).toEqual([{ sessionId: session.sessionId, mediaFileId, profileId: "profile-1", userId: "user-1" }]);
@@ -385,7 +403,7 @@ describe("session lifecycle authorization", () => {
 		const mediaFileId = await seedMovieFile();
 		const { service, calls } = createService({ blockPlayback: true });
 
-		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-blocked", "user-1")).rejects.toMatchObject({
+		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-blocked", { userId: "user-1" })).rejects.toMatchObject({
 			category: "forbidden",
 			code: "profile.playback_blocked",
 		});
@@ -409,7 +427,7 @@ describe("session lifecycle selection and reclaim", () => {
 			.values({ profileId: "profile-1", mediaFileId: otherVersion, position: 600, duration: 1200, completed: false });
 		const { service } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-7", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-7", { userId: "user-1" });
 
 		expect(session.subtitleId).toBe("sub-eng");
 	});
@@ -426,7 +444,7 @@ describe("session lifecycle selection and reclaim", () => {
 			.values({ profileId: "profile-1", mediaFileId: otherVersion, position: 600, duration: 1200, completed: false });
 		const { service } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-9", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-9", { userId: "user-1" });
 
 		expect(session.subtitleId).toBe("sub-eng");
 	});
@@ -437,7 +455,7 @@ describe("session lifecycle selection and reclaim", () => {
 		await db.client().insert(schema.profileStreamPrefs).values({ profileId: "profile-1", metadataId: "meta-1", subtitleLanguage: "eng" });
 		const { service } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-8", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-8", { userId: "user-1" });
 
 		expect(session.subtitleId).toBeNull();
 	});
@@ -459,7 +477,7 @@ describe("session lifecycle selection and reclaim", () => {
 			profileSessions: [{ sessionId: "older", mediaFileId: olderVersion }],
 		});
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "key-reclaim", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "key-reclaim", { userId: "user-1" });
 
 		expect(calls.releasedSessions).toEqual(["older"]);
 		expect(calls.registered).toHaveLength(1);
@@ -472,7 +490,7 @@ describe("session lifecycle selection and reclaim", () => {
 		systemSettingsStore.setRuntimeValue("stream.heartbeatIntervalMs", 25_000);
 		const { service } = createService();
 
-		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "heartbeat-setting", "user-1");
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "heartbeat-setting", { userId: "user-1" });
 
 		expect(session.heartbeatIntervalMs).toBe(25_000);
 	});
@@ -483,13 +501,13 @@ describe("session lifecycle selection and reclaim", () => {
 		await profilePreferencesRepository.reset({ profileId: "profile-1" });
 		const { service } = createService();
 
-		const first = await service.createPlaybackSession({ mediaFileId: "queue-mf1" }, "profile-1", "idem-queue", "user-1");
+		const first = await service.createPlaybackSession({ mediaFileId: "queue-mf1" }, "profile-1", "idem-queue", { userId: "user-1" });
 		await new SeriesPreferencesService(profilePreferencesRepository).setEpisodeOrder(
 			"show-queue",
 			{ mode: "manual", episodeIds: ["queue-e3", "queue-e2", "queue-e1"] },
 			"profile-1",
 		);
-		const replay = await service.createPlaybackSession({ mediaFileId: "queue-mf1" }, "profile-1", "idem-queue", "user-1");
+		const replay = await service.createPlaybackSession({ mediaFileId: "queue-mf1" }, "profile-1", "idem-queue", { userId: "user-1" });
 
 		expect(first.queue).toEqual({ position: 1, total: 3 });
 		expect(replay.queue).toEqual({ position: 1, total: 3 });
@@ -504,7 +522,7 @@ describe("session lifecycle selection and reclaim", () => {
 			profileSessions: [{ sessionId: "other", mediaFileId: otherTitle }],
 		});
 
-		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "key-refused", "user-1")).rejects.toMatchObject({
+		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "key-refused", { userId: "user-1" })).rejects.toMatchObject({
 			code: "stream.limit_reached",
 		});
 		expect(calls.releasedSessions).toEqual([]);

@@ -47,7 +47,7 @@ export async function revokeOtherUserSessions({ userId, currentSessionId }: { us
 
 		return ended;
 	});
-	cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds: revokedSessionIds });
+	await cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds: revokedSessionIds });
 }
 
 /**
@@ -76,18 +76,19 @@ export async function endSessionsAfterPasswordChange({
 		failed = true;
 		failure = error;
 	}
-	cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds });
+	await cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds });
 
 	if (failed) throw failure;
 }
 
 /**
- * The steps that follow the session rows: the cached verifications, the revoked event of each ended session and the sockets.
+ * The steps that follow the session rows: the cached verifications, the revoked event of each ended session, the sockets
+ * and the playback streams started under the ended sessions.
  * The caller's own socket is spared: closing it with an auth close code would make the app sign the caller out. A socket that
  * stays open after a password change keeps the id of the session it was opened with, so a later revocation of the caller's
- * new session by id does not reach it.
+ * new session by id does not reach it. The caller's stream is spared the same way.
  */
-function cleanUpEndedSessions({
+async function cleanUpEndedSessions({
 	userId,
 	currentSessionId,
 	endedSessionIds,
@@ -95,13 +96,19 @@ function cleanUpEndedSessions({
 	userId: string;
 	currentSessionId: string;
 	endedSessionIds: readonly string[];
-}): void {
+}): Promise<void> {
 	invalidateSessionCache();
 	// Each revoked socket hears about it before it closes; the current session is spared by both the event and the disconnect.
 	for (const sessionId of endedSessionIds) {
 		if (sessionId !== currentSessionId) realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
 	}
 	realtimeService.disconnectUser(userId, currentSessionId);
+	// A stream outlives the cookie that started it: without this, a cast receiver of an
+	// ended session keeps pulling segments until the link expires. The caller's stream
+	// is spared like its socket above (after a password change it still carries the
+	// rotated-away auth session id); dropping this filter ends it too.
+	const streamSessionIds = endedSessionIds.filter((sessionId) => sessionId !== currentSessionId);
+	await Promise.all(streamSessionIds.map((sessionId) => streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked")));
 }
 
 /**
@@ -116,6 +123,9 @@ export async function revokeUserSession(userId: string, sessionId: string): Prom
 		return ended;
 	});
 	invalidateSessionCache();
+	// Only a session that was actually this user's to end loses its streams: ending a
+	// foreign session id must not kill streams started under it by its real owner.
+	if (revoked) await streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked");
 	realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
 	realtimeService.disconnectAuthSession(sessionId);
 

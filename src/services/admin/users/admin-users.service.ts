@@ -375,9 +375,11 @@ class AdminUsersService {
 
 			assertPresent(context?.headers, "Request headers are required to delete an admin user");
 			await betterAuthApi.removeUser({ userId, headers: context.headers });
-			// Deletion cascades to the key rows, but a cached principal would resurrect the
-			// owner's keys until its TTL — drop it with the account.
-			apiKeysService.invalidateAuthenticateCache();
+			// Deletion cascades to the key rows, but cached principals would resurrect the
+			// owner's keys and sign-ins until their TTL, and its streams and sockets
+			// would outlive it until the next revalidation sweep — session revocation
+			// drops the caches and ends playback and sockets with the account.
+			await revokeUserSessions([userId]);
 			pluginEventBus.publish("user.deleted", { userId });
 			recordAuditSafe(
 				{

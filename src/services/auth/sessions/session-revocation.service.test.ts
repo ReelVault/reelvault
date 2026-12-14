@@ -36,6 +36,28 @@ async function seedUsers(): Promise<void> {
 	]);
 }
 
+/** A live playback session started under one auth session, as stream creation registers it. */
+function registerPlayback(sessionId: string, userId: string, authSessionId: string): void {
+	streamingManager.registerSession(sessionId, {
+		mediaFileId: "media-1",
+		profileId: `profile-${userId}`,
+		decision: createMockPlaybackDecision({ mode: "direct-stream", videoTranscode: false, audioTranscode: false, reason: "test" }),
+		inputPath: "/media/a.mkv",
+	});
+	streamingManager.setSessionContext(sessionId, {
+		userId,
+		authSessionId,
+		input: {},
+		signature: "sig",
+		subtitleLanguage: null,
+		subtitlesEnabled: false,
+		forcedSubtitlesOnly: false,
+		subtitleId: null,
+		subtitleStreamIndex: null,
+		subtitleType: null,
+	});
+}
+
 describe("session revocation", () => {
 	test("a revoked user's session is read from the database again on the next request", async () => {
 		await seedUsers();
@@ -107,6 +129,90 @@ describe("playback of revoked users", () => {
 		expect(streamingManager.getSessionAccess("revoke-playback-1")).toBeUndefined();
 		expect(streamingManager.getSessionAccess("revoke-playback-2")).toEqual({ mediaFileId: "media-1", profileId: "profile-user-2" });
 		await streamingManager.discardSession("revoke-playback-2");
+	});
+
+	test("ending one session ends only the playback started under that session", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), [
+			{ id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) },
+			{ id: "s-2", userId: "user-1", token: "token-2", expiresAt: new Date(Date.now() + 60_000) },
+		]);
+		registerPlayback("revoke-one-playback-1", "user-1", "s-1");
+		registerPlayback("revoke-one-playback-2", "user-1", "s-2");
+		registerPlayback("revoke-one-playback-3", "user-2", "s-3");
+
+		try {
+			expect(await revokeUserSession("user-1", "s-1")).toBe(true);
+
+			expect(streamingManager.getSessionAccess("revoke-one-playback-1")).toBeUndefined();
+			expect(streamingManager.getSessionAccess("revoke-one-playback-2")).toEqual({ mediaFileId: "media-1", profileId: "profile-user-1" });
+			expect(streamingManager.getSessionAccess("revoke-one-playback-3")).toEqual({ mediaFileId: "media-1", profileId: "profile-user-2" });
+		} finally {
+			await streamingManager.discardSession("revoke-one-playback-2");
+			await streamingManager.discardSession("revoke-one-playback-3");
+		}
+	});
+
+	test("ending one session of another user leaves its playback in place", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), { id: "s-2", userId: "user-2", token: "token-2", expiresAt: new Date(Date.now() + 60_000) });
+		registerPlayback("revoke-foreign-playback", "user-2", "s-2");
+
+		try {
+			expect(await revokeUserSession("user-1", "s-2")).toBe(false);
+
+			expect(streamingManager.getSessionAccess("revoke-foreign-playback")).toEqual({
+				mediaFileId: "media-1",
+				profileId: "profile-user-2",
+			});
+		} finally {
+			await streamingManager.discardSession("revoke-foreign-playback");
+		}
+	});
+
+	test("ending the other sessions ends their playback and keeps the caller's", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), [
+			{ id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) },
+			{ id: "s-2", userId: "user-1", token: "token-2", expiresAt: new Date(Date.now() + 60_000) },
+		]);
+		registerPlayback("revoke-others-playback-caller", "user-1", "s-1");
+		registerPlayback("revoke-others-playback-other", "user-1", "s-2");
+
+		try {
+			await revokeOtherUserSessions({ userId: "user-1", currentSessionId: "s-1" });
+
+			expect(streamingManager.getSessionAccess("revoke-others-playback-caller")).toEqual({
+				mediaFileId: "media-1",
+				profileId: "profile-user-1",
+			});
+			expect(streamingManager.getSessionAccess("revoke-others-playback-other")).toBeUndefined();
+		} finally {
+			await streamingManager.discardSession("revoke-others-playback-caller");
+		}
+	});
+
+	test("a password change ends the other sessions' playback and leaves the caller's stream", async () => {
+		registerPlayback("password-playback-caller", "user-1", "s-1");
+		registerPlayback("password-playback-other", "user-1", "s-2");
+		registerPlayback("password-playback-stranger", "user-2", "s-3");
+
+		try {
+			await endSessionsAfterPasswordChange({ userId: "user-1", currentSessionId: "s-1", endedSessionIds: ["s-1", "s-2"] });
+
+			expect(streamingManager.getSessionAccess("password-playback-caller")).toEqual({
+				mediaFileId: "media-1",
+				profileId: "profile-user-1",
+			});
+			expect(streamingManager.getSessionAccess("password-playback-other")).toBeUndefined();
+			expect(streamingManager.getSessionAccess("password-playback-stranger")).toEqual({
+				mediaFileId: "media-1",
+				profileId: "profile-user-2",
+			});
+		} finally {
+			await streamingManager.discardSession("password-playback-caller");
+			await streamingManager.discardSession("password-playback-stranger");
+		}
 	});
 });
 
