@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,10 +9,10 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { createRestartCoordinator, type RestartCoordinator } from "@/system/restart-coordinator";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
@@ -22,14 +22,21 @@ import { consumeRestoreMarker, DatabaseRestoreService, RESTORE_MARKER_FILE_NAME 
 import { clearMaintenanceProgress, getMaintenanceStatus } from "./maintenance-progress.publisher";
 
 // The swap helper is captured instead of spawned, so swap tests can run it against temp files.
-const spawnedHelpers: string[][] = [];
-mockModuleWithRealExports("@/services/updates/install/restart.scheduler", {
-	detachedSpawn: (_command: string, args: string[]) => {
-		spawnedHelpers.push([...args]);
-	},
-});
-mockModuleWithRealExports("@/system/shutdown.service", { requestApplicationRestart: () => undefined });
-afterAll(() => restoreModuleMocks());
+interface SpawnedHelper {
+	command: string;
+	args: string[];
+}
+const spawnedHelpers: SpawnedHelper[] = [];
+
+/** A real coordinator whose helper spawn and restart request stay in the test process. */
+function capturingCoordinator(): RestartCoordinator {
+	return createRestartCoordinator({
+		spawnDetached: (command, args) => {
+			spawnedHelpers.push({ command, args: [...args] });
+		},
+		requestRestart: () => true,
+	});
+}
 
 const db = useTestDatabase();
 const stubs: Array<{ restore(): void }> = [];
@@ -82,7 +89,11 @@ interface ScheduledSwap {
 }
 
 /** Schedules a restore whose detached helper the swap tests then run by hand against temp files. */
-async function scheduleSwap(fileName: string, operationId: string): Promise<ScheduledSwap> {
+async function scheduleSwap(
+	fileName: string,
+	operationId: string,
+	coordinator: RestartCoordinator = capturingCoordinator(),
+): Promise<ScheduledSwap> {
 	stubs.push(
 		stubMethod(databaseBackupService, "createBackup", async () => ({
 			fileName: "pre-restore.sqlite",
@@ -95,10 +106,16 @@ async function scheduleSwap(fileName: string, operationId: string): Promise<Sche
 	const startScript = join(restoreRoot, "start.sh");
 	await Bun.write(startScript, "#!/bin/sh\nexit 0\n");
 	chmodSync(startScript, 0o755);
-	await new DatabaseRestoreService().restore(fileName, restoreRoot, "reelvault.sqlite", restoreRoot, {
-		operationId,
-		actorUserId: "admin-7",
-	});
+	await new DatabaseRestoreService(undefined, undefined, undefined, coordinator).restore(
+		fileName,
+		restoreRoot,
+		"reelvault.sqlite",
+		restoreRoot,
+		{
+			operationId,
+			actorUserId: "admin-7",
+		},
+	);
 
 	return {
 		dbPath: join(restoreRoot, "reelvault.sqlite"),
@@ -118,8 +135,8 @@ async function deadProcessId(): Promise<number> {
 async function runCapturedSwap(pathOverride?: string): Promise<void> {
 	const call = spawnedHelpers.at(-1);
 	if (!call) throw new Error("Expected the restore to schedule a swap helper");
-	const script = call.at(1) ?? "";
-	const child = Bun.spawn(["sh", "-c", script, "sh", String(await deadProcessId()), ...call.slice(4)], {
+	const script = call.args.at(1) ?? "";
+	const child = Bun.spawn(["sh", "-c", script, "sh", String(await deadProcessId()), ...call.args.slice(4)], {
 		stdout: "ignore",
 		stderr: "pipe",
 		stdin: "ignore",
@@ -148,7 +165,7 @@ test("a restore writes the swap marker and announces every stage up to the resta
 		}),
 	);
 	const operationId = "11111111-1111-4111-8111-111111111111";
-	const service = new DatabaseRestoreService();
+	const service = new DatabaseRestoreService(undefined, undefined, undefined, capturingCoordinator());
 
 	const result = await service.restore(fileName, restoreRoot, "reelvault.sqlite", process.cwd(), {
 		pathRemap: [{ from: "/old", to: "/new" }],
@@ -332,4 +349,44 @@ test("a read-only live database writes the failed marker and keeps the staged co
 	expect((await readFile(swap.dbPath)).toString()).toBe("live-database-bytes");
 	expect(await readFile(swap.stagedPath)).toEqual(stagedBytes);
 	expect((await readFile(`${swap.dbPath}-wal`)).toString()).toBe("wal-bytes");
+});
+
+test("a restore on Windows registers the database swap with a batch helper instead of a shell helper", async () => {
+	const fileName = await createBackupFile();
+	const operationId = "88888888-8888-4888-8888-888888888888";
+	const windowsCoordinator = createRestartCoordinator({
+		platform: "win32",
+		spawnDetached: (command, args) => {
+			spawnedHelpers.push({ command, args: [...args] });
+		},
+		requestRestart: () => true,
+	});
+
+	const swap = await scheduleSwap(fileName, operationId, windowsCoordinator);
+	const scriptPath = join(restoreRoot, "database-restore.cmd");
+	const script = await readFile(scriptPath, "utf8");
+
+	expect(spawnedHelpers.at(-1)?.command).toBe("cmd");
+	expect(spawnedHelpers.at(-1)?.args).toEqual(["/c", "start", "", scriptPath]);
+	expect(script).toContain('move /y "%STAGED_0%" "%TARGET_0%" >NUL 2>&1');
+	expect(script).toContain('copy /y "%COMPLETED_FILE%" "%MARKER%" >NUL');
+	expect(script).toContain(String.raw`start "" "%LAUNCH_DIR%\start.bat"`);
+	expect(script).not.toContain("start.sh");
+	expect(script).not.toContain("systemctl");
+	expect(JSON.parse(await readFile(`${swap.markerPath}.completed`, "utf8"))).toEqual({
+		fileName,
+		actorUserId: "admin-7",
+		operationId,
+		outcome: "completed",
+		path: swap.dbPath,
+	});
+	expect(JSON.parse(await readFile(swap.markerPath, "utf8"))).toEqual({
+		fileName,
+		actorUserId: "admin-7",
+		operationId,
+		outcome: "pending",
+		path: swap.dbPath,
+	});
+	expect(existsSync(swap.stagedPath)).toBe(true);
+	expect(existsSync(swap.dbPath)).toBe(false);
 });

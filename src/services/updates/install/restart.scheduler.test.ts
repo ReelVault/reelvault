@@ -1,15 +1,31 @@
-import { describe, expect, test } from "bun:test";
-import { shouldRequestSystemdRestart } from "./restart.scheduler";
+import { expect, test } from "bun:test";
+import type { RestartScheduleRequest } from "@/system/restart-coordinator";
+import { defaultRestartScheduler } from "./restart.scheduler";
 
-describe("shouldRequestSystemdRestart", () => {
-	test("hands the restart to systemd only for a process systemd started", () => {
-		expect(shouldRequestSystemdRestart("system", true)).toBe(true);
-		expect(shouldRequestSystemdRestart("user", true)).toBe(true);
+test("hands the coordinator the directory swap for the install root", () => {
+	const requests: RestartScheduleRequest[] = [];
+	const scheduler = defaultRestartScheduler({
+		scheduleRestart: (request) => {
+			requests.push(request);
+		},
 	});
 
-	test("uses the in-process restart when no unit is registered or systemd did not start us", () => {
-		expect(shouldRequestSystemdRestart(null, true)).toBe(false);
-		expect(shouldRequestSystemdRestart("system", false)).toBe(false);
-		expect(shouldRequestSystemdRestart("user", false)).toBe(false);
-	});
+	scheduler.scheduleRestart("/opt/ReelVault");
+
+	expect(requests).toEqual([
+		{
+			launchDir: "/opt/ReelVault",
+			afterExit: [
+				{
+					kind: "swapApplicationDirs",
+					root: "/opt/ReelVault",
+					dirNames: ["server", "bun", "bin", "start.sh", "start.bat"],
+					previousDir: ".previous",
+					pendingDir: ".update-pending",
+					pendingSubdir: "ReelVault",
+					discardDir: ".update-discard",
+				},
+			],
+		},
+	]);
 });

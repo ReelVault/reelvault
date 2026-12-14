@@ -1,9 +1,11 @@
 // blocks: ok-file — reads small marker files
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { detectSystemdScope, type SystemdScope } from "@/system/systemd-scope.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
+export { detectSystemdScope, type SystemdScope };
 
 export type UpdateInstallType = "archive" | "docker" | "dev";
 export type UpdateFlavor = "default" | "full";
@@ -36,7 +38,6 @@ export function resolveInstallRoot(): string {
 }
 
 export type ContainerRuntime = "docker" | "podman";
-export type SystemdScope = "user" | "system";
 
 export interface UpdateEnvironment {
 	/** Container engine the server runs in; null on a bare host. */
@@ -120,27 +121,6 @@ export function isPreviousVersionPresent(component: UpdateComponent, root = reso
 
 export function componentMarkerName(component: UpdateComponent) {
 	return component === "server" ? SERVER_VERSION_MARKER : WEB_VERSION_MARKER;
-}
-
-/** The installer registers a user unit with this exact name. */
-export function systemdServiceFile(): string {
-	return join(homedir(), ".config", "systemd", "user", "reelvault.service");
-}
-
-export function systemdServiceRegistered(): boolean {
-	return existsSync(systemdServiceFile());
-}
-
-/** A system-wide install registers the unit with the system manager instead of the user manager. */
-export function systemdSystemServiceFile(): string {
-	return "/etc/systemd/system/reelvault.service";
-}
-
-export function detectSystemdScope(): SystemdScope | null {
-	if (systemdServiceRegistered()) return "user";
-	if (existsSync(systemdSystemServiceFile())) return "system";
-
-	return null;
 }
 
 export function describeUpdateEnvironment(): UpdateEnvironment {

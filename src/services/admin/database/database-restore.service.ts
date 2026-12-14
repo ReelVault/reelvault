@@ -5,8 +5,7 @@ import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
-import { detachedSpawn } from "@/services/updates/install/restart.scheduler";
-import { requestApplicationRestart } from "@/system/shutdown.service";
+import { type RestartCoordinator, restartCoordinator as sharedRestartCoordinator, swapDatabase } from "@/system/restart-coordinator";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -234,8 +233,8 @@ function restoreFingerprint(preview: RestorePreview, sha256: string, force: bool
 
 /**
  * Restore replaces the live SQLite file, so it always goes through a server
- * restart: a detached helper waits for this process to exit, swaps the database
- * (removing WAL/SHM sidecars) and relaunches via the platform restart path.
+ * restart: the restart coordinator waits for this process to exit, swaps the
+ * database (removing WAL/SHM sidecars) and relaunches via the platform restart path.
  *
  * `preview` runs the same validation without staging, backing up or restarting.
  * The real restore first copies the chosen backup out of the rotation, backs up
@@ -248,15 +247,18 @@ export class DatabaseRestoreService {
 	private readonly countActiveStreams: () => number;
 	private readonly getFreeBytes: (path: string) => Promise<number>;
 	private readonly freeBytesTimeoutMs: number;
+	private readonly restartCoordinator: RestartCoordinator;
 
 	constructor(
 		countActiveStreams: () => number = () => streamingManager.getAllActiveSessions().length,
 		getFreeBytes: (path: string) => Promise<number> = freeBytesAt,
 		freeBytesTimeoutMs: number = RESTORE_STATFS_TIMEOUT_MS,
+		restartCoordinator: RestartCoordinator = sharedRestartCoordinator,
 	) {
 		this.countActiveStreams = countActiveStreams;
 		this.getFreeBytes = getFreeBytes;
 		this.freeBytesTimeoutMs = freeBytesTimeoutMs;
+		this.restartCoordinator = restartCoordinator;
 	}
 
 	/** Read-only report of what a restore would do; the live database is never opened for writing. */
@@ -351,40 +353,27 @@ export class DatabaseRestoreService {
 				};
 				const markerPath = restoreMarkerPath(rootDir);
 				await writeFileAtomic(markerPath, `${JSON.stringify(marker)}\n`, { durable: true });
-				const completedMarker = JSON.stringify({ ...marker, outcome: "completed" });
-				const failedMarker = JSON.stringify({ ...marker, outcome: "failed" });
+				const completedMarker = `${JSON.stringify({ ...marker, outcome: "completed" })}\n`;
+				const failedMarker = `${JSON.stringify({ ...marker, outcome: "failed" })}\n`;
 
 				// The swap is now inevitable: no cancellation checks past this point.
-				// Same-directory rename first (atomic, no copy); cp only if the rename fails.
-				// The writability test keeps a read-only target on the old cp error path.
-				const helperScript = [
-					'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done',
-					String.raw`if ( [ ! -e "$3" ] || [ -w "$3" ] ) && mv "$2" "$3" || cp "$2" "$3" && rm -f "$2" "$3-wal" "$3-shm"; then printf "%s\n" "$6" > "$5"; else printf "%s\n" "$7" > "$5"; fi`,
-					'cd "$4" && exec ./start.sh',
-				].join("; ");
-
+				// The shared restart coordinator waits for this process to exit, swaps
+				// the staged database in (same-directory rename first, cp fallback),
+				// writes the marker and relaunches through the platform restart path.
 				databaseMaintenanceService.invalidateIntegrityCache();
 				reportProgress(operationId, "restore.swap_scheduled");
 				swapScheduled = true;
-				detachedSpawn("sh", [
-					"-c",
-					helperScript,
-					"sh",
-					String(process.pid),
-					stagedPath,
-					dbPath,
-					cwd,
-					markerPath,
-					completedMarker,
-					failedMarker,
-				]);
+				this.restartCoordinator.scheduleRestart({
+					launchDir: cwd,
+					afterExit: [swapDatabase(stagedPath, dbPath)],
+					marker: { path: markerPath, completedContent: completedMarker, failedContent: failedMarker },
+				});
 
 				this.logger.warn("Database restore scheduled — the server will restart", {
 					from: validation.backup.filePath,
 					to: dbPath,
 					preRestoreBackup: preRestore.fileName,
 				});
-				requestApplicationRestart();
 				reportProgress(operationId, "restore.restarting");
 
 				return {
