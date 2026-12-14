@@ -117,7 +117,7 @@ export class MemoryCache<T, K extends string = string> {
 		this.onEvict = options.onEvict;
 		this.registryName = options.name;
 		this.registryEntry = options.name ? () => this.stats() : undefined;
-		if (this.registryName && this.registryEntry) registerNamedCache(this.registryName, this.registryEntry);
+		if (this.registryName && this.registryEntry) registerNamedCache(this.registryName, this.registryEntry, () => this.clear());
 
 		// Sweeps drop TTL-expired entries that are never read again, so they don't leak memory.
 		this.sweepMs = options.sweepIntervalMs ?? (this.ttlMs === -1 ? 0 : this.ttlMs);

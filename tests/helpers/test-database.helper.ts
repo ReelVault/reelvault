@@ -11,6 +11,7 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { clearCatalogFilterOptionsCache } from "@/services/catalog/catalog-filter-options.cache";
 import { clearPluginStorageByteTotals } from "@/services/plugins/plugin-storage-quota.service";
+import { clearNamedCaches } from "@/utils/cache/memory-cache/cache-registry.registry";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
 /**
@@ -52,6 +53,10 @@ export function useTestDatabase(): {
 		clearCatalogFilterOptionsCache();
 		// Universal-search named matches are process-wide per needle; a fresh DB must rescan them.
 		clearUniversalSearchNamedCache();
+		// Every named MemoryCache is process-wide too: clear them all through the
+		// registry instead of listing each cache here. State that is not a
+		// MemoryCache (the repositories above) stays manual and explicit.
+		clearNamedCaches();
 		spies = [
 			spyOn(databaseFactory, "getClient").mockImplementation((options) => current().getClient(options)),
 			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => current().transaction(callback, options)),

@@ -12,19 +12,35 @@ export interface MemoryCacheStats {
 
 type StatsSnapshot = () => Omit<MemoryCacheStats, "name">;
 
-// Instances are module singletons, so holding these closures does not extend their lifetime.
-const namedCaches = new Map<string, StatsSnapshot>();
+interface NamedCacheEntry {
+	snapshot: StatsSnapshot;
+	clear: () => void;
+}
 
-/** Registers a named cache's stats under its name, replacing any earlier registration. */
-export function registerNamedCache(name: string, snapshot: StatsSnapshot): void {
-	namedCaches.set(name, snapshot);
+// Instances are module singletons, so holding these closures does not extend their lifetime.
+const namedCaches = new Map<string, NamedCacheEntry>();
+
+/** Registers a named cache's stats and clear under its name, replacing any earlier registration. */
+export function registerNamedCache(name: string, snapshot: StatsSnapshot, clear: () => void): void {
+	namedCaches.set(name, { snapshot, clear });
 }
 
 /** Drops a registration, but only when it is still the one this snapshot made. */
 export function unregisterNamedCache(name: string, snapshot: StatsSnapshot | undefined): void {
-	if (namedCaches.get(name) === snapshot) namedCaches.delete(name);
+	if (namedCaches.get(name)?.snapshot === snapshot) namedCaches.delete(name);
+}
+
+/**
+ * Clears every named cache without dropping its registration, so a following
+ * read recomputes from current data. Test isolation uses this instead of
+ * listing each process-wide cache by hand.
+ */
+export function clearNamedCaches(): void {
+	for (const entry of namedCaches.values()) entry.clear();
 }
 
 export function cacheRegistrySnapshot(): MemoryCacheStats[] {
-	return [...namedCaches.entries()].map(([name, snapshot]) => ({ ...snapshot(), name })).toSorted((a, b) => a.name.localeCompare(b.name));
+	return [...namedCaches.entries()]
+		.map(([name, entry]) => ({ ...entry.snapshot(), name }))
+		.toSorted((a, b) => a.name.localeCompare(b.name));
 }
