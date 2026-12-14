@@ -20,6 +20,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
+import { metadataRefreshCoordinator } from "./metadata-refresh.coordinator";
 
 export interface RefreshableMetadata {
 	id: string;
@@ -114,6 +115,16 @@ interface RefreshImageScope {
 	resolveLanguageOnce: () => Promise<string | undefined>;
 }
 
+interface MetadataRefreshOptions {
+	correlationId?: string | undefined;
+	operationId?: string | undefined;
+	signal?: AbortSignal | undefined;
+	/** Already-fetched provider results, keyed by provider id — avoids a second network round-trip after linking a provider. */
+	prefetchedProviders?: Readonly<Record<string, ProviderMetadataResult>> | undefined;
+	/** Set by scan/scheduled/bulk callers. An omitted trigger is an explicit single-title refresh. */
+	trigger?: MetadataRefreshTrigger | undefined;
+}
+
 /** Refreshes persisted provider metadata without performing a new title search. */
 export class MetadataRefreshService {
 	readonly serviceName = "MetadataRefreshService";
@@ -125,18 +136,11 @@ export class MetadataRefreshService {
 		this.dependencies = dependencies;
 	}
 
-	async refresh(
-		metadataId: string,
-		options: {
-			correlationId?: string | undefined;
-			operationId?: string | undefined;
-			signal?: AbortSignal | undefined;
-			/** Already-fetched provider results, keyed by provider id — avoids a second network round-trip after linking a provider. */
-			prefetchedProviders?: Readonly<Record<string, ProviderMetadataResult>> | undefined;
-			/** Set by scan/scheduled/bulk callers. An omitted trigger is an explicit single-title refresh. */
-			trigger?: MetadataRefreshTrigger | undefined;
-		} = {},
-	): Promise<{ metadataId: string; providerId: string }> {
+	async refresh(metadataId: string, options: MetadataRefreshOptions = {}): Promise<{ metadataId: string; providerId: string }> {
+		return await metadataRefreshCoordinator.request(metadataId, "all", () => this.runRefresh(metadataId, options), "refresh");
+	}
+
+	private async runRefresh(metadataId: string, options: MetadataRefreshOptions): Promise<{ metadataId: string; providerId: string }> {
 		return await runSafely(
 			this,
 			"refresh",

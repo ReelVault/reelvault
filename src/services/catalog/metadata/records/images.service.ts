@@ -10,6 +10,7 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import { mapProviderLinks, runBulkItems, seasonEpisodesFetcher } from "@/services/catalog/catalog.utils";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
+import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { syncSeasonsAndEpisodes } from "@/services/catalog/metadata/refresh/season-sync.utils";
 import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -139,6 +140,17 @@ export async function refreshImages(
 	options: { force?: boolean } = {},
 	signal?: AbortSignal,
 ): Promise<{ success: boolean }> {
+	// Direct artwork refreshes share the title's lease with full refreshes:
+	// they trail a running refresh (and vice versa) instead of interleaving.
+	return await metadataRefreshCoordinator.request(
+		metadataId,
+		"images",
+		async () => await runRefreshImages(metadataId, options, signal),
+		"images",
+	);
+}
+
+async function runRefreshImages(metadataId: string, options: { force?: boolean }, signal?: AbortSignal): Promise<{ success: boolean }> {
 	return await runSafely(metadataLog, "refreshImages", async () => {
 		throwIfAborted(signal);
 		const metadata = await metadataRepository.findProviderDetails(metadataId);

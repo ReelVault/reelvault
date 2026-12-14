@@ -1,6 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
+import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { metadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.runtime";
 import { invalidateCatalogListsInBackground } from "@/utils/cache/response-body.cache";
 import { withDomainError } from "@/utils/errors/domain.errors";
@@ -39,24 +40,34 @@ export async function refreshMetadataTask(data: MetadataRefreshData, context: Ap
 		async () => {
 			context.signal?.throwIfAborted();
 
-			if (data.scope === "images") {
-				await metadataService.refreshImages(data.metadataId, { force: true }, context.signal);
-				invalidateCatalogListsInBackground();
-				const title = await metadataRepository.findProviderDetails(data.metadataId);
+			// The coordinator owns the per-title lease: a wider scope requested
+			// while this run executes trails behind it instead of being dropped
+			// by the worker dedupe key, and no two runs for a title interleave.
+			return await metadataRefreshCoordinator.request(
+				data.metadataId,
+				data.scope ?? "all",
+				async (scope) => {
+					if (scope === "images") {
+						await metadataService.refreshImages(data.metadataId, { force: true }, context.signal);
+						invalidateCatalogListsInBackground();
+						const title = await metadataRepository.findProviderDetails(data.metadataId);
 
-				return { metadataId: data.metadataId, providerId: title?.primaryProviderId ?? title?.providers[0]?.name ?? "" };
-			}
+						return { metadataId: data.metadataId, providerId: title?.primaryProviderId ?? title?.providers[0]?.name ?? "" };
+					}
 
-			const result = await metadataRefreshService.refresh(data.metadataId, {
-				trigger: data.trigger,
-				correlationId: context.correlationId,
-				operationId: context.operationId,
-				signal: context.signal,
-			});
-			// A refresh rewrites titles, credits and artwork the cached list responses embed.
-			invalidateCatalogListsInBackground();
+					const result = await metadataRefreshService.refresh(data.metadataId, {
+						trigger: data.trigger,
+						correlationId: context.correlationId,
+						operationId: context.operationId,
+						signal: context.signal,
+					});
+					// A refresh rewrites titles, credits and artwork the cached list responses embed.
+					invalidateCatalogListsInBackground();
 
-			return result;
+					return result;
+				},
+				"refresh",
+			);
 		},
 		"metadata.refresh_failed",
 	);

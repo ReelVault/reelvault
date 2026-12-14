@@ -11,6 +11,7 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
+import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 import { metadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.runtime";
 import { syncSeasonsAndEpisodes } from "@/services/catalog/metadata/refresh/season-sync.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -37,59 +38,70 @@ function unlockedArtwork(
 	};
 }
 
+/** Runs a provider-link write under the title's refresh lease, so it never interleaves with a refresh run. */
+async function underRefreshLease<T>(metadataId: string, run: () => Promise<T>): Promise<T> {
+	return await metadataRefreshCoordinator.request(metadataId, "all", run);
+}
+
 export async function rematch<F extends string>(
 	metadataId: string,
 	body: { providerId: string; externalId: string; overwriteLocked?: boolean | undefined },
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
 ): Promise<LocalMetadataCard<F>> {
-	return await runSafely(metadataLog, "rematch", async () => {
-		const existing = await metadataRepository.findByIdForRead(metadataId, { fields: "id,type" });
-		assertFound(existing, "Metadata", metadataId);
+	// A rematch rewrites the same provider-derived state a refresh does, so it
+	// runs under the title's refresh lease: it never interleaves with a refresh.
+	return await underRefreshLease(
+		metadataId,
+		async () =>
+			await runSafely(metadataLog, "rematch", async () => {
+				const existing = await metadataRepository.findByIdForRead(metadataId, { fields: "id,type" });
+				assertFound(existing, "Metadata", metadataId);
 
-		// Locked fields keep their stored values unless the administrator asks to overwrite them too.
-		let lockedFields: string[];
-		if (body.overwriteLocked === true) {
-			lockedFields = [];
-		} else {
-			lockedFields = await metadataRepository.getLockedFields(metadataId);
-		}
+				// Locked fields keep their stored values unless the administrator asks to overwrite them too.
+				let lockedFields: string[];
+				if (body.overwriteLocked === true) {
+					lockedFields = [];
+				} else {
+					lockedFields = await metadataRepository.getLockedFields(metadataId);
+				}
 
-		return await updateLinkedProvider(
-			{ metadataId, existing, link: { providerId: body.providerId, externalId: body.externalId } },
-			query,
-			context,
-			{
-				resourceType: "metadata_rematch",
-				persist: async (providerMetadata) => {
-					await metadataPersistenceRepository.rematchProviderMetadata({
-						metadataId,
-						type: existing.type,
-						providerName: body.providerId,
-						metadata: providerMetadata,
-						matchScore: 1.0,
-						lockedFields,
-					});
+				return await updateLinkedProvider(
+					{ metadataId, existing, link: { providerId: body.providerId, externalId: body.externalId } },
+					query,
+					context,
+					{
+						resourceType: "metadata_rematch",
+						persist: async (providerMetadata) => {
+							await metadataPersistenceRepository.rematchProviderMetadata({
+								metadataId,
+								type: existing.type,
+								providerName: body.providerId,
+								metadata: providerMetadata,
+								matchScore: 1.0,
+								lockedFields,
+							});
 
-					// Artwork replacement and season sync write disjoint owners (the
-					// title's own artwork slots vs season/episode rows), so they run
-					// together instead of the season sync idling behind the artwork
-					// downloads. Both settle before any failure is reported.
-					const phases: Array<Promise<unknown>> = [
-						imageProcessingService.replaceProviderArtwork(metadataId, unlockedArtwork(providerMetadata, lockedFields)),
-					];
-					if (existing.type === "tv_show" && providerMetadata.seasons) {
-						phases.push(syncSeasonsAndEpisodes(metadataId, providerMetadata.seasons));
-					}
-					await settleRematchPhases(phases);
-				},
-				afterInvalidate: () => {
-					pluginEventBus.publish("metadata.saved", { metadataId });
-					sidecarSyncService.scheduleSync(metadataId);
-				},
-			},
-		);
-	});
+							// Artwork replacement and season sync write disjoint owners (the
+							// title's own artwork slots vs season/episode rows), so they run
+							// together instead of the season sync idling behind the artwork
+							// downloads. Both settle before any failure is reported.
+							const phases: Array<Promise<unknown>> = [
+								imageProcessingService.replaceProviderArtwork(metadataId, unlockedArtwork(providerMetadata, lockedFields)),
+							];
+							if (existing.type === "tv_show" && providerMetadata.seasons) {
+								phases.push(syncSeasonsAndEpisodes(metadataId, providerMetadata.seasons));
+							}
+							await settleRematchPhases(phases);
+						},
+						afterInvalidate: () => {
+							pluginEventBus.publish("metadata.saved", { metadataId });
+							sidecarSyncService.scheduleSync(metadataId);
+						},
+					},
+				);
+			}),
+	);
 }
 
 /** Waits for every phase, then rethrows: one failure as-is, two as one aggregate. */
@@ -120,19 +132,25 @@ export async function linkProvider<F extends string>(
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
 ): Promise<LocalMetadataCard<F>> {
-	return await runSafely(metadataLog, "linkProvider", async () => {
-		const existing = await metadataRepository.findByIdForRead(metadataId, { fields: "id,type,providers" });
-		assertFound(existing, "Metadata", metadataId);
+	// Holding the title's lease for the link write plus the refresh it triggers
+	// keeps both under one run; the inner refresh executes inline on the lease.
+	return await underRefreshLease(
+		metadataId,
+		async () =>
+			await runSafely(metadataLog, "linkProvider", async () => {
+				const existing = await metadataRepository.findByIdForRead(metadataId, { fields: "id,type,providers" });
+				assertFound(existing, "Metadata", metadataId);
 
-		return await updateLinkedProvider({ metadataId, existing, link: body }, query, context, {
-			resourceType: "metadata_link_provider",
-			persist: async (providerMetadata) => {
-				// awaits: sequential — the provider link is stored before the metadata is refreshed
-				await metadataPersistenceRepository.linkProvider(metadataId, existing.type, body.providerId, body.externalId);
-				await metadataRefreshService.refresh(metadataId, { prefetchedProviders: { [body.providerId]: providerMetadata } });
-			},
-		});
-	});
+				return await updateLinkedProvider({ metadataId, existing, link: body }, query, context, {
+					resourceType: "metadata_link_provider",
+					persist: async (providerMetadata) => {
+						// awaits: sequential — the provider link is stored before the metadata is refreshed
+						await metadataPersistenceRepository.linkProvider(metadataId, existing.type, body.providerId, body.externalId);
+						await metadataRefreshService.refresh(metadataId, { prefetchedProviders: { [body.providerId]: providerMetadata } });
+					},
+				});
+			}),
+	);
 }
 
 /**
