@@ -37,10 +37,14 @@ function assertValidArtifactCandidate(original: ArtifactCreationCandidate, candi
 }
 
 /**
- * Optional write gate, evaluated under the per-owner write lock with the
- * owner's resulting byte total. Policy stays with the caller: the plugin
- * adapter enforces the per-plugin quota, core generators enforce the core
- * artifacts budget — this service only stores and serves.
+ * Optional write gate, called with the owner's resulting byte total. For
+ * `write` it runs twice: an advisory pre-check before the plugin hooks,
+ * outside the per-owner write lock, and authoritatively under that lock
+ * before anything is stored. For `adoptStored` it runs once, under the lock.
+ * The gate must be an idempotent read — a gate that reserves space or counts
+ * calls would run twice for `write`. Policy stays with the caller: the
+ * plugin adapter enforces the per-plugin quota, core generators enforce the
+ * core artifacts budget — this service only stores and serves.
  */
 export interface ArtifactWriteOptions {
 	assertWithinQuota?:
