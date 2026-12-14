@@ -458,6 +458,8 @@ describe("readSeasonFolderNumber", () => {
 		["Season 3 Extras", 3],
 		["Sezon 1", 1],
 		["S1", 1],
+		["S1000", 1000],
+		["Season 12345", undefined],
 		["Specials", 0],
 		["Staffel 1", undefined],
 		["S01E01", undefined],

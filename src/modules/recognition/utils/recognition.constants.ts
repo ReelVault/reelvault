@@ -7,9 +7,11 @@ export const YEAR_TITLE_PATTERN = /^(?:19|20)\d{2}$/;
  * number captured) or `Specials` (season 0, no capture). The separators match
  * the rest of the parser. A directory named like a file marker (`S01E01`,
  * `S01x02`) is not a season folder: the number must be a complete run and must
- * not be followed by an `E`/`x` and another number.
+ * not be followed by an `E`/`x` and another number. The season number is
+ * capped at four digits, like the explicit `S` seasons in file names, so a
+ * longer digit run is scene noise rather than an absurd season number.
  */
-export const SEASON_FOLDER_PATTERN = /^(?:(?:Season|Sezon|S)[\s._-]*(\d+)(?!\d)(?![\s._-]*[ex]\d)|Specials$)/i;
+export const SEASON_FOLDER_PATTERN = /^(?:(?:Season|Sezon|S)[\s._-]*(\d{1,4})(?!\d)(?![\s._-]*[ex]\d)|Specials$)/i;
 
 /** Provider names every installation recognises with or without a matching plugin loaded. */
 export const CORE_PROVIDER_IDS = ["tmdb", "tvdb", "imdb", "anidb"] as const;
