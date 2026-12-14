@@ -329,7 +329,7 @@ export class WorkerSchedulerService {
 	}
 
 	/**
-	 * Runs every registered worker of a category one by one. A worker that
+	 * Runs every registered worker of a category side by side. A worker that
 	 * already has a pending/running manual task is skipped (per-worker dedupe),
 	 * so pressing "run category" twice never duplicates work.
 	 */
