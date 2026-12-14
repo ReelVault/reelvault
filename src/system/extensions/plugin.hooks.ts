@@ -15,6 +15,7 @@ import {
 	type UserRegistrationCandidate,
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
+import { runWithoutPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { deepFreeze } from "@/system/extensions/plugin.object.utils";
 import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -183,7 +184,15 @@ export class PluginHookBus {
 				}
 
 				try {
-					const result = await withTimeoutIfThenable(handler({ candidate: frozenInput }), this.timeoutMs, timeoutLabel);
+					// A hook handler is not the caller's plugin route: run it without
+					// that route's request context, so a hook of another plugin (or a
+					// detached continuation of this one) cannot read its capabilities.
+					const handlerCandidate = frozenInput;
+					const result = await withTimeoutIfThenable(
+						runWithoutPluginRequestContext(() => handler({ candidate: handlerCandidate })),
+						this.timeoutMs,
+						timeoutLabel,
+					);
 					if (result) {
 						transformed = result;
 						pendingClone = result !== frozenInput;

@@ -39,13 +39,15 @@ function parseSince(since: string | undefined): Date | undefined {
 }
 
 /**
- * The only profile a plugin may read: the one bound to its HTTP request. A job,
- * scheduled task or other background call has no request context and cannot read
- * history; such work must accumulate events into plugin storage instead.
+ * The only profile a plugin may read: the one bound to its own HTTP request.
+ * The context must belong to the calling plugin — a context left over from
+ * another plugin's route is not this plugin's request. A job, scheduled task
+ * or other background call has no request context and cannot read history;
+ * such work must accumulate events into plugin storage instead.
  */
-function scopedProfileId(requested: string | undefined): string {
+function scopedProfileId(pluginId: string, requested: string | undefined): string {
 	const context = currentPluginRequestContext();
-	if (!context || context.isPublic || !context.user.id || !context.profileId) {
+	if (!context || context.pluginId !== pluginId || context.isPublic || !context.user.id || !context.profileId) {
 		throw new DomainError("forbidden", "Plugin history requires a profile-bound request", {
 			code: "plugin.history_context_required",
 		});
@@ -78,8 +80,8 @@ export const pluginHistoryService = {
 	serviceName: "PluginHistoryService",
 	logger: createLogger("PluginHistoryService"),
 
-	async read(options: PluginHistoryReadOptions = {}): Promise<PluginHistoryEntry[]> {
-		const profileId = scopedProfileId(options.profileId);
+	async read(pluginId: string, options: PluginHistoryReadOptions = {}): Promise<PluginHistoryEntry[]> {
+		const profileId = scopedProfileId(pluginId, options.profileId);
 
 		const rows = await pluginHistoryData.findPage({
 			profileId,
@@ -91,8 +93,8 @@ export const pluginHistoryService = {
 		return rows.map((row) => toEntry(row));
 	},
 
-	async stats(options?: PluginHistoryStatsOptions): Promise<PluginHistoryStats> {
-		const profileId = scopedProfileId(options?.profileId);
+	async stats(pluginId: string, options?: PluginHistoryStatsOptions): Promise<PluginHistoryStats> {
+		const profileId = scopedProfileId(pluginId, options?.profileId);
 		const limit = PLUGIN_HISTORY_TOP_LIMIT;
 		const [totals, topMetadataIds, topGenres] = await Promise.all([
 			pluginHistoryData.findTotals(profileId),

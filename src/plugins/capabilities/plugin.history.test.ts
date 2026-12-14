@@ -25,8 +25,10 @@ const WATCHES = [
 	{ id: "play-new", metadataId: "meta-a", daysAgo: 1, position: 360, completed: true },
 ];
 
+const HISTORY_PLUGIN_ID = "org.reelvault.history";
+
 const HISTORY_CONTEXT: PluginRequestContext = {
-	pluginId: "org.reelvault.history",
+	pluginId: HISTORY_PLUGIN_ID,
 	user: { id: "user-1", role: "user" },
 	profileId: "profile-1",
 	isPublic: false,
@@ -46,7 +48,7 @@ const manifest: PluginManifest = {
 };
 const plugin: ReelVaultPlugin = { setup: async () => undefined };
 
-function registerHistoryRoute(handler: PluginHttpRoute["handler"], access?: "public" | "user"): void {
+function registerHistoryRoute(handler: PluginHttpRoute["handler"], access: "public" | "user" = "user"): void {
 	const runtime: PluginRuntime = {
 		manifest,
 		plugin,
@@ -123,8 +125,10 @@ describe("pluginHistoryService.read", () => {
 			updatedAt: new Date(),
 		});
 
-		const firstPage = await withRequestContext(() => pluginHistoryService.read({ profileId: "profile-1", limit: 2 }));
-		const secondPage = await withRequestContext(() => pluginHistoryService.read({ profileId: "profile-1", limit: 2, offset: 1 }));
+		const firstPage = await withRequestContext(() => pluginHistoryService.read(HISTORY_PLUGIN_ID, { profileId: "profile-1", limit: 2 }));
+		const secondPage = await withRequestContext(() =>
+			pluginHistoryService.read(HISTORY_PLUGIN_ID, { profileId: "profile-1", limit: 2, offset: 1 }),
+		);
 
 		expect(firstPage.map((entry) => entry.metadataId)).toEqual(["meta-a", "meta-b"]);
 		expect(firstPage[0]).toMatchObject({
@@ -143,13 +147,13 @@ describe("pluginHistoryService.read", () => {
 		await seedWatches();
 		const since = new Date(Date.now() - 6 * 86_400_000).toISOString();
 
-		const entries = await withRequestContext(() => pluginHistoryService.read({ profileId: "profile-1", since }));
+		const entries = await withRequestContext(() => pluginHistoryService.read(HISTORY_PLUGIN_ID, { profileId: "profile-1", since }));
 
 		expect(entries.map((entry) => entry.metadataId)).toEqual(["meta-a", "meta-b"]);
 	});
 
 	test("refuses a background call with no request context", async () => {
-		await expect(pluginHistoryService.read()).rejects.toMatchObject({
+		await expect(pluginHistoryService.read(HISTORY_PLUGIN_ID)).rejects.toMatchObject({
 			category: "forbidden",
 			code: "plugin.history_context_required",
 		});
@@ -157,14 +161,18 @@ describe("pluginHistoryService.read", () => {
 
 	test("refuses a request context without an authenticated caller", async () => {
 		await expect(
-			withRequestContext(() => pluginHistoryService.read({}), { user: { id: "", role: "public" }, profileId: undefined, isPublic: true }),
+			withRequestContext(() => pluginHistoryService.read(HISTORY_PLUGIN_ID, {}), {
+				user: { id: "", role: "public" },
+				profileId: undefined,
+				isPublic: true,
+			}),
 		).rejects.toMatchObject({ category: "forbidden", code: "plugin.history_context_required" });
 	});
 
 	test("refuses a different profile id", async () => {
 		await seedWatches();
 
-		await expect(withRequestContext(() => pluginHistoryService.read({ profileId: "profile-2" }))).rejects.toMatchObject({
+		await expect(withRequestContext(() => pluginHistoryService.read(HISTORY_PLUGIN_ID, { profileId: "profile-2" }))).rejects.toMatchObject({
 			category: "forbidden",
 			code: "plugin.history_profile_forbidden",
 		});
@@ -173,20 +181,20 @@ describe("pluginHistoryService.read", () => {
 	test("uses the request profile when the plugin omits it", async () => {
 		await seedWatches();
 
-		const entries = await withRequestContext(() => pluginHistoryService.read({}));
+		const entries = await withRequestContext(() => pluginHistoryService.read(HISTORY_PLUGIN_ID, {}));
 
 		expect(entries.map((entry) => entry.profileId)).toEqual(["profile-1", "profile-1", "profile-1"]);
 	});
 
 	test("rejects an invalid since timestamp", async () => {
 		await expect(
-			withRequestContext(() => pluginHistoryService.read({ profileId: "profile-1", since: "not-a-date" })),
+			withRequestContext(() => pluginHistoryService.read(HISTORY_PLUGIN_ID, { profileId: "profile-1", since: "not-a-date" })),
 		).rejects.toMatchObject({ category: "validation", code: "plugin.history.invalid_since" });
 	});
 
 	test("a plugin route reads its own profile history", async () => {
 		await seedWatches();
-		registerHistoryRoute(async () => ({ body: (await pluginHistoryService.read({})).map((entry) => entry.metadataId) }));
+		registerHistoryRoute(async () => ({ body: (await pluginHistoryService.read(ROUTE_PLUGIN_ID, {})).map((entry) => entry.metadataId) }));
 
 		const result = await pluginRouteDispatchService.dispatch({
 			pluginId: ROUTE_PLUGIN_ID,
@@ -202,7 +210,7 @@ describe("pluginHistoryService.read", () => {
 
 	test("a public route refuses history even with a profile on the request", async () => {
 		await seedWatches();
-		registerHistoryRoute(async () => ({ body: await pluginHistoryService.read({}) }), "public");
+		registerHistoryRoute(async () => ({ body: await pluginHistoryService.read(ROUTE_PLUGIN_ID, {}) }), "public");
 
 		await expect(
 			pluginRouteDispatchService.dispatch({
@@ -221,7 +229,7 @@ describe("pluginHistoryService.read paging defaults", () => {
 	test("returns the request profile's entries when read is called without options", async () => {
 		await seedWatches();
 
-		const entries = await withRequestContext(() => pluginHistoryService.read());
+		const entries = await withRequestContext(() => pluginHistoryService.read(HISTORY_PLUGIN_ID));
 
 		expect(entries.map((entry) => entry.metadataId)).toEqual(["meta-a", "meta-b", "meta-a"]);
 	});
@@ -242,7 +250,7 @@ describe("pluginHistoryService.read paging defaults", () => {
 			});
 		}
 
-		const entries = await withRequestContext(() => pluginHistoryService.read({ limit: Number.NaN }));
+		const entries = await withRequestContext(() => pluginHistoryService.read(HISTORY_PLUGIN_ID, { limit: Number.NaN }));
 
 		expect(entries).toHaveLength(100);
 	});
@@ -261,7 +269,7 @@ describe("pluginHistoryService.stats", () => {
 				{ metadataId: "meta-b", genreId: "genre-drama" },
 			]);
 
-		const stats = await withRequestContext(() => pluginHistoryService.stats({ profileId: "profile-1" }));
+		const stats = await withRequestContext(() => pluginHistoryService.stats(HISTORY_PLUGIN_ID, { profileId: "profile-1" }));
 
 		expect(stats.totalWatchTime).toBe(720);
 		expect(stats.completedCount).toBe(2);
@@ -276,7 +284,7 @@ describe("pluginHistoryService.stats", () => {
 	});
 
 	test("reports zeros for a profile with no history", async () => {
-		const stats = await withRequestContext(() => pluginHistoryService.stats({ profileId: "profile-2" }), {
+		const stats = await withRequestContext(() => pluginHistoryService.stats(HISTORY_PLUGIN_ID, { profileId: "profile-2" }), {
 			profileId: "profile-2",
 			user: { id: "user-2", role: "user" },
 		});
@@ -288,22 +296,39 @@ describe("pluginHistoryService.stats", () => {
 	});
 
 	test("refuses a different profile id for stats", async () => {
-		await expect(withRequestContext(() => pluginHistoryService.stats({ profileId: "profile-2" }))).rejects.toMatchObject({
-			category: "forbidden",
-			code: "plugin.history_profile_forbidden",
-		});
+		await expect(withRequestContext(() => pluginHistoryService.stats(HISTORY_PLUGIN_ID, { profileId: "profile-2" }))).rejects.toMatchObject(
+			{
+				category: "forbidden",
+				code: "plugin.history_profile_forbidden",
+			},
+		);
 	});
 
 	test("uses the request profile for stats when the plugin omits it", async () => {
 		await seedWatches();
 
-		const stats = await withRequestContext(() => pluginHistoryService.stats());
+		const stats = await withRequestContext(() => pluginHistoryService.stats(HISTORY_PLUGIN_ID));
 
 		expect(stats.totalWatchTime).toBe(720);
 	});
 
 	test("refuses a stats call with no request context", async () => {
-		await expect(pluginHistoryService.stats()).rejects.toMatchObject({
+		await expect(pluginHistoryService.stats(HISTORY_PLUGIN_ID)).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.history_context_required",
+		});
+	});
+});
+
+describe("pluginHistoryService plugin binding", () => {
+	test("refuses history when the request context belongs to another plugin", async () => {
+		await seedWatches();
+
+		await expect(withRequestContext(() => pluginHistoryService.read("org.reelvault.other-plugin", {}))).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.history_context_required",
+		});
+		await expect(withRequestContext(() => pluginHistoryService.stats("org.reelvault.other-plugin"))).rejects.toMatchObject({
 			category: "forbidden",
 			code: "plugin.history_context_required",
 		});

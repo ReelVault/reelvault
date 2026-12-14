@@ -37,6 +37,8 @@ the verdict.
 
 | 2026-12-14 | `src/modules/subtitles/extract/subtitle-extractor.service.test.ts` (per-file budget case) | the new empty/non-WebVTT promotion refusal rejected the case's `x`/`y` filler bodies, which carried no WebVTT header a real FFmpeg WebVTT output always writes | test bug: the size filler was shaped to the old headerless promotion | filler bodies now carry the `WEBVTT` header at the same sizes; every budget assertion unchanged |
 
+| 2026-12-14 | `src/plugins/capabilities/plugin.history.test.ts` (a plugin route reads its own profile history) | dispatch now fails closed on routes without a declared access level (admin), so the fixture's access-less route answered `Admin role required for this plugin route` to the signed-in `user` caller; reproduced on unmodified HEAD | test bug: the fixture registered a route with no access level, which the current contract refuses by design | the fixture declares `access: "user"` by default; every history assertion unchanged |
+
 ## Two-week window
 
 Started 2026-12-10. At the end: every row must carry a verdict, change-detector files are

@@ -72,12 +72,12 @@ function buildMetadataCapability(scope: PluginScopeApi): PluginHost["metadata"] 
  * context: the host only reads the profile bound to that request and refuses
  * any other profile id, even when the plugin declares the capability.
  */
-function buildHistoryCapability(scope: PluginScopeApi): PluginHost["history"] {
+function buildHistoryCapability(pluginId: string, scope: PluginScopeApi): PluginHost["history"] {
 	if (!scope.hasCapability("historyRead")) return undefined;
 
 	return {
-		read: async (options) => withCapability(scope, "historyRead", () => pluginHistoryService.read(options)),
-		stats: async (options) => withCapability(scope, "historyRead", () => pluginHistoryService.stats(options)),
+		read: async (options) => withCapability(scope, "historyRead", () => pluginHistoryService.read(pluginId, options)),
+		stats: async (options) => withCapability(scope, "historyRead", () => pluginHistoryService.stats(pluginId, options)),
 	};
 }
 
@@ -452,7 +452,7 @@ export function createPluginHost(
 		mediaWrite: buildMediaWriteCapability(pluginId, scope),
 		metadata: buildMetadataCapability(scope),
 		metadataWrite: buildMetadataWriteCapability(pluginId, scope),
-		history: buildHistoryCapability(scope),
+		history: buildHistoryCapability(pluginId, scope),
 		artifacts: buildArtifactsCapability(pluginId, scope),
 		ffmpeg: buildFfmpegCapability(scope),
 		providers: buildProvidersCapability(scope),

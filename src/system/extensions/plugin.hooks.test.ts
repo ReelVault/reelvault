@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { PluginHookRejection, rejectPluginHook } from "@reelvault/sdk/plugin";
+import {
+	currentPluginRequestContext,
+	type PluginRequestContext,
+	runWithPluginRequestContext,
+} from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { assertHookChangesAllowed, PluginHookBus } from "./plugin.hooks";
 
@@ -144,6 +149,28 @@ describe("plugin hook bus without transformations", () => {
 		bus.register("solo", "beforeMetadataSave", () => undefined);
 
 		await expect(bus.run("beforeMetadataSave", candidate)).resolves.toBe(candidate);
+	});
+
+	test("does not expose the caller's plugin request context to hook handlers", async () => {
+		const bus = new PluginHookBus();
+		const contextsSeen: Array<string | undefined> = [];
+		bus.register("other-plugin", "beforeMetadataSave", async () => {
+			await Promise.resolve();
+			contextsSeen.push(currentPluginRequestContext()?.pluginId);
+
+			return undefined;
+		});
+		const routeContext: PluginRequestContext = {
+			pluginId: "org.reelvault.route-a",
+			user: { id: "user-1", role: "user" },
+			profileId: "profile-1",
+			isPublic: false,
+		};
+
+		const result = await runWithPluginRequestContext(routeContext, () => bus.run("beforeMetadataSave", candidate));
+
+		expect(result).toEqual(candidate);
+		expect(contextsSeen).toEqual([undefined]);
 	});
 });
 

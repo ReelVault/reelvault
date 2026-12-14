@@ -1,6 +1,7 @@
 import { createPluginEventPayload, type PluginEventHandler, type PluginEventInput, type PluginEventName } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { runWithoutPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { detach, mapConcurrent, withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { PluginHandlerTable } from "./plugin-handler.registry";
@@ -86,8 +87,15 @@ export class PluginEventBus {
 		const [soleHandler] = handlers;
 		if (handlers.length === 1 && soleHandler !== undefined) {
 			try {
-				// Same erased dispatch and time-box as the pool path below.
-				const run: unknown = Reflect.apply(soleHandler, undefined, [payload]);
+				// Same erased dispatch and time-box as the pool path below. Handlers run
+				// without the publisher's plugin request context: an event handler is
+				// not the publishing plugin's route, and its detached continuations
+				// must not keep reading that route's request-bound capabilities.
+				const run: unknown = runWithoutPluginRequestContext(() => {
+					const applied: unknown = Reflect.apply(soleHandler, undefined, [payload]);
+
+					return applied;
+				});
 				await withTimeoutIfThenable(run, this.timeoutMs, `Plugin event ${event}`);
 			} catch (error) {
 				this.logger.error(`Plugin event handler failed: ${event}`, error);
@@ -99,7 +107,12 @@ export class PluginEventBus {
 			try {
 				// ErasedPluginHandler accepts `never`, so dispatch goes through the
 				// untyped apply channel and is re-boxed as unknown before awaiting.
-				const run: unknown = Reflect.apply(handler, undefined, [payload]);
+				// Like the sole-handler path: no plugin request context inside handlers.
+				const run: unknown = runWithoutPluginRequestContext(() => {
+					const applied: unknown = Reflect.apply(handler, undefined, [payload]);
+
+					return applied;
+				});
 				await withTimeoutIfThenable(run, this.timeoutMs, `Plugin event ${event}`);
 
 				return { status: "fulfilled" as const, value: undefined };

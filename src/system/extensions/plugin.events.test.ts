@@ -1,6 +1,18 @@
 import { describe, expect, it } from "bun:test";
+import {
+	currentPluginRequestContext,
+	type PluginRequestContext,
+	runWithPluginRequestContext,
+} from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { PluginEventBus } from "./plugin.events";
+
+const ROUTE_A_CONTEXT: PluginRequestContext = {
+	pluginId: "org.reelvault.route-a",
+	user: { id: "user-1", role: "user" },
+	profileId: "profile-1",
+	isPublic: false,
+};
 
 const flushPublish = () =>
 	new Promise<void>((resolve) => {
@@ -346,5 +358,51 @@ describe("plugin event bus publish with a subscriber", () => {
 		await flushPublish();
 
 		expect(received).toEqual(["file"]);
+	});
+});
+
+describe("plugin event bus request context", () => {
+	it("does not expose the publishing route's plugin request context to handlers", async () => {
+		const bus = new PluginEventBus();
+		const contextsSeen: Array<string | undefined> = [];
+
+		bus.on("route-a", "media.file.ready", async () => {
+			contextsSeen.push(currentPluginRequestContext()?.pluginId);
+			await flushPublish();
+			contextsSeen.push(currentPluginRequestContext()?.pluginId);
+		});
+		bus.on("route-b", "media.file.ready", () => {
+			contextsSeen.push(currentPluginRequestContext()?.pluginId);
+		});
+
+		const contextAfterEmit = await runWithPluginRequestContext(ROUTE_A_CONTEXT, async () => {
+			await bus.emit("media.file.ready", { libraryId: "library", mediaFileId: "file", metadataId: "metadata" });
+
+			return currentPluginRequestContext()?.pluginId;
+		});
+
+		expect(contextsSeen).toEqual([undefined, undefined, undefined]);
+		expect(contextAfterEmit).toBe("org.reelvault.route-a");
+	});
+
+	it("does not keep the publishing route's plugin request context in a detached handler after the route ended", async () => {
+		const bus = new PluginEventBus();
+		const contextsSeen: Array<string | undefined> = [];
+		let releaseGate: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			releaseGate = () => resolve();
+		});
+		bus.on("sole", "media.file.ready", async () => {
+			await gate;
+			contextsSeen.push(currentPluginRequestContext()?.pluginId);
+		});
+
+		runWithPluginRequestContext(ROUTE_A_CONTEXT, () => {
+			bus.publish("media.file.ready", { libraryId: "library", mediaFileId: "file", metadataId: "metadata" });
+		});
+		releaseGate();
+		await flushPublish();
+
+		expect(contextsSeen).toEqual([undefined]);
 	});
 });
