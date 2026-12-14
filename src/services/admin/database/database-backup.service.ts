@@ -35,10 +35,14 @@ import {
 /** The first 16 bytes of every SQLite 3 database file. */
 const SQLITE_HEADER = new TextEncoder().encode("SQLite format 3\0");
 
-/** Upload staging lives for seconds (the received file is already in memory); anything far older was abandoned by a dead process. */
-const ABANDONED_UPLOAD_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/**
+ * Upload staging lives for seconds (the received file is already in memory), and an SFTP verification download is
+ * bounded by its proportional transfer timeout; anything far older than a day was abandoned by a dead process.
+ */
+const ABANDONED_STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const UPLOAD_STAGING_PREFIX = ".upload-";
-const UPLOAD_STAGING_SUFFIX = ".tmp";
+const SFTP_VERIFICATION_PREFIX = ".rv-sftp-";
+const STAGING_SUFFIX = ".tmp";
 
 /** Backup file names keep their own format (`2026-11-19_11-37-00-000`); existing backups are named this way. */
 function backupTimestamp(now: Date): string {
@@ -318,13 +322,17 @@ class DatabaseBackupService {
 	}
 
 	/**
-	 * Removes upload staging files a dead process left behind. Best-effort: a
-	 * staging file that cannot be statted or removed is logged and skipped, and
-	 * a fresh one (a live upload) is never touched.
+	 * Removes staging files a dead process left behind: abandoned backup uploads and the SFTP verification
+	 * downloads (each a full database copy) an interrupted replication left in this folder. Best-effort: a
+	 * staging file that cannot be statted or removed is logged and skipped, and a fresh one (a live upload
+	 * or transfer) is never touched.
 	 */
-	private async sweepAbandonedUploadStaging(entries: readonly DirectoryEntry[]): Promise<void> {
+	private async sweepAbandonedStaging(entries: readonly DirectoryEntry[]): Promise<void> {
 		const stagingEntries = entries.filter(
-			(entry) => entry.isFile && entry.name.startsWith(UPLOAD_STAGING_PREFIX) && entry.name.endsWith(UPLOAD_STAGING_SUFFIX),
+			(entry) =>
+				entry.isFile &&
+				(entry.name.startsWith(UPLOAD_STAGING_PREFIX) || entry.name.startsWith(SFTP_VERIFICATION_PREFIX)) &&
+				entry.name.endsWith(STAGING_SUFFIX),
 		);
 		if (stagingEntries.length === 0) return;
 
@@ -333,22 +341,22 @@ class DatabaseBackupService {
 				const path = join(serverConfig.paths.backups, entry.name);
 				try {
 					const stats = await statWithTimeout(path);
-					if (Date.now() - stats.mtimeMs <= ABANDONED_UPLOAD_STAGING_MAX_AGE_MS) return;
+					if (Date.now() - stats.mtimeMs <= ABANDONED_STAGING_MAX_AGE_MS) return;
 
 					const deleted = await deleteFile(path);
 					if (deleted) {
-						this.logger.info("Removed abandoned backup upload staging file", { fileName: entry.name });
+						this.logger.info("Removed abandoned backup staging file", { fileName: entry.name });
 					} else {
-						this.logger.warn("Could not remove abandoned backup upload staging file", { fileName: entry.name });
+						this.logger.warn("Could not remove abandoned backup staging file", { fileName: entry.name });
 					}
 				} catch (error) {
 					if (isMissingFile(error)) return;
 
-					this.logger.warn("Failed to sweep abandoned backup upload staging file", { fileName: entry.name, error });
+					this.logger.warn("Failed to sweep abandoned backup staging file", { fileName: entry.name, error });
 				}
 			});
 		} catch (error) {
-			this.logger.warn("Failed to sweep abandoned backup upload staging files", { error });
+			this.logger.warn("Failed to sweep abandoned backup staging files", { error });
 		}
 	}
 
@@ -357,7 +365,7 @@ class DatabaseBackupService {
 		// awaits: sequential — the backups directory exists before it is read
 		await createDirectory(serverConfig.paths.backups);
 		const entries = await readDirectoryEntries(serverConfig.paths.backups);
-		await this.sweepAbandonedUploadStaging(entries);
+		await this.sweepAbandonedStaging(entries);
 		const sqliteEntries = entries.filter((entry) => entry.isFile && entry.name.endsWith(".sqlite"));
 		const files = await mapConcurrent(sqliteEntries, systemResourcesService.getIoConcurrency(), async (entry) => {
 			try {

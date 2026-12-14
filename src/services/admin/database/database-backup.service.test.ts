@@ -153,7 +153,7 @@ describe("DatabaseBackupService", () => {
 	});
 });
 
-describe("DatabaseBackupService abandoned upload staging", () => {
+describe("DatabaseBackupService abandoned staging", () => {
 	it("sweeps staging files older than a day during rotation and leaves fresh staging untouched", async () => {
 		const backupsDir = serverConfig.paths.backups;
 		await mkdir(backupsDir, { recursive: true });
@@ -174,6 +174,36 @@ describe("DatabaseBackupService abandoned upload staging", () => {
 		} finally {
 			await rm(freshStagingPath, { force: true });
 			await rm(oldStagingPath, { force: true });
+			if (backup) await databaseBackupService.deleteBackup(backup.fileName);
+		}
+	});
+
+	it("sweeps SFTP verification downloads older than a day during rotation and leaves a fresh one untouched", async () => {
+		const backupsDir = serverConfig.paths.backups;
+		await mkdir(backupsDir, { recursive: true });
+		const oldDownloadPath = join(
+			backupsDir,
+			".rv-sftp-reelvault_backup_2026-01-01_00-00-00-000.sqlite.123e4567-e89b-12d3-a456-426614174000.tmp",
+		);
+		const freshDownloadPath = join(
+			backupsDir,
+			".rv-sftp-reelvault_backup_2026-01-02_00-00-00-000.sqlite.123e4567-e89b-12d3-a456-426614174001.tmp",
+		);
+		await writeFile(oldDownloadPath, "abandoned verification download");
+		const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+		await utimes(oldDownloadPath, twoDaysAgo, twoDaysAgo);
+		await writeFile(freshDownloadPath, "live verification download");
+
+		let backup: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
+		try {
+			backup = await databaseBackupService.createBackup();
+
+			expect(backup.fileName).toMatch(BACKUP_NAME_PATTERN);
+			expect(existsSync(oldDownloadPath)).toBe(false);
+			expect(existsSync(freshDownloadPath)).toBe(true);
+		} finally {
+			await rm(freshDownloadPath, { force: true });
+			await rm(oldDownloadPath, { force: true });
 			if (backup) await databaseBackupService.deleteBackup(backup.fileName);
 		}
 	});
