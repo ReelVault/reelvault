@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
-import { walkLogFiles } from "@/services/admin/admin-logs/log-walker.utils";
+import { isActiveLogFile, walkLogFiles } from "@/services/admin/admin-logs/log-walker.utils";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
@@ -16,7 +16,6 @@ import { adminLogsLog } from "./admin-logs.logger";
 interface LogPurgeScope {
 	logsDir: string;
 	cutoffMs: number;
-	mainLogPath: string | null;
 	signal: AbortSignal | undefined;
 	dryRun: boolean;
 }
@@ -48,8 +47,7 @@ export async function purgeOldLogs(
 				return { scannedCount: 0, deletedCount: 0, freedBytes: 0, retentionDays: days };
 			}
 
-			const mainLogPath = serverConfig.paths.logFile ? resolve(serverConfig.paths.logFile) : null;
-			const stats = await cleanLogDirectory(logsDir, { logsDir, cutoffMs, mainLogPath, signal, dryRun });
+			const stats = await cleanLogDirectory(logsDir, { logsDir, cutoffMs, signal, dryRun });
 
 			if (!dryRun && context?.actorUserId && stats.deletedCount > 0) {
 				recordAuditSafe(
@@ -91,7 +89,7 @@ async function cleanLogDirectory(
 	currentDir: string,
 	scope: LogPurgeScope,
 ): Promise<{ scannedCount: number; deletedCount: number; freedBytes: number }> {
-	const { logsDir, cutoffMs, mainLogPath, signal, dryRun } = scope;
+	const { logsDir, cutoffMs, signal, dryRun } = scope;
 	let scannedCount = 0;
 	let deletedCount = 0;
 	let freedBytes = 0;
@@ -101,7 +99,7 @@ async function cleanLogDirectory(
 		signal,
 		onFile: async (fullPath) => {
 			scannedCount++;
-			const result = await purgeSingleLogFile(fullPath, cutoffMs, mainLogPath, dryRun);
+			const result = await purgeSingleLogFile(fullPath, cutoffMs, dryRun);
 			if (result.deleted) {
 				deletedCount++;
 				freedBytes += result.bytes;
@@ -113,19 +111,14 @@ async function cleanLogDirectory(
 	return { scannedCount, deletedCount, freedBytes };
 }
 
-async function purgeSingleLogFile(
-	fullPath: string,
-	cutoffMs: number,
-	mainLogPath: string | null,
-	dryRun = false,
-): Promise<{ deleted: boolean; bytes: number }> {
+async function purgeSingleLogFile(fullPath: string, cutoffMs: number, dryRun = false): Promise<{ deleted: boolean; bytes: number }> {
 	try {
 		const stats = await bunFile(fullPath).stat();
 		if (stats.mtime.getTime() >= cutoffMs) return { deleted: false, bytes: 0 };
 		if (dryRun) return { deleted: true, bytes: stats.size };
 
 		const resolvedPath = resolve(fullPath);
-		if (mainLogPath && resolvedPath === mainLogPath) {
+		if (isActiveLogFile(resolvedPath)) {
 			await truncate(resolvedPath, 0);
 		} else {
 			await bunFile(resolvedPath).delete();

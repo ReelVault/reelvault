@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, utimes } from "node:fs/promises";
+import { mkdtemp, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
@@ -11,9 +11,11 @@ import { adminLogsService } from "./admin-logs.service";
 describe("adminLogsService purgeOldLogs", () => {
 	let testLogsDir: string;
 	let originalLogsPath: string;
+	let originalDebugLogPath: string;
 
 	beforeEach(async () => {
 		originalLogsPath = serverConfig.paths.logs;
+		originalDebugLogPath = serverConfig.paths.debugLogFile;
 		testLogsDir = await mkdtemp(join(tmpdir(), "reelvault-admin-logs-test-"));
 		serverConfig.paths.logs = testLogsDir;
 		await createDirectory(join(testLogsDir, "ffmpeg"));
@@ -21,6 +23,7 @@ describe("adminLogsService purgeOldLogs", () => {
 
 	afterEach(async () => {
 		serverConfig.paths.logs = originalLogsPath;
+		serverConfig.paths.debugLogFile = originalDebugLogPath;
 		await removeTree(testLogsDir);
 	});
 
@@ -53,5 +56,20 @@ describe("adminLogsService purgeOldLogs", () => {
 		expect(result.retentionDays).toBe(7);
 		expect(await fileExists(recentLog)).toBe(true);
 		expect(await fileExists(oldLog)).toBe(false);
+	});
+
+	test("truncates an old active debug log instead of removing it", async () => {
+		const debugLog = join(testLogsDir, "debug.log");
+		serverConfig.paths.debugLogFile = debugLog;
+		await writeFile(debugLog, "debug logs");
+
+		const tenDaysAgo = daysAgo(10);
+		await utimes(debugLog, tenDaysAgo, tenDaysAgo);
+
+		const result = await adminLogsService.purgeOldLogs(7);
+
+		expect(result.deletedCount).toBe(1);
+		expect(await fileExists(debugLog)).toBe(true);
+		expect((await stat(debugLog)).size).toBe(0);
 	});
 });

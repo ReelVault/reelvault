@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFile, mkdtemp, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
@@ -41,6 +41,26 @@ describe("AdminService getLogs tail cache", () => {
 
 		const second = await adminLogsService.getLogs({ fileId: "reelvault.log", limit: 5 });
 		expect(second.data[0]).toMatchObject({ msg: "line-newest" });
+	});
+
+	test("parallel tail reads after an append return each appended line exactly once", async () => {
+		const first = await readLogTailLines("reelvault.log");
+		expect(first.lines).toHaveLength(20);
+
+		await appendFile(logPath, `${jsonLine("line-appended-a")}${jsonLine("line-appended-b")}`);
+
+		const entries = await Promise.all([
+			readLogTailLines("reelvault.log"),
+			readLogTailLines("reelvault.log"),
+			readLogTailLines("reelvault.log"),
+		]);
+
+		for (const entry of entries) {
+			expect(entry.lines.filter((line) => line.includes('"line-appended-a"'))).toHaveLength(1);
+			expect(entry.lines.filter((line) => line.includes('"line-appended-b"'))).toHaveLength(1);
+			expect(entry.lines).toHaveLength(22);
+		}
+		expect(entries[0]?.readOffset).toBe((await stat(logPath)).size);
 	});
 
 	test("shows only the new file after a log rotation truncates it", async () => {

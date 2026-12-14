@@ -4,7 +4,7 @@ import type { AdminLogFileInfo } from "@reelvault/sdk/common";
 import { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { walkLogFiles } from "@/services/admin/admin-logs/log-walker.utils";
+import { isActiveLogFile, walkLogFiles } from "@/services/admin/admin-logs/log-walker.utils";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { resolveConfinedPath } from "@/services/admin/filesystem/admin-files.utils";
@@ -156,7 +156,7 @@ export async function deleteLogFile(fileId: string, context?: AdminAuditContext)
 	const { filePath, filename } = resolveLogFilePath(fileId);
 	const realFilePath = await confinedLogRealPath(filePath, fileId);
 	try {
-		if (filename === "reelvault.log" && filePath === serverConfig.paths.logFile) {
+		if (isActiveLogFile(filePath)) {
 			await truncate(realFilePath, 0);
 		} else {
 			// awaits: sequential — the file is removed before its parent directory is checked for emptiness

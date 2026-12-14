@@ -13,7 +13,7 @@ const activeLog = join(logsDir, "reelvault.log");
 mockModuleWithRealExports("@/config/server/server.config", {
 	serverConfig: {
 		...serverConfig,
-		paths: { ...serverConfig.paths, logs: logsDir, logFile: activeLog },
+		paths: { ...serverConfig.paths, logs: logsDir, logFile: activeLog, debugLogFile: join(logsDir, "debug.log") },
 	},
 });
 mockModuleWithRealExports("@/config/system-resources.service", {
@@ -127,6 +127,13 @@ describe("deleteLogFile", () => {
 		await expect(deleteLogFile("reelvault.log")).resolves.toEqual({ success: true });
 
 		expect(await Bun.file(activeLog).text()).toBe("");
+	});
+
+	test("truncates the active debug log instead of removing it", async () => {
+		await expect(deleteLogFile("debug.log")).resolves.toEqual({ success: true });
+
+		expect(await Bun.file(join(logsDir, "debug.log")).exists()).toBe(true);
+		expect(await Bun.file(join(logsDir, "debug.log")).text()).toBe("");
 	});
 
 	test("deletes an archived log and removes its empty parent directory", async () => {

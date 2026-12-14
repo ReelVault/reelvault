@@ -1,6 +1,7 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Logger } from "@reelvault/sdk/common";
 import { file as bunFile } from "bun";
+import { serverConfig } from "@/config/server/server.config";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { type DirectoryEntry, readDirectoryEntries } from "@/utils/filesystem/directory.utils";
@@ -8,6 +9,17 @@ import { type DirectoryEntry, readDirectoryEntries } from "@/utils/filesystem/di
 export interface LogFileStats {
 	size: number;
 	mtime: Date;
+}
+
+/**
+ * Files held open by the logger's own streams (the main log and the debug log).
+ * Unlinking one would strand the stream's writes in an unlinked inode until the
+ * next rotation, so purge and delete truncate these instead.
+ */
+export function isActiveLogFile(filePath: string): boolean {
+	const resolvedPath = resolve(filePath);
+
+	return resolvedPath === resolve(serverConfig.paths.logFile) || resolvedPath === resolve(serverConfig.paths.debugLogFile);
 }
 
 /**

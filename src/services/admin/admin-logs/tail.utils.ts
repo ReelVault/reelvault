@@ -56,12 +56,28 @@ const logTailCache = new MemoryCache<LogTailEntry>({
 	name: "admin.logTail",
 });
 
+/** Tail reads in flight, per resolved file: parallel polls share one read so appended bytes are split into lines once. */
+const logTailReadsInFlight = new Map<string, Promise<LogTailEntry>>();
+
 /**
  * Serves the log tail from the cache when only bytes were appended since the last read: only the new bytes are
  * split into lines. A rotated, truncated or over-cap entry is rebuilt from the tail window.
  */
 export async function readLogTailLines(fileId?: string): Promise<LogTailEntry> {
 	const { filePath } = resolveLogFilePath(fileId);
+	const inFlight = logTailReadsInFlight.get(filePath);
+	if (inFlight) return inFlight;
+
+	const reading = readLogTailLinesUncoalesced(fileId, filePath);
+	logTailReadsInFlight.set(filePath, reading);
+	try {
+		return await reading;
+	} finally {
+		if (logTailReadsInFlight.get(filePath) === reading) logTailReadsInFlight.delete(filePath);
+	}
+}
+
+async function readLogTailLinesUncoalesced(fileId: string | undefined, filePath: string): Promise<LogTailEntry> {
 	try {
 		const stats = await statWithTimeout(filePath);
 		const cached = logTailCache.get(filePath);
