@@ -33,7 +33,7 @@ afterEach(async () => {
 });
 
 interface SeededCache {
-	readonly kept: string;
+	readonly kept: string[];
 	readonly orphans: string[];
 	readonly sizes: Map<string, number>;
 }
@@ -57,14 +57,20 @@ async function seedCaches(): Promise<SeededCache> {
 			streamIndex: 2,
 		});
 
-	const kept = join(serverConfig.paths.subtitles, `${prefix}-keep.vtt`);
+	const kept = [
+		join(serverConfig.paths.subtitles, `${prefix}-keep.vtt`),
+		// The referenced rendition in the sidecar folder beside the nested video.
+		join(libraryRoot, "Movie (2020)", ".reelvault-subtitles", `${prefix}-keep.vtt`),
+	];
 	const orphans = [
 		join(serverConfig.paths.subtitles, `${prefix}-legacy.vtt`),
 		join(serverConfig.paths.subtitles, "by-path", "ab", "hash", `${prefix}-path-keyed.vtt`),
 		join(libraryRoot, ".reelvault-subtitles", `${prefix}-sidecar.vtt`),
+		// An orphan in the sidecar folder beside the nested video, not at the library root.
+		join(libraryRoot, "Movie (2020)", ".reelvault-subtitles", `${prefix}-nested-sidecar.vtt`),
 	];
 	const sizes = new Map<string, number>();
-	for (const [index, path] of [kept, ...orphans].entries()) {
+	for (const [index, path] of [...kept, ...orphans].entries()) {
 		const content = `WEBVTT\n${"x".repeat(index)}\n`;
 		await writeCacheFile(path, content);
 		sizes.set(path, Buffer.byteLength(content));
@@ -81,8 +87,8 @@ test("a dry run lists every orphan cache file and removes nothing", async () => 
 	expect(result.orphanCandidates.toSorted()).toEqual([...orphans].toSorted());
 	expect(result.deletedCount).toBe(0);
 	expect(result.freedBytes).toBe(0);
-	expect(result.scannedCount).toBeGreaterThanOrEqual(orphans.length + 1);
-	for (const path of [kept, ...orphans]) expect(await Bun.file(path).exists()).toBe(true);
+	expect(result.scannedCount).toBeGreaterThanOrEqual(orphans.length + kept.length);
+	for (const path of [...kept, ...orphans]) expect(await Bun.file(path).exists()).toBe(true);
 });
 
 test("a real sweep deletes the orphan caches and leaves the referenced rendition", async () => {
@@ -92,7 +98,7 @@ test("a real sweep deletes the orphan caches and leaves the referenced rendition
 
 	expect(result.deletedCount).toBe(orphans.length);
 	expect(result.freedBytes).toBe(orphans.reduce((sum, path) => sum + (sizes.get(path) ?? 0), 0));
-	expect(await Bun.file(kept).exists()).toBe(true);
+	for (const path of kept) expect(await Bun.file(path).exists()).toBe(true);
 	for (const path of orphans) expect(await Bun.file(path).exists()).toBe(false);
 });
 

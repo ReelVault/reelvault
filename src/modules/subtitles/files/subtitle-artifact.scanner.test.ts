@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
 import { hasCachedSubtitleVtt, hasSidecarCachedSubtitleVtt, scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
-import { createSubtitleVttLocationResolver, subtitleVttPathFor } from "./subtitle-storage.utils";
+import { createSubtitleVttLocationResolver, subtitleSidecarDirectory, subtitleVttPathFor } from "./subtitle-storage.utils";
 
 let workDir = "";
 let subtitlesRoot = "";
@@ -45,7 +45,7 @@ describe("extracted subtitle artifact scan", () => {
 		await writeArtifact(sidecar);
 		await writeArtifact(uploaded);
 
-		const files = await scanSubtitleVttArtifacts(subtitlesRoot, [libraryRoot]);
+		const files = await scanSubtitleVttArtifacts(subtitlesRoot, [subtitleSidecarDirectory(mediaFilePath)]);
 
 		expect(files.map((file) => file.filePath).toSorted()).toEqual([legacy, pathKeyed, sidecar].toSorted());
 	});
@@ -61,16 +61,20 @@ describe("extracted subtitle artifact scan", () => {
 		expect(await hasCachedSubtitleVtt(subtitlesRoot, "missing", mediaFilePath)).toBeFalse();
 	});
 
-	test("the sidecar probe finds a nested sidecar the scan roots cannot cover", async () => {
+	test("the scan covers the nested sidecar folder it is handed, and the probe finds one it was not handed", async () => {
 		const nestedMediaPath = join(libraryRoot, "movies", "movie.mkv");
 		const sidecar = subtitleVttPathFor("sidecar", nestedMediaPath, "sidecar");
 		const pathKeyed = subtitleVttPathFor("global", nestedMediaPath, "global", subtitlesRoot);
 		await writeArtifact(sidecar);
 		await writeArtifact(pathKeyed);
 
-		// The scan sees only the central copy; the nested sidecar is invisible to it.
-		const files = await scanSubtitleVttArtifacts(subtitlesRoot, [libraryRoot]);
-		expect(files.map((file) => file.filePath)).toEqual([pathKeyed]);
+		// Handed only the library-root folder, the scan sees only the central copy.
+		const rootOnly = await scanSubtitleVttArtifacts(subtitlesRoot, [subtitleSidecarDirectory(join(libraryRoot, "movie.mkv"))]);
+		expect(rootOnly.map((file) => file.filePath)).toEqual([pathKeyed]);
+
+		// Handed the folder beside the nested video, the scan sees its sidecar too.
+		const withNested = await scanSubtitleVttArtifacts(subtitlesRoot, [subtitleSidecarDirectory(nestedMediaPath)]);
+		expect(withNested.map((file) => file.filePath).toSorted()).toEqual([pathKeyed, sidecar].toSorted());
 
 		expect(await hasSidecarCachedSubtitleVtt(sidecarLocation(nestedMediaPath, "sidecar"))).toBeTrue();
 		expect(await hasSidecarCachedSubtitleVtt(sidecarLocation(nestedMediaPath, "global"))).toBeFalse();
@@ -98,7 +102,7 @@ describe("extracted subtitle artifact scan", () => {
 		await writeArtifact(one);
 		await writeArtifact(two);
 
-		const files = await scanSubtitleVttArtifacts(subtitlesRoot, [libraryRoot], undefined, 14);
+		const files = await scanSubtitleVttArtifacts(subtitlesRoot, [], undefined, 14);
 
 		expect(files.map((file) => file.filePath).toSorted()).toEqual([one, two].toSorted());
 		expect(files.map((file) => file.size)).toEqual([7, 7]);
@@ -107,7 +111,7 @@ describe("extracted subtitle artifact scan", () => {
 	test("stops returning artifacts once the scan cap is reached", async () => {
 		for (const name of ["one.vtt", "two.vtt", "three.vtt", "four.vtt", "five.vtt"]) await writeArtifact(join(subtitlesRoot, name));
 
-		const files = await scanSubtitleVttArtifacts(subtitlesRoot, [libraryRoot], undefined, 14);
+		const files = await scanSubtitleVttArtifacts(subtitlesRoot, [], undefined, 14);
 
 		expect(files).toHaveLength(2);
 		expect(files.map((file) => file.size)).toEqual([7, 7]);

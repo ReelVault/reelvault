@@ -1,15 +1,18 @@
+import { join, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { chunk } from "@/utils/array/array.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { deleteFile } from "@/utils/filesystem/file.utils";
-import { getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
+import { getFileNameWithoutExt, isSubpath } from "@/utils/filesystem/path.utils";
 import { scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
+import { SUBTITLE_SIDECAR_DIR, subtitleSidecarDirectory } from "./subtitle-storage.utils";
 
 /** An extraction that is still running while the sweep walks the directory is younger than this. */
 export const SUBTITLE_ORPHAN_MIN_AGE_MS = 10 * MINUTE;
@@ -53,6 +56,34 @@ async function findReferencedSubtitleIds(subtitleIds: readonly string[], signal:
 }
 
 /**
+ * Every sidecar cache folder the orphan sweep and the pre-extraction budget
+ * must count: the folder at each active library root, plus the folder beside
+ * every indexed media file under an active path — a video in a subfolder
+ * keeps its renditions there, not at the library root. Media rows stream
+ * page by page, so a large library never materializes as one list.
+ */
+export async function findSubtitleSidecarDirectories(signal?: AbortSignal): Promise<string[]> {
+	const libraryPaths = await librariesRepository.findActiveLibraryPaths();
+	const directories = new Set<string>();
+	for (const { path } of libraryPaths) {
+		directories.add(join(resolve(path), SUBTITLE_SIDECAR_DIR));
+	}
+	if (libraryPaths.length === 0) return [...directories];
+
+	const activePaths = libraryPaths.map(({ path }) => path);
+	await mediaRepository.scanAllStoragePaths((rows) => {
+		throwIfAborted(signal);
+		for (const row of rows) {
+			if (!activePaths.some((path) => isSubpath(row.filePath, path))) continue;
+
+			directories.add(subtitleSidecarDirectory(row.filePath));
+		}
+	});
+
+	return [...directories];
+}
+
+/**
  * Extracted `<subtitleId>.vtt` renditions are deleted together with their row;
  * a crash between the write and the database change (or a restored database)
  * can leave files with no row forever. The sweep covers the central and the
@@ -62,12 +93,7 @@ async function findReferencedSubtitleIds(subtitleIds: readonly string[], signal:
 export async function cleanupOrphanSubtitleCaches(options: SubtitleCacheCleanupOptions = {}): Promise<SubtitleCacheCleanupResult> {
 	const { dryRun = false, minAgeMs = SUBTITLE_ORPHAN_MIN_AGE_MS, signal } = options;
 	throwIfAborted(signal);
-	const libraryPaths = await librariesRepository.findActiveLibraryPaths();
-	const files = await scanSubtitleVttArtifacts(
-		serverConfig.paths.subtitles,
-		libraryPaths.map((libraryPath) => libraryPath.path),
-		signal,
-	);
+	const files = await scanSubtitleVttArtifacts(serverConfig.paths.subtitles, await findSubtitleSidecarDirectories(signal), signal);
 	if (files.length === 0) return { scannedCount: 0, deletedCount: 0, freedBytes: 0, orphanCandidates: [] };
 
 	// Only a file old enough to be an orphan is looked up, and only by its own id: loading every

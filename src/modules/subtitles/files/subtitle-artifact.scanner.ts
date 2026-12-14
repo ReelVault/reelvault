@@ -1,8 +1,10 @@
 import { join, resolve } from "node:path";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { directoryExists, type ScannedFileEntry, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
 import { boundedFileExists } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
-import { SUBTITLE_GLOBAL_DIR, SUBTITLE_SIDECAR_DIR, type SubtitleVttLocation, subtitleVttLocations } from "./subtitle-storage.utils";
+import { SUBTITLE_GLOBAL_DIR, type SubtitleVttLocation, subtitleVttLocations } from "./subtitle-storage.utils";
 
 interface SubtitleVttScanRoot {
 	readonly root: string;
@@ -12,15 +14,25 @@ interface SubtitleVttScanRoot {
 /**
  * The bounded roots an extracted rendition can live under. The central tree is
  * three levels deep (`<2>/<sha256>/<id>.vtt`); the legacy flat files and the
- * sidecar folders are one level deep. Uploaded subtitles under their own tree
- * are deliberately not scanned — they are referenced by a row's source path.
+ * sidecar folders are one level deep. The sidecar folders are handed in by
+ * the caller — the folder at each library root and the folder beside every
+ * indexed media file — because a video in a subfolder keeps its renditions
+ * in its own folder, which a library-root scan cannot reach. Uploaded
+ * subtitles under their own tree are deliberately not scanned — they are
+ * referenced by a row's source path.
  */
-function subtitleVttScanRoots(subtitlesRoot: string, libraryPaths: readonly string[]): SubtitleVttScanRoot[] {
-	return [
+function subtitleVttScanRoots(subtitlesRoot: string, sidecarDirectories: readonly string[]): SubtitleVttScanRoot[] {
+	const roots: SubtitleVttScanRoot[] = [
 		{ root: subtitlesRoot, maxDepth: 1 },
 		{ root: join(subtitlesRoot, SUBTITLE_GLOBAL_DIR), maxDepth: 3 },
-		...libraryPaths.map((libraryPath) => ({ root: join(resolve(libraryPath), SUBTITLE_SIDECAR_DIR), maxDepth: 1 })),
+		...sidecarDirectories.map((directory) => ({ root: resolve(directory), maxDepth: 1 })),
 	];
+	const byRoot = new Map<string, SubtitleVttScanRoot>();
+	for (const scanRoot of roots) {
+		if (!byRoot.has(scanRoot.root)) byRoot.set(scanRoot.root, scanRoot);
+	}
+
+	return [...byRoot.values()];
 }
 
 /**
@@ -32,18 +44,23 @@ function subtitleVttScanRoots(subtitlesRoot: string, libraryPaths: readonly stri
  */
 export async function scanSubtitleVttArtifacts(
 	subtitlesRoot: string,
-	libraryPaths: readonly string[],
+	sidecarDirectories: readonly string[],
 	signal?: AbortSignal,
 	maxBytes?: number,
 ): Promise<ScannedFileEntry[]> {
-	const roots = subtitleVttScanRoots(subtitlesRoot, libraryPaths);
+	const roots = subtitleVttScanRoots(subtitlesRoot, sidecarDirectories);
 	if (maxBytes === undefined) {
-		const scans = await Promise.all(
-			roots.map(async ({ root, maxDepth }) => {
+		// One folder per indexed media file can mean thousands of roots; the
+		// existence probes run at IO concurrency, never all at once.
+		const scans = await mapConcurrent(
+			roots,
+			systemResourcesService.getIoConcurrency(),
+			async ({ root, maxDepth }) => {
 				if (!(await directoryExists(root))) return [];
 
 				return await scanFilesWithStats(root, [".vtt"], maxDepth, signal);
-			}),
+			},
+			signal,
 		);
 		const byPath = new Map<string, ScannedFileEntry>();
 		for (const scan of scans) {
@@ -95,9 +112,11 @@ export async function hasCachedSubtitleVtt(subtitlesRoot: string, subtitleId: st
 
 /**
  * Whether the sidecar folder beside the video holds this rendition. The scan
- * roots only cover sidecars at a library root, so pre-extraction probes this
- * one location directly for videos in subfolders. The caller passes the
- * already-resolved sidecar location instead of paying to recompute it here.
+ * covers the sidecar folders it is handed, built from the indexed media
+ * files; a video whose folder was not handed to the scan (no media row yet,
+ * or a shorter root list) still needs this one-location probe. The caller
+ * passes the already-resolved sidecar location instead of paying to
+ * recompute it here.
  */
 export async function hasSidecarCachedSubtitleVtt(sidecarLocation: SubtitleVttLocation): Promise<boolean> {
 	return isSubpath(sidecarLocation.path, sidecarLocation.root) && (await boundedFileExists(sidecarLocation.path));

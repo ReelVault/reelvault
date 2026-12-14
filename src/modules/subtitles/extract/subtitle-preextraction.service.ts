@@ -58,10 +58,10 @@ export interface SubtitlePreExtractionDependencies {
 	vttLocationsFor: (mediaFilePath: string) => VttLocationsResolver;
 	/**
 	 * Probe for the sidecar location only, handed the location the resolver
-	 * already computed. The scan roots cover the legacy and central
-	 * locations (and sidecars at a library root) exactly, but not a sidecar
-	 * folder beside a video in a subfolder, so a scan miss still needs this
-	 * one bounded exists probe.
+	 * already computed. The scan covers the legacy and central locations and
+	 * the sidecar folders built from the indexed media files; a video whose
+	 * folder was not handed to the scan still needs this one bounded exists
+	 * probe after a scan miss.
 	 */
 	hasSidecarCachedVtt: (sidecarLocation: VttLocation) => Promise<boolean>;
 	extract: (subtitleId: string, mediaFilePath: string, streamIndex: number, signal?: AbortSignal) => Promise<unknown>;

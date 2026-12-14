@@ -8,8 +8,8 @@ import {
 	VTT_BUDGET_BYTES,
 } from "@/modules/subtitles/extract/subtitle-preextraction.service";
 import { hasSidecarCachedSubtitleVtt, scanSubtitleVttArtifacts } from "@/modules/subtitles/files/subtitle-artifact.scanner";
+import { findSubtitleSidecarDirectories } from "@/modules/subtitles/files/subtitle-cache-cleanup.service";
 import { createSubtitleVttLocationResolver } from "@/modules/subtitles/files/subtitle-storage.utils";
-import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 import { workerService } from "@/workers/worker.service";
@@ -17,12 +17,11 @@ import { workerService } from "@/workers/worker.service";
 const defaultDependencies: SubtitlePreExtractionDependencies = {
 	findCandidates: async (limit, offset) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
 	scanCachedVtt: async () => {
-		const libraryPaths = await librariesRepository.findActiveLibraryPaths();
 		// Capped at the pass budget: reaching it skips the pass, so stat-ing
 		// the remaining roots would only price a scan nobody reads.
 		const files = await scanSubtitleVttArtifacts(
 			serverConfig.paths.subtitles,
-			libraryPaths.map((libraryPath) => libraryPath.path),
+			await findSubtitleSidecarDirectories(),
 			undefined,
 			VTT_BUDGET_BYTES,
 		);
