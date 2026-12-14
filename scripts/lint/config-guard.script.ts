@@ -16,6 +16,9 @@
  *    — an ignore list is where dead code goes to hide;
  *  - no `@public` tags — knip reports unused exports, and `@public` would
  *    silence that;
+ *  - no literal `excluded.<column>` references in SQL templates — an upsert
+ *    that names the proposed row by hand breaks silently when the schema
+ *    renames the column, so the reference is built from the schema instead;
  *  - the TypeScript strictness flags stay on;
  *  - the rules the quality contract depends on keep their severity, in the
  *    root rule map and in every scoped override;
@@ -302,6 +305,34 @@ function scanFileForSuppressions(file: string, content: string): Finding[] {
  * whole content (an import list may span lines); whole-module and dynamic
  * imports are single-line forms and are checked per line.
  */
+/** One template literal, from its opening backtick to the next one. */
+const TEMPLATE_LITERAL = /`[^`]*`/g;
+
+/** A hand-written reference to the proposed row of an upsert, inside a template. */
+const EXCLUDED_LITERAL_REFERENCE = /excluded\.[A-Za-z_][\w$]*/g;
+
+/**
+ * Literal `excluded.<column>` references inside template literals. The one
+ * sanctioned form interpolates the schema column's identifier, so after the
+ * dot comes `$`, never a letter; a variable named `excluded` outside a
+ * template is not a column reference and is not reported.
+ */
+export function scanFileForExcludedLiterals(file: string, content: string): Finding[] {
+	const findings: Finding[] = [];
+
+	for (const template of content.matchAll(TEMPLATE_LITERAL)) {
+		for (const reference of template[0].matchAll(EXCLUDED_LITERAL_REFERENCE)) {
+			const lineNumber = content.slice(0, template.index + reference.index).split("\n").length;
+			findings.push({
+				file: `${file}:${lineNumber}`,
+				problem: `literal excluded column reference (${reference[0]}) — build it from the schema with excludedColumn()`,
+			});
+		}
+	}
+
+	return findings;
+}
+
 export function scanFileForHostResources(file: string, content: string): Finding[] {
 	const findings: Finding[] = [];
 
@@ -724,6 +755,7 @@ async function main(): Promise<void> {
 		if (file === GUARD_SCRIPT_PATH) continue;
 		const content = await readFile(file, "utf8");
 		findings.push(...scanFileForSuppressions(file, content));
+		findings.push(...scanFileForExcludedLiterals(file, content));
 		findings.push(...checkRepositoryBoundaries(file, content));
 		if (!mayReadHost(file)) findings.push(...scanFileForHostResources(file, content));
 	}
@@ -738,7 +770,7 @@ async function main(): Promise<void> {
 
 	if (findings.length === 0) {
 		console.log(
-			"Config guard: no suppression comments, no environment-gated test skips, no host resource reads, no new ignore entries, strict TypeScript flags intact, grit plugins registered, contract rules enabled.",
+			"Config guard: no suppression comments, no environment-gated test skips, no host resource reads, no literal excluded column references, no new ignore entries, strict TypeScript flags intact, grit plugins registered, contract rules enabled.",
 		);
 		return;
 	}
