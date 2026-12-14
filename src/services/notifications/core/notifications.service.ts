@@ -13,24 +13,25 @@ import {
 	hasNotificationChannels,
 	type NotificationChannelFailure,
 } from "@/plugins/runtime/notification-channel.registry";
+import {
+	type NotificationDeliveryInsert,
+	notificationDeliveriesRepository,
+} from "@/repositories/notifications/notification-deliveries.repository";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
-import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
+import { notificationCoalescer, summarizeCoalescedItems } from "@/services/notifications/coalescer/notification-coalescer.service";
 import type { CoalesceItem } from "@/services/notifications/coalescer/notification-coalescer.types";
+import { decideDeliveryAction, readNotificationDeliverySettings } from "@/services/notifications/delivery/notification-delivery.policy";
 import {
-	type BufferedNotification,
-	type DigestNotification,
-	NotificationDeliveryBuffer,
-} from "@/services/notifications/delivery/notification-delivery.buffer";
-import {
-	type DeliveryDecision,
-	decideDeliveryAction,
-	readNotificationDeliverySettings,
-} from "@/services/notifications/delivery/notification-delivery.policy";
+	buildDeliveriesForEvent,
+	buildDeliveryRows,
+	loadPushTargetsForRecipient,
+	NotificationDeliveryWorker,
+} from "@/services/notifications/delivery/notification-delivery.worker";
 import {
 	collectRecipients,
 	createForRecipientsFanout,
@@ -38,9 +39,8 @@ import {
 	type FanoutRecipient,
 	pluginNotificationQuotaError,
 } from "@/services/notifications/delivery/notification-fanout.service";
-import { dispatchWebhookCatching } from "@/services/notifications/delivery/notification-webhook.service";
-import { assertPluginNotificationType, categoryForNotification } from "@/services/notifications/preferences/notification-categories.policy";
-import { dispatchPushCatching, type PushDeliveryBatch } from "@/services/notifications/push/push-delivery.service";
+import { webhookRoutedForType } from "@/services/notifications/delivery/notification-webhook.service";
+import { assertPluginNotificationType } from "@/services/notifications/preferences/notification-categories.policy";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { detach } from "@/utils/async/promise.utils";
 import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/cache/response-body.cache";
@@ -49,6 +49,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { runBeforeNotificationCreate } from "./notification-create.hooks";
 import {
+	type BufferedNotification,
 	episodeLabel,
 	type NotificationEvent,
 	newEpisodeNotification,
@@ -60,37 +61,40 @@ import { unreadCountCache, unreadCountKey } from "./unread-count.cache";
 
 export type { NotificationEvent } from "./notification-event.utils";
 
+const DIGEST_NOTIFICATION_CODE = "notification.digest";
+const DIGEST_NOTIFICATION_TITLE = "notification.digest";
+
 class NotificationsService {
 	readonly serviceName = "NotificationsService";
 	readonly logger = createLogger("NotificationsService");
 
-	private readonly deliveryBuffer: NotificationDeliveryBuffer;
-	/** Buffered deliveries still running, so shutdown can wait for the ones it triggers. */
-	private readonly pendingDeliveries = new Set<Promise<void>>();
+	private readonly deliveryWorker: NotificationDeliveryWorker;
 
 	constructor() {
-		this.deliveryBuffer = new NotificationDeliveryBuffer(
-			(digest) => detach(this.deliver(this.publishDigest(digest), "Could not deliver a notification digest")),
-			(items) => detach(this.deliver(this.deliverQueuedItems(items), "Could not deliver queued notifications")),
-		);
+		this.deliveryWorker = new NotificationDeliveryWorker({
+			publishDigestGroup: (items, deliveryIds) => this.publishDigestGroup(items, deliveryIds),
+			publishQueuedItems: (items, deliveryIds) => this.publishQueuedItems(items, deliveryIds),
+		});
 	}
 
-	/** Delivers the digests and quiet-hours items still waiting in memory, and resolves once those deliveries settle. */
-	async flushPendingDeliveries(): Promise<void> {
-		this.deliveryBuffer.flushAll();
-		await Promise.allSettled(this.pendingDeliveries);
+	/** Starts the durable outbox poller; boot calls it once the database and plugins are ready. */
+	startNotificationDeliveries(): void {
+		this.deliveryWorker.start();
 	}
 
-	/** Keeps a buffered delivery in `pendingDeliveries` until it settles, logging a failure instead of rejecting. */
-	private async deliver(work: Promise<void>, failure: string): Promise<void> {
-		this.pendingDeliveries.add(work);
-		try {
-			await work;
-		} catch (error) {
-			this.logger.warn(failure, { error });
-		} finally {
-			this.pendingDeliveries.delete(work);
-		}
+	/** Stops the poller and waits for the drain in flight; rows not yet sent stay pending for the next start. */
+	async stopNotificationDeliveries(): Promise<void> {
+		await this.deliveryWorker.stop();
+	}
+
+	/** Drains every delivery due at `now`; the poller calls this on its interval, tests call it with a later instant. */
+	async drainPendingDeliveries(now: Date = new Date()): Promise<void> {
+		await this.deliveryWorker.drainDue(now);
+	}
+
+	/** Returns every parked failed delivery to pending with a fresh attempt budget and drains what is due. */
+	async replayFailedDeliveries(now: Date = new Date()): Promise<number> {
+		return await this.deliveryWorker.replayFailed(now);
 	}
 
 	/** Stores one notification; returns its id, or `null` when a plugin muted it before it was stored. */
@@ -111,18 +115,8 @@ class NotificationsService {
 				throw pluginNotificationQuotaError(sourcePluginId);
 			}
 
-			const id = await notificationsRepository.create({
-				userId: notification.userId,
-				profileId: notification.profileId ?? null,
-				type: notification.type,
-				title: candidate.title,
-				message: candidate.message ?? null,
-				data: candidate.data ?? {},
-				link: notification.link ?? null,
-				sourcePluginId,
-			});
-
-			this.invalidateFor(notification.userId, notification.profileId ?? undefined);
+			const now = new Date();
+			const id = Bun.randomUUIDv7();
 			const event: NotificationEvent = {
 				id,
 				userId: notification.userId,
@@ -134,103 +128,136 @@ class NotificationsService {
 				link: notification.link ?? null,
 				sourcePluginId,
 			};
+			const muted = await this.mutedTypesFor(notification.profileId);
+			const decision = decideDeliveryAction({
+				type: notification.type,
+				sourcePluginId,
+				mutedTypes: muted,
+				settings: readNotificationDeliverySettings(),
+				now,
+			});
+			const deliveries = await buildDeliveriesForEvent({ event, decision, mutedTypes: muted, now });
 
-			await this.publishWithPolicy(event, sourcePluginId);
+			await notificationsRepository.createWithDeliveries(
+				{
+					id,
+					userId: notification.userId,
+					profileId: notification.profileId ?? null,
+					type: notification.type,
+					title: candidate.title,
+					message: candidate.message ?? null,
+					data: candidate.data ?? {},
+					link: notification.link ?? null,
+					sourcePluginId,
+				},
+				deliveries,
+			);
+
+			this.invalidateFor(notification.userId, notification.profileId ?? undefined);
+			if (decision.action === "deliver") {
+				this.emitLive(event, muted);
+				this.deliveryWorker.nudge();
+			}
 
 			return id;
 		});
 	}
 
-	/** Applies the opt-out, digest-window and quiet-hours policy before any live delivery. */
-	private async publishWithPolicy(event: NotificationEvent, sourcePluginId?: string | null): Promise<void> {
-		const muted = await this.mutedTypesFor(event.profileId);
-		const decision = decideDeliveryAction({
-			type: event.type,
-			sourcePluginId,
-			mutedTypes: muted,
-			settings: readNotificationDeliverySettings(),
-			now: new Date(),
-		});
-		if (decision.action === "drop") return;
-		if (decision.action === "deliver") {
-			this.deliverNow(event, muted);
+	/** Live delivery of a stored notification: plugin listeners, external channels and the realtime socket. */
+	private emitLive(event: NotificationEvent, mutedTypes: readonly string[]): void {
+		this.emitNotificationCreated(event);
+		this.sendRealtimeCreated(event, toRealtimePayload(event), mutedTypes);
+	}
+
+	/** Creates the coalesced digest notification and retires its window rows in the same transaction. */
+	private async publishDigestGroup(items: readonly BufferedNotification[], deliveryIds: readonly string[]): Promise<void> {
+		const [first] = items;
+		if (!first) {
+			await notificationDeliveriesRepository.complete(deliveryIds, new Date());
 
 			return;
 		}
 
-		this.enqueueDelayed(event, sourcePluginId, decision);
-	}
-
-	private enqueueDelayed(event: NotificationEvent, sourcePluginId: string | null | undefined, decision: DeliveryDecision): void {
-		const item: BufferedNotification = {
-			id: event.id,
-			userId: event.userId,
-			...(event.profileId === undefined ? {} : { profileId: event.profileId }),
-			category: categoryForNotification(event.type, sourcePluginId),
-			type: event.type,
-			title: event.title,
-			message: event.message,
-			link: event.link,
-			data: event.data,
-			...(sourcePluginId === undefined ? {} : { sourcePluginId }),
-			itemKey: event.id,
-			label: event.title,
-		};
-		this.deliveryBuffer.enqueue(item, decision, new Date());
-	}
-
-	/**
-	 * Immediate delivery: plugins, external channels and the realtime socket all see the same event. Push follows the
-	 * realtime rule: a type the profile muted reaches neither. A fan-out passes its batch instead of its targets:
-	 * it queues the push after this returns and flushes the batch when its loop ends, so push is skipped here.
-	 */
-	private deliverNow(event: NotificationEvent, mutedTypes: readonly string[], pushBatch?: PushDeliveryBatch): void {
-		this.emitNotificationCreated(event);
-		this.sendRealtimeCreated(event, toRealtimePayload(event), mutedTypes);
-		if (!(pushBatch || mutedTypes.includes(event.type))) dispatchPushCatching(event);
-	}
-
-	/** Creates the coalesced digest row and publishes it without re-entering the policy. */
-	private async publishDigest(digest: DigestNotification): Promise<void> {
-		const id = await notificationsRepository.create({
-			userId: digest.userId,
-			profileId: digest.profileId ?? null,
-			type: digest.type,
-			title: digest.title,
-			message: null,
-			data: digest.data,
-			link: digest.link,
-			sourcePluginId: null,
-		});
-		this.invalidateFor(digest.userId, digest.profileId);
-
+		const summary = summarizeCoalescedItems(items);
+		const now = new Date();
+		const muted = await this.mutedTypesFor(first.profileId);
 		const event: NotificationEvent = {
-			id,
-			userId: digest.userId,
-			profileId: digest.profileId,
-			type: digest.type,
-			title: digest.title,
+			id: Bun.randomUUIDv7(),
+			userId: first.userId,
+			profileId: first.profileId,
+			type: "notification_digest",
+			title: DIGEST_NOTIFICATION_TITLE,
 			message: null,
-			link: digest.link,
-			data: digest.data,
+			link: first.link,
+			data: {
+				code: DIGEST_NOTIFICATION_CODE,
+				category: first.category,
+				count: summary.count,
+				counts: summary.counts,
+				sample: summary.sample,
+			},
 			sourcePluginId: null,
 		};
-		this.deliverNow(event, await this.mutedTypesFor(digest.profileId));
+		const deliveries = await buildDeliveriesForEvent({ event, decision: { action: "deliver", delayMs: 0 }, mutedTypes: muted, now });
+
+		await notificationsRepository.createWithDeliveries(
+			{
+				id: event.id,
+				userId: first.userId,
+				profileId: first.profileId ?? null,
+				type: event.type,
+				title: event.title,
+				message: null,
+				data: event.data,
+				link: event.link,
+				sourcePluginId: null,
+			},
+			deliveries,
+			deliveryIds,
+		);
+
+		this.invalidateFor(first.userId, first.profileId);
+		try {
+			this.emitLive(event, muted);
+		} catch (error) {
+			this.logger.warn("Could not deliver a notification digest", { error });
+		}
 	}
 
 	/**
 	 * Quiet-hours items kept for later, delivered as their original notifications. One window shares one
-	 * user/profile/category key, so the muted types are read once for the whole window. The buffer's flush
-	 * is synchronous, so this read starts in the same segment in which the old per-item reads all started:
-	 * no preference write can interleave between them, and a hit (or one shared in-flight load on a miss)
-	 * gives every item the same snapshot either way.
+	 * user/profile/category key, so the muted types and push devices are read once for the whole window, and
+	 * the external rows are queued in one transaction that also retires the window rows.
 	 */
-	private async deliverQueuedItems(items: readonly BufferedNotification[]): Promise<void> {
-		// An empty window reads no profile and delivers nothing.
-		const mutedTypes = await this.mutedTypesFor(items[0]?.profileId);
+	private async publishQueuedItems(items: readonly BufferedNotification[], deliveryIds: readonly string[]): Promise<void> {
+		const [first] = items;
+		if (!first) {
+			await notificationDeliveriesRepository.complete(deliveryIds, new Date());
+
+			return;
+		}
+
+		const mutedTypes = await this.mutedTypesFor(first.profileId);
+		const now = new Date();
+		const sharedTargets = await loadPushTargetsForRecipient({ userId: first.userId, profileId: first.profileId, type: first.type });
+		const deliveries: NotificationDeliveryInsert[] = [];
+		for (const item of items) {
+			const event = toNotificationEvent(item);
+			deliveries.push(
+				...buildDeliveryRows({
+					event,
+					decision: { action: "deliver", delayMs: 0 },
+					pushTargets: mutedTypes.includes(item.type) ? [] : sharedTargets,
+					webhookRouted: webhookRoutedForType(item.type, item.sourcePluginId ?? null),
+					now,
+				}),
+			);
+		}
+		await notificationDeliveriesRepository.insertBatchCompleting(deliveries, deliveryIds, now);
+
 		for (const item of items) {
 			try {
-				this.deliverNow(toNotificationEvent(item), mutedTypes);
+				this.emitLive(toNotificationEvent(item), mutedTypes);
 			} catch (error) {
 				this.logger.warn("Could not deliver a queued notification", { error });
 			}
@@ -250,19 +277,9 @@ class NotificationsService {
 		}
 
 		// A muted type still exists for the profile's list and plugins; it just does not interrupt with a live event.
-		this.sendProfileRealtimeCreated(recipient.profileId, recipient.type, payload, mutedTypes);
-	}
+		if (mutedTypes.includes(recipient.type)) return;
 
-	/** Sends the live event to a profile, unless the profile muted that type. */
-	private sendProfileRealtimeCreated(
-		profileId: string,
-		type: string,
-		payload: RealtimePayload<"notification:created">,
-		mutedTypes: readonly string[],
-	): void {
-		if (mutedTypes.includes(type)) return;
-
-		realtimeService.sendToProfile(profileId, "notification:created", payload);
+		realtimeService.sendToProfile(recipient.profileId, "notification:created", payload);
 	}
 
 	/**
@@ -500,8 +517,8 @@ class NotificationsService {
 	): Promise<void> {
 		await createForRecipientsFanout(
 			{
-				deliverNow: (event, mutedTypes, pushBatch) => this.deliverNow(event, mutedTypes, pushBatch),
-				enqueueDelayed: (event, sourcePluginId, decision) => this.enqueueDelayed(event, sourcePluginId, decision),
+				emitLive: (event, mutedTypes) => this.emitLive(event, mutedTypes),
+				nudgeDeliveries: () => this.deliveryWorker.nudge(),
 				invalidateFor: (userId, profileId) => this.invalidateFor(userId, profileId),
 			},
 			recipients,
@@ -520,13 +537,13 @@ class NotificationsService {
 		}
 
 		// External channels are best-effort: delivery runs detached so a slow
-		// webhook never delays the API response (registry contains per-channel
-		// error isolation).
+		// channel never delays the API response (registry contains per-channel
+		// error isolation). Push and webhook delivery are durable outbox rows
+		// the delivery worker drains, so they are not dispatched from here.
 		if (hasNotificationChannels()) {
 			const { id, userId, profileId, type, title, message, link, data } = notification;
 			detach(dispatchNotificationToChannels({ id, userId, profileId, type, title, message, link, data }));
 		}
-		dispatchWebhookCatching(notification);
 	}
 
 	private async assertProfileBelongsToUser(userId: string, profileId?: string): Promise<void> {
@@ -564,8 +581,8 @@ class NotificationsService {
 				assertProfileBelongsToUser: (userId, profileId) => this.assertProfileBelongsToUser(userId, profileId),
 				beforeCreate: (candidate) => runBeforeNotificationCreate(candidate),
 				pluginNotificationSlots: (pluginId) => this.pluginNotificationSlots(pluginId),
-				deliverNow: (event, mutedTypes, pushBatch) => this.deliverNow(event, mutedTypes, pushBatch),
-				enqueueDelayed: (event, sourcePluginId, decision) => this.enqueueDelayed(event, sourcePluginId, decision),
+				emitLive: (event, mutedTypes) => this.emitLive(event, mutedTypes),
+				nudgeDeliveries: () => this.deliveryWorker.nudge(),
 				invalidateForBatch: (recipients) => this.invalidateForBatch(recipients),
 			},
 			userIds,

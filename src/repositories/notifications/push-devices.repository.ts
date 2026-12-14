@@ -38,6 +38,22 @@ export const pushDevicesRepository = {
 		return await databaseFactory.getClient({ tx }).$count(pushDevices, eq(pushDevices.userId, userId));
 	},
 
+	/** The delivery targets of the listed device ids, for resolving queued push deliveries at drain time. */
+	async findByIds(ids: readonly string[]): Promise<PushDeliveryTarget[]> {
+		if (ids.length === 0) return [];
+
+		return await mapChunked(
+			[...ids],
+			async (idChunk) =>
+				await databaseFactory
+					.getClient()
+					.select({ id: pushDevices.id, token: pushDevices.token })
+					.from(pushDevices)
+					.where(inArray(pushDevices.id, idChunk))
+					.orderBy(asc(pushDevices.id)),
+		);
+	},
+
 	async listForUser(userId: string): Promise<PushDeviceRow[]> {
 		return await databaseFactory
 			.getClient()

@@ -5,15 +5,11 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import type { NotificationEvent } from "@/services/notifications/core/notifications.service";
 import { categoryForNotification, isCriticalNotification } from "@/services/notifications/preferences/notification-categories.policy";
-import { detachCatching } from "@/utils/async/promise.utils";
 import { createHmac } from "@/utils/crypto/crypto.utils";
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { guardedFetch } from "@/utils/http/url-guard.utils";
-import { createLogger } from "@/utils/logging/logger.utils";
-import { sanitizeLogValue } from "@/utils/logging/sanitize.utils";
 
-const logger = createLogger("NotificationWebhook");
 const WEBHOOK_TIMEOUT_MS = 10_000;
 const MAX_ROUTED_TYPES = 64;
 
@@ -184,13 +180,23 @@ export async function dispatchWebhook(event: NotificationEvent): Promise<void> {
 	}
 }
 
-/** Best-effort fire-and-forget wrapper with redacted logging. */
-export function dispatchWebhookCatching(event: NotificationEvent): void {
-	// An empty type list (the default) routes nothing: skip the async dispatch. Only the empty
-	// list gates here — a routed event with an empty URL must still be attempted so its failure logs.
-	if (memoizedWebhookConfig().typeSet.size === 0) return;
+/**
+ * Whether a notification of this type reaches the webhook under the current routing configuration, without
+ * sending anything. The delivery outbox uses it to decide, in the notification's own transaction, whether a
+ * webhook row is queued at all; `dispatchWebhook` re-checks at send time, so a configuration change between
+ * enqueue and drain unroutes a queued row instead of sending it.
+ */
+export function webhookRoutedForType(type: string, sourcePluginId?: string | null): boolean {
+	const minimal: NotificationEvent = {
+		id: "",
+		userId: "",
+		type,
+		title: "",
+		message: null,
+		link: null,
+		data: {},
+		sourcePluginId: sourcePluginId ?? undefined,
+	};
 
-	detachCatching(dispatchWebhook(event), (error) => {
-		logger.warn("Notification webhook delivery failed", { error: sanitizeLogValue(error), type: event.type });
-	});
+	return shouldRouteWithSet(minimal, memoizedWebhookConfig().typeSet);
 }

@@ -1,0 +1,292 @@
+// awaits: sequential-file — rows are seeded before each drain reads them
+
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { systemSettingsStore } from "@/config/system-settings.store";
+import type { ExpoPushMessage, ExpoPushTicket } from "@/integrations/expo-push/expo-push.adapter";
+import { notificationDeliveriesRepository } from "@/repositories/notifications/notification-deliveries.repository";
+import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
+import type { NotificationEvent } from "@/services/notifications/core/notification-event.utils";
+import {
+	buildDeliveryRows,
+	deliveryBackoffMs,
+	type NotificationDeliveryHandlers,
+	NotificationDeliveryWorker,
+} from "@/services/notifications/delivery/notification-delivery.worker";
+import { WEBHOOK_TYPES_KEY, WEBHOOK_URL_KEY, webhookTransport } from "@/services/notifications/delivery/notification-webhook.service";
+import { stubExpoTransport } from "../../../../tests/helpers/expo-push.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
+import {
+	insertNotifications,
+	insertProfiles,
+	insertPushDevices,
+	insertUsers,
+	selectNotificationDeliveries,
+	selectPushDevices,
+} from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+
+const { client } = useTestDatabase();
+const stubs: MethodStub[] = [];
+
+const T0 = new Date(2026, 0, 1, 12, 0, 0);
+const EVENT: NotificationEvent = {
+	id: "notification-1",
+	userId: "user-1",
+	profileId: "profile-1",
+	type: "new_episode",
+	title: "Episode",
+	message: null,
+	link: "/details/show-1",
+	data: {},
+};
+const DEVICE = { id: "device-a", token: "ExponentPushToken[device-a]" };
+const OK_TICKET: ExpoPushTicket = { status: "ok", id: "ticket-1" };
+
+/** A worker whose delayed-group handlers fail the test if a digest/queue row is ever drained. */
+function externalWorker(): NotificationDeliveryWorker {
+	return new NotificationDeliveryWorker({
+		publishDigestGroup: () => Promise.reject(new Error("digest drained unexpectedly")),
+		publishQueuedItems: () => Promise.reject(new Error("queued items drained unexpectedly")),
+	});
+}
+
+/** Stores one notification with its delivery rows, exactly as the notification service does. */
+async function seedNotification(
+	event: NotificationEvent,
+	decision: { action: "deliver" | "digest" | "queue"; delayMs: number },
+	input: { pushTargets?: Array<{ id: string; token: string }>; webhookRouted?: boolean },
+): Promise<void> {
+	await notificationsRepository.createWithDeliveries(
+		{
+			id: event.id,
+			userId: event.userId,
+			profileId: event.profileId ?? null,
+			type: event.type,
+			title: event.title,
+			message: event.message,
+			data: event.data,
+			link: event.link,
+			sourcePluginId: event.sourcePluginId ?? null,
+		},
+		buildDeliveryRows({ event, decision, pushTargets: input.pushTargets ?? [], webhookRouted: input.webhookRouted ?? false, now: T0 }),
+	);
+}
+
+function stubExpo(answer: (messages: readonly ExpoPushMessage[]) => Promise<ExpoPushTicket[]>): string[][] {
+	return stubExpoTransport(stubs, answer);
+}
+
+async function deliveries() {
+	return await selectNotificationDeliveries(client());
+}
+
+beforeEach(async () => {
+	systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", true);
+	await insertUsers(client(), [{ id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true }]);
+	await insertProfiles(client(), [{ id: "profile-1", userId: "user-1", name: "Default" }]);
+	await insertPushDevices(client(), pushDeviceSeed("device-a", "user-1", "ExponentPushToken[device-a]", "profile-1"));
+});
+
+afterEach(() => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+	systemSettingsStore.clearRuntimeValues();
+});
+
+describe("delivery backoff", () => {
+	test.each([
+		[1, 30_000],
+		[2, 60_000],
+		[3, 120_000],
+		[4, 240_000],
+		[5, 480_000],
+		[9, 3_600_000],
+	])("the wait after %i failed attempts is %i milliseconds, capped at one hour", (attempts, expected) => {
+		expect(deliveryBackoffMs(attempts)).toBe(expected);
+	});
+});
+
+describe("notification delivery worker push drain", () => {
+	test("a push that fails transiently is retried after the backoff until Expo accepts it", async () => {
+		await seedNotification(EVENT, { action: "deliver", delayMs: 0 }, { pushTargets: [DEVICE] });
+		let sends = 0;
+		const batches = stubExpo((messages) => {
+			sends++;
+			if (sends === 1) return Promise.reject(new Error("offline"));
+
+			return Promise.resolve(messages.map(() => OK_TICKET));
+		});
+		const worker = externalWorker();
+
+		await worker.drainDue(T0);
+
+		expect((await deliveries()).map((row) => [row.channel, row.status, row.attempt, row.lastErrorCode])).toEqual([
+			["push", "pending", 1, "notifications.push_request_failed"],
+		]);
+		expect((await deliveries())[0]?.nextAttemptAt.getTime()).toBe(T0.getTime() + 30_000);
+
+		await worker.drainDue(new Date(T0.getTime() + 29_000));
+		expect(batches).toHaveLength(1);
+
+		await worker.drainDue(new Date(T0.getTime() + 30_000));
+
+		expect(batches).toEqual([["ExponentPushToken[device-a]"], ["ExponentPushToken[device-a]"]]);
+		expect((await deliveries()).map((row) => [row.channel, row.status, row.attempt])).toEqual([["push", "delivered", 2]]);
+		expect((await selectPushDevices(client())).map((row) => row.failureCount)).toEqual([0]);
+	});
+
+	test("a delivered push is not sent again when a later drain runs", async () => {
+		await seedNotification(EVENT, { action: "deliver", delayMs: 0 }, { pushTargets: [DEVICE] });
+		const batches = stubExpo((messages) => Promise.resolve(messages.map(() => OK_TICKET)));
+		const worker = externalWorker();
+
+		await worker.drainDue(T0);
+		await worker.drainDue(new Date(T0.getTime() + 3_600_000));
+
+		expect(batches).toEqual([["ExponentPushToken[device-a]"]]);
+		expect((await deliveries()).map((row) => [row.status, row.attempt])).toEqual([["delivered", 1]]);
+	});
+
+	test("re-queueing the same push delivery keeps a single row", async () => {
+		await seedNotification(EVENT, { action: "deliver", delayMs: 0 }, { pushTargets: [DEVICE] });
+		const rows = buildDeliveryRows({
+			event: EVENT,
+			decision: { action: "deliver", delayMs: 0 },
+			pushTargets: [DEVICE],
+			webhookRouted: false,
+			now: T0,
+		});
+
+		await notificationDeliveriesRepository.insertBatch(rows);
+
+		expect((await deliveries()).map((row) => [row.notificationId, row.channel, row.target, row.status])).toEqual([
+			["notification-1", "push", "device-a", "pending"],
+		]);
+	});
+});
+
+describe("notification delivery worker webhook drain", () => {
+	test("a webhook that fails transiently is retried after the backoff until the endpoint accepts it", async () => {
+		systemSettingsStore.setRuntimeValue(WEBHOOK_URL_KEY, "https://hooks.example.com/notify");
+		systemSettingsStore.setRuntimeValue(WEBHOOK_TYPES_KEY, "new_episode");
+		await seedNotification(EVENT, { action: "deliver", delayMs: 0 }, { webhookRouted: true });
+		let fetches = 0;
+		const bodies: string[] = [];
+		stubs.push(
+			stubMethod(webhookTransport, "fetch", (_url: string, init: RequestInit) => {
+				fetches++;
+				bodies.push(typeof init.body === "string" ? init.body : "");
+
+				return Promise.resolve(new Response(fetches === 1 ? "busy" : "ok", { status: fetches === 1 ? 503 : 200 }));
+			}),
+		);
+		const worker = externalWorker();
+
+		await worker.drainDue(T0);
+
+		expect((await deliveries()).map((row) => [row.channel, row.status, row.attempt, row.lastErrorCode])).toEqual([
+			["webhook", "pending", 1, "notifications.webhook_delivery_failed"],
+		]);
+
+		await worker.drainDue(new Date(T0.getTime() + 30_000));
+
+		expect(fetches).toBe(2);
+		expect(JSON.parse(bodies[1] ?? "{}")).toMatchObject({ id: "notification-1", type: "new_episode" });
+		expect((await deliveries()).map((row) => [row.channel, row.status, row.attempt])).toEqual([["webhook", "delivered", 2]]);
+	});
+});
+
+describe("notification delivery worker delayed groups", () => {
+	test("a digest row queued before a restart is delivered by a fresh worker once its window ends", async () => {
+		await seedNotification(EVENT, { action: "digest", delayMs: 60_000 }, {});
+		const handled: Array<{ items: number; deliveryIds: number }> = [];
+		const handlers: NotificationDeliveryHandlers = {
+			publishDigestGroup: async (items, deliveryIds) => {
+				handled.push({ items: items.length, deliveryIds: deliveryIds.length });
+				await notificationDeliveriesRepository.complete(deliveryIds, new Date(T0.getTime() + 60_000));
+			},
+			publishQueuedItems: () => Promise.reject(new Error("queued items drained unexpectedly")),
+		};
+		const beforeRestart = new NotificationDeliveryWorker(handlers);
+		await beforeRestart.drainDue(T0);
+		expect(handled).toEqual([]);
+
+		const afterRestart = new NotificationDeliveryWorker(handlers);
+		await afterRestart.drainDue(new Date(T0.getTime() + 60_000));
+
+		expect(handled).toEqual([{ items: 1, deliveryIds: 1 }]);
+		expect((await deliveries()).map((row) => [row.channel, row.status])).toEqual([["digest", "delivered"]]);
+	});
+
+	test("one digest window folds at most one thousand items into a single drain group", async () => {
+		const events: NotificationEvent[] = Array.from({ length: 1_001 }, (_, index) => ({
+			...EVENT,
+			id: `notification-${index}`,
+			title: `Episode ${index}`,
+		}));
+		await insertNotifications(
+			client(),
+			events.map((event) => ({
+				id: event.id,
+				userId: event.userId,
+				profileId: event.profileId ?? null,
+				type: event.type,
+				title: event.title,
+				message: null,
+				data: {},
+				link: event.link,
+				sourcePluginId: null,
+			})),
+		);
+		await notificationDeliveriesRepository.insertBatch(
+			events.flatMap((event) =>
+				buildDeliveryRows({ event, decision: { action: "digest", delayMs: 60_000 }, pushTargets: [], webhookRouted: false, now: T0 }),
+			),
+		);
+		const handledCounts: number[] = [];
+		const worker = new NotificationDeliveryWorker({
+			publishDigestGroup: async (_items, deliveryIds) => {
+				handledCounts.push(deliveryIds.length);
+				await notificationDeliveriesRepository.complete(deliveryIds, new Date(T0.getTime() + 60_000));
+			},
+			publishQueuedItems: () => Promise.reject(new Error("queued items drained unexpectedly")),
+		});
+
+		await worker.drainDue(new Date(T0.getTime() + 60_000));
+
+		expect(handledCounts).toEqual([1_000, 1]);
+		expect(new Set((await deliveries()).map((row) => row.status))).toEqual(new Set(["delivered"]));
+	});
+});
+
+describe("notification delivery worker permanent failure", () => {
+	test("a push that keeps failing parks as failed with its error code and delivers after a replay", async () => {
+		await seedNotification(EVENT, { action: "deliver", delayMs: 0 }, { pushTargets: [DEVICE] });
+		let failing = true;
+		const batches = stubExpo((messages) => {
+			if (failing) return Promise.reject(new Error("offline"));
+
+			return Promise.resolve(messages.map(() => OK_TICKET));
+		});
+		const worker = externalWorker();
+
+		for (const offset of [0, 30_000, 90_000, 210_000, 450_000]) {
+			await worker.drainDue(new Date(T0.getTime() + offset));
+		}
+
+		expect(batches).toHaveLength(5);
+		expect((await deliveries()).map((row) => [row.channel, row.status, row.attempt, row.lastErrorCode])).toEqual([
+			["push", "failed", 5, "notifications.push_request_failed"],
+		]);
+
+		failing = false;
+		const replayed = await worker.replayFailed(new Date(T0.getTime() + 450_000));
+		await worker.drainDue(new Date(T0.getTime() + 450_000));
+
+		expect(replayed).toBe(1);
+		expect(batches).toHaveLength(6);
+		expect((await deliveries()).map((row) => [row.channel, row.status, row.attempt, row.lastErrorCode])).toEqual([
+			["push", "delivered", 1, null],
+		]);
+	});
+});

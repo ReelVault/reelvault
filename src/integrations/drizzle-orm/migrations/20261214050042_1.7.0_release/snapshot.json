@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "7afb562b-f52c-4bf5-b9e1-62b07952c54e",
+	"id": "6c0f3aed-bd4b-4337-bb30-7a0473e8e259",
 	"prevIds": ["8ad3a8bb-6140-4a01-8136-049064c0e48b"],
 	"ddl": [
 		{
@@ -242,6 +242,10 @@
 		},
 		{
 			"name": "library_media_stats",
+			"entityType": "tables"
+		},
+		{
+			"name": "notification_deliveries",
 			"entityType": "tables"
 		},
 		{
@@ -5095,6 +5099,116 @@
 			"notNull": true,
 			"autoincrement": false,
 			"default": "0",
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "id",
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "notification_id",
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "channel",
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "target",
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "payload",
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "attempt",
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "next_attempt_at",
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "status",
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "'pending'",
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "last_error_code",
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "created_at",
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "updated_at",
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
 			"generated": null,
 			"entityType": "columns"
 		},
@@ -10411,6 +10525,72 @@
 			"entityType": "indexes"
 		},
 		{
+			"table": "notification_deliveries",
+			"name": "notification_deliveries_channel_unique",
+			"columns": [
+				{
+					"value": "notification_id",
+					"isExpression": false
+				},
+				{
+					"value": "channel",
+					"isExpression": false
+				},
+				{
+					"value": "target",
+					"isExpression": false
+				}
+			],
+			"isUnique": true,
+			"where": null,
+			"origin": "manual",
+			"entityType": "indexes"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "notification_deliveries_status_next_idx",
+			"columns": [
+				{
+					"value": "status",
+					"isExpression": false
+				},
+				{
+					"value": "next_attempt_at",
+					"isExpression": false
+				},
+				{
+					"value": "created_at",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"entityType": "indexes"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "notification_deliveries_channel_target_idx",
+			"columns": [
+				{
+					"value": "channel",
+					"isExpression": false
+				},
+				{
+					"value": "target",
+					"isExpression": false
+				},
+				{
+					"value": "status",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"entityType": "indexes"
+		},
+		{
 			"table": "notifications",
 			"name": "notifications_user_created_idx",
 			"columns": [
@@ -12337,6 +12517,17 @@
 			"entityType": "fks"
 		},
 		{
+			"table": "notification_deliveries",
+			"name": "fk_notification_deliveries_notification_id_notifications_id_fk",
+			"columns": ["notification_id"],
+			"tableTo": "notifications",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
+			"entityType": "fks"
+		},
+		{
 			"table": "notifications",
 			"name": "fk_notifications_userId_users_id_fk",
 			"columns": ["userId"],
@@ -13118,6 +13309,13 @@
 			"table": "library_media_stats",
 			"name": "library_media_stats_pk",
 			"columns": ["library_id"],
+			"nameExplicit": false,
+			"entityType": "pks"
+		},
+		{
+			"table": "notification_deliveries",
+			"name": "notification_deliveries_pk",
+			"columns": ["id"],
 			"nameExplicit": false,
 			"entityType": "pks"
 		},

@@ -32,7 +32,7 @@ Steps run in array order. Each step has its own budget; the global timer is the 
 | 1   | `systemd-watchdog`        | READY/heartbeat                      | The watchdog window must stop before the slower steps, or a normal restart looks hung.                                          |
 | 2   | `streaming`               | Transcode and playback sessions      | Ends sessions while realtime is still live to emit session-ended frames and plugin events.                                      |
 | 3   | `playback-progress`       | Coalesced heartbeat positions        | The last positions exist only in memory; flush after streaming (its end events flush their own) and before the database closes. |
-| 4   | `notification-deliveries` | Digest and quiet-hours deliveries    | Deliver while realtime, plugins and the database are still open instead of losing them.                                         |
+| 4   | `notification-deliveries` | Durable notification delivery poller | Stop the poller and finish the drain in flight while realtime, plugins and the database are still open; unsent rows stay pending and drain on the next start. |
 | 5   | `realtime`                | WebSocket connections                | `app.stop()` waits for open sockets; a connected events socket never closes on its own, so tell clients first.                  |
 | 6   | `discovery`               | LAN discovery                        | A phone must not be sent to a server that has stopped accepting connections.                                                    |
 | 7   | `http`                    | Bun server / open sockets            | Forceful fallback closes remaining sockets on timeout.                                                                          |

@@ -32,6 +32,7 @@ import * as mediaFileIngestState from "@/integrations/drizzle-orm/schemas/media/
 import * as mediaFiles from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
 import * as mediaMarkers from "@/integrations/drizzle-orm/schemas/media/media-markers.schema";
 import * as mediaStats from "@/integrations/drizzle-orm/schemas/media/media-stats.schema";
+import * as notificationDeliveries from "@/integrations/drizzle-orm/schemas/notifications/notification-deliveries.schema";
 import * as notifications from "@/integrations/drizzle-orm/schemas/notifications/notifications.schema";
 import * as pushDevices from "@/integrations/drizzle-orm/schemas/notifications/push-devices.schema";
 import * as interruptedPlaybackSessions from "@/integrations/drizzle-orm/schemas/playback/interrupted-playback-sessions.schema";
@@ -86,6 +87,7 @@ export const schema = {
 	...metadataStats,
 	...subtitleProviderSettings,
 	...notifications,
+	...notificationDeliveries,
 	...movies,
 	...people,
 	...pluginStorage,

@@ -24,6 +24,7 @@ import {
 	insertPushDevices,
 	insertUsers,
 	insertWatchlist,
+	selectNotificationDeliveries,
 	selectNotifications,
 	selectPushDevices,
 } from "../../../../tests/helpers/rows.fixture";
@@ -564,10 +565,10 @@ describe("notificationsService.createForUsers", () => {
 		const ids = await insertFiveAdmins();
 		const batchFailure = new Error("batch insert failed");
 		const rowFailure = new Error("admin-1 insert failed");
-		const realCreate = notificationsRepository.create.bind(notificationsRepository);
+		const realCreate = notificationsRepository.createWithDeliveries.bind(notificationsRepository);
 		stubs.push(stubMethod(notificationsRepository, "createBatch", () => Promise.reject(batchFailure)));
 		stubs.push(
-			stubMethod(notificationsRepository, "create", (...args: Parameters<typeof realCreate>) => {
+			stubMethod(notificationsRepository, "createWithDeliveries", (...args: Parameters<typeof realCreate>) => {
 				if (args[0].userId === "admin-1") return Promise.reject(rowFailure);
 
 				return realCreate(...args);
@@ -789,7 +790,7 @@ describe("notificationsService new episode fan-out muted types", () => {
 		]);
 		expect(sendToProfile.calls).toEqual([]);
 
-		await notificationsService.flushPendingDeliveries();
+		await notificationsService.drainPendingDeliveries(new Date(Date.now() + 61 * 60_000));
 
 		const digests = (await storedNotifications()).filter((row) => row.type === "notification_digest");
 		expect(digests.map((row) => row.userId)).toEqual(["fanout-digest-open-user"]);
@@ -869,7 +870,7 @@ describe("notificationsService new episode fan-out at scale", () => {
 });
 
 describe("notificationsService fan-out push delivery", () => {
-	test("an account fan-out sends each recipient to every device of their account with one push-device read", async () => {
+	test("an account fan-out sends each recipient to every device of their account with batched push-device reads, not one per recipient", async () => {
 		systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", true);
 		await insertPushDevices(db.client(), [
 			pushDeviceSeed("device-a", "user-1", "ExponentPushToken[a]"),
@@ -879,10 +880,10 @@ describe("notificationsService fan-out push delivery", () => {
 		const batches = stubExpoPush();
 		const selects = await countPushDeviceSelectsDuring(async () => {
 			await notificationsService.createForUsers(["user-1", "admin-1", "admin-2"], { type: "update_available", title: "Update", data: {} });
+			await waitForPushMessages(batches, 3);
 		});
-		await waitForPushMessages(batches, 3);
 
-		expect(selects).toBe(1);
+		expect(selects).toBe(2);
 		expect(await tokensByRecipient(batches)).toEqual({
 			"admin-1|": ["ExponentPushToken[c]"],
 			"user-1|": ["ExponentPushToken[a]", "ExponentPushToken[b]"],
@@ -899,7 +900,7 @@ describe("notificationsService fan-out push delivery", () => {
 		});
 	});
 
-	test("a new-episode fan-out sends each profile only its own devices with one push-device read", async () => {
+	test("a new-episode fan-out sends each profile only its own devices with batched push-device reads, not one per recipient", async () => {
 		systemSettingsStore.setParsedRuntimeValue("notifications.pushEnabled", true);
 		await seedShow("meta-push-profile");
 		await seedWatchingProfile("fanout-push-user-1", "fanout-push-profile-1", "meta-push-profile");
@@ -920,10 +921,10 @@ describe("notificationsService fan-out push delivery", () => {
 				seasonNumber: 1,
 				episodeNumber: 2,
 			});
+			await waitForPushMessages(batches, 2);
 		});
-		await waitForPushMessages(batches, 2);
 
-		expect(selects).toBe(1);
+		expect(selects).toBe(2);
 		expect(await tokensByRecipient(batches)).toEqual({
 			"fanout-push-user-1|fanout-push-profile-1": ["ExponentPushToken[a]"],
 			"fanout-push-user-2|fanout-push-profile-2": ["ExponentPushToken[d]"],
@@ -943,10 +944,10 @@ describe("notificationsService fan-out push delivery", () => {
 				title: "Update",
 				data: {},
 			});
+			await waitForPushMessages(batches, 2);
 		});
-		await waitForPushMessages(batches, 2);
 
-		expect(selects).toBe(1);
+		expect(selects).toBe(2);
 		expect(await tokensByRecipient(batches)).toEqual({
 			"admin-1|": ["ExponentPushToken[b]"],
 			"user-1|": ["ExponentPushToken[a]"],
@@ -1191,7 +1192,7 @@ describe("notificationsService quiet-hours flush", () => {
 		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
 		stubs.push(sendToProfile);
 
-		await notificationsService.flushPendingDeliveries();
+		await notificationsService.drainPendingDeliveries(new Date(Date.now() + 2 * 60 * 60_000));
 
 		expect(sendToProfile.calls.map((call) => (call[2] as { type: string }).type)).toEqual(["library_added"]);
 		expect((await storedNotifications()).map((row) => row.type).toSorted()).toEqual(["library_added", "new_episode"]);
@@ -1205,7 +1206,7 @@ describe("notificationsService quiet-hours flush", () => {
 		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
 		stubs.push(sendToProfile);
 
-		await notificationsService.flushPendingDeliveries();
+		await notificationsService.drainPendingDeliveries(new Date(Date.now() + 2 * 60 * 60_000));
 
 		expect(sendToProfile.calls.map((call) => (call[2] as { type: string }).type)).toEqual(["new_episode", "library_added"]);
 	});
@@ -1223,7 +1224,7 @@ describe("notificationsService quiet-hours flush", () => {
 		});
 		stubs.push(sendToProfile);
 
-		await notificationsService.flushPendingDeliveries();
+		await notificationsService.drainPendingDeliveries(new Date(Date.now() + 2 * 60 * 60_000));
 		if (!write) throw new Error("delivery never started the preference write");
 		await write;
 
@@ -1235,15 +1236,15 @@ describe("notificationsService quiet-hours flush", () => {
 		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
 		stubs.push(sendToProfile);
 
-		await notificationsService.flushPendingDeliveries();
+		await notificationsService.drainPendingDeliveries(new Date(Date.now() + 2 * 60 * 60_000));
 
 		expect(sendToProfile.calls).toEqual([]);
 		expect(await storedNotifications()).toEqual([]);
 	});
 });
 
-describe("notificationsService pending deliveries at shutdown", () => {
-	/** Queues one new episode for the digest window, so the next flush delivers it as a digest. */
+describe("notificationsService pending deliveries", () => {
+	/** Queues one new episode for the digest window, so a drain past the window delivers it as a digest. */
 	async function queueDigestEpisode(id: string, showTitle: string): Promise<void> {
 		systemSettingsStore.setRuntimeValue("notifications.digestWindowMinutes", 60);
 		await insertMetadata(db.client(), { id, stableKey: id, title: showTitle, type: "tv_show", releaseDate: "2020-01-01" });
@@ -1251,48 +1252,78 @@ describe("notificationsService pending deliveries at shutdown", () => {
 		await notificationsService.notifyNewEpisode({ metadataId: id, showTitle, seasonNumber: 1, episodeNumber: 1 });
 	}
 
-	test("delivers the digest still waiting for its window when shutdown flushes the pending deliveries", async () => {
-		await queueDigestEpisode("meta-shutdown", "Shutdown Show");
+	function afterWindow(): Date {
+		return new Date(Date.now() + 61 * 60_000);
+	}
+
+	test("delivers a digest only once a drain passes its window, and retires its delivery row", async () => {
+		await queueDigestEpisode("meta-window", "Window Show");
 		expect((await storedNotifications()).map((row) => row.type)).toEqual(["new_episode"]);
 
-		await notificationsService.flushPendingDeliveries();
+		await notificationsService.drainPendingDeliveries(new Date());
+		expect((await storedNotifications()).filter((row) => row.type === "notification_digest")).toEqual([]);
+
+		await notificationsService.drainPendingDeliveries(afterWindow());
+
+		const digests = (await storedNotifications()).filter((row) => row.type === "notification_digest");
+		expect(digests).toMatchObject([{ userId: "user-1", profileId: "profile-1", data: { code: "notification.digest", count: 1 } }]);
+		expect((await selectNotificationDeliveries(db.client())).map((row) => [row.channel, row.status])).toEqual([["digest", "delivered"]]);
+	});
+
+	test("a digest queued before a worker restart delivers when the restarted worker drains past its window", async () => {
+		await queueDigestEpisode("meta-restart", "Restart Show");
+
+		await notificationsService.stopNotificationDeliveries();
+		notificationsService.startNotificationDeliveries();
+		try {
+			await notificationsService.drainPendingDeliveries(afterWindow());
+		} finally {
+			await notificationsService.stopNotificationDeliveries();
+		}
 
 		const digests = (await storedNotifications()).filter((row) => row.type === "notification_digest");
 		expect(digests).toMatchObject([{ userId: "user-1", profileId: "profile-1", data: { code: "notification.digest", count: 1 } }]);
 	});
 
-	test("shutdown waits for a digest whose write is still in flight", async () => {
+	test("stopping the delivery worker waits for a digest write still in flight", async () => {
 		await queueDigestEpisode("meta-in-flight", "In Flight Show");
-		const create = notificationsRepository.create.bind(notificationsRepository);
-		// The write settles on a later macrotask: only a flush that waits for it finds the digest row.
+		const create = notificationsRepository.createWithDeliveries.bind(notificationsRepository);
+		// The write settles on a later macrotask: only a stop that waits for it finds the digest row.
 		stubs.push(
-			stubMethod(notificationsRepository, "create", async (input: Parameters<typeof create>[0]) => {
+			stubMethod(notificationsRepository, "createWithDeliveries", async (...args: Parameters<typeof create>) => {
 				await Bun.sleep(10);
 
-				return await create(input);
+				return await create(...args);
 			}),
 		);
 
-		await notificationsService.flushPendingDeliveries();
+		const draining = notificationsService.drainPendingDeliveries(afterWindow());
+		await notificationsService.stopNotificationDeliveries();
+		await draining;
 
 		const digests = (await storedNotifications()).filter((row) => row.type === "notification_digest");
 		expect(digests).toHaveLength(1);
 	});
 
-	test("logs a digest whose write fails and still completes the shutdown flush", async () => {
+	test("a digest whose write fails stays pending with its failure code and delivers on a later drain", async () => {
 		await queueDigestEpisode("meta-failed", "Failed Show");
 		const failure = new Error("notification table unavailable");
-		stubs.push(stubMethod(notificationsRepository, "create", () => Promise.reject(failure)));
-		const warnings: unknown[][] = [];
-		stubs.push(
-			stubMethod(notificationsService.logger, "warn", (...args: unknown[]) => {
-				warnings.push(args);
-			}),
-		);
+		const failing = stubMethod(notificationsRepository, "createWithDeliveries", () => Promise.reject(failure));
+		stubs.push(failing);
+		const windowEnd = afterWindow();
 
-		await notificationsService.flushPendingDeliveries();
+		await notificationsService.drainPendingDeliveries(windowEnd);
 
-		expect(warnings).toEqual([["Could not deliver a notification digest", { error: failure }]]);
+		expect((await storedNotifications()).filter((row) => row.type === "notification_digest")).toEqual([]);
+		expect(
+			(await selectNotificationDeliveries(db.client())).map((row) => [row.channel, row.status, row.attempt, row.lastErrorCode]),
+		).toEqual([["digest", "pending", 1, "notifications.digest_failed"]]);
+
+		failing.restore();
+		await notificationsService.drainPendingDeliveries(new Date(windowEnd.getTime() + 31_000));
+
+		const digests = (await storedNotifications()).filter((row) => row.type === "notification_digest");
+		expect(digests).toMatchObject([{ userId: "user-1", profileId: "profile-1", data: { code: "notification.digest", count: 1 } }]);
 	});
 });
 

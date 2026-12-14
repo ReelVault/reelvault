@@ -333,6 +333,10 @@ function relationsGroupThree(r: RelationsHelpers) {
 		notifications: {
 			user: r.one.users({ from: r.notifications.userId, to: r.users.id }),
 			profile: r.one.profiles({ from: r.notifications.profileId, to: r.profiles.id }),
+			deliveries: r.many.notificationDeliveries(),
+		},
+		notificationDeliveries: {
+			notification: r.one.notifications({ from: r.notificationDeliveries.notificationId, to: r.notifications.id }),
 		},
 		watchedHistory: {
 			mediaFile: r.one.mediaFiles({ from: r.watchedHistory.mediaFileId, to: r.mediaFiles.id }),

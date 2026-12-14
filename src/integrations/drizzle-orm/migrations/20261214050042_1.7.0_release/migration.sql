@@ -1,3 +1,18 @@
+CREATE TABLE `notification_deliveries` (
+	`id` text PRIMARY KEY,
+	`notification_id` text NOT NULL,
+	`channel` text NOT NULL,
+	`target` text NOT NULL,
+	`payload` text,
+	`attempt` integer DEFAULT 0 NOT NULL,
+	`next_attempt_at` integer NOT NULL,
+	`status` text DEFAULT 'pending' NOT NULL,
+	`last_error_code` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_notification_deliveries_notification_id_notifications_id_fk` FOREIGN KEY (`notification_id`) REFERENCES `notifications`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
 ALTER TABLE `metadata` ADD `title_key` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `sort_title_key` text;--> statement-breakpoint
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
@@ -99,6 +114,9 @@ CREATE INDEX `media_files_default_created_idx` ON `media_files` (`created_at`,`i
 CREATE INDEX `media_files_disabled_created_idx` ON `media_files` (`created_at`,`id`) WHERE "media_files"."is_enabled" = 0;--> statement-breakpoint
 CREATE INDEX `media_files_metadata_duration_id_idx` ON `media_files` (`metadata_id`,`duration`,`id`);--> statement-breakpoint
 CREATE INDEX `media_files_metadata_library_id_idx` ON `media_files` (`metadata_id`,`library_id`,`id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `notification_deliveries_channel_unique` ON `notification_deliveries` (`notification_id`,`channel`,`target`);--> statement-breakpoint
+CREATE INDEX `notification_deliveries_status_next_idx` ON `notification_deliveries` (`status`,`next_attempt_at`,`created_at`);--> statement-breakpoint
+CREATE INDEX `notification_deliveries_channel_target_idx` ON `notification_deliveries` (`channel`,`target`,`status`);--> statement-breakpoint
 CREATE INDEX `metadata_type_sort_title_nocase_id_idx` ON `metadata` (`type`,`sort_title_key`,`id`);--> statement-breakpoint
 CREATE INDEX `metadata_title_key_id_latest_media_idx` ON `metadata` (`title_key`,`id`,`latest_media_created_at`);--> statement-breakpoint
 CREATE INDEX `metadata_sort_title_nocase_id_idx` ON `metadata` (`sort_title_key`,`id`);--> statement-breakpoint

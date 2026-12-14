@@ -102,6 +102,31 @@ async function insertReturningIds(values: Array<typeof schema.notifications.$inf
 	return rows.map((row) => row.id);
 }
 
+type NotificationDeliveryInsert = typeof schema.notificationDeliveries.$inferInsert;
+
+/** Inserts delivery rows inside the caller's transaction, ignoring an already-queued `(notification, channel, target)`. */
+async function insertDeliveryRows(values: readonly NotificationDeliveryInsert[], tx: DatabaseTransaction): Promise<void> {
+	if (values.length === 0) return;
+
+	await forEachChunked(values, async (chunk) => {
+		await databaseFactory.getClient({ tx }).insert(schema.notificationDeliveries).values(chunk).onConflictDoNothing();
+	});
+}
+
+/** Retires the listed pending deliveries inside the caller's transaction (a flushed digest/queue group). */
+async function completeDeliveryRows(ids: readonly string[], tx: DatabaseTransaction): Promise<void> {
+	if (ids.length === 0) return;
+
+	const now = new Date();
+	await forEachChunked(ids, async (idChunk) => {
+		await databaseFactory
+			.getClient({ tx })
+			.update(schema.notificationDeliveries)
+			.set({ status: "delivered", attempt: sql`${schema.notificationDeliveries.attempt} + 1`, updatedAt: now })
+			.where(and(inArray(schema.notificationDeliveries.id, idChunk), eq(schema.notificationDeliveries.status, "pending")));
+	});
+}
+
 const overrides = {
 	async create(values: typeof schema.notifications.$inferInsert, tx?: DatabaseTransaction): Promise<string> {
 		const [id] = await insertReturningIds([values], tx);
@@ -117,6 +142,39 @@ const overrides = {
 		// multi-row INSERT so a large recipient list cannot exceed SQLite's
 		// bound-variable limit and lose the whole batch.
 		return await mapChunked(items, async (chunkItems) => await insertReturningIds(chunkItems, tx));
+	},
+
+	/**
+	 * Stores one notification and its delivery rows in a single transaction, so a committed notification
+	 * never loses the deliveries a crash between two statements would drop. `completeDeliveryIds` retires
+	 * delayed group rows whose flush creates this notification (a digest).
+	 */
+	async createWithDeliveries(
+		values: typeof schema.notifications.$inferInsert,
+		deliveries: readonly NotificationDeliveryInsert[],
+		completeDeliveryIds: readonly string[] = [],
+	): Promise<string> {
+		return await databaseFactory.transaction(async (tx) => {
+			const [id] = await insertReturningIds([values], tx);
+			if (!id) throw new DomainError("internal", "Notification was not created", { code: "notifications.create_failed" });
+			await insertDeliveryRows(deliveries, tx);
+			await completeDeliveryRows(completeDeliveryIds, tx);
+
+			return id;
+		});
+	},
+
+	/** The batched form of `createWithDeliveries`: every notification and delivery row commits or none does. */
+	async createBatchWithDeliveries(
+		items: Array<typeof schema.notifications.$inferInsert>,
+		deliveries: readonly NotificationDeliveryInsert[],
+	): Promise<string[]> {
+		return await databaseFactory.transaction(async (tx) => {
+			const ids = await getNotificationsRepository().createBatch(items, tx);
+			await insertDeliveryRows(deliveries, tx);
+
+			return ids;
+		});
 	},
 
 	/**

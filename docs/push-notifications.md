@@ -7,7 +7,7 @@ Push sends a short alert to the ReelVault app on a phone when a notification is 
 `notifications.pushEnabled` is a system setting that defaults to `false` (`src/config/definitions/notifications.definitions.ts`).
 
 - **On:** phones may register their Expo push token, and new notifications are sent to every registered device that the notification reaches.
-- **Off:** registration is refused with `notifications.push_disabled`, and nothing is sent. Device rows that already exist are kept, but they receive nothing until the setting is turned on again (`src/services/notifications/push-devices.service.ts`, `src/services/notifications/push-delivery.service.ts`).
+- **Off:** registration is refused with `notifications.push_disabled`, and nothing is sent. Device rows that already exist are kept, but they receive nothing until the setting is turned on again (`src/services/notifications/push/push-devices.service.ts`, `src/services/notifications/push/push-delivery.service.ts`).
 
 ## The cloud hop
 
@@ -15,7 +15,7 @@ Push is the only notification path that leaves the server for a third party. Eac
 
 - Endpoint: `https://exp.host/--/api/v2/push/send` (`src/integrations/expo-push/expo-push.adapter.ts`).
 - Expo forwards each message to Apple or Google, which deliver it to the phone. The server does not talk to Apple or Google directly.
-- Batches hold up to 100 messages. A send request times out after 10 seconds, and a failed request is logged and not retried. A failed request leaves every device registered.
+- Batches hold up to 100 messages. A send request times out after 10 seconds. Each delivery is queued in the `notification_deliveries` table in the same transaction as its notification, and a failed send is retried with bounded exponential backoff (first retry after 30 seconds, doubling up to one hour, five attempts in all); the same queue carries webhook, digest and quiet-hours deliveries, so nothing is lost to a restart. A delivery that exhausts its attempts stays in the table as `failed` with its last error code and can be replayed. A failed request leaves every device registered.
 
 Turning `notifications.pushEnabled` off removes this hop completely.
 
@@ -31,7 +31,7 @@ Each message contains:
 | `data`  | `notificationId`, `type` and `link` of the notification     |
 | `sound` | `default`                                                   |
 
-The title and body are the same for every notification, so the notification's message text, profile name and translations never leave the server. The app shows the full notification after it opens (`src/services/notifications/push-delivery.service.ts`). The API never returns a push token (`push_devices` schema, `GET /v1/notifications/devices`).
+The title and body are the same for every notification, so the notification's message text, profile name and translations never leave the server. The app shows the full notification after it opens (`src/services/notifications/push/push-delivery.service.ts`). The API never returns a push token (`push_devices` schema, `GET /v1/notifications/devices`).
 
 Expo also sees what any outbound HTTPS request reveals, such as the server's address and the time of the call.
 
