@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { apiKeysRepository } from "@/repositories/auth/api-keys.repository";
 import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
+import { createHash } from "@/utils/crypto/crypto.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
@@ -91,6 +92,39 @@ describe("apiKeysService.rotate", () => {
 		expect(await apiKeysRepository.findById(created.id)).toBeUndefined();
 		// The refused rotation ran no success-path effects: it released no streams.
 		expect(streamingManager.getSessionAccess("rotate-revoked-key-stream")).toEqual({
+			mediaFileId: "media-1",
+			profileId: "profile-1",
+		});
+		// Let the fire-and-forget audit of the create above land, then prove the refused rotation audited no success.
+		await Bun.sleep(50);
+		const audits = await adminAuditService.getAll({});
+		expect(audits.data.filter((entry) => entry.resourceId === created.id && entry.summary === "rotated")).toEqual([]);
+	});
+
+	test("rotating a key a competing rotation already swapped refuses with api_key.rotation_conflict and leaves the winner's secret in place", async () => {
+		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "user-1" });
+		registerPlayback("rotate-raced-key-stream", { userId: "user-1", apiKeyId: created.id });
+		const winnerKey = "rv_winner-rotation-secret";
+		const realReplaceSecret = apiKeysRepository.replaceSecret;
+		// The competing rotation lands its swap in the window between this rotation's read and its swap.
+		const stub = stubMethod(apiKeysRepository, "replaceSecret", async (...args: Parameters<typeof realReplaceSecret>) => {
+			await realReplaceSecret(args[0], args[1], createHash("sha256").update(winnerKey).digest("hex"), "rv_winner-ro", new Date());
+
+			return await realReplaceSecret(...args);
+		});
+
+		try {
+			await expect(apiKeysService.rotate(created.id)).rejects.toMatchObject({ category: "conflict", code: "api_key.rotation_conflict" });
+		} finally {
+			stub.restore();
+		}
+
+		const stored = await apiKeysRepository.findById(created.id);
+		expect(stored?.keyPrefix).toBe("rv_winner-ro");
+		expect((await apiKeysService.authenticate(winnerKey))?.user.id).toBe("user-1");
+		expect(await apiKeysService.authenticate(created.key)).toBeUndefined();
+		// The refused rotation ran no success-path effects: it released no streams.
+		expect(streamingManager.getSessionAccess("rotate-raced-key-stream")).toEqual({
 			mediaFileId: "media-1",
 			profileId: "profile-1",
 		});

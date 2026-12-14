@@ -60,9 +60,10 @@ export const adminApiKeysRoutes = adminShell()
 	.post("/api-keys/:id/rotate", async ({ params, actor }) => await apiKeysService.rotate(params.id, actor), {
 		rateLimit: routeLimit("admin-api-keys-rotate", 10),
 		params: IdParams,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: ApiKeyCreatedSchema },
+		response: { ...ROUTE_ERRORS.ADMIN, 404: "error.response", 409: "error.response", 200: ApiKeyCreatedSchema },
 		detail: {
-			description: "Replace an API key's secret. The new secret is returned exactly once and the old one stops working at once.",
+			description:
+				"Replace an API key's secret. The new secret is returned exactly once and the old one stops working at once. When another rotation lands first, the request is refused with api_key.rotation_conflict instead of returning a replaced secret.",
 		},
 	})
 	.delete(

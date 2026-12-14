@@ -62,13 +62,17 @@ export const apiKeysRepository = {
 		await databaseFactory.getClient().update(apiKeys).set(changes).where(eq(apiKeys.id, id));
 	},
 
-	/** Swaps the stored hash in one statement, so the old secret stops matching as the new one is stored. Returns how many rows changed. */
-	async replaceSecret(id: string, keyHash: string, keyPrefix: string, now: Date): Promise<number> {
+	/**
+	 * Swaps the stored hash in one statement, so the old secret stops matching as the new one is stored. The swap only
+	 * lands while the row still holds `expectedKeyHash` — the hash the caller read — so a rotation or revocation that
+	 * landed in between leaves the row untouched. Returns how many rows changed.
+	 */
+	async replaceSecret(id: string, expectedKeyHash: string, keyHash: string, keyPrefix: string, now: Date): Promise<number> {
 		const result = await databaseFactory
 			.getClient()
 			.update(apiKeys)
 			.set({ keyHash, keyPrefix, lastUsedAt: null, updatedAt: now })
-			.where(eq(apiKeys.id, id));
+			.where(and(eq(apiKeys.id, id), eq(apiKeys.keyHash, expectedKeyHash)));
 
 		return result.changes;
 	},

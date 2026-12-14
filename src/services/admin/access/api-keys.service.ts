@@ -125,17 +125,25 @@ class ApiKeysService {
 
 	/**
 	 * Replaces a key's secret. One UPDATE swaps the stored hash, so the old secret stops matching in the
-	 * same statement that stores the new one. The new secret is returned once; its last-used time resets.
+	 * same statement that stores the new one. The swap compares against the hash just read, so of two
+	 * racing rotations exactly one stores its secret. The new secret is returned once; its last-used time resets.
 	 */
 	async rotate(id: string, context?: AdminAuditContext): Promise<ApiKeyCreated> {
 		const row = await this.requireRow(id);
 		const rawKey = this.newRawKey();
 		const keyPrefix = rawKey.slice(0, 12);
 
-		const replaced = await apiKeysRepository.replaceSecret(id, hashKey(rawKey), keyPrefix, new Date());
-		// A revocation that landed between the read above and this swap leaves
-		// nothing to rotate: refuse instead of returning a secret stored nowhere.
-		if (replaced === 0) throw new DomainError("not_found", "API key not found", { code: "api_key.not_found" });
+		const replaced = await apiKeysRepository.replaceSecret(id, row.keyHash, hashKey(rawKey), keyPrefix, new Date());
+		// The compare-and-swap missed: the row changed between the read above and this swap.
+		// A revocation leaves nothing to rotate — refuse instead of returning a secret stored
+		// nowhere. A competing rotation already stored its own secret, so this caller lost the
+		// race: refuse with a conflict instead of returning a secret the winner replaced.
+		if (replaced === 0) {
+			const current = await apiKeysRepository.findById(id);
+			if (!current) throw new DomainError("not_found", "API key not found", { code: "api_key.not_found" });
+
+			throw new DomainError("conflict", "API key was rotated by a concurrent request", { code: "api_key.rotation_conflict" });
+		}
 
 		authenticateCache.clear();
 		realtimeService.disconnectApiKey(id);
