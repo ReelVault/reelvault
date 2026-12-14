@@ -223,6 +223,14 @@ function useHostFixtures(): void {
 describe("createPluginHost", () => {
 	useHostFixtures();
 
+	test("advertises the newest supported manifest version and every capability the host implements", () => {
+		expect(host.apiVersion).toBe(2);
+		expect(host.capabilities).toHaveLength(29);
+		expect(host.capabilities).toContain("mediaWrite");
+		expect(host.capabilities).toContain("historyRead");
+		expect(host.capabilities).toContain("playbackAuthorize");
+	});
+
 	test("media and metadata reads require their read capability and read the stored rows", async () => {
 		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/Hosted (2020)/hosted.mkv", "m-hosted");
 

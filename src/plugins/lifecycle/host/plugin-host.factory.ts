@@ -1,7 +1,9 @@
 import {
+	PLUGIN_MANIFEST_API_VERSION_RECORDS,
 	PLUGIN_OPERATION_CAPABILITIES,
 	type PluginCapabilityName,
 	type PluginHost,
+	type PluginManifestApiVersion,
 	type PluginPlaybackAuthorization,
 	type PluginPlaybackAuthorizationResult,
 } from "@reelvault/sdk/plugin";
@@ -29,6 +31,55 @@ import { buildServicesCapability } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { pickDefined } from "@/utils/types/type.utils";
 import type { PluginScopeApi } from "./plugin.scope";
+
+/** The newest manifest contract version in the SDK vocabulary records — never a hand-written version. */
+function latestPluginManifestApiVersion(): PluginManifestApiVersion {
+	let latest: PluginManifestApiVersion = PLUGIN_MANIFEST_API_VERSION_RECORDS[0].value;
+	for (const record of PLUGIN_MANIFEST_API_VERSION_RECORDS) {
+		if (record.value > latest) latest = record.value;
+	}
+
+	return latest;
+}
+
+const LATEST_PLUGIN_MANIFEST_API_VERSION = latestPluginManifestApiVersion();
+
+/**
+ * Every capability a builder below gates and backs with a service, in SDK
+ * vocabulary order. The host advertises no capability it does not implement;
+ * a capability the SDK adds later stays unadvertised until a builder backs it.
+ */
+const SUPPORTED_PLUGIN_CAPABILITIES = [
+	"metadataProvider",
+	"providerAccess",
+	"subtitleProvider",
+	"mediaAnalyzer",
+	"mediaRead",
+	"mediaWrite",
+	"metadataRead",
+	"metadataWrite",
+	"historyRead",
+	"artifactsRead",
+	"artifactsWrite",
+	"ffmpegRun",
+	"markers",
+	"jobs",
+	"eventHandler",
+	"realtimeRooms",
+	"storage",
+	"httpRoute",
+	"httpPublicRoute",
+	"accessPolicy",
+	"notification",
+	"notificationChannel",
+	"httpFetch",
+	"playbackAuthorize",
+	"authProvider",
+	"searchHooks",
+	"discoveryHooks",
+	"pluginService",
+	"profilePolicy",
+] as const satisfies readonly PluginCapabilityName[];
 
 /** Declares the capability, then runs the host action — the single gate every host method goes through. */
 const withCapability = <T>(scope: PluginScopeApi, capability: PluginCapabilityName, run: () => T): T => {
@@ -446,6 +497,8 @@ export function createPluginHost(
 	scope: PluginScopeApi,
 ): PluginHost {
 	return {
+		apiVersion: LATEST_PLUGIN_MANIFEST_API_VERSION,
+		capabilities: [...SUPPORTED_PLUGIN_CAPABILITIES],
 		logger,
 		config,
 		media: buildMediaCapability(scope),

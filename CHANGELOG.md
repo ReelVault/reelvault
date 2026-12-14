@@ -7,6 +7,7 @@
 - **A profile is core by default** - `GET /me/profiles/:id` returns the profile row and adds each related part only when `include` asks for it.
 - **A user is core by default** - `GET /admin/users/:id` returns the user row and adds its profiles only when `include` asks for them.
 - **A plugin is core by default** - `GET /plugins/:id` returns the plugin row and adds each related part only when `include` asks for it.
+- **Plugins can see the host contract they run under** - A plugin's setup now receives the newest plugin format version this server supports and the list of capabilities it implements, so a plugin can adapt to the server it runs on instead of discovering missing support by failing.
 - **A library is core by default** - `GET /libraries/:id` returns the library row and adds its actions, scan, health or paths only when `include` asks for them.
 - **The library list is core by default** - `GET /libraries` returns each library row and adds its actions, scan, health or paths only when `include` asks for them.
 - **The library scan and health reads are includes** - the global scan-progress and health routes are gone; `GET /libraries?include=scan,health` and `GET /libraries/:id?include=health` answer the same data, and the old paths stay served for 1.6 clients.
