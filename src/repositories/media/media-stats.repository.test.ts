@@ -6,6 +6,7 @@ import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import {
 	applyMediaFileSizeDelta,
+	findMediaStatsDrift,
 	getCatalogMediaStats,
 	getLibraryMediaStats,
 	hasCatalogMediaStats,
@@ -255,6 +256,48 @@ describe("media statistics summary rebuilds", () => {
 			qualityCount: 0,
 		});
 		expect(await getLibraryMediaStats(["lib-1"])).toEqual(new Map());
+	});
+
+	test("treats an absent summary as pre-backfill state instead of drift", async () => {
+		await seedTargets();
+		await createMovieFile();
+
+		expect(await findMediaStatsDrift()).toEqual({ count: 0, differences: [] });
+	});
+
+	test("reports a catalog counter that disagrees with the media files and repairs it on rebuild", async () => {
+		await seedTargets();
+		await rebuildMediaStats();
+		await createMovieFile();
+		await db.client().update(schema.catalogMediaStats).set({ fileCount: 99 });
+
+		expect(await findMediaStatsDrift()).toEqual({ count: 1, differences: ["fileCount: summary 99, live 1"] });
+
+		await rebuildMediaStats();
+
+		expect(await findMediaStatsDrift()).toEqual({ count: 0, differences: [] });
+		expect(await getCatalogMediaStats()).toEqual({
+			fileCount: 1,
+			totalSize: 1_000,
+			movieCount: 1,
+			episodeCount: 0,
+			qualityCount: 0,
+		});
+	});
+
+	test("reports a library counter that disagrees with the media files and repairs it on rebuild", async () => {
+		await seedTargets();
+		await rebuildMediaStats();
+		await createMovieFile();
+		await db.client().update(schema.libraryMediaStats).set({ totalSize: 7_500 });
+
+		expect(await findMediaStatsDrift()).toEqual({ count: 1, differences: ["lib-1.totalSize: summary 7500, live 1000"] });
+
+		await rebuildMediaStats();
+
+		expect(await findMediaStatsDrift()).toEqual({ count: 0, differences: [] });
+		const libraryStats = await getLibraryMediaStats(["lib-1"]);
+		expect(libraryStats.get("lib-1")).toEqual({ fileCount: 1, totalSize: 1_000 });
 	});
 
 	test("rebuilds every counter from the media files", async () => {
