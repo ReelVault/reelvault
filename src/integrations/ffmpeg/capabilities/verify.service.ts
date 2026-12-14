@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
+import { FFMPEG_FILE_INPUT_ARGS, FFMPEG_LAVFI_INPUT_ARGS, FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { withTempPath } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -227,7 +227,7 @@ async function probeCandidates(
 
 function buildTestEncodeArgs(hw: DetectedHwaccel): string[] {
 	const deviceFlag = HWACCEL_DESCRIPTORS[hw.type].encodeDeviceFlag;
-	const lavfiInput = ["-f", "lavfi", "-i", "color=c=black:s=256x144:d=0.2:r=10"];
+	const lavfiInput = [...FFMPEG_LAVFI_INPUT_ARGS, "-f", "lavfi", "-i", "color=c=black:s=256x144:d=0.2:r=10"];
 	const deviceArgs = deviceFlag ? withDevice(deviceFlag, hw.device) : [];
 	const vfArgs = hw.type === "vaapi" ? ["-vf", "format=nv12,hwupload"] : [];
 
@@ -265,6 +265,7 @@ export async function runHwaccelDecodeTest(hw: DetectedHwaccel): Promise<DecodeT
 		const generate = await runFfmpegDiagnostic(
 			[
 				...FFMPEG_QUIET_ARGS,
+				...FFMPEG_LAVFI_INPUT_ARGS,
 				"-f",
 				"lavfi",
 				"-i",
@@ -289,7 +290,7 @@ export async function runHwaccelDecodeTest(hw: DetectedHwaccel): Promise<DecodeT
 		if (!generated.ok) return generated;
 
 		const decode = await runFfmpegDiagnostic(
-			[...FFMPEG_QUIET_ARGS, ...hardwareDecodeArgs(hw), "-i", probePath, "-frames:v", "2", "-f", "null", "-"],
+			[...FFMPEG_QUIET_ARGS, ...hardwareDecodeArgs(hw), ...FFMPEG_FILE_INPUT_ARGS, "-i", probePath, "-frames:v", "2", "-f", "null", "-"],
 			decodeTestTimeoutMs(),
 			{ stdout: "ignore" },
 		);

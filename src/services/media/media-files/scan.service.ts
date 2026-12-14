@@ -1,6 +1,7 @@
 import { FFMPEG_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { FFMPEG_FILE_INPUT_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
@@ -71,7 +72,7 @@ async function decodeMediaFile(
 			args.push("-t", String(scanDuration));
 		}
 
-		args.push("-i", filePath, "-f", "null", "-");
+		args.push(...FFMPEG_FILE_INPUT_ARGS, "-i", filePath, "-f", "null", "-");
 
 		const ffmpegResult = await ffMpegService.runToCompletion(args, {
 			stdout: "ignore",

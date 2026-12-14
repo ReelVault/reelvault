@@ -1,6 +1,7 @@
 import { basename, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { FFMPEG_FILE_INPUT_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { fileScannerService } from "@/modules/scanner/disk/file.scanner";
 import { scanFindingsRepository } from "@/repositories/libraries/scan-findings.repository";
@@ -96,7 +97,7 @@ async function checkLibrary(libraryId: string, libraryPaths: string[], context: 
 			context.logger?.debug("Checking media file for FFmpeg errors", { filePath, fileNumber: index + 1, totalFiles: filePaths.length });
 
 			const errors = (
-				await ffMpegService.runToCompletion(["-v", "error", "-i", filePath, "-f", "null", "-"], {
+				await ffMpegService.runToCompletion(["-v", "error", ...FFMPEG_FILE_INPUT_ARGS, "-i", filePath, "-f", "null", "-"], {
 					signal: context.signal,
 					stdout: "ignore",
 				})

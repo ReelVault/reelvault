@@ -262,7 +262,7 @@ describe("SubtitleExtractorService FFmpeg extraction", () => {
 		const ffmpegArgs = ffmpegCalls[0];
 		if (!ffmpegArgs) throw new Error("FFmpeg argv should be captured");
 
-		expect(ffmpegArgs.slice(0, 16)).toEqual([
+		expect(ffmpegArgs.slice(0, 18)).toEqual([
 			"-nostdin",
 			"-loglevel",
 			"error",
@@ -273,6 +273,8 @@ describe("SubtitleExtractorService FFmpeg extraction", () => {
 			"20M",
 			"-threads",
 			"1",
+			"-protocol_whitelist",
+			"file,crypto",
 			"-i",
 			"/media/movie.mkv",
 			"-map",
@@ -280,7 +282,7 @@ describe("SubtitleExtractorService FFmpeg extraction", () => {
 			"-f",
 			"webvtt",
 		]);
-		expect(ffmpegArgs).toHaveLength(17);
+		expect(ffmpegArgs).toHaveLength(19);
 
 		const tempArg = ffmpegArgs.at(-1);
 		expect(tempArg).toStartWith(join(subtitlesDir, "sub-ok.vtt"));

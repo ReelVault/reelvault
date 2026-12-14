@@ -1,5 +1,5 @@
 import type { FrameExtractionRequest, FrameImageFormat } from "@reelvault/sdk/plugin";
-import { FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
+import { FFMPEG_FILE_INPUT_ARGS, FFMPEG_LAVFI_INPUT_ARGS, FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { buildFitPadFilter } from "@/integrations/ffmpeg/args/ffmpeg.filters";
 
 /** Seeks per ffmpeg spawn for batched frame extraction. A 5/10/25 sweep kept 5: 10 measured under 5% faster at the default concurrency on 16 cores and 4% on 2 cores, at ~1.5x the per-spawn RSS. */
@@ -28,6 +28,7 @@ function buildSingleFrameCommand({ inputPath, timeMs, format, outputPath, hwDeco
 		"1",
 		"-ss",
 		(timeMs / 1000).toFixed(3),
+		...FFMPEG_FILE_INPUT_ARGS,
 		"-i",
 		inputPath,
 		"-frames:v",
@@ -87,6 +88,7 @@ export function buildSingleFrameExtractionCommand({
 export function buildPlaceholderFrameCommand(width: number, height: number, outputPath: string): string[] {
 	return [
 		...FFMPEG_QUIET_ARGS,
+		...FFMPEG_LAVFI_INPUT_ARGS,
 		"-f",
 		"lavfi",
 		"-i",
@@ -130,6 +132,7 @@ export function buildBatchedFrameExtractionCommand({
 		"1",
 		"-ss",
 		(timeMs / 1000).toFixed(3),
+		...FFMPEG_FILE_INPUT_ARGS,
 		"-i",
 		inputPath,
 	]);
@@ -156,6 +159,7 @@ export function buildSpriteTileCommand(
 ): string[] {
 	return [
 		...FFMPEG_QUIET_ARGS,
+		...FFMPEG_FILE_INPUT_ARGS,
 		"-i",
 		framesInputPattern,
 		"-vf",

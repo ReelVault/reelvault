@@ -5,7 +5,7 @@ import type { FfmpegProcessPurpose } from "@/integrations/ffmpeg/process/ffmpeg.
 import { runTracked } from "@/integrations/ffmpeg/process/ffmpeg.spawn.utils";
 import { detach } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { FFMPEG_GLOBAL_ARGS, FFMPEG_NO_STATS_ARGS } from "./ffmpeg.args";
+import { FFMPEG_FILE_INPUT_ARGS, FFMPEG_GLOBAL_ARGS, FFMPEG_NO_STATS_ARGS } from "./ffmpeg.args";
 
 const logger = createLogger("FFmpegBuilder");
 const LINE_SEPARATOR_PATTERN = /\r\n|\r|\n/;
@@ -124,7 +124,7 @@ export class FFmpegBuilder {
 			serverConfig.ffmpeg.path,
 			...this.globalArgs,
 			...this._inputArgs,
-			...(this.inputPath ? ["-i", this.inputPath] : []),
+			...(this.inputPath ? [...FFMPEG_FILE_INPUT_ARGS, "-i", this.inputPath] : []),
 			...this._outputArgs,
 			outputPath,
 		];

@@ -1,4 +1,5 @@
 import { extname } from "node:path";
+import { FFMPEG_FILE_INPUT_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { probeBudgetForFormat } from "@/integrations/ffprobe/ffprobe.probe-budgets";
 
 export interface WebVttExtractionOutput {
@@ -42,6 +43,7 @@ export function buildWebVttBatchExtractionArgs(
 		probeBudget.probesize,
 		"-threads",
 		"1",
+		...FFMPEG_FILE_INPUT_ARGS,
 		"-i",
 		mediaFilePath,
 	];

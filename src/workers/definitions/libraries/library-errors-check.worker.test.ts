@@ -35,7 +35,7 @@ function stubFfmpeg(broken: ReadonlySet<string>): string[] {
 	const checked: string[] = [];
 	activeStubs.push(
 		stubMethod(ffMpegService, "runToCompletion", (args: string[]) => {
-			const filePath = args[3] ?? "";
+			const filePath = args[args.indexOf("-i") + 1] ?? "";
 			checked.push(filePath);
 
 			return Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: broken.has(filePath) ? "[matroska] damaged frame" : "" });

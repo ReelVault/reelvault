@@ -131,6 +131,18 @@ describe("FFmpegBuilder stats arguments", () => {
 		expect(capturedCommand).toContain("-nostdin");
 	});
 
+	test("admits only file and crypto protocols for its input", () => {
+		new FFmpegBuilder().input("/media/movie.mkv").run("/tmp/playlist.m3u8");
+
+		const whitelistIndex = capturedCommand.indexOf("-protocol_whitelist");
+		expect(capturedCommand.slice(whitelistIndex, whitelistIndex + 4)).toEqual([
+			"-protocol_whitelist",
+			"file,crypto",
+			"-i",
+			"/media/movie.mkv",
+		]);
+	});
+
 	test("omits -stats when the builder is told the streams are copied", () => {
 		new FFmpegBuilder().withoutStats().input("/media/movie.mkv").run("/tmp/playlist.m3u8");
 

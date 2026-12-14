@@ -143,6 +143,26 @@ describe("FFProbeBuilder", () => {
 	});
 });
 
+describe("FFProbeBuilder input protocols", () => {
+	test("admits only file and crypto protocols for the probed path", async () => {
+		let spawnedCommand: string[] = [];
+		const builder = new FFProbeBuilder((options) => {
+			spawnedCommand = options.cmd;
+
+			return Promise.resolve({
+				exitCode: 0,
+				stdout: JSON.stringify({ format: { duration: "12.5" }, streams: [] }),
+				stderr: "",
+				timedOut: false,
+			});
+		});
+
+		await builder.execute("/media/movie.mkv");
+
+		expect(spawnedCommand.slice(1)).toEqual(["-v", "error", "-of", "json", "-protocol_whitelist", "file,crypto", "--", "/media/movie.mkv"]);
+	});
+});
+
 describe("FFProbeBuilder packet signature", () => {
 	test("serves a packet probe from a supplied signature without statting the file again", async () => {
 		// The signature is the cache-key component: the same supplied signature

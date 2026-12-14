@@ -1,6 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
+import { FFMPEG_FILE_INPUT_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { type SpawnCollectOptions, type SpawnCollectResult, spawnAndCollect } from "@/integrations/ffmpeg/process/ffmpeg.process-runner";
 import { createSemaphore, raceWithAbort } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
@@ -222,7 +223,7 @@ export class FFProbeBuilder {
 				stderr: errorOutput,
 				timedOut,
 			} = await this.spawn({
-				cmd: [serverConfig.ffprobe.path, ...args, "--", filePath],
+				cmd: [serverConfig.ffprobe.path, ...args, ...FFMPEG_FILE_INPUT_ARGS, "--", filePath],
 				timeoutMs: serverConfig.ffprobe.timeoutMs,
 				purpose: "probe",
 				maxBuffer: serverConfig.ffprobe.maxOutputBytes,

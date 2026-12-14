@@ -1,4 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import {
 	buildBatchedFrameExtractionCommand,
 	buildFrameExtractionCommand,
@@ -24,6 +28,8 @@ describe("frame extraction commands", () => {
 			"1",
 			"-ss",
 			"12.345",
+			"-protocol_whitelist",
+			"file,crypto",
 			"-i",
 			"/library/movie.mkv",
 			"-frames:v",
@@ -55,6 +61,8 @@ describe("frame extraction commands", () => {
 			"1",
 			"-ss",
 			"12.345",
+			"-protocol_whitelist",
+			"file,crypto",
 			"-i",
 			"/library/movie.mkv",
 			"-frames:v",
@@ -88,6 +96,8 @@ describe("frame extraction with hardware decoding", () => {
 			"1",
 			"-ss",
 			"12.345",
+			"-protocol_whitelist",
+			"file,crypto",
 			"-i",
 			"/library/movie.mkv",
 			"-frames:v",
@@ -121,6 +131,8 @@ describe("single frame extraction commands", () => {
 			"1",
 			"-ss",
 			"5.000",
+			"-protocol_whitelist",
+			"file,crypto",
 			"-i",
 			"/library/movie.mkv",
 			"-frames:v",
@@ -155,6 +167,8 @@ describe("single frame extraction commands", () => {
 			"1",
 			"-ss",
 			"5.000",
+			"-protocol_whitelist",
+			"file,crypto",
 			"-i",
 			"/library/movie.mkv",
 			"-frames:v",
@@ -191,12 +205,16 @@ describe("batched frame extraction commands", () => {
 			"1",
 			"-ss",
 			"5.000",
+			"-protocol_whitelist",
+			"file,crypto",
 			"-i",
 			"/library/movie.mkv",
 			"-threads",
 			"1",
 			"-ss",
 			"15.000",
+			"-protocol_whitelist",
+			"file,crypto",
 			"-i",
 			"/library/movie.mkv",
 			"-map",
@@ -241,6 +259,8 @@ describe("batched frame extraction commands", () => {
 			"1",
 			"-ss",
 			"5.000",
+			"-protocol_whitelist",
+			"file,crypto",
 			"-i",
 			"/library/movie.mkv",
 			"-map",
@@ -303,6 +323,8 @@ describe("placeholder frame commands", () => {
 			"-hide_banner",
 			"-loglevel",
 			"error",
+			"-protocol_whitelist",
+			"lavfi",
 			"-f",
 			"lavfi",
 			"-i",
@@ -317,12 +339,43 @@ describe("placeholder frame commands", () => {
 	});
 });
 
+describe("frame extraction input protocols", () => {
+	test("refuses an http input URL", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-frame-extract-http-"));
+		const mediaPath = join(directory, "movie.ts");
+		const server = Bun.serve({ port: 0, fetch: () => new Response(Bun.file(mediaPath)) });
+
+		try {
+			const generated = await ffMpegService.runToCompletion(
+				["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=2:s=64x64:r=25", "-c:v", "mpeg2video", mediaPath],
+				{ stdout: "ignore" },
+			);
+			expect(generated.exitCode).toBe(0);
+
+			const command = buildFrameExtractionCommand(`http://127.0.0.1:${server.port}/movie.ts`, {
+				mediaFileId: "file-1",
+				timeMs: 500,
+				format: "webp",
+			});
+			const result = await ffMpegService.runToCompletion(command);
+
+			expect(result.exitCode).not.toBe(0);
+			expect(result.stdout).toHaveLength(0);
+		} finally {
+			await server.stop(true);
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("sprite tile commands", () => {
 	it("tiles the extracted frames into a grid", () => {
 		expect(buildSpriteTileCommand("/tmp/frames/frame_%04d.webp", 3, 2, "webp", "/tmp/sprite.webp")).toEqual([
 			"-hide_banner",
 			"-loglevel",
 			"error",
+			"-protocol_whitelist",
+			"file,crypto",
 			"-i",
 			"/tmp/frames/frame_%04d.webp",
 			"-vf",
