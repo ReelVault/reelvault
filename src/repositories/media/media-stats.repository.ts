@@ -1,9 +1,15 @@
-import { count, eq, inArray, type SQLWrapper, sql } from "drizzle-orm";
+import { count, inArray, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
+import {
+	addSummaryDelta,
+	defineCatalogSummaryCounter,
+	diffSummaryCounters,
+	type SummaryCounterDrift,
+	summaryIncrementSet,
+} from "@/repositories/shared/summary-counter.factory";
 
 export interface MediaFileStatsRow {
 	libraryId: string;
@@ -22,6 +28,14 @@ export const mediaFileStatsColumns = {
 	qualityTag: schema.mediaFiles.qualityTag,
 };
 
+export interface CatalogMediaStats {
+	fileCount: number;
+	totalSize: number;
+	movieCount: number;
+	episodeCount: number;
+	qualityCount: number;
+}
+
 interface MediaStatsDelta {
 	libraryId: string;
 	fileCount: number;
@@ -31,33 +45,15 @@ interface MediaStatsDelta {
 	qualityCount: number;
 }
 
-export interface CatalogMediaStats {
-	fileCount: number;
-	totalSize: number;
-	movieCount: number;
-	episodeCount: number;
-	qualityCount: number;
-}
+const MEDIA_STAT_KEYS = ["fileCount", "totalSize", "movieCount", "episodeCount", "qualityCount"] as const;
+type MediaStatKey = (typeof MEDIA_STAT_KEYS)[number];
 
 function emptyDelta(libraryId: string): MediaStatsDelta {
 	return { libraryId, fileCount: 0, totalSize: 0, movieCount: 0, episodeCount: 0, qualityCount: 0 };
 }
 
-type StatColumns = Record<"fileCount" | "totalSize" | "movieCount" | "episodeCount" | "qualityCount", SQLWrapper>;
-
-/** The `column = column + delta` update set shared by the per-library and catalog upserts. */
-function incrementSet(columns: StatColumns, delta: MediaStatsDelta) {
-	return {
-		fileCount: sql`${columns.fileCount} + ${delta.fileCount}`,
-		totalSize: sql`${columns.totalSize} + ${delta.totalSize}`,
-		movieCount: sql`${columns.movieCount} + ${delta.movieCount}`,
-		episodeCount: sql`${columns.episodeCount} + ${delta.episodeCount}`,
-		qualityCount: sql`${columns.qualityCount} + ${delta.qualityCount}`,
-	};
-}
-
-function sumOfLibraryStat(column: typeof schema.libraryMediaStats.fileCount) {
-	return sql<number>`(SELECT COALESCE(SUM(${column}), 0) FROM ${schema.libraryMediaStats})`.mapWith(Number);
+function emptyCatalogStats(): CatalogMediaStats {
+	return { fileCount: 0, totalSize: 0, movieCount: 0, episodeCount: 0, qualityCount: 0 };
 }
 
 function rowDelta(row: MediaFileStatsRow, sign: 1 | -1): MediaStatsDelta {
@@ -71,30 +67,44 @@ function rowDelta(row: MediaFileStatsRow, sign: 1 | -1): MediaStatsDelta {
 	};
 }
 
-function mergeDelta(target: MediaStatsDelta, source: MediaStatsDelta): void {
-	target.fileCount += source.fileCount;
-	target.totalSize += source.totalSize;
-	target.movieCount += source.movieCount;
-	target.episodeCount += source.episodeCount;
-	target.qualityCount += source.qualityCount;
-}
-
-/**
- * Presence of the one summary row. `undefined` means no boot has initialized it
- * yet (or the database was replaced), so callers fall back to the cheap read.
- */
-let catalogStatsPresent: boolean | undefined;
-
-async function readCatalogMediaStatsPresence(tx?: DatabaseTransaction): Promise<boolean> {
+/** Catalog-wide counters, read from the live media files. Shared by drift checks. */
+async function readLiveCatalogMediaStats(tx?: DatabaseTransaction): Promise<Readonly<Record<MediaStatKey, number>>> {
 	const client = databaseFactory.getClient({ tx });
-	const rows = await client
-		.select({ id: schema.catalogMediaStats.id })
-		.from(schema.catalogMediaStats)
-		.where(eq(schema.catalogMediaStats.id, 1))
-		.limit(1);
+	const [row] = await client
+		.select({
+			fileCount: sql<number>`count(*)`.mapWith(Number),
+			totalSize: sql<number>`coalesce(sum(${schema.mediaFiles.size}), 0)`.mapWith(Number),
+			movieCount: sql<number>`count(${schema.mediaFiles.movieId})`.mapWith(Number),
+			episodeCount: sql<number>`count(${schema.mediaFiles.episodeId})`.mapWith(Number),
+			qualityCount: sql<number>`count(${schema.mediaFiles.qualityTag})`.mapWith(Number),
+		})
+		.from(schema.mediaFiles);
 
-	return rows.length > 0;
+	return row ?? emptyCatalogStats();
 }
+
+const catalogMediaCounter = defineCatalogSummaryCounter({
+	tableName: "catalogMediaStats",
+	idColumn: schema.catalogMediaStats.id,
+	columnKeys: MEDIA_STAT_KEYS,
+	columns: {
+		fileCount: schema.catalogMediaStats.fileCount,
+		totalSize: schema.catalogMediaStats.totalSize,
+		movieCount: schema.catalogMediaStats.movieCount,
+		episodeCount: schema.catalogMediaStats.episodeCount,
+		qualityCount: schema.catalogMediaStats.qualityCount,
+	},
+	emptyStat: emptyCatalogStats,
+	toInsertValues: (stat) => ({
+		id: 1,
+		fileCount: stat.fileCount,
+		totalSize: stat.totalSize,
+		movieCount: stat.movieCount,
+		episodeCount: stat.episodeCount,
+		qualityCount: stat.qualityCount,
+	}),
+	readLiveStats: readLiveCatalogMediaStats,
+});
 
 /**
  * True after the boot backfill created the catalog row; before that reads and writes use the live scan.
@@ -103,46 +113,26 @@ async function readCatalogMediaStatsPresence(tx?: DatabaseTransaction): Promise<
  * transactional read sees uncommitted state and pins nothing.
  */
 export async function hasCatalogMediaStats(tx?: DatabaseTransaction): Promise<boolean> {
-	if (catalogStatsPresent !== undefined) return catalogStatsPresent;
-
-	const present = await readCatalogMediaStatsPresence(tx);
-	if (!tx) catalogStatsPresent = present;
-
-	return present;
+	return await catalogMediaCounter.has(tx);
 }
 
 /** Pins the boot answer once if no read already did, so per-write delta checks no longer re-read the row. */
 export async function initializeCatalogMediaStatsCache(): Promise<void> {
-	if (catalogStatsPresent !== undefined) return;
-
-	catalogStatsPresent = await readCatalogMediaStatsPresence();
+	await catalogMediaCounter.initializeCache();
 }
 
 /** A rebuild creates the summary; the write is committed before this runs. */
 export function markCatalogMediaStatsPresent(): void {
-	catalogStatsPresent = true;
+	catalogMediaCounter.markPresent();
 }
 
 /** Forgets the answer after the database file is replaced by a restore. */
 export function resetCatalogMediaStatsCache(): void {
-	catalogStatsPresent = undefined;
+	catalogMediaCounter.resetCache();
 }
 
 export async function getCatalogMediaStats(tx?: DatabaseTransaction): Promise<CatalogMediaStats | undefined> {
-	const client = databaseFactory.getClient({ tx });
-	const [row] = await client
-		.select({
-			fileCount: schema.catalogMediaStats.fileCount,
-			totalSize: schema.catalogMediaStats.totalSize,
-			movieCount: schema.catalogMediaStats.movieCount,
-			episodeCount: schema.catalogMediaStats.episodeCount,
-			qualityCount: schema.catalogMediaStats.qualityCount,
-		})
-		.from(schema.catalogMediaStats)
-		.where(eq(schema.catalogMediaStats.id, 1))
-		.limit(1);
-
-	return row;
+	return await catalogMediaCounter.get(tx);
 }
 
 export async function getLibraryMediaStats(
@@ -174,26 +164,23 @@ async function applyLibraryDelta(delta: MediaStatsDelta, tx?: DatabaseTransactio
 		.values(delta)
 		.onConflictDoUpdate({
 			target: schema.libraryMediaStats.libraryId,
-			set: incrementSet(schema.libraryMediaStats, delta),
+			set: summaryIncrementSet(
+				MEDIA_STAT_KEYS,
+				{
+					fileCount: schema.libraryMediaStats.fileCount,
+					totalSize: schema.libraryMediaStats.totalSize,
+					movieCount: schema.libraryMediaStats.movieCount,
+					episodeCount: schema.libraryMediaStats.episodeCount,
+					qualityCount: schema.libraryMediaStats.qualityCount,
+				},
+				delta,
+			),
 		});
 }
 
-async function applyCatalogDelta(delta: MediaStatsDelta, tx?: DatabaseTransaction): Promise<void> {
-	const client = databaseFactory.getClient({ tx });
-	await client
-		.insert(schema.catalogMediaStats)
-		.values({
-			id: 1,
-			fileCount: delta.fileCount,
-			totalSize: delta.totalSize,
-			movieCount: delta.movieCount,
-			episodeCount: delta.episodeCount,
-			qualityCount: delta.qualityCount,
-		})
-		.onConflictDoUpdate({
-			target: schema.catalogMediaStats.id,
-			set: incrementSet(schema.catalogMediaStats, delta),
-		});
+async function applyDeltaToBoth(delta: MediaStatsDelta, tx?: DatabaseTransaction): Promise<void> {
+	await applyLibraryDelta(delta, tx);
+	await catalogMediaCounter.applyDelta(delta, tx);
 }
 
 /**
@@ -209,29 +196,27 @@ export async function applyMediaFileStats(rows: readonly MediaFileStatsRow[], si
 	for (const row of rows) {
 		const delta = rowDelta(row, sign);
 		const target = byLibrary.get(delta.libraryId) ?? emptyDelta(delta.libraryId);
-		mergeDelta(target, delta);
+		addSummaryDelta(target, delta, 1, MEDIA_STAT_KEYS);
 		byLibrary.set(delta.libraryId, target);
-		mergeDelta(total, delta);
+		addSummaryDelta(total, delta, 1, MEDIA_STAT_KEYS);
 	}
 
 	for (const delta of byLibrary.values()) await applyLibraryDelta(delta, tx);
-	await applyCatalogDelta(total, tx);
+	await catalogMediaCounter.applyDelta(total, tx);
 }
 
 /** Updates only `media_files.file_size` after a technical refresh. */
 export async function applyMediaFileSizeDelta(libraryId: string, sizeDelta: number, tx?: DatabaseTransaction): Promise<void> {
 	if (sizeDelta === 0 || !(await hasCatalogMediaStats(tx))) return;
 	const delta = { ...emptyDelta(libraryId), totalSize: sizeDelta };
-	await applyLibraryDelta(delta, tx);
-	await applyCatalogDelta(delta, tx);
+	await applyDeltaToBoth(delta, tx);
 }
 
 /** Updates only the quality-tag counter after an edit or a technical refresh. */
 export async function applyMediaFileQualityDelta(libraryId: string, qualityDelta: number, tx?: DatabaseTransaction): Promise<void> {
 	if (qualityDelta === 0 || !(await hasCatalogMediaStats(tx))) return;
 	const delta = { ...emptyDelta(libraryId), qualityCount: qualityDelta };
-	await applyLibraryDelta(delta, tx);
-	await applyCatalogDelta(delta, tx);
+	await applyDeltaToBoth(delta, tx);
 }
 
 /** Updates only the movie/episode counters after a reassign. */
@@ -243,8 +228,7 @@ export async function applyMediaFileFlagDelta(
 ): Promise<void> {
 	if ((movieDelta === 0 && episodeDelta === 0) || !(await hasCatalogMediaStats(tx))) return;
 	const delta = { ...emptyDelta(libraryId), movieCount: movieDelta, episodeCount: episodeDelta };
-	await applyLibraryDelta(delta, tx);
-	await applyCatalogDelta(delta, tx);
+	await applyDeltaToBoth(delta, tx);
 }
 
 /** Seeds the summary once, and serves as the repair path after a drift report. */
@@ -270,30 +254,86 @@ export async function rebuildMediaStats(tx?: DatabaseTransaction): Promise<void>
 	if (!tx) markCatalogMediaStatsPresent();
 }
 
+/** Sums the per-library rows into the catalog-wide counters. */
+async function readLibraryMediaStatsSums(tx?: DatabaseTransaction): Promise<Readonly<Record<MediaStatKey, number>>> {
+	const client = databaseFactory.getClient({ tx });
+	const [row] = await client
+		.select({
+			fileCount: sql<number>`coalesce(sum(${schema.libraryMediaStats.fileCount}), 0)`.mapWith(Number),
+			totalSize: sql<number>`coalesce(sum(${schema.libraryMediaStats.totalSize}), 0)`.mapWith(Number),
+			movieCount: sql<number>`coalesce(sum(${schema.libraryMediaStats.movieCount}), 0)`.mapWith(Number),
+			episodeCount: sql<number>`coalesce(sum(${schema.libraryMediaStats.episodeCount}), 0)`.mapWith(Number),
+			qualityCount: sql<number>`coalesce(sum(${schema.libraryMediaStats.qualityCount}), 0)`.mapWith(Number),
+		})
+		.from(schema.libraryMediaStats);
+
+	return row ?? emptyCatalogStats();
+}
+
 /** Recomputes the global row from the per-library rows (used after a library deletion). */
 export async function rebuildCatalogFromLibraries(tx?: DatabaseTransaction): Promise<void> {
-	const client = databaseFactory.getClient({ tx });
-
-	await client
-		.insert(schema.catalogMediaStats)
-		.values({
-			id: 1,
-			fileCount: sumOfLibraryStat(schema.libraryMediaStats.fileCount),
-			totalSize: sumOfLibraryStat(schema.libraryMediaStats.totalSize),
-			movieCount: sumOfLibraryStat(schema.libraryMediaStats.movieCount),
-			episodeCount: sumOfLibraryStat(schema.libraryMediaStats.episodeCount),
-			qualityCount: sumOfLibraryStat(schema.libraryMediaStats.qualityCount),
-		})
-		.onConflictDoUpdate({
-			target: schema.catalogMediaStats.id,
-			set: {
-				fileCount: excludedColumn(schema.catalogMediaStats.fileCount),
-				totalSize: excludedColumn(schema.catalogMediaStats.totalSize),
-				movieCount: excludedColumn(schema.catalogMediaStats.movieCount),
-				episodeCount: excludedColumn(schema.catalogMediaStats.episodeCount),
-				qualityCount: excludedColumn(schema.catalogMediaStats.qualityCount),
-			},
-		});
+	const sums = await readLibraryMediaStatsSums(tx);
 	// A caller-owned transaction has not committed yet; its owner invalidates the cache.
-	if (!tx) markCatalogMediaStatsPresent();
+	await catalogMediaCounter.replaceStats(sums, tx);
+}
+
+async function readStoredLibraryMediaStats(): Promise<Map<string, Record<MediaStatKey, number>>> {
+	const client = databaseFactory.getClient();
+	const rows = await client
+		.select({
+			libraryId: schema.libraryMediaStats.libraryId,
+			fileCount: schema.libraryMediaStats.fileCount,
+			totalSize: schema.libraryMediaStats.totalSize,
+			movieCount: schema.libraryMediaStats.movieCount,
+			episodeCount: schema.libraryMediaStats.episodeCount,
+			qualityCount: schema.libraryMediaStats.qualityCount,
+		})
+		.from(schema.libraryMediaStats);
+
+	return new Map(rows.map((row) => [row.libraryId, row]));
+}
+
+async function readLiveLibraryMediaStats(): Promise<Map<string, Record<MediaStatKey, number>>> {
+	const client = databaseFactory.getClient();
+	const rows = await client
+		.select({
+			libraryId: schema.mediaFiles.libraryId,
+			fileCount: sql<number>`count(*)`.mapWith(Number),
+			totalSize: sql<number>`coalesce(sum(${schema.mediaFiles.size}), 0)`.mapWith(Number),
+			movieCount: sql<number>`count(${schema.mediaFiles.movieId})`.mapWith(Number),
+			episodeCount: sql<number>`count(${schema.mediaFiles.episodeId})`.mapWith(Number),
+			qualityCount: sql<number>`count(${schema.mediaFiles.qualityTag})`.mapWith(Number),
+		})
+		.from(schema.mediaFiles)
+		.groupBy(schema.mediaFiles.libraryId);
+
+	return new Map(rows.map((row) => [row.libraryId, row]));
+}
+
+/** Per-library counters that disagree with the live media files; a missing row counts as zeroes. */
+async function findLibraryMediaStatsDifferences(): Promise<string[]> {
+	const [stored, live] = await Promise.all([readStoredLibraryMediaStats(), readLiveLibraryMediaStats()]);
+	const libraryIds = [...new Set([...stored.keys(), ...live.keys()])].toSorted();
+	const differences: string[] = [];
+	for (const libraryId of libraryIds) {
+		const summary = stored.get(libraryId) ?? emptyCatalogStats();
+		const liveStats = live.get(libraryId) ?? emptyCatalogStats();
+		differences.push(...diffSummaryCounters(MEDIA_STAT_KEYS, summary, liveStats, `${libraryId}.`));
+	}
+
+	return differences;
+}
+
+/**
+ * Catalog and per-library counters that disagree with the live media files.
+ * An absent catalog summary is pre-backfill state, not drift.
+ */
+export async function findMediaStatsDrift(): Promise<SummaryCounterDrift> {
+	const summary = await getCatalogMediaStats();
+	if (!summary) return { count: 0, differences: [] };
+
+	const [catalogDrift, libraryDifferences] = await Promise.all([catalogMediaCounter.findDrift(), findLibraryMediaStatsDifferences()]);
+	const differences = [...catalogDrift.differences, ...libraryDifferences];
+
+	return { count: differences.length, differences };
 }

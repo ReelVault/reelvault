@@ -347,10 +347,29 @@ describe("catalog metadata statistics reads", () => {
 		await rebuildMetadataStats();
 		await insertMetadata(db.client(), LOW_CONFIDENCE_MOVIE);
 
-		expect(await findMetadataStatsDrift()).toMatchObject({ count: 3 });
+		expect(await findMetadataStatsDrift()).toEqual({
+			count: 3,
+			differences: ["totalCount: summary 0, live 1", "moviesCount: summary 0, live 1", "lowConfidenceCount: summary 0, live 1"],
+		});
 
 		await rebuildMetadataStats();
 
-		expect(await findMetadataStatsDrift()).toMatchObject({ count: 0 });
+		expect(await findMetadataStatsDrift()).toEqual({ count: 0, differences: [] });
+	});
+
+	test("reports a counter inflated past the live rows and repairs it on rebuild", async () => {
+		await seedBothRows();
+		await rebuildMetadataStats();
+		await applyMetadataStats([{ type: "movie", matchScore: 0.5, hasMissingTranslation: false }], 1);
+
+		expect(await findMetadataStatsDrift()).toEqual({
+			count: 3,
+			differences: ["totalCount: summary 3, live 2", "moviesCount: summary 2, live 1", "lowConfidenceCount: summary 2, live 1"],
+		});
+
+		await rebuildMetadataStats();
+
+		expect(await findMetadataStatsDrift()).toEqual({ count: 0, differences: [] });
+		expect(await getCatalogMetadataStats()).toEqual(EXPECTED_SEED_SUMMARY);
 	});
 });

@@ -5,7 +5,8 @@
  *   bun run db:check                   PRAGMA quick_check — is the file structurally sound?
  *                                      plus denormalization drift (hasPoster, ratingValue,
  *                                      runtimeSeconds, castOrder, titleKey, sortTitleKey,
- *                                      defaultVideoHeight, catalog_metadata_stats),
+ *                                      defaultVideoHeight, catalog_metadata_stats,
+ *                                      catalog_media_stats),
  *                                      verification of existing backup manifests and a check that
  *                                      the schema is not newer than this build
  *   bun run db:vacuum                  rewrite the file to reclaim space, then PRAGMA optimize
@@ -30,6 +31,7 @@ import { findRatingValueDrift } from "@/repositories/catalog/metadata/rating-val
 import { findRuntimeSecondsDrift } from "@/repositories/catalog/metadata/runtime-seconds.writer";
 import { findSortTitleKeyDrift, findTitleKeyDrift } from "@/repositories/catalog/metadata/sort-key.writer";
 import { findDefaultVideoHeightDrift } from "@/repositories/media/media-files/default-video-height.writer";
+import { findMediaStatsDrift } from "@/repositories/media/media-stats.repository";
 import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { quickCheckProblems } from "./database-integrity.script";
@@ -111,6 +113,14 @@ async function assertNoMetadataStatsDrift(): Promise<void> {
 	}
 }
 
+/** A missing summary is pre-backfill state; a present one must match every live counter. */
+async function assertNoMediaStatsDrift(): Promise<void> {
+	const drift = await findMediaStatsDrift();
+	if (drift.count > 0) {
+		throw new Error(`mediaStats drift: ${drift.count} counter(s) disagree with media_files (${drift.differences.join("; ")})`);
+	}
+}
+
 /** Legacy backups pass; a manifest that no longer describes its backup is reported by name. */
 async function assertBackupManifests(): Promise<void> {
 	if (!existsSync(serverConfig.paths.backups)) return;
@@ -147,6 +157,10 @@ try {
 				if (hasTable(getTableName(schema.catalogMetadataStats))) {
 					// awaits: sequential — the summary check reads the table only after the live checks finish
 					await assertNoMetadataStatsDrift();
+				}
+				if (hasTable(getTableName(schema.catalogMediaStats))) {
+					// awaits: sequential — the summary check reads the table only after the live checks finish
+					await assertNoMediaStatsDrift();
 				}
 			}
 			// awaits: sequential — the backups verdict is reported only after the live checks finish

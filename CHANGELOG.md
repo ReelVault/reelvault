@@ -198,6 +198,7 @@
 - **The realtime message bucket is reset when a connection closes**, and a refused registration keeps no client state, so a churned connection cannot exhaust the limiter.
 - **The manifest status cache expires and a deleted backup is forgotten** so a replaced file cannot keep a stale valid badge.
 - **The write queue rejects queued writes on shutdown** instead of hanging until the shutdown timeout, and a transaction client used after its scope closed goes back through the queue.
+- **Database checks now verify the media counters too** — a stale media or per-library total is reported by name instead of silently distorting the dashboard totals until the next rebuild.
 
 ### Performance
 
