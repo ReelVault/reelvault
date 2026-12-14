@@ -11,6 +11,7 @@ import {
 	createTrickplayStorageKey,
 	isSidecarStorageKey,
 	resolveArtifactPath,
+	resolveTrickplayDirectory,
 	type TrickplayManifest,
 	type TrickplayManifestArtifact,
 	toTrickplayManifestContentType,
@@ -241,7 +242,10 @@ async function moveGeneration(options: MoveGenerationOptions): Promise<void> {
 	const { rows, to, manifest, filePath, size, mtimeMs } = options;
 	const pathKey = computeTrickplayPathKey(filePath);
 	const directoryOfFirstRow = dirname(resolveArtifactPath(firstRow(rows).storageKey));
+	const destinationDirectory = resolveTrickplayDirectory(to, filePath, pathKey);
 	const moved: Array<{ from: string; to: string }> = [];
+	let storageUpdated = false;
+	let manifestWriteStarted = false;
 	try {
 		const artifacts: TrickplayManifestArtifact[] = [];
 		for (const row of rows) {
@@ -252,7 +256,6 @@ async function moveGeneration(options: MoveGenerationOptions): Promise<void> {
 			moved.push({ from, to: destination });
 			artifacts.push({ id: row.id, contentType: toTrickplayManifestContentType(row.contentType), storageKey });
 		}
-		// awaits: sequential — rows are rewired before the manifest records their new keys
 		await mediaArtifactsRepository.updateStorage(
 			artifacts.map((artifact) => ({
 				id: artifact.id,
@@ -260,6 +263,9 @@ async function moveGeneration(options: MoveGenerationOptions): Promise<void> {
 				stableKey: createLocalStableKey({ namespace: "media-artifact", value: `${CORE_ARTIFACTS_OWNER}:${artifact.storageKey}` }),
 			})),
 		);
+		storageUpdated = true;
+		manifestWriteStarted = true;
+		// awaits: sequential — the new manifest is stored before the old one is removed
 		await writeTrickplayManifest({
 			filePath,
 			pathKey,
@@ -275,9 +281,38 @@ async function moveGeneration(options: MoveGenerationOptions): Promise<void> {
 			// A stale manifest in an unwritable directory is harmless; the new one is already stored.
 		});
 	} catch (error) {
+		const rollbackFailures: unknown[] = [];
+		// Rows first: while they still name the new keys, the files at the old keys
+		// are unreachable, so the previous storage is restored before any file moves.
+		if (storageUpdated) {
+			try {
+				await mediaArtifactsRepository.updateStorage(
+					rows.map((row) => ({ id: row.id, storageKey: row.storageKey, stableKey: row.stableKey })),
+				);
+			} catch (rollbackError) {
+				rollbackFailures.push(rollbackError);
+			}
+		}
+		// A manifest the failed write left behind would keep the abandoned location adoption-eligible.
+		if (manifestWriteStarted) {
+			try {
+				await removeTrickplayManifest(destinationDirectory, pathKey);
+			} catch (rollbackError) {
+				rollbackFailures.push(rollbackError);
+			}
+		}
 		for (const entry of moved.toReversed()) {
-			await rename(entry.to, entry.from).catch(() => {
-				// Best effort: an already-missing file needs no rollback.
+			try {
+				// The same move as forward: a plain rename cannot cross devices back.
+				await moveArtifact(entry.to, entry.from);
+			} catch (rollbackError) {
+				rollbackFailures.push(rollbackError);
+			}
+		}
+		if (rollbackFailures.length > 0) {
+			throw new DomainError("internal", "Trickplay migration failed and its rollback could not fully restore the previous storage", {
+				code: "trickplay.migration_rollback_failed",
+				cause: error,
 			});
 		}
 		throw error;

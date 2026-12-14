@@ -141,6 +141,8 @@
 
 ### Fixes
 
+- **A failed trickplay storage migration no longer blocks the generation** — when a move fails partway, including across disks, the previews and their records return to the previous location, so retrying the migration works instead of reporting the destination as taken.
+- **Artifact writes are no longer refused for space a concurrent cleanup just freed** — removing previews while a new one is being written no longer leaves the removed bytes counted, so the next write is not wrongly rejected as over quota.
 - **Subtitle orphan cleanup covers sidecar caches beside films in library subfolders** — the sweep and the pre-extraction budget now count the `.reelvault-subtitles` folder next to each indexed film, not only the one at the library root, so orphaned renditions there are removed instead of leaking.
 - **An SRT that quotes `[Events]` uploads as SRT** — the format check reads the timing line before the ASS event marker, so a valid `.srt` whose dialogue contains that literal is no longer refused.
 - **BOM-less UTF-16 subtitles with CJK dialogue are served** — the encoding check now also reads the ASCII format structure at the file head, so a CJK subtitle without a byte-order mark decodes as itself instead of failing as unreadable.
