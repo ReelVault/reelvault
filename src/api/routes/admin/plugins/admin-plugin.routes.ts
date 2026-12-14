@@ -13,6 +13,7 @@ import {
 	PluginConfigDetailsSchema,
 	PluginConfigExportSchema,
 	PluginContributionsViewSchema,
+	type PluginGrantView,
 	PluginGrantViewSchema,
 	PluginOperationStatsQuerySchema,
 	PluginOperationStatsViewSchema,
@@ -110,7 +111,8 @@ export const adminPluginRoutes = adminShell()
 		"admin.updatePluginConfig": UpdatePluginConfigBodySchema,
 		"admin.pluginConfigExport": PluginConfigExportSchema,
 		"admin.resetPluginConfig": ResetPluginConfigBodySchema,
-		"admin.pluginGrant": PluginGrantViewSchema,
+		// Elysia derives the map-built `apiVersion` union as never; the SDK static type is the schema's own.
+		"admin.pluginGrant": t.Unsafe<PluginGrantView>(PluginGrantViewSchema),
 		"admin.pluginOperationStats": PluginOperationStatsViewSchema,
 		"admin.approvePluginGrant": ApprovePluginGrantBodySchema,
 		"admin.pluginBulkState": PluginBulkStateBodySchema,

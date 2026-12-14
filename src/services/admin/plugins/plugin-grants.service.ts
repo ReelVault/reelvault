@@ -1,24 +1,11 @@
-import type { ActionDecision, ErrorCode, Permission } from "@reelvault/sdk/common";
-import type { PluginCapabilityName, PluginPermission } from "@reelvault/sdk/plugin";
+import type { ActionDecision, ErrorCode, Permission, PluginGrantStatus, PluginGrantView } from "@reelvault/sdk/common";
+import type { PluginCapabilityName } from "@reelvault/sdk/plugin";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { adminLog } from "@/services/admin/admin.logger";
 import { recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { type PluginConsent, type PluginGrant, pluginGrantsService, pluginPermissionsHash } from "@/services/plugins/plugin-grants.service";
 import { isNotNullish } from "@/utils/types/type.utils";
-
-export type PluginGrantStatus = "granted" | "legacy" | "consent_required" | "outdated" | "revoked";
-
-export interface PluginGrantView {
-	pluginId: string;
-	apiVersion: 1 | 2;
-	capabilities: PluginCapabilityName[];
-	permissions: PluginPermission[];
-	currentHash: string;
-	status: PluginGrantStatus;
-	grant: PluginGrant | null;
-	actions: { approve: ActionDecision; revoke: ActionDecision };
-}
 
 function decision(allowed: boolean, code?: ErrorCode): ActionDecision {
 	return allowed ? { allowed: true } : { allowed: false, code: code ?? "permission.denied" };

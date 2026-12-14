@@ -6,7 +6,7 @@ import type {
 	FieldsQuery,
 	PlaybackItemStatus,
 	UpdatePlaybackProgress,
-	WatchStateBulk,
+	WatchStateBulkIds,
 	WatchStateBulkResult,
 	WatchStateScope,
 	WatchStatus,
@@ -46,6 +46,15 @@ function assertBatchIds(ids: readonly string[]): void {
 			params: { count: ids.length, max: MAX_BATCH_IDS },
 		});
 	}
+}
+
+/**
+ * The bulk watch-state write this service runs: the SDK body (the file ids)
+ * plus the direction the route derived from its verb — `bulk-create` marks
+ * watched, `bulk-delete` unwatched — which is no longer part of the wire body.
+ */
+interface WatchStateBulkInput extends WatchStateBulkIds {
+	watched: boolean;
 }
 
 /** One file prepared for the bulk watch-state write. */
@@ -385,7 +394,7 @@ async function dismissContinueWatching(metadataId: string, profileId?: string): 
  * batch is a handful of statements, not one round trip per file.
  */
 async function setWatchStateBulk(
-	body: WatchStateBulk,
+	body: WatchStateBulkInput,
 	profileId: string | undefined,
 	dependencies: PlaybackProgressDependencies,
 ): Promise<WatchStateBulkResult> {
@@ -618,7 +627,7 @@ export function createPlaybackProgressService(deps: PlaybackProgressDependencies
 			playbackContext?: PlaybackCompletionContext,
 		) => updatePlaybackProgress(fileId, body, profileId, playbackContext, deps),
 		dismissContinueWatching,
-		setWatchStateBulk: (body: WatchStateBulk, profileId?: string) => setWatchStateBulk(body, profileId, deps),
+		setWatchStateBulk: (body: WatchStateBulkInput, profileId?: string) => setWatchStateBulk(body, profileId, deps),
 		resetPlaybackProgress,
 		getPlaybackOverview,
 		getPlaybackProgress,
