@@ -78,7 +78,7 @@ export class SessionSeeker {
 		this.seekScheduler.cancelAll(reason);
 	}
 
-	cancelSessionLock(sessionId: string): void {
-		this.seekScheduler.cancelSessionLock(sessionId);
+	cancelSession(sessionId: string): void {
+		this.seekScheduler.cancelSession(sessionId);
 	}
 }

@@ -85,8 +85,21 @@ export class SeekScheduler {
 		this.pending.clear();
 	}
 
-	/** Drops a terminated session's lock so a later session can reuse the id. */
-	cancelSessionLock(sessionId: string): void {
+	/**
+	 * Ends one session's seeking: rejects its pending debounce waiters and
+	 * drops its lock so a later session can reuse the id. A flush already in
+	 * flight is untouched — the executor's session guards reject it instead.
+	 */
+	cancelSession(sessionId: string): void {
+		const pending = this.pending.get(sessionId);
+		if (pending) {
+			if (pending.timer) clearTimeout(pending.timer);
+
+			this.pending.delete(sessionId);
+			for (const waiter of pending.waiters)
+				waiter.reject(new DomainError("internal", "Seek cancelled because the session ended", { code: "stream.seek_cancelled" }));
+		}
+
 		this.locks.forget(sessionId);
 	}
 

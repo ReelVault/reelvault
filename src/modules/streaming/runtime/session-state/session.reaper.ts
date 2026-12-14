@@ -216,7 +216,7 @@ export class SessionReaper {
 			this.reservations.release(sessionId);
 			this.reservations.unbindUser(sessionId);
 			this.playlistFiles.invalidate(sessionId);
-			this.seeker.cancelSessionLock(sessionId);
+			this.seeker.cancelSession(sessionId);
 			this.playlistWaiter.invalidate(sessionId);
 			this.implicitSeek.invalidate(sessionId);
 			if (session) {

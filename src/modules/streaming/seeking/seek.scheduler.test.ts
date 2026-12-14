@@ -125,3 +125,23 @@ describe("seek scheduler", () => {
 		expect(reasons[1]).toMatchObject({ category: "internal", code: "stream.seek_failed" });
 	});
 });
+
+describe("seek scheduler: session cancellation", () => {
+	test("cancelling a session rejects its pending seek and leaves another session to run", async () => {
+		const executions: number[] = [];
+		const scheduler = new SeekScheduler(50, (_sessionId, offset) => {
+			executions.push(offset);
+
+			return Promise.resolve(offset);
+		});
+
+		const cancelled = scheduler.schedule("s1", 10, decision);
+		const untouched = scheduler.schedule("s2", 20, decision);
+
+		scheduler.cancelSession("s1");
+
+		await expect(cancelled).rejects.toMatchObject({ category: "internal", code: "stream.seek_cancelled" });
+		expect(await untouched).toEqual({ startTime: 20, reusedBuffer: false });
+		expect(executions).toEqual([20]);
+	});
+});
