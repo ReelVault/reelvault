@@ -37,7 +37,6 @@ export class PluginManager {
 			installer: new PluginInstaller(pluginsDirectory, lockfileStore),
 			lockfileStore,
 			lifecycleMutex: new KeyedMutex(),
-			disabledStatuses: new Map<string, PluginStatus>(),
 			integrityIssues: new Set<string>(),
 			lifecycleTimedOut: false,
 		};
@@ -155,8 +154,8 @@ export class PluginManager {
 		return this.state.registry.get(id);
 	}
 
-	getStatus(): PluginStatus[] {
-		return getStatus(this.state);
+	async getStatus(): Promise<PluginStatus[]> {
+		return await getStatus(this.state);
 	}
 
 	getSubtitleProviders(): SubtitleProvider[] {

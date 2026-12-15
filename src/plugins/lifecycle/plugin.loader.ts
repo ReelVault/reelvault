@@ -325,15 +325,12 @@ export class PluginLoader {
 			const grant = await this.resolveGrant(loadedManifest);
 			scope.setGrant(grant.capabilities, grant.legacy);
 
-			const existing = this.registry.get(manifest.id);
-			if (existing) {
-				if (existing.state !== "failed") {
-					this.logger.warn(`Plugin ${manifest.id} already loaded, skipping`);
+			// A live runtime means this plugin is already loaded. A failed record is
+			// status-only (get() hides it) and begin() replaces it with this retry.
+			if (this.registry.get(manifest.id)) {
+				this.logger.warn(`Plugin ${manifest.id} already loaded, skipping`);
 
-					return;
-				}
-
-				this.registry.unregister(manifest.id);
+				return;
 			}
 
 			this.registry.begin(manifest);
@@ -516,9 +513,10 @@ export class PluginLoader {
 	): PluginLoadPhase | undefined {
 		const { trackedPluginId, manifest, pluginName, configDefinition } = attempt;
 		if (trackedPluginId) {
-			this.registry.fail(trackedPluginId, err, configDefinition);
-			const phase = this.registry.get(trackedPluginId)?.failurePhase;
-			this.forget(trackedPluginId, true);
+			// fail() records the failure on the plugin's own record and detaches its
+			// contributions; only the scope and index are released here.
+			const phase = this.registry.fail(trackedPluginId, err, configDefinition);
+			this.releasePluginScope(trackedPluginId);
 
 			return phase;
 		}
@@ -534,11 +532,16 @@ export class PluginLoader {
 	}
 
 	/** Drops a plugin from the registry, the directory index and its scope. */
-	private forget(pluginId: string, preserveFailure = false): void {
+	private forget(pluginId: string): void {
+		this.releasePluginScope(pluginId);
+		this.registry.unregister(pluginId);
+	}
+
+	/** Releases the scope, directory index and buses without touching the registry record (a failed load keeps its record). */
+	private releasePluginScope(pluginId: string): void {
 		// A retained host object must not keep authenticating users after unload.
 		pluginAuthProviderBus.offPlugin(pluginId);
 		pluginServicesBus.offPlugin(pluginId);
-		this.registry.unregister(pluginId, preserveFailure);
 		this.directoryIndex.delete(pluginId);
 		this.pluginScopes.delete(pluginId);
 	}
@@ -563,13 +566,28 @@ export class PluginLoader {
 	async unloadPlugin(pluginId: string): Promise<void> {
 		const runtime = this.registry.get(pluginId);
 		if (!runtime) {
+			// A failed record stays listed until an explicit uninstall or retry
+			// replaces it; only its scope is released here.
+			if (this.registry.hasFailure(pluginId)) {
+				try {
+					await this.runPluginStep("failed cleanup", serverConfig.plugins.lifecycle.unloadTimeoutMs, () =>
+						this.pluginScopes.get(pluginId)?.cleanup(),
+					);
+				} catch {
+					// A failed plugin's cleanup errors were already recorded in the registry.
+				}
+				this.releasePluginScope(pluginId);
+
+				return;
+			}
+
 			this.forget(pluginId);
 
 			return;
 		}
 
 		const plugin = runtime.plugin;
-		if (runtime.state === "failed" || !plugin) {
+		if (!plugin) {
 			try {
 				await this.runPluginStep("failed cleanup", serverConfig.plugins.lifecycle.unloadTimeoutMs, () =>
 					this.pluginScopes.get(pluginId)?.cleanup(),

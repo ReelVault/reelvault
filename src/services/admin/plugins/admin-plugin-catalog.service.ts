@@ -155,7 +155,7 @@ export const adminPluginCatalogService = {
 	async previewUninstall(pluginId: string): Promise<{ pluginId: string; dryRun: true; directories: string[]; dataKeys: string[] }> {
 		const records = await pluginManager.getInstalledRecords();
 		const installed =
-			records.some((record) => record.id === pluginId) || pluginManager.getStatus().some((status) => status.id === pluginId);
+			records.some((record) => record.id === pluginId) || (await pluginManager.getStatus()).some((status) => status.id === pluginId);
 		if (!installed)
 			throw new DomainError("not_found", `Plugin is not installed: ${pluginId}`, {
 				code: "plugin.not_installed",

@@ -1,5 +1,5 @@
 import { sweepAbandonedPluginPackageDirectories } from "@/plugins/catalog/plugin-package/plugin-package-temp.utils";
-import { seedDisabledStatuses } from "./disabled.service";
+import { seedCspDisabledPlugins } from "./disabled.service";
 import type { PluginManagerState } from "./state.utils";
 
 /**
@@ -43,12 +43,12 @@ async function verifyInstalledPlugins(state: PluginManagerState): Promise<void> 
 	}
 }
 
-/** Boot: sweep dead staging, verify the packages, seed the disabled plugins, then load everything that is enabled. */
+/** Boot: sweep dead staging, verify the packages, seed the CSP choices, then load everything that is enabled. */
 export async function loadInstalledPlugins(state: PluginManagerState): Promise<void> {
 	// awaits: sequential — staging is swept, then plugins are verified, seeded, and loaded: each step needs the one before it
 	await sweepAbandonedPluginPackages(state);
 	await reconcileAbandonedStaging(state);
 	await verifyInstalledPlugins(state);
-	await seedDisabledStatuses(state);
+	await seedCspDisabledPlugins(state);
 	await state.loader.loadAll();
 }

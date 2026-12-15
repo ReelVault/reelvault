@@ -116,8 +116,8 @@ export const pluginsRoutes = new Elysia({ prefix: "/plugins", tags: ["Plugins"] 
 	.use(authMiddleware)
 	.get(
 		"/",
-		() => {
-			return pluginManager.getStatus();
+		async () => {
+			return await pluginManager.getStatus();
 		},
 		{
 			// The status list stays authenticated. Only the dispatch routes below

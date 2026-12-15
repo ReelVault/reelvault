@@ -3,7 +3,6 @@ import { type InstalledPluginRecord, installDirection } from "@/plugins/lifecycl
 import { pluginErrorCode } from "@/plugins/lifecycle/plugin.status";
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
 import { errorMessage } from "@/utils/errors/domain.errors";
-import { disabledStatusFromRecord } from "./disabled.service";
 import { type PluginManagerState, runLifecycle } from "./state.utils";
 import { getStatus } from "./status.reader";
 
@@ -37,14 +36,13 @@ export async function installFromDirectory(
 		};
 
 		// The fresh record carries no disabled flag, so an upgrade would silently re-enable a plugin
-		// the administrator switched off — carry the flag over. Such a plugin is not loaded until it is enabled.
+		// the administrator switched off — carry the flag over into the lockfile, which is where
+		// the status reader derives the disabled entry from. Such a plugin is not loaded until enabled.
 		if (previous?.disabled === true) {
 			await state.installer.setDisabled(result.id, true);
-			state.disabledStatuses.set(result.id, await disabledStatusFromRecord(state, result.id, { ...result.record, disabled: true }));
 
 			return { ...outcome, state: "disabled" };
 		}
-		state.disabledStatuses.delete(result.id);
 
 		try {
 			await activateInstalled(state, result.id, result.record.directory);
@@ -52,7 +50,7 @@ export async function installFromDirectory(
 			return { ...outcome, state: "enabled" };
 		} catch (error) {
 			// The recorded failure is what the admin sees, so report that rather than the raw error.
-			const failure = getStatus(state).find((status) => status.id === result.id);
+			const failure = (await getStatus(state)).find((status) => status.id === result.id);
 			const failed = {
 				...outcome,
 				error: failure?.error ?? errorMessage(error),
@@ -104,13 +102,10 @@ export async function rollBackUpgrade(state: PluginManagerState, pluginId: strin
 	// The failed build is no longer what is installed, so its failure must not outlive the rollback.
 	state.registry.clearFailure(pluginId);
 
-	if (restored.disabled === true) {
-		state.disabledStatuses.set(pluginId, await disabledStatusFromRecord(state, pluginId, restored));
+	// The restored lockfile record carries the disabled flag, so the status
+	// reader derives the disabled entry from it without a mirror update.
+	if (restored.disabled === true) return restored;
 
-		return restored;
-	}
-
-	state.disabledStatuses.delete(pluginId);
 	try {
 		await state.loader.load(restored.directory);
 	} catch (error) {

@@ -188,14 +188,32 @@ describe("PluginManager enable and disable", () => {
 
 		await manager.setEnabled("org.reelvault.toggle", false);
 		expect(readControl().events).toEqual(["unload:org.reelvault.toggle"]);
-		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.toggle", state: "disabled" })]);
+		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.toggle", state: "disabled" })]);
 
 		readControl().events.length = 0;
 		const afterRestart = restartedManager();
 		await afterRestart.loadPlugins();
 
 		expect(readControl().events).toEqual([]);
-		expect(afterRestart.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.toggle", state: "disabled" })]);
+		expect(await afterRestart.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.toggle", state: "disabled" })]);
+	});
+
+	test("status follows the lockfile disabled flag when it is edited outside the manager", async () => {
+		const manager = new PluginManager();
+		await manager.installFromDirectory(await writePackage("org.reelvault.outside", "1.0.0"), { source: "test" });
+		await manager.setEnabled("org.reelvault.outside", false);
+		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.outside", state: "disabled" })]);
+
+		// No manager call releases the plugin — only the lockfile fact changes, and
+		// the derived status follows it rather than any in-memory copy.
+		const lockfileStore = new PluginLockfileStore(serverConfig.paths.plugins);
+		const lockfile = await lockfileStore.read();
+		const record = lockfile.plugins["org.reelvault.outside"];
+		if (!record) throw new Error("fixture record missing");
+		Reflect.deleteProperty(record, "disabled");
+		await lockfileStore.write(lockfile);
+
+		expect(await manager.getStatus()).toEqual([]);
 	});
 
 	test("resolves a renamed installed directory through the manifest scan when the indexed directory is gone", async () => {
@@ -217,7 +235,7 @@ describe("PluginManager enable and disable", () => {
 		await manager.setEnabled("org.reelvault.reenable", true);
 
 		expect(readControl().events).toEqual(["setup:org.reelvault.reenable"]);
-		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.reenable", state: "enabled" })]);
+		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.reenable", state: "enabled" })]);
 	});
 
 	test("disabling a plugin that is not installed is rejected", async () => {
@@ -242,7 +260,7 @@ describe("PluginManager enable and disable", () => {
 			code: "plugin.not_found",
 		});
 
-		expect(manager.getStatus().filter((status) => status.id === "org.reelvault.absent")).toEqual([]);
+		expect((await manager.getStatus()).filter((status) => status.id === "org.reelvault.absent")).toEqual([]);
 	});
 
 	test("disabling an already disabled plugin changes nothing", async () => {
@@ -254,7 +272,7 @@ describe("PluginManager enable and disable", () => {
 		await manager.setEnabled("org.reelvault.idempotent", false);
 
 		expect(readControl().events).toEqual([]);
-		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.idempotent", state: "disabled" })]);
+		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.idempotent", state: "disabled" })]);
 	});
 
 	test("enabling a plugin whose setup fails leaves it failed, not disabled", async () => {
@@ -267,7 +285,7 @@ describe("PluginManager enable and disable", () => {
 			category: "internal",
 			code: "plugin.test.setup_failed",
 		});
-		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.broken", state: "failed" })]);
+		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.broken", state: "failed" })]);
 	});
 });
 
@@ -281,7 +299,7 @@ describe("PluginManager unload and uninstall", () => {
 			category: "internal",
 			code: "plugin.test.unload_failed",
 		});
-		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.stuck", state: "disabled" })]);
+		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.stuck", state: "disabled" })]);
 	});
 
 	test("unload runs the plugin's onUnload hook and removes it from the loaded registry", async () => {
@@ -295,7 +313,7 @@ describe("PluginManager unload and uninstall", () => {
 		expect(manager.getPlugin("org.reelvault.unloaded")).toBeUndefined();
 	});
 
-	test("disabling a loaded plugin whose on-disk manifest was removed keeps its loaded identity", async () => {
+	test("disabling a loaded plugin whose on-disk manifest was removed falls back to the lockfile identity", async () => {
 		const manager = new PluginManager();
 		await manager.installFromDirectory(await writePackage("org.reelvault.vanished", "1.0.0"), { source: "test" });
 		const directory = await installedDirectory(manager, "org.reelvault.vanished");
@@ -303,10 +321,12 @@ describe("PluginManager unload and uninstall", () => {
 
 		await manager.setEnabled("org.reelvault.vanished", false);
 
-		expect(manager.getStatus()).toEqual([
+		// The disabled entry is derived from the lockfile record alone — with the
+		// manifest gone, the plugin id stands in for the name.
+		expect(await manager.getStatus()).toEqual([
 			expect.objectContaining({
 				id: "org.reelvault.vanished",
-				name: "Manager org.reelvault.vanished",
+				name: "org.reelvault.vanished",
 				version: "1.0.0",
 				state: "disabled",
 			}),
@@ -322,7 +342,7 @@ describe("PluginManager unload and uninstall", () => {
 		await manager.reload("org.reelvault.sleeping");
 
 		expect(readControl().events).toEqual([]);
-		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.sleeping", state: "disabled" })]);
+		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.sleeping", state: "disabled" })]);
 	});
 
 	test("uninstalling removes the package and its disabled state", async () => {
@@ -333,8 +353,19 @@ describe("PluginManager unload and uninstall", () => {
 
 		await manager.uninstall("org.reelvault.gone");
 
-		expect(manager.getStatus()).toEqual([]);
+		expect(await manager.getStatus()).toEqual([]);
 		expect(existsSync(directory)).toBe(false);
+	});
+
+	test("uninstalling a plugin that failed to load clears its failed status", async () => {
+		const manager = new PluginManager();
+		readControl().failSetup.add("org.reelvault.doomed@1.0.0");
+		await manager.installFromDirectory(await writePackage("org.reelvault.doomed", "1.0.0"), { source: "test" });
+		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.doomed", state: "failed" })]);
+
+		await manager.uninstall("org.reelvault.doomed");
+
+		expect(await manager.getStatus()).toEqual([]);
 	});
 });
 
@@ -363,7 +394,7 @@ describe("PluginManager startup", () => {
 		const afterRestart = restartedManager();
 		await afterRestart.loadPlugins();
 
-		expect(afterRestart.getStatus()).toEqual([
+		expect(await afterRestart.getStatus()).toEqual([
 			expect.objectContaining({ id: "org.reelvault.on", state: "enabled" }),
 			expect.objectContaining({ id: "org.reelvault.off", state: "disabled" }),
 		]);
@@ -377,7 +408,7 @@ describe("PluginManager startup", () => {
 		const afterRestart = restartedManager();
 		await afterRestart.loadPlugins();
 
-		expect(afterRestart.getStatus()).toEqual([
+		expect(await afterRestart.getStatus()).toEqual([
 			expect.objectContaining({ id: "org.reelvault.named", name: "Named fixture", version: "3.1.0", state: "disabled" }),
 		]);
 	});
@@ -392,7 +423,7 @@ describe("PluginManager startup", () => {
 		const afterRestart = restartedManager();
 		await afterRestart.loadPlugins();
 
-		expect(afterRestart.getStatus()).toEqual([
+		expect(await afterRestart.getStatus()).toEqual([
 			expect.objectContaining({ id: "org.reelvault.unreadable", name: "org.reelvault.unreadable", version: "2.4.1", state: "disabled" }),
 		]);
 	});
@@ -432,7 +463,9 @@ describe("PluginManager install and upgrade", () => {
 
 		await manager.installFromDirectory(await writePackage("org.reelvault.stays-off", "2.0.0"), { source: "test" });
 
-		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.stays-off", version: "2.0.0", state: "disabled" })]);
+		expect(await manager.getStatus()).toEqual([
+			expect.objectContaining({ id: "org.reelvault.stays-off", version: "2.0.0", state: "disabled" }),
+		]);
 		expect(readControl().events).toEqual([]);
 	});
 
@@ -443,7 +476,9 @@ describe("PluginManager install and upgrade", () => {
 
 		await manager.installFromDirectory(await writePackage("org.reelvault.moving", "2.0.0"), { source: "test" });
 
-		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.moving", version: "2.0.0", state: "enabled" })]);
+		expect(await manager.getStatus()).toEqual([
+			expect.objectContaining({ id: "org.reelvault.moving", version: "2.0.0", state: "enabled" }),
+		]);
 		expect(readControl().events).toContain("setup:org.reelvault.moving");
 	});
 
@@ -473,7 +508,9 @@ describe("PluginManager install and upgrade", () => {
 			state: "rolled_back",
 			errorCode: "plugin.load_failed",
 		});
-		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.reverted", version: "1.0.0", state: "enabled" })]);
+		expect(await manager.getStatus()).toEqual([
+			expect.objectContaining({ id: "org.reelvault.reverted", version: "1.0.0", state: "enabled" }),
+		]);
 	});
 
 	test("enabling an upgrade that does not load restores the disabled version it replaced and keeps it disabled", async () => {
@@ -487,7 +524,7 @@ describe("PluginManager install and upgrade", () => {
 			code: "plugin.upgrade_rolled_back",
 			params: { pluginId: "org.reelvault.undo", version: "1.0.0" },
 		});
-		expect(manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.undo", version: "1.0.0", state: "disabled" })]);
+		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.undo", version: "1.0.0", state: "disabled" })]);
 	});
 
 	test("enabling a plugin with no upgrade to undo rethrows the load failure", async () => {
@@ -510,7 +547,7 @@ describe("PluginManager status and integrity", () => {
 		await manager.installFromDirectory(await writePackage("org.reelvault.zz-failing", "1.0.0", { name: "Aardvark" }), { source: "test" });
 		await manager.installFromDirectory(await writePackage("org.reelvault.aa-working", "1.0.0", { name: "Zebra" }), { source: "test" });
 
-		expect(manager.getStatus().map((status) => [status.id, status.state])).toEqual([
+		expect((await manager.getStatus()).map((status) => [status.id, status.state])).toEqual([
 			["org.reelvault.aa-working", "enabled"],
 			["org.reelvault.zz-failing", "failed"],
 		]);
@@ -756,7 +793,6 @@ describe("plugin lifecycle guard", () => {
 			installer: new PluginInstaller(serverConfig.paths.plugins, lockfileStore),
 			lockfileStore,
 			lifecycleMutex: new KeyedMutex(),
-			disabledStatuses: new Map(),
 			integrityIssues: new Set(),
 			lifecycleTimedOut: false,
 		};

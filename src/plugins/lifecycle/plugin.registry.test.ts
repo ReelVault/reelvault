@@ -86,11 +86,11 @@ describe("plugin registry", () => {
 		expect(registry.getProviders()).toHaveLength(1);
 	});
 
-	it("preserves a failed declarative runtime status after cleanup", () => {
+	it("keeps a failed declarative runtime status on its own record until unregistered", () => {
 		registry.register(createRuntime("broken"), []);
 		registry.fail("broken", new Error("Initialization failed"));
-		registry.unregister("broken", true);
 
+		// The failed record is status-only: no live runtime, but the admin status survives.
 		expect(registry.get("broken")).toBeUndefined();
 		expect(registry.getFailedStatuses()).toEqual([
 			{
@@ -105,6 +105,9 @@ describe("plugin registry", () => {
 				failurePhase: "activation",
 			},
 		]);
+
+		expect(registry.unregister("broken")).toBe(true);
+		expect(registry.getFailedStatuses()).toEqual([]);
 	});
 
 	it("keeps the config definition of a failed plugin so it stays configurable", () => {
@@ -115,7 +118,6 @@ describe("plugin registry", () => {
 		};
 		registry.register(createRuntime("broken-config"), []);
 		registry.fail("broken-config", new Error("Initialization failed"), configDefinition);
-		registry.unregister("broken-config", true);
 
 		expect(registry.get("broken-config")).toBeUndefined();
 		expect(registry.getFailedStatuses()).toHaveLength(1);
@@ -136,7 +138,6 @@ describe("plugin registry: registered plugin state", () => {
 		registry.markPhase(runtime.manifest.id, "import");
 
 		registry.fail(runtime.manifest.id, new Error("Module could not be imported"));
-		registry.unregister(runtime.manifest.id, true);
 
 		expect(registry.getFailedStatuses()).toEqual([
 			{

@@ -28,7 +28,7 @@ async function withAdminDetails(
 }
 
 async function findAdminStatus(pluginId: string, permissions?: readonly Permission[]): Promise<PluginAdminStatus | undefined> {
-	const status = pluginManager.getStatus().find((plugin) => plugin.id === pluginId);
+	const status = (await pluginManager.getStatus()).find((plugin) => plugin.id === pluginId);
 	if (!status) return undefined;
 
 	return await withAdminDetails(status, await pluginCatalogService.updatablePluginIds(), permissions);
@@ -53,7 +53,7 @@ export const pluginAdminService = {
 	async list(permissions?: readonly Permission[]): Promise<PluginAdminStatus[]> {
 		const updatable = await pluginCatalogService.updatablePluginIds();
 
-		return await Promise.all(pluginManager.getStatus().map((status) => withAdminDetails(status, updatable, permissions)));
+		return await Promise.all((await pluginManager.getStatus()).map((status) => withAdminDetails(status, updatable, permissions)));
 	},
 
 	get(pluginId: string, permissions?: readonly Permission[]): Promise<PluginAdminStatus | undefined> {

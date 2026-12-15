@@ -1,4 +1,4 @@
-import type { ErrorCode, Logger, PluginMediaFile } from "@reelvault/sdk/common";
+import type { Logger, PluginMediaFile } from "@reelvault/sdk/common";
 import type {
 	ConfigDefinition,
 	MediaAnalysis,
@@ -20,18 +20,6 @@ import { applyUiOverrides, PLUGIN_UI_MASTER_KEY } from "./plugin-ui-contribution
 import { MediaAnalysisFanout } from "./registry/media-analysis.fanout";
 import { PluginEntityTable } from "./registry/plugin-entity.registry";
 import { collectUiManifestTags, filterRunningSeasonalEvents, filterUiManifestForRole } from "./registry/ui-manifest.utils";
-
-interface FailedPlugin {
-	id: string;
-	name: string;
-	version: string;
-	description?: string | undefined;
-	error: string;
-	errorCode: ErrorCode;
-	failurePhase?: PluginLoadPhase | undefined;
-	/** Kept so a plugin that fails to load can still be configured and reloaded. */
-	configDefinition?: ConfigDefinition | undefined;
-}
 
 const PRE_ACTIVATION_STATES = new Set<PluginRuntime["state"]>(["discovered", "validated", "resolved", "initialized"]);
 
@@ -59,7 +47,6 @@ export class PluginRegistry {
 	private readonly subtitleProviders = new PluginEntityTable<SubtitleProvider>("Subtitle provider");
 	private readonly providers = new PluginEntityTable<MetadataProvider>("Provider", { sortById: true });
 	private readonly mediaAnalysis = new MediaAnalysisFanout();
-	private readonly failures = new Map<string, FailedPlugin>();
 	private readonly uiManifests = new Map<string, PluginUiManifest>();
 	/** Admin choice per plugin id: its declared CSP sources are not applied. Survives reloads; uninstall clears it. */
 	private readonly cspDisabledPlugins = new Set<string>();
@@ -69,7 +56,9 @@ export class PluginRegistry {
 	private cspCache: { generation: number; directives: Record<string, string[]> } | null = null;
 
 	begin(manifest: PluginManifest): void {
-		if (this.plugins.has(manifest.id)) throw alreadyRegistered(manifest.id);
+		// A failed record is status-only: a retry replaces it instead of colliding with it.
+		const existing = this.plugins.get(manifest.id);
+		if (existing && existing.state !== "failed") throw alreadyRegistered(manifest.id);
 
 		this.plugins.set(manifest.id, {
 			manifest,
@@ -80,7 +69,6 @@ export class PluginRegistry {
 			jobNames: [],
 			failurePhase: "manifest",
 		});
-		this.failures.delete(manifest.id);
 		// A discovered plugin already changes the CSP set; without this the policy cached before
 		// discovery is served until activation bumps the generation.
 		this.generation += 1;
@@ -111,7 +99,7 @@ export class PluginRegistry {
 	): void {
 		const pluginId = runtime.manifest.id;
 		const existing = this.plugins.get(pluginId);
-		if (existing && (existing.plugin || !PRE_ACTIVATION_STATES.has(existing.state))) {
+		if (existing && existing.state !== "failed" && (existing.plugin || !PRE_ACTIVATION_STATES.has(existing.state))) {
 			throw alreadyRegistered(pluginId);
 		}
 
@@ -124,7 +112,6 @@ export class PluginRegistry {
 		runtime.errorCode = undefined;
 		runtime.failurePhase = "activation";
 		this.plugins.set(pluginId, runtime);
-		this.failures.delete(pluginId);
 		this.generation += 1;
 		this.providers.register(pluginId, providers);
 		this.mediaAnalysis.register(pluginId, analyzers);
@@ -139,82 +126,112 @@ export class PluginRegistry {
 		this.transition(pluginId, "disabled");
 	}
 
-	fail(pluginId: string, error: unknown, configDefinition?: ConfigDefinition): void {
+	/**
+	 * Marks a tracked plugin failed, in place: the same record keeps the
+	 * manifest identity and config definition, and its contributions are
+	 * detached so a failed plugin serves nothing. Returns the failing phase.
+	 */
+	fail(pluginId: string, error: unknown, configDefinition?: ConfigDefinition): PluginLoadPhase | undefined {
 		const runtime = this.requirePlugin(pluginId);
 		runtime.state = "failed";
 		runtime.error = errorMessage(error);
 		runtime.failurePhase ??= "activation";
 		runtime.errorCode = pluginErrorCode(error, runtime.failurePhase);
 		if (configDefinition) runtime.configDefinition = configDefinition;
+		this.detachContributions(pluginId);
+		this.generation += 1;
+
+		return runtime.failurePhase;
 	}
 
+	/**
+	 * Records a failure for a plugin that never began loading (blocked,
+	 * dependency-refused, or refused before `begin`). One record per plugin:
+	 * creates the status-only record, or updates the failure in place.
+	 */
 	recordFailure(
 		manifest: Pick<PluginManifest, "id" | "name" | "version" | "description">,
 		error: unknown,
 		failurePhase?: PluginLoadPhase,
 		configDefinition?: ConfigDefinition,
 	): void {
-		this.storeFailure(manifest, {
-			message: errorMessage(error),
-			code: pluginErrorCode(error, failurePhase),
-			failurePhase,
-			configDefinition,
-		});
-	}
+		const existing = this.plugins.get(manifest.id);
+		if (existing) {
+			const wasLive = existing.state !== "failed";
+			existing.state = "failed";
+			existing.error = errorMessage(error);
+			existing.errorCode = pluginErrorCode(error, failurePhase);
+			existing.failurePhase = failurePhase;
+			if (configDefinition) existing.configDefinition = configDefinition;
+			if (wasLive) {
+				this.detachContributions(manifest.id);
+				this.generation += 1;
+			}
 
-	private storeFailure(
-		manifest: Pick<PluginManifest, "id" | "name" | "version" | "description">,
-		failure: {
-			message: string;
-			code: ErrorCode;
-			failurePhase: PluginLoadPhase | undefined;
-			configDefinition: ConfigDefinition | undefined;
-		},
-	): void {
-		this.failures.set(manifest.id, {
-			id: manifest.id,
-			name: manifest.name,
-			version: manifest.version,
-			description: manifest.description,
-			error: failure.message,
-			errorCode: failure.code,
-			failurePhase: failure.failurePhase,
-			...(failure.configDefinition ? { configDefinition: failure.configDefinition } : {}),
+			return;
+		}
+
+		this.plugins.set(manifest.id, {
+			manifest: {
+				id: manifest.id,
+				name: manifest.name,
+				version: manifest.version,
+				description: manifest.description,
+				entry: "",
+				capabilities: [],
+			},
+			state: "failed",
+			providerIds: [],
+			subtitleProviderIds: [],
+			analyzerIds: [],
+			jobNames: [],
+			error: errorMessage(error),
+			errorCode: pluginErrorCode(error, failurePhase),
+			failurePhase,
+			...(configDefinition ? { configDefinition } : {}),
 		});
 	}
 
 	/** Forgets a recorded load failure, e.g. before the plugin is retried or after it was fixed. */
 	clearFailure(pluginId: string): void {
-		this.failures.delete(pluginId);
+		if (this.plugins.get(pluginId)?.state === "failed") this.plugins.delete(pluginId);
 	}
 
-	unregister(pluginId: string, preserveFailure = false): boolean {
+	/** Whether a status-only failed record exists for this plugin. */
+	hasFailure(pluginId: string): boolean {
+		return this.plugins.get(pluginId)?.state === "failed";
+	}
+
+	unregister(pluginId: string): boolean {
 		const runtime = this.plugins.get(pluginId);
 		if (!runtime) return false;
 
-		if (preserveFailure && runtime.error) {
-			this.storeFailure(runtime.manifest, {
-				message: runtime.error,
-				code: runtime.errorCode ?? pluginErrorCode(runtime.error, runtime.failurePhase),
-				failurePhase: runtime.failurePhase,
-				configDefinition: runtime.configDefinition,
-			});
-		}
-
+		const wasLive = runtime.state !== "failed";
 		runtime.state = "unloaded";
-		this.generation += 1;
+		if (wasLive) this.generation += 1;
 		this.plugins.delete(pluginId);
-		this.uiManifests.delete(pluginId);
-		this.providers.removeForPlugin(pluginId);
-		this.mediaAnalysis.removeForPlugin(pluginId);
-		this.subtitleProviders.removeForPlugin(pluginId);
+		this.detachContributions(pluginId);
 		this.logger.info("Plugin unregistered", { pluginId });
 
 		return true;
 	}
 
+	/**
+	 * The live runtime of a plugin. A failed record is status-only — identity,
+	 * error and config definition for the admin view — so it is not a runtime
+	 * a caller can act through; {@link hasFailure} distinguishes the two.
+	 */
 	get(pluginId: string): PluginRuntime | undefined {
-		return this.plugins.get(pluginId);
+		const runtime = this.plugins.get(pluginId);
+
+		return runtime?.state === "failed" ? undefined : runtime;
+	}
+
+	private detachContributions(pluginId: string): void {
+		this.uiManifests.delete(pluginId);
+		this.providers.removeForPlugin(pluginId);
+		this.mediaAnalysis.removeForPlugin(pluginId);
+		this.subtitleProviders.removeForPlugin(pluginId);
 	}
 
 	/**
@@ -222,7 +239,7 @@ export class PluginRegistry {
 	 * configurable — the admin fixes the values, then reloads the plugin.
 	 */
 	getConfigDefinition(pluginId: string): ConfigDefinition | undefined {
-		return this.plugins.get(pluginId)?.configDefinition ?? this.failures.get(pluginId)?.configDefinition;
+		return this.plugins.get(pluginId)?.configDefinition;
 	}
 
 	/** Monotonic counter of register/unregister events — used to epoch provider caches. */
@@ -240,6 +257,7 @@ export class PluginRegistry {
 
 		const merged = new Map<string, Set<string>>();
 		for (const runtime of this.plugins.values()) {
+			if (runtime.state === "failed") continue;
 			if (this.cspDisabledPlugins.has(runtime.manifest.id)) continue;
 
 			const csp = runtime.manifest.csp;
@@ -265,8 +283,9 @@ export class PluginRegistry {
 		this.cspCache = null;
 	}
 
+	/** Live runtimes only — a failed record is status-only and listed by {@link getFailedStatuses}. */
 	getAll(): PluginRuntime[] {
-		return [...this.plugins.values()];
+		return [...this.plugins.values()].filter((runtime) => runtime.state !== "failed");
 	}
 
 	getStatuses(): PluginStatus[] {
@@ -287,17 +306,19 @@ export class PluginRegistry {
 	}
 
 	getFailedStatuses(): PluginStatus[] {
-		return [...this.failures.values()].map((failure) =>
-			createPluginStatus({
-				id: failure.id,
-				name: failure.name,
-				version: failure.version,
-				state: "failed",
-				errorCode: failure.errorCode,
-				description: failure.description,
-				failurePhase: failure.failurePhase,
-			}),
-		);
+		return [...this.plugins.values()]
+			.filter((runtime) => runtime.state === "failed")
+			.map((runtime) =>
+				createPluginStatus({
+					id: runtime.manifest.id,
+					name: runtime.manifest.name,
+					version: runtime.manifest.version,
+					state: "failed",
+					errorCode: runtime.errorCode,
+					description: runtime.manifest.description,
+					failurePhase: runtime.failurePhase,
+				}),
+			);
 	}
 
 	getProvider(providerId: string): MetadataProvider | undefined {
@@ -338,7 +359,6 @@ export class PluginRegistry {
 		this.subtitleProviders.clear();
 		this.providers.clear();
 		this.mediaAnalysis.clear();
-		this.failures.clear();
 		this.uiManifests.clear();
 		this.cspCache = null;
 	}
@@ -407,7 +427,7 @@ export class PluginRegistry {
 
 	private requirePlugin(pluginId: string): PluginRuntime {
 		const runtime = this.plugins.get(pluginId);
-		if (!runtime)
+		if (!runtime || runtime.state === "failed")
 			throw new DomainError("validation", `Plugin ${pluginId} is not registered`, {
 				code: "plugin.not_registered",
 				params: { plugin: pluginId },

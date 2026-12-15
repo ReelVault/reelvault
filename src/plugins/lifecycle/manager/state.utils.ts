@@ -24,8 +24,6 @@ export interface PluginManagerState {
 	readonly lockfileStore: PluginLockfileStore;
 	/** Serialises lifecycle mutations (install/reload/enable/uninstall) across admin requests. */
 	readonly lifecycleMutex: KeyedMutex;
-	/** Installed but unloaded plugins — the registry only tracks loaded ones, so the disabled state lives here. */
-	readonly disabledStatuses: Map<string, PluginStatus>;
 	/** Plugins whose package did not match its lockfile record at the last integrity check. */
 	readonly integrityIssues: Set<string>;
 	/**

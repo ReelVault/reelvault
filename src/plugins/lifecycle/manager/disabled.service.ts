@@ -4,14 +4,17 @@ import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
 import { errorMessage } from "@/utils/errors/domain.errors";
 import { disabledStatus, type PluginManagerState } from "./state.utils";
 
-/** The loader skips lockfile-disabled plugins entirely — without this seed they would be invisible to the admin API. */
-export async function seedDisabledStatuses(state: PluginManagerState): Promise<void> {
-	state.disabledStatuses.clear();
+/**
+ * Seeds each installed plugin's CSP choice into the registry from the lockfile.
+ * The disabled flag itself needs no seed: the status reader derives it from
+ * the lockfile on every read.
+ */
+export async function seedCspDisabledPlugins(state: PluginManagerState): Promise<void> {
 	let installed: InstalledPlugin[] = [];
 	try {
 		installed = await state.installer.list();
 	} catch (error) {
-		state.logger.warn("Disabled plugin seeding skipped — lockfile unreadable", { error: errorMessage(error) });
+		state.logger.warn("Plugin CSP seeding skipped — lockfile unreadable", { error: errorMessage(error) });
 
 		return;
 	}
@@ -19,10 +22,6 @@ export async function seedDisabledStatuses(state: PluginManagerState): Promise<v
 	for (const { id, record } of installed) {
 		// The admin's CSP choice applies whether or not the plugin is enabled.
 		state.registry.setCspDisabled(id, record.cspDisabled === true);
-
-		if (record.disabled !== true) continue;
-
-		state.disabledStatuses.set(id, await disabledStatusFromRecord(state, id, record));
 	}
 }
 
@@ -36,14 +35,6 @@ export async function disabledStatusFromRecord(
 		(await statusFromManifest(state, pluginId, record.directory)) ??
 		disabledStatus({ id: pluginId, name: pluginId, version: record.version })
 	);
-}
-
-/** Status of a loaded plugin, read from the registry before it is unloaded. */
-export function statusFromRegistry(state: PluginManagerState, pluginId: string): PluginStatus | undefined {
-	const runtime = state.registry.get(pluginId);
-	if (!runtime) return undefined;
-
-	return disabledStatus(runtime.manifest);
 }
 
 /**

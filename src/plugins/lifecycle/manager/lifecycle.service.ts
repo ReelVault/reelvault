@@ -1,6 +1,6 @@
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { statusFromManifest, statusFromRegistry } from "./disabled.service";
+import { statusFromManifest } from "./disabled.service";
 import { directoryNameOf, type PluginManagerState, runLifecycle } from "./state.utils";
 import { confirmUpgrade, rollBackUpgrade } from "./upgrade.service";
 
@@ -28,8 +28,9 @@ async function enablePlugin(state: PluginManagerState, pluginId: string): Promis
 	try {
 		await state.loader.load(await directoryNameOf(state, pluginId));
 	} catch (error) {
-		// A failed load leaves the plugin in the failed registry bucket — it must not linger as disabled.
-		state.disabledStatuses.delete(pluginId);
+		// The lockfile flag was already cleared above and the failed load is
+		// recorded on the plugin's registry record — status derives both, so
+		// the plugin reads failed (never disabled) from here on.
 		// An upgrade that does not load goes back to the package it replaced.
 		const restored = await rollBackUpgrade(state, pluginId);
 		if (!restored) throw error;
@@ -41,31 +42,30 @@ async function enablePlugin(state: PluginManagerState, pluginId: string): Promis
 		});
 	}
 
-	state.disabledStatuses.delete(pluginId);
 	await confirmUpgrade(state, pluginId);
 }
 
 async function disablePlugin(state: PluginManagerState, pluginId: string): Promise<void> {
-	// Unloading removes the plugin from the registry, so its status must be captured first —
-	// this map is then the only place that still knows the plugin exists.
-	const status =
-		statusFromRegistry(state, pluginId) ??
-		state.disabledStatuses.get(pluginId) ??
-		(await statusFromManifest(state, pluginId, await directoryNameOf(state, pluginId)));
-	if (!status) {
+	// The lockfile flag was already written by setPluginEnabled, and the status
+	// reader derives the disabled entry from it — unloading needs no status
+	// captured first. What must be proven is that the plugin exists at all:
+	// a live runtime, a lockfile record, or a readable manifest on disk.
+	let installed = state.registry.get(pluginId) !== undefined;
+	if (!installed) {
+		const lockfile = await state.lockfileStore.read().catch(() => null);
+		installed = lockfile?.plugins[pluginId] !== undefined;
+	}
+	if (!installed) installed = (await statusFromManifest(state, pluginId, await directoryNameOf(state, pluginId))) !== undefined;
+	if (!installed) {
 		throw new DomainError("validation", `Plugin ${pluginId} is not installed`, {
 			code: "plugin.not_installed",
 			params: { plugin: pluginId },
 		});
 	}
 
-	try {
-		// unloadPlugin unregisters even when lifecycle hooks fail (it throws afterwards),
-		// so the disabled status must be recorded either way.
-		await state.loader.unloadPlugin(pluginId);
-	} finally {
-		state.disabledStatuses.set(pluginId, status);
-	}
+	// unloadPlugin unregisters even when lifecycle hooks fail (it throws
+	// afterwards); the disabled status comes from the lockfile either way.
+	await state.loader.unloadPlugin(pluginId);
 }
 
 /** Full reload: unload every plugin first, then load them again. */
@@ -84,7 +84,8 @@ export async function loadPlugin(state: PluginManagerState, pluginName: string):
 export async function reloadPlugin(state: PluginManagerState, pluginId: string): Promise<void> {
 	await runLifecycle(state, async () => {
 		// load() ignores the lockfile flag — reloading a disabled plugin would silently enable it until restart.
-		if (state.disabledStatuses.has(pluginId)) return;
+		const lockfile = await state.lockfileStore.read();
+		if (lockfile.plugins[pluginId]?.disabled === true) return;
 
 		await state.loader.reloadPlugin(pluginId);
 	});
@@ -115,7 +116,8 @@ export async function uninstallPlugin(state: PluginManagerState, pluginId: strin
 		await pluginUiSettingsService.reset(pluginId);
 
 		// Cleared only after the installer succeeded — a failed uninstall leaves the plugin installed.
-		state.disabledStatuses.delete(pluginId);
+		// Removes a failed record too; a live runtime was already unloaded above.
+		state.registry.unregister(pluginId);
 		state.registry.setCspDisabled(pluginId, false);
 	});
 }

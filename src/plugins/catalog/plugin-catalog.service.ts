@@ -299,7 +299,7 @@ class PluginCatalogService {
 		// and listed; the lifecycle path removes their data without an installer record.
 		const installed =
 			(await pluginManager.getInstalledRecords()).some((record) => record.id === pluginId) ||
-			pluginManager.getStatus().some((status) => status.id === pluginId);
+			(await pluginManager.getStatus()).some((status) => status.id === pluginId);
 		if (!installed)
 			throw new DomainError("not_found", `Plugin is not installed: ${pluginId}`, {
 				code: "plugin.not_installed",
