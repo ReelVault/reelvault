@@ -5,6 +5,7 @@ import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";
 import { includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
@@ -53,14 +54,12 @@ interface WithMediaFiles {
 	mediaFiles: Array<typeof schema.mediaFiles.$inferSelect>;
 }
 
-const mediaFileIdsSubquery = sql`(SELECT value FROM json_each(${sql.placeholder("ids")}))`;
-
 type MediaFileProjectionClient = ReturnType<typeof databaseFactory.getClient>;
 
 /** One prepared read per parent FK — the SQL differs only by the `media_files` column. */
 function preparedMediaFilesBy(column: SQLiteColumn) {
 	return createPreparedQuery((client: MediaFileProjectionClient) =>
-		client.select().from(schema.mediaFiles).where(inArray(column, mediaFileIdsSubquery)).prepare(),
+		client.select().from(schema.mediaFiles).where(inArray(column, idListSubquery)).prepare(),
 	);
 }
 

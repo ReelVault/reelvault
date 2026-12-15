@@ -1,11 +1,11 @@
 import { inArray, type SQL } from "drizzle-orm";
 import type { SelectedFieldsFlat, SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { loadNamedRelation, type NamedRelationParams } from "@/integrations/drizzle-orm/utils/named-relation.reader";
 import { imageColumns, ratingColumns, selectColumns } from "./columns.constants";
-import { idListSubquery } from "./json.reader";
 import { NAMED_RELATIONS } from "./named-relations.constants";
 import type { RelationClient } from "./relations.types";
 

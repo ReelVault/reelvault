@@ -1,6 +1,7 @@
 import { type FieldsConfig, isMetadataImageKind, type MetadataImageKind } from "@reelvault/sdk/common";
 import { and, eq, inArray, type SQL } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";
 import { includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { fieldsSegment } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
@@ -8,7 +9,6 @@ import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-condition
 import { loadNamedRelation } from "@/integrations/drizzle-orm/utils/named-relation.reader";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { castColumns, crewColumns, imageColumns, personColumns, ratingColumns, selectColumns } from "./columns.constants";
-import { idListSubquery } from "./json.reader";
 import { NAMED_RELATIONS, type NamedRelationName } from "./named-relations.constants";
 import type { MetadataRelationData, RelationClient } from "./relations.types";
 

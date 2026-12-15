@@ -1,6 +1,7 @@
 import { desc, eq, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import {
@@ -13,7 +14,6 @@ import {
 import {
 	type EpisodeRow,
 	episodeKeys,
-	metadataIdsJsonTable,
 	noRevive,
 	type PlaybackRelationClient,
 	type SeasonRow,
@@ -100,17 +100,14 @@ const backdropRevive: RelationJsonKeys = { booleanKeys: booleanKeysOf(backdropCo
 const preparedContinueWatchingDetails = createPreparedQuery((client: PlaybackRelationClient) =>
 	client
 		.select({
-			metadataList: relationJsonArrayOver(metadataColumns, sql`${schema.metadata} WHERE ${schema.metadata.id} IN ${metadataIdsJsonTable}`),
-			mediaFiles: relationJsonArrayOver(
-				fileColumns,
-				sql`${schema.mediaFiles} WHERE ${schema.mediaFiles.metadataId} IN ${metadataIdsJsonTable}`,
-			),
+			metadataList: relationJsonArrayOver(metadataColumns, sql`${schema.metadata} WHERE ${schema.metadata.id} IN ${idListSubquery}`),
+			mediaFiles: relationJsonArrayOver(fileColumns, sql`${schema.mediaFiles} WHERE ${schema.mediaFiles.metadataId} IN ${idListSubquery}`),
 			// Specials are loaded too: the builder keeps or drops them per the
 			// profile's series policy instead of hard-coding one policy here.
-			...seasonsAndEpisodesJson(sql`IN ${metadataIdsJsonTable}`, false),
+			...seasonsAndEpisodesJson(sql`IN ${idListSubquery}`, false),
 			backdrops: relationJsonArrayOver(
 				backdropColumns,
-				sql`${schema.metadataImages} JOIN ${schema.images} ON ${metadataImageOn} WHERE ${schema.metadataImages.metadataId} IN ${metadataIdsJsonTable} AND ${schema.metadataImages.imageType} = 'backdrop'`,
+				sql`${schema.metadataImages} JOIN ${schema.images} ON ${metadataImageOn} WHERE ${schema.metadataImages.metadataId} IN ${idListSubquery} AND ${schema.metadataImages.imageType} = 'backdrop'`,
 			),
 		})
 		.from(sql`(SELECT 1)`)

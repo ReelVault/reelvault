@@ -10,6 +10,7 @@ import { eq, getTableColumns, inArray, type SQL, type SQLChunk, sql } from "driz
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";
 import { includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
@@ -47,14 +48,6 @@ import {
 const logger = createLogger("MediaFilesRepository");
 
 export type MediaRelationClient = ReturnType<typeof databaseFactory.getClient>;
-
-/**
- * Full-projection relation reads are fixed SQL: the id list travels as one JSON
- * parameter through `json_each`, so each statement is prepared once per
- * connection instead of being rebuilt for every page (measured 55.6 → 14.6 µs
- * for the four reads behind one media file).
- */
-const idListSubquery = sql`(SELECT value FROM json_each(${sql.placeholder("ids")}))`;
 
 export const preparedVideoStreams = createPreparedQuery((client: MediaRelationClient) =>
 	client.select().from(schema.mediaFileVideoStreams).where(inArray(schema.mediaFileVideoStreams.mediaFileId, idListSubquery)).prepare(),

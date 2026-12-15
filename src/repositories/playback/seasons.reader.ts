@@ -5,9 +5,6 @@ import { type RelationJsonKeys, relationJsonArrayOver } from "@/integrations/dri
 
 export type PlaybackRelationClient = ReturnType<typeof databaseFactory.getClient>;
 
-/** A JSON array bound as one parameter, expanded in SQL so one prepared statement serves every id list. */
-export const metadataIdsJsonTable = sql`(SELECT value FROM json_each(${sql.placeholder("ids")}))`;
-
 export const seasonColumns = {
 	id: schema.seasons.id,
 	metadataId: schema.seasons.metadataId,

@@ -2,6 +2,7 @@ import { and, desc, eq, type SQL, type SQLChunk, sql } from "drizzle-orm";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import {
 	aliasedColumns,
@@ -17,7 +18,6 @@ import { groupBy, toMap } from "@/utils/array/array.utils";
 import {
 	type EpisodeRow,
 	episodeKeys,
-	metadataIdsJsonTable,
 	noRevive,
 	type PlaybackRelationClient,
 	type SeasonRow,
@@ -121,7 +121,7 @@ function progressRowsJson(selectList: SQLChunk, pairs: SQLChunk[], metadataScope
 
 function smartPlayDataQuery(batch: boolean) {
 	const progress = aliasedColumns(batch ? { ...progressColumns, metadataId: schema.mediaFiles.metadataId } : progressColumns, "");
-	const metadataScope = batch ? sql`IN ${metadataIdsJsonTable}` : sql`= ${sql.placeholder("metadataId")}`;
+	const metadataScope = batch ? sql`IN ${idListSubquery}` : sql`= ${sql.placeholder("metadataId")}`;
 	return createPreparedQuery((client: PlaybackRelationClient) =>
 		client
 			.select({

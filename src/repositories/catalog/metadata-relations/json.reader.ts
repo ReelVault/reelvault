@@ -1,21 +1,13 @@
 import { eq, getTableColumns, inArray, type SQL, type SQLChunk, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { idListSubquery } from "@/integrations/drizzle-orm/query/id-list.utils";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { aliasedColumns, orderedJsonArray, relationJsonArray } from "@/integrations/drizzle-orm/utils/relation-json.utils";
 import { castColumns, crewColumns, imageColumns, personColumns, ratingColumns } from "./columns.constants";
 import { NAMED_RELATIONS, type NamedRelationDefinition } from "./named-relations.constants";
 import type { RelationClient } from "./relations.types";
-
-/**
- * Default-projection relation reads (no `fields`) are fixed SQL: the id list travels as one JSON
- * parameter through `json_each`, so each statement is prepared once per connection instead of
- * being rebuilt and re-compiled for every page. One statement per page shape (detail, list)
- * returns every relation as a JSON array built by correlated subqueries that ride the junction
- * indexes — the per-relation round trips are gone.
- */
-export const idListSubquery = sql`(SELECT value FROM json_each(${sql.placeholder("ids")}))`;
 
 function namedRelationJson(params: NamedRelationDefinition): SQL<string> {
 	const { selectList, pairs } = aliasedColumns(params.columns, "");
@@ -80,6 +72,13 @@ const detailRelationJson = {
 	lockedFields: lockedFieldsJson(),
 };
 
+/**
+ * Default-projection relation reads (no `fields`) are fixed SQL: the id list travels as one JSON
+ * parameter through `json_each`, so each statement is prepared once per connection instead of
+ * being rebuilt and re-compiled for every page. One statement per page shape (detail, list)
+ * returns every relation as a JSON array built by correlated subqueries that ride the junction
+ * indexes — the per-relation round trips are gone.
+ */
 export const preparedDetailRelations = createPreparedQuery((client: RelationClient) =>
 	client
 		.select({ metadataId: schema.metadata.id, ...detailRelationJson })
