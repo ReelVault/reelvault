@@ -34,6 +34,34 @@ describe("plugin ui slot surfaces", () => {
 		);
 	});
 
+	it("accepts a confined ui.entry relative path", () => {
+		for (const entry of ["./index.js", "./assets/app.js", "./dist/ui/index.js", "index.js", "assets/app.js"]) {
+			expect(validatePluginUiManifest({ ...manifest({ schema: SCHEMA }), entry })).toBeUndefined();
+		}
+	});
+
+	it("rejects a ui.entry that escapes through a dot segment", () => {
+		for (const entry of ["./../x.js", "../x.js", "./assets/../x.js", "./%2e%2e/x.js", "%2e%2e/x.js", "./assets/%2e%2e%2fx.js", "/x.js"]) {
+			expect(() => validatePluginUiManifest({ ...manifest({ schema: SCHEMA }), entry })).toThrow(
+				expect.objectContaining({
+					category: "validation",
+					code: "plugin.ui.field_path_invalid",
+					params: { field: "ui.entry" },
+				}),
+			);
+		}
+	});
+
+	it("rejects an empty ui.entry", () => {
+		expect(() => validatePluginUiManifest({ ...manifest({ schema: SCHEMA }), entry: "" })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.ui.field_not_string",
+				params: { field: "ui.entry" },
+			}),
+		);
+	});
+
 	it("rejects a slot schemaRef that is not a relative path", () => {
 		expect(() => validatePluginUiManifest(manifest({ schemaRef: "/etc/fixture.json" }))).toThrow(
 			expect.objectContaining({

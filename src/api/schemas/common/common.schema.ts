@@ -17,9 +17,10 @@ export function ClampedNumeric(minimum: number, maximum: number, options?: Param
 /**
  * An integer query value bounded to `[minimum, maximum]`: a value outside the
  * range is refused with a validation error, never clamped — the server form of
- * the SDK's `BoundedInteger`, whose transform decode error the error middleware
- * would surface as a 500 instead of a 400. The default applies when the value
- * is omitted; without one an omitted value stays absent for the handler.
+ * the SDK's `BoundedInteger`, kept as a plain range-checked integer rather than
+ * the SDK transform, whose decode errors the error middleware maps to a 400
+ * (`validation.invalid_request`). The default applies when the value is
+ * omitted; without one an omitted value stays absent for the handler.
  */
 export function BoundedNumeric(minimum: number, maximum: number, defaultValue?: number) {
 	return defaultValue === undefined ? t.Integer({ minimum, maximum }) : t.Integer({ minimum, maximum, default: defaultValue });

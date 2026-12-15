@@ -187,6 +187,51 @@ export function assertRelativeString(value: unknown, field: string): asserts val
 	}
 }
 
+function hasControlCharacters(value: string): boolean {
+	for (let index = 0; index < value.length; index++) {
+		const code = value.charCodeAt(index);
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+	}
+
+	return false;
+}
+
+/**
+ * A relative path confined to its root: an optional `./` prefix, then segments
+ * that are never `.`/`..` — raw or percent-encoded (`%2e%2e`, `.%2e`) — and
+ * never smuggle a separator (`%2f`, `%5c`) or a control. Unlike `schemaRef`,
+ * the UI entry is never resolved against the plugin directory on the server
+ * (the host builds an asset URL from it), so confinement is enforced here.
+ */
+export function assertConfinedRelativeString(value: unknown, field: string): asserts value is string {
+	assertNonEmptyString(value, field);
+	if (!isConfinedRelativePath(value)) {
+		throw fieldError(field, "path_invalid", "must be a confined relative path without traversal");
+	}
+}
+
+function isConfinedRelativePath(value: string): boolean {
+	if (isAbsolute(value) || value.startsWith("/") || value.includes("\\") || hasControlCharacters(value)) return false;
+
+	const rest = value.startsWith("./") ? value.slice(2) : value;
+	if (rest === "") return false;
+
+	for (const segment of rest.split("/")) {
+		if (segment === "") return false;
+
+		let decoded: string;
+		try {
+			decoded = decodeURIComponent(segment);
+		} catch {
+			return false;
+		}
+		if (decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\") || hasControlCharacters(decoded))
+			return false;
+	}
+
+	return true;
+}
+
 export function resolvePluginPath(pluginDir: string, path: string, field: string): string {
 	const root = resolve(pluginDir);
 	const resolvedPath = resolve(root, path);

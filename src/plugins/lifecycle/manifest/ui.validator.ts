@@ -8,6 +8,7 @@ import {
 } from "@reelvault/sdk/plugin";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import {
+	assertConfinedRelativeString,
 	assertKnownDialog,
 	assertLocalizedText,
 	assertNonEmptyString,
@@ -51,7 +52,7 @@ export function validatePluginUiManifest(value: unknown): asserts value is Plugi
 
 	// `entry` is the module defining custom elements; required only when a surface
 	// uses `tag` (schema-only plugins ship no bundle).
-	if (value.entry !== undefined || uiManifestUsesTag(value)) assertRelativeString(value.entry, "ui.entry");
+	if (value.entry !== undefined || uiManifestUsesTag(value)) assertConfinedRelativeString(value.entry, "ui.entry");
 }
 
 /** True when a surface entry renders a custom element (`tag`). */
