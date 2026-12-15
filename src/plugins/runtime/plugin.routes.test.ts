@@ -16,6 +16,10 @@ function pluginRequest(overrides: Partial<PluginHttpRequest> = {}): PluginHttpRe
 	return { params: {}, query: {}, headers: {}, body: undefined, isPublic: false, user: { id: "user-1", role: "user" }, ...overrides };
 }
 
+function grammarRoute(path: string, method: PluginHttpRoute["method"] = "GET"): PluginHttpRoute {
+	return { method, path, access: "user", handler: () => ({ body: {} }) };
+}
+
 describe("plugin ROUTES registry", () => {
 	test("dispatches an owned route with parsed parameters and unregisters it", async () => {
 		const registry = new PluginRouteRegistry();
@@ -124,6 +128,151 @@ describe("plugin ROUTES registry", () => {
 				},
 			]),
 		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.route_access_invalid" }));
+	});
+});
+
+describe("plugin ROUTES path grammar", () => {
+	test("accepts the root and well-formed literal and parameter paths", () => {
+		const registry = new PluginRouteRegistry();
+		const root = grammarRoute("/");
+		const items = grammarRoute("/items");
+		const parameterized = grammarRoute("/a-b_c.d/:A9");
+		registry.register("org.example.grammar", [root, items, parameterized]);
+
+		expect(registry.resolve("org.example.grammar", "GET", "/")?.route).toBe(root);
+		expect(registry.resolve("org.example.grammar", "GET", "/items")?.route).toBe(items);
+		expect(registry.resolve("org.example.grammar", "GET", "/a-b_c.d/x1")?.params).toEqual({ A9: "x1" });
+	});
+
+	test("refuses malformed route paths with plugin.route_path_invalid", () => {
+		const invalidPaths = [
+			"",
+			"items",
+			"/items/",
+			"//",
+			"/items//42",
+			"/items/:",
+			"/items/:1bad",
+			"/items/:_id",
+			"/items/:bad-name",
+			"/items/:id/:id",
+			"/items/bad segment",
+			"/items/café",
+			"/items/%20",
+			"/items/:café",
+		];
+
+		for (const path of invalidPaths) {
+			const registry = new PluginRouteRegistry();
+
+			expect(() => registry.register("org.example.invalid-path", [grammarRoute(path)])).toThrow(
+				expect.objectContaining({ category: "validation", code: "plugin.route_path_invalid" }),
+			);
+		}
+	});
+});
+
+describe("plugin ROUTES route conflicts", () => {
+	test("refuses a second route when one request could match both", () => {
+		const conflicts: Array<[string, string]> = [
+			["/items/:id", "/items/:id"],
+			["/items/:id", "/items/:name"],
+			["/items/:id", "/items/new"],
+			["/items/new", "/items/:id"],
+			["/", "/"],
+			["/a/:b/c", "/a/x/:d"],
+		];
+
+		for (const [left, right] of conflicts) {
+			const registry = new PluginRouteRegistry();
+			registry.register("org.example.conflict", [grammarRoute(left)]);
+
+			expect(() => registry.register("org.example.conflict", [grammarRoute(right)])).toThrow(
+				expect.objectContaining({ category: "validation", code: "plugin.route_conflict" }),
+			);
+		}
+	});
+
+	test("accepts routes no single request can match both", () => {
+		const distinct: Array<[string, string, string, string]> = [
+			["/items/:id", "/items/:id/extra", "/items/42", "/items/42/extra"],
+			["/items/new", "/items/old", "/items/new", "/items/old"],
+			["/", "/items", "/", "/items"],
+			["/a/:b/c", "/a/x/d", "/a/x/c", "/a/x/d"],
+		];
+
+		for (const [left, right, leftRequest, rightRequest] of distinct) {
+			const registry = new PluginRouteRegistry();
+			const leftRoute = grammarRoute(left);
+			const rightRoute = grammarRoute(right);
+			registry.register("org.example.distinct", [leftRoute, rightRoute]);
+
+			expect(registry.resolve("org.example.distinct", "GET", leftRequest)?.route).toBe(leftRoute);
+			expect(registry.resolve("org.example.distinct", "GET", rightRequest)?.route).toBe(rightRoute);
+		}
+	});
+
+	test("accepts the same conflicting shapes under different methods", () => {
+		const registry = new PluginRouteRegistry();
+		const getRoute = grammarRoute("/items/:id", "GET");
+		const postRoute = grammarRoute("/items/:other", "POST");
+		registry.register("org.example.methods", [getRoute, postRoute]);
+
+		expect(registry.resolve("org.example.methods", "GET", "/items/42")?.route).toBe(getRoute);
+		expect(registry.resolve("org.example.methods", "POST", "/items/42")?.route).toBe(postRoute);
+		expect(registry.resolve("org.example.methods", "DELETE", "/items/42")).toBeUndefined();
+	});
+
+	test("refuses an unsupported method or access level before the path grammar", () => {
+		const registry = new PluginRouteRegistry();
+
+		expect(() =>
+			registry.register("org.example.order", [
+				{
+					// Runtime guard: the type is a closed union, but JS callers can still pass anything.
+					method: JSON.parse('"FETCH"'),
+					path: "bad",
+					access: "user",
+					handler: () => ({ body: {} }),
+				},
+			]),
+		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.route_method_unsupported" }));
+
+		expect(() =>
+			registry.register("org.example.order", [
+				{
+					method: "GET",
+					path: "bad",
+					// Runtime guard: the type is a closed union, but JS callers can still pass anything.
+					access: JSON.parse('"owner"'),
+					handler: () => ({ body: {} }),
+				},
+			]),
+		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.route_access_invalid" }));
+	});
+});
+
+describe("plugin ROUTES request matching", () => {
+	test("matches request paths without decoding percent sequences", () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.raw-request", [grammarRoute("/items/:id"), grammarRoute("/files/report.txt")]);
+
+		expect(registry.resolve("org.example.raw-request", "GET", "/items/%20")?.params).toEqual({ id: "%20" });
+		expect(registry.resolve("org.example.raw-request", "GET", "/items/%2e%2e")?.params).toEqual({ id: "%2e%2e" });
+		expect(registry.resolve("org.example.raw-request", "GET", "/items/café")?.params).toEqual({ id: "café" });
+		expect(registry.resolve("org.example.raw-request", "GET", "/files/%72eport.txt")).toBeUndefined();
+	});
+
+	test("trims request slashes and drops empty request segments before matching", () => {
+		const registry = new PluginRouteRegistry();
+		registry.register("org.example.slashed-request", [grammarRoute("/"), grammarRoute("/items/:id")]);
+
+		expect(registry.resolve("org.example.slashed-request", "GET", "/items/42/")?.params).toEqual({ id: "42" });
+		expect(registry.resolve("org.example.slashed-request", "GET", "//items//42//")?.params).toEqual({ id: "42" });
+		expect(registry.resolve("org.example.slashed-request", "GET", "/")?.route.path).toBe("/");
+		expect(registry.resolve("org.example.slashed-request", "GET", "/items")).toBeUndefined();
+		expect(registry.resolve("org.example.slashed-request", "GET", "/items/42/extra")).toBeUndefined();
+		expect(registry.resolve("org.example.slashed-request", "GET", "/other/42")).toBeUndefined();
 	});
 });
 

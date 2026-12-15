@@ -1,4 +1,6 @@
 import {
+	matchPluginRouteSegments,
+	normalizePluginRouteRequestPath,
 	PLUGIN_HTTP_METHODS,
 	PLUGIN_ROUTE_ACCESS_LEVEL_SET,
 	type PluginHttpMethod,
@@ -6,6 +8,9 @@ import {
 	type PluginHttpResponse,
 	type PluginHttpRoute,
 	type PluginHttpStream,
+	type PluginRoutePathSegment,
+	parsePluginRoutePath,
+	pluginRouteSegmentsConflict,
 } from "@reelvault/sdk/plugin";
 import type { TSchema } from "@sinclair/typebox";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
@@ -23,18 +28,12 @@ export type BodyParser = (value: unknown) => unknown;
 
 interface RegisteredPluginRoute {
 	route: PluginHttpRoute;
-	segments: RouteSegment[];
+	segments: readonly PluginRoutePathSegment[];
 	checkParams?: SchemaCheck | undefined;
 	checkQuery?: SchemaCheck | undefined;
 	checkResponse?: SchemaCheck | undefined;
 	parseBody?: BodyParser | undefined;
 }
-
-type RouteSegment = { type: "literal"; value: string } | { type: "parameter"; name: string };
-
-const routeParameterNamePattern = /^[A-Za-z][A-Za-z0-9_]*$/;
-const routePathSegmentPattern = /^[A-Za-z0-9._-]+$/;
-const TRIM_SLASHES = /^\/+|\/+$/g;
 
 export interface ResolvedPluginRoute {
 	route: PluginHttpRoute;
@@ -89,11 +88,11 @@ export class PluginRouteRegistry {
 	}
 
 	resolve(pluginId: string, method: string, path: string): ResolvedPluginRoute | undefined {
-		const normalizedPath = normalizeRequestPath(path);
+		const normalizedPath = normalizePluginRouteRequestPath(path);
 		for (const route of this.routesByPlugin.get(pluginId) ?? []) {
 			if (route.route.method !== method) continue;
 
-			const params = matchRoute(route.segments, normalizedPath);
+			const params = matchPluginRouteSegments(route.segments, normalizedPath);
 			if (params)
 				return {
 					route: route.route,
@@ -153,9 +152,14 @@ export class PluginRouteRegistry {
 		if (typeof route.handler !== "function")
 			throw new DomainError("validation", "Plugin HTTP route handler is required", { code: "plugin.route_handler_missing" });
 
+		const parsedPath = parsePluginRoutePath(route.path);
+		if (!parsedPath.ok) {
+			throw new DomainError("validation", parsedPath.refusal.message, { code: parsedPath.refusal.code });
+		}
+
 		return {
 			route,
-			segments: parseRoutePath(route.path),
+			segments: parsedPath.segments,
 			checkParams: compileSchemaCheck(route.params),
 			checkQuery: compileSchemaCheck(route.query),
 			checkResponse: compileSchemaCheck(route.response),
@@ -275,73 +279,10 @@ function parseRequestBody(parser: BodyParser | undefined, schema: TSchema | unde
 	}
 }
 
-function parseRoutePath(path: string): RouteSegment[] {
-	if (!path.startsWith("/")) {
-		throw new DomainError("validation", "Plugin HTTP route path must start with '/'", { code: "plugin.route_path_invalid" });
-	}
-
-	if (path === "/") return [];
-
-	if (path.endsWith("/")) {
-		throw new DomainError("validation", "Plugin HTTP route path must not end with '/'", { code: "plugin.route_path_invalid" });
-	}
-
-	const parameterNames = new Set<string>();
-
-	return path
-		.slice(1)
-		.split("/")
-		.map((segment) => {
-			if (segment.startsWith(":")) {
-				const name = segment.slice(1);
-				if (!routeParameterNamePattern.test(name) || parameterNames.has(name)) {
-					throw new DomainError("validation", `Plugin HTTP route has an invalid parameter: ${segment}`, {
-						code: "plugin.route_path_invalid",
-					});
-				}
-
-				parameterNames.add(name);
-
-				return { type: "parameter", name };
-			}
-
-			if (!routePathSegmentPattern.test(segment))
-				throw new DomainError("validation", `Plugin HTTP route has an invalid path segment: ${segment}`, {
-					code: "plugin.route_path_invalid",
-				});
-
-			return { type: "literal", value: segment };
-		});
-}
-
-function normalizeRequestPath(path: string): string[] {
-	return path.replaceAll(TRIM_SLASHES, "").split("/").filter(Boolean);
-}
-
-function matchRoute(segments: readonly RouteSegment[], path: readonly string[]): Record<string, string> | undefined {
-	if (segments.length !== path.length) return undefined;
-
-	const params: Record<string, string> = {};
-	for (const [index, segment] of segments.entries()) {
-		const value = path[index];
-		if (!value) return undefined;
-
-		if (segment.type === "literal" && segment.value !== value) return undefined;
-
-		if (segment.type === "parameter") params[segment.name] = value;
-	}
-
-	return params;
-}
-
 function routesConflict(left: RegisteredPluginRoute, right: RegisteredPluginRoute): boolean {
-	if (left.route.method !== right.route.method || left.segments.length !== right.segments.length) return false;
+	if (left.route.method !== right.route.method) return false;
 
-	return left.segments.every((segment, index) => {
-		const other = right.segments[index];
-
-		return other !== undefined && (segment.type === "parameter" || other.type === "parameter" || segment.value === other.value);
-	});
+	return pluginRouteSegmentsConflict(left.segments, right.segments);
 }
 
 function isPluginHttpMethod(value: string): value is PluginHttpMethod {
