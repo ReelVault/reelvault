@@ -1,4 +1,4 @@
-import { PLUGIN_CAPABILITY_SET, type PluginManifest } from "@reelvault/sdk/plugin";
+import { PLUGIN_CAPABILITY_SET, PLUGIN_ROUTE_ACCESS_LEVEL_SET, type PluginManifest, SERVICE_ID_PATTERN } from "@reelvault/sdk/plugin";
 import { isPluginChecksum } from "@/plugins/shared/plugin.constants";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -26,12 +26,8 @@ const CONTRIBUTION_KINDS: ReadonlySet<string> = new Set([
 	"auth",
 	"notification",
 ]);
-const ROUTE_ACCESS: ReadonlySet<string> = new Set(["public", "user", "admin"]);
 const OPERATION_PHASES: ReadonlySet<string> = new Set(["before", "around", "after"]);
 const OPERATION_ID_PATTERN = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*$/;
-// Mirrors SERVICE_ID_PATTERN from @reelvault/sdk/plugin, kept local so validation
-// does not depend on a rebuilt SDK dist.
-const SERVICE_ID_PATTERN = /^[a-z](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z](?:[a-z0-9-]*[a-z0-9])?)*$/;
 const PLUGIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** Hosts are plain domains with an optional scheme and port — a path changes what a grant means. */
@@ -268,7 +264,7 @@ function validateContributionEntry(entry: unknown, field: string, rule: EntryRul
 		if (!isRecord(entry)) throw contributionError(`Plugin manifest ${field} must be an object`, field);
 		if (!(isNonEmptyString(entry.method) && isNonEmptyString(entry.path) && entry.path.startsWith("/")))
 			throw contributionError(`Plugin manifest ${field} has an invalid method or path`, field);
-		assertOneOf(entry.access, ROUTE_ACCESS, `${field}.access`, contributionError);
+		assertOneOf(entry.access, PLUGIN_ROUTE_ACCESS_LEVEL_SET, `${field}.access`, contributionError);
 		return `${entry.method.toUpperCase()}:${entry.path}`;
 	}
 

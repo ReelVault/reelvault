@@ -7,6 +7,7 @@ import {
 	type PluginServiceContract,
 	type PluginServiceDescriptor,
 	type PluginServices,
+	SERVICE_ID_PATTERN,
 	type ServiceValue,
 } from "@reelvault/sdk/plugin";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -21,10 +22,6 @@ import { isRecord } from "@/utils/types/type.utils";
  * gate in the host factory grants access; unloading the provider removes its
  * registrations, and consumers are NOT reloaded — `require` fails closed.
  */
-// Mirrors SERVICE_ID_PATTERN from @reelvault/sdk/plugin, kept local so the host
-// does not depend on a rebuilt SDK dist.
-const SERVICE_ID_PATTERN = /^[a-z](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z](?:[a-z0-9-]*[a-z0-9])?)*$/;
-
 interface ServiceRegistration {
 	pluginId: string;
 	version: string;

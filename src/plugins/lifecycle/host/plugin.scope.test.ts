@@ -375,6 +375,49 @@ describe("PluginScope job registration", () => {
 		});
 	});
 
+	test("cleanup unregisters each registered job and task exactly once and clears their ids", async () => {
+		const registered = new Set<string>();
+		const unregistrations = new Map<string, number>();
+		const extraStubs = [
+			stubMethod(workerService, "registerWorker", (definition: { id: string }) => {
+				registered.add(definition.id);
+			}),
+			stubMethod(workerService, "getDefinitions", () => [...registered].map((id) => ({ id }))),
+			stubMethod(workerService, "unregisterWorker", (workerId: string) => {
+				unregistrations.set(workerId, (unregistrations.get(workerId) ?? 0) + 1);
+
+				return registered.delete(workerId);
+			}),
+		];
+
+		try {
+			scope.bindPluginId("org.reelvault.cleanup-once");
+			scope.addJob({ name: "refresh", handler: () => undefined });
+			scope.addScheduledTask({
+				id: "nightly",
+				name: "Nightly",
+				description: "nightly cleanup",
+				defaultTriggers: [],
+				run: async () => undefined,
+			});
+
+			await scope.registerJobs("org.reelvault.cleanup-once");
+			await scope.cleanup();
+			// A second cleanup (failed-load handling followed by unload) must not
+			// unregister anything again.
+			await scope.cleanup();
+
+			expect([...registered]).toEqual([]);
+			expect(scope.getRegisteredJobIds()).toEqual([]);
+			expect([...unregistrations.entries()].toSorted((a, b) => a[0].localeCompare(b[0]))).toEqual([
+				["org.reelvault.cleanup-once:nightly", 1],
+				["org.reelvault.cleanup-once:refresh", 1],
+			]);
+		} finally {
+			for (const stub of extraStubs.toReversed()) stub.restore();
+		}
+	});
+
 	test("assigns server-owned job and trigger ids at setup and includes tasks in job names", async () => {
 		scope.bindPluginId("org.reelvault.ids");
 		const job = scope.addJob({

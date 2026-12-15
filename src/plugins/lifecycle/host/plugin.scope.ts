@@ -1,23 +1,24 @@
-import type {
-	MediaAnalyzer,
-	MetadataProvider,
-	PluginAccessPolicy,
-	PluginCapabilityName,
-	PluginEnqueueOptions,
-	PluginEventName,
-	PluginHost,
-	PluginHttpRoute,
-	PluginJobBatchItem,
-	PluginJobBatchOptions,
-	PluginJobDefinition,
-	PluginJobHandle,
-	PluginManifest,
-	PluginNotificationChannel,
-	PluginOperationId,
-	PluginRouteAccess,
-	PluginScheduledTaskDefinition,
-	PluginUiManifest,
-	SubtitleProvider,
+import {
+	type MediaAnalyzer,
+	type MetadataProvider,
+	PLUGIN_ROUTE_ACCESS_LEVEL_SET,
+	type PluginAccessPolicy,
+	type PluginCapabilityName,
+	type PluginEnqueueOptions,
+	type PluginEventName,
+	type PluginHost,
+	type PluginHttpRoute,
+	type PluginJobBatchItem,
+	type PluginJobBatchOptions,
+	type PluginJobDefinition,
+	type PluginJobHandle,
+	type PluginManifest,
+	type PluginNotificationChannel,
+	type PluginOperationId,
+	type PluginRouteAccess,
+	type PluginScheduledTaskDefinition,
+	type PluginUiManifest,
+	type SubtitleProvider,
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { fetchForPlugin } from "@/plugins/capabilities/plugin.http";
@@ -26,7 +27,7 @@ import { removePluginRuntime } from "@/plugins/lifecycle/plugin-runtime.service"
 import { PluginEntityTable } from "@/plugins/lifecycle/registry/plugin-entity.registry";
 import { registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
 import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
-import { PLUGIN_ROUTE_ACCESS_LEVELS, pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
+import { pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { type ErasedPluginHandler, pluginEventBus } from "@/system/extensions/plugin.events";
 import { type PluginCandidateHook, type PluginHookName, pluginHookBus } from "@/system/extensions/plugin.hooks";
@@ -383,7 +384,7 @@ export class PluginScope {
 
 	addHttpRoute(route: PluginHttpRoute): void {
 		const access = route.access;
-		if (!PLUGIN_ROUTE_ACCESS_LEVELS.has(access)) {
+		if (!PLUGIN_ROUTE_ACCESS_LEVEL_SET.has(access)) {
 			throw new DomainError("validation", "Plugin HTTP route access must be declared as 'admin', 'public' or 'user'", {
 				code: "plugin.route_access_invalid",
 				params: { method: route.method, path: route.path },
@@ -457,6 +458,7 @@ export class PluginScope {
 			}
 		} catch (error) {
 			if (registered.length > 0) await pluginJobsService.unregister(registered);
+			for (const id of registered) this.registeredJobIds.delete(id);
 			throw error;
 		}
 	}
@@ -594,13 +596,12 @@ export class PluginScope {
 
 		await removePluginRuntime(this.runtimeDirectory);
 		this.runtimeDirectory = undefined;
-		if (this.pluginId) {
-			pluginRoutesRegistry.unregisterPlugin(this.pluginId);
-			await scheduledTasksService.unregisterByPlugin(this.pluginId);
-		}
+		if (this.pluginId) pluginRoutesRegistry.unregisterPlugin(this.pluginId);
 
+		// Jobs and tasks both land in `registeredJobIds` via the plugin-jobs path; unregistering it removes each id once.
 		if (this.registeredJobIds.size > 0) {
 			await pluginJobsService.unregister([...this.registeredJobIds]);
+			this.registeredJobIds.clear();
 		}
 
 		await mapConcurrent(

@@ -1,4 +1,11 @@
-import type { PluginHttpMethod, PluginHttpRequest, PluginHttpResponse, PluginHttpRoute, PluginHttpStream } from "@reelvault/sdk/plugin";
+import {
+	PLUGIN_ROUTE_ACCESS_LEVEL_SET,
+	type PluginHttpMethod,
+	type PluginHttpRequest,
+	type PluginHttpResponse,
+	type PluginHttpRoute,
+	type PluginHttpStream,
+} from "@reelvault/sdk/plugin";
 import type { TSchema } from "@sinclair/typebox";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
 import { Value } from "@sinclair/typebox/value";
@@ -6,7 +13,6 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 
 const PLUGIN_HTTP_METHODS: ReadonlySet<string> = new Set<PluginHttpMethod>(["DELETE", "GET", "PATCH", "POST", "PUT"]);
-export const PLUGIN_ROUTE_ACCESS_LEVELS: ReadonlySet<string> = new Set(["admin", "public", "user"]);
 
 /** Compiled (or fallback) schema check captured at registration; returns true when the value matches. */
 export type SchemaCheck = (value: unknown) => boolean;
@@ -137,7 +143,7 @@ export class PluginRouteRegistry {
 		if (!isPluginHttpMethod(method))
 			throw new DomainError("validation", "Unsupported plugin HTTP method", { code: "plugin.route_method_unsupported" });
 
-		if (route.access !== undefined && !PLUGIN_ROUTE_ACCESS_LEVELS.has(route.access)) {
+		if (!PLUGIN_ROUTE_ACCESS_LEVEL_SET.has(route.access)) {
 			throw new DomainError("validation", "Plugin HTTP route access must be 'admin', 'public' or 'user'", {
 				code: "plugin.route_access_invalid",
 			});
