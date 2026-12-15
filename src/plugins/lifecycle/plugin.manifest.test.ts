@@ -222,6 +222,17 @@ describe("plugin manifest v2 fields", () => {
 			expect.objectContaining({ category: "validation", code: "plugin.signature_invalid" }),
 		);
 	});
+
+	it("accepts a well-formed checksum, signature and https host with a port", () => {
+		expect(
+			validatePluginManifest({
+				...validManifest,
+				checksum: `sha256-${"a".repeat(64)}`,
+				signature: "a".repeat(32),
+				hosts: ["https://example.com:8443"],
+			}),
+		).toBeUndefined();
+	});
 });
 
 describe("plugin manifest v2 permission coverage", () => {
@@ -410,6 +421,114 @@ describe("plugin manifest v2 contribution bounds and duplicates", () => {
 				params: { field: "contributes.events" },
 			}),
 		);
+	});
+});
+
+describe("plugin manifest v2 contribution maxima", () => {
+	it("accepts 64 events and refuses the 65th", () => {
+		expect(
+			validatePluginManifest({
+				...v2Manifest,
+				contributes: { events: Array.from({ length: 64 }, (_, index) => `library.event.${index}`) },
+			}),
+		).toBeUndefined();
+	});
+
+	it("accepts 128 providers of one kind and refuses the 129th", () => {
+		const providers = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `provider${index}`, kind: "metadata" }));
+
+		expect(validatePluginManifest({ ...v2Manifest, contributes: { providers: providers(128) } })).toBeUndefined();
+		expect(rejection({ contributes: { providers: providers(129) } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.providers" },
+			}),
+		);
+	});
+
+	it("accepts 896 providers across kinds and refuses the 897th", () => {
+		const kinds = ["metadata", "subtitle", "analyzer", "search", "discovery", "auth", "notification"];
+		const providers = kinds.flatMap((kind) => Array.from({ length: 128 }, (_, index) => ({ id: `${kind}provider${index}`, kind })));
+
+		expect(validatePluginManifest({ ...v2Manifest, contributes: { providers } })).toBeUndefined();
+		expect(rejection({ contributes: { providers: [...providers, { id: "extraprovider", kind: "metadata" }] } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.providers" },
+			}),
+		);
+	});
+
+	it("accepts 64 jobs and refuses the 65th", () => {
+		const jobs = (count: number) => Array.from({ length: count }, (_, index) => `job${index}`);
+
+		expect(validatePluginManifest({ ...v2Manifest, contributes: { jobs: jobs(64) } })).toBeUndefined();
+		expect(rejection({ contributes: { jobs: jobs(65) } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.jobs" },
+			}),
+		);
+	});
+
+	it("accepts 64 operations and refuses the 65th", () => {
+		const operations = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `op${index}`, phase: "before" }));
+
+		expect(validatePluginManifest({ ...v2Manifest, contributes: { operations: operations(64) } })).toBeUndefined();
+		expect(rejection({ contributes: { operations: operations(65) } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.operations" },
+			}),
+		);
+	});
+
+	it("accepts 64 routes and refuses the 65th", () => {
+		const routes = (count: number) =>
+			Array.from({ length: count }, (_, index) => ({ method: "GET", path: `/v1/items${index}`, access: "user" }));
+
+		expect(validatePluginManifest({ ...v2Manifest, contributes: { routes: routes(64) } })).toBeUndefined();
+		expect(rejection({ contributes: { routes: routes(65) } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.routes" },
+			}),
+		);
+	});
+
+	it("accepts 32 service contributions and refuses the 33rd", () => {
+		const services = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `example.svc${index}`, version: "1.0.0" }));
+
+		expect(validatePluginManifest({ ...v2Manifest, contributes: { services: services(32) } })).toBeUndefined();
+		expect(rejection({ contributes: { services: services(33) } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.services" },
+			}),
+		);
+	});
+
+	it("accepts every contribution kind at its maximum in one manifest", () => {
+		const kinds = ["metadata", "subtitle", "analyzer", "search", "discovery", "auth", "notification"];
+		expect(
+			validatePluginManifest({
+				...v2Manifest,
+				contributes: {
+					operations: Array.from({ length: 64 }, (_, index) => ({ id: `op${index}`, phase: "before" })),
+					events: Array.from({ length: 64 }, (_, index) => `library.event.${index}`),
+					providers: kinds.flatMap((kind) => Array.from({ length: 128 }, (_, index) => ({ id: `${kind}provider${index}`, kind }))),
+					routes: Array.from({ length: 64 }, (_, index) => ({ method: "GET", path: `/v1/items${index}`, access: "user" })),
+					jobs: Array.from({ length: 64 }, (_, index) => `job${index}`),
+					services: Array.from({ length: 32 }, (_, index) => ({ id: `example.svc${index}`, version: "1.0.0" })),
+				},
+			}),
+		).toBeUndefined();
 	});
 });
 

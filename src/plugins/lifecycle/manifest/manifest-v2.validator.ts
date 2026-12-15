@@ -1,11 +1,16 @@
 import {
 	PLUGIN_CAPABILITY_SET,
+	PLUGIN_CONTRIBUTION_LIMITS,
+	PLUGIN_HOST_NAME_PATTERN,
 	PLUGIN_ID_PATTERN,
+	PLUGIN_MANIFEST_MAX_SERVICES,
 	PLUGIN_OPERATION_ID_PATTERN,
 	PLUGIN_OPERATION_PHASE_SET,
+	PLUGIN_PROVIDER_KIND_MAXIMA,
 	PLUGIN_PROVIDER_KINDS,
 	PLUGIN_QUOTA_MAX,
 	PLUGIN_ROUTE_ACCESS_LEVEL_SET,
+	PLUGIN_SIGNATURE_PATTERN,
 	SERVICE_ID_PATTERN,
 } from "@reelvault/sdk/plugin";
 import { isPluginChecksum } from "@/plugins/shared/plugin.constants";
@@ -17,9 +22,7 @@ import { validationError } from "./manifest-fields.validator";
 const MAX_PERMISSIONS = 32;
 const MAX_HOSTS = 50;
 const MAX_HOST_LENGTH = 253;
-const MAX_CONTRIBUTIONS = 128;
 const MAX_DEPENDENCIES = 32;
-const MAX_SERVICE_CONTRACTS = 32;
 const MAX_ID_LENGTH = 128;
 const MAX_VERSION_LENGTH = 64;
 
@@ -27,10 +30,7 @@ const MAX_VERSION_LENGTH = 64;
 const CONTRIBUTION_KINDS: ReadonlySet<string> = new Set(PLUGIN_PROVIDER_KINDS);
 
 /** Hosts are plain domains with an optional scheme and port — a path changes what a grant means. */
-const HOST_NAME_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
 const HOST_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:"]);
-/** Base64url signature without padding; the digest algorithm is agreed with the catalog, not chosen here. */
-const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{32,512}$/;
 
 /** Validates the optional fields of the v2 manifest contract; omitted fields keep their v1 meaning. */
 export function validateManifestV2(value: Record<string, unknown>): void {
@@ -45,7 +45,7 @@ export function validateManifestV2(value: Record<string, unknown>): void {
 	validateHosts(value.hosts);
 	validateQuotas(value.quotas);
 	validateDigest(value.checksum, "checksum", isPluginChecksum);
-	validateDigest(value.signature, "signature", (signature) => SIGNATURE_PATTERN.test(signature));
+	validateDigest(value.signature, "signature", (signature) => PLUGIN_SIGNATURE_PATTERN.test(signature));
 }
 
 /** Diagnostic rendering of an untrusted field; JSON keeps objects readable without `[object Object]`. */
@@ -147,7 +147,9 @@ type EntryRule =
 			dedupe?: boolean;
 	  };
 
-type ContributionRule = { kind: "list"; max: number; entry: EntryRule; entryFail?: FieldError } | { kind: "ui" };
+type ContributionRule =
+	| { kind: "list"; max: number; entry: EntryRule; entryFail?: FieldError; kindMaxima?: Readonly<Record<string, number>> }
+	| { kind: "ui" };
 
 /**
  * The contribution kinds in validation order. Adding a kind is one row here,
@@ -158,7 +160,7 @@ const CONTRIBUTION_RULES: ReadonlyArray<readonly [name: string, rule: Contributi
 		"operations",
 		{
 			kind: "list",
-			max: 64,
+			max: PLUGIN_CONTRIBUTION_LIMITS.operations,
 			entry: {
 				kind: "object",
 				dedupe: true,
@@ -170,12 +172,13 @@ const CONTRIBUTION_RULES: ReadonlyArray<readonly [name: string, rule: Contributi
 			},
 		},
 	],
-	["events", { kind: "list", max: 64, entry: { kind: "plain" } }],
+	["events", { kind: "list", max: PLUGIN_CONTRIBUTION_LIMITS.events, entry: { kind: "plain" } }],
 	[
 		"providers",
 		{
 			kind: "list",
-			max: 32,
+			max: PLUGIN_CONTRIBUTION_LIMITS.providers,
+			kindMaxima: PLUGIN_PROVIDER_KIND_MAXIMA,
 			entry: {
 				kind: "object",
 				dedupe: true,
@@ -186,14 +189,14 @@ const CONTRIBUTION_RULES: ReadonlyArray<readonly [name: string, rule: Contributi
 			},
 		},
 	],
-	["routes", { kind: "list", max: 64, entry: { kind: "route" } }],
-	["jobs", { kind: "list", max: 32, entry: { kind: "plain" } }],
+	["routes", { kind: "list", max: PLUGIN_CONTRIBUTION_LIMITS.routes, entry: { kind: "route" } }],
+	["jobs", { kind: "list", max: PLUGIN_CONTRIBUTION_LIMITS.jobs, entry: { kind: "plain" } }],
 	["ui", { kind: "ui" }],
 	[
 		"services",
 		{
 			kind: "list",
-			max: MAX_SERVICE_CONTRACTS,
+			max: PLUGIN_MANIFEST_MAX_SERVICES,
 			entryFail: serviceContractError,
 			entry: {
 				kind: "object",
@@ -219,26 +222,48 @@ function validateContributions(value: unknown): void {
 		}
 	}
 
-	if (total > MAX_CONTRIBUTIONS)
-		throw contributionError(`Plugin manifest contributes more than ${MAX_CONTRIBUTIONS} entries`, "contributes");
+	if (total > PLUGIN_CONTRIBUTION_LIMITS.total)
+		throw contributionError(`Plugin manifest contributes more than ${PLUGIN_CONTRIBUTION_LIMITS.total} entries`, "contributes");
 }
 
-function validateContributionList(value: unknown, field: string, rule: { max: number; entry: EntryRule; entryFail?: FieldError }): number {
+function validateContributionList(
+	value: unknown,
+	field: string,
+	rule: { max: number; entry: EntryRule; entryFail?: FieldError; kindMaxima?: Readonly<Record<string, number>> },
+): number {
 	if (value === undefined) return 0;
 	if (!Array.isArray(value)) throw contributionError(`Plugin manifest ${field} must be an array`, field);
 	if (value.length > rule.max) throw contributionError(`Plugin manifest ${field} has too many entries`, field);
 
 	const fail = rule.entryFail ?? contributionError;
 	const seen = new Set<string>();
+	const kindCounts = new Map<string, number>();
 	for (const [index, entry] of value.entries()) {
 		const entryField = `${field}[${index}]`;
 		const key = validateContributionEntry(entry, entryField, rule.entry, fail);
 		if (key === undefined) continue;
 		if (seen.has(key)) throw contributionError(`Plugin manifest ${entryField} is registered more than once`, entryField);
 		seen.add(key);
+		assertKindWithinMaximum(entry, field, rule.kindMaxima, kindCounts);
 	}
 
 	return value.length;
+}
+
+/** Counts entries by their `kind` field (providers) and refuses the entry past the per-kind maximum. */
+function assertKindWithinMaximum(
+	entry: unknown,
+	field: string,
+	kindMaxima: Readonly<Record<string, number>> | undefined,
+	kindCounts: Map<string, number>,
+): void {
+	if (kindMaxima === undefined || !isRecord(entry) || typeof entry.kind !== "string") return;
+
+	const count = (kindCounts.get(entry.kind) ?? 0) + 1;
+	kindCounts.set(entry.kind, count);
+	const max = kindMaxima[entry.kind];
+	if (max !== undefined && count > max)
+		throw contributionError(`Plugin manifest ${field} has too many entries of kind '${entry.kind}'`, field);
 }
 
 /** Returns the entry's dedupe key, or undefined when the kind has no uniqueness rule. */
@@ -344,7 +369,8 @@ function assertVersion(value: unknown, field: string, fail: FieldError): void {
 function validateServiceContracts(value: unknown, fieldName: "provides" | "requires"): void {
 	if (value === undefined) return;
 	if (!Array.isArray(value)) throw serviceContractError(`Plugin manifest ${fieldName} must be an array`, fieldName);
-	if (value.length > MAX_SERVICE_CONTRACTS) throw serviceContractError(`Plugin manifest ${fieldName} has too many entries`, fieldName);
+	if (value.length > PLUGIN_MANIFEST_MAX_SERVICES)
+		throw serviceContractError(`Plugin manifest ${fieldName} has too many entries`, fieldName);
 
 	const seen = new Set<string>();
 	for (const [index, entry] of value.entries()) {
@@ -386,7 +412,7 @@ function assertHost(value: unknown): void {
 		});
 	}
 
-	if (!HOST_NAME_PATTERN.test(hostname)) throw hostInvalid(value);
+	if (!PLUGIN_HOST_NAME_PATTERN.test(hostname)) throw hostInvalid(value);
 }
 
 function hostInvalid(value: unknown): DomainError {
