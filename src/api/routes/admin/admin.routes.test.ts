@@ -359,6 +359,11 @@ describe("admin users list query contract", () => {
 		const projected = await list("/admin/users?fields=id,role&q=alice");
 		expect(projected.data).toEqual([{ id: "u-alice", role: "user" }]);
 
+		const full = await list("/admin/users?q=alice");
+		expect(full.data).toEqual([
+			expect.objectContaining({ id: "u-alice", email: "alice@example.com", role: "user", banned: false, twoFactorEnabled: false }),
+		]);
+
 		const empty = await list("/admin/users?q=alice&page=2&limit=1");
 		expect(empty.data).toEqual([]);
 		expect(empty.total).toBe(1);
@@ -418,12 +423,12 @@ async function seedJobs(): Promise<void> {
 				runAt: new Date(0),
 				error: "boom",
 				result: JSON.stringify({
-					code: "scan.file_missing",
+					code: "scan.failed",
 					params: { entityId: "ref-2" },
 					jobType: "image-processing",
 					jobId: "job-c",
 					attempts: 2,
-					labelKey: "scan.file_missing",
+					labelKey: "scan.failed",
 				}),
 				createdAt: new Date("2026-03-01T00:00:00Z"),
 				updatedAt: new Date("2026-03-02T00:00:00Z"),
@@ -470,6 +475,9 @@ describe("admin worker jobs list query contract", () => {
 			{ id: "job-b", status: "completed" },
 			{ id: "job-c", status: "failed" },
 		]);
+
+		const full = await list("/admin/jobs?sortBy=createdAt&sortOrder=asc");
+		expect(full.data[0]).toMatchObject({ id: "job-a", status: "pending", workerId: "image-processing", maxAttempts: 3 });
 	});
 
 	test("the job list rejects an inverted created range", async () => {
@@ -489,12 +497,12 @@ describe("admin worker job failure details", () => {
 	test("worker job list and detail expose the safe failure details of a failed job", async () => {
 		await seedJobs();
 		const expectedFailure = {
-			code: "scan.file_missing",
+			code: "scan.failed",
 			params: { entityId: "ref-2" },
 			jobType: "image-processing",
 			jobId: "job-c",
 			attempts: 2,
-			labelKey: "scan.file_missing",
+			labelKey: "scan.failed",
 		};
 
 		const listed = await list("/admin/jobs?status=failed");
@@ -585,6 +593,8 @@ describe("admin audit list query contract", () => {
 			{ id: "audit-2", action: "update" },
 			{ id: "audit-3", action: "delete" },
 		]);
+		const full = await list("/admin/audit?sortBy=createdAt&sortOrder=asc");
+		expect(full.data[0]).toMatchObject({ id: "audit-1", action: "create", resourceType: "user", summary: "created alpha" });
 		expect((await app.handle(new Request("http://localhost/admin/audit?action=rename", { headers: adminHeaders }))).status).toBe(400);
 		expect((await app.handle(new Request("http://localhost/admin/audit?from=nope", { headers: adminHeaders }))).status).toBe(400);
 		const inverted = await app.handle(
@@ -635,6 +645,13 @@ describe("admin logs list query contract", () => {
 		expect(await messagesOf("from=2026-10-02T00:00:00Z&to=2026-10-02T23:59:59Z")).toEqual(["scan finished"]);
 		const projected = await list("/admin/logs?fileId=reelvault.log&fields=msg,levelName&level=error");
 		expect(projected.data).toEqual([{ msg: "download failed", levelName: "error" }]);
+		const full = await list("/admin/logs?fileId=reelvault.log&level=error");
+		expect(full.data[0]).toMatchObject({
+			msg: "download failed",
+			levelName: "error",
+			module: "Downloader",
+			time: Date.parse("2026-10-03T10:00:00Z"),
+		});
 	});
 
 	test("the log list validates dates and rejects an inverted window", async () => {
@@ -725,6 +742,8 @@ describe("admin download jobs list query contract", () => {
 			{ id: "dl-2", status: "completed" },
 			{ id: "dl-3", status: "cancelled" },
 		]);
+		const full = await list("/admin/downloads?sortBy=createdAt&sortOrder=asc");
+		expect(full.data[0]).toMatchObject({ id: "dl-1", status: "pending", fileName: "alpha.mkv", profileId: "dl-profile-1" });
 	});
 
 	test("the download list rejects invalid dates, ranges and statuses", async () => {

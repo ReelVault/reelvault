@@ -8,7 +8,7 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { BinaryResponseSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { BinaryResponseSchema, listQuerySchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { orphanSidecarsService } from "@/services/admin/sidecars/orphan-sidecars/orphan-sidecars.service";
 import { sidecarRebuildService } from "@/services/admin/sidecars/sidecar-rebuild/sidecar-rebuild.service";
@@ -77,7 +77,7 @@ export const adminSidecarsRoutes = adminShell()
 	.get("/sidecars/orphans", async ({ query }) => await orphanSidecarsService.list(query), {
 		rateLimit: routeLimit("admin-sidecars-list", 120),
 		query: OrphanSidecarsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(OrphanSidecarSchema) },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(projectedResponseSchema(OrphanSidecarSchema)) },
 		detail: {
 			operationId: "listAdminSidecarsOrphans",
 			summary: "List orphan sidecars in library folders",

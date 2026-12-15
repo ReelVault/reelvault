@@ -7,7 +7,7 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { JobIdParams } from "@/api/schemas/common/route-params.schema";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permissions/permission.service";
@@ -15,7 +15,7 @@ import { getPermissions } from "@/services/auth/permissions/permission.service";
 /** The admin download page keeps its status counters next to the job rows. */
 const AdminDownloadsListSchema = t.Object({
 	...AdminDownloadsResponseSchema.properties,
-	data: t.Array(AdminDownloadJobSchema),
+	data: t.Array(projectedResponseSchema(AdminDownloadJobSchema)),
 });
 
 export const adminDownloadsRoutes = adminShell({ prefix: "/downloads" })

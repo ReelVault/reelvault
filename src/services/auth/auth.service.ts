@@ -177,6 +177,7 @@ export const authService = {
 			assertFound(request.headers, "Auth", "logout");
 
 			// Resolved before the sign-out: afterwards the session (and its id) is gone.
+			// awaits: sequential — the session identity is read before sign-out removes the session
 			const identity = await betterAuthApi.getSessionIdentity(request.headers);
 			const response = await betterAuthApi.signOut(request.headers);
 			if (identity !== null && response.ok) {

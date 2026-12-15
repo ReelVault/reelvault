@@ -20,7 +20,7 @@ export const downloadsProcessWorker = createWorkerDefinition<{ downloadId: strin
 				try {
 					await downloadsService.process(data.downloadId, {
 						updateProgress: async (percent) => {
-							if (updateProgress) await updateProgress(percent);
+							await updateProgress(percent);
 						},
 						signal,
 					});

@@ -33,7 +33,7 @@ export const trickplayGenerateWorker = createWorkerDefinition<{ mediaFileId: str
 				const result = await trickplayService.generateForMediaFile(data.mediaFileId, signal, {
 					// A healthy long file must not be killed by the fixed stall timeout;
 					// every completed frame or sprite proves the task is still moving.
-					onProgress: () => extendTimeout?.(10 * MINUTE),
+					onProgress: () => extendTimeout(10 * MINUTE),
 				});
 				if (result.skipped === "storage-degraded") {
 					logger.warn("Trickplay generation skipped: storage is degraded", { mediaFileId: data.mediaFileId });

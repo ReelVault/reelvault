@@ -1,19 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
-import { FormatRegistry } from "@sinclair/typebox";
 import { stubMethod } from "../helpers/method-stub.helper";
 import { insertVerifiedUser } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { waitFor } from "../helpers/wait.helper";
-
-// The SDK dev-link resolves its schemas against a second TypeBox copy, so its email format is
-// not registered on this copy; register the SDK schema's pattern (sdk/common/schema-t.ts).
-const EMAIL_PATTERN =
-	/^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
-
-if (!FormatRegistry.Has("email")) {
-	FormatRegistry.Set("email", (value) => EMAIL_PATTERN.test(value));
-}
 
 const { pluginHookBus } = await import("@/system/extensions/plugin.hooks");
 const { pluginEventBus } = await import("@/system/extensions/plugin.events");

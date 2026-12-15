@@ -62,8 +62,7 @@ export const healthRoutes = new Elysia({
 	.get(
 		"/ready",
 		async ({ status, user, profile, apiKey }) => {
-			const isAdmin = await isAdminHealthCaller(user, profile, apiKey);
-			const checked = await healthService.checkReady();
+			const [isAdmin, checked] = await Promise.all([isAdminHealthCaller(user, profile, apiKey), healthService.checkReady()]);
 			const result = isAdmin ? checked : withoutHostDetails(checked);
 
 			return result.status === "ok" ? result : status(503, result);

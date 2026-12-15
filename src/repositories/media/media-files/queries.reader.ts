@@ -584,10 +584,12 @@ async function loadBatchedRelations<F extends string>(
 		subtitlesQuery = Promise.resolve([]);
 	}
 
-	const videoStreams = await videoStreamsQuery;
-	const audioStreams = await audioStreamsQuery;
-	const subtitles = await subtitlesQuery;
-	const libraries = await librariesQuery;
+	const [videoStreams, audioStreams, subtitles, libraries] = await Promise.all([
+		videoStreamsQuery,
+		audioStreamsQuery,
+		subtitlesQuery,
+		librariesQuery,
+	]);
 
 	return { videoStreams, audioStreams, subtitles, libraries };
 }

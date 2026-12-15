@@ -29506,22 +29506,7 @@
             "default": [],
             "type": "array",
             "items": {
-              "$id": "AdminUser",
               "type": "object",
-              "required": [
-                "id",
-                "name",
-                "email",
-                "role",
-                "banned",
-                "banReason",
-                "banExpires",
-                "twoFactorEnabled",
-                "lastActiveAt",
-                "activeSessionCount",
-                "createdAt",
-                "updatedAt"
-              ],
               "properties": {
                 "id": {
                   "type": "string"
@@ -29593,17 +29578,12 @@
                   "type": "string"
                 },
                 "actions": {
-                  "$id": "ResourceActions",
                   "type": "object",
                   "properties": {
                     "play": {
-                      "$id": "ActionDecision",
                       "anyOf": [
                         {
                           "type": "object",
-                          "required": [
-                            "allowed"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": true,
@@ -29613,10 +29593,6 @@
                         },
                         {
                           "type": "object",
-                          "required": [
-                            "allowed",
-                            "code"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": false,
@@ -29647,13 +29623,9 @@
                       ]
                     },
                     "download": {
-                      "$id": "ActionDecision",
                       "anyOf": [
                         {
                           "type": "object",
-                          "required": [
-                            "allowed"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": true,
@@ -29663,10 +29635,6 @@
                         },
                         {
                           "type": "object",
-                          "required": [
-                            "allowed",
-                            "code"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": false,
@@ -29697,13 +29665,9 @@
                       ]
                     },
                     "edit": {
-                      "$id": "ActionDecision",
                       "anyOf": [
                         {
                           "type": "object",
-                          "required": [
-                            "allowed"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": true,
@@ -29713,10 +29677,6 @@
                         },
                         {
                           "type": "object",
-                          "required": [
-                            "allowed",
-                            "code"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": false,
@@ -29747,13 +29707,9 @@
                       ]
                     },
                     "delete": {
-                      "$id": "ActionDecision",
                       "anyOf": [
                         {
                           "type": "object",
-                          "required": [
-                            "allowed"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": true,
@@ -29763,10 +29719,6 @@
                         },
                         {
                           "type": "object",
-                          "required": [
-                            "allowed",
-                            "code"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": false,
@@ -29797,13 +29749,9 @@
                       ]
                     },
                     "refresh": {
-                      "$id": "ActionDecision",
                       "anyOf": [
                         {
                           "type": "object",
-                          "required": [
-                            "allowed"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": true,
@@ -29813,10 +29761,6 @@
                         },
                         {
                           "type": "object",
-                          "required": [
-                            "allowed",
-                            "code"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": false,
@@ -29847,13 +29791,9 @@
                       ]
                     },
                     "identify": {
-                      "$id": "ActionDecision",
                       "anyOf": [
                         {
                           "type": "object",
-                          "required": [
-                            "allowed"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": true,
@@ -29863,10 +29803,6 @@
                         },
                         {
                           "type": "object",
-                          "required": [
-                            "allowed",
-                            "code"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": false,
@@ -29897,13 +29833,9 @@
                       ]
                     },
                     "manage": {
-                      "$id": "ActionDecision",
                       "anyOf": [
                         {
                           "type": "object",
-                          "required": [
-                            "allowed"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": true,
@@ -29913,10 +29845,6 @@
                         },
                         {
                           "type": "object",
-                          "required": [
-                            "allowed",
-                            "code"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": false,
@@ -29947,13 +29875,9 @@
                       ]
                     },
                     "install": {
-                      "$id": "ActionDecision",
                       "anyOf": [
                         {
                           "type": "object",
-                          "required": [
-                            "allowed"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": true,
@@ -29963,10 +29887,6 @@
                         },
                         {
                           "type": "object",
-                          "required": [
-                            "allowed",
-                            "code"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": false,
@@ -29997,13 +29917,9 @@
                       ]
                     },
                     "cancel": {
-                      "$id": "ActionDecision",
                       "anyOf": [
                         {
                           "type": "object",
-                          "required": [
-                            "allowed"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": true,
@@ -30013,10 +29929,6 @@
                         },
                         {
                           "type": "object",
-                          "required": [
-                            "allowed",
-                            "code"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": false,
@@ -30047,13 +29959,9 @@
                       ]
                     },
                     "rollback": {
-                      "$id": "ActionDecision",
                       "anyOf": [
                         {
                           "type": "object",
-                          "required": [
-                            "allowed"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": true,
@@ -30063,10 +29971,6 @@
                         },
                         {
                           "type": "object",
-                          "required": [
-                            "allowed",
-                            "code"
-                          ],
                           "properties": {
                             "allowed": {
                               "const": false,
@@ -30936,18 +30840,6 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": [
-                "id",
-                "workerId",
-                "dependsOnTaskIds",
-                "status",
-                "priority",
-                "attempts",
-                "maxAttempts",
-                "runAt",
-                "createdAt",
-                "updatedAt"
-              ],
               "properties": {
                 "id": {
                   "type": "string"
@@ -31030,8 +30922,7 @@
                   "format": "date-time",
                   "type": "string"
                 }
-              },
-              "$id": "#/components/schemas/admin.workerJob"
+              }
             }
           },
           "page": {
@@ -33385,23 +33276,7 @@
             "default": [],
             "type": "array",
             "items": {
-              "$id": "AdminAuditEntry",
               "type": "object",
-              "required": [
-                "id",
-                "actorUserId",
-                "action",
-                "resourceType",
-                "resourceId",
-                "resourceName",
-                "summary",
-                "before",
-                "after",
-                "requestId",
-                "ipAddress",
-                "userAgent",
-                "createdAt"
-              ],
               "properties": {
                 "id": {
                   "type": "string"
@@ -88024,16 +87899,7 @@
                       "default": [],
                       "type": "array",
                       "items": {
-                        "$id": "OrphanSidecar",
                         "type": "object",
-                        "required": [
-                          "path",
-                          "type",
-                          "size",
-                          "modifiedAt",
-                          "library",
-                          "actions"
-                        ],
                         "properties": {
                           "path": {
                             "type": "string"
@@ -88055,12 +87921,7 @@
                             "type": "string"
                           },
                           "library": {
-                            "$id": "OrphanSidecarLibrary",
                             "type": "object",
-                            "required": [
-                              "id",
-                              "name"
-                            ],
                             "properties": {
                               "id": {
                                 "type": "string"
@@ -95431,13 +95292,8 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$id": "AdminLogEntry",
                         "additionalProperties": true,
                         "type": "object",
-                        "required": [
-                          "levelName",
-                          "timestamp"
-                        ],
                         "properties": {
                           "levelName": {
                             "type": "string"
@@ -98525,23 +98381,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$id": "AdminDownloadJob",
                         "type": "object",
-                        "required": [
-                          "id",
-                          "mediaFileId",
-                          "metadataId",
-                          "quality",
-                          "status",
-                          "progressPercent",
-                          "sizeBytes",
-                          "fileName",
-                          "downloadUrl",
-                          "errorCode",
-                          "createdAt",
-                          "updatedAt",
-                          "profileId"
-                        ],
                         "properties": {
                           "id": {
                             "type": "string"
@@ -98609,17 +98449,12 @@
                             "type": "string"
                           },
                           "actions": {
-                            "$id": "ResourceActions",
                             "type": "object",
                             "properties": {
                               "play": {
-                                "$id": "ActionDecision",
                                 "anyOf": [
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": true,
@@ -98629,10 +98464,6 @@
                                   },
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed",
-                                      "code"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": false,
@@ -98663,13 +98494,9 @@
                                 ]
                               },
                               "download": {
-                                "$id": "ActionDecision",
                                 "anyOf": [
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": true,
@@ -98679,10 +98506,6 @@
                                   },
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed",
-                                      "code"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": false,
@@ -98713,13 +98536,9 @@
                                 ]
                               },
                               "edit": {
-                                "$id": "ActionDecision",
                                 "anyOf": [
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": true,
@@ -98729,10 +98548,6 @@
                                   },
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed",
-                                      "code"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": false,
@@ -98763,13 +98578,9 @@
                                 ]
                               },
                               "delete": {
-                                "$id": "ActionDecision",
                                 "anyOf": [
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": true,
@@ -98779,10 +98590,6 @@
                                   },
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed",
-                                      "code"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": false,
@@ -98813,13 +98620,9 @@
                                 ]
                               },
                               "refresh": {
-                                "$id": "ActionDecision",
                                 "anyOf": [
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": true,
@@ -98829,10 +98632,6 @@
                                   },
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed",
-                                      "code"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": false,
@@ -98863,13 +98662,9 @@
                                 ]
                               },
                               "identify": {
-                                "$id": "ActionDecision",
                                 "anyOf": [
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": true,
@@ -98879,10 +98674,6 @@
                                   },
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed",
-                                      "code"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": false,
@@ -98913,13 +98704,9 @@
                                 ]
                               },
                               "manage": {
-                                "$id": "ActionDecision",
                                 "anyOf": [
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": true,
@@ -98929,10 +98716,6 @@
                                   },
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed",
-                                      "code"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": false,
@@ -98963,13 +98746,9 @@
                                 ]
                               },
                               "install": {
-                                "$id": "ActionDecision",
                                 "anyOf": [
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": true,
@@ -98979,10 +98758,6 @@
                                   },
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed",
-                                      "code"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": false,
@@ -99013,13 +98788,9 @@
                                 ]
                               },
                               "cancel": {
-                                "$id": "ActionDecision",
                                 "anyOf": [
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": true,
@@ -99029,10 +98800,6 @@
                                   },
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed",
-                                      "code"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": false,
@@ -99063,13 +98830,9 @@
                                 ]
                               },
                               "rollback": {
-                                "$id": "ActionDecision",
                                 "anyOf": [
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": true,
@@ -99079,10 +98842,6 @@
                                   },
                                   {
                                     "type": "object",
-                                    "required": [
-                                      "allowed",
-                                      "code"
-                                    ],
                                     "properties": {
                                       "allowed": {
                                         "const": false,

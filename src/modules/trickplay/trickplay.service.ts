@@ -438,7 +438,7 @@ export class TrickplayService {
 			);
 		} catch (error) {
 			controller.abort();
-			// awaits: sequential — in-flight writes settle before cleanup reads the artifact rows
+			// In-flight writes settle before cleanup reads the artifact rows.
 			await Promise.allSettled(inFlightWrites);
 
 			throw error;

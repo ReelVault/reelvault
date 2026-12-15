@@ -26,11 +26,11 @@ export const metadataOrphanPurgeWorker = createWorkerDefinition<MetadataOrphanPu
 			{
 				signal,
 				onProgress: async (processed, total) => {
-					await updateProgress?.(Math.min(99, Math.floor((processed * 100) / Math.max(total, 1))));
+					await updateProgress(Math.min(99, Math.floor((processed * 100) / Math.max(total, 1))));
 				},
 			},
 		);
-		await updateProgress?.(100);
+		await updateProgress(100);
 
 		return result;
 	},

@@ -20,7 +20,7 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { PaginationSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { JobIdParams, OperationIdParams, WorkerIdParams } from "@/api/schemas/common/route-params.schema";
 import { AdminWorkerOperationSchema } from "@/api/schemas/libraries/library-scan.schema";
 import { adminWorkerOperationsService } from "@/services/admin/admin-worker-operations/admin-worker-operations.service";
@@ -52,7 +52,7 @@ export const adminWorkersRoutes = adminShell()
 	.model({
 		"admin.workerSummaries": t.Array(WorkerSummarySchema),
 		"admin.workerSummary": WorkerSummarySchema,
-		"admin.workerJobs": PageResponseSchema(AdminWorkerJobSchema),
+		"admin.workerJobs": PageResponseSchema(projectedResponseSchema(AdminWorkerJobSchema)),
 		"admin.workerJob": AdminWorkerJobSchema,
 		"admin.workerOperation": AdminWorkerOperationSchema,
 		"admin.workerOperations": PageResponseSchema(AdminWorkerOperationSchema),

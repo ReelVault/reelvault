@@ -21,7 +21,7 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { includeFieldSchema, PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { includeFieldSchema, PaginationQuerySchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { SessionIdParams, UserIdParams, UserProfileIdParams } from "@/api/schemas/common/route-params.schema";
 import { revokeSessionsForAdministration } from "@/services/admin/users/admin-user-sessions.service";
 import { adminUsersService } from "@/services/admin/users/admin-users.service";
@@ -58,7 +58,7 @@ export const adminUsersRoutes = adminShell()
 	.model({
 		"admin.user": AdminUserSchema,
 		"admin.userProfile": AdminUserProfileSchema,
-		"admin.usersPage": PageResponseSchema(AdminUserSchema),
+		"admin.usersPage": PageResponseSchema(projectedResponseSchema(AdminUserSchema)),
 		"admin.createUser": AdminCreateUserSchema,
 		"admin.createUserProfile": AdminCreateUserProfileSchema,
 		"admin.setUserPassword": AdminSetUserPasswordSchema,
@@ -89,8 +89,10 @@ export const adminUsersRoutes = adminShell()
 		"/users/:userId",
 		async ({ params, query, user }) => {
 			const included = parseMetadataIncludes(query.include, USER_INCLUDE_NAMES);
-			const core = await adminUsersService.getById(params.userId, actionViewer(user));
-			const fragments = await userFragments(params.userId, included);
+			const [core, fragments] = await Promise.all([
+				adminUsersService.getById(params.userId, actionViewer(user)),
+				userFragments(params.userId, included),
+			]);
 
 			// This route alone answers the core row by default, restoring each
 			// fragment only on request (the service keeps its shape for other callers).

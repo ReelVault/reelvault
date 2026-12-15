@@ -5,7 +5,7 @@ import { apiRouter } from "@/api/routes/api.routes";
 
 interface OperationSchema {
 	required?: string[];
-	properties?: Record<string, { anyOf?: unknown[] }>;
+	properties?: Record<string, { type?: string | string[]; anyOf?: unknown[] }>;
 }
 
 interface OpenApiDocument {
@@ -22,6 +22,6 @@ describe("OpenAPI document", () => {
 		const schema = document.paths?.["/v1/me/two-factor"]?.get?.responses?.["200"]?.content?.["application/json"]?.schema;
 
 		expect(schema?.required).toEqual(["enabled", "backupCodesRemaining"]);
-		expect(schema?.properties?.backupCodesRemaining?.anyOf).toContainEqual({ type: "null" });
+		expect(schema?.properties?.backupCodesRemaining?.type).toEqual(["integer", "null"]);
 	});
 });

@@ -165,8 +165,10 @@ export const adminPluginRoutes = adminShell()
 		async ({ params, query, user }) => {
 			const permissions = getPermissions(user);
 			const included = parseMetadataIncludes(query.include, PLUGIN_INCLUDE_NAMES);
-			const core = await getPluginStatus(params.pluginId, permissions);
-			const fragments = await pluginFragments(params.pluginId, permissions, included);
+			const [core, fragments] = await Promise.all([
+				getPluginStatus(params.pluginId, permissions),
+				pluginFragments(params.pluginId, permissions, included),
+			]);
 
 			// This route alone answers the core row by default, restoring each
 			// fragment only on request (the service keeps its shape for other callers).

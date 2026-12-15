@@ -99,7 +99,9 @@ describe("runSystemdNotify", () => {
 
 	test("rejects with the exit code when the notify command fails", async () => {
 		await expect(runSystemdNotify("false", ["--watchdog"])).rejects.toMatchObject({
-			message: "systemd-notify --watchdog exited with code 1",
+			category: "internal",
+			code: "internal",
+			params: { exitCode: 1 },
 		});
 	});
 });

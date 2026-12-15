@@ -17,7 +17,13 @@ import { t } from "elysia";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { BinaryResponseSchema, ClampedNumeric, paginationQueryFields, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import {
+	BinaryResponseSchema,
+	ClampedNumeric,
+	paginationQueryFields,
+	projectedResponseSchema,
+	ROUTE_ERRORS,
+} from "@/api/schemas/common/common.schema";
 import { OperationIdParams } from "@/api/schemas/common/route-params.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { adminService } from "@/services/admin/admin.service";
@@ -68,7 +74,7 @@ const ImageCachePurgePreviewSchema = t.Object({
 export const adminSystemRoutes = adminShell()
 	.model({
 		"admin.stats": AdminStatsSchema,
-		"admin.audit": PageResponseSchema(AdminAuditEntrySchema),
+		"admin.audit": PageResponseSchema(projectedResponseSchema(AdminAuditEntrySchema)),
 		"admin.filesystemBrowse": AdminFilesystemBrowseSchema,
 	})
 	.get(

@@ -160,7 +160,7 @@ export async function mediaFileAccessRefusals(
 	if (policy.allowedRatings === null || mediaFileIds.length === 0) return refusals;
 
 	const ids = unique(mediaFileIds);
-	// awaits: sequential — the ratings read needs the metadata ids the identity read resolves
+	// The ratings read needs the metadata ids the identity read resolves.
 	const identities = await findIdentitiesWithLibraryByIds(ids);
 	const metadataIds = unique(identities.map((identity) => identity.metadataId));
 	const ratings = await findCardContentRatings(metadataIds.map((id): RatedCardKey => ({ id, type: "movie" })));

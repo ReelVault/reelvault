@@ -23,7 +23,7 @@ interface CollectOptions {
 
 export async function calculateDirectoryIntegrity(directory: string): Promise<string> {
 	const hash = createHash("sha256");
-	// awaits: sequential — the entries are collected before any file is streamed, so the order stays deterministic
+	// The entries are collected before any file is streamed, so the order stays deterministic.
 	await updateIntegrityHash(hash, await collectIntegrityActions(directory, directory, { checkSymbolicLinks: false, checkOnly: false }, []));
 
 	return `sha256-${hash.digest("base64")}`;
@@ -42,7 +42,7 @@ export async function calculateDirectoryIntegrityWithSymlinkCheck(directory: str
 		throw new DomainError("validation", `Plugin source directory does not exist: ${directory}`, { code: "plugin.source_missing" });
 
 	const hash = createHash("sha256");
-	// awaits: sequential — the walk completes (and rejects symlinks) before files are streamed into the hash
+	// The walk completes (and rejects symlinks) before files are streamed into the hash.
 	await updateIntegrityHash(hash, await collectIntegrityActions(directory, directory, { checkSymbolicLinks: true, checkOnly: false }, []));
 
 	return `sha256-${hash.digest("base64")}`;

@@ -64,7 +64,9 @@ export async function runSystemdNotify(command: string, args: readonly string[])
 	// `exited` resolves for failures too; a non-zero exit means systemd never
 	// accepted the message, so it must count as a failed heartbeat.
 	if (exitCode !== 0) {
-		throw new DomainError("internal", `systemd-notify ${args.join(" ")} exited with code ${String(exitCode)}`);
+		throw new DomainError("internal", `systemd-notify ${args.join(" ")} exited with code ${String(exitCode)}`, {
+			params: { exitCode },
+		});
 	}
 }
 

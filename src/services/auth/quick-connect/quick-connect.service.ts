@@ -303,7 +303,7 @@ export class QuickConnectService {
 			entry.authorizing = true;
 
 			try {
-				// awaits: sequential — the login hook must refuse before the session is issued.
+				// The login hook must refuse before the session is issued.
 				if (pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin)) {
 					await runBeforeUserLogin({
 						userId: user.id,

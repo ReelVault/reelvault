@@ -3,6 +3,7 @@ import { sleep } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { registerTypeboxFormats } from "@/config/typebox-formats.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
@@ -17,6 +18,8 @@ import { createMockPlaybackDecision } from "../../../tests/helpers/streaming.hel
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { authService } from "./auth.service";
+
+registerTypeboxFormats();
 
 const db = useTestDatabase();
 

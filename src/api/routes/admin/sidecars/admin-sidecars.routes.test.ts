@@ -207,6 +207,8 @@ describe("orphan sidecar list query contract", () => {
 			{ path: "gamma.en.srt", type: "subtitle" },
 			{ path: "other.nfo", type: "nfo" },
 		]);
+		const full = await list("sortBy=path&sortOrder=asc");
+		expect(full.data[0]).toMatchObject({ path: "alpha.nfo", type: "nfo", size: 3, library: { id: "lib-1", name: "Movies" } });
 	});
 });
 

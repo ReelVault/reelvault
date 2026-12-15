@@ -150,7 +150,7 @@ export async function assertActiveStreamAccessMany({
 	if (resource === "download" && policy.blockDownloads)
 		throw new DomainError("forbidden", "Downloads are not available for this profile", { code: "profile.downloads_blocked" });
 
-	// awaits: sequential — the core refusals are decided before the optional plugin is asked
+	// The core refusals are decided before the optional plugin is asked.
 	const refusals = await mediaFileAccessRefusals(ids, policy);
 	const failures = new Map<string, unknown>(refusals);
 

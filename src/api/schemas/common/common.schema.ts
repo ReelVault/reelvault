@@ -170,7 +170,10 @@ export function projectedResponseSchema(schema: TSchema): TSchema {
 
 		const additionalProperties: unknown = Reflect.get(schema, "additionalProperties");
 
-		return additionalProperties === false ? t.Object(projected, { additionalProperties: false }) : t.Object(projected);
+		if (additionalProperties === false) return t.Object(projected, { additionalProperties: false });
+		if (additionalProperties === true) return t.Object(projected, { additionalProperties: true });
+
+		return t.Object(projected);
 	}
 	if (kind === "array") {
 		const items: unknown = Reflect.get(schema, "items");

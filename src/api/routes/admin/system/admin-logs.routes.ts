@@ -8,7 +8,7 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { BinaryResponseSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { LogFileParams } from "@/api/schemas/common/route-params.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { adminLogsService } from "@/services/admin/admin-logs/admin-logs.service";
@@ -16,7 +16,7 @@ import { adminLogsService } from "@/services/admin/admin-logs/admin-logs.service
 /** The log page keeps its tail metadata next to the log lines. */
 const AdminLogsListPageSchema = t.Object({
 	...AdminLogsPageSchema.properties,
-	data: t.Array(AdminLogEntrySchema),
+	data: t.Array(projectedResponseSchema(AdminLogEntrySchema)),
 });
 
 export const adminLogsRoutes = adminShell()

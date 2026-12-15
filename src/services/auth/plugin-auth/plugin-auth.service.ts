@@ -392,10 +392,11 @@ export class AuthPluginService {
 		}
 
 		// Before any claim is written, so a refused login changes nothing on the account.
-		// awaits: sequential — the login hook must refuse before any claim is written or session issued.
+		// The login hook must refuse before any claim is written or session issued.
 		if (pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin)) {
 			await runBeforeUserLogin({ userId: user.id, email: user.email, ip: getStampedClientIp(request.headers), method: "plugin" });
 		}
+		// awaits: sequential — the claims are written before the account row is re-read for the session
 		await pluginAuthRepository.applyClaims(user.id, {
 			displayName: claims?.displayName,
 			promoteToAdmin: claims?.role === "admin",

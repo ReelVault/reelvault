@@ -151,6 +151,7 @@
 
 ### Fixes
 
+- **Admin list projections answer the requested rows** — the administrator list routes for users, worker jobs, audit entries, logs, download jobs and orphan sidecars accept `fields` and return the projected page instead of a validation error.
 - **1.6 clients can again confirm update installs, rollbacks and database restores** — a request that carries the preview's `confirmToken` without `dryRun` now runs the action instead of returning a new preview, so the released 1.6 app and web page can complete those maintenance actions on a 1.7 server.
 - **The 1.6 playback view applies the profile's playback and download blocks to its actions** — `include=actions` now reports `profile.playback_blocked` and `profile.downloads_blocked` like execution and the title details view do, instead of offering actions the profile cannot perform.
 - **A plugin with a partially granted manifest keeps its declared host capabilities** — a declared capability the administrator did not grant now answers `plugin.capability_not_granted` through its host methods instead of leaving the host slot missing, while the granted capabilities keep working.

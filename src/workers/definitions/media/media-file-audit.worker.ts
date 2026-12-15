@@ -49,7 +49,7 @@ export const mediaFileAuditReportWorker = createWorkerDefinition<MediaFileAuditR
 			changedSinceSeconds: data.changedSinceSeconds ?? null,
 			onPage: async (scanned) => {
 				signal.throwIfAborted();
-				await updateProgress?.(Math.min(99, Math.floor((scanned * 100) / Math.max(totalFiles, 1))));
+				await updateProgress(Math.min(99, Math.floor((scanned * 100) / Math.max(totalFiles, 1))));
 			},
 		});
 	},

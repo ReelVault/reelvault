@@ -375,6 +375,7 @@ class AdminUsersService {
 			await this.assertNotLastAdmin(user);
 
 			assertPresent(context?.headers, "Request headers are required to delete an admin user");
+			// awaits: sequential — the account is removed before its sessions and cached principals are revoked
 			await betterAuthApi.removeUser({ userId, headers: context.headers });
 			// Deletion cascades to the key rows, but cached principals would resurrect the
 			// owner's keys and sign-ins until their TTL, and its streams and sockets
