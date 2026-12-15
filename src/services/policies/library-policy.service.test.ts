@@ -83,6 +83,23 @@ describe("artworkPolicyForPath", () => {
 		expect(artworkPolicyForPath(entries, "/media/tv/show/e1.mkv")).toBe("none");
 		expect(artworkPolicyForPath(entries, "/media/movie.mkv")).toBe("download");
 	});
+
+	test("the longest root with an unset path policy falls back to its own library policy, not a shorter root's path policy", () => {
+		const entries = [
+			{ id: "p1", libraryId: "l1", path: "/media", isActive: true, artworkPolicy: "download" as const },
+			{
+				id: "p2",
+				libraryId: "l2",
+				path: "/media/tv",
+				isActive: true,
+				artworkPolicy: null,
+				libraryArtworkPolicy: "local_only" as const,
+			},
+		];
+
+		expect(artworkPolicyForPath(entries, "/media/tv/show/e1.mkv")).toBe("local_only");
+		expect(artworkPolicyForPath(entries, "/media/movie.mkv")).toBe("download");
+	});
 });
 
 describe("nfoLookupDepthForPath", () => {
