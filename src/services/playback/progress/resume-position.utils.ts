@@ -1,3 +1,4 @@
+import { progressDurationFits } from "@reelvault/sdk/common/playback-progress.utils";
 import { isProgressCompleted } from "./progress.utils";
 
 /** Saved progress shape the compatible-version rule reads. */
@@ -13,32 +14,6 @@ export interface ResumeProgress extends ProgressDuration {
 export interface ProgressResumeDecision {
 	completed: boolean;
 	resumePositionSeconds: number | null;
-}
-
-/** Whether a saved record's runtime fits the opened file; unknown durations cannot rule a record out. */
-function durationFits(savedDuration: number | null | undefined, openedDuration: number | null | undefined): boolean {
-	const saved = savedDuration ?? 0;
-	const opened = openedDuration ?? 0;
-
-	return saved <= 0 || opened <= 0 || Math.abs(saved - opened) <= 2;
-}
-
-/**
- * First saved progress that fits the file being opened. A position saved against
- * a version with a different runtime can look like it is near the end, so an
- * incompatible candidate is dropped instead of being resumed.
- */
-export function selectCompatibleProgress<T extends ProgressDuration>(
-	candidates: ReadonlyArray<T | null | undefined>,
-	mediaFileDuration: number | null | undefined,
-): T | null {
-	for (const candidate of candidates) {
-		if (!candidate) continue;
-
-		if (durationFits(candidate.duration, mediaFileDuration)) return candidate;
-	}
-
-	return null;
 }
 
 /** Whole seconds of a record once its completion state is known; null for unwatched, completed or near-end progress. */
@@ -67,7 +42,7 @@ export function decideProgressResume(
 	if (!progress) return { completed: false, resumePositionSeconds: null };
 
 	const decision = decideCompatibleResume(progress);
-	if (!durationFits(progress.duration, mediaFileDuration)) {
+	if (!progressDurationFits(progress.duration, mediaFileDuration)) {
 		return { completed: decision.completed, resumePositionSeconds: null };
 	}
 

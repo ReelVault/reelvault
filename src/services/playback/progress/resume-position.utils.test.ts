@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { resumePositionSeconds, selectCompatibleProgress } from "./resume-position.utils";
+import { selectCompatibleProgress } from "@reelvault/sdk/common/playback-progress.utils";
+import { resumePositionSeconds } from "./resume-position.utils";
 
 function savedProgress(mediaFileId: string, duration: number, overrides: { position?: number; completed?: boolean } = {}) {
 	return {

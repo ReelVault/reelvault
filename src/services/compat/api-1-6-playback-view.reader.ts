@@ -1,3 +1,4 @@
+import { selectCompatibleProgress } from "@reelvault/sdk/common/playback-progress.utils";
 import { serverConfig } from "@/config/server/server.config";
 import type { PublicMediaChapter } from "@/integrations/drizzle-orm/utils/media-chapter.mapper";
 import { decideSegments, type SegmentDecision, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
@@ -7,7 +8,6 @@ import { mediaFileActions, type ResourceActionContext, withActions } from "@/ser
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
-import { selectCompatibleProgress } from "@/services/playback/progress/resume-position.utils";
 import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";

@@ -1,7 +1,8 @@
+import { selectCompatibleProgress } from "@reelvault/sdk/common/playback-progress.utils";
 import { DEFAULT_EPISODE_ORDERING, type EpisodeOrdering } from "@/config/playback-rules.config";
 import type { SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
 import { latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
-import { decideProgressResume, resumePositionSeconds, selectCompatibleProgress } from "@/services/playback/progress/resume-position.utils";
+import { decideProgressResume, resumePositionSeconds } from "@/services/playback/progress/resume-position.utils";
 import { orderEpisodes } from "@/services/playback/queue/episode-order.resolver";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { extractYear } from "@/utils/media/media-match/normalize.utils";
