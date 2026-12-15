@@ -45,7 +45,7 @@ export async function updateWorkerTriggers(workerId: string, triggers: TaskTrigg
 			action: "update",
 			resourceType: "worker_triggers",
 			resourceId: workerId,
-			after: { workerId, triggers },
+			after: { workerId, triggers: result },
 			context,
 		},
 		adminWorkerOperationsLog.logger,
@@ -66,11 +66,12 @@ export async function updateWorker(
 	context?: AdminAuditContext,
 ) {
 	const triggers = body.triggers;
-	if (triggers !== undefined) await updateWorkerTriggers(workerId, triggers, context);
+	let updatedTriggers: TaskTrigger[] | undefined;
+	if (triggers !== undefined) updatedTriggers = await updateWorkerTriggers(workerId, triggers, context);
 
 	const state = await applyScheduleFlag(workerId, body.enabled, context);
 
-	return triggers === undefined ? state : { ...state, triggers };
+	return updatedTriggers === undefined ? state : { ...state, triggers: updatedTriggers };
 }
 
 export async function setScheduleEnabled(workerId: string, enabled: boolean, context?: AdminAuditContext) {

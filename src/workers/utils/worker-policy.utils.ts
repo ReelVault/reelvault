@@ -250,3 +250,56 @@ export function parseTimeOfDay(value: string | undefined): { hours: number; minu
 
 	return { hours, minutes };
 }
+
+export interface NormalizedTaskTriggers {
+	triggers: TaskTrigger[];
+	ids: string[];
+}
+
+/**
+ * Gives every trigger a server-owned id in declaration order. Explicit ids
+ * are preserved; missing ids become `trigger-N`, skipping ids already in
+ * `usedIds` and any explicit id in the same list. `usedIds` is updated with
+ * every assigned id so callers can keep ids unique across jobs/tasks.
+ */
+export function normalizeTaskTriggers(triggers: readonly TaskTrigger[] | undefined, usedIds: Set<string>): NormalizedTaskTriggers {
+	const source = triggers ?? [];
+	const explicitIds = new Set<string>();
+	for (const trigger of source) {
+		if (trigger.id !== undefined && trigger.id.length > 0) explicitIds.add(trigger.id);
+	}
+
+	let counter = 0;
+	const normalized: TaskTrigger[] = [];
+	const ids: string[] = [];
+	for (const trigger of source) {
+		if (trigger.id !== undefined && trigger.id.length > 0) {
+			usedIds.add(trigger.id);
+			normalized.push(trigger);
+			ids.push(trigger.id);
+			continue;
+		}
+
+		let id: string;
+		do {
+			counter++;
+			id = `trigger-${counter}`;
+		} while (usedIds.has(id) || explicitIds.has(id));
+
+		usedIds.add(id);
+		normalized.push({ ...trigger, id });
+		ids.push(id);
+	}
+
+	return { triggers: normalized, ids };
+}
+
+/**
+ * Keeps definition-owned trigger lists stable when they already carry ids,
+ * filling missing ones on read for definitions that predate server-owned ids.
+ */
+export function ensureTaskTriggerIds(triggers: TaskTrigger[] | undefined): TaskTrigger[] | undefined {
+	if (triggers === undefined || triggers.every((trigger) => trigger.id !== undefined && trigger.id.length > 0)) return triggers;
+
+	return normalizeTaskTriggers(triggers, new Set<string>()).triggers;
+}

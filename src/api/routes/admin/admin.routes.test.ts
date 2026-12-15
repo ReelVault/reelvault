@@ -218,6 +218,30 @@ test("the watchdog endpoint reports a worker runtime that has not started", asyn
 	expect(await response.json()).toMatchObject({ running: false, consecutiveFailures: 0, restarts: 0, recoveredJobs: 0 });
 });
 
+test("patching a worker's triggers returns and persists server-owned trigger ids", async () => {
+	await signInAs("admin");
+	const workerId = "admin-patch-trigger-test";
+	workerService.registry.register({ id: workerId, handler: () => undefined });
+	try {
+		const response = await app.handle(
+			new Request(`http://localhost/admin/workers/${workerId}`, {
+				method: "PATCH",
+				headers: { authorization: "Bearer admin", "content-type": "application/json" },
+				body: JSON.stringify({ triggers: [{ type: "daily", timeOfDay: "03:00" }] }),
+			}),
+		);
+
+		expect(response.status).toBe(200);
+		expect((await response.json()).triggers).toEqual([{ id: "trigger-1", type: "daily", timeOfDay: "03:00" }]);
+		const summary = await app.handle(
+			new Request(`http://localhost/admin/workers/${workerId}`, { headers: { authorization: "Bearer admin" } }),
+		);
+		expect((await summary.json()).triggers).toEqual([{ id: "trigger-1", type: "daily", timeOfDay: "03:00" }]);
+	} finally {
+		workerService.registry.unregister(workerId);
+	}
+});
+
 interface ListBody {
 	data: Array<Record<string, unknown>>;
 	total: number;

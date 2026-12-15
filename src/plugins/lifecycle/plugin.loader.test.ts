@@ -7,6 +7,7 @@ import { write } from "bun";
 import { consentFromManifest, pluginGrantsService } from "@/services/plugins/plugin-grants.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+import { workerService } from "@/workers/worker.service";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import type { PluginConfig } from "./plugin.config";
 import { PluginLoader } from "./plugin.loader";
@@ -17,6 +18,7 @@ const lifecycleKey = "__reelvaultPluginLifecycle";
 const reloadKey = "__reelvaultPluginReload";
 const failUnloadKey = "__reelvaultPluginFailUnload";
 const analyzerDisposeKey = "__reelvaultPluginAnalyzerDispose";
+const jobRegistrationKey = "__reelvaultPluginJobRegistration";
 const temporaryDirectories: string[] = [];
 // loadAll purges expired plugin blobs, so each test gets a migrated database.
 useTestDatabase();
@@ -26,6 +28,7 @@ afterEach(async () => {
 	Reflect.deleteProperty(globalThis, reloadKey);
 	Reflect.deleteProperty(globalThis, failUnloadKey);
 	Reflect.deleteProperty(globalThis, analyzerDisposeKey);
+	Reflect.deleteProperty(globalThis, jobRegistrationKey);
 	(globalThis as Record<string, unknown>).__reelvaultPluginDisableFails = undefined;
 	await Promise.all(temporaryDirectories.splice(0).map(async (directory) => await removeTree(directory)));
 });
@@ -225,6 +228,70 @@ describe("plugin loader lifecycle: resource cleanup after a failed disable", () 
 		await expect(loader.reloadPlugin("org.reelvault.tasks")).resolves.toBeUndefined();
 		await loader.unloadPlugin("org.reelvault.tasks");
 		expect(registry.get("org.reelvault.tasks")).toBeUndefined();
+	});
+
+	test("loads jobs and tasks under server-owned ids, reports them in status, and reclaims both on unload", async () => {
+		const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
+		temporaryDirectories.push(pluginsDirectory);
+		const pluginDirectory = join(pluginsDirectory, "registered-workers");
+		const pluginId = "org.reelvault.registered-workers";
+		await mkdir(pluginDirectory, { recursive: true });
+		await write(
+			join(pluginDirectory, "plugin.json"),
+			JSON.stringify({
+				id: pluginId,
+				name: "Registered workers fixture",
+				version: "1.0.0",
+				entry: "./index.mjs",
+				capabilities: ["jobs"],
+			}),
+		);
+		await write(
+			join(pluginDirectory, "index.mjs"),
+			`export default {
+  async setup(host) {
+    const job = await host.jobs.register({
+      title: "Nightly cleanup",
+      triggers: [{ type: "daily", timeOfDay: "03:00" }],
+      handler: async () => "cleaned",
+    });
+    await host.tasks.register({
+      defaultTriggers: [{ type: "interval", intervalMinutes: 30 }],
+      run: async () => "refreshed",
+    });
+    globalThis.${jobRegistrationKey} = { id: job.id, name: job.name, triggerIds: [...job.triggerIds] };
+  },
+};
+`,
+		);
+
+		const registry = new PluginRegistry();
+		const config: Pick<PluginConfig, "load"> = { load: async () => ({}) };
+		const loader = new PluginLoader(config as PluginConfig, registry, pluginsDirectory);
+
+		await loader.load("registered-workers");
+		try {
+			expect((globalThis as Record<string, unknown>)[jobRegistrationKey]).toEqual({
+				id: `${pluginId}:job-1`,
+				name: "job-1",
+				triggerIds: ["trigger-1"],
+			});
+			expect(registry.getStatuses().find((status) => status.id === pluginId)?.jobs).toBe(2);
+			expect(loader.getRuntimeContributions(pluginId)?.jobs).toEqual(["job-1", "task-1"]);
+			const definitions = workerService.getDefinitions().filter((definition) => definition.id.startsWith(`${pluginId}:`));
+			expect(definitions.map((definition) => definition.id)).toEqual([`${pluginId}:job-1`, `${pluginId}:task-1`]);
+			expect(definitions[1]?.defaultTriggers).toEqual([{ id: "trigger-2", type: "interval", intervalMinutes: 30 }]);
+
+			await loader.unloadPlugin(pluginId);
+			expect(
+				workerService
+					.getDefinitions()
+					.filter((definition) => definition.id.startsWith(`${pluginId}:`))
+					.map((definition) => definition.id),
+			).toEqual([]);
+		} finally {
+			if (registry.get(pluginId)) await loader.unloadPlugin(pluginId);
+		}
 	});
 });
 

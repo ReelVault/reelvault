@@ -5,7 +5,6 @@ import { dispatchNotificationToChannels } from "@/plugins/runtime/notification-c
 import { createPluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { scheduledTasksService } from "@/workers/scheduled-tasks.service";
 import { workerService } from "@/workers/worker.service";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createProvider, createSubtitleProvider } from "../../../../tests/helpers/plugin-entities.fixture";
@@ -121,7 +120,7 @@ describe("PluginScope registration", () => {
 		expect(scope.getJobNames()).toEqual(["refresh"]);
 	});
 
-	test("rejects a scheduled task without an id and a route registered twice", () => {
+	test("rejects an explicitly empty scheduled task id and a route registered twice", () => {
 		expect(() => scope.addScheduledTask({ id: "", name: "x", description: "x", defaultTriggers: [], run: async () => undefined })).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.scheduled_task_invalid" }),
 		);
@@ -302,22 +301,20 @@ describe("PluginScope lifecycle", () => {
 describe("PluginScope job registration", () => {
 	let scope: PluginScope;
 	let registerWorkerStub: MethodStub;
-	let registerTaskStub: MethodStub;
 
 	beforeEach(() => {
 		scope = new PluginScope();
-		// Both registrations leave the process into the global worker registry, so
-		// they are stubbed for the duration of each test and restored afterwards.
+		// Registrations leave the process into the global worker registry, so they
+		// are stubbed for the duration of each test and restored afterwards.
 		registerWorkerStub = stubMethod(workerService, "registerWorker", () => undefined);
-		registerTaskStub = stubMethod(scheduledTasksService, "register", () => undefined);
 	});
 
 	afterEach(() => {
-		registerTaskStub.restore();
 		registerWorkerStub.restore();
 	});
 
-	test("registerJobs records namespaced job ids and registers the scheduled task under a colon-namespaced id", async () => {
+	test("registerJobs records namespaced job and scheduled-task ids", async () => {
+		scope.bindPluginId("org.reelvault.jobs");
 		scope.addJob({ name: "refresh", handler: () => undefined });
 		scope.addScheduledTask({
 			id: "nightly",
@@ -329,8 +326,144 @@ describe("PluginScope job registration", () => {
 
 		await scope.registerJobs("org.reelvault.jobs");
 
-		expect(scope.getRegisteredJobIds()).toEqual(["org.reelvault.jobs:refresh"]);
-		expect(registerTaskStub.calls[0]?.[0]).toMatchObject({ id: "org.reelvault.jobs:nightly", category: "plugins" });
+		expect(scope.getRegisteredJobIds()).toEqual(["org.reelvault.jobs:refresh", "org.reelvault.jobs:nightly"]);
+		expect(scope.getJobNames()).toEqual(["refresh", "nightly"]);
+		expect(registerWorkerStub.calls[0]?.[0]).toMatchObject({
+			id: "org.reelvault.jobs:refresh",
+			category: "plugins",
+			defaultTriggers: [],
+		});
+		expect(registerWorkerStub.calls[1]?.[0]).toMatchObject({
+			id: "org.reelvault.jobs:nightly",
+			name: "Nightly",
+			description: "nightly cleanup",
+			category: "plugins",
+			defaultTriggers: [],
+		});
+	});
+
+	test("assigns server-owned job and trigger ids at setup and includes tasks in job names", async () => {
+		scope.bindPluginId("org.reelvault.ids");
+		const job = scope.addJob({
+			title: "Nightly cleanup",
+			triggers: [{ type: "daily", timeOfDay: "03:00" }],
+			handler: () => undefined,
+		});
+		scope.addScheduledTask({
+			defaultTriggers: [{ type: "interval", intervalMinutes: 30 }],
+			run: async () => "refreshed",
+		});
+
+		expect(job).toEqual({
+			id: "org.reelvault.ids:job-1",
+			name: "job-1",
+			triggerIds: ["trigger-1"],
+		});
+		expect(scope.getJobNames()).toEqual(["job-1", "task-1"]);
+		await scope.registerJobs("org.reelvault.ids");
+		expect(scope.getRegisteredJobIds()).toEqual(["org.reelvault.ids:job-1", "org.reelvault.ids:task-1"]);
+		expect(registerWorkerStub.calls[0]?.[0]).toMatchObject({
+			id: "org.reelvault.ids:job-1",
+			name: "Nightly cleanup",
+			defaultTriggers: [{ id: "trigger-1", type: "daily", timeOfDay: "03:00" }],
+		});
+		expect(registerWorkerStub.calls[1]?.[0]).toMatchObject({
+			id: "org.reelvault.ids:task-1",
+			name: "task-1",
+			defaultTriggers: [{ id: "trigger-2", type: "interval", intervalMinutes: 30 }],
+		});
+	});
+});
+
+describe("PluginScope unified job namespace", () => {
+	let scope: PluginScope;
+	let registerWorkerStub: MethodStub;
+
+	beforeEach(() => {
+		scope = new PluginScope();
+		registerWorkerStub = stubMethod(workerService, "registerWorker", () => undefined);
+	});
+
+	afterEach(() => {
+		registerWorkerStub.restore();
+	});
+
+	test("refuses collisions across jobs and scheduled tasks in one worker namespace", () => {
+		scope.bindPluginId("org.reelvault.collide");
+		scope.addJob({ name: "cleanup-intros", handler: () => undefined });
+
+		expect(() =>
+			scope.addScheduledTask({
+				id: "cleanup-intros",
+				name: "Cleanup",
+				run: async () => undefined,
+			}),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.scheduled_task_failed",
+				params: { plugin: "org.reelvault.collide" },
+			}),
+		);
+
+		const reverse = new PluginScope();
+		reverse.bindPluginId("org.reelvault.collide");
+		reverse.addScheduledTask({ id: "cleanup-intros", name: "Cleanup", run: async () => undefined });
+
+		expect(() => reverse.addJob({ name: "cleanup-intros", handler: () => undefined })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.job_duplicate",
+				params: { job: "cleanup-intros" },
+			}),
+		);
+	});
+
+	test("generated job names skip ids already taken by a scheduled task", () => {
+		scope.bindPluginId("org.reelvault.skip");
+		scope.addScheduledTask({ id: "job-1", run: async () => undefined });
+
+		const first = scope.addJob({ handler: () => undefined });
+		const second = scope.addJob({ handler: () => undefined });
+
+		expect(first.name).toBe("job-2");
+		expect(second.name).toBe("job-3");
+	});
+
+	test("keeps legacy scheduled task namespacing and preserves its name and description", async () => {
+		scope.bindPluginId("org.reelvault.tasks");
+		scope.addScheduledTask({
+			id: "org.reelvault.tasks.cleanup",
+			name: "Cleanup",
+			description: "Nightly cleanup",
+			defaultTriggers: [],
+			run: async () => undefined,
+		});
+
+		await scope.registerJobs("org.reelvault.tasks");
+
+		expect(scope.getRegisteredJobIds()).toEqual(["org.reelvault.tasks:org.reelvault.tasks.cleanup"]);
+		expect(registerWorkerStub.calls[0]?.[0]).toMatchObject({
+			id: "org.reelvault.tasks:org.reelvault.tasks.cleanup",
+			name: "Cleanup",
+			description: "Nightly cleanup",
+		});
+	});
+
+	test("normalizes legacy schedule.defaultTriggers ids when registering a named job", async () => {
+		scope.bindPluginId("org.reelvault.legacy-trigger");
+		const job = scope.addJob({
+			name: "legacy",
+			schedule: { defaultTriggers: [{ type: "startup" }] },
+			handler: () => undefined,
+		});
+
+		expect(job.triggerIds).toEqual(["trigger-1"]);
+		await scope.registerJobs("org.reelvault.legacy-trigger");
+		expect(registerWorkerStub.calls[0]?.[0]).toMatchObject({
+			id: "org.reelvault.legacy-trigger:legacy",
+			defaultTriggers: [{ id: "trigger-1", type: "startup" }],
+		});
 	});
 });
 

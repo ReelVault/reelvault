@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Plugin jobs and scheduled tasks share one server-owned identity model** — `host.jobs.register` returns a registration handle with server-assigned job and trigger ids and bound enqueue helpers; triggers may omit ids, jobs and tasks share one worker namespace with collisions refused before activation, scheduled tasks count in the plugin's job status, and handler results are stored as job results rather than operation ids. The legacy `host.tasks.register` adapter keeps existing plugins working.
 - **Seasonal looks from plugins** - A plugin can ship holiday events with a date range; the interface manifest carries only the ones running today, and administrators can switch each event, or parts of it such as falling snow, off.
 - **The watchlist is the default playlist** - Every profile now has one system default list among its playlists, always present and never deletable, and saved titles live there. Existing watchlists are copied over on upgrade, each list can remove watched titles on its own toggle, and the old watchlist routes keep working for 1.6 clients.
 - **A second server instance refuses to start** - Starting ReelVault while another instance is already running now fails immediately, naming the running process, instead of opening the same database and logs. A lock left behind by a crashed process is taken over automatically on the next start.

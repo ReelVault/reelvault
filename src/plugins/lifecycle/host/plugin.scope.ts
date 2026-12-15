@@ -7,6 +7,8 @@ import type {
 	PluginEventName,
 	PluginHost,
 	PluginHttpRoute,
+	PluginJobBatchItem,
+	PluginJobBatchOptions,
 	PluginJobDefinition,
 	PluginJobHandle,
 	PluginManifest,
@@ -19,7 +21,7 @@ import type {
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { fetchForPlugin } from "@/plugins/capabilities/plugin.http";
-import { type PluginJobBatchItem, type PluginJobBatchOptions, pluginJobsService } from "@/plugins/capabilities/plugin.jobs";
+import { pluginJobsService, type RegisteredPluginJobIdentity, resolveJobTriggers } from "@/plugins/capabilities/plugin.jobs";
 import { removePluginRuntime } from "@/plugins/lifecycle/plugin-runtime.service";
 import { PluginEntityTable } from "@/plugins/lifecycle/registry/plugin-entity.registry";
 import { registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
@@ -36,6 +38,7 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { scheduledTasksService } from "@/workers/scheduled-tasks.service";
+import { normalizeTaskTriggers } from "@/workers/utils/worker-policy.utils";
 
 /**
  * The host-facing slice of a scope — only the methods `createPluginHost` wires.
@@ -77,17 +80,31 @@ export interface PluginScopeRuntimeContributions {
 	providers: Array<{ id: string; kind: string }>;
 }
 
+interface ScopedPluginJob {
+	kind: "job" | "task";
+	definition: PluginJobDefinition;
+	name: string;
+	workerId: string;
+	triggerIds: string[];
+}
+
 export class PluginScope {
 	readonly logger = createLogger("PluginScope");
 	private readonly providers = new PluginEntityTable<MetadataProvider>("provider");
 	private readonly subtitleProviders = new PluginEntityTable<SubtitleProvider>("subtitle provider");
 	private readonly analyzers = new PluginEntityTable<MediaAnalyzer>("media analyzer");
-	private readonly jobs: PluginJobDefinition[] = [];
+	private readonly scopedJobs: ScopedPluginJob[] = [];
+	private readonly jobLookup = new Map<string, ScopedPluginJob>();
+	private readonly workerIds = new Set<string>();
+	private readonly usedTriggerIds = new Set<string>();
 	private readonly httpRoutes: Array<PluginHttpRoute & { access: PluginRouteAccess }> = [];
-	/** Raw plugin-declared job names (duplicate checks and enqueue guards). */
-	private readonly jobNames = new Set<string>();
+	private jobCounter = 0;
+	private taskCounter = 0;
+	private jobCount = 0;
+	private taskCount = 0;
 	/** Namespaced worker ids registered for this scope — the only ids teardown may unregister. */
 	private readonly registeredJobIds = new Set<string>();
+
 	/** Operation contributions as registered, for the manifest reconciliation. */
 	private readonly operations: Array<{ id: string; phase: string }> = [];
 	/** Event names this scope subscribed to, for the manifest reconciliation. */
@@ -187,13 +204,34 @@ export class PluginScope {
 		throw new DomainError("validation", `Plugin registration limit of ${limit} reached (${code})`, { code, params: { limit } });
 	}
 
-	private assertJobRegistered(name: string): void {
-		if (this.jobNames.has(name)) return;
+	private resolveJobName(name: string): string {
+		const entry = this.jobLookup.get(name);
+		if (entry) return entry.name;
 
 		throw new DomainError("validation", `Plugin job ${name} is not registered`, {
 			code: "plugin.job_not_registered",
 			params: { job: name },
 		});
+	}
+
+	private scopedWorkerId(localName: string): string {
+		return this.pluginId ? pluginJobsService.namespace(this.pluginId, localName) : localName;
+	}
+
+	private taskWorkerId(rawId: string): string {
+		if (!this.pluginId) return rawId;
+
+		const prefix = `${this.pluginId}:`;
+
+		return rawId.startsWith(prefix) ? rawId : `${prefix}${rawId}`;
+	}
+
+	private trackJob(entry: ScopedPluginJob, aliases: readonly string[] = []): void {
+		this.scopedJobs.push(entry);
+		this.workerIds.add(entry.workerId);
+		this.jobLookup.set(entry.name, entry);
+		this.jobLookup.set(entry.workerId, entry);
+		for (const alias of aliases) this.jobLookup.set(alias, entry);
 	}
 
 	addProvider(provider: MetadataProvider): void {
@@ -218,42 +256,133 @@ export class PluginScope {
 		table.register(undefined, [entity]);
 	}
 
-	private readonly scheduledTasks: PluginScheduledTaskDefinition[] = [];
+	private resolveJobIdentity(requestedName: string | undefined): { name: string; nextJobCounter: number } {
+		if (requestedName !== undefined) return { name: requestedName, nextJobCounter: this.jobCounter };
 
-	addScheduledTask(task: PluginScheduledTaskDefinition): void {
-		if (!(task.id && task.name)) {
-			throw new DomainError("validation", "Plugin scheduled task must have id and name", { code: "plugin.scheduled_task_invalid" });
-		}
+		let next = this.jobCounter;
+		let name: string;
+		do {
+			next += 1;
+			name = `job-${next}`;
+		} while (this.workerIds.has(this.scopedWorkerId(name)));
 
-		this.assertUnderLimit(
-			"plugin.registration_limit.scheduled_tasks",
-			this.scheduledTasks.length,
-			serverConfig.plugins.registration.maxScheduledTasks,
-		);
-		this.scheduledTasks.push(task);
+		return { name, nextJobCounter: next };
 	}
 
-	addJob(job: PluginJobDefinition): void {
-		if (!job.name) {
+	private resolveTaskIdentity(requestedId: string | undefined): {
+		rawId: string;
+		localName: string;
+		workerId: string;
+		nextTaskCounter: number;
+	} {
+		if (requestedId !== undefined) {
+			const prefix = this.pluginId ? `${this.pluginId}:` : undefined;
+			const localName = prefix && requestedId.startsWith(prefix) ? requestedId.slice(prefix.length) : requestedId;
+
+			return { rawId: requestedId, localName, workerId: this.taskWorkerId(requestedId), nextTaskCounter: this.taskCounter };
+		}
+
+		let next = this.taskCounter;
+		let rawId: string;
+		do {
+			next += 1;
+			rawId = `task-${next}`;
+		} while (this.workerIds.has(this.taskWorkerId(rawId)));
+
+		return { rawId, localName: rawId, workerId: this.taskWorkerId(rawId), nextTaskCounter: next };
+	}
+
+	addScheduledTask(task: PluginScheduledTaskDefinition): void {
+		if (typeof task !== "object" || typeof task.run !== "function") {
+			throw new DomainError("validation", "Plugin scheduled task must have a run function", { code: "plugin.scheduled_task_invalid" });
+		}
+		if (task.id !== undefined && (typeof task.id !== "string" || task.id.length === 0)) {
+			throw new DomainError("validation", "Plugin scheduled task id must be non-empty", { code: "plugin.scheduled_task_invalid" });
+		}
+		if (task.name !== undefined && (typeof task.name !== "string" || task.name.length === 0)) {
+			throw new DomainError("validation", "Plugin scheduled task name must be non-empty", { code: "plugin.scheduled_task_invalid" });
+		}
+
+		const pluginId = this.pluginId ?? "";
+		const identity = this.resolveTaskIdentity(task.id);
+		if (this.workerIds.has(identity.workerId)) {
+			throw new DomainError(
+				"validation",
+				`Plugin '${pluginId}' scheduled task registration failed: worker '${identity.workerId}' is already registered`,
+				{ code: "plugin.scheduled_task_failed", params: { plugin: pluginId } },
+			);
+		}
+		this.assertUnderLimit("plugin.registration_limit.scheduled_tasks", this.taskCount, serverConfig.plugins.registration.maxScheduledTasks);
+
+		const normalized = normalizeTaskTriggers(task.defaultTriggers, this.usedTriggerIds);
+		const definition: PluginJobDefinition = {
+			name: identity.localName,
+			title: task.name ?? identity.rawId,
+			description: task.description,
+			triggers: normalized.triggers,
+			handler: () => task.run(),
+		};
+		this.taskCounter = identity.nextTaskCounter;
+		this.taskCount += 1;
+		this.trackJob(
+			{
+				kind: "task",
+				definition,
+				name: identity.localName,
+				workerId: identity.workerId,
+				triggerIds: normalized.ids,
+			},
+			[identity.rawId],
+		);
+	}
+
+	addJob(job: PluginJobDefinition): RegisteredPluginJobIdentity {
+		if (typeof job !== "object") {
+			throw new DomainError("validation", "Plugin job registration failed: job definition must be an object.", {
+				code: "plugin.job_invalid",
+				params: { plugin: this.pluginId ?? "" },
+			});
+		}
+		if (job.name !== undefined && (typeof job.name !== "string" || job.name.length === 0)) {
 			throw new DomainError("validation", "Plugin job name must be non-empty", { code: "plugin.job_name_required" });
 		}
 
-		pluginJobsService.validateSchedule(job);
-		if (this.jobNames.has(job.name)) {
-			throw new DomainError("validation", `Plugin job ${job.name} is registered more than once`, {
-				code: "plugin.job_duplicate",
-				params: { job: job.name },
+		const identity = this.resolveJobIdentity(job.name);
+		if (typeof job.handler !== "function") {
+			throw new DomainError("validation", `Plugin job '${identity.name}' is missing a valid 'handler' function.`, {
+				code: "plugin.job_handler_missing",
+				params: { plugin: this.pluginId ?? "", job: identity.name },
 			});
 		}
+		pluginJobsService.validateSchedule(job);
 
-		this.assertUnderLimit("plugin.registration_limit.jobs", this.jobs.length, serverConfig.plugins.registration.maxJobs);
-		this.jobs.push(job);
-		this.jobNames.add(job.name);
+		const workerId = this.scopedWorkerId(identity.name);
+		if (this.workerIds.has(workerId)) {
+			throw new DomainError("validation", `Plugin job ${identity.name} is registered more than once`, {
+				code: "plugin.job_duplicate",
+				params: { job: identity.name },
+			});
+		}
+		this.assertUnderLimit("plugin.registration_limit.jobs", this.jobCount, serverConfig.plugins.registration.maxJobs);
+
+		const normalized = normalizeTaskTriggers(resolveJobTriggers(job), this.usedTriggerIds);
+		const definition: PluginJobDefinition = { ...job, name: identity.name, triggers: normalized.triggers };
+		this.jobCounter = identity.nextJobCounter;
+		this.jobCount += 1;
+		this.trackJob({
+			kind: "job",
+			definition,
+			name: identity.name,
+			workerId,
+			triggerIds: normalized.ids,
+		});
+
+		return { id: workerId, name: identity.name, triggerIds: normalized.ids };
 	}
 
 	addHttpRoute(route: PluginHttpRoute): void {
 		const access = route.access;
-		if (access === undefined || !PLUGIN_ROUTE_ACCESS_LEVELS.has(access)) {
+		if (!PLUGIN_ROUTE_ACCESS_LEVELS.has(access)) {
 			throw new DomainError("validation", "Plugin HTTP route access must be declared as 'admin', 'public' or 'user'", {
 				code: "plugin.route_access_invalid",
 				params: { method: route.method, path: route.path },
@@ -298,30 +427,36 @@ export class PluginScope {
 
 	async registerJobs(pluginId: string): Promise<void> {
 		this.pluginId = pluginId;
-		if (this.jobs.length > 0) {
-			const names = await pluginJobsService.register(pluginId, this.jobs);
-			for (const name of names) this.registeredJobIds.add(name);
-		}
-
-		// Task ids are colon-namespaced so `unregisterByPlugin` always reclaims them on reload.
-		for (const task of this.scheduledTasks) {
-			const taskId = task.id.startsWith(`${pluginId}:`) ? task.id : `${pluginId}:${task.id}`;
-			try {
-				scheduledTasksService.register({
-					id: taskId,
-					category: "plugins",
-					defaultTriggers: task.defaultTriggers ?? [],
-					run: task.run,
-				});
-			} catch (error) {
-				const message = errorMessage(error);
-				this.logger.error(`Failed to register scheduled task '${task.id}' for plugin '${pluginId}': ${message}`);
-				throw new DomainError("validation", `Plugin '${pluginId}' scheduled task registration failed: ${message}`, {
-					cause: error,
-					code: "plugin.scheduled_task_failed",
-					params: { plugin: pluginId },
-				});
+		const registered: string[] = [];
+		try {
+			const jobDefinitions = this.scopedJobs.filter((entry) => entry.kind === "job").map((entry) => entry.definition);
+			if (jobDefinitions.length > 0) {
+				const registrations = await pluginJobsService.register(pluginId, jobDefinitions);
+				for (const registration of registrations) {
+					this.registeredJobIds.add(registration.id);
+					registered.push(registration.id);
+				}
 			}
+
+			for (const entry of this.scopedJobs) {
+				if (entry.kind !== "task") continue;
+				try {
+					const registration = await scheduledTasksService.register(pluginId, entry.definition);
+					this.registeredJobIds.add(registration.id);
+					registered.push(registration.id);
+				} catch (error) {
+					const message = errorMessage(error);
+					this.logger.error(`Failed to register scheduled task '${entry.name}' for plugin '${pluginId}': ${message}`);
+					throw new DomainError("validation", `Plugin '${pluginId}' scheduled task registration failed: ${message}`, {
+						cause: error,
+						code: "plugin.scheduled_task_failed",
+						params: { plugin: pluginId },
+					});
+				}
+			}
+		} catch (error) {
+			if (registered.length > 0) await pluginJobsService.unregister(registered);
+			throw error;
 		}
 	}
 
@@ -331,20 +466,20 @@ export class PluginScope {
 	}
 
 	async enqueueJob(pluginId: string, name: string, data: unknown, options?: PluginEnqueueOptions): Promise<PluginJobHandle> {
-		this.assertJobRegistered(name);
+		const jobName = this.resolveJobName(name);
 
-		return await pluginJobsService.enqueue(pluginId, name, data, options);
+		return await pluginJobsService.enqueue(pluginId, jobName, data, options);
 	}
 
 	async enqueueJobs(
 		pluginId: string,
 		name: string,
-		items: PluginJobBatchItem[],
+		items: readonly PluginJobBatchItem[],
 		commonOptions?: PluginJobBatchOptions,
 	): Promise<PluginJobHandle[]> {
-		this.assertJobRegistered(name);
+		const jobName = this.resolveJobName(name);
 
-		return await pluginJobsService.enqueueMany(pluginId, name, items, commonOptions);
+		return await pluginJobsService.enqueueMany(pluginId, jobName, items, commonOptions);
 	}
 
 	getProviders(): readonly MetadataProvider[] {
@@ -371,9 +506,9 @@ export class PluginScope {
 		return this.subtitleProviders.getIds();
 	}
 
-	/** Raw plugin-declared job names — duplicate checks, enqueue guards and status counts. */
+	/** Registered job and scheduled-task names, in registration order — enqueue guards, status counts and contributions. */
 	getJobNames(): string[] {
-		return [...this.jobNames];
+		return this.scopedJobs.map((entry) => entry.name);
 	}
 
 	/** Namespaced worker ids registered for this scope — the only ids teardown may drain or unregister. */
@@ -394,7 +529,7 @@ export class PluginScope {
 		return {
 			routes: this.httpRoutes.map((route) => ({ method: route.method, path: route.path, access: route.access })),
 			events: [...this.eventNames],
-			jobs: [...this.jobNames],
+			jobs: this.getJobNames(),
 			operations: [...this.operations],
 			providers: [
 				...this.providers.getAll().map((provider) => ({ id: provider.id, kind: "metadata" })),

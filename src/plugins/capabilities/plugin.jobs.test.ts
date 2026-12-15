@@ -18,6 +18,13 @@ const PLUGIN_JOB_CONCURRENCY_CEILING = 4;
 const registered: string[][] = [];
 const stubs: MethodStub[] = [];
 
+async function registerJobs(pluginId: string, jobs: PluginJobDefinition[]) {
+	const registrations = await pluginJobsService.register(pluginId, jobs);
+	registered.push(registrations.map((registration) => registration.id));
+
+	return registrations;
+}
+
 afterEach(async () => {
 	for (const names of registered.splice(0)) await pluginJobsService.unregister(names);
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
@@ -27,33 +34,30 @@ describe("plugin job clamps", () => {
 	test("clamps plugin-declared concurrency and timeout to the worker and job ceilings", async () => {
 		// The registry scales the timeout by the host's measured speed; the scale is pinned so only the clamp is measured.
 		stubs.push(stubMethod(systemResourcesService, "scaledTimeoutMs", (baseMs: number) => baseMs));
-		const names = await pluginJobsService.register("org.reelvault.clamp", [
+		const [registration] = await registerJobs("org.reelvault.clamp", [
 			{
 				name: "huge",
 				handler: async () => undefined,
 				options: { concurrency: 100_000, timeoutMs: 10 ** 12, attempts: 1_000_000 },
 			},
 		]);
-		registered.push(names);
 
-		const definition = workerService.getDefinitions().find((candidate) => candidate.id === names[0]);
+		const definition = workerService.getDefinitions().find((candidate) => candidate.id === registration?.id);
 		expect(definition?.concurrency).toBe(PLUGIN_JOB_CONCURRENCY_CEILING);
 		expect(definition?.timeoutMs).toBe(MAX_PLUGIN_JOB_TIMEOUT_MS);
 		expect(definition?.attempts).toBe(MAX_PLUGIN_JOB_ATTEMPTS);
 	});
 
 	test("namespaces a local job name with its plugin id", async () => {
-		const names = await pluginJobsService.register("org.reelvault.trickplay", [{ name: "generate", handler: async () => undefined }]);
-		registered.push(names);
+		const [registration] = await registerJobs("org.reelvault.trickplay", [{ name: "generate", handler: async () => undefined }]);
 
-		expect(names).toEqual(["org.reelvault.trickplay:generate"]);
+		expect(registration).toMatchObject({ id: "org.reelvault.trickplay:generate", name: "generate", triggerIds: [] });
 	});
 
 	test("registers a job without a declared concurrency with a concurrency of one", async () => {
-		const names = await pluginJobsService.register("org.reelvault.clamp", [{ name: "auto", handler: async () => undefined }]);
-		registered.push(names);
+		const [registration] = await registerJobs("org.reelvault.clamp", [{ name: "auto", handler: async () => undefined }]);
 
-		const definition = workerService.getDefinitions().find((candidate) => candidate.id === names[0]);
+		const definition = workerService.getDefinitions().find((candidate) => candidate.id === registration?.id);
 		// A plugin job belongs to no resource category, so the allocator gives it the
 		// unbudgeted default of a single slot.
 		expect(definition?.concurrency).toBe(1);
@@ -61,7 +65,7 @@ describe("plugin job clamps", () => {
 });
 
 describe("plugin job name validation", () => {
-	test("refuses to register a job without a name", async () => {
+	test("refuses an explicitly empty job name", async () => {
 		await expect(pluginJobsService.register("org.reelvault.jobs", [{ name: "", handler: async () => undefined }])).rejects.toMatchObject({
 			category: "validation",
 			code: "plugin.job_name_required",
@@ -108,12 +112,11 @@ describe("plugin job backoff registration", () => {
 	});
 
 	test("stores a registered backoff normalized and applies it to an enqueue without options", async () => {
-		const names = await pluginJobsService.register("org.reelvault.backoff-ok", [
+		const [registration] = await registerJobs("org.reelvault.backoff-ok", [
 			{ name: "retry", handler: async () => undefined, options: { backoff: { type: "exponential", delayMs: 1500.9 } } },
 		]);
-		registered.push(names);
 
-		const definition = workerService.getDefinitions().find((candidate) => candidate.id === names[0]);
+		const definition = workerService.getDefinitions().find((candidate) => candidate.id === registration?.id);
 		expect(definition?.backoff).toEqual({ type: "exponential", delayMs: 1500 });
 
 		const handle = await pluginJobsService.enqueue("org.reelvault.backoff-ok", "retry", {});
@@ -128,10 +131,9 @@ describe("plugin job backoff registration", () => {
 
 describe("plugin job enqueue option limits", () => {
 	async function registerJob(pluginId: string, name = "limits"): Promise<string> {
-		const names = await pluginJobsService.register(pluginId, [{ name, handler: async () => undefined }]);
-		registered.push(names);
+		const [registration] = await registerJobs(pluginId, [{ name, handler: async () => undefined }]);
 
-		return names[0] ?? "";
+		return registration?.id ?? "";
 	}
 
 	test("clamps enqueue attempts into the plugin range between one and twenty-five", async () => {
@@ -238,8 +240,7 @@ describe("plugin job enqueue option limits", () => {
 
 describe("plugin job enqueue operations", () => {
 	test("reports each item's own operation id on its handle", async () => {
-		const names = await pluginJobsService.register("org.reelvault.own-op", [{ name: "batch", handler: async () => undefined }]);
-		registered.push(names);
+		await registerJobs("org.reelvault.own-op", [{ name: "batch", handler: async () => undefined }]);
 
 		const ownOperation = await workerOperationsService.create({ type: "org.reelvault.own-op:batch" });
 		const handles = await pluginJobsService.enqueueMany("org.reelvault.own-op", "batch", [
@@ -265,8 +266,7 @@ describe("plugin job enqueue operations", () => {
 	});
 
 	test("records the plugin as the operation reference for a batch enqueue", async () => {
-		const names = await pluginJobsService.register("org.reelvault.ref", [{ name: "batch", handler: async () => undefined }]);
-		registered.push(names);
+		await registerJobs("org.reelvault.ref", [{ name: "batch", handler: async () => undefined }]);
 
 		const handles = await pluginJobsService.enqueueMany("org.reelvault.ref", "batch", [{ data: {} }, { data: {} }]);
 		const handle = handles[0];
@@ -280,5 +280,110 @@ describe("plugin job enqueue operations", () => {
 			referenceType: "plugin",
 			referenceId: "org.reelvault.ref",
 		});
+	});
+});
+
+describe("plugin job identities and triggers", () => {
+	test("generates unique server-owned names, ids and trigger ids for unnamed jobs", async () => {
+		const registrations = await registerJobs("org.reelvault.generated", [
+			{ title: "Nightly cleanup", triggers: [{ type: "daily", timeOfDay: "03:00" }], handler: async () => undefined },
+			{ triggers: [{ type: "startup" }], handler: async () => undefined },
+		]);
+
+		expect(registrations[0]).toMatchObject({
+			id: "org.reelvault.generated:job-1",
+			name: "job-1",
+			triggerIds: ["trigger-1"],
+		});
+		expect(registrations[1]).toMatchObject({
+			id: "org.reelvault.generated:job-2",
+			name: "job-2",
+			triggerIds: ["trigger-2"],
+		});
+		const first = workerService.getDefinitions().find((candidate) => candidate.id === "org.reelvault.generated:job-1");
+		const second = workerService.getDefinitions().find((candidate) => candidate.id === "org.reelvault.generated:job-2");
+		expect(first?.defaultTriggers).toEqual([{ id: "trigger-1", type: "daily", timeOfDay: "03:00" }]);
+		expect(second?.defaultTriggers).toEqual([{ id: "trigger-2", type: "startup" }]);
+	});
+
+	test("prefers top-level triggers over schedule aliases and assigns missing ids across jobs", async () => {
+		const registrations = await registerJobs("org.reelvault.trigger-precedence", [
+			{
+				name: "top",
+				triggers: [{ type: "startup" }],
+				schedule: { defaultTriggers: [{ id: "legacy", type: "daily", timeOfDay: "01:00" }] },
+				handler: async () => undefined,
+			},
+			{
+				name: "schedule-triggers",
+				schedule: { triggers: [{ type: "interval", intervalMinutes: 30 }] },
+				handler: async () => undefined,
+			},
+			{
+				name: "legacy-default",
+				schedule: { defaultTriggers: [{ type: "startup" }] },
+				handler: async () => undefined,
+			},
+		]);
+
+		expect(registrations[0]?.triggerIds).toEqual(["trigger-1"]);
+		expect(registrations[1]?.triggerIds).toEqual(["trigger-2"]);
+		expect(registrations[2]?.triggerIds).toEqual(["trigger-3"]);
+		const top = workerService.getDefinitions().find((candidate) => candidate.id === "org.reelvault.trigger-precedence:top");
+		const legacy = workerService.getDefinitions().find((candidate) => candidate.id === "org.reelvault.trigger-precedence:legacy-default");
+		expect(top?.defaultTriggers).toEqual([{ id: "trigger-1", type: "startup" }]);
+		expect(legacy?.defaultTriggers).toEqual([{ id: "trigger-3", type: "startup" }]);
+	});
+
+	test("binds handle enqueue helpers to the server-owned job identity", async () => {
+		const [registration] = await registerJobs("org.reelvault.handle", [{ handler: async () => undefined }]);
+		if (!registration) throw new Error("Expected a job registration handle");
+
+		const single = await registration.enqueue({ index: 1 });
+		const batch = await registration.enqueueMany([{ data: { index: 2 } }, { data: { index: 3 } }]);
+
+		expect(single.name).toBe("job-1");
+		expect(batch.map((handle) => handle.name)).toEqual(["job-1", "job-1"]);
+		const rows = await client()
+			.select({ workerId: schema.workerJobs.workerId })
+			.from(schema.workerJobs)
+			.where(inArray(schema.workerJobs.id, [single.id, ...batch.map((handle) => handle.id)]));
+
+		expect(rows).toEqual([
+			{ workerId: "org.reelvault.handle:job-1" },
+			{ workerId: "org.reelvault.handle:job-1" },
+			{ workerId: "org.reelvault.handle:job-1" },
+		]);
+	});
+
+	test("keeps a handler's return value as the job result", async () => {
+		const [registration] = await registerJobs("org.reelvault.results", [{ handler: () => "cleaned 3" }]);
+		if (!registration) throw new Error("Expected a job registration handle");
+		const definition = workerService.getDefinitions().find((candidate) => candidate.id === registration.id);
+		if (!definition) throw new Error("Expected a registered worker definition");
+
+		const result = await definition.handler({
+			taskId: "task-1",
+			workerId: registration.id,
+			data: {},
+			attempt: 1,
+			signal: new AbortController().signal,
+			logger: workerService.logger,
+			updateProgress: async () => undefined,
+			extendTimeout: () => undefined,
+		});
+
+		expect(result).toBe("cleaned 3");
+	});
+
+	test("rolls back earlier jobs when a batch registration repeats a name", async () => {
+		await expect(
+			pluginJobsService.register("org.reelvault.rollback", [
+				{ name: "dup", handler: async () => undefined },
+				{ name: "dup", handler: async () => undefined },
+			]),
+		).rejects.toMatchObject({ category: "validation", code: "plugin.job_duplicate", params: { job: "dup" } });
+
+		expect(workerService.getDefinitions().find((candidate) => candidate.id === "org.reelvault.rollback:dup")).toBeUndefined();
 	});
 });

@@ -19,6 +19,7 @@ import type {
 } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+import type { RegisteredPluginJobIdentity } from "@/plugins/capabilities/plugin.jobs";
 import { runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { dispatchNotificationToChannels, registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
 import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
@@ -134,8 +135,11 @@ class ScopeSpy implements PluginScopeApi {
 		this.subtitleProviders.push(provider);
 	}
 
-	addJob(definition: PluginJobDefinition): void {
+	addJob(definition: PluginJobDefinition): RegisteredPluginJobIdentity {
 		this.jobs.push(definition);
+		const name = definition.name ?? `job-${this.jobs.length}`;
+
+		return { id: `org.reelvault.hosted:${name}`, name, triggerIds: [] };
 	}
 
 	addScheduledTask(task: PluginScheduledTaskDefinition): void {
@@ -244,7 +248,8 @@ describe("createPluginHost", () => {
 		await host.subtitles.register(createSubtitleProvider("s"));
 		await host.media.registerAnalyzer({ id: "a", name: "A", version: "1.0.0", analyze: () => ({}) });
 		await host.jobs.register({ name: "refresh", handler: () => undefined });
-		await host.tasks.register({ id: "t", name: "t", description: "t", defaultTriggers: [], run: async () => undefined });
+		const legacyTasks: { register(task: PluginScheduledTaskDefinition): Promise<void> } = host.tasks;
+		await legacyTasks.register({ id: "t", name: "t", description: "t", defaultTriggers: [], run: async () => undefined });
 		await host.routes.register({ method: "GET", path: "/p", access: "user", handler: async () => ({ body: null }) });
 
 		expect(scope.used).toEqual(["metadataProvider", "subtitleProvider", "mediaAnalyzer", "jobs", "jobs", "httpRoute"]);

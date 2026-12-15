@@ -2,10 +2,16 @@ import {
 	PLUGIN_MANIFEST_API_VERSION_RECORDS,
 	PLUGIN_OPERATION_CAPABILITIES,
 	type PluginCapabilityName,
+	type PluginEnqueueOptions,
 	type PluginHost,
+	type PluginJobBatchItem,
+	type PluginJobBatchOptions,
+	type PluginJobDefinition,
+	type PluginJobRegistration,
 	type PluginManifestApiVersion,
 	type PluginPlaybackAuthorization,
 	type PluginPlaybackAuthorizationResult,
+	type PluginScheduledTaskDefinition,
 } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
@@ -235,18 +241,34 @@ function buildSubtitlesCapability(scope: PluginScopeApi): PluginHost["subtitles"
 
 function buildJobsCapability(pluginId: string, scope: PluginScopeApi): PluginHost["jobs"] {
 	return {
-		register: (definition) => registerCapability(scope, "jobs", () => scope.addJob(definition)),
+		register: <TData = unknown, TResult = unknown>(
+			definition: PluginJobDefinition<TData, TResult>,
+		): Promise<PluginJobRegistration<TData>> =>
+			withCapability(scope, "jobs", () => {
+				const identity = scope.addJob(definition);
+
+				return Promise.resolve({
+					id: identity.id,
+					name: identity.name,
+					triggerIds: identity.triggerIds,
+					enqueue: (data: TData, options?: PluginEnqueueOptions) =>
+						withCapability(scope, "jobs", () => scope.enqueueJob(pluginId, identity.name, data, options)),
+					enqueueMany: (items: ReadonlyArray<PluginJobBatchItem<TData>>, commonOptions?: PluginJobBatchOptions) =>
+						withCapability(scope, "jobs", () => scope.enqueueJobs(pluginId, identity.name, items, commonOptions)),
+				});
+			}),
 		enqueue: async (name, data, options) => withCapability(scope, "jobs", () => scope.enqueueJob(pluginId, name, data, options)),
 		enqueueMany: async (name, items, commonOptions) =>
 			withCapability(scope, "jobs", () => scope.enqueueJobs(pluginId, name, items, commonOptions)),
 	};
 }
 
-function buildTasksCapability(scope: PluginScopeApi): PluginHost["tasks"] {
-	return {
-		// Scheduled tasks execute arbitrary code on cron triggers — same trust level as job handlers.
-		register: (task) => registerCapability(scope, "jobs", () => scope.addScheduledTask(task)),
-	};
+function buildTasksCapability(scope: PluginScopeApi) {
+	// Scheduled tasks execute arbitrary code on cron triggers — same trust level as job handlers.
+	const register = (task: PluginScheduledTaskDefinition): Promise<void> =>
+		registerCapability(scope, "jobs", () => scope.addScheduledTask(task));
+
+	return { register };
 }
 
 function buildRoutesCapability(scope: PluginScopeApi): PluginHost["routes"] {

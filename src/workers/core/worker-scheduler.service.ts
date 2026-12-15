@@ -19,7 +19,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { pickDefined } from "@/utils/types/type.utils";
 import { clearPrimedForCancelledPending } from "@/workers/utils/metadata-refresh-cancel.utils";
-import { computeNextRunAt, parseTimeOfDay } from "@/workers/utils/worker-policy.utils";
+import { computeNextRunAt, ensureTaskTriggerIds, normalizeTaskTriggers, parseTimeOfDay } from "@/workers/utils/worker-policy.utils";
 import { applyStats } from "@/workers/utils/worker-stats.mapper";
 import { getWorkerRuntime } from "./worker.runtime";
 import { attachedToOperation, enqueueWithOperation } from "./worker-operation.service";
@@ -246,11 +246,11 @@ export class WorkerSchedulerService {
 		// Only a stored override sets an entry, and an override may be empty: that
 		// is how an administrator clears every trigger.
 		const custom = this.customTriggers.get(workerId);
-		if (custom) return custom;
+		if (custom) return ensureTaskTriggerIds(custom) ?? [];
 
 		const def = getWorkerRuntime().registry.get(workerId);
 
-		return def?.defaultTriggers ?? [];
+		return ensureTaskTriggerIds(def?.defaultTriggers) ?? [];
 	}
 
 	async updateWorkerTriggers(workerId: string, triggers: TaskTrigger[]): Promise<TaskTrigger[]> {
@@ -262,13 +262,14 @@ export class WorkerSchedulerService {
 			this.validateTrigger(trigger, workerId, index);
 		}
 
-		await workerSchedulesRepository.setTriggers(workerId, triggers);
-		this.customTriggers.set(workerId, triggers);
+		const normalizedTriggers = normalizeTaskTriggers(triggers, new Set<string>()).triggers;
+		await workerSchedulesRepository.setTriggers(workerId, normalizedTriggers);
+		this.customTriggers.set(workerId, normalizedTriggers);
 		const def = getWorkerRuntime().registry.get(workerId);
-		await workerSchedulesRepository.setNextRunAt(workerId, computeNextRunAt(triggers, def?.schedule?.cron, new Date()));
-		this.logger.info("Updated worker triggers", { workerId, triggerCount: triggers.length });
+		await workerSchedulesRepository.setNextRunAt(workerId, computeNextRunAt(normalizedTriggers, def?.schedule?.cron, new Date()));
+		this.logger.info("Updated worker triggers", { workerId, triggerCount: normalizedTriggers.length });
 
-		return triggers;
+		return normalizedTriggers;
 	}
 
 	/**

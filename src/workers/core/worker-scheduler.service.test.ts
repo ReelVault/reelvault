@@ -338,6 +338,47 @@ describe("WorkerSchedulerService trigger management", () => {
 		expect((await workerSchedulesRepository.getSchedule("w-y"))?.triggers).toEqual([{ id: "ok", type: "interval", intervalMinutes: 15 }]);
 		expect(scheduler.getTriggersForWorker("w-y")).toEqual([{ id: "ok", type: "interval", intervalMinutes: 15 }]);
 	});
+
+	test("assigns and persists server-owned ids to triggers submitted without one", async () => {
+		defs = [def("w-generated-triggers")];
+		const scheduler = new WorkerSchedulerService();
+
+		const updated = await scheduler.updateWorkerTriggers("w-generated-triggers", [
+			{ type: "daily", timeOfDay: "04:30" },
+			{ type: "interval", intervalMinutes: 15 },
+		]);
+
+		expect(updated).toEqual([
+			{ id: "trigger-1", type: "daily", timeOfDay: "04:30" },
+			{ id: "trigger-2", type: "interval", intervalMinutes: 15 },
+		]);
+		expect(scheduler.getTriggersForWorker("w-generated-triggers")).toEqual(updated);
+		expect((await workerSchedulesRepository.getSchedule("w-generated-triggers"))?.triggers).toEqual(updated);
+		const summaries = await scheduler.listWorkerSummaries();
+		expect(summaries.find((summary) => summary.id === "w-generated-triggers")?.triggers).toEqual(updated);
+	});
+
+	test("assigns generated trigger ids around explicit ids in the same list", async () => {
+		defs = [def("w-explicit-trigger")];
+
+		const updated = await new WorkerSchedulerService().updateWorkerTriggers("w-explicit-trigger", [
+			{ type: "startup" },
+			{ id: "trigger-1", type: "daily", timeOfDay: "04:30" },
+		]);
+
+		expect(updated).toEqual([
+			{ id: "trigger-2", type: "startup" },
+			{ id: "trigger-1", type: "daily", timeOfDay: "04:30" },
+		]);
+	});
+
+	test("a definition trigger without an id is summarised with a server-owned id", async () => {
+		defs = [def("w-default-no-id", { defaultTriggers: [{ type: "startup" }] })];
+
+		const summaries = await new WorkerSchedulerService().listWorkerSummaries();
+
+		expect(summaries.find((summary) => summary.id === "w-default-no-id")?.triggers).toEqual([{ id: "trigger-1", type: "startup" }]);
+	});
 });
 
 describe("WorkerSchedulerService trigger overrides", () => {

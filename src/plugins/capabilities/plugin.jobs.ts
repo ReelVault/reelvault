@@ -1,11 +1,19 @@
-import type { PluginEnqueueOptions, PluginJobDefinition, PluginJobHandle } from "@reelvault/sdk/plugin";
+import type { TaskTrigger } from "@reelvault/sdk/common";
+import type {
+	PluginEnqueueOptions,
+	PluginJobBatchItem,
+	PluginJobBatchOptions,
+	PluginJobDefinition,
+	PluginJobHandle,
+	PluginJobRegistration,
+} from "@reelvault/sdk/plugin";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp } from "@/utils/math/math.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
 import { anyAttachedToOperation, attachedToOperation, enqueueWithOperation } from "@/workers/core/worker-operation.service";
-import { assertCronExpression } from "@/workers/utils/worker-policy.utils";
+import { assertCronExpression, normalizeTaskTriggers } from "@/workers/utils/worker-policy.utils";
 import { workerService } from "@/workers/worker.service";
 
 /** Absolute cap on a plugin-declared job timeout (24h) — a job must not stall a slot forever. */
@@ -13,16 +21,27 @@ const MAX_PLUGIN_JOB_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 /** A plugin may retry, but not enough times to overflow the retry deadline or keep history forever. */
 const MAX_PLUGIN_JOB_ATTEMPTS = 25;
 
-/** One entry of a plugin job batch (`jobs.enqueueMany` / `scope.enqueueJobs`). */
-export interface PluginJobBatchItem {
-	data: unknown;
-	options?: PluginEnqueueOptions;
+/** Server-owned identity of one job registered in a plugin scope. */
+export interface RegisteredPluginJobIdentity {
+	readonly id: string;
+	readonly name: string;
+	readonly triggerIds: readonly string[];
 }
 
-/** Operation/reference overrides applied to a whole plugin job batch. */
-export interface PluginJobBatchOptions {
-	operationId?: string;
-	reference?: { type: string; id: string };
+interface PluginJobRegistrationState {
+	workerIds: Set<string>;
+	triggerIds: Set<string>;
+}
+
+/** Triggers that run a job: top-level `triggers` wins over the legacy schedule fields. */
+export function resolveJobTriggers<TData, TResult>(
+	job: Pick<PluginJobDefinition<TData, TResult>, "triggers" | "schedule">,
+): readonly TaskTrigger[] | undefined {
+	return job.triggers ?? job.schedule?.triggers ?? job.schedule?.defaultTriggers;
+}
+
+function namespacedId(pluginId: string, jobName: string): string {
+	return `${pluginId}:${jobName}`;
 }
 
 /** Floors an optional job option and clamps it into `[min, max]`; an absent or non-finite option stays absent. */
@@ -69,168 +88,247 @@ function normalizeEnqueueOptions(pluginId: string, options: PluginEnqueueOptions
 	return normalized;
 }
 
+function validatePluginJobSchedule(job: PluginJobDefinition): void {
+	if (job.schedule?.cron) assertCronExpression(job.schedule.cron);
+}
+
+/** Worker ids and trigger ids already owned by the plugin, so generated identities never collide. */
+function registrationState(pluginId: string): PluginJobRegistrationState {
+	const workerIds = new Set<string>();
+	const triggerIds = new Set<string>();
+	const prefix = `${pluginId}:`;
+	for (const definition of workerService.getDefinitions()) {
+		workerIds.add(definition.id);
+		if (definition.id !== pluginId && !definition.id.startsWith(prefix)) continue;
+
+		for (const trigger of definition.defaultTriggers ?? []) {
+			if (trigger.id !== undefined && trigger.id.length > 0) triggerIds.add(trigger.id);
+		}
+	}
+
+	return { workerIds, triggerIds };
+}
+
+function nextJobName(pluginId: string, workerIds: ReadonlySet<string>): string {
+	let counter = 0;
+	let name: string;
+	do {
+		counter += 1;
+		name = `job-${counter}`;
+	} while (workerIds.has(namespacedId(pluginId, name)));
+
+	return name;
+}
+
+async function enqueuePluginJob(pluginId: string, name: string, data: unknown, options?: PluginEnqueueOptions): Promise<PluginJobHandle> {
+	if (!isNonEmptyString(name)) {
+		throw new DomainError("validation", `Plugin '${pluginId}' failed to enqueue job: 'name' must be a non-empty string.`, {
+			code: "plugin.job_name_required",
+		});
+	}
+
+	const normalizedOptions = normalizeEnqueueOptions(pluginId, options);
+	const namespacedName = namespacedId(pluginId, name);
+	const { operationId, result: queuedItem } = await enqueueWithOperation(
+		{ type: namespacedName, reference: normalizedOptions?.reference ?? { type: "plugin", id: pluginId } },
+		(opId) => workerService.addItem(namespacedName, data, { ...normalizedOptions, operationId: opId }),
+		{
+			operationId: normalizedOptions?.operationId,
+			// A dedupe hit keeps the existing row (and its operation) — drop the
+			// fresh operation instead of leaving an empty `pending` one behind.
+			isAttached: attachedToOperation,
+		},
+	);
+
+	return { id: queuedItem.id, name, operationId };
+}
+
+async function enqueueManyPluginJobs(
+	pluginId: string,
+	name: string,
+	items: readonly PluginJobBatchItem[],
+	commonOptions?: PluginJobBatchOptions,
+): Promise<PluginJobHandle[]> {
+	if (!isNonEmptyString(name)) {
+		throw new DomainError("validation", `Plugin '${pluginId}' failed to enqueue jobs: 'name' must be a non-empty string.`, {
+			code: "plugin.job_name_required",
+		});
+	}
+
+	if (items.length === 0) return [];
+
+	// Validate the whole batch before the first insert: one invalid item must
+	// not leave the rest half-enqueued under a rolled-back operation.
+	const normalizedItems = items.map((item) => ({
+		data: item.data,
+		options: normalizeEnqueueOptions(pluginId, item.options),
+	}));
+
+	const namespacedName = namespacedId(pluginId, name);
+	const { operationId, result: queuedItems } = await enqueueWithOperation(
+		{ type: namespacedName, reference: commonOptions?.reference ?? { type: "plugin", id: pluginId } },
+		(opId) =>
+			workerService.addItems(
+				namespacedName,
+				normalizedItems.map((item) => ({
+					data: item.data,
+					options: {
+						...item.options,
+						operationId: item.options?.operationId ?? opId,
+					},
+				})),
+			),
+		{
+			operationId: commonOptions?.operationId,
+			// Only drop the fresh operation when every item deduped onto others.
+			isAttached: anyAttachedToOperation,
+		},
+	);
+
+	// A dedupe hit returns the existing row (and its operation) appended after
+	// the inserted rows, so index-based mapping would report the batch's
+	// operation for an item that carried its own. Match deduped items by key
+	// and keep the remaining inserts in input order.
+	const operationIdsByDedupeKey = new Map<string, string | undefined>();
+	const operationIdsWithoutDedupe: Array<string | undefined> = [];
+	for (const item of items) {
+		const effective = item.options?.operationId ?? operationId;
+		if (item.options?.dedupeKey) operationIdsByDedupeKey.set(item.options.dedupeKey, effective);
+		else operationIdsWithoutDedupe.push(effective);
+	}
+
+	let nextWithoutDedupe = 0;
+
+	return queuedItems.map((item) => ({
+		id: item.id,
+		name,
+		operationId: item.dedupeKey ? operationIdsByDedupeKey.get(item.dedupeKey) : operationIdsWithoutDedupe[nextWithoutDedupe++],
+	}));
+}
+
+function registerJobWithState<TData, TResult>(
+	pluginId: string,
+	job: PluginJobDefinition<TData, TResult>,
+	state: PluginJobRegistrationState,
+): PluginJobRegistration<TData> {
+	if (typeof job !== "object") {
+		throw new DomainError("validation", `Plugin '${pluginId}' job registration failed: job definition must be an object.`, {
+			code: "plugin.job_invalid",
+			params: { plugin: pluginId },
+		});
+	}
+
+	if (job.name !== undefined && (typeof job.name !== "string" || job.name.length === 0)) {
+		throw new DomainError("validation", `Plugin '${pluginId}' job registration failed: 'name' must be a non-empty string.`, {
+			code: "plugin.job_name_required",
+		});
+	}
+
+	const name = job.name ?? nextJobName(pluginId, state.workerIds);
+	if (typeof job.handler !== "function") {
+		throw new DomainError("validation", `Plugin '${pluginId}' job '${name}' is missing a valid 'handler' function.`, {
+			code: "plugin.job_handler_missing",
+			params: { plugin: pluginId, job: name },
+		});
+	}
+
+	validatePluginJobSchedule(job);
+
+	const workerId = namespacedId(pluginId, name);
+	if (state.workerIds.has(workerId)) {
+		throw new DomainError("validation", `Plugin job ${name} is registered more than once`, {
+			code: "plugin.job_duplicate",
+			params: { job: name },
+		});
+	}
+
+	const { triggers, ids } = normalizeTaskTriggers(resolveJobTriggers(job), state.triggerIds);
+	workerService.registerWorker({
+		id: workerId,
+		name: job.title ?? name,
+		description: job.description,
+		category: "plugins",
+		defaultTriggers: triggers,
+		concurrency: clampJobOption(job.options?.concurrency, 1, resourceAllocator.getWorkerConcurrencyCeiling(workerId)),
+		timeoutMs: clampJobOption(job.options?.timeoutMs, 1, MAX_PLUGIN_JOB_TIMEOUT_MS),
+		attempts: clampJobOption(job.options?.attempts, 1, MAX_PLUGIN_JOB_ATTEMPTS),
+		backoff: validateBackoff(pluginId, job.options?.backoff),
+		removeOnComplete: job.options?.removeOnComplete,
+		removeOnFail: job.options?.removeOnFail,
+		schedule: job.schedule?.cron ? { cron: job.schedule.cron, data: job.schedule.data } : undefined,
+		// Jobs run with no plugin request context, so host.history is unavailable.
+		// Accumulate events into plugin storage instead of reading history here.
+		handler: async (item) =>
+			await job.handler({
+				taskId: item.taskId,
+				name,
+				data: item.data,
+				attempt: item.attempt,
+				signal: item.signal,
+				logger: item.logger,
+				operationId: item.operationId,
+				updateProgress: item.updateProgress,
+			}),
+	});
+	state.workerIds.add(workerId);
+
+	return {
+		id: workerId,
+		name,
+		triggerIds: ids,
+		enqueue: (data, options) => enqueuePluginJob(pluginId, name, data, options),
+		enqueueMany: (items, commonOptions) => enqueueManyPluginJobs(pluginId, name, items, commonOptions),
+	};
+}
+
 export const pluginJobsService = {
 	serviceName: "PluginJobsService",
 	logger: createLogger("PluginJobsService"),
 
 	namespace(pluginId: string, jobName: string): string {
-		return `${pluginId}:${jobName}`;
+		return namespacedId(pluginId, jobName);
 	},
 
 	validateSchedule(job: PluginJobDefinition): void {
-		if (job.schedule?.cron) assertCronExpression(job.schedule.cron);
+		validatePluginJobSchedule(job);
 	},
 
-	async register(pluginId: string, jobs: readonly PluginJobDefinition[]): Promise<string[]> {
-		const names: string[] = [];
+	async register<TData = unknown, TResult = unknown>(
+		pluginId: string,
+		jobs: ReadonlyArray<PluginJobDefinition<TData, TResult>>,
+	): Promise<Array<PluginJobRegistration<TData>>> {
+		const state = registrationState(pluginId);
+		const registrations: Array<PluginJobRegistration<TData>> = [];
 		try {
-			for (const job of jobs) {
-				if (typeof job !== "object") {
-					throw new DomainError("validation", `Plugin '${pluginId}' job registration failed: job definition must be an object.`, {
-						code: "plugin.job_invalid",
-						params: { plugin: pluginId },
-					});
-				}
+			for (const job of jobs) registrations.push(registerJobWithState(pluginId, job, state));
 
-				if (!job.name || typeof job.name !== "string") {
-					throw new DomainError("validation", `Plugin '${pluginId}' job registration failed: 'name' is required.`, {
-						code: "plugin.job_name_required",
-					});
-				}
-
-				if (typeof job.handler !== "function") {
-					throw new DomainError("validation", `Plugin '${pluginId}' job '${job.name}' is missing a valid 'handler' function.`, {
-						code: "plugin.job_handler_missing",
-						params: { plugin: pluginId, job: job.name },
-					});
-				}
-
-				pluginJobsService.validateSchedule(job);
-
-				const name = pluginJobsService.namespace(pluginId, job.name);
-				workerService.registerWorker({
-					id: name,
-					name: job.title ?? job.name,
-					description: job.description,
-					category: "plugins",
-					defaultTriggers: job.schedule?.defaultTriggers,
-					concurrency: clampJobOption(job.options?.concurrency, 1, resourceAllocator.getWorkerConcurrencyCeiling(name)),
-					timeoutMs: clampJobOption(job.options?.timeoutMs, 1, MAX_PLUGIN_JOB_TIMEOUT_MS),
-					attempts: clampJobOption(job.options?.attempts, 1, MAX_PLUGIN_JOB_ATTEMPTS),
-					backoff: validateBackoff(pluginId, job.options?.backoff),
-					removeOnComplete: job.options?.removeOnComplete,
-					removeOnFail: job.options?.removeOnFail,
-					schedule: job.schedule?.cron ? { cron: job.schedule.cron, data: job.schedule.data } : undefined,
-					// Jobs run with no plugin request context, so host.history is unavailable.
-					// Accumulate events into plugin storage instead of reading history here.
-					handler: async (item) =>
-						await job.handler({
-							taskId: item.taskId,
-							name: job.name,
-							data: item.data,
-							attempt: item.attempt,
-							signal: item.signal,
-							logger: item.logger,
-							operationId: item.operationId,
-							updateProgress: item.updateProgress,
-						}),
-				});
-				names.push(name);
-			}
-
-			return names;
+			return registrations;
 		} catch (error) {
 			// Roll back the jobs registered before the failure — otherwise they leak
-			// (the caller never receives the partial name list to clean up).
-			await pluginJobsService.unregister(names);
+			// (the caller never receives the partial handle list to clean up).
+			await pluginJobsService.unregister(registrations.map((registration) => registration.id));
 			throw error;
 		}
 	},
 
+	registerJob<TData = unknown, TResult = unknown>(
+		pluginId: string,
+		job: PluginJobDefinition<TData, TResult>,
+	): Promise<PluginJobRegistration<TData>> {
+		return Promise.resolve(registerJobWithState(pluginId, job, registrationState(pluginId)));
+	},
+
 	async enqueue(pluginId: string, name: string, data: unknown, options?: PluginEnqueueOptions): Promise<PluginJobHandle> {
-		if (!isNonEmptyString(name)) {
-			throw new DomainError("validation", `Plugin '${pluginId}' failed to enqueue job: 'name' must be a non-empty string.`, {
-				code: "plugin.job_name_required",
-			});
-		}
-
-		const normalizedOptions = normalizeEnqueueOptions(pluginId, options);
-		const namespacedName = pluginJobsService.namespace(pluginId, name);
-		const { operationId, result: queuedItem } = await enqueueWithOperation(
-			{ type: namespacedName, reference: normalizedOptions?.reference ?? { type: "plugin", id: pluginId } },
-			(opId) => workerService.addItem(namespacedName, data, { ...normalizedOptions, operationId: opId }),
-			{
-				operationId: normalizedOptions?.operationId,
-				// A dedupe hit keeps the existing row (and its operation) — drop the
-				// fresh operation instead of leaving an empty `pending` one behind.
-				isAttached: attachedToOperation,
-			},
-		);
-
-		return { id: queuedItem.id, name, operationId };
+		return await enqueuePluginJob(pluginId, name, data, options);
 	},
 
 	async enqueueMany(
 		pluginId: string,
 		name: string,
-		items: PluginJobBatchItem[],
+		items: readonly PluginJobBatchItem[],
 		commonOptions?: PluginJobBatchOptions,
 	): Promise<PluginJobHandle[]> {
-		if (!isNonEmptyString(name)) {
-			throw new DomainError("validation", `Plugin '${pluginId}' failed to enqueue jobs: 'name' must be a non-empty string.`, {
-				code: "plugin.job_name_required",
-			});
-		}
-
-		if (items.length === 0) return [];
-
-		// Validate the whole batch before the first insert: one invalid item must
-		// not leave the rest half-enqueued under a rolled-back operation.
-		const normalizedItems = items.map((item) => ({
-			data: item.data,
-			options: normalizeEnqueueOptions(pluginId, item.options),
-		}));
-
-		const namespacedName = pluginJobsService.namespace(pluginId, name);
-		const { operationId, result: queuedItems } = await enqueueWithOperation(
-			{ type: namespacedName, reference: commonOptions?.reference ?? { type: "plugin", id: pluginId } },
-			(opId) =>
-				workerService.addItems(
-					namespacedName,
-					normalizedItems.map((item) => ({
-						data: item.data,
-						options: {
-							...item.options,
-							operationId: item.options?.operationId ?? opId,
-						},
-					})),
-				),
-			{
-				operationId: commonOptions?.operationId,
-				// Only drop the fresh operation when every item deduped onto others.
-				isAttached: anyAttachedToOperation,
-			},
-		);
-
-		// A dedupe hit returns the existing row (and its operation) appended after
-		// the inserted rows, so index-based mapping would report the batch's
-		// operation for an item that carried its own. Match deduped items by key
-		// and keep the remaining inserts in input order.
-		const operationIdsByDedupeKey = new Map<string, string | undefined>();
-		const operationIdsWithoutDedupe: Array<string | undefined> = [];
-		for (const item of items) {
-			const effective = item.options?.operationId ?? operationId;
-			if (item.options?.dedupeKey) operationIdsByDedupeKey.set(item.options.dedupeKey, effective);
-			else operationIdsWithoutDedupe.push(effective);
-		}
-
-		let nextWithoutDedupe = 0;
-
-		return queuedItems.map((item) => ({
-			id: item.id,
-			name,
-			operationId: item.dedupeKey ? operationIdsByDedupeKey.get(item.dedupeKey) : operationIdsWithoutDedupe[nextWithoutDedupe++],
-		}));
+		return await enqueueManyPluginJobs(pluginId, name, items, commonOptions);
 	},
 
 	async unregister(names: readonly string[]): Promise<void> {
