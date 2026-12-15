@@ -1,4 +1,4 @@
-import { type Dirent, readdirSync, statSync } from "node:fs";
+import { type Dirent, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { file as bunFile } from "bun";
 import { Elysia } from "elysia";
@@ -9,7 +9,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { fileCacheKey, getFileStats } from "@/utils/filesystem/file.utils";
-import { getExtension, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
+import { getExtension, isSubpath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
 import { getPathname, getRequestPathname, matchesIfNoneMatch } from "@/utils/http/http.utils";
 import { byteRangeResponse } from "@/utils/http/http-range.utils";
@@ -493,17 +493,48 @@ function createStaticAssetHandler(root: string, asset: StaticAsset): WebStaticRo
 	};
 }
 
-/** Stats a regular file synchronously at boot; null when it is missing or not a file. */
+/**
+ * Stats a regular file synchronously at boot; null when it is missing, not a
+ * file, or a symlink. `lstat` never follows links, so a sidecar planted as a
+ * link is refused here instead of being frozen into an enumerated variant.
+ */
 function statFileAtBoot(path: string): FileStatView | null {
 	try {
 		// blocks: ok — boot-time web dist enumeration in the listen path only
-		const stat = statSync(path);
+		const stat = lstatSync(path);
 		if (!stat.isFile()) return null;
 
 		return { mtimeMs: stat.mtimeMs, size: stat.size, isFile: true };
 	} catch {
 		return null;
 	}
+}
+
+/** The real web root for boot confinement checks; a missing root enumerates no files, so the lexical fallback decides nothing. */
+function realRootAtBoot(root: string): string {
+	try {
+		// blocks: ok — boot-time web dist enumeration in the listen path only
+		return realpathSync(root);
+	} catch {
+		return root;
+	}
+}
+
+/** One boot-accepted sidecar: a regular file whose real path stays under the root. */
+function probeSidecarAtBoot(realRoot: string, sidecarPath: string): { path: string; stat: FileStatView } | null {
+	const stat = statFileAtBoot(sidecarPath);
+	if (!stat) return null;
+
+	let realSidecarPath: string;
+	try {
+		// blocks: ok — boot-time web dist enumeration in the listen path only
+		realSidecarPath = realpathSync(sidecarPath);
+	} catch {
+		return null;
+	}
+	if (!isSubpath(realSidecarPath, realRoot)) return null;
+
+	return { path: realSidecarPath, stat };
 }
 
 /** Every regular file under the web root, relative with `/` separators. */
@@ -541,6 +572,8 @@ function collectWebDistFiles(root: string): string[] {
  */
 export function buildWebStaticRoutes(root: string): Record<string, WebStaticRoute> {
 	const routes: Record<string, WebStaticRoute> = {};
+	const realRoot = realRootAtBoot(root);
+
 	for (const relativePath of collectWebDistFiles(root)) {
 		if (relativePath === HTML_ENTRY) continue;
 		if (relativePath.endsWith(".br") || relativePath.endsWith(".gz")) continue;
@@ -554,10 +587,12 @@ export function buildWebStaticRoutes(root: string): Record<string, WebStaticRout
 		for (const encoding of STATIC_ENCODING_PREFERENCE) {
 			// Vite names the gzip sidecar `.gz`, not `.gzip`.
 			const sidecarPath = `${filePath}.${encoding === "br" ? "br" : "gz"}`;
-			const sidecarStat = statFileAtBoot(sidecarPath);
-			if (!sidecarStat) continue;
+			// A sidecar escaping the root (including a planted link) is dropped,
+			// never frozen into a variant the handler would serve unconfined.
+			const sidecar = probeSidecarAtBoot(realRoot, sidecarPath);
+			if (!sidecar) continue;
 
-			encoded.push({ path: sidecarPath, encoding, etag: etagForStat(sidecarStat, encoding), size: sidecarStat.size });
+			encoded.push({ path: sidecar.path, encoding, etag: etagForStat(sidecar.stat, encoding), size: sidecar.stat.size });
 		}
 
 		const asset: StaticAsset = {

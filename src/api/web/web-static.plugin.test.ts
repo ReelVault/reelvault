@@ -547,6 +547,35 @@ describe("webStaticPlugin boot-enumerated routes", () => {
 		expect(brotliDecompressSync(bytes).toString()).toBe(CSS);
 	});
 
+	test("serves identity bytes when the brotli sidecar is a symlink planted before enumeration", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: false });
+		// The planted sidecar link names a secret beside the web root.
+		const secretPath = join(root, "..", "secret-enumerated-sidecar.txt");
+		writeFileSync(secretPath, "top secret");
+		const sidecarPath = join(root, "assets", "app-Q1W2E3.css.br");
+		rmSync(sidecarPath);
+
+		try {
+			try {
+				symlinkSync(secretPath, sidecarPath);
+			} catch {
+				// The host cannot create symlinks (Windows without the privilege):
+				// there is no link for the enumeration to refuse.
+				return;
+			}
+
+			const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
+			const response = handler(new Request("http://localhost/assets/app-Q1W2E3.css", { headers: { "Accept-Encoding": "br" } }));
+
+			expect(response?.status).toBe(200);
+			expect(response?.headers.get("Content-Encoding")).toBeNull();
+			expect(response?.headers.get("ETag")).not.toContain('-br"');
+			expect(await response?.text()).toBe(CSS);
+		} finally {
+			rmSync(secretPath, { force: true });
+		}
+	});
+
 	test("answers 304 for a matching enumerated variant ETag", async () => {
 		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
 		const handler = enumeratedHandler(buildWebStaticRoutes(root), "/assets/app-Q1W2E3.css");
