@@ -417,6 +417,15 @@ function legacyResourceActions(value: unknown): Api16ResourceActions | undefined
 	return actions;
 }
 
+type Api16DetailsEpisode = Api16SeasonWithEpisodes["episodes"][number];
+
+/** The frozen 1.6 episode row omits the 1.7 preferred-file field. */
+function withoutPreferredMediaFile(episode: Api16DetailsEpisode & { preferredMediaFileId?: unknown }): Api16DetailsEpisode {
+	const { preferredMediaFileId: _preferred, ...legacy } = episode;
+
+	return legacy;
+}
+
 /** Maps the 1.7 details bundle onto the 1.6 wire names — `inWatchlist` for the default list and `reason` for refused actions. */
 export function toApi16DetailsView(view: Api16DetailsViewRead): Api16DetailsViewResponse {
 	const state: Api16DetailsViewRead["userState"] | undefined = "userState" in view ? view.userState : undefined;
@@ -425,11 +434,18 @@ export function toApi16DetailsView(view: Api16DetailsViewRead): Api16DetailsView
 			? undefined
 			: { rating: state.rating, isWatched: state.isWatched, progress: state.progress, inWatchlist: state.inDefaultList };
 	const mappedActions = view.actions === undefined ? undefined : legacyResourceActions(view.actions);
+	let seasons: Api16DetailsViewResponse["seasons"];
+	if ("seasons" in view) {
+		seasons = view.seasons.map((season) => ({
+			...season,
+			episodes: season.episodes.map((episode) => withoutPreferredMediaFile(episode)),
+		}));
+	}
 
 	return {
 		metadata: view.metadata,
 		...("mediaFiles" in view ? { mediaFiles: view.mediaFiles } : {}),
-		...("seasons" in view ? { seasons: view.seasons } : {}),
+		...(seasons === undefined ? {} : { seasons }),
 		...(userState === undefined ? {} : { userState }),
 		...("smartPlay" in view ? { smartPlay: view.smartPlay } : {}),
 		specialsCount: view.specialsCount,

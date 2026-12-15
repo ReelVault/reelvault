@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { API_CONTRACT_VERSION as SDK_API_CONTRACT_VERSION } from "@reelvault/sdk/common";
+import { isNewerVersion } from "@/utils/release/semver.utils";
 import { API_CONTRACT_VERSION, contractVersionOf, OLDEST_SERVED_API_CONTRACT } from "./version.constants";
 
 /**
@@ -20,7 +21,7 @@ describe("API contract version", () => {
 	test("the compat floor stays at 1.6.0 and never rises above the current contract", () => {
 		expect(OLDEST_SERVED_API_CONTRACT).toBe("1.6.0");
 		expect(OLDEST_SERVED_API_CONTRACT).toMatch(CONTRACT_VERSION_PATTERN);
-		expect(OLDEST_SERVED_API_CONTRACT <= API_CONTRACT_VERSION).toBe(true);
+		expect(isNewerVersion(OLDEST_SERVED_API_CONTRACT, API_CONTRACT_VERSION)).toBe(false);
 	});
 
 	test("a release's contract is its major.minor.0 line", () => {

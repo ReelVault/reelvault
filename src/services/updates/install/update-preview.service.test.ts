@@ -68,15 +68,15 @@ function scheduler(): RestartScheduler & { calls: string[] } {
 	};
 }
 
-function release(): AdminUpdateRelease {
+function release(version = NEW_VERSION): AdminUpdateRelease {
 	return {
-		version: NEW_VERSION,
-		name: `ReelVault Server ${NEW_VERSION}`,
+		version,
+		name: `ReelVault Server ${version}`,
 		url: "",
 		publishedAt: null,
 		notes: null,
 		minServerVersion: null,
-		assets: [{ name: assetName, url: "http://127.0.0.1:1/archive", size: 2048 }],
+		assets: [{ name: releaseAssetName("server", version), url: "http://127.0.0.1:1/archive", size: 2048 }],
 	};
 }
 
@@ -201,7 +201,11 @@ function serviceFor(root: string, restart = scheduler(), activeStreams = 0): Upd
 
 describe("combined update install preview", () => {
 	test("describes both components and their shared contract, and leaves no job or restart behind", async () => {
-		stubReleases(release(), webRelease());
+		// Patch releases of one minor: the components carry their release versions,
+		// the plan's contract is the minor's `X.Y.0`.
+		const serverVersion = "99.7.2";
+		const webVersion = "99.7.1";
+		stubReleases(release(serverVersion), webRelease(webVersion));
 		const restart = scheduler();
 		const service = serviceFor(rootWithInstalledWeb("0.9.0"), restart);
 
@@ -209,10 +213,10 @@ describe("combined update install preview", () => {
 
 		const expectedPlan = {
 			components: {
-				server: { fromVersion: SERVER_VERSION, toVersion: NEW_VERSION },
-				web: { fromVersion: "0.9.0", toVersion: NEW_VERSION },
+				server: { fromVersion: SERVER_VERSION, toVersion: serverVersion },
+				web: { fromVersion: "0.9.0", toVersion: webVersion },
 			},
-			apiContractVersion: NEW_VERSION,
+			apiContractVersion: "99.7.0",
 			activeStreams: 0,
 			force: false,
 		};
@@ -221,8 +225,8 @@ describe("combined update install preview", () => {
 			JSON.stringify({
 				plan: expectedPlan,
 				archives: {
-					server: { name: assetName, size: 2048, checksum: null },
-					web: { name: webAssetName(NEW_VERSION), size: 1024, checksum: null },
+					server: { name: releaseAssetName("server", serverVersion), size: 2048, checksum: null },
+					web: { name: webAssetName(webVersion), size: 1024, checksum: null },
 				},
 			}),
 		);
@@ -231,13 +235,13 @@ describe("combined update install preview", () => {
 	});
 
 	test("refuses a pair of releases that speak different API contracts", async () => {
-		stubReleases(release(), webRelease("99.1.0"));
+		stubReleases(release("99.7.2"), webRelease("99.8.1"));
 		const service = serviceFor(rootWithInstalledWeb("0.9.0"));
 
 		await expect(service.previewInstallAll()).rejects.toMatchObject({
 			category: "validation",
 			code: "update.contract_mismatch",
-			params: { serverContract: NEW_VERSION, webContract: "99.1.0" },
+			params: { serverContract: "99.7.0", webContract: "99.8.0" },
 		});
 	});
 });

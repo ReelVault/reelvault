@@ -15,7 +15,7 @@ import {
 	insertSeasons,
 	insertUsers,
 } from "../../../tests/helpers/rows.fixture";
-import { getApi16DetailsView, readLegacyDetailsView } from "./api-1-6-details.reader";
+import { getApi16DetailsView, readLegacyDetailsView, toApi16DetailsView } from "./api-1-6-details.reader";
 
 /** Statement counts need the timing proxy enabled at construction time. */
 function useCountedTestDatabase() {
@@ -166,6 +166,19 @@ test("ships the full season, episode and media rows of the bundled read", async 
 	expect(view.smartPlay).not.toHaveProperty("resumePositionSeconds");
 	expect(view.userState.progress).not.toHaveProperty("resumePositionSeconds");
 	expect(view.userState.progress?.episodes["ep-1"]).not.toHaveProperty("resumePositionSeconds");
+	expect(episode).not.toHaveProperty("preferredMediaFileId");
+});
+
+test("the 1.6 wire mapping strips the 1.7 preferred file from nested season episodes", async () => {
+	const view = await readLegacyDetailsView("meta-series", "profile-1");
+	const episode = view.seasons[0]?.episodes[0];
+	if (episode === undefined) throw new Error("Expected the first bundled episode");
+	Object.assign(episode, { preferredMediaFileId: "mf-1" });
+
+	const wire = toApi16DetailsView(view);
+
+	expect(wire.seasons?.[0]?.episodes[0]?.id).toBe("ep-1");
+	expect(wire.seasons?.[0]?.episodes[0]).not.toHaveProperty("preferredMediaFileId");
 });
 
 test("two projections in sequence do not strip fields from the shared metadata row", async () => {
@@ -199,4 +212,7 @@ test("the 1.6 wire details view maps the default-list flag and refused action re
 	expect(view.actions?.play).toEqual({ allowed: true });
 	expect(view.actions?.download).toEqual({ allowed: true });
 	expect(view.actions?.edit).toEqual({ allowed: false, reason: "permission.denied" });
+	expect(view.seasons?.[0]?.episodes[0]).not.toHaveProperty("preferredMediaFileId");
+	expect(view.seasons?.[0]?.episodes[0]).not.toHaveProperty("resumePositionSeconds");
+	expect(view.smartPlay).not.toHaveProperty("resumePositionSeconds");
 });

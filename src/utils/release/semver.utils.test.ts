@@ -8,6 +8,9 @@ describe("isNewerVersion", () => {
 		expect(isNewerVersion("1.0.1", "1.0.0")).toBe(true);
 		expect(isNewerVersion("1.1.0", "1.0.9")).toBe(true);
 		expect(isNewerVersion("2.0.0", "1.9.9")).toBe(true);
+		// Two-digit minors outrank single-digit ones numerically, not lexicographically.
+		expect(isNewerVersion("1.10.0", "1.9.0")).toBe(true);
+		expect(isNewerVersion("1.9.0", "1.10.0")).toBe(false);
 	});
 
 	test("rejects equal and older versions", () => {

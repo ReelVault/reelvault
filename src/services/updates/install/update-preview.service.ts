@@ -1,4 +1,5 @@
 import type { AdminUpdateInstallAllPlan, AdminUpdateRelease } from "@reelvault/sdk/common";
+import { contractVersionOf } from "@/config/version.constants";
 import type { UpdateComponent, UpdateInstallType } from "@/services/updates/update-environment.utils";
 import { checksumForFile, findReleaseAsset } from "@/services/updates/update-release.utils";
 import { readPreviousVersion } from "@/services/updates/update-swap.utils";
@@ -122,7 +123,7 @@ export async function buildInstallAllPreview(state: UpdateInstallState, force: b
 	const releases = await assertInstallAllReleases(state, force);
 	const plan: AdminUpdateInstallAllPlan = {
 		components: installAllComponentVersions(state, releases),
-		apiContractVersion: releases.server.release.version,
+		apiContractVersion: contractVersionOf(releases.server.release.version),
 		activeStreams: state.countActiveStreams(),
 		force,
 	};

@@ -4051,6 +4051,13 @@
                         "null"
                       ]
                     },
+                    "resumePositionSeconds": {
+                      "minimum": 0,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "seasonNumber": {
                       "type": "number"
                     },
@@ -4111,6 +4118,13 @@
               "subtitleId": {
                 "type": [
                   "string",
+                  "null"
+                ]
+              },
+              "resumePositionSeconds": {
+                "minimum": 0,
+                "type": [
+                  "number",
                   "null"
                 ]
               },
@@ -27065,6 +27079,12 @@
                           }
                         }
                       }
+                    },
+                    "preferredMediaFileId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   }
                 }
@@ -27488,6 +27508,12 @@
                 }
               }
             }
+          },
+          "preferredMediaFileId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "images": {
             "type": "array",
@@ -28163,6 +28189,12 @@
                       }
                     }
                   }
+                },
+                "preferredMediaFileId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "images": {
                   "type": "array",
@@ -30649,7 +30681,6 @@
                 "$id": "TaskTrigger",
                 "type": "object",
                 "required": [
-                  "id",
                   "type"
                 ],
                 "properties": {
@@ -30821,7 +30852,6 @@
               "$id": "TaskTrigger",
               "type": "object",
               "required": [
-                "id",
                 "type"
               ],
               "properties": {
@@ -55666,6 +55696,13 @@
                         }
                       }
                     },
+                    "resumePositionSeconds": {
+                      "minimum": 0,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "completedEpisodes": {
                       "minimum": 0,
                       "type": "integer"
@@ -55762,6 +55799,13 @@
                                   "type": "string"
                                 }
                               }
+                            },
+                            "resumePositionSeconds": {
+                              "minimum": 0,
+                              "type": [
+                                "number",
+                                "null"
+                              ]
                             }
                           }
                         }
@@ -55855,6 +55899,13 @@
                                   "type": "string"
                                 }
                               }
+                            },
+                            "resumePositionSeconds": {
+                              "minimum": 0,
+                              "type": [
+                                "number",
+                                "null"
+                              ]
                             }
                           }
                         }
@@ -79119,11 +79170,11 @@
                       "type": "string"
                     },
                     "apiContractVersion": {
-                      "description": "Version of the HTTP contract the server implements.",
+                      "description": "The current (newest) API contract version the server implements, for example `1.7.0`. The oldest contract it still answers is `apiContractVersion` of `GET /health`.",
                       "type": "string"
                     },
                     "minWebVersion": {
-                      "description": "Oldest web client the server still serves.",
+                      "description": "The oldest API contract version the server still answers through its compat layer, for example `1.6.0` — the same value as `apiContractVersion` of `GET /health`. A client built for an older contract cannot talk to this server.",
                       "type": "string"
                     },
                     "status": {
@@ -83605,7 +83656,6 @@
                       "$id": "TaskTrigger",
                       "type": "object",
                       "required": [
-                        "id",
                         "type"
                       ],
                       "properties": {
@@ -83660,7 +83710,6 @@
                       "$id": "TaskTrigger",
                       "type": "object",
                       "required": [
-                        "id",
                         "type"
                       ],
                       "properties": {
@@ -83715,7 +83764,6 @@
                       "$id": "TaskTrigger",
                       "type": "object",
                       "required": [
-                        "id",
                         "type"
                       ],
                       "properties": {
@@ -83788,7 +83836,6 @@
                         "$id": "TaskTrigger",
                         "type": "object",
                         "required": [
-                          "id",
                           "type"
                         ],
                         "properties": {

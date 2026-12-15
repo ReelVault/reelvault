@@ -150,6 +150,8 @@
 
 ### Fixes
 
+- **The install-all preview reports the API contract, not the release version** — `apiContractVersion` in the update plan now carries the contract version (`X.Y.0`) instead of the server's patch release, matching what clients compare against.
+- **The 1.6 details view no longer leaks the 1.7 preferred media file** — the compatibility mapping strips `preferredMediaFileId` from season episodes just like `resumePositionSeconds`, so 1.6 responses keep their frozen shape while current reads carry both fields.
 - **A tampered plugin package is refused at load instead of having its recorded hash rewritten** — plugin integrity is recorded at install and verified on every load and boot; a mismatch fails the plugin with `plugin.integrity_mismatch` (and reports `integrityOk: false`) without changing `plugins.lock.json`, while packages without a recorded hash still load as before.
 - **Blocked profiles get truthful playback and download actions and navigation entries** — action blocks now answer `profile.playback_blocked` / `profile.downloads_blocked` like execution does, and `/me/navigation` lists or hides `player`, `downloads` and `remote` according to the profile policy instead of offering actions the server would refuse.
 - **Deleting a library clears cached catalog responses** — titles that only lived in a removed library no longer linger on cached metadata lists, Continue Watching or season reads; the catalog cache is flushed right away.
