@@ -54963,9 +54963,25 @@
                       }
                     },
                     "capabilities": {
+                      "$id": "ServerCapabilities",
                       "type": "object",
-                      "patternProperties": {
-                        "^(.*)$": {
+                      "required": [
+                        "trickplay",
+                        "downloads",
+                        "cast",
+                        "discovery"
+                      ],
+                      "properties": {
+                        "trickplay": {
+                          "type": "boolean"
+                        },
+                        "downloads": {
+                          "type": "boolean"
+                        },
+                        "cast": {
+                          "type": "boolean"
+                        },
+                        "discovery": {
                           "type": "boolean"
                         }
                       }
@@ -91212,67 +91228,6 @@
         }
       }
     },
-    "/v1/admin/metadata/orphans": {
-      "delete": {
-        "tags": [
-          "Admin"
-        ],
-        "operationId": "deleteAdminMetadataOrphans",
-        "summary": "Queue a sweep that removes orphan metadata records without linked media files",
-        "description": "Queue a sweep that removes orphan metadata records without linked media files.",
-        "responses": {
-          "202": {
-            "description": "Response for status 202",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$id": "OperationQueuedResponse",
-                  "type": "object",
-                  "required": [
-                    "success",
-                    "operationId",
-                    "status"
-                  ],
-                  "properties": {
-                    "success": {
-                      "const": true,
-                      "type": "boolean"
-                    },
-                    "operationId": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "const": "pending",
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Response for status 401",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error.response"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Response for status 403",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/error.response"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/admin/notification-webhook": {
       "get": {
         "tags": [
@@ -101113,6 +101068,67 @@
           },
           "404": {
             "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/metadata/orphans": {
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "operationId": "deleteAdminMetadataOrphans",
+        "summary": "Queue a sweep that removes orphan metadata records without linked media files",
+        "description": "Queue a sweep that removes orphan metadata records without linked media files.",
+        "responses": {
+          "202": {
+            "description": "Response for status 202",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$id": "OperationQueuedResponse",
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "operationId",
+                    "status"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true,
+                      "type": "boolean"
+                    },
+                    "operationId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "const": "pending",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
             "content": {
               "application/json": {
                 "schema": {

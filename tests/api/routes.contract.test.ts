@@ -73,8 +73,18 @@ function shadows(left: string, right: string): boolean {
 function sdkEndpoints(): Route[] {
 	const resources = join(dirname(Bun.resolveSync("@reelvault/sdk/client", import.meta.dir)), "resources");
 	const endpoints: Route[] = [];
-	for (const file of readdirSync(resources).filter((name) => name.endsWith(".mjs"))) {
-		for (const match of readFileSync(join(resources, file), "utf8").matchAll(SDK_CALL_REGEX)) {
+	const files: string[] = [];
+	const pending = [resources];
+	while (pending.length > 0) {
+		const directory = pending.pop();
+		if (directory === undefined) break;
+		for (const entry of readdirSync(directory, { withFileTypes: true })) {
+			if (entry.isDirectory()) pending.push(join(directory, entry.name));
+			else if (entry.name.endsWith(".mjs")) files.push(join(directory, entry.name));
+		}
+	}
+	for (const file of files) {
+		for (const match of readFileSync(file, "utf8").matchAll(SDK_CALL_REGEX)) {
 			const path = (match[3] ?? "").replaceAll(TEMPLATE_PARAM_REGEX, ":param");
 			endpoints.push({ method: (match[1] ?? "").toUpperCase(), path: `/v1${path.startsWith("/") ? "" : "/"}${path}` });
 		}
@@ -103,12 +113,24 @@ describe("route table", () => {
 			.filter((endpoint) => !servedRoutes.some((route) => route.method === endpoint.method && sameShape(route.path, endpoint.path)))
 			.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
-		// @reelvault/sdk calls 414 endpoints: 406 before the cast URL call, the playlist and
-		// push device calls, the library reorder call, and in 1.6.0 the quick connect request and the
-		// library icon upload and removal, and in 1.7.0 the server, announcement, permissions and navigation reads replaced bootstrap and capabilities, were added in later SDK refreshes
-		// (earlier counts are in the git history). The number guards against a vacuous scan: if the SDK source
-		// ever stops being parsed, this assertion fails.
-		expect(endpoints.length).toBe(414);
+		// The compiled SDK client makes 402 literal-path calls across 39 .mjs files under resources/
+		// (admin/ included; a flat scan finds only 224). Reconciled from the old pin of 414 — the flat
+		// SDK at c829143, recounted from source — as 61 removed and 49 added call sites, net -12:
+		// moves and renames cancel (28/28: profile-policies, providers, collections, merge/split and
+		// trickplay out of /admin; markers, provider-links, per-kind images, playback commands,
+		// backups upload and subtitle upload/download renamed); the 7 watchlist calls became 8
+		// default-playlist calls; 10 calls are still made but are no longer literal (2 health probes
+		// via a path variable, playlist/segments/artifact via raw transport, 5 plugin-dispatch verbs
+		// via a URL variable); refresh calls consolidated 7 -> 2; 8 reads were removed outright
+		// (details-view, the playback view removed in SDK fcf62aa, the full admin user read, library
+		// health and scan-progress, provider configurations, stream-prefs, and a duplicate admin
+		// announcement create); 7 calls are new (auth begin/complete, metadata create, playback
+		// by-id, notification types, continue-watching patch, single worker read); the two
+		// watched-history bulk calls were one variable-path call at the old pin and are literal now
+		// (+2, previously miscounted); a second literal copy of GET /libraries/:id adds 1, and the
+		// download-plan read replaces one bulk-create copy (net 0). The number guards against a
+		// vacuous scan: if the SDK source ever stops being parsed, this assertion fails.
+		expect(endpoints.length).toBe(402);
 		expect(missing).toEqual([]);
 	});
 });
