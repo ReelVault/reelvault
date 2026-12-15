@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import { adminApiKeysRoutes } from "@/api/routes/admin/access/admin-api-keys.routes";
 import { adminCurationRoutes } from "@/api/routes/admin/catalog/admin-curation.routes";
+import { adminMetadataRoutes } from "@/api/routes/admin/catalog/admin-metadata.routes";
 import { adminTrickplayRoutes } from "@/api/routes/admin/catalog/admin-trickplay.routes";
 import { adminDatabaseRoutes } from "@/api/routes/admin/database/admin-database.routes";
 import { adminDownloadsRoutes } from "@/api/routes/admin/downloads/admin-downloads.routes";
@@ -34,6 +35,7 @@ export const adminRoutes = new Elysia({
 	.use(adminTrickplayRoutes)
 	.use(adminDownloadsRoutes)
 	.use(adminCurationRoutes)
+	.use(adminMetadataRoutes)
 	.use(adminApiKeysRoutes)
 	.use(adminRegistrationInvitesRoutes)
 	.use(adminLiveSessionsRoutes)

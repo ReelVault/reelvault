@@ -10,7 +10,6 @@ import {
 	AdminStatsSchema,
 	MaintenanceStatusSchema,
 	NotificationWebhookSchema,
-	OperationQueuedResponseSchema,
 	PageResponseSchema,
 	UpdateNotificationWebhookBodySchema,
 } from "@reelvault/sdk/common";
@@ -27,7 +26,6 @@ import { adminResourcesService, RESOURCE_HISTORY_MAX_HOURS } from "@/services/ad
 import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
 import { getMaintenanceStatus } from "@/services/admin/database/maintenance-progress.publisher";
 import { browseFilesystem } from "@/services/admin/filesystem/filesystem.service";
-import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { getWebhookConfig, setWebhookConfig } from "@/services/notifications/delivery/notification-webhook.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -247,26 +245,6 @@ export const adminSystemRoutes = adminShell()
 				operationId: "getAdminAuditExport",
 				summary: "Download the audit entries matching the filters as CSV or JSON Lines, up to 10 000 entries",
 				description: "Download the audit entries matching the filters as CSV or JSON Lines, up to 10 000 entries.",
-			},
-		},
-	)
-	.delete(
-		"/metadata/orphans",
-		async ({ status, actor }) => {
-			const queued = await metadataService.deleteOrphans(actor);
-
-			return status(202, { success: true, operationId: queued.operationId, status: "pending" });
-		},
-		{
-			rateLimit: routeLimit("admin-metadata-orphans-delete", 10),
-			response: {
-				...ROUTE_ERRORS.ADMIN,
-				202: OperationQueuedResponseSchema,
-			},
-			detail: {
-				operationId: "deleteAdminMetadataOrphans",
-				summary: "Queue a sweep that removes orphan metadata records without linked media files",
-				description: "Queue a sweep that removes orphan metadata records without linked media files.",
 			},
 		},
 	)
