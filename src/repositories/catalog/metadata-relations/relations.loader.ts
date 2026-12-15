@@ -1,5 +1,6 @@
 import type { FieldsConfig } from "@reelvault/sdk/common";
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
+import { serializeFullRowDates, toWireImage } from "@/repositories/shared/wire-serialization.utils";
 import { preparedListGenres, preparedListImages, preparedListRatings } from "./batched.reader";
 import { loadJunctionRows, loadRelationRows, shouldLoadRelation } from "./explicit.reader";
 import { preparedDetailRelations, preparedDetailRow } from "./json.reader";
@@ -10,40 +11,28 @@ function sortCastByOrder(data: MetadataRelationData): void {
 	data.cast.sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
-/** A stored timestamp fills the SDK DTO as an ISO string; explicit projections that dropped the column keep the epoch placeholder the field mask then drops. */
-function toIsoTimestamp(value: unknown): string {
-	if (value instanceof Date) return value.toISOString();
-	if (typeof value === "string") return value;
-
-	return new Date(0).toISOString();
-}
-
 function toWireCollection(row: typeof schema.collections.$inferSelect): RelationItem<"collections"> {
-	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+	return serializeFullRowDates(row);
 }
 
 function toWireCompany(row: typeof schema.companies.$inferSelect): RelationItem<"companies"> {
-	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+	return serializeFullRowDates(row);
 }
 
 function toWireGenre(row: typeof schema.genres.$inferSelect): RelationItem<"genres"> {
-	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+	return serializeFullRowDates(row);
 }
 
 function toWireKeyword(row: typeof schema.keywords.$inferSelect): RelationItem<"keywords"> {
-	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+	return serializeFullRowDates(row);
 }
 
 function toWireProvider(row: typeof schema.providers.$inferSelect): RelationItem<"providers"> {
-	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+	return serializeFullRowDates(row);
 }
 
 function toWirePerson(row: typeof schema.people.$inferSelect): NonNullable<RelationItem<"cast">["data"]> {
-	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
-}
-
-function toWireImage(row: typeof schema.images.$inferSelect): NonNullable<RelationItem<"images">["data"]> {
-	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
+	return serializeFullRowDates(row);
 }
 
 /** Runs `attach` for every row whose metadata has relation data; rows for unknown ids are dropped. */

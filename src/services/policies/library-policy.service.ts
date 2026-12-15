@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
-import { isSubpath } from "@/utils/filesystem/path.utils";
+import { longestMatchingRootIndex } from "@/utils/filesystem/path.utils";
 
 const PATTERN_SEPARATOR = /[\n,]/;
 
@@ -37,18 +37,15 @@ function pickPathPolicy<T>(
 	pathValue: (entry: LibraryPathPolicies) => T | null | undefined,
 	libraryValue: (entry: LibraryPathPolicies) => T | null | undefined,
 ): T {
-	const target = resolve(filePath);
-	let bestLength = -1;
-	let best: T | null | undefined;
-	let libraryOverride: T | null | undefined;
-	for (const { entry, root } of resolvedPolicyEntries(entries)) {
-		if (root.length <= bestLength || (target !== root && !isSubpath(target, root))) continue;
-		bestLength = root.length;
-		best = pathValue(entry);
-		libraryOverride = libraryValue(entry);
-	}
+	const resolved = resolvedPolicyEntries(entries);
+	const index = longestMatchingRootIndex(
+		resolved.map(({ root }) => root),
+		resolve(filePath),
+	);
+	const match = index === undefined ? undefined : resolved[index];
+	if (!match) return fallback;
 
-	return best ?? libraryOverride ?? fallback;
+	return pathValue(match.entry) ?? libraryValue(match.entry) ?? fallback;
 }
 
 /**

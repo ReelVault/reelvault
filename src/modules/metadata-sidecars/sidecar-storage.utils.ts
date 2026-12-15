@@ -2,7 +2,7 @@ import { basename, dirname, resolve } from "node:path";
 import type { MetadataStorageMode } from "@reelvault/sdk/common";
 import { readSeasonFolderNumber } from "@/modules/recognition/utils/recognition.utils";
 import { writeFileIfChanged } from "@/utils/filesystem/file.utils";
-import { isSubpath } from "@/utils/filesystem/path.utils";
+import { longestMatchingRootIndex } from "@/utils/filesystem/path.utils";
 import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import type { SidecarStorageLibrary, SidecarWritePolicy } from "./sidecar.types";
 
@@ -14,21 +14,6 @@ export interface PreparedStorageRoots {
 /** Resolves the library roots once per batch — matching runs per media file. */
 export function prepareStorageRoots(library: SidecarStorageLibrary): PreparedStorageRoots {
 	return { paths: library.paths, resolved: library.paths.map((path) => resolve(path.path)) };
-}
-
-/** Index of the longest configured root that equals `target` or is one of its ancestors. */
-function longestMatchingRootIndex(resolvedRoots: readonly string[], target: string): number | undefined {
-	let bestIndex: number | undefined;
-	let bestLength = -1;
-	for (let index = 0; index < resolvedRoots.length; index++) {
-		const resolved = resolvedRoots[index] ?? "";
-		if ((target === resolved || isSubpath(target, resolved)) && resolved.length > bestLength) {
-			bestIndex = index;
-			bestLength = resolved.length;
-		}
-	}
-
-	return bestIndex;
 }
 
 export function resolveMetadataStorageMode(

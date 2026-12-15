@@ -16,6 +16,7 @@ import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { imageRepository } from "@/repositories/images/images.repository";
+import { IMAGE_WIRE_FIELDS, toWireImage } from "@/repositories/shared/wire-serialization.utils";
 import type { ResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
@@ -140,13 +141,13 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 			const image = await imageRepository.findById({
 				primaryId: episode.imageId,
 				fields: parseFields({
-					fields: "id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt",
+					fields: IMAGE_WIRE_FIELDS,
 				}),
 			});
 
 			let data: Image | null = null;
 			if (image) {
-				data = { ...image, createdAt: image.createdAt.toISOString(), updatedAt: image.updatedAt.toISOString() };
+				data = toWireImage(image);
 			}
 
 			return [{ imageType: "thumbnail", data }];
@@ -171,7 +172,7 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 			const image = byId.get(episode.imageId);
 			let data: Image | null = null;
 			if (image) {
-				data = { ...image, createdAt: image.createdAt.toISOString(), updatedAt: image.updatedAt.toISOString() };
+				data = toWireImage(image);
 			}
 
 			artwork.set(episode.id, [{ imageType: "thumbnail", data }]);

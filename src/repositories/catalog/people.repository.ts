@@ -35,6 +35,7 @@ import { buildRelationProjection } from "@/integrations/drizzle-orm/utils/media-
 import { createLocalStableKey, createProviderPersonId, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import type { ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
+import { serializeFullRowDates, serializeRowDates } from "@/repositories/shared/wire-serialization.utils";
 import { toMap } from "@/utils/array/array.utils";
 import type { LocalImage } from "@/utils/images/image-storage.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
@@ -62,37 +63,6 @@ function loadPersonByPrimaryId<F extends string>(
 
 type DbPersonRow = typeof schema.people.$inferSelect;
 
-/** Serializes a full row's timestamps for the SDK DTO. */
-/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
-function toIsoTimestamp(value: unknown): string {
-	if (value instanceof Date) return value.toISOString();
-	if (typeof value === "string") return value;
-
-	return new Date(0).toISOString();
-}
-
-function serializeFullPersonDates<T extends { createdAt: Date; updatedAt: Date }>(
-	row: T,
-): Omit<T, "createdAt" | "updatedAt"> & { createdAt: string; updatedAt: string } {
-	return { ...row, createdAt: toIsoTimestamp(row.createdAt), updatedAt: toIsoTimestamp(row.updatedAt) };
-}
-
-/** Serializes whichever of the row's timestamps the projection kept; absent keys stay absent. */
-function serializePersonDates<T extends Partial<DbPersonRow>>(
-	row: T,
-): Omit<T, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string } {
-	const { createdAt, updatedAt, ...rest } = row;
-
-	const result: Omit<T, "createdAt" | "updatedAt"> & { createdAt?: string; updatedAt?: string } = { ...rest };
-
-	if (createdAt instanceof Date) result.createdAt = createdAt.toISOString();
-	else if (typeof createdAt === "string") result.createdAt = createdAt;
-	if (updatedAt instanceof Date) result.updatedAt = updatedAt.toISOString();
-	else if (typeof updatedAt === "string") result.updatedAt = updatedAt;
-
-	return result;
-}
-
 const overrides = {
 	async findPage<F extends string>(
 		query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & PersonFilters & PersonSorting,
@@ -119,7 +89,7 @@ const overrides = {
 		if (!person) return undefined;
 
 		if (!(includesField(fields, "image") && person.imageId)) {
-			return applyFields<LocalPersonWithRelations, F>({ ...serializeFullPersonDates(person), image: null }, fields);
+			return applyFields<LocalPersonWithRelations, F>({ ...serializeFullRowDates(person), image: null }, fields);
 		}
 
 		return await getPeopleRepository().findByPrimaryId({ primaryId: person.id, fields });
@@ -332,7 +302,7 @@ async function attachImage<F extends string>(
 	}
 
 	return applyFields<LocalPersonWithRelations, F>(
-		{ ...serializeFullPersonDates(person), image: person.imageId ? (images.get(person.imageId) ?? null) : null },
+		{ ...serializeFullRowDates(person), image: person.imageId ? (images.get(person.imageId) ?? null) : null },
 		fields,
 	);
 }
@@ -569,7 +539,7 @@ async function loadPeople<F extends string>({
 
 	if (fields?.fields.length && !includeImageField) {
 		return {
-			rows: pageData.map((item) => applyFieldsToPartialRow<LocalPersonWithRelations, F>(serializePersonDates(item), fields)),
+			rows: pageData.map((item) => applyFieldsToPartialRow<LocalPersonWithRelations, F>(serializeRowDates(item), fields)),
 			hasMore,
 		};
 	}
@@ -577,7 +547,7 @@ async function loadPeople<F extends string>({
 	return {
 		rows: pageData.map((item) =>
 			applyFields<LocalPersonWithRelations, F>(
-				{ ...serializeFullPersonDates(item), image: item.imageId ? (images.get(item.imageId) ?? null) : null },
+				{ ...serializeFullRowDates(item), image: item.imageId ? (images.get(item.imageId) ?? null) : null },
 				fields,
 			),
 		),

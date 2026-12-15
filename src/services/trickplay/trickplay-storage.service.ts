@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import type { TrickplayStorageMode } from "@/config/definitions/trickplay.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
-import { isSubpath } from "@/utils/filesystem/path.utils";
+import { longestMatchingRootIndex } from "@/utils/filesystem/path.utils";
 import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
 
 type LibraryPath = LocalLibraryWithRelations["paths"][number];
@@ -26,15 +26,12 @@ async function resolveTrickplayOverride<T>(
 	const library = await librariesRepository.findWithPaths(libraryId, undefined, { skipStats: true });
 	if (!library) return fallback;
 
-	const target = resolve(filePath);
-	let bestLength = -1;
-	let best: T | null | undefined;
-	for (const libraryPath of library.paths) {
-		const root = resolve(libraryPath.path);
-		if (root.length <= bestLength || (target !== root && !isSubpath(target, root))) continue;
-		bestLength = root.length;
-		best = pathOverride(libraryPath);
-	}
+	const index = longestMatchingRootIndex(
+		library.paths.map((libraryPath) => resolve(libraryPath.path)),
+		resolve(filePath),
+	);
+	const matched = index === undefined ? undefined : library.paths[index];
+	const best = matched ? pathOverride(matched) : undefined;
 
 	return best ?? libraryOverride(library) ?? fallback;
 }
@@ -53,17 +50,13 @@ export async function resolveTrickplayStorageMode(libraryId: string, filePath: s
 export function resolveTrickplayAutoGenerationForLibrary(library: LocalLibraryWithRelations | undefined, filePath: string): boolean {
 	if (!library) return serverConfig.trickplay.autoOnRefresh;
 
-	const target = resolve(filePath);
-	let bestLength = -1;
-	let best: boolean | null | undefined;
-	for (const libraryPath of library.paths) {
-		const root = resolve(libraryPath.path);
-		if (root.length <= bestLength || (target !== root && !isSubpath(target, root))) continue;
-		bestLength = root.length;
-		best = libraryPath.trickplayAutoOnRefresh;
-	}
+	const index = longestMatchingRootIndex(
+		library.paths.map((libraryPath) => resolve(libraryPath.path)),
+		resolve(filePath),
+	);
+	const matched = index === undefined ? undefined : library.paths[index];
 
-	return best ?? library.trickplayAutoOnRefresh ?? serverConfig.trickplay.autoOnRefresh;
+	return matched?.trickplayAutoOnRefresh ?? library.trickplayAutoOnRefresh ?? serverConfig.trickplay.autoOnRefresh;
 }
 
 /** Whether ingest and technical refresh should queue trickplay for this video. */

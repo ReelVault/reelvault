@@ -15,6 +15,7 @@ import { metadataRepository } from "@/repositories/catalog/metadata/metadata.rep
 import { refreshHasPoster } from "@/repositories/catalog/metadata/poster-presence.writer";
 import { peopleRepository } from "@/repositories/catalog/people.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
+import { IMAGE_WIRE_FIELDS } from "@/repositories/shared/wire-serialization.utils";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
@@ -247,7 +248,7 @@ const overrides = {
 	async findManyByIds(imageIds: readonly string[]) {
 		return await images.findByIds({
 			ids: [...new Set(imageIds)],
-			fields: parseFields({ fields: "id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt" }),
+			fields: parseFields({ fields: IMAGE_WIRE_FIELDS }),
 		});
 	},
 

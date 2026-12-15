@@ -115,6 +115,24 @@ export function isSubpath(candidatePath: string, parentDir: string): boolean {
 	return resolvedCandidate.startsWith(prefix);
 }
 
+/**
+ * Index of the longest root that equals `target` or is one of its ancestors; the first root wins a length tie.
+ * Roots and target are compared as given — callers resolve them first when they need resolved paths.
+ */
+export function longestMatchingRootIndex(resolvedRoots: readonly string[], target: string): number | undefined {
+	let bestIndex: number | undefined;
+	let bestLength = -1;
+	for (let index = 0; index < resolvedRoots.length; index++) {
+		const root = resolvedRoots[index] ?? "";
+		if ((target === root || isSubpath(target, root)) && root.length > bestLength) {
+			bestIndex = index;
+			bestLength = root.length;
+		}
+	}
+
+	return bestIndex;
+}
+
 /** Resolves `candidate` under `root`; undefined when the result escapes the root. */
 export function resolveWithin(root: string, candidate: string): string | undefined {
 	const target = resolve(join(root, candidate));

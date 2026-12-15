@@ -11,6 +11,7 @@ import {
 	isNormalizedRelativePath,
 	isSubpath,
 	isVideoFile,
+	longestMatchingRootIndex,
 	normalizePath,
 	resolveConfinedRealPath,
 	resolveWithin,
@@ -264,6 +265,28 @@ describe("resolveWithin", () => {
 	test("resolves a name under the root and refuses parent traversal", () => {
 		expect(resolveWithin("/var/log", "app.log")).toBe("/var/log/app.log");
 		expect(resolveWithin("/var/log", "../etc/passwd")).toBeUndefined();
+	});
+});
+
+describe("longestMatchingRootIndex", () => {
+	test("picks the longest root containing the target over a shorter ancestor", () => {
+		expect(longestMatchingRootIndex(["/media", "/media/movies", "/other"], "/media/movies/film.mkv")).toBe(1);
+	});
+
+	test("matches a root equal to the target", () => {
+		expect(longestMatchingRootIndex(["/media", "/media/movies"], "/media/movies")).toBe(1);
+	});
+
+	test("refuses a sibling that only shares a name prefix with a root", () => {
+		expect(longestMatchingRootIndex(["/media"], "/media2/film.mkv")).toBeUndefined();
+	});
+
+	test("picks the first root when two matching roots tie on length", () => {
+		expect(longestMatchingRootIndex(["/media", "/media"], "/media/film.mkv")).toBe(0);
+	});
+
+	test("returns undefined when no root contains the target", () => {
+		expect(longestMatchingRootIndex(["/media", "/other"], "/elsewhere/film.mkv")).toBeUndefined();
 	});
 });
 

@@ -1,10 +1,11 @@
-import type { FieldsConfig, MediaFile, SelectFields } from "@reelvault/sdk/common";
+import type { FieldsConfig, SelectFields } from "@reelvault/sdk/common";
 import { inArray } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { buildMediaFileProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
+import { toIsoTimestamp, toWireMediaFile } from "@/repositories/shared/wire-serialization.utils";
 import { groupBy } from "@/utils/array/array.utils";
 import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
 import type {
@@ -116,18 +117,6 @@ function excludesAllAugmentedKeys<F extends string>(fields: FieldsConfig<F> | un
 	excludesAugmentedKeys.set(fields, excluded);
 
 	return excluded;
-}
-
-/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
-function toIsoTimestamp(value: unknown): string {
-	if (value instanceof Date) return value.toISOString();
-	if (typeof value === "string") return value;
-
-	return new Date(0).toISOString();
-}
-
-function toWireMediaFile(file: typeof schema.mediaFiles.$inferSelect): MediaFile {
-	return { ...file, createdAt: toIsoTimestamp(file.createdAt), updatedAt: toIsoTimestamp(file.updatedAt) };
 }
 
 /** Administrator scan/storage/provider policy columns; always carried on the internal DTO so routes can nest them under `configuration` and internal readers can rely on them whatever the caller's projection. */

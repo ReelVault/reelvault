@@ -26,6 +26,7 @@ import {
 	parseJsonRelationObject,
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { toIsoTimestamp } from "@/repositories/shared/wire-serialization.utils";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -393,14 +394,6 @@ const videoStreamKeys = Object.keys(videoStreamColumns);
 const audioStreamKeys = Object.keys(audioStreamColumns);
 const subtitleKeys = Object.keys(subtitleColumns);
 const libraryKeys = Object.keys(libraryTableColumns);
-
-/** A stored timestamp fills the SDK DTO as an ISO string; projected rows that dropped the column keep the epoch placeholder the field mask then drops. */
-function toIsoTimestamp(value: unknown): string {
-	if (value instanceof Date) return value.toISOString();
-	if (typeof value === "string") return value;
-
-	return new Date(0).toISOString();
-}
 
 /** The stored file row and its relations fill the SDK media-file DTO: every timestamp serializes to ISO. */
 export interface LocalMediaFileWithRelation extends MediaFileWithRelation, MediaFileConfiguration {

@@ -2,6 +2,7 @@ import type { Image, Season, SeasonFilters, SeasonSorting } from "@reelvault/sdk
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { imageRepository } from "@/repositories/images/images.repository";
+import { IMAGE_WIRE_FIELDS, toWireImage } from "@/repositories/shared/wire-serialization.utils";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { DictionaryReadService } from "./dictionary-crud.service";
@@ -40,13 +41,13 @@ class SeasonsService extends DictionaryReadService<Season, SeasonFilters, Season
 			const image = await imageRepository.findById({
 				primaryId: season.imageId,
 				fields: parseFields({
-					fields: "id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt",
+					fields: IMAGE_WIRE_FIELDS,
 				}),
 			});
 
 			let data: Image | null = null;
 			if (image) {
-				data = { ...image, createdAt: image.createdAt.toISOString(), updatedAt: image.updatedAt.toISOString() };
+				data = toWireImage(image);
 			}
 
 			return [{ imageType: "poster", data }];

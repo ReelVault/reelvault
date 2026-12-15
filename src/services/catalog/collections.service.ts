@@ -12,6 +12,7 @@ import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.par
 import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
 import { loadMetadataPreviews } from "@/repositories/catalog/collections/previews.reader";
 import { imageRepository } from "@/repositories/images/images.repository";
+import { IMAGE_WIRE_FIELDS, toWireImage } from "@/repositories/shared/wire-serialization.utils";
 import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { collectionActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
@@ -22,7 +23,7 @@ import { invalidateCatalogLists } from "./catalog.utils";
 import { DictionaryCrudService } from "./dictionary-crud.service";
 
 const POSTER_IMAGE_FIELDS = parseFields({
-	fields: "id,stableKey,localPath,contentType,width,height,fileSize,optimizationVersion,createdAt,updatedAt",
+	fields: IMAGE_WIRE_FIELDS,
 });
 
 class CollectionsService extends DictionaryCrudService<
@@ -99,7 +100,7 @@ class CollectionsService extends DictionaryCrudService<
 				const image = imagesById.get(poster.imageId);
 				let data: Image | null = null;
 				if (image) {
-					data = { ...image, createdAt: image.createdAt.toISOString(), updatedAt: image.updatedAt.toISOString() };
+					data = toWireImage(image);
 				}
 
 				return { imageType: "poster", data };
