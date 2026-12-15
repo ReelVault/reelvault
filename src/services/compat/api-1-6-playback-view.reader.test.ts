@@ -14,7 +14,7 @@ import {
 	updateMediaFileDuration,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { playbackViewService } from "./playback-view.service";
+import { getApi16PlaybackView } from "./api-1-6-playback-view.reader";
 
 const db = useTestDatabase();
 
@@ -42,7 +42,7 @@ describe("playback view service", () => {
 			dismissedAt: null,
 		});
 
-		const view = await playbackViewService.getPlaybackView(mediaFile.id, "profile-1", undefined, new Set(["progress"]));
+		const view = await getApi16PlaybackView(mediaFile.id, "profile-1", undefined, new Set(["progress"]));
 
 		expect(view.progress).toMatchObject({ mediaFileId: mediaFile.id, position: 600 });
 	});
@@ -63,7 +63,7 @@ describe("playback view service", () => {
 			dismissedAt: null,
 		});
 
-		const view = await playbackViewService.getPlaybackView(mediaFile.id, "profile-1", undefined, new Set(["progress"]));
+		const view = await getApi16PlaybackView(mediaFile.id, "profile-1", undefined, new Set(["progress"]));
 
 		expect(view.progress).toMatchObject({ mediaFileId: mediaFile.id, completed: true });
 	});
@@ -89,7 +89,7 @@ describe("playback view service", () => {
 			{ trickplay: false, downloads: true, cast: false, discovery: false },
 		);
 
-		const view = await playbackViewService.getPlaybackView(mediaFile.id, "profile-1", context, new Set(["progress", "actions"]));
+		const view = await getApi16PlaybackView(mediaFile.id, "profile-1", context, new Set(["progress", "actions"]));
 
 		expect(view.actions).toEqual({
 			play: { allowed: true },
@@ -124,7 +124,7 @@ describe("playback view service", () => {
 		});
 		if (!nextFile) throw new Error("Expected the inserted media file");
 
-		const view = await playbackViewService.getPlaybackView(firstFile.id, "profile-1", undefined, new Set(["nextEpisode"]));
+		const view = await getApi16PlaybackView(firstFile.id, "profile-1", undefined, new Set(["nextEpisode"]));
 
 		expect(view.nextEpisode).toMatchObject({
 			type: "next_episode",
@@ -153,7 +153,7 @@ describe("playback view service: segment decisions", () => {
 		});
 		systemSettingsStore.setRuntimeValue("markers.segmentMode.intro", "ask");
 
-		const view = await playbackViewService.getPlaybackView(mediaFile.id, "profile-1", undefined, new Set(["segments", "segmentModes"]));
+		const view = await getApi16PlaybackView(mediaFile.id, "profile-1", undefined, new Set(["segments", "segmentModes"]));
 
 		expect(view.segmentModes).toMatchObject({
 			intro: "ask",
@@ -176,7 +176,7 @@ describe("playback view service: chapters", () => {
 		]);
 		const stored = await mediaChaptersRepository.findByMediaFileId(mediaFileId);
 
-		const view = await playbackViewService.getPlaybackView(mediaFileId, "profile-1", undefined, new Set(["chapters"]));
+		const view = await getApi16PlaybackView(mediaFileId, "profile-1", undefined, new Set(["chapters"]));
 
 		expect(view.chapters).toEqual(
 			stored.map((row) => ({
@@ -192,7 +192,7 @@ describe("playback view service: chapters", () => {
 	test("omits chapters when the file has none", async () => {
 		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/view-without-chapters.mkv");
 
-		const view = await playbackViewService.getPlaybackView(mediaFileId, "profile-1", undefined, new Set(["chapters"]));
+		const view = await getApi16PlaybackView(mediaFileId, "profile-1", undefined, new Set(["chapters"]));
 
 		expect("chapters" in view).toBe(false);
 	});
@@ -225,7 +225,7 @@ describe("playback view service: media-file versions", () => {
 			dismissedAt: null,
 		});
 
-		const view = await playbackViewService.getPlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
+		const view = await getApi16PlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
 
 		expect(view.progress).toMatchObject({ mediaFileId: secondFile.id, position: 600 });
 	});
@@ -256,7 +256,7 @@ describe("playback view service: media-file versions", () => {
 			dismissedAt: null,
 		});
 
-		const view = await playbackViewService.getPlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
+		const view = await getApi16PlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
 
 		expect(view.progress).toBeNull();
 	});
@@ -302,7 +302,7 @@ describe("playback view service: latest compatible progress", () => {
 			updatedAt: new Date("2026-01-02T00:00:00Z"),
 		});
 
-		const view = await playbackViewService.getPlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
+		const view = await getApi16PlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
 
 		expect(view.progress).toMatchObject({ mediaFileId: secondFile.id, position: 900 });
 	});
@@ -346,7 +346,7 @@ describe("playback view service: latest compatible progress", () => {
 			updatedAt: new Date("2026-01-02T00:00:00Z"),
 		});
 
-		const view = await playbackViewService.getPlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
+		const view = await getApi16PlaybackView(firstFile.id, "profile-1", undefined, new Set(["progress"]));
 
 		expect(view.progress).toMatchObject({ mediaFileId: firstFile.id, position: 100 });
 	});
@@ -374,7 +374,7 @@ describe("playback view stream flags", () => {
 			fps: 24,
 		});
 
-		const view = await playbackViewService.getPlaybackView(mediaFileId, "profile-1", undefined, new Set(["subtitles"]));
+		const view = await getApi16PlaybackView(mediaFileId, "profile-1", undefined, new Set(["subtitles"]));
 
 		expect(view.mediaFile.audioStreams[0]).toMatchObject({ isCommentary: false, isVisualImpaired: true });
 		expect(view.subtitles?.[0]).toMatchObject({ machineTranslated: true, foreignPartsOnly: false, fps: 24 });

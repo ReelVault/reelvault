@@ -25,12 +25,10 @@ import { API_ROUTER_PREFIX } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryResponseSchema, commonModel, FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
-import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/common/route-params.schema";
-import { PlaybackViewWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
+import { SessionIdParams, SessionSegmentParams } from "@/api/schemas/common/route-params.schema";
 import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback/playback-diagnostics.schema";
 import { SwitchPlaybackSessionHeadersSchema } from "@/api/schemas/playback/playback-session.schema";
 import { assertRouteMediaAccess, assertRouteSessionAccess, requireProfileId } from "@/api/utils/access-context.utils";
-import { withEtagResponse } from "@/api/utils/etag.utils";
 import { serveSessionPlaylist, serveSessionSegment } from "@/api/utils/session-stream.utils";
 import { env } from "@/config/env.config";
 import { realtimeService } from "@/modules/realtime/realtime.service";
@@ -41,14 +39,10 @@ import { listMinePlaybackSessions } from "@/modules/streaming/runtime/streaming.
 import { seekService } from "@/modules/streaming/seeking/seek.service";
 import { assertSegmentAccess, assertSessionAccess, assertSessionOwnershipById } from "@/modules/streaming/sessions/session-access.guard";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
-import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { mediaService } from "@/services/media/media-files/media-files.service";
-import { PLAYBACK_VIEW_SECTIONS, playbackViewService } from "@/services/media/playback-view.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { heartbeatService } from "@/services/playback/progress/heartbeat.service";
-import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
-import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
 import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { normalizeHttpUrl, parseOriginUrl } from "@/utils/http/http.utils";
@@ -86,49 +80,6 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.guard({ auth: true })
-	.get(
-		"/view/:mediaFileId",
-		async ({ params, profile, query, request, set, user }) => {
-			// An unknown section name is refused here, before any read runs.
-			const included = parseMetadataIncludes(query.include, new Set(PLAYBACK_VIEW_SECTIONS));
-			const include = new Set(PLAYBACK_VIEW_SECTIONS.filter((section) => included.has(section)));
-
-			return await withEtagResponse(
-				request,
-				set,
-				async () => {
-					await assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId);
-
-					return await playbackViewService.getPlaybackView(
-						params.mediaFileId,
-						profile?.id,
-						toResourceActionContext(user, profile, serverCapabilitiesService.get()),
-						include,
-					);
-				},
-				{
-					// Progress/user-state changes are invalidated per profile by
-					// invalidateProfileResponseBodies() on progress writes.
-					profileId: profile?.id,
-				},
-			);
-		},
-		{
-			params: MediaFileIdParams,
-			query: IncludeQuerySchema,
-			response: {
-				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
-				200: PlaybackViewWithTechnicalStreamsSchema,
-			},
-			deduplicate: {},
-			detail: {
-				operationId: "getPlaybackSessionsView",
-				summary: "Initial payload for starting playback",
-				description:
-					"Initial payload for starting playback. The core — the media file, its title and the effective preferences — is always returned; `include` adds the named sections (episode, markers, subtitles, progress, nextEpisode, actions, chapters, subtitleDelayMs, segments, segmentModes). An unknown section name answers 400 `validation.invalid_include`.",
-			},
-		},
-	)
 	.post(
 		"/",
 		async ({ body, headers, request, status, user, profile, session: authSession, apiKey }) => {

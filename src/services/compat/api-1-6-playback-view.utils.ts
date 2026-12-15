@@ -1,7 +1,7 @@
-import type { PlaybackViewResponse } from "@reelvault/sdk/common";
+import type { Api16PlaybackViewResponse } from "./api-1-6-playback-view.schema";
 
-type EffectivePlaybackPreferences = PlaybackViewResponse["effectivePreferences"];
-type SavedProgress = NonNullable<PlaybackViewResponse["progress"]>;
+type EffectivePlaybackPreferences = Api16PlaybackViewResponse["effectivePreferences"];
+type SavedProgress = NonNullable<Api16PlaybackViewResponse["progress"]>;
 
 /**
  * First saved progress that fits the file being opened. A position saved against

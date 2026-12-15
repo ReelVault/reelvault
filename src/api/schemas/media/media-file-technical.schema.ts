@@ -4,7 +4,6 @@ import {
 	MediaFileListItemSchema,
 	MediaFileVideoStreamSchema,
 	MediaFileWithRelationSchema,
-	PlaybackViewResponseSchema,
 	SubtitleEntitySchema,
 	SubtitleSchema,
 } from "@reelvault/sdk/common";
@@ -39,11 +38,4 @@ export const MediaFileListItemWithTechnicalStreamsSchema = t.Object({
 	videoStreams: t.Optional(t.Array(MediaFileVideoStreamSchema)),
 	audioStreams: t.Optional(t.Array(MediaFileAudioStreamSchema)),
 	subtitles: t.Optional(t.Array(subtitleEntityWithFlags)),
-});
-
-/** The player's initial payload: full file rows plus the server-only subtitle flags. */
-export const PlaybackViewWithTechnicalStreamsSchema = t.Object({
-	...PlaybackViewResponseSchema.properties,
-	mediaFile: mediaFileWithTechnicalStreams,
-	subtitles: t.Optional(t.Array(SubtitleWithFlagsSchema)),
 });

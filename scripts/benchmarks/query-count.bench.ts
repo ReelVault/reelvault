@@ -42,7 +42,7 @@ const { watchedHistoryRepository } = await import("@/repositories/users/watched-
 const { workerOperationRepository } = await import("@/repositories/workers/worker-operation/worker-operation.repository");
 const { sessionsRepository } = await import("@/repositories/auth/sessions.repository");
 const { adminAuditRepository } = await import("@/repositories/admin/admin-audit.repository");
-const { playbackViewService } = await import("@/services/media/playback-view.service");
+const { getApi16PlaybackView } = await import("@/services/compat/api-1-6-playback-view.reader");
 const { SidecarMetadataStorageService } = await import("@/modules/metadata-sidecars/sidecar-metadata-storage.service");
 const { playbackProgressService } = await import("@/services/playback/progress/playback-progress.service");
 const { listFindings } = await import("@/services/admin/curation/curation.service");
@@ -624,9 +624,9 @@ function playbackOperationCases(sidecar: SidecarFixture): OperationCase[] {
 			// the overview carries its media+progress, seasons+episodes and the
 			// next-episode resolution in one; the preferences read remains — so
 			// 3 statements.
-			name: "playbackViewService.getPlaybackView (episode → next)",
+			name: "getApi16PlaybackView (episode → next)",
 			target: 3,
-			run: () => playbackViewService.getPlaybackView("mf-episode-0-0-0", PROFILE_ID),
+			run: () => getApi16PlaybackView("mf-episode-0-0-0", PROFILE_ID),
 		},
 		{
 			name: "sidecarMetadataStorage.saveLibraryMedia (20 episode files)",

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { apiRouter } from "@/api/routes/api.routes";
+import { createLegacyApiRoutes } from "@/api/routes/compat/api-1-6.routes";
 
 /**
  * The route table as a contract: every path resolves to one handler, and every endpoint the
@@ -26,6 +27,14 @@ function isRoute(value: unknown): value is Route {
 }
 
 const routes: Route[] = Object.values(apiRouter.routes).filter((route) => isRoute(route));
+/**
+ * The 1.6 compatibility routes mounted beside the current router. An endpoint a released SDK
+ * still calls may be answered there while its client migrates; the current router keeps its
+ * own contract.
+ */
+const legacyRoutes: Route[] = Object.values(createLegacyApiRoutes(async () => new Response("unused", { status: 500 })).routes).filter(
+	(route) => isRoute(route),
+);
 
 function segments(path: string): string[] {
 	return path.split("/").filter(Boolean);
@@ -89,8 +98,9 @@ describe("route table", () => {
 
 	test("serves every endpoint the published SDK client calls", () => {
 		const endpoints = sdkEndpoints();
+		const servedRoutes = [...routes, ...legacyRoutes];
 		const missing = endpoints
-			.filter((endpoint) => !routes.some((route) => route.method === endpoint.method && sameShape(route.path, endpoint.path)))
+			.filter((endpoint) => !servedRoutes.some((route) => route.method === endpoint.method && sameShape(route.path, endpoint.path)))
 			.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
 		// @reelvault/sdk calls 414 endpoints: 406 before the cast URL call, the playlist and

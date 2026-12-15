@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { PlaybackViewResponse } from "@reelvault/sdk/common";
-import { resolveEffectivePlaybackPreferences, selectCompatibleProgress } from "./playback-view.utils";
+import type { Api16PlaybackViewResponse } from "./api-1-6-playback-view.schema";
+import { resolveEffectivePlaybackPreferences, selectCompatibleProgress } from "./api-1-6-playback-view.utils";
 
-function savedProgress(mediaFileId: string, duration: number): NonNullable<PlaybackViewResponse["progress"]> {
+function savedProgress(mediaFileId: string, duration: number): NonNullable<Api16PlaybackViewResponse["progress"]> {
 	return {
 		mediaFileId,
 		position: 600,

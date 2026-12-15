@@ -43,6 +43,7 @@ for (const rewrite of [
 }
 served.add("GET /bootstrap");
 served.add("GET /metadata/:p/details-view");
+served.add("GET /playback-sessions/view/:p");
 
 test("the compat table answers the 1.6 library scan-progress and health reads the 1.7 includes replaced", () => {
 	const compatServed = new Set<string>();

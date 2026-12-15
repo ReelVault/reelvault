@@ -1,8 +1,11 @@
+import { IncludeQuerySchema } from "@reelvault/sdk/common";
 import Elysia, { t } from "elysia";
-import { markCompatSessionReuse, peekResolvedSession } from "@/api/middleware/auth/auth.middleware";
+import { markCompatSessionReuse, peekResolvedSession, requireUser } from "@/api/middleware/auth/auth.middleware";
 import { markCompatRateLimitReuse } from "@/api/middleware/http/rate-limit.middleware";
 import { FieldsSchema } from "@/api/schemas/common/common.schema";
+import { MediaFileIdParams } from "@/api/schemas/common/route-params.schema";
 import { withEtagResponse } from "@/api/utils/etag.utils";
+import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import {
 	type DetailsViewCaller,
@@ -11,7 +14,10 @@ import {
 	getApi16DetailsView,
 } from "@/services/compat/api-1-6-details.reader";
 import { API_1_6_DETAILS_VIEW_SECTIONS, type Api16DetailsViewQuery } from "@/services/compat/api-1-6-details.schema";
-import { assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
+import { getApi16PlaybackView } from "@/services/compat/api-1-6-playback-view.reader";
+import { API_1_6_PLAYBACK_VIEW_SECTIONS, type Api16PlaybackViewQuery } from "@/services/compat/api-1-6-playback-view.schema";
+import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { assertMediaFileVisibleToProfile, assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
 import { OuterBodyRequiredError } from "./api-1-6.errors";
 import {
 	type Composed,
@@ -37,6 +43,7 @@ import { SYSTEM_REWRITES } from "./api-1-6-system.definitions";
 import { TITLE_REWRITES } from "./api-1-6-title.definitions";
 
 const DETAILS_VIEW_SECTION_NAMES: ReadonlySet<string> = new Set(API_1_6_DETAILS_VIEW_SECTIONS);
+const PLAYBACK_VIEW_SECTION_NAMES: ReadonlySet<string> = new Set(API_1_6_PLAYBACK_VIEW_SECTIONS);
 // `include` stays a plain string (or strings) here: the section names are checked in the handler
 // with `parseMetadataIncludes`, so an unknown name answers `validation.invalid_include` like the
 // title routes, not a schema `validation.invalid_request`.
@@ -109,6 +116,56 @@ async function rewriteTarget(rewrite: Rewrite, request: Request, params: Record<
 	}
 
 	return { target, outer, upload };
+}
+
+/** `GET /playback-sessions/view/:mediaFileId`, kept reachable for 1.6 clients only. */
+function registerPlaybackViewRoute(app: Elysia<"/v1">): void {
+	app.get(
+		"/playback-sessions/view/:mediaFileId",
+		async ({ params, query, request, set }) => {
+			reportUse("GET /v1/playback-sessions/view/:mediaFileId");
+			const resolved = peekResolvedSession(request);
+			const user = resolved?.user ?? null;
+			requireUser(user);
+			const profile = resolved?.profile ?? undefined;
+
+			// An unknown section name is refused here, before any read runs.
+			const included = parseMetadataIncludes(query.include, PLAYBACK_VIEW_SECTION_NAMES);
+			const legacyQuery: Api16PlaybackViewQuery = {
+				include: API_1_6_PLAYBACK_VIEW_SECTIONS.filter((section) => included.has(section)),
+			};
+			const include = new Set(legacyQuery.include);
+
+			const answer = await withEtagResponse(
+				request,
+				set,
+				async () => {
+					await assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId);
+
+					return await getApi16PlaybackView(
+						params.mediaFileId,
+						profile?.id,
+						toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+						include,
+					);
+				},
+				{
+					// Progress/user-state changes are invalidated per profile by
+					// invalidateProfileResponseBodies() on progress writes.
+					profileId: profile?.id,
+				},
+			);
+
+			return withDeprecation(answer);
+		},
+		{
+			params: MediaFileIdParams,
+			query: IncludeQuerySchema,
+			deduplicate: {},
+			parse: "none",
+			detail: { hide: true },
+		},
+	);
 }
 
 /**
@@ -188,6 +245,7 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 		},
 		{ query: LegacyDetailsViewQuerySchema, parse: "none", detail: { hide: true } },
 	);
+	registerPlaybackViewRoute(app);
 	for (const rewrite of [
 		...ACCOUNT_REWRITES,
 		...CONTENT_REWRITES,

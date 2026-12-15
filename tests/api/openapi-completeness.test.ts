@@ -300,4 +300,11 @@ describe("published OpenAPI document", () => {
 
 		expect(document).toEqual(snapshot);
 	});
+
+	test("the published document does not advertise the legacy 1.6 playback view", async () => {
+		const document = await publishedDocument();
+		const legacyPaths = Object.keys(document.paths ?? {}).filter((path) => path.startsWith("/v1/playback-sessions/view"));
+
+		expect(legacyPaths).toEqual([]);
+	});
 });

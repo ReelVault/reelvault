@@ -99,7 +99,7 @@ const Api16MetadataRatingSchema = Type.Object({
 	url: NullableString,
 });
 
-const Api16MetadataSchema = Type.Object({
+export const Api16MetadataSchema = Type.Object({
 	id: Type.String(),
 	title: Type.String(),
 	originalTitle: NullableString,
@@ -153,7 +153,7 @@ const Api16MetadataWithRelationSchema = Type.Composite([
 ]);
 export type Api16MetadataWithRelation = Static<typeof Api16MetadataWithRelationSchema>;
 
-const Api16MediaFileSchema = Type.Object({
+export const Api16MediaFileSchema = Type.Object({
 	id: Type.String(),
 	libraryId: Type.String(),
 	metadataId: Type.String(),
@@ -175,7 +175,7 @@ const Api16MediaFileSchema = Type.Object({
 });
 export type Api16MediaFile = Static<typeof Api16MediaFileSchema>;
 
-const Api16EpisodeWithRelationsSchema = Type.Object({
+export const Api16EpisodeWithRelationsSchema = Type.Object({
 	id: Type.String(),
 	stableKey: Type.String(),
 	seasonId: Type.String(),
@@ -207,7 +207,7 @@ const Api16SeasonWithEpisodesSchema = Type.Object({
 });
 export type Api16SeasonWithEpisodes = Static<typeof Api16SeasonWithEpisodesSchema>;
 
-const Api16PlaybackProgressItemSchema = Type.Object({
+export const Api16PlaybackProgressItemSchema = Type.Object({
 	mediaFileId: Type.String(),
 	position: Type.Number(),
 	duration: Type.Number(),
@@ -232,7 +232,7 @@ const Api16MetadataPlaybackProgressSchema = Type.Object({
 });
 export type Api16MetadataPlaybackProgress = Static<typeof Api16MetadataPlaybackProgressSchema>;
 
-const Api16SmartPlaySuggestionSchema = Type.Object({
+export const Api16SmartPlaySuggestionSchema = Type.Object({
 	type: Type.Union([Type.Literal("continue"), Type.Literal("next_episode"), Type.Literal("new")]),
 	mediaFileId: Type.String(),
 	audioStreamIndex: Type.Optional(Type.Union([Type.Integer(), Type.Null(), Type.Undefined()])),
@@ -266,7 +266,7 @@ const Api16ActionDecisionSchema = Type.Union([
 ]);
 export type Api16ActionDecision = Static<typeof Api16ActionDecisionSchema>;
 
-const Api16CodedResourceActionsSchema = Type.Object({
+export const Api16CodedResourceActionsSchema = Type.Object({
 	play: Type.Optional(Api16CodedActionDecisionSchema),
 	download: Type.Optional(Api16CodedActionDecisionSchema),
 	edit: Type.Optional(Api16CodedActionDecisionSchema),

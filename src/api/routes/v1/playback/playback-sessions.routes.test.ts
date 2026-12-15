@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { verifyCastLink } from "@/modules/streaming/cast/cast-token.utils";
 import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
 import { playlistService } from "@/modules/streaming/playlist/playlist.service";
@@ -15,9 +13,9 @@ import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
-import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../../tests/helpers/media.fixture";
+import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
-import { insertMediaMarkers, updateMediaFileDuration } from "../../../../../tests/helpers/rows.fixture";
+import { updateMediaFileDuration } from "../../../../../tests/helpers/rows.fixture";
 import { useStreamRouteFixtures } from "../../../../../tests/helpers/stream-route.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
@@ -273,91 +271,6 @@ test("serves the init segment with the mp4 content type", async () => {
 	expect(await response.text()).toBe("init-bytes");
 });
 
-test("the playback view's episode section carries its media files", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	const { episodeId } = await insertSeriesEpisode(client(), null);
-	const [file] = await client()
-		.select({ id: schema.mediaFiles.id })
-		.from(schema.mediaFiles)
-		.where(eq(schema.mediaFiles.episodeId, episodeId));
-	if (file === undefined) throw new Error("Expected the episode's media file");
-
-	const response = await app.handle(
-		new Request(`http://localhost/playback-sessions/view/${file.id}?include=episode`, {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
-	const body = (await response.json()) as { episode?: { id: string; mediaFiles?: Array<{ id: string }> } };
-
-	expect(response.status).toBe(200);
-	expect(body.episode?.id).toBe(episodeId);
-	expect(body.episode?.mediaFiles?.map((media) => media.id)).toEqual([file.id]);
-});
-
-test("the playback view response carries segment modes and decisions", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	const mediaFileId = await insertMovieMediaFile(client(), "/movie-with-intro.mkv");
-	await insertMediaMarkers(client(), {
-		id: "marker-intro",
-		mediaFileId,
-		type: "intro",
-		startSeconds: 0,
-		endSeconds: 30,
-		source: "manual",
-	});
-	systemSettingsStore.setRuntimeValue("markers.segmentMode.intro", "ask");
-
-	const response = await app.handle(
-		new Request(`http://localhost/playback-sessions/view/${mediaFileId}?include=segments,segmentModes`, {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
-
-	expect(response.status).toBe(200);
-	const body = (await response.json()) as { segmentModes: Record<string, string>; segments: Array<Record<string, unknown>> };
-	expect(body.segmentModes.intro).toBe("ask");
-	expect(body.segments).toEqual([{ markerId: "marker-intro", type: "intro", mode: "ask", autoSkip: false, offer: true }]);
-});
-
-test("the playback view response carries the selected file's chapters", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	const mediaFileId = await insertMovieMediaFile(client(), "/movie-with-chapters.mkv");
-	await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, [{ title: "Opening", startSeconds: 0, endSeconds: 90, index: 0 }]);
-
-	const response = await app.handle(
-		new Request(`http://localhost/playback-sessions/view/${mediaFileId}?include=chapters`, {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
-
-	expect(response.status).toBe(200);
-	const body = (await response.json()) as { chapters: Array<Record<string, unknown>> };
-	expect(body.chapters).toEqual([
-		{
-			id: (await mediaChaptersRepository.findByMediaFileId(mediaFileId))[0]?.id,
-			title: "Opening",
-			startSeconds: 0,
-			endSeconds: 90,
-			index: 0,
-		},
-	]);
-});
-
-test("the playback view response has no chapters field when the file has none", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	const mediaFileId = await insertMovieMediaFile(client(), "/movie-without-chapters.mkv");
-
-	const response = await app.handle(
-		new Request(`http://localhost/playback-sessions/view/${mediaFileId}?include=chapters`, {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
-
-	expect(response.status).toBe(200);
-	const body = (await response.json()) as Record<string, unknown>;
-	expect("chapters" in body).toBe(false);
-});
-
 function stubCreatedSession(): MethodStub {
 	const created = stubMethod(sessionLifecycleService, "createPlaybackSession", () =>
 		Promise.resolve({
@@ -459,85 +372,6 @@ test("playback session creation rejects a missing idempotency key", async () => 
 
 	expect(response.status).toBe(400);
 	expect(((await response.json()) as { code: string }).code).toBe("validation.invalid_request");
-});
-
-test("the playback view carries the effective subtitle delay", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	const mediaFileId = await insertMovieMediaFile(client(), "/movie-delay.mkv");
-	await subtitleDelayService.setSeries("movie-1", -2_500, "profile-1");
-
-	const response = await app.handle(
-		new Request(`http://localhost/playback-sessions/view/${mediaFileId}?include=subtitleDelayMs`, {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
-
-	expect(response.status).toBe(200);
-	expect(((await response.json()) as { subtitleDelayMs: number }).subtitleDelayMs).toBe(-2_500);
-});
-
-test("the playback view without include answers only the file, its title and the effective preferences", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	const mediaFileId = await insertMovieMediaFile(client(), "/movie-view-core.mkv");
-	await insertMediaMarkers(client(), {
-		id: "marker-core",
-		mediaFileId,
-		type: "intro",
-		startSeconds: 0,
-		endSeconds: 30,
-		source: "manual",
-	});
-
-	const response = await app.handle(
-		new Request(`http://localhost/playback-sessions/view/${mediaFileId}`, {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
-
-	expect(response.status).toBe(200);
-	const body = (await response.json()) as Record<string, unknown>;
-	expect(Object.keys(body).toSorted()).toEqual(["effectivePreferences", "mediaFile", "metadata"]);
-});
-
-test("the playback view with include=markers,subtitles adds exactly those sections", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	const mediaFileId = await insertMovieMediaFile(client(), "/movie-view-included.mkv");
-	await insertMediaMarkers(client(), {
-		id: "marker-included",
-		mediaFileId,
-		type: "intro",
-		startSeconds: 0,
-		endSeconds: 30,
-		source: "manual",
-	});
-
-	const response = await app.handle(
-		new Request(`http://localhost/playback-sessions/view/${mediaFileId}?include=markers,subtitles`, {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
-
-	expect(response.status).toBe(200);
-	const body = (await response.json()) as { markers: Array<Record<string, unknown>>; subtitles: unknown[] };
-	expect(Object.keys(body).toSorted()).toEqual(["effectivePreferences", "markers", "mediaFile", "metadata", "subtitles"]);
-	expect(body.markers.map((marker) => [marker.id, marker.type, marker.startSeconds, marker.endSeconds, marker.source])).toEqual([
-		["marker-included", "intro", 0, 30, "manual"],
-	]);
-	expect(body.subtitles).toEqual([]);
-});
-
-test("the playback view refuses an unknown include section", async () => {
-	stubs.push(stubSignedInSession("user-1"));
-	const mediaFileId = await insertMovieMediaFile(client(), "/movie-view-unknown-include.mkv");
-
-	const response = await app.handle(
-		new Request(`http://localhost/playback-sessions/view/${mediaFileId}?include=bogus`, {
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
-		}),
-	);
-
-	expect(response.status).toBe(400);
-	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
 });
 
 test("playback session creation carries the effective subtitle delay", async () => {
