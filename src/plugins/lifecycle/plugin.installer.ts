@@ -92,9 +92,9 @@ export class PluginInstaller {
 	private readonly pluginsDirectory: string;
 	private readonly lockfileStore: PluginLockfileStore;
 
-	constructor(pluginsDirectory: string) {
+	constructor(pluginsDirectory: string, lockfileStore: PluginLockfileStore = new PluginLockfileStore(pluginsDirectory)) {
 		this.pluginsDirectory = pluginsDirectory;
-		this.lockfileStore = new PluginLockfileStore(pluginsDirectory);
+		this.lockfileStore = lockfileStore;
 	}
 
 	async install(sourceDirectory: string, options: InstallOptions = {}): Promise<InstallResult> {

@@ -2,6 +2,7 @@ import type { InstallCatalogPluginResponse, PluginConfigDetails } from "@reelvau
 import type { PluginManifest, PluginRuntime, PluginStatus, SubtitleProvider, SubtitleProviderStatus } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import type { PluginScopeRuntimeContributions } from "@/plugins/lifecycle/host/plugin.scope";
+import { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
 import { PluginConfig } from "@/plugins/lifecycle/plugin.config";
 import { PluginInstaller } from "@/plugins/lifecycle/plugin.installer";
 import { PluginLoader } from "@/plugins/lifecycle/plugin.loader";
@@ -23,16 +24,18 @@ import { installFromDirectory } from "./upgrade.service";
 export class PluginManager {
 	private readonly state: PluginManagerState;
 
-	constructor() {
+	constructor(lockfileStore: PluginLockfileStore = new PluginLockfileStore(serverConfig.paths.plugins)) {
 		const config = new PluginConfig();
 		const registry = pluginRegistry;
-		const loader = new PluginLoader(config, registry);
+		const pluginsDirectory = serverConfig.paths.plugins;
+		const loader = new PluginLoader(config, registry, pluginsDirectory, lockfileStore);
 		this.state = {
 			logger: createLogger("PluginManager"),
 			config,
 			registry,
 			loader,
-			installer: new PluginInstaller(serverConfig.paths.plugins),
+			installer: new PluginInstaller(pluginsDirectory, lockfileStore),
+			lockfileStore,
 			lifecycleMutex: new KeyedMutex(),
 			disabledStatuses: new Map<string, PluginStatus>(),
 			integrityIssues: new Set<string>(),

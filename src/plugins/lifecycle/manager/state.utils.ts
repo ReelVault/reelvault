@@ -1,4 +1,5 @@
 import type { PluginStatus } from "@reelvault/sdk/plugin";
+import type { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
 import type { PluginConfig } from "@/plugins/lifecycle/plugin.config";
 import type { PluginInstaller } from "@/plugins/lifecycle/plugin.installer";
 import type { PluginLoader } from "@/plugins/lifecycle/plugin.loader";
@@ -19,6 +20,8 @@ export interface PluginManagerState {
 	readonly registry: PluginRegistry;
 	readonly loader: PluginLoader;
 	readonly installer: PluginInstaller;
+	/** The one lockfile store shared by loader and installer, so neither serves a stale cached read after the other writes. */
+	readonly lockfileStore: PluginLockfileStore;
 	/** Serialises lifecycle mutations (install/reload/enable/uninstall) across admin requests. */
 	readonly lifecycleMutex: KeyedMutex;
 	/** Installed but unloaded plugins — the registry only tracks loaded ones, so the disabled state lives here. */

@@ -60,15 +60,20 @@ export class PluginLoader {
 	private readonly runtimeRoot: string;
 	private readonly directoryIndex = new PluginDirectoryIndex();
 	private readonly pluginScopes = new Map<string, PluginScope>();
-	/** One lockfile store: a new one per lookup re-read the file from disk. */
+	/** The manager composition's lockfile store, shared with the installer: a write there clears the shared cache, so this loader never serves a size/mtime-colliding stale read. */
 	private readonly lockfileStore: PluginLockfileStore;
 
-	constructor(config: PluginConfig, registry: PluginRegistry, pluginsDirectory = serverConfig.paths.plugins) {
+	constructor(
+		config: PluginConfig,
+		registry: PluginRegistry,
+		pluginsDirectory = serverConfig.paths.plugins,
+		lockfileStore: PluginLockfileStore = new PluginLockfileStore(pluginsDirectory),
+	) {
 		this.config = config;
 		this.registry = registry;
 		this.pluginsDirectory = pluginsDirectory;
 		this.runtimeRoot = pluginRuntimeRoot(pluginsDirectory);
-		this.lockfileStore = new PluginLockfileStore(pluginsDirectory);
+		this.lockfileStore = lockfileStore;
 		this.batches = new PluginLoadBatches({
 			pluginsDirectory,
 			registry,

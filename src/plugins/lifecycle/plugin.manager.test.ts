@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
@@ -9,6 +9,7 @@ import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { PluginLockfileStore } from "./installer/lockfile.store";
 import { PluginManager } from "./manager/plugin-manager.service";
 import { type PluginManagerState, runLifecycle } from "./manager/state.utils";
 import { PluginConfig } from "./plugin.config";
@@ -712,15 +713,48 @@ describe("PluginManager contributions", () => {
 	});
 });
 
+describe("PluginManager lockfile store", () => {
+	test("loader and installer share one lockfile store, so a same-size rewrite at the cached mtime is seen at once", async () => {
+		const lockfileStore = new PluginLockfileStore(serverConfig.paths.plugins);
+		const manager = new PluginManager(lockfileStore);
+		const pluginId = "org.reelvault.shared-store";
+		await manager.installFromDirectory(await writePackage(pluginId, "1.0.0"), { source: "test" });
+		await manager.unload(pluginId);
+
+		// A whole-second mtime survives the restore below exactly, so size+mtime match the primed cache.
+		const lockfilePath = join(serverConfig.paths.plugins, "plugins.lock.json");
+		const fixedMtime = new Date("2026-01-01T00:00:00.000Z");
+		await utimes(lockfilePath, fixedMtime, fixedMtime);
+		expect(await manager.getPluginDirectoryName(pluginId)).toBe(pluginId);
+		expect((await manager.getInstalledRecords())[0]?.record.directory).toBe(pluginId);
+
+		const relocatedDirectory = "org.reelvault.relocatedir1";
+		await cp(join(serverConfig.paths.plugins, pluginId), join(serverConfig.paths.plugins, relocatedDirectory), { recursive: true });
+		const lockfile = await lockfileStore.read();
+		const record = lockfile.plugins[pluginId];
+		if (!record) throw new Error("fixture record missing");
+		record.directory = relocatedDirectory;
+		await lockfileStore.write(lockfile);
+		await utimes(lockfilePath, fixedMtime, fixedMtime);
+
+		expect(await manager.getPluginDirectoryName(pluginId)).toBe(relocatedDirectory);
+		const records = await manager.getInstalledRecords();
+		expect(records).toHaveLength(1);
+		expect(records[0]?.record.directory).toBe(relocatedDirectory);
+	});
+});
+
 describe("plugin lifecycle guard", () => {
 	test("a timed-out operation reports its code and blocks later lifecycle work", async () => {
 		const config = new PluginConfig();
+		const lockfileStore = new PluginLockfileStore(serverConfig.paths.plugins);
 		const state: PluginManagerState = {
 			logger: createLogger("PluginManagerTest"),
 			config,
 			registry: pluginRegistry,
-			loader: new PluginLoader(config, pluginRegistry),
-			installer: new PluginInstaller(serverConfig.paths.plugins),
+			loader: new PluginLoader(config, pluginRegistry, serverConfig.paths.plugins, lockfileStore),
+			installer: new PluginInstaller(serverConfig.paths.plugins, lockfileStore),
+			lockfileStore,
 			lifecycleMutex: new KeyedMutex(),
 			disabledStatuses: new Map(),
 			integrityIssues: new Set(),
