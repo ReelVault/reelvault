@@ -1,10 +1,8 @@
 import type { TaskTrigger } from "@reelvault/sdk/common";
-import { computePluginJobRetryDelay, validateCronExpression } from "@reelvault/sdk/plugin";
+import { validateCronExpression } from "@reelvault/sdk/plugin";
 import { MINUTE } from "@/config/server/server.constants";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
-
-export const getRetryDelay = computePluginJobRetryDelay;
 
 type CompiledCronField = (value: number) => boolean;
 /** Cron expressions come from worker definitions and persisted triggers — bound the compiled cache. */

@@ -1,3 +1,4 @@
+import { PLUGIN_MAX_STORAGE_KEYS } from "@reelvault/sdk/common";
 import { pluginStorageData } from "@/services/plugins/plugin-data.service";
 import {
 	assertPluginStorageQuota,
@@ -9,9 +10,6 @@ import { KeyedMutex } from "@/utils/async/concurrency.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { assertStorageKey, serializeStorageValue } from "./plugin.storage.validator";
-
-/** Hard cap on keys returned by `list` so a plugin cannot pull an unbounded result set into memory. */
-const MAX_STORAGE_KEYS = 10_000;
 
 function utf8ByteLength(value: string): number {
 	return Buffer.byteLength(value, "utf8");
@@ -81,7 +79,7 @@ class PluginStorageService {
 	async list(pluginId: string, prefix?: string): Promise<string[]> {
 		// The prefix filter and the cap belong in the query: a plugin with a large
 		// store used to materialize every key to hand back the first page of them.
-		const keys = await pluginStorageData.findKeysByPlugin(pluginId, { prefix, limit: MAX_STORAGE_KEYS });
+		const keys = await pluginStorageData.findKeysByPlugin(pluginId, { prefix, limit: PLUGIN_MAX_STORAGE_KEYS });
 
 		return keys;
 	}

@@ -1,4 +1,5 @@
 import type { WorkerDefinition, WorkerHandlerContext } from "@reelvault/sdk/common";
+import { computePluginJobRetryDelay } from "@reelvault/sdk/plugin";
 import { MINUTE } from "@/config/server/server.constants";
 import { workerConfig } from "@/config/server/workers.config";
 import { RESTART_CAPPED_WORKER_IDS } from "@/config/worker-ids.utils";
@@ -14,7 +15,6 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { unprimeCancelledMetadataRefreshes } from "@/workers/utils/metadata-refresh-cancel.utils";
 import { buildAbandonedWorkerFailureDetails, buildWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
-import { getRetryDelay } from "@/workers/utils/worker-policy.utils";
 import { WorkerTerminalBatcher } from "./worker-terminal.writer";
 
 interface ActiveExecution {
@@ -282,7 +282,7 @@ export class WorkerExecutionPoolService {
 			// A requeue is a terminal-kind boundary: earlier completions of this
 			// operation must not share a transaction with it.
 			await this.terminalBatcher.flush(item.operationId ?? undefined);
-			const delayMs = getRetryDelay({
+			const delayMs = computePluginJobRetryDelay({
 				attempts: item.attempts,
 				backoffType: item.backoffType,
 				backoffDelayMs: item.backoffDelayMs,

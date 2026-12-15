@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PLUGIN_MAX_STORAGE_KEYS } from "@reelvault/sdk/common";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginStorageData } from "@/services/plugins/plugin-data.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -104,10 +105,11 @@ describe("plugin storage", () => {
 		expect(rows).toEqual([{ key: "first", value: '"12345"' }]);
 	});
 
-	test("caps the returned keys at ten thousand", async () => {
+	test("caps the returned keys at the SDK storage-key limit", async () => {
 		const client = db.client();
-		for (let start = 0; start < 10_001; start += 500) {
-			const count = Math.min(500, 10_001 - start);
+		const storedKeys = PLUGIN_MAX_STORAGE_KEYS + 1;
+		for (let start = 0; start < storedKeys; start += 500) {
+			const count = Math.min(500, storedKeys - start);
 			await client.insert(schema.pluginStorage).values(
 				Array.from({ length: count }, (_, index) => ({
 					pluginId: "org.reelvault.bulk",
@@ -119,7 +121,7 @@ describe("plugin storage", () => {
 
 		const keys = await pluginStorageService.list("org.reelvault.bulk");
 
-		expect(keys).toHaveLength(10_000);
+		expect(keys).toHaveLength(PLUGIN_MAX_STORAGE_KEYS);
 	});
 });
 

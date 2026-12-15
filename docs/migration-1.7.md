@@ -1,6 +1,6 @@
 # Route migration 1.6 to 1.7
 
-**Status:** implemented in 1.7.0 on branch `api-1.7` (server, SDK, website and app). Release 1.7.0 ships the new route table, and the server keeps 1.6 clients working through the compat layer described under "Compatibility with 1.6 clients" (1.8.0 likewise keeps 1.6). Two routes keep the 1.6 shape on purpose; they are listed under "Documented exceptions". Rules and reasons: `docs/api-design.md`.
+**Status:** implemented in 1.7.0 (server, SDK, website and app). Release 1.7.0 ships the new route table, and the server keeps 1.6 clients working through the compat layer described under "Compatibility with 1.6 clients" (1.8.0 likewise keeps 1.6). Two routes keep the 1.6 shape on purpose; they are listed under "Documented exceptions". Rules and reasons: `docs/api-design.md`.
 
 **Deferred to 1.8.0 (not in 1.7.0):** `GET /me/playback-limits` and `GET /media-files/:id/segments` do not exist in 1.7.0. They are planned additions for 1.8.0 and are not claimed as NEW 1.7.0 routes below.
 
@@ -112,7 +112,7 @@ A coverage test compares the left column with the old route table and the right 
 | `GET /downloads/:id/status`                                                             | `GET /me/downloads/:id` (`404` instead of `null`)                                                                                       |
 | `GET /downloads/:id/file`, `POST .../cancel`, `.../retry`, `DELETE /:id`, `PUT .../pin` | the same under `/me/downloads/:id`                                                                                                      |
 | `POST /downloads/prepare`                                                               | `POST /me/downloads` `{ mediaFileId }`                                                                                                  |
-| `POST /downloads/seasons`, `POST /downloads/smart`                                      | ✗ → `POST /me/downloads/bulk-create` `{ mediaFileIds[], force? }`; the client takes ids from `GET /episodes?seasonId=` or from the plan |
+| `POST /downloads/seasons`, `POST /downloads/smart`                                      | ✗ → `POST /me/downloads/bulk-create` `{ scope: "season", seasonId, quality?, force? }` / `{ scope: "next-episodes", metadataId, dryRun?, quality?, limit? }` (`limit` 1–20; `dryRun: true` answers the plan and queues nothing) |
 | `GET /downloads/smart/:metadataId/plan`                                                 | `GET /me/downloads/plan?metadataId=&count=`                                                                                             |
 | `POST /downloads/bulk`                                                                  | `POST /me/downloads/bulk-cancel`, `bulk-retry`, `bulk-delete` (at most 50)                                                              |
 | `GET /downloads/auto-delete/preview`                                                    | `GET /me/downloads/auto-delete/preview`                                                                                                 |
@@ -150,7 +150,7 @@ A coverage test compares the left column with the old route table and the right 
 | `GET /metadata/:id/similar`                                                             | =                                                                                                                    |
 | `POST /metadata/:id/merge` (public), `POST /admin/metadata/:id/merge/preview`, `/merge` | `POST /metadata/:id/merge` `{ dryRun }` (admin role)                                                                 |
 | `POST /admin/metadata/:id/split/preview`, `/split`                                      | `POST /metadata/:id/split` `{ dryRun }`                                                                              |
-| `DELETE /admin/metadata/orphans`                                                        | `POST /metadata/bulk-delete` `{ orphaned: true, dryRun }`                                                            |
+| `DELETE /admin/metadata/orphans`                                                        | = (still served in 1.7; queues the orphan-metadata sweep, `202`)                                                      |
 | `GET /collections`, `GET /collections/:id`, `PATCH /admin/collections/:id`              | `GET /collections`, `GET/PATCH /collections/:id`                                                                     |
 | `PUT /admin/collections/:id/order`                                                      | `PUT /collections/:id/order`                                                                                         |
 | `GET /companies`, `/companies/:id`, `/companies/:id/metadata`                           | =                                                                                                                    |

@@ -1,13 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { validateCronExpression } from "@reelvault/sdk/plugin";
+import { computePluginJobRetryDelay, validateCronExpression } from "@reelvault/sdk/plugin";
 import { DomainError } from "@/utils/errors/domain.errors";
-import {
-	assertCronExpression,
-	computeNextRunAt,
-	ensureTaskTriggerIds,
-	getRetryDelay,
-	normalizeTaskTriggers,
-} from "@/workers/utils/worker-policy.utils";
+import { assertCronExpression, computeNextRunAt, ensureTaskTriggerIds, normalizeTaskTriggers } from "@/workers/utils/worker-policy.utils";
 
 /** The server's cron refusal for one expression, or null when it accepts it. */
 function cronRefusal(expression: string): DomainError | null {
@@ -24,7 +18,7 @@ function cronRefusal(expression: string): DomainError | null {
 // Cron and wall-clock dates are built with local constructors on purpose: the scheduler
 // reads local fields, so the expectations hold in every time zone.
 
-describe("getRetryDelay", () => {
+describe("computePluginJobRetryDelay", () => {
 	test.each([
 		{ label: "fixed backoff", attempts: 3, backoffType: "fixed", delay: 1000, expected: 1000 },
 		{ label: "fixed backoff ignores a zero attempt count", attempts: 0, backoffType: "fixed", delay: 500, expected: 500 },
@@ -37,7 +31,7 @@ describe("getRetryDelay", () => {
 		{ label: "zero base delay stays zero for fixed backoff", attempts: 1, backoffType: "fixed", delay: 0, expected: 0 },
 		{ label: "zero base delay stays zero for exponential backoff", attempts: 5, backoffType: "exponential", delay: 0, expected: 0 },
 	] as const)("$label", ({ attempts, backoffType, delay, expected }) => {
-		expect(getRetryDelay({ attempts, backoffType, backoffDelayMs: delay })).toBe(expected);
+		expect(computePluginJobRetryDelay({ attempts, backoffType, backoffDelayMs: delay })).toBe(expected);
 	});
 });
 
