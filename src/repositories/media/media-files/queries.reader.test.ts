@@ -774,3 +774,41 @@ test("findExistingIds reads inside the caller's transaction", async () => {
 
 	expect([...existing]).toEqual([]);
 });
+
+test("batched relations inside a transaction are awaited one after another, never through Promise.all", async () => {
+	const ids = await seedFiles(db.client(), 2, 1, 1);
+	const originalAll = Promise.all.bind(Promise);
+	let allCalls = 0;
+	Promise.all = ((values: Iterable<unknown>) => {
+		allCalls++;
+
+		return originalAll(values);
+	}) as typeof Promise.all;
+
+	try {
+		const rows = await unitOfWorkRepository.run(async (tx) => {
+			return await findMany({
+				fields: parseFields({}),
+				where: inArray(schema.mediaFiles.id, ids),
+				orderBy: asc(schema.mediaFiles.id),
+				tx,
+			});
+		});
+
+		expect(rows).toHaveLength(2);
+		expect(rows[0]?.audioStreams[0]?.codecName).toBe("aac");
+		expect(rows[0]?.subtitles[0]?.language).toBe("en");
+		expect(allCalls).toBe(0);
+
+		const untracked = await findMany({
+			fields: parseFields({}),
+			where: inArray(schema.mediaFiles.id, ids),
+			orderBy: asc(schema.mediaFiles.id),
+		});
+
+		expect(untracked).toHaveLength(2);
+		expect(allCalls).toBe(1);
+	} finally {
+		Promise.all = originalAll;
+	}
+});

@@ -507,13 +507,12 @@ export async function loadRelations<F extends string>(
 	// projected read (e.g. mediaFileFields without `library`) return "not found".
 	const libraryIds = unique(mediaFileRows, (mediaFile) => mediaFile.libraryId);
 	const mediaFileIdsJson = JSON.stringify(mediaFileIds);
-	const { videoStreams, audioStreams, subtitles, libraries } = await loadBatchedRelations(
-		client,
-		fields,
-		mediaFileIds,
+	const { videoStreams, audioStreams, subtitles, libraries } = await loadBatchedRelations(client, fields, {
+		ids: mediaFileIds,
 		libraryIds,
 		streamsAllowed,
-	);
+		sequential: tx !== undefined,
+	});
 
 	const { audioCounts, subtitleCounts } = await loadStreamCounts(client, mediaFileIdsJson, fields);
 
@@ -524,71 +523,83 @@ export async function loadRelations<F extends string>(
 async function loadBatchedRelations<F extends string>(
 	client: MediaRelationClient,
 	fields: FieldsConfig<F> | undefined,
-	mediaFileIds: string[],
-	libraryIds: string[],
-	streamsAllowed: boolean,
+	{ ids, libraryIds, streamsAllowed, sequential }: { ids: string[]; libraryIds: string[]; streamsAllowed: boolean; sequential: boolean },
 ) {
 	const { videoProjection, audioProjection, libraryProjection, subtitleProjection } = relationProjections(fields);
-	const mediaFileIdsJson = JSON.stringify(mediaFileIds);
+	const mediaFileIdsJson = JSON.stringify(ids);
 	const libraryIdsJson = JSON.stringify(libraryIds);
 
-	let videoStreamsQuery: PromiseLike<Array<typeof schema.mediaFileVideoStreams.$inferSelect>>;
-	if (videoProjection) {
-		videoStreamsQuery = client
-			.select(videoProjection)
-			.from(schema.mediaFileVideoStreams)
-			.where(inArray(schema.mediaFileVideoStreams.mediaFileId, mediaFileIds));
-	} else if (includesField(fields, "videoStreams") && streamsAllowed) {
-		videoStreamsQuery = preparedVideoStreams(client).execute({ ids: mediaFileIdsJson });
-	} else {
-		videoStreamsQuery = Promise.resolve([]);
-	}
+	const loadVideoStreams = (): PromiseLike<Array<typeof schema.mediaFileVideoStreams.$inferSelect>> => {
+		if (videoProjection) {
+			return client
+				.select(videoProjection)
+				.from(schema.mediaFileVideoStreams)
+				.where(inArray(schema.mediaFileVideoStreams.mediaFileId, ids));
+		}
+		if (includesField(fields, "videoStreams") && streamsAllowed) {
+			return preparedVideoStreams(client).execute({ ids: mediaFileIdsJson });
+		}
 
-	let audioStreamsQuery: PromiseLike<Array<typeof schema.mediaFileAudioStreams.$inferSelect>>;
-	if (audioProjection) {
-		audioStreamsQuery = client
-			.select(audioProjection)
-			.from(schema.mediaFileAudioStreams)
-			.where(inArray(schema.mediaFileAudioStreams.mediaFileId, mediaFileIds));
-	} else if (includesField(fields, "audioStreams") && streamsAllowed) {
-		audioStreamsQuery = preparedAudioStreams(client).execute({ ids: mediaFileIdsJson });
-	} else {
-		audioStreamsQuery = Promise.resolve([]);
-	}
+		return Promise.resolve([]);
+	};
+
+	const loadAudioStreams = (): PromiseLike<Array<typeof schema.mediaFileAudioStreams.$inferSelect>> => {
+		if (audioProjection) {
+			return client
+				.select(audioProjection)
+				.from(schema.mediaFileAudioStreams)
+				.where(inArray(schema.mediaFileAudioStreams.mediaFileId, ids));
+		}
+		if (includesField(fields, "audioStreams") && streamsAllowed) {
+			return preparedAudioStreams(client).execute({ ids: mediaFileIdsJson });
+		}
+
+		return Promise.resolve([]);
+	};
 
 	// The SDK media-file contract predates local videos: expose them as movies
 	// there, while the library endpoints keep reporting the real type.
-	let librariesQuery: PromiseLike<Array<LocalMediaFileWithRelation["library"]>>;
-	if (libraryProjection) {
-		librariesQuery = (async () => {
+	const loadLibraries = async (): Promise<Array<LocalMediaFileWithRelation["library"]>> => {
+		if (libraryProjection) {
 			const rows = await client.select(libraryProjection).from(schema.libraries).where(inArray(schema.libraries.id, libraryIds));
 
 			return rows.map((row) => toSdkLibraryRelation(row));
-		})();
-	} else if (libraryIds.length > 0) {
-		librariesQuery = (async () => {
+		}
+		if (libraryIds.length > 0) {
 			const rows = await preparedLibraries(client).execute({ ids: libraryIdsJson });
 
 			return rows.map((row) => toSdkLibraryRelation(row));
-		})();
-	} else {
-		librariesQuery = Promise.resolve([]);
-	}
+		}
 
-	let subtitlesQuery: PromiseLike<Array<typeof schema.subtitles.$inferSelect>>;
-	if (subtitleProjection) {
-		subtitlesQuery = client.select(subtitleProjection).from(schema.subtitles).where(inArray(schema.subtitles.mediaFileId, mediaFileIds));
-	} else if (includesField(fields, "subtitles") && streamsAllowed) {
-		subtitlesQuery = preparedSubtitles(client).execute({ ids: mediaFileIdsJson });
-	} else {
-		subtitlesQuery = Promise.resolve([]);
+		return [];
+	};
+
+	const loadSubtitles = (): PromiseLike<Array<typeof schema.subtitles.$inferSelect>> => {
+		if (subtitleProjection) {
+			return client.select(subtitleProjection).from(schema.subtitles).where(inArray(schema.subtitles.mediaFileId, ids));
+		}
+		if (includesField(fields, "subtitles") && streamsAllowed) {
+			return preparedSubtitles(client).execute({ ids: mediaFileIdsJson });
+		}
+
+		return Promise.resolve([]);
+	};
+
+	if (sequential) {
+		// awaits: sequential — inside a transaction every statement is awaited one after another, reads included, so a rejected read cannot leave a sibling statement in flight past the rollback.
+		const videoStreams = await loadVideoStreams();
+		const audioStreams = await loadAudioStreams();
+		const subtitles = await loadSubtitles();
+		const libraries = await loadLibraries();
+
+		return { videoStreams, audioStreams, subtitles, libraries };
 	}
 
 	const [videoStreams, audioStreams, subtitles, libraries] = await Promise.all([
-		videoStreamsQuery,
-		audioStreamsQuery,
-		subtitlesQuery,
-		librariesQuery,
+		loadVideoStreams(),
+		loadAudioStreams(),
+		loadSubtitles(),
+		loadLibraries(),
 	]);
 
 	return { videoStreams, audioStreams, subtitles, libraries };
