@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
@@ -198,6 +198,58 @@ describe("webStaticPlugin ranges, errors and API routes", () => {
 		}
 	});
 
+	test("refuses a ..%20 segment naming a file outside the web root", async () => {
+		const root = seedWebRoot();
+		env.APP_WEB_DIST = root;
+		// On Windows ".. " normalizes to "..", reaching the secret beside the root.
+		const secretPath = join(root, "..", "secret-space.txt");
+		writeFileSync(secretPath, "top secret");
+
+		try {
+			const response = await get("/..%20/secret-space.txt");
+
+			expect(response.status).toBe(404);
+			expect(await response.text()).not.toContain("top secret");
+		} finally {
+			rmSync(secretPath, { force: true });
+		}
+	});
+
+	test("refuses an extension-less ..%20 segment instead of serving the app entry", async () => {
+		env.APP_WEB_DIST = seedWebRoot();
+
+		const response = await get("/..%20");
+
+		expect(response.status).toBe(404);
+		expect(await response.text()).not.toContain("ReelVault SPA");
+	});
+
+	test("refuses a symlink inside the web root that points outside it", async () => {
+		const root = seedWebRoot();
+		env.APP_WEB_DIST = root;
+		// The secret sits beside the web root, where the planted link points.
+		const secretPath = join(root, "..", "secret-link.txt");
+		writeFileSync(secretPath, "top secret");
+		const linkPath = join(root, "assets", "link.txt");
+
+		try {
+			try {
+				symlinkSync(secretPath, linkPath);
+			} catch {
+				// The host cannot create symlinks (Windows without the privilege):
+				// there is no link for the handler to follow or refuse.
+				return;
+			}
+
+			const response = await get("/assets/link.txt");
+
+			expect(response.status).toBe(404);
+			expect(await response.text()).not.toContain("top secret");
+		} finally {
+			rmSync(secretPath, { force: true });
+		}
+	});
+
 	test("keeps explicit /v1 routes ahead of the wildcard", async () => {
 		env.APP_WEB_DIST = seedWebRoot();
 
@@ -279,6 +331,33 @@ describe("webStaticPlugin precompressed sidecars", () => {
 		expect(response.headers.get("Content-Encoding")).toBeNull();
 		expect(response.headers.get("Vary")).toContain("Accept-Encoding");
 		expect(await response.text()).toBe(CSS);
+	});
+
+	test("serves identity bytes when the brotli sidecar points outside the web root", async () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: false });
+		// The planted sidecar link names a secret beside the web root.
+		const secretPath = join(root, "..", "secret-sidecar.txt");
+		writeFileSync(secretPath, "top secret");
+		const sidecarPath = join(root, "assets", "app-Q1W2E3.css.br");
+		rmSync(sidecarPath);
+
+		try {
+			try {
+				symlinkSync(secretPath, sidecarPath);
+			} catch {
+				// The host cannot create symlinks (Windows without the privilege):
+				// there is no link for the handler to follow or refuse.
+				return;
+			}
+
+			const response = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br" });
+
+			expect(response.status).toBe(200);
+			expect(response.headers.get("Content-Encoding")).toBeNull();
+			expect(await response.text()).toBe(CSS);
+		} finally {
+			rmSync(secretPath, { force: true });
+		}
 	});
 });
 

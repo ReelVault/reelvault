@@ -9,7 +9,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { fileCacheKey, getFileStats } from "@/utils/filesystem/file.utils";
-import { getExtension } from "@/utils/filesystem/path.utils";
+import { getExtension, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
 import { getPathname, getRequestPathname, matchesIfNoneMatch } from "@/utils/http/http.utils";
 import { byteRangeResponse } from "@/utils/http/http-range.utils";
@@ -23,6 +23,7 @@ const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const HTML_CACHE_CONTROL = "no-cache";
 const STATIC_CACHE_CONTROL = "public, max-age=3600";
 const HEAD_TAG = "<head>";
+const DOT_SEGMENT_REGEX = /^\.+[. ]*$/;
 
 /**
  * Injected into the served index.html so the web client can detect
@@ -94,9 +95,8 @@ async function resolveEntryStat(
 	return { isHtmlEntry: false, fileStat: await statServableFile(filePath) };
 }
 
-async function loadIndexEntry(root: string, fileStat: FileStatView): Promise<Buffer> {
-	const filePath = join(root, HTML_ENTRY);
-	const key = fileCacheKey(root, fileStat);
+async function loadIndexEntry(filePath: string, fileStat: FileStatView): Promise<Buffer> {
+	const key = fileCacheKey(filePath, fileStat);
 	if (indexEntryCache?.key !== key) {
 		const raw = await bunFile(filePath).text();
 		const headIndex = raw.indexOf(HEAD_TAG);
@@ -135,6 +135,16 @@ interface ServedRepresentation {
 	rangeHeader: string | null;
 }
 
+/**
+ * Win32 strips trailing dots/spaces from each path component, so ".. ",
+ * ".. ." and "..." all reach the parent/current directory there. A segment
+ * of only dots and trailing spaces collapses to "." or ".." under that
+ * normalization and is refused like an exact "..".
+ */
+function isDotSegment(decoded: string): boolean {
+	return DOT_SEGMENT_REGEX.test(decoded);
+}
+
 /** Decodes path segments, refusing traversal and malformed escapes. */
 function parsePathSegments(request: Request): string[] | Response {
 	const segments: string[] = [];
@@ -148,7 +158,7 @@ function parsePathSegments(request: Request): string[] | Response {
 			return notFoundResponse();
 		}
 
-		if (decoded === ".." || decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")) {
+		if (isDotSegment(decoded) || decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")) {
 			return notFoundResponse();
 		}
 
@@ -183,7 +193,17 @@ async function resolveServableEntry(root: string, segments: string[]): Promise<S
 		if (!entryStat?.isFile) return notFoundResponse();
 	}
 
-	return { filePath, relativePath, isHtmlEntry, entryStat };
+	// The lexical checks above cannot see through a symlink planted in the
+	// dist, so the file actually served (the requested file, or the SPA entry
+	// for the fallback) must stay confined to the root after following links.
+	// A `missing` here raced the stat above and gets the same 404. The
+	// confined real path is what gets served, so the checked path is the
+	// opened path.
+	const servedPath = isHtmlEntry ? join(root, HTML_ENTRY) : filePath;
+	const confined = await resolveConfinedRealPath(servedPath, [root]);
+	if (confined.status !== "confined") return notFoundResponse();
+
+	return { filePath: confined.path, relativePath, isHtmlEntry, entryStat };
 }
 
 /** One accepted sidecar's stat outcome, in preference order. */
@@ -205,7 +225,7 @@ interface SidecarStat {
  * have masked: a failure below a hit never surfaces, and a failure above a
  * hit still does.
  */
-async function selectRepresentation(entry: ServableEntry, request: Request): Promise<ServedRepresentation> {
+async function selectRepresentation(entry: ServableEntry, request: Request, root: string): Promise<ServedRepresentation> {
 	const rangeHeader = request.headers.get("range");
 	const acceptEncoding = request.headers.get("accept-encoding");
 	const identity: ServedRepresentation = { path: entry.filePath, stat: entry.entryStat, encoding: null, rangeHeader };
@@ -235,7 +255,13 @@ async function selectRepresentation(entry: ServableEntry, request: Request): Pro
 		const { candidate, path: sidecarPath, stat: sidecarStat } = settled.value;
 		if (!sidecarStat) continue;
 
-		return { path: sidecarPath, stat: sidecarStat, encoding: candidate, rangeHeader };
+		// The sidecar is resolved per request like the identity file: a link
+		// planted in the dist must not serve bytes from outside the root, so
+		// an unconfined sidecar is skipped and the identity bytes serve.
+		const confined = await resolveConfinedRealPath(sidecarPath, [root]);
+		if (confined.status !== "confined") continue;
+
+		return { path: confined.path, stat: sidecarStat, encoding: candidate, rangeHeader };
 	}
 
 	return identity;
@@ -574,7 +600,7 @@ export const webStaticPlugin = new Elysia({ name: "WebStatic" }).get("/*", async
 	const entry = await resolveServableEntry(root, segments);
 	if (entry instanceof Response) return entry;
 
-	const served = await selectRepresentation(entry, request);
+	const served = await selectRepresentation(entry, request, root);
 	const etag = etagFor(served, entry.entryStat);
 	const cacheControl = cacheControlFor(entry.isHtmlEntry, entry.relativePath);
 	const vary = entry.isHtmlEntry ? undefined : "Accept-Encoding";
@@ -601,7 +627,7 @@ export const webStaticPlugin = new Elysia({ name: "WebStatic" }).get("/*", async
 		set.headers["Cache-Control"] = cacheControl;
 		set.headers.ETag = etag;
 
-		return await loadIndexEntry(root, entry.entryStat);
+		return await loadIndexEntry(entry.filePath, entry.entryStat);
 	}
 
 	const headers: Record<string, string> = {
