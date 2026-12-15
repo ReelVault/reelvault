@@ -6,14 +6,18 @@ import { anyOf, filterGte, filterLike, filterLte, parseCommaSeparated } from "@/
 import { coerceBoolean, isFiniteNumber } from "@/utils/types/type.utils";
 
 /**
- * Search shared by `q` and `fileName`: file name, path and id. Wildcards inside
- * the term are literal (see `filterLike`).
+ * Search shared by `q` and `fileName`: file name, path, id, edition, quality
+ * tag and source. Matching is a substring (case-insensitive for ASCII, as
+ * SQLite `LIKE` is); wildcards inside the term are literal (see `filterLike`).
  */
 export function fileNameSearchFilter(term: string): SQL {
 	return anyOf(
 		filterLike(schema.mediaFiles.fileName, term),
 		filterLike(schema.mediaFiles.filePath, term),
 		filterLike(schema.mediaFiles.id, term),
+		filterLike(schema.mediaFiles.edition, term),
+		filterLike(schema.mediaFiles.qualityTag, term),
+		filterLike(schema.mediaFiles.source, term),
 	);
 }
 

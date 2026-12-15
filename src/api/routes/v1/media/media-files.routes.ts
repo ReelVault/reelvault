@@ -227,7 +227,7 @@ export const mediaFilesRoutes = new Elysia({
 				operationId: "listMediaFiles",
 				summary: "List media files",
 				description:
-					"Retrieve a paginated list of media files with extensive filtering by library, metadata, and technical properties. Each row is the media file row by default; `fields` projects the row, and `include` adds its video, audio and subtitle tracks (`streams`), its generated artifacts (`artifacts`), its container chapters (`chapters`), the active profile's title state (`state`), the actions the caller may run (`actions`) or, for administrators, the file's server path (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
+					"Retrieve a paginated list of media files with extensive filtering by library, metadata, and technical properties. `q` and `fileName` match a substring of the file name, path, id, edition, quality tag or source (case-insensitive for ASCII; wildcards are literal). Each row is the media file row by default; `fields` projects the row, and `include` adds its video, audio and subtitle tracks (`streams`), its generated artifacts (`artifacts`), its container chapters (`chapters`), the active profile's title state (`state`), the actions the caller may run (`actions`) or, for administrators, the file's server path (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)

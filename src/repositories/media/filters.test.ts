@@ -36,6 +36,9 @@ async function seedFiles(): Promise<void> {
 			fileName: "alpha-1080.mkv",
 			filePath: "/media/alpha-1080.mkv",
 			formatName: "matroska,webm",
+			edition: "Director's Cut",
+			qualityTag: "4K UHD",
+			source: "BluRay",
 			size: 1_000,
 			duration: 100,
 			bitRate: 1_000,
@@ -51,6 +54,9 @@ async function seedFiles(): Promise<void> {
 			fileName: "bravo-2160.mkv",
 			filePath: "/media/bravo-2160.mkv",
 			formatName: "mp4",
+			edition: "Theatrical",
+			qualityTag: "1080p",
+			source: "WEB-DL",
 			size: 2_000,
 			duration: 200,
 			bitRate: 2_000,
@@ -119,6 +125,43 @@ describe("media file text and flag filters", () => {
 		await seedFiles();
 
 		expect(await matchingIds({ q: "file-c" })).toEqual(["file-c"]);
+	});
+
+	test("q matches edition, quality tag and source in addition to the name and path", async () => {
+		await seedFiles();
+
+		expect(await matchingIds({ q: "Director's" })).toEqual(["file-a"]);
+		expect(await matchingIds({ q: "4K UHD" })).toEqual(["file-a"]);
+		expect(await matchingIds({ q: "WEB-DL" })).toEqual(["file-b"]);
+	});
+
+	test("fileName applies the same wide search as q", async () => {
+		await seedFiles();
+
+		expect(await matchingIds({ fileName: "4K UHD" })).toEqual(["file-a"]);
+		expect(await matchingIds({ fileName: "WEB-DL" })).toEqual(["file-b"]);
+	});
+
+	test("q and fileName match edition, quality tag and source case-insensitively", async () => {
+		await seedFiles();
+
+		expect(await matchingIds({ q: "director's cut" })).toEqual(["file-a"]);
+		expect(await matchingIds({ q: "bluray" })).toEqual(["file-a"]);
+		expect(await matchingIds({ fileName: "4k uhd" })).toEqual(["file-a"]);
+		expect(await matchingIds({ fileName: "web-dl" })).toEqual(["file-b"]);
+	});
+
+	test("q returns no file when no column contains the term", async () => {
+		await seedFiles();
+
+		expect(await matchingIds({ q: "no-such-edition-or-source" })).toEqual([]);
+	});
+
+	test("q combines with exact filters using AND", async () => {
+		await seedFiles();
+
+		expect(await matchingIds({ q: "1080p", available: false })).toEqual(["file-b"]);
+		expect(await matchingIds({ q: "1080p", available: true })).toEqual([]);
 	});
 
 	test("available returns only files the scanner left enabled", async () => {

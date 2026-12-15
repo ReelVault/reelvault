@@ -38,7 +38,7 @@ Multi-value parameters accept `string | string[]`, repeated keys and comma-separ
 
 Shared primitives: `idList`, `boolean`, `dateRange`, `numberRange`, `enum`, `enumList`, `search`, `facet`.
 
-Every filter has a `description` and one entry in the resource's SQL filter map. A test asserts `schemaKeys === mapKeys` so no schema filter lacks a handler and no handler is unreachable. Each filter has a query-plan test: no `SCAN` or `TEMP B-TREE` for an exposed filter. `q` has defined columns per resource; title search uses FTS with a candidate cap, never `LIKE '%...%'`.
+Every filter has a `description` and one entry in the resource's SQL filter map. A test asserts `schemaKeys === mapKeys` so no schema filter lacks a handler and no handler is unreachable. Each filter has a query-plan test: no `SCAN` or `TEMP B-TREE` for an exposed filter. `q` has defined columns per resource; title search uses FTS with a candidate cap, never `LIKE '%...%'`. On media files, `q` and `fileName` match the file name, path, id, edition, quality tag and source.
 
 Profile-scoped catalog filters (`watchedStatus`, `userRating`, `watchlist`, `lastWatchedFrom`, `lastWatchedTo`) require a selected profile. Without one the request is refused with **`400 catalog.profile_required`** and `params.field` naming the filter, rather than silently dropping the filter and returning the unfiltered catalog. The profile id always comes from the session, never from the query string.
 

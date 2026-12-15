@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
@@ -280,6 +281,64 @@ test("a media file list answers exactly the core rows without streams or library
 	).toBe(
 		"bitRate,createdAt,duration,edition,episodeId,fileName,formatName,id,isDefault,isEnabled,libraryId,metadataId,movieId,qualityTag,size,source,sourceMtimeMs,updatedAt",
 	);
+});
+
+test("a media file list q filters edition, quality tag and source case-insensitively", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const directorId = await insertMovieMediaFile(client(), "/media/q-director.mkv", "movie-q-1");
+	const webId = await insertMovieMediaFile(client(), "/media/q-web.mkv", "movie-q-2");
+	await client()
+		.update(schema.mediaFiles)
+		.set({ edition: "Director's Cut", qualityTag: "4K UHD", source: "BluRay" })
+		.where(eq(schema.mediaFiles.id, directorId));
+	await client()
+		.update(schema.mediaFiles)
+		.set({ edition: "Theatrical", qualityTag: "1080p", source: "WEB-DL" })
+		.where(eq(schema.mediaFiles.id, webId));
+
+	const byEdition = await app.handle(mediaFileListRequest("?limit=10&q=director's"));
+	const byQuality = await app.handle(mediaFileListRequest("?limit=10&q=4K%20UHD"));
+	const bySource = await app.handle(mediaFileListRequest("?limit=10&q=web-dl"));
+	const editionBody = (await byEdition.json()) as { data: MediaFileBody[] };
+	const qualityBody = (await byQuality.json()) as { data: MediaFileBody[] };
+	const sourceBody = (await bySource.json()) as { data: MediaFileBody[] };
+
+	expect(byEdition.status).toBe(200);
+	expect(byQuality.status).toBe(200);
+	expect(bySource.status).toBe(200);
+	expect(editionBody.data.map((file) => file.id)).toEqual([directorId]);
+	expect(qualityBody.data.map((file) => file.id)).toEqual([directorId]);
+	expect(sourceBody.data.map((file) => file.id)).toEqual([webId]);
+});
+
+test("a media file list q with no match answers an empty page", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/q-empty.mkv");
+
+	const response = await app.handle(mediaFileListRequest("?limit=10&q=no-such-media-file"));
+	const body = (await response.json()) as { data: MediaFileBody[]; total: number };
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([]);
+	expect(body.total).toBe(0);
+});
+
+test("a media file list combines q with an exact filter using AND", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const enabledId = await insertMovieMediaFile(client(), "/media/q-and-enabled.mkv", "movie-and-1");
+	const disabledId = await insertMovieMediaFile(client(), "/media/q-and-disabled.mkv", "movie-and-2");
+	await client().update(schema.mediaFiles).set({ qualityTag: "1080p", isEnabled: false }).where(eq(schema.mediaFiles.id, disabledId));
+	await client().update(schema.mediaFiles).set({ qualityTag: "1080p" }).where(eq(schema.mediaFiles.id, enabledId));
+
+	const enabled = await app.handle(mediaFileListRequest("?limit=10&q=1080p&available=true"));
+	const disabled = await app.handle(mediaFileListRequest("?limit=10&q=1080p&available=false"));
+	const enabledBody = (await enabled.json()) as { data: MediaFileBody[] };
+	const disabledBody = (await disabled.json()) as { data: MediaFileBody[] };
+
+	expect(enabled.status).toBe(200);
+	expect(disabled.status).toBe(200);
+	expect(enabledBody.data.map((file) => file.id)).toEqual([enabledId]);
+	expect(disabledBody.data.map((file) => file.id)).toEqual([disabledId]);
 });
 
 test("a media file list with include=streams adds only the tracks", async () => {
