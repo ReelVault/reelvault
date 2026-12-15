@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { PLUGIN_MAX_JOB_ATTEMPTS } from "@reelvault/sdk/common";
+import { PLUGIN_MAX_JOB_ATTEMPTS, PLUGIN_MAX_JOB_TIMEOUT_MS } from "@reelvault/sdk/common";
 import type { PluginJobDefinition } from "@reelvault/sdk/plugin";
 import { eq, inArray } from "drizzle-orm";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -12,7 +12,6 @@ import { pluginJobsService } from "./plugin.jobs";
 
 const { client } = useTestDatabase();
 
-const MAX_PLUGIN_JOB_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 // Plugin jobs belong to no resource category, so the worker ceiling is the default one.
 const PLUGIN_JOB_CONCURRENCY_CEILING = 4;
 const registered: string[][] = [];
@@ -44,7 +43,7 @@ describe("plugin job clamps", () => {
 
 		const definition = workerService.getDefinitions().find((candidate) => candidate.id === registration?.id);
 		expect(definition?.concurrency).toBe(PLUGIN_JOB_CONCURRENCY_CEILING);
-		expect(definition?.timeoutMs).toBe(MAX_PLUGIN_JOB_TIMEOUT_MS);
+		expect(definition?.timeoutMs).toBe(PLUGIN_MAX_JOB_TIMEOUT_MS);
 		expect(definition?.attempts).toBe(PLUGIN_MAX_JOB_ATTEMPTS);
 	});
 
