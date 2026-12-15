@@ -104,10 +104,10 @@ describe("RealtimeService delivery", () => {
 
 		service.sendToUser("user-1", "library:scan:completed", { libraryId: "lib-1" });
 		service.sendToProfile("profile-2", "notification:created", { id: "notif-1" });
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
-		expect(messageTypes(user1.messages)).toEqual(["library:scan:completed", "system:ping"]);
-		expect(messageTypes(user2.messages)).toEqual(["notification:created", "system:ping"]);
+		expect(messageTypes(user1.messages)).toEqual(["library:scan:completed", "plugin:enabled"]);
+		expect(messageTypes(user2.messages)).toEqual(["notification:created", "plugin:enabled"]);
 		expect(service.getStats().totalMessagesSent).toBe(4);
 	});
 
@@ -116,7 +116,7 @@ describe("RealtimeService delivery", () => {
 		service.register({ connectionId: "conn-1", userId: "user-1", socket: conn.socket });
 
 		service.unregister("conn-1");
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
 		expect(conn.messages).toEqual([]);
 		expect(service.getConnectedCount()).toBe(0);
@@ -172,9 +172,9 @@ describe("RealtimeService delivery sockets", () => {
 		Object.assign(open.socket, { readyState: 1 });
 		service.register({ connectionId: "conn-open", userId: "user-open", socket: open.socket });
 
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
-		expect(messageTypes(open.messages)).toEqual(["system:ping"]);
+		expect(messageTypes(open.messages)).toEqual(["plugin:enabled"]);
 		expect(service.getConnectedCount()).toBe(1);
 	});
 
@@ -200,29 +200,29 @@ describe("RealtimeService delivery sockets", () => {
 		service.register({ connectionId: "conn-closed", userId: "user-2", socket: closed.socket });
 		service.register({ connectionId: "conn-last", userId: "user-3", socket: last.socket });
 
-		service.broadcast("system:ping", {});
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
+		service.broadcast("plugin:enabled", {});
 
-		const firstPing = {
+		const firstEnabled = {
 			version: 1,
-			type: "system:ping",
+			type: "plugin:enabled",
 			seq: 1,
 			timestamp: FIXED_TIMESTAMP,
 			data: {},
 			payload: {},
 			occurredAt: FIXED_TIMESTAMP,
 		};
-		const secondPing = {
+		const secondEnabled = {
 			version: 1,
-			type: "system:ping",
+			type: "plugin:enabled",
 			seq: 2,
 			timestamp: FIXED_TIMESTAMP,
 			data: {},
 			payload: {},
 			occurredAt: FIXED_TIMESTAMP,
 		};
-		expect(first.messages.map((message) => JSON.parse(message))).toEqual([firstPing, secondPing]);
-		expect(last.messages.map((message) => JSON.parse(message))).toEqual([firstPing, secondPing]);
+		expect(first.messages.map((message) => JSON.parse(message))).toEqual([firstEnabled, secondEnabled]);
+		expect(last.messages.map((message) => JSON.parse(message))).toEqual([firstEnabled, secondEnabled]);
 		expect(closed.messages).toEqual([]);
 		expect(service.getConnectedCount()).toBe(2);
 	});
@@ -253,11 +253,11 @@ describe("RealtimeService backpressure", () => {
 		const slow = recordingSocket(() => -1);
 		service.register({ connectionId: "conn-slow", userId: "user-slow", profileId: "profile-slow", socket: slow.socket });
 
-		for (let attempt = 0; attempt < 4; attempt++) service.broadcast("system:ping", {});
+		for (let attempt = 0; attempt < 4; attempt++) service.broadcast("plugin:enabled", {});
 		expect(slow.closes).toEqual([]);
 		expect(service.getConnectedCount()).toBe(1);
 
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 		expect(slow.closes).toEqual([{ code: 1013, reason: "Client too slow" }]);
 		expect(service.getConnectedCount()).toBe(0);
 		expect(service.getStats().totalMessagesSent).toBe(0);
@@ -268,15 +268,15 @@ describe("RealtimeService backpressure", () => {
 		const flaky = recordingSocket(() => sendResult);
 		service.register({ connectionId: "conn-flaky", userId: "user-flaky", socket: flaky.socket });
 
-		for (let attempt = 0; attempt < 4; attempt++) service.broadcast("system:ping", {});
+		for (let attempt = 0; attempt < 4; attempt++) service.broadcast("plugin:enabled", {});
 		sendResult = 1;
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 		sendResult = -1;
-		for (let attempt = 0; attempt < 4; attempt++) service.broadcast("system:ping", {});
+		for (let attempt = 0; attempt < 4; attempt++) service.broadcast("plugin:enabled", {});
 
 		expect(flaky.closes).toEqual([]);
 		expect(service.getConnectedCount()).toBe(1);
-		expect(messageTypes(flaky.messages)).toEqual(["system:ping"]);
+		expect(messageTypes(flaky.messages)).toEqual(["plugin:enabled"]);
 	});
 
 	test("reports an undelivered playback command when the subscriber's socket drops it", () => {
@@ -335,7 +335,7 @@ describe("RealtimeService sequenced envelopes", () => {
 		service.register({ connectionId: "conn-1", userId: "user-1", profileId: "profile-1", socket: conn.socket });
 
 		service.sendToProfile("profile-1", "notification:created", { id: "notif-1" });
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
 		expect(conn.messages.map((message) => JSON.parse(message))).toEqual([
 			{
@@ -349,7 +349,7 @@ describe("RealtimeService sequenced envelopes", () => {
 			},
 			{
 				version: 1,
-				type: "system:ping",
+				type: "plugin:enabled",
 				seq: 2,
 				timestamp: FIXED_TIMESTAMP,
 				data: {},
@@ -447,7 +447,7 @@ describe("RealtimeService negotiated compact envelopes", () => {
 			const result = originalSend(message);
 			if (!emitted && JSON.parse(message).type === "notification:created") {
 				emitted = true;
-				service.broadcast("system:ping", {});
+				service.broadcast("plugin:enabled", {});
 			}
 
 			return result;
@@ -465,7 +465,7 @@ describe("RealtimeService negotiated compact envelopes", () => {
 		expect(compact.messages.map((message) => JSON.parse(message))).toEqual([
 			{ version: 1, type: "notification:created", seq: 1, timestamp: FIXED_TIMESTAMP, data: { id: "before" } },
 			{ type: "resync.complete", version: 1, seq: 1, occurredAt: FIXED_TIMESTAMP },
-			{ version: 1, type: "system:ping", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} },
+			{ version: 1, type: "plugin:enabled", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} },
 		]);
 		expect(emitted).toBe(true);
 	});
@@ -520,13 +520,13 @@ describe("RealtimeService shared-sequence fan-out to users", () => {
 		service.register({ connectionId: "conn-u3", userId: "user-3", compact: true, socket: user3Compact.socket });
 		service.register({ connectionId: "conn-out", userId: "user-9", socket: outsider.socket });
 
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 		service.sendSerializedToUsers(["user-1", "user-2", "user-3"], "plugin:org.example:room", ROOM_PLAY);
 		service.sendToUser("user-2", "notification:created", { id: "mid" });
 		service.sendSerializedToUsers(["user-1", "user-2", "user-3"], "plugin:org.example:room", ROOM_CHAT);
 
-		const pingCompact = { version: 1, type: "system:ping", seq: 1, timestamp: FIXED_TIMESTAMP, data: {} };
-		const pingLegacy = { ...pingCompact, payload: {}, occurredAt: FIXED_TIMESTAMP };
+		const enabledCompact = { version: 1, type: "plugin:enabled", seq: 1, timestamp: FIXED_TIMESTAMP, data: {} };
+		const enabledLegacy = { ...enabledCompact, payload: {}, occurredAt: FIXED_TIMESTAMP };
 		const playCompact = {
 			version: 1,
 			type: "plugin:org.example:room",
@@ -561,11 +561,11 @@ describe("RealtimeService shared-sequence fan-out to users", () => {
 			occurredAt: FIXED_TIMESTAMP,
 		};
 
-		expect(user1Compact.messages.map((message) => JSON.parse(message))).toEqual([pingCompact, playCompact, chatCompact]);
-		expect(user1Legacy.messages.map((message) => JSON.parse(message))).toEqual([pingLegacy, playLegacy, chatLegacy]);
-		expect(user2Legacy.messages.map((message) => JSON.parse(message))).toEqual([pingLegacy, playLegacy, midLegacy, chatLegacy]);
+		expect(user1Compact.messages.map((message) => JSON.parse(message))).toEqual([enabledCompact, playCompact, chatCompact]);
+		expect(user1Legacy.messages.map((message) => JSON.parse(message))).toEqual([enabledLegacy, playLegacy, chatLegacy]);
+		expect(user2Legacy.messages.map((message) => JSON.parse(message))).toEqual([enabledLegacy, playLegacy, midLegacy, chatLegacy]);
 		expect(user3Compact.messages.map((message) => (JSON.parse(message) as { seq: number }).seq)).toEqual([1, 2, 4]);
-		expect(messageTypes(outsider.messages)).toEqual(["system:ping"]);
+		expect(messageTypes(outsider.messages)).toEqual(["plugin:enabled"]);
 		expect(service.getStats().totalMessagesSent).toBe(14);
 	});
 });
@@ -729,7 +729,7 @@ describe("RealtimeService legacy envelope builds", () => {
 
 	test("legacy byte length is the literal delivered frame length for empty, ASCII, large, unicode and escaped payloads", () => {
 		const cases: Array<{ run: (svc: RealtimeService) => void; expectedBytes: number }> = [
-			{ run: (svc) => svc.broadcast("system:ping", {}), expectedBytes: 144 },
+			{ run: (svc) => svc.broadcast("plugin:enabled", {}), expectedBytes: 147 },
 			{ run: (svc) => svc.broadcast("notification:created", { id: "n1" }), expectedBytes: 171 },
 			{ run: (svc) => svc.broadcast("notification:created", { id: "x".repeat(4096) }), expectedBytes: 8359 },
 			{ run: (svc) => svc.broadcast("notification:created", { id: "café-😀" }), expectedBytes: 187 },
@@ -771,7 +771,7 @@ describe("RealtimeService legacy envelope builds", () => {
 		const before = reads;
 
 		service.broadcast("notification:created", { id: "n1" });
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
 		// Per event: one read stamps the wire, one stamps fan-out liveness.
 		expect(reads - before).toBe(4);
@@ -824,24 +824,24 @@ describe("RealtimeService serialization conversions", () => {
 		service.register({ connectionId: "conn-type-legacy", userId: "user-2", socket: legacy.socket });
 
 		service.broadcast("notification:created", { id: "n1" });
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 		service.broadcast("notification:created", { id: "n2" });
 		service.broadcast("worker:progress", { jobId: "job-1", workerId: "library-scan", percent: 42 });
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
 		expect(compact.messages).toEqual([
 			`{"version":1,"type":"notification:created","seq":1,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n1"}}`,
-			`{"version":1,"type":"system:ping","seq":2,"timestamp":"${FIXED_TIMESTAMP}","data":{}}`,
+			`{"version":1,"type":"plugin:enabled","seq":2,"timestamp":"${FIXED_TIMESTAMP}","data":{}}`,
 			`{"version":1,"type":"notification:created","seq":3,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n2"}}`,
 			`{"version":1,"type":"worker:progress","seq":4,"timestamp":"${FIXED_TIMESTAMP}","data":{"jobId":"job-1","workerId":"library-scan","percent":42}}`,
-			`{"version":1,"type":"system:ping","seq":5,"timestamp":"${FIXED_TIMESTAMP}","data":{}}`,
+			`{"version":1,"type":"plugin:enabled","seq":5,"timestamp":"${FIXED_TIMESTAMP}","data":{}}`,
 		]);
 		expect(legacy.messages).toEqual([
 			`{"version":1,"type":"notification:created","seq":1,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n1"},"payload":{"id":"n1"},"occurredAt":"${FIXED_TIMESTAMP}"}`,
-			`{"version":1,"type":"system:ping","seq":2,"timestamp":"${FIXED_TIMESTAMP}","data":{},"payload":{},"occurredAt":"${FIXED_TIMESTAMP}"}`,
+			`{"version":1,"type":"plugin:enabled","seq":2,"timestamp":"${FIXED_TIMESTAMP}","data":{},"payload":{},"occurredAt":"${FIXED_TIMESTAMP}"}`,
 			`{"version":1,"type":"notification:created","seq":3,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"n2"},"payload":{"id":"n2"},"occurredAt":"${FIXED_TIMESTAMP}"}`,
 			`{"version":1,"type":"worker:progress","seq":4,"timestamp":"${FIXED_TIMESTAMP}","data":{"jobId":"job-1","workerId":"library-scan","percent":42},"payload":{"jobId":"job-1","workerId":"library-scan","percent":42},"occurredAt":"${FIXED_TIMESTAMP}"}`,
-			`{"version":1,"type":"system:ping","seq":5,"timestamp":"${FIXED_TIMESTAMP}","data":{},"payload":{},"occurredAt":"${FIXED_TIMESTAMP}"}`,
+			`{"version":1,"type":"plugin:enabled","seq":5,"timestamp":"${FIXED_TIMESTAMP}","data":{},"payload":{},"occurredAt":"${FIXED_TIMESTAMP}"}`,
 		]);
 	});
 });
@@ -853,7 +853,7 @@ describe("RealtimeService resync replay", () => {
 		service.register({ connectionId: "conn-1", userId: "user-1", profileId: "profile-1", socket: before.socket });
 		service.sendToProfile("profile-1", "notification:created", { id: "n1" });
 		service.sendToProfile("profile-1", "notification:created", { id: "n2" });
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 		service.unregister("conn-1");
 
 		const replay = recordingSocket();
@@ -886,7 +886,7 @@ describe("RealtimeService resync replay", () => {
 			},
 			{
 				version: 1,
-				type: "system:ping",
+				type: "plugin:enabled",
 				seq: 3,
 				timestamp: FIXED_TIMESTAMP,
 				data: {},
@@ -1019,7 +1019,7 @@ describe("RealtimeService replay byte cap", () => {
 describe("RealtimeService resync gaps", () => {
 	test("asks for a full refetch when the buffered gap is older than 500 events", () => {
 		service = new RealtimeService(() => FIXED_NOW);
-		for (let index = 0; index < 501; index++) service.broadcast("system:ping", {});
+		for (let index = 0; index < 501; index++) service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
 		service.register({
@@ -1038,9 +1038,9 @@ describe("RealtimeService resync gaps", () => {
 	test("asks for a full refetch when the replay window has expired", () => {
 		let now = FIXED_NOW;
 		service = new RealtimeService(() => now);
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 		now += 300_001;
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
 		service.register({
@@ -1058,7 +1058,7 @@ describe("RealtimeService resync gaps", () => {
 
 	test("replays the oldest retained frame when the cursor is one before it", () => {
 		service = new RealtimeService(() => FIXED_NOW);
-		for (let index = 0; index < 501; index++) service.broadcast("system:ping", {});
+		for (let index = 0; index < 501; index++) service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
 		service.register({
@@ -1073,7 +1073,7 @@ describe("RealtimeService resync gaps", () => {
 		expect(frames).toHaveLength(501);
 		expect(frames[0]).toEqual({
 			version: 1,
-			type: "system:ping",
+			type: "plugin:enabled",
 			seq: 2,
 			timestamp: FIXED_TIMESTAMP,
 			data: {},
@@ -1096,7 +1096,7 @@ describe("RealtimeService replay boundary", () => {
 			const result = send(message);
 			if (!emitted && JSON.parse(message).type === "notification:created") {
 				emitted = true;
-				service.broadcast("system:ping", {});
+				service.broadcast("plugin:enabled", {});
 			}
 
 			return result;
@@ -1113,7 +1113,7 @@ describe("RealtimeService replay boundary", () => {
 		expect(frames.map((frame: { type: string; seq?: number }) => ({ type: frame.type, seq: frame.seq }))).toEqual([
 			{ type: "notification:created", seq: 1 },
 			{ type: "resync.complete", seq: 1 },
-			{ type: "system:ping", seq: 2 },
+			{ type: "plugin:enabled", seq: 2 },
 		]);
 		expect(emitted).toBe(true);
 	});
@@ -1140,7 +1140,7 @@ describe("RealtimeService replay boundary", () => {
 describe("RealtimeService replay buffer wrap", () => {
 	test("replays the retained tail after wrapping past three caps and resets a cursor before it", () => {
 		service = new RealtimeService(() => FIXED_NOW);
-		for (let index = 0; index < 1605; index++) service.broadcast("system:ping", {});
+		for (let index = 0; index < 1605; index++) service.broadcast("plugin:enabled", {});
 
 		const boundary = recordingSocket();
 		service.register({
@@ -1161,8 +1161,8 @@ describe("RealtimeService replay buffer wrap", () => {
 
 		const frames = boundary.messages.map((message) => JSON.parse(message));
 		expect(frames).toHaveLength(501);
-		expect(frames[0]).toEqual({ version: 1, type: "system:ping", seq: 1106, timestamp: FIXED_TIMESTAMP, data: {} });
-		expect(frames[1]).toEqual({ version: 1, type: "system:ping", seq: 1107, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[0]).toEqual({ version: 1, type: "plugin:enabled", seq: 1106, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[1]).toEqual({ version: 1, type: "plugin:enabled", seq: 1107, timestamp: FIXED_TIMESTAMP, data: {} });
 		expect(frames.at(-1)).toEqual({ type: "resync.complete", version: 1, seq: 1605, occurredAt: FIXED_TIMESTAMP });
 		expect(gap.messages.map((message) => JSON.parse(message))).toEqual([
 			{ type: "resync.reset", version: 1, seq: 1605, reason: "gap", occurredAt: FIXED_TIMESTAMP },
@@ -1172,7 +1172,7 @@ describe("RealtimeService replay buffer wrap", () => {
 	test("keeps a surviving multi-scope entry when trimming lands inside its duplicate group", () => {
 		service = new RealtimeService(() => FIXED_NOW);
 		service.sendSerializedToUsers(["user-1", "user-2", "user-3"], "plugin:org.example:room", ROOM_PLAY);
-		for (let index = 0; index < 499; index++) service.broadcast("system:ping", {});
+		for (let index = 0; index < 499; index++) service.broadcast("plugin:enabled", {});
 
 		const surviving = recordingSocket();
 		service.register({
@@ -1201,9 +1201,9 @@ describe("RealtimeService replay buffer wrap", () => {
 			timestamp: FIXED_TIMESTAMP,
 			data: { roomId: "watch-1", type: "play", data: { position: 12 } },
 		});
-		expect(survivingFrames[1]).toEqual({ version: 1, type: "system:ping", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(survivingFrames[1]).toEqual({ version: 1, type: "plugin:enabled", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
 		expect(droppedFrames).toHaveLength(500);
-		expect(droppedFrames[0]).toEqual({ version: 1, type: "system:ping", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(droppedFrames[0]).toEqual({ version: 1, type: "plugin:enabled", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
 		expect(droppedFrames.at(-1)).toEqual({ type: "resync.complete", version: 1, seq: 500, occurredAt: FIXED_TIMESTAMP });
 	});
 });
@@ -1211,16 +1211,16 @@ describe("RealtimeService replay buffer wrap", () => {
 describe("RealtimeService replay snapshot while trimming", () => {
 	test("delivers every snapshot frame once when an event emitted during replay trims the buffer at the cap", () => {
 		service = new RealtimeService(() => FIXED_NOW);
-		for (let index = 0; index < 500; index++) service.broadcast("system:ping", {});
+		for (let index = 0; index < 500; index++) service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
 		const send = replay.socket.send;
 		let emitted = false;
 		replay.socket.send = (message: string) => {
 			const result = send(message);
-			if (!emitted && JSON.parse(message).type === "system:ping") {
+			if (!emitted && JSON.parse(message).type === "plugin:enabled") {
 				emitted = true;
-				service.broadcast("system:ping", {});
+				service.broadcast("plugin:enabled", {});
 			}
 
 			return result;
@@ -1235,10 +1235,10 @@ describe("RealtimeService replay snapshot while trimming", () => {
 
 		const frames = replay.messages.map((message) => JSON.parse(message));
 		expect(frames).toHaveLength(502);
-		expect(frames[1]).toEqual({ version: 1, type: "system:ping", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
-		expect(frames[499]).toEqual({ version: 1, type: "system:ping", seq: 500, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[1]).toEqual({ version: 1, type: "plugin:enabled", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[499]).toEqual({ version: 1, type: "plugin:enabled", seq: 500, timestamp: FIXED_TIMESTAMP, data: {} });
 		expect(frames[500]).toEqual({ type: "resync.complete", version: 1, seq: 500, occurredAt: FIXED_TIMESTAMP });
-		expect(frames[501]).toEqual({ version: 1, type: "system:ping", seq: 501, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[501]).toEqual({ version: 1, type: "plugin:enabled", seq: 501, timestamp: FIXED_TIMESTAMP, data: {} });
 		expect(emitted).toBe(true);
 	});
 
@@ -1246,16 +1246,16 @@ describe("RealtimeService replay snapshot while trimming", () => {
 		service = new RealtimeService(() => FIXED_NOW);
 		// 1011 events leave the dropped prefix one below the compaction
 		// threshold, so the emit during replay runs the compaction mid-replay.
-		for (let index = 0; index < 1011; index++) service.broadcast("system:ping", {});
+		for (let index = 0; index < 1011; index++) service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
 		const send = replay.socket.send;
 		let emitted = false;
 		replay.socket.send = (message: string) => {
 			const result = send(message);
-			if (!emitted && JSON.parse(message).type === "system:ping") {
+			if (!emitted && JSON.parse(message).type === "plugin:enabled") {
 				emitted = true;
-				service.broadcast("system:ping", {});
+				service.broadcast("plugin:enabled", {});
 			}
 
 			return result;
@@ -1270,11 +1270,11 @@ describe("RealtimeService replay snapshot while trimming", () => {
 
 		const frames = replay.messages.map((message) => JSON.parse(message));
 		expect(frames).toHaveLength(502);
-		expect(frames[0]).toEqual({ version: 1, type: "system:ping", seq: 512, timestamp: FIXED_TIMESTAMP, data: {} });
-		expect(frames[1]).toEqual({ version: 1, type: "system:ping", seq: 513, timestamp: FIXED_TIMESTAMP, data: {} });
-		expect(frames[499]).toEqual({ version: 1, type: "system:ping", seq: 1011, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[0]).toEqual({ version: 1, type: "plugin:enabled", seq: 512, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[1]).toEqual({ version: 1, type: "plugin:enabled", seq: 513, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[499]).toEqual({ version: 1, type: "plugin:enabled", seq: 1011, timestamp: FIXED_TIMESTAMP, data: {} });
 		expect(frames[500]).toEqual({ type: "resync.complete", version: 1, seq: 1011, occurredAt: FIXED_TIMESTAMP });
-		expect(frames[501]).toEqual({ version: 1, type: "system:ping", seq: 1012, timestamp: FIXED_TIMESTAMP, data: {} });
+		expect(frames[501]).toEqual({ version: 1, type: "plugin:enabled", seq: 1012, timestamp: FIXED_TIMESTAMP, data: {} });
 		expect(emitted).toBe(true);
 	});
 });
@@ -1282,7 +1282,7 @@ describe("RealtimeService replay snapshot while trimming", () => {
 describe("RealtimeService resync duplicate-sequence boundary", () => {
 	test("resync skips every frame stamped with the cursor sequence after a multi-scope fan-out", () => {
 		service = new RealtimeService(() => FIXED_NOW);
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 		service.sendSerializedToUsers(["user-1", "user-2", "user-3"], "plugin:org.example:room", ROOM_PLAY);
 		service.sendToUser("user-1", "notification:created", { id: "mid" });
 		service.sendSerializedToUsers(["user-1", "user-2"], "plugin:org.example:room", ROOM_CHAT);
@@ -1551,18 +1551,18 @@ describe("RealtimeService replay order", () => {
 describe("RealtimeService resync queue overflow", () => {
 	test("sends one reset from the last replayed sequence after 2,000 queued frames are exceeded", () => {
 		service = new RealtimeService(() => FIXED_NOW);
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
 		const send = replay.socket.send;
 		let burstSent = false;
 		replay.socket.send = (message: string) => {
 			const result = send(message);
-			if (!burstSent && JSON.parse(message).type === "system:ping") {
+			if (!burstSent && JSON.parse(message).type === "plugin:enabled") {
 				burstSent = true;
 				// 2,001 live events arrive while the replay is in progress. The
 				// 2,001st crosses the message bound and must reset the client.
-				for (let index = 0; index < 2_001; index++) service.broadcast("system:ping", {});
+				for (let index = 0; index < 2_001; index++) service.broadcast("plugin:enabled", {});
 			}
 
 			return result;
@@ -1579,19 +1579,19 @@ describe("RealtimeService resync queue overflow", () => {
 		expect(frames.filter((frame: { type: string }) => frame.type === "resync.reset")).toEqual([
 			{ type: "resync.reset", version: 1, seq: 1, reason: "gap", occurredAt: FIXED_TIMESTAMP },
 		]);
-		expect(messageTypes(replay.messages)).toEqual(["system:ping", "resync.reset"]);
+		expect(messageTypes(replay.messages)).toEqual(["plugin:enabled", "resync.reset"]);
 	});
 
 	test("sends one reset from the last replayed sequence after the queued frames pass 8 MiB", () => {
 		service = new RealtimeService(() => FIXED_NOW);
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
 		const send = replay.socket.send;
 		let burstSent = false;
 		replay.socket.send = (message: string) => {
 			const result = send(message);
-			if (!burstSent && JSON.parse(message).type === "system:ping") {
+			if (!burstSent && JSON.parse(message).type === "plugin:enabled") {
 				burstSent = true;
 				// The envelope carries both `data` and `payload`, so a 5 MiB
 				// payload serializes to about 10 MiB — past the queue's byte cap.
@@ -1612,21 +1612,21 @@ describe("RealtimeService resync queue overflow", () => {
 		expect(frames.filter((frame: { type: string }) => frame.type === "resync.reset")).toEqual([
 			{ type: "resync.reset", version: 1, seq: 1, reason: "gap", occurredAt: FIXED_TIMESTAMP },
 		]);
-		expect(messageTypes(replay.messages)).toEqual(["system:ping", "resync.reset"]);
+		expect(messageTypes(replay.messages)).toEqual(["plugin:enabled", "resync.reset"]);
 	});
 });
 
 describe("RealtimeService resync queue byte accounting", () => {
 	test("delivers a 5 MiB live frame queued during replay to a compact socket under the byte cap", () => {
 		service = new RealtimeService(() => FIXED_NOW);
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
 		const send = replay.socket.send;
 		let burstSent = false;
 		replay.socket.send = (message: string) => {
 			const result = send(message);
-			if (!burstSent && JSON.parse(message).type === "system:ping") {
+			if (!burstSent && JSON.parse(message).type === "plugin:enabled") {
 				burstSent = true;
 				// The compact frame for this payload is 5,242,987 bytes, under
 				// the queue's 8 MiB cap, so it queues instead of resetting.
@@ -1645,7 +1645,7 @@ describe("RealtimeService resync queue byte accounting", () => {
 		});
 
 		const frames = replay.messages.map((message) => JSON.parse(message) as { type: string; seq: number; data?: { id: string } });
-		expect(frames.map((frame) => frame.type)).toEqual(["system:ping", "resync.complete", "notification:created"]);
+		expect(frames.map((frame) => frame.type)).toEqual(["plugin:enabled", "resync.complete", "notification:created"]);
 		expect(frames.map((frame) => frame.seq)).toEqual([1, 1, 2]);
 		expect(frames[2]?.data?.id.length).toBe(5_242_880);
 	});
@@ -1699,16 +1699,16 @@ describe("RealtimeService resync queue byte accounting", () => {
 
 	test("delivers live frames normally after a reset cleared the queue", () => {
 		service = new RealtimeService(() => FIXED_NOW);
-		service.broadcast("system:ping", {});
+		service.broadcast("plugin:enabled", {});
 
 		const replay = recordingSocket();
 		const send = replay.socket.send;
 		let burstSent = false;
 		replay.socket.send = (message: string) => {
 			const result = send(message);
-			if (!burstSent && JSON.parse(message).type === "system:ping") {
+			if (!burstSent && JSON.parse(message).type === "plugin:enabled") {
 				burstSent = true;
-				for (let index = 0; index < 2_001; index++) service.broadcast("system:ping", {});
+				for (let index = 0; index < 2_001; index++) service.broadcast("plugin:enabled", {});
 			}
 
 			return result;
