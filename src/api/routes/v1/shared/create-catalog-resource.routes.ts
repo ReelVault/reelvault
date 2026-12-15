@@ -41,7 +41,7 @@ type CatalogListQuery<TFilters extends TSchema, TSorting extends TSchema> = Stat
 	Static<TSorting>;
 
 interface CatalogResourceService<TFilters extends TSchema, TSorting extends TSchema> {
-	getAll(query: CatalogListQuery<TFilters, TSorting>, included?: ReadonlySet<string>): Promise<unknown>;
+	getAll(query: CatalogListQuery<TFilters, TSorting>, included?: ReadonlySet<string>, profileId?: string): Promise<unknown>;
 	getById(
 		id: string,
 		query: Static<typeof FieldsSchema>,
@@ -253,10 +253,10 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 		.get(
 			"/",
 			async ({ query, user, profile }) => {
-				if (!listIncludes) return await options.service.getAll(query);
+				if (!listIncludes) return await options.service.getAll(query, undefined, profile?.id);
 
 				const included = parseMetadataIncludes(includeNamesOf(query), listIncludeNames);
-				const page = await options.service.getAll(query, included);
+				const page = await options.service.getAll(query, included, profile?.id);
 				if (!(isRecord(page) && Array.isArray(page.data))) return page;
 
 				const actionContext = toResourceActionContext(

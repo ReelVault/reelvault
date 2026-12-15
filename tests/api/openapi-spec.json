@@ -77694,7 +77694,7 @@
         ],
         "operationId": "getSeason",
         "summary": "Read one TV show season",
-        "description": "Retrieve detailed information about a specific TV show season by its ID. The response is the season row by default; `fields` projects the row, and `include` adds its episodes (`episodes`, the first 20 with `hasMore`, exactly as the episodes route returns them), its images (`images`) or the active profile's watch progress (`progress`). An unknown include value answers 400 `validation.invalid_include`.",
+        "description": "Retrieve detailed information about a specific TV show season by its ID. The response is the season row by default; `fields` projects the row, and `include` adds its episodes (`episodes`, the first 20 with `hasMore`, in the active profile's effective order with its specials policy applied, exactly as the episodes route returns them), its images (`images`) or the active profile's watch progress (`progress`). An unknown include value answers 400 `validation.invalid_include`.",
         "parameters": [
           {
             "name": "seasonId",
@@ -78224,7 +78224,7 @@
         ],
         "operationId": "listEpisodes",
         "summary": "List episodes",
-        "description": "Retrieve a paginated list of episodes, optionally filtered by seasonId.",
+        "description": "Retrieve a paginated list of episodes, optionally filtered by seasonId or metadataId. On a series-scoped list in the default order (no sortBy, or sortBy=episodeNumber ascending), rows follow the active profile's episode order and specials policy, with aired order and specials listed when no profile is selected; explicit alternate sorts keep the plain column order.",
         "parameters": [
           {
             "name": "page",

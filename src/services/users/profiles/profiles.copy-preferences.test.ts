@@ -1,4 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+	getCachedResponseBody,
+	invalidateResponseBodies,
+	responseCacheKey,
+	setCachedResponseBody,
+} from "@/utils/cache/response-body.cache";
 import {
 	insertProfilePreferenceOverrides,
 	insertProfiles,
@@ -10,6 +16,10 @@ import { profilesService } from "./profiles.service";
 
 // Profiles and their preference overrides are real rows. Ownership is decided by the stored profile rows.
 const db = useTestDatabase();
+
+afterEach(() => {
+	invalidateResponseBodies();
+});
 
 async function seedProfiles(): Promise<void> {
 	const client = db.client();
@@ -65,5 +75,26 @@ describe("profilesService.copyPreferences", () => {
 			["density", "compact"],
 			["theme", "dark"],
 		]);
+	});
+
+	test("copying preferences drops the target profile's cached responses and keeps the source's", async () => {
+		await seedProfiles();
+		const keyFor = (profileId: string) =>
+			responseCacheKey({ pathWithQuery: "/v1/episodes?seasonId=s1", cookie: "c", profileId, auth: "", apiKey: "" });
+		const cache = (profileId: string) =>
+			setCachedResponseBody(keyFor(profileId), {
+				etag: "e",
+				body: new Uint8Array([123, 125]),
+				bodyByteLength: 2,
+				expiresAt: Date.now() + 60_000,
+				encoded: new Map(),
+			});
+		cache("mine-1");
+		cache("mine-2");
+
+		await profilesService.copyPreferences("mine-1", "mine-2", "user-1");
+
+		expect(getCachedResponseBody(keyFor("mine-1"))).toBeUndefined();
+		expect(getCachedResponseBody(keyFor("mine-2"))?.etag).toBe("e");
 	});
 });

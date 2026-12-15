@@ -110,7 +110,7 @@ export const episodesRoutes = createRefreshableCatalogResourceRoutes({
 	params: EpisodeIdParams,
 	cacheMaxAge: { list: 60, detail: 120 },
 	descriptions: {
-		list: "Retrieve a paginated list of episodes, optionally filtered by seasonId.",
+		list: "Retrieve a paginated list of episodes, optionally filtered by seasonId or metadataId. On a series-scoped list in the default order (no sortBy, or sortBy=episodeNumber ascending), rows follow the active profile's episode order and specials policy, with aired order and specials listed when no profile is selected; explicit alternate sorts keep the plain column order.",
 		detail:
 			"Retrieve detailed information about a specific episode by its ID. The response is the episode row by default; `fields` projects the row, and `include` adds its media files (`mediaFiles`), its artwork (`images`), the active profile's watch state (`state`) or the actions the caller may run (`actions`). An unknown include value answers 400 `validation.invalid_include`.",
 	},

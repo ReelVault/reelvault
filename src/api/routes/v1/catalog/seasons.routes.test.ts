@@ -3,6 +3,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { clearPolicyState, UP_TO_PG } from "../../../../../tests/helpers/kids-policy.fixture";
 import {
@@ -128,6 +129,56 @@ test("include=episodes adds the first page of twenty episodes and reports more",
 	expect(body.episodes?.data[19]?.id).toBe("e-20");
 	expect(body.episodes?.hasMore).toBe(true);
 	expect(body).not.toHaveProperty("images");
+});
+
+test("include=episodes follows the profile's manual episode order", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), [
+		{ id: "e-s2-1", stableKey: "e-s2-1", seasonId: "season-2", episodeNumber: 1, title: "One" },
+		{ id: "e-s2-2", stableKey: "e-s2-2", seasonId: "season-2", episodeNumber: 2, title: "Two" },
+		{ id: "e-s2-3", stableKey: "e-s2-3", seasonId: "season-2", episodeNumber: 3, title: "Three" },
+	]);
+	await profilePreferencesRepository.setSeriesEpisodeOrder({
+		profileId: "profile-1",
+		metadataId: "show-1",
+		ordering: { mode: "manual", episodeIds: ["e-s2-3", "e-s2-1", "e-s2-2"] },
+	});
+
+	const response = await app.handle(seasonRequest("season-2", "?include=episodes"));
+	const body = (await response.json()) as SeasonBody;
+
+	expect(response.status).toBe(200);
+	expect(body.episodes?.data.map((episode) => episode.id)).toEqual(["e-s2-3", "e-s2-1", "e-s2-2"]);
+	expect(body.episodes?.hasMore).toBe(false);
+});
+
+test("include=episodes includes specials under the default specials policy", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), [
+		{ id: "e-s2-special", stableKey: "e-s2-special", seasonId: "season-2", episodeNumber: 1, episodeType: "special", title: "Special" },
+	]);
+
+	const response = await app.handle(seasonRequest("season-2", "?include=episodes"));
+	const body = (await response.json()) as SeasonBody;
+
+	expect(response.status).toBe(200);
+	expect(body.episodes?.data.map((episode) => episode.id)).toEqual(["e-s2-special"]);
+});
+
+test("include=episodes hides special episodes under the hidden specials policy", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), [
+		{ id: "e-s2-1", stableKey: "e-s2-1", seasonId: "season-2", episodeNumber: 1, title: "One" },
+		{ id: "e-s2-special", stableKey: "e-s2-special", seasonId: "season-2", episodeNumber: 2, episodeType: "special", title: "Special" },
+	]);
+	await profilePreferencesRepository.setSeriesSpecialsPolicy({ profileId: "profile-1", metadataId: "show-1", policy: "hidden" });
+
+	const response = await app.handle(seasonRequest("season-2", "?include=episodes"));
+	const body = (await response.json()) as SeasonBody;
+
+	expect(response.status).toBe(200);
+	expect(body.episodes?.data.map((episode) => episode.id)).toEqual(["e-s2-1"]);
+	expect(body.episodes?.hasMore).toBe(false);
 });
 
 test("include=images adds the season's poster image", async () => {

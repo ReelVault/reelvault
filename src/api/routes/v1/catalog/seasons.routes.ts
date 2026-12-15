@@ -53,7 +53,7 @@ export const seasonsRoutes = createCatalogResourceRoutes({
 	descriptions: {
 		list: "Retrieve a paginated list of TV show seasons. Each row is the season row by default; `include` adds the active profile's watch progress (`progress`: the season's watched and total countable episodes, with `percent` null when none). An unknown include value answers 400 `validation.invalid_include`.",
 		detail:
-			"Retrieve detailed information about a specific TV show season by its ID. The response is the season row by default; `fields` projects the row, and `include` adds its episodes (`episodes`, the first 20 with `hasMore`, exactly as the episodes route returns them), its images (`images`) or the active profile's watch progress (`progress`). An unknown include value answers 400 `validation.invalid_include`.",
+			"Retrieve detailed information about a specific TV show season by its ID. The response is the season row by default; `fields` projects the row, and `include` adds its episodes (`episodes`, the first 20 with `hasMore`, in the active profile's effective order with its specials policy applied, exactly as the episodes route returns them), its images (`images`) or the active profile's watch progress (`progress`). An unknown include value answers 400 `validation.invalid_include`.",
 	},
 	summaries: { list: "List TV show seasons", detail: "Read one TV show season" },
 	operationIds: { list: "listSeasons", detail: "getSeason" },
@@ -65,7 +65,7 @@ export const seasonsRoutes = createCatalogResourceRoutes({
 			const seasonId = stringField(entity, "id");
 
 			if (included.has("episodes") && seasonId !== undefined) {
-				const page = await episodesService.getAll({ seasonId, page: 1, limit: 20 });
+				const page = await episodesService.getAll({ seasonId, page: 1, limit: 20 }, undefined, context.profileId);
 
 				fragment.episodes = { data: page.data, hasMore: page.hasMore };
 			}

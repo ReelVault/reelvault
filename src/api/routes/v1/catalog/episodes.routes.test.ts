@@ -4,6 +4,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { episodesService } from "@/services/catalog/episodes.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
@@ -63,6 +64,40 @@ interface EpisodeBody {
 	preferredMediaFileId?: string | null;
 	state?: { status: string; progressPercent: number | null };
 	actions?: { play?: { allowed: boolean; code?: string }; edit?: { allowed: boolean } };
+}
+
+interface EpisodePageBody {
+	data: Array<{ id: string; title?: string | null }>;
+	page: number;
+	limit: number;
+	total: number;
+	totalPages: number;
+	hasMore: boolean;
+	nextCursor?: string;
+}
+
+function episodeListRequest(query = "", profileId: string | undefined = "profile-1"): Request {
+	const headers: Record<string, string> = { authorization: "Bearer test" };
+	if (profileId !== undefined) headers["x-profile-id"] = profileId;
+
+	return new Request(`http://localhost/episodes${query.length > 0 ? `?${query}` : ""}`, { headers });
+}
+
+async function setManualOrder(episodeIds: string[]): Promise<void> {
+	await profilePreferencesRepository.setSeriesEpisodeOrder({
+		profileId: "profile-1",
+		metadataId: "show-1",
+		ordering: { mode: "manual", episodeIds },
+	});
+}
+
+/** Adds two later episodes and puts them before the seeded pilot in the profile's manual order. */
+async function seedManualSeasonOrder(): Promise<void> {
+	await insertEpisodes(client(), [
+		{ id: "e-2", stableKey: "e-2", seasonId: "season-1", episodeNumber: 2, title: "Second" },
+		{ id: "e-3", stableKey: "e-3", seasonId: "season-1", episodeNumber: 3, title: "Third" },
+	]);
+	await setManualOrder(["e-3", "e-1", "e-2"]);
 }
 
 function refreshRequest(path: string, body?: unknown): Request {
@@ -923,4 +958,146 @@ test("the episode list for a season without episodes answers an empty page", asy
 	expect(response.status).toBe(200);
 	expect(body.data).toEqual([]);
 	expect(body.total).toBe(0);
+});
+
+test("the episode list for a season follows the profile's manual episode order", async () => {
+	stubSignedInSession("user-1");
+	await seedManualSeasonOrder();
+
+	const response = await app.handle(episodeListRequest("seasonId=season-1&fields=id"));
+	const body = (await response.json()) as EpisodePageBody;
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([{ id: "e-3" }, { id: "e-1" }, { id: "e-2" }]);
+	expect(body.total).toBe(3);
+});
+
+test("the episode list for a title follows the profile's absolute episode order", async () => {
+	stubSignedInSession("user-1");
+	await insertSeasons(client(), { id: "season-2", stableKey: "season-2", metadataId: "show-1", seasonNumber: 2 });
+	await insertEpisodes(client(), [
+		{ id: "e-2", stableKey: "e-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: 2, title: "Second" },
+		{ id: "e-3", stableKey: "e-3", seasonId: "season-2", episodeNumber: 1, absoluteNumber: 1, title: "Return" },
+	]);
+	await profilePreferencesRepository.setSeriesEpisodeOrder({
+		profileId: "profile-1",
+		metadataId: "show-1",
+		ordering: { mode: "absolute", episodeIds: [] },
+	});
+
+	const response = await app.handle(episodeListRequest("metadataId=show-1&fields=id"));
+	const body = (await response.json()) as EpisodePageBody;
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([{ id: "e-3" }, { id: "e-2" }, { id: "e-1" }]);
+	expect(body.total).toBe(3);
+});
+
+test("the episode list includes specials under the default specials policy", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), {
+		id: "e-special",
+		stableKey: "e-special",
+		seasonId: "season-1",
+		episodeNumber: 2,
+		episodeType: "special",
+		title: "Holiday",
+	});
+
+	const response = await app.handle(episodeListRequest("seasonId=season-1&fields=id"));
+	const body = (await response.json()) as EpisodePageBody;
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([{ id: "e-1" }, { id: "e-special" }]);
+});
+
+test("the episode list hides special episodes under the hidden specials policy", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), [
+		{ id: "e-special", stableKey: "e-special", seasonId: "season-1", episodeNumber: 2, episodeType: "special", title: "Holiday" },
+		{ id: "e-2", stableKey: "e-2", seasonId: "season-1", episodeNumber: 3, title: "Second" },
+	]);
+	await profilePreferencesRepository.setSeriesSpecialsPolicy({ profileId: "profile-1", metadataId: "show-1", policy: "hidden" });
+
+	const response = await app.handle(episodeListRequest("seasonId=season-1&fields=id"));
+	const body = (await response.json()) as EpisodePageBody;
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([{ id: "e-1" }, { id: "e-2" }]);
+	expect(body.total).toBe(2);
+});
+
+test("the episode list places specials in season zero order under the seasonZero policy", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), [
+		{ id: "e-special", stableKey: "e-special", seasonId: "season-1", episodeNumber: 99, episodeType: "special", title: "Holiday" },
+		{ id: "e-2", stableKey: "e-2", seasonId: "season-1", episodeNumber: 2, title: "Second" },
+	]);
+	await profilePreferencesRepository.setSeriesSpecialsPolicy({ profileId: "profile-1", metadataId: "show-1", policy: "seasonZero" });
+
+	const response = await app.handle(episodeListRequest("seasonId=season-1&fields=id"));
+	const body = (await response.json()) as EpisodePageBody;
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([{ id: "e-special" }, { id: "e-1" }, { id: "e-2" }]);
+});
+
+test("a manual episode order paginates in that order with totals across offset pages", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(
+		client(),
+		Array.from({ length: 4 }, (_, index) => ({
+			id: `e-${index + 2}`,
+			stableKey: `e-${index + 2}`,
+			seasonId: "season-1",
+			episodeNumber: index + 2,
+			title: `Episode ${index + 2}`,
+		})),
+	);
+	await setManualOrder(["e-5", "e-4", "e-3", "e-2", "e-1"]);
+
+	const first = await app.handle(episodeListRequest("seasonId=season-1&limit=2&page=1&fields=id"));
+	const firstBody = (await first.json()) as EpisodePageBody;
+	const second = await app.handle(episodeListRequest("seasonId=season-1&limit=2&page=2&fields=id"));
+	const secondBody = (await second.json()) as EpisodePageBody;
+
+	expect(first.status).toBe(200);
+	expect(firstBody.data).toEqual([{ id: "e-5" }, { id: "e-4" }]);
+	expect(firstBody.total).toBe(5);
+	expect(firstBody.totalPages).toBe(3);
+	expect(firstBody.hasMore).toBe(true);
+	expect(firstBody.nextCursor).toBe("eyJ2IjoxLCJpZCI6ImUtNCJ9");
+	expect(second.status).toBe(200);
+	expect(secondBody.data).toEqual([{ id: "e-3" }, { id: "e-2" }]);
+	expect(secondBody.total).toBe(5);
+	expect(secondBody.hasMore).toBe(true);
+});
+
+test("a manual episode order cursor page continues in that order and restores the projected id", async () => {
+	stubSignedInSession("user-1");
+	await seedManualSeasonOrder();
+
+	const response = await app.handle(episodeListRequest("seasonId=season-1&limit=1&cursor=eyJ2IjoxLCJpZCI6ImUtMyJ9&fields=title"));
+	const body = (await response.json()) as EpisodePageBody;
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([{ id: "e-1", title: "Pilot" }]);
+	expect(body.total).toBe(3);
+	expect(body.hasMore).toBe(true);
+	expect(body.nextCursor).toBe("eyJ2IjoxLCJpZCI6ImUtMSJ9");
+});
+
+test("a profile-less episode list keeps aired order including specials", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), [
+		{ id: "e-2", stableKey: "e-2", seasonId: "season-1", episodeNumber: 2, title: "Second" },
+		{ id: "e-special", stableKey: "e-special", seasonId: "season-1", episodeNumber: 3, episodeType: "special", title: "Holiday" },
+	]);
+
+	const response = await app.handle(episodeListRequest("seasonId=season-1&fields=id", undefined));
+	const body = (await response.json()) as EpisodePageBody;
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([{ id: "e-1" }, { id: "e-2" }, { id: "e-special" }]);
+	expect(body.total).toBe(3);
 });

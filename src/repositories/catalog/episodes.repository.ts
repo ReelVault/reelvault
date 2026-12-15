@@ -10,14 +10,14 @@ import type {
 	PaginationQuery,
 	SelectFields,
 } from "@reelvault/sdk/common";
-import { and, eq, inArray, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, or, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
-import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
@@ -48,6 +48,15 @@ const PREFERRED_MEDIA_FILE_FIELDS = ["isDefault", "updatedAt"] as const;
 const episodes = defineTableAccess("episodes", {
 	primaryKeyColumn: "id",
 });
+
+type EpisodeRow = typeof schema.episodes.$inferSelect;
+
+/** A series-scoped episode row with the ordering facts from its season and title. */
+export type ScopedEpisodeOrderRow = EpisodeRow & {
+	seasonNumber: number;
+	metadataId: string;
+	numberingMode: string | null;
+};
 
 type EpisodesReadClient = ReturnType<typeof databaseFactory.getClient>;
 
@@ -154,6 +163,41 @@ const overrides = {
 			fields: parseFieldsForRead(query),
 			includeMediaFiles: options?.includeMediaFiles,
 		});
+	},
+
+	/**
+	 * Every episode matching a series-scoped filter, with the season number and
+	 * title numbering mode the profile ordering needs. Ordered by airing order
+	 * so unordered ties in the effective order stay deterministic.
+	 */
+	async findScopedForOrdering(filters: EpisodeFilters): Promise<ScopedEpisodeOrderRow[]> {
+		const where = buildWhereConditions(filters, episodeQueryMap.filters);
+
+		return await databaseFactory
+			.getClient()
+			.select({
+				...getTableColumns(schema.episodes),
+				seasonNumber: schema.seasons.seasonNumber,
+				metadataId: schema.seasons.metadataId,
+				numberingMode: schema.metadata.numberingMode,
+			})
+			.from(schema.episodes)
+			.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
+			.innerJoin(schema.metadata, eq(schema.metadata.id, schema.seasons.metadataId))
+			.where(where)
+			.orderBy(asc(schema.seasons.seasonNumber), asc(schema.episodes.episodeNumber), asc(schema.episodes.id));
+	},
+
+	/** Projects and hydrates a page of series-scoped rows after the caller ordered and sliced them. */
+	async projectEpisodePage<F extends string>(
+		rows: readonly ScopedEpisodeOrderRow[],
+		options: { fields?: FieldsConfig<F> | undefined; includeMediaFiles?: boolean | undefined },
+	): Promise<Array<SelectFields<EpisodeWithRelations, F>>> {
+		const pageEpisodes: EpisodeRow[] = rows.map(
+			({ seasonNumber: _seasonNumber, metadataId: _metadataId, numberingMode: _numberingMode, ...episode }) => episode,
+		);
+
+		return await hydrateEpisodeRows(pageEpisodes, options.fields, options.includeMediaFiles);
 	},
 
 	/**
@@ -411,12 +455,24 @@ async function loadEpisodes<F extends string>({
 	const data = await selectManyWithFields(episodes, { fields, required: ["id"], where, orderBy, limit, offset, tx });
 	const hasMore = pageLimit !== undefined && data.length > pageLimit;
 	const pageData = pageLimit === undefined ? data : data.slice(0, pageLimit);
+	const rows = await hydrateEpisodeRows(pageData, fields, includeMediaFiles, tx);
+
+	return { rows, hasMore };
+}
+
+/** Serializes, attaches media files when the projection asks for them and applies the field mask. */
+async function hydrateEpisodeRows<F extends string>(
+	data: EpisodeRow[],
+	fields: FieldsConfig<F> | undefined,
+	includeMediaFiles: boolean | undefined,
+	tx?: DatabaseTransaction,
+): Promise<Array<SelectFields<EpisodeWithRelations, F>>> {
 	if (!shouldLoadMediaFiles(fields, includeMediaFiles)) {
-		return { rows: pageData.map((item) => applyFieldsToPartialRow<EpisodeWithRelations, F>(serializeRowDates(item), fields)), hasMore };
+		return data.map((item) => applyFieldsToPartialRow<EpisodeWithRelations, F>(serializeRowDates(item), fields));
 	}
 
 	const includePreferredMediaFile = includesField(fields, "preferredMediaFileId");
-	const rows = await findManyWithMediaFiles(pageData, {
+	const rows = await findManyWithMediaFiles(data, {
 		fields,
 		relation: "episodeId",
 		tx,
@@ -424,12 +480,9 @@ async function loadEpisodes<F extends string>({
 		requiredMediaFileFields: includePreferredMediaFile ? PREFERRED_MEDIA_FILE_FIELDS : undefined,
 	});
 
-	return {
-		rows: rows.map((item) =>
-			applyFields<EpisodeWithRelations, F>(toEpisodeWithRelations(item, item.mediaFiles, includePreferredMediaFile), fields),
-		),
-		hasMore,
-	};
+	return rows.map((item) =>
+		applyFields<EpisodeWithRelations, F>(toEpisodeWithRelations(item, item.mediaFiles, includePreferredMediaFile), fields),
+	);
 }
 
 /** Media files resolve when the caller asked for them, the preferred file needs them, or no field mask narrowed them away. */

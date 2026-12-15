@@ -1,25 +1,34 @@
 import type {
+	CursorQuery as CursorPaginationQuery,
 	EpisodeFilters,
 	EpisodeSorting,
 	EpisodeWithRelations,
+	FieldsConfig,
 	FieldsQuery,
 	Image,
 	Page,
 	PaginationQuery,
 	SelectFields,
 } from "@reelvault/sdk/common";
+import type { EpisodeOrdering, SpecialsPolicy } from "@/config/playback-rules.config";
+import { decodeListCursor, encodeListCursor, missingCursorRow } from "@/integrations/drizzle-orm/query/keyset/list-keyset.utils";
+import { createPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { includesField, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { episodesRepository } from "@/repositories/catalog/episodes.repository";
+import { episodesRepository, type ScopedEpisodeOrderRow } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { imageRepository } from "@/repositories/images/images.repository";
 import { IMAGE_WIRE_FIELDS, toWireImage } from "@/repositories/shared/wire-serialization.utils";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import type { ResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
+import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
+import { isSpecialEpisode, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { assertPaginationMode } from "@/utils/http/pagination.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
 import { findFirstProviderResult, invalidateCatalogLists, mapProviderLinks, runBulkItems } from "./catalog.utils";
@@ -46,16 +55,148 @@ function mediaFilesGate(included: ReadonlySet<string> | undefined, fields: strin
 	return { includeMediaFiles: included.has("mediaFiles") || included.has("actions") || fieldsNameMediaFiles(fields) };
 }
 
+type EpisodeListQuery<F extends string> = PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & EpisodeFilters & EpisodeSorting;
+
+/** The effective-order read applies only to a single series' default ascending episode-number list. */
+function isEffectiveProfileOrderList(query: EpisodeListQuery<string>): boolean {
+	const hasSeriesScope = (query.seasonId?.length ?? 0) > 0 || (query.metadataId?.length ?? 0) > 0;
+	if (!hasSeriesScope) return false;
+	if (query.sortBy !== undefined && query.sortBy !== "episodeNumber") return false;
+
+	return query.sortOrder !== "desc";
+}
+
+/** Season-zero policy orders specials as if they sat in season zero, without changing their stored season link. */
+function applySeasonZero(row: ScopedEpisodeOrderRow): ScopedEpisodeOrderRow {
+	if (!isSpecialEpisode(row)) return row;
+
+	return { ...row, seasonNumber: 0 };
+}
+
+/** A cursor page keeps the id in the projection, as the catalog query contract promises. */
+function withCursorIdField<F extends string>(fields: FieldsConfig<F>): FieldsConfig<F> {
+	if (fields.fields.length === 0 || fields.fields.includes("id")) return fields;
+
+	return { fields: [...fields.fields, "id"], relations: fields.relations, __original: fields.__original };
+}
+
+const NO_POLICIES: Readonly<Record<string, SpecialsPolicy>> = {};
+const NO_ORDERS: Readonly<Record<string, EpisodeOrdering>> = {};
+
+function orderProfileRows(rows: ScopedEpisodeOrderRow[], policy: SpecialsPolicy, ordering: EpisodeOrdering): ScopedEpisodeOrderRow[] {
+	const listed = listedEpisodes(rows, policy);
+	if (policy === "seasonZero")
+		return orderEpisodes(
+			listed.map((row) => applySeasonZero(row)),
+			ordering,
+		);
+	// The rows arrive in aired order; airing and DVD keep it byte-for-byte, and season zero
+	// is the only policy that changes the season number the comparator reads.
+	if (ordering.mode === "airing" || ordering.mode === "dvd") return listed;
+
+	return orderEpisodes(listed, ordering);
+}
+
+interface OrderedPageContext {
+	pagination: ReturnType<typeof parsePagination>;
+	includeMediaFiles: boolean | undefined;
+}
+
+async function cursorOrderedPage<F extends string>(
+	ordered: readonly ScopedEpisodeOrderRow[],
+	anchorId: string,
+	fields: FieldsConfig<F>,
+	context: OrderedPageContext,
+): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
+	const anchorIndex = ordered.findIndex((row) => row.id === anchorId);
+	if (anchorIndex === -1) throw missingCursorRow();
+	const start = anchorIndex + 1;
+	const { pagination, includeMediaFiles } = context;
+	const pageRows = ordered.slice(start, start + pagination.limit);
+	const lastId = pageRows.at(-1)?.id;
+	const hasMore = start + pagination.limit < ordered.length;
+	const nextCursor = hasMore && lastId !== undefined ? encodeListCursor(lastId) : undefined;
+	const data = await episodesRepository.projectEpisodePage(pageRows, {
+		fields: withCursorIdField(fields),
+		includeMediaFiles,
+	});
+
+	return {
+		page: 1,
+		limit: pagination.limit,
+		total: ordered.length,
+		totalPages: ordered.length > 0 ? Math.ceil(ordered.length / pagination.limit) : 0,
+		data,
+		hasMore: nextCursor !== undefined,
+		...(nextCursor === undefined ? {} : { nextCursor }),
+	};
+}
+
+async function offsetOrderedPage<F extends string>(
+	ordered: readonly ScopedEpisodeOrderRow[],
+	fields: FieldsConfig<F>,
+	context: OrderedPageContext,
+): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
+	const { pagination, includeMediaFiles } = context;
+	const pageRows = ordered.slice(pagination.offset, pagination.offset + pagination.limit);
+	const lastId = pageRows.at(-1)?.id;
+	const data = await episodesRepository.projectEpisodePage(pageRows, { fields, includeMediaFiles });
+	const response = createPageResponse({ total: ordered.length, pagination, data });
+	if (!response.hasMore || lastId === undefined) return response;
+
+	return { ...response, nextCursor: encodeListCursor(lastId) };
+}
+
+async function resolveProfileOrderedPage<F extends string>(
+	query: EpisodeListQuery<F>,
+	profileId: string | undefined,
+	options: { includeMediaFiles: boolean } | undefined,
+): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
+	const pagination = parsePagination(query);
+	const fields = parseFields({ fields: query.fields });
+	const cursor = query.cursor;
+	let anchorId: string | undefined;
+	if (cursor !== undefined) {
+		assertPaginationMode({ cursor, page: query.page });
+		anchorId = decodeListCursor(cursor);
+	}
+
+	const preferencesPromise =
+		profileId === undefined ? Promise.resolve() : profilePreferencesRepository.getSmartPlayPreferences({ profileId });
+	const [preferences, rows] = await Promise.all([preferencesPromise, episodesRepository.findScopedForOrdering(query)]);
+	const first = rows[0];
+	if (first === undefined) {
+		if (anchorId !== undefined) throw missingCursorRow();
+		return createPageResponse({ total: 0, pagination, data: [] });
+	}
+
+	const policy = resolveSpecialsPolicy(preferences?.policies ?? NO_POLICIES, first.metadataId);
+	const ordering = resolveEpisodeOrdering(preferences?.episodeOrders ?? NO_ORDERS, first.metadataId, first.numberingMode);
+	const ordered = orderProfileRows(rows, policy, ordering);
+	const context: OrderedPageContext = { pagination, includeMediaFiles: options?.includeMediaFiles };
+	if (anchorId !== undefined) return await cursorOrderedPage(ordered, anchorId, fields, context);
+
+	return await offsetOrderedPage(ordered, fields, context);
+}
+
 class EpisodesService extends DictionaryReadService<EpisodeWithRelations, EpisodeFilters, EpisodeSorting, typeof episodesRepository> {
 	constructor() {
 		super("EpisodesService", "Episode", episodesRepository);
 	}
 
 	override async getAll<F extends string>(
-		query?: PaginationQuery & FieldsQuery<F> & EpisodeFilters & EpisodeSorting,
+		query?: EpisodeListQuery<F>,
 		included?: ReadonlySet<string>,
+		profileId?: string,
 	): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
-		return await runSafely(this, "getAll", async () => await episodesRepository.findPage(query, mediaFilesGate(included, query?.fields)));
+		return await runSafely(this, "getAll", async () => {
+			const mediaFiles = mediaFilesGate(included, query?.fields);
+			if (query === undefined || !isEffectiveProfileOrderList(query)) {
+				return await episodesRepository.findPage(query, mediaFiles);
+			}
+
+			return await resolveProfileOrderedPage(query, profileId, mediaFiles);
+		});
 	}
 
 	override async getById<F extends string>(
