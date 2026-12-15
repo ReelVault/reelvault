@@ -19,7 +19,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { ClampedNumeric, commonModel, FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { BoundedNumeric, commonModel, FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { parseMetadataIncludes, pruneMetadataRow, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { discoverService } from "@/services/users/discover/discover.service";
@@ -103,7 +103,7 @@ const Top10ProjectedSchema = t.Object({
 
 const DiscoverListRequestSchema = t.Composite([
 	t.Omit(DiscoverListQuerySchema, ["include", "limit"]),
-	t.Object({ limit: t.Optional(ClampedNumeric(1, 50)) }),
+	t.Object({ limit: t.Optional(BoundedNumeric(1, 50, 10)) }),
 	FieldsSchema,
 	MetadataImageTypesQuerySchema,
 	IncludeQuerySchema,
@@ -111,12 +111,15 @@ const DiscoverListRequestSchema = t.Composite([
 
 const Top10RequestSchema = t.Composite([
 	t.Omit(Top10QuerySchema, ["include", "fields", "limit"]),
-	t.Object({ limit: t.Optional(ClampedNumeric(1, 50)) }),
+	t.Object({ limit: t.Optional(BoundedNumeric(1, 50, 10)) }),
 	FieldsSchema,
 	IncludeQuerySchema,
 ]);
 
-const UpcomingRequestSchema = t.Composite([t.Omit(UpcomingQuerySchema, ["limit"]), t.Object({ limit: t.Optional(ClampedNumeric(1, 50)) })]);
+const UpcomingRequestSchema = t.Composite([
+	t.Omit(UpcomingQuerySchema, ["limit"]),
+	t.Object({ limit: t.Optional(BoundedNumeric(1, 50, 20)) }),
+]);
 
 export const discoverRoutes = new Elysia({
 	prefix: "/discover",

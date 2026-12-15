@@ -2,7 +2,7 @@ import { SeriesProgressResponseSchema, UpNextResponseSchema } from "@reelvault/s
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { ClampedNumeric, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { BoundedNumeric, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { episodeQueueService } from "@/services/playback/queue/episode-queue.service";
@@ -21,7 +21,7 @@ export const meSeriesRoutes = new Elysia({ prefix: "/me/series", tags: ["My Prof
 		{
 			rateLimit: routeLimit("series-up-next", 30),
 			params: MetadataIdParams,
-			query: t.Object({ limit: t.Optional(ClampedNumeric(3, 5)) }),
+			query: t.Object({ limit: t.Optional(BoundedNumeric(3, 5, 5)) }),
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: UpNextResponseSchema },
 			detail: {
 				operationId: "getSeriesUpNext",

@@ -150,6 +150,7 @@
 
 ### Fixes
 
+- **Out-of-range list limits are refused instead of silently clamped** — discover, top-10, upcoming, up-next, continue-watching and marker list limits now answer a validation error when outside their documented range (with the SDK's defaults kept when omitted), matching the 1.7 SDK contract; company metadata, admin audit and resource history limits keep their clamping.
 - **Editing a collection with a field projection returns the projected collection instead of failing** — `PATCH /collections/:id?fields=…` now answers through the projected response model like the list and detail reads, so a client asking only for some fields gets those fields instead of a validation failure.
 - **Title reads accept all sixteen include fragments** — the by-id include cap now comes from the shared include list instead of a stale hand-tuned limit of 12, and an over-limit or malformed query decode answers `400 validation.invalid_request` instead of a 500.
 - **A corrupted lockfile cannot point cleanup or rollback outside the plugins folder** — `previous.backupDirectory` must be a plain basename inside the plugins root just like `directory`, and every install/rollback/cleanup path resolves it through the confined resolver.

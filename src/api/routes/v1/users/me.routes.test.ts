@@ -254,6 +254,30 @@ test("media-file preferences are refused for a media file the stream-access poli
 	expect(await response.json()).toMatchObject({ code: "forbidden" });
 });
 
+test("continue watching refuses a limit outside the 1–50 bounds and accepts them", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	for (const query of ["?limit=0", "?limit=51"]) {
+		const response = await app.handle(
+			new Request(`http://localhost/me/continue-watching${query}`, {
+				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+			}),
+		);
+
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
+	}
+	for (const query of ["?limit=1", "?limit=50"]) {
+		const response = await app.handle(
+			new Request(`http://localhost/me/continue-watching${query}`, {
+				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+			}),
+		);
+
+		expect(response.status).toBe(200);
+	}
+});
+
 test("continue watching refuses an unknown sort key or direction", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 

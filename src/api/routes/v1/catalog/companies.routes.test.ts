@@ -27,6 +27,26 @@ beforeEach(async () => {
 	await insertMetadataCompanies(client(), { metadataId: "movie-1", companyId: "company-1" });
 });
 
+test("GET /companies/:id/metadata still clamps an out-of-range limit into the 1–100 window", async () => {
+	stubSignedInSession("user-1");
+
+	const overLarge = await app.handle(
+		new Request("http://localhost/companies/company-1/metadata?limit=999", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const underSmall = await app.handle(
+		new Request("http://localhost/companies/company-1/metadata?limit=0", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(overLarge.status).toBe(200);
+	expect(((await overLarge.json()) as Array<{ id: string }>).map((row) => row.id)).toEqual(["movie-1"]);
+	expect(underSmall.status).toBe(200);
+	expect(((await underSmall.json()) as Array<{ id: string }>).map((row) => row.id)).toEqual(["movie-1"]);
+});
+
 test("GET /companies/:id/metadata lists the company's titles with their new-content fields", async () => {
 	stubSignedInSession("user-1");
 

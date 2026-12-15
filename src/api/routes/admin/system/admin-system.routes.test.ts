@@ -91,6 +91,21 @@ test("resource history export answers with an attachment carrying the sampled ro
 	]);
 });
 
+test("the resource history window still clamps an over-large hours value to the 24-hour maximum", async () => {
+	const response = await app.handle(new Request("http://localhost/admin/system/resources/export?hours=9999&format=json", { headers }));
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Content-Disposition")).toBe('attachment; filename="resources-24h.json"');
+});
+
+test("the audit summary still clamps an out-of-range limit instead of refusing it", async () => {
+	for (const query of ["?limit=0", "?limit=999"]) {
+		const response = await app.handle(new Request(`http://localhost/admin/audit/summary${query}`, { headers }));
+
+		expect(response.status).toBe(200);
+	}
+});
+
 test("audit export answers with an attachment carrying the matching stored entry", async () => {
 	await insertAdminAuditLogs(db.client(), {
 		id: "audit-export-1",

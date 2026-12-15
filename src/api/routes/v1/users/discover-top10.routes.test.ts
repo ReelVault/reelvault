@@ -184,18 +184,24 @@ test("leaves watch state out of the metadata cards unless it is asked for", asyn
 	expect(body.items[0]?.metadata.releaseDate).toBe("2020-01-01");
 });
 
-test("clamps an over-large and an under-small limit", async () => {
+test("refuses an over-large and an under-small limit and accepts the 1–50 bounds", async () => {
 	signIn();
 	for (const id of ["movie-a", "movie-b"]) {
 		const fileId = await insertMovieMediaFile(db.client(), `/top10/${id}.mkv`, id);
 		await complete(`s-${id}`, id, fileId);
 	}
 
-	const high = (await (await get("/v1/discover/popular?limit=999")).json()) as Top10Body;
-	const low = (await (await get("/v1/discover/popular?limit=0")).json()) as Top10Body;
+	const high = await get("/v1/discover/popular?limit=51");
+	const low = await get("/v1/discover/popular?limit=0");
+	const atMinimum = (await (await get("/v1/discover/popular?limit=1")).json()) as Top10Body;
+	const atMaximum = (await (await get("/v1/discover/popular?limit=50")).json()) as Top10Body;
 
-	expect(high.items.map((item) => item.metadata.id)).toEqual(["movie-a", "movie-b"]);
-	expect(low.items.map((item) => item.metadata.id)).toEqual(["movie-a"]);
+	expect(high.status).toBe(400);
+	expect(((await high.json()) as Top10Body).code).toBe("validation.invalid_request");
+	expect(low.status).toBe(400);
+	expect(((await low.json()) as Top10Body).code).toBe("validation.invalid_request");
+	expect(atMinimum.items.map((item) => item.metadata.id)).toEqual(["movie-a"]);
+	expect(atMaximum.items.map((item) => item.metadata.id)).toEqual(["movie-a", "movie-b"]);
 });
 
 test("keeps included images and drops genres and rating from the cards", async () => {

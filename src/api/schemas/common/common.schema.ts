@@ -14,6 +14,17 @@ export function ClampedNumeric(minimum: number, maximum: number, options?: Param
 		.Encode((value) => value);
 }
 
+/**
+ * An integer query value bounded to `[minimum, maximum]`: a value outside the
+ * range is refused with a validation error, never clamped — the server form of
+ * the SDK's `BoundedInteger`, whose transform decode error the error middleware
+ * would surface as a 500 instead of a 400. The default applies when the value
+ * is omitted; without one an omitted value stays absent for the handler.
+ */
+export function BoundedNumeric(minimum: number, maximum: number, defaultValue?: number) {
+	return defaultValue === undefined ? t.Integer({ minimum, maximum }) : t.Integer({ minimum, maximum, default: defaultValue });
+}
+
 /** A pagination field decoded with the same resolver the repository parse uses. */
 function PaginationNumeric(field: "page" | "limit", maximum: number, options?: { default?: number | undefined }) {
 	const description = field === "page" ? "Page number, starting at 1." : "Maximum number of entries per page.";

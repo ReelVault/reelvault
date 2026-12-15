@@ -2,7 +2,7 @@ import { MarkerImportResultSchema, MediaMarkerFiltersSchema, MediaMarkerSchema, 
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { BinaryResponseSchema, ClampedNumeric, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { BinaryResponseSchema, BoundedNumeric, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { mediaService } from "@/services/media/media-files/media-files.service";
@@ -60,7 +60,7 @@ export const markersRoutes = new Elysia({
 		{
 			adminOnly: true,
 			query: t.Composite([
-				t.Object({ page: t.Optional(t.Integer({ minimum: 1 })), limit: t.Optional(ClampedNumeric(1, 1000)) }),
+				t.Object({ page: t.Optional(t.Integer({ minimum: 1 })), limit: t.Optional(BoundedNumeric(1, 1000)) }),
 				MediaMarkerFiltersSchema,
 			]),
 			response: { ...ROUTE_ERRORS.ADMIN, 200: PageResponseSchema(MediaMarkerSchema) },

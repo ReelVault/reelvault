@@ -821,14 +821,20 @@ test("up-next answers with a data envelope of effective-order episodes", async (
 	expect(body.data[0]?.reason).toBe("unwatched");
 });
 
-test("up-next clamps an out-of-range limit to the 3–5 window", async () => {
+test("up-next refuses a limit outside the 3–5 window and accepts its bounds", async () => {
 	signIn();
 
 	const small = await app.handle(upNextRequest("show-1", "?limit=1"));
 	const large = await app.handle(upNextRequest("show-1", "?limit=99"));
+	const atMinimum = await app.handle(upNextRequest("show-1", "?limit=3"));
+	const atMaximum = await app.handle(upNextRequest("show-1", "?limit=5"));
 
-	expect(((await small.json()) as { data: unknown[] }).data).toHaveLength(3);
-	expect(((await large.json()) as { data: unknown[] }).data).toHaveLength(5);
+	expect(small.status).toBe(400);
+	expect(((await small.json()) as { code: string }).code).toBe("validation.invalid_request");
+	expect(large.status).toBe(400);
+	expect(((await large.json()) as { code: string }).code).toBe("validation.invalid_request");
+	expect(((await atMinimum.json()) as { data: unknown[] }).data).toHaveLength(3);
+	expect(((await atMaximum.json()) as { data: unknown[] }).data).toHaveLength(5);
 });
 
 test("up-next reports a missing title with the entity not-found code", async () => {

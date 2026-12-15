@@ -384,6 +384,31 @@ test("pages the calendar by date with the id as tiebreaker", async () => {
 	expect(body.data.map((item) => item.id)).toEqual(["cal-c"]);
 });
 
+test("refuses a discover or calendar limit outside the 1–50 bounds and accepts them", async () => {
+	signIn();
+
+	for (const path of [
+		"/v1/discover/recommendations?limit=0",
+		"/v1/discover/recommendations?limit=51",
+		"/v1/discover/trending?limit=0",
+		"/v1/discover/recently-added?limit=51",
+		"/v1/calendar?limit=0",
+		"/v1/calendar?limit=51",
+	]) {
+		const { status, body } = await get(path);
+
+		expect(status).toBe(400);
+		expect(body.code).toBe("validation.invalid_request");
+	}
+
+	const atBounds = await get("/v1/calendar?limit=50");
+	const atMinimum = await get("/v1/discover/trending?limit=1");
+
+	expect(atBounds.status).toBe(200);
+	expect(atBounds.body.limit).toBe(50);
+	expect(atMinimum.status).toBe(200);
+});
+
 test("returns an empty page for a range without dates", async () => {
 	signIn();
 	await seedMovie("movie-in", "Interior", "2026-12-10", "lib-1");

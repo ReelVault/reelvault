@@ -49549,6 +49549,9 @@
             "in": "query",
             "required": false,
             "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10,
               "anyOf": [
                 {
                   "format": "integer",
@@ -49556,6 +49559,9 @@
                   "type": "string"
                 },
                 {
+                  "minimum": 1,
+                  "maximum": 50,
+                  "default": 10,
                   "type": "integer"
                 }
               ]
@@ -49663,6 +49669,9 @@
             "in": "query",
             "required": false,
             "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10,
               "anyOf": [
                 {
                   "format": "integer",
@@ -49670,6 +49679,9 @@
                   "type": "string"
                 },
                 {
+                  "minimum": 1,
+                  "maximum": 50,
+                  "default": 10,
                   "type": "integer"
                 }
               ]
@@ -49777,6 +49789,9 @@
             "in": "query",
             "required": false,
             "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10,
               "anyOf": [
                 {
                   "format": "integer",
@@ -49784,6 +49799,9 @@
                   "type": "string"
                 },
                 {
+                  "minimum": 1,
+                  "maximum": 50,
+                  "default": 10,
                   "type": "integer"
                 }
               ]
@@ -49915,6 +49933,9 @@
             "in": "query",
             "required": false,
             "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10,
               "anyOf": [
                 {
                   "format": "integer",
@@ -49922,6 +49943,9 @@
                   "type": "string"
                 },
                 {
+                  "minimum": 1,
+                  "maximum": 50,
+                  "default": 10,
                   "type": "integer"
                 }
               ]
@@ -50268,6 +50292,9 @@
             "in": "query",
             "required": false,
             "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20,
               "anyOf": [
                 {
                   "format": "integer",
@@ -50275,6 +50302,9 @@
                   "type": "string"
                 },
                 {
+                  "minimum": 1,
+                  "maximum": 50,
+                  "default": 20,
                   "type": "integer"
                 }
               ]
@@ -55076,6 +55106,8 @@
             "in": "query",
             "required": false,
             "schema": {
+              "minimum": 1,
+              "maximum": 50,
               "anyOf": [
                 {
                   "format": "integer",
@@ -55083,6 +55115,8 @@
                   "type": "string"
                 },
                 {
+                  "minimum": 1,
+                  "maximum": 50,
                   "type": "integer"
                 }
               ]
@@ -58163,6 +58197,9 @@
             "in": "query",
             "required": false,
             "schema": {
+              "minimum": 3,
+              "maximum": 5,
+              "default": 5,
               "anyOf": [
                 {
                   "format": "integer",
@@ -58170,6 +58207,9 @@
                   "type": "string"
                 },
                 {
+                  "minimum": 3,
+                  "maximum": 5,
+                  "default": 5,
                   "type": "integer"
                 }
               ]
@@ -63456,6 +63496,8 @@
             "in": "query",
             "required": false,
             "schema": {
+              "minimum": 1,
+              "maximum": 1000,
               "anyOf": [
                 {
                   "format": "integer",
@@ -63463,6 +63505,8 @@
                   "type": "string"
                 },
                 {
+                  "minimum": 1,
+                  "maximum": 1000,
                   "type": "integer"
                 }
               ]

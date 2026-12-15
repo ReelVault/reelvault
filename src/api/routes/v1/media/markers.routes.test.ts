@@ -28,6 +28,22 @@ test("the marker list refuses an unauthenticated request", async () => {
 	expect(response.status).toBe(401);
 });
 
+test("the marker list refuses a limit outside the 1–1000 bounds and accepts them", async () => {
+	stubSignedInSession("user-1", "admin");
+
+	for (const query of ["?limit=0", "?limit=1001"]) {
+		const response = await app.handle(markersRequest(`/markers${query}`));
+
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
+	}
+	for (const query of ["?limit=1", "?limit=1000"]) {
+		const response = await app.handle(markersRequest(`/markers${query}`));
+
+		expect(response.status).toBe(200);
+	}
+});
+
 test("an admin reads the marker page at the top-level path", async () => {
 	stubSignedInSession("user-1", "admin");
 
