@@ -17,6 +17,7 @@ const app = new Elysia().use(domainErrorsMiddleware).use(routes);
 const { client } = useTestDatabase();
 const profileIds = ["profile-kids", "profile-adult", "profile-capped"];
 const stubs: Array<{ restore(): void }> = [];
+let fileGId = "";
 
 async function read(profileId: string, query = ""): Promise<Array<{ metadata: { id: string } }>> {
 	const response = await app.handle(
@@ -48,6 +49,7 @@ beforeEach(async () => {
 	]);
 	const fileR = await insertMovieMediaFile(client(), "/media/r.mkv", "movie-r");
 	const fileG = await insertMovieMediaFile(client(), "/media/g.mkv", "movie-g");
+	fileGId = fileG;
 	await client().update(schema.metadata).set({ contentRating: "R" }).where(eq(schema.metadata.id, "movie-r"));
 	await client().update(schema.metadata).set({ contentRating: "G" }).where(eq(schema.metadata.id, "movie-g"));
 	for (const profileId of profileIds) {
@@ -92,4 +94,56 @@ test("a small limit cannot be filled with an excluded title", async () => {
 
 	expect(kids.map((item) => item.metadata.id)).toEqual(["movie-g"]);
 	expect(adult.map((item) => item.metadata.id)).toEqual(["movie-r"]);
+});
+
+function requestFor(path: string, profileId: string): Request {
+	return new Request(`http://localhost${path}`, {
+		headers: { authorization: "Bearer test", "x-profile-id": profileId },
+	});
+}
+
+test("playback progress refuses a title above the profile ceiling exactly like a missing title", async () => {
+	const hidden = await app.handle(requestFor("/me/playback-progress?metadataId=movie-r", "profile-kids"));
+	const missing = await app.handle(requestFor("/me/playback-progress?metadataId=movie-missing", "profile-kids"));
+
+	expect(hidden.status).toBe(404);
+	expect(missing.status).toBe(404);
+	expect(await hidden.json()).toMatchObject({
+		statusCode: 404,
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "movie-r" },
+	});
+	expect(await missing.json()).toMatchObject({
+		statusCode: 404,
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "movie-missing" },
+	});
+});
+
+test("playback suggestions refuse a title above the profile ceiling exactly like a missing title", async () => {
+	const hidden = await app.handle(requestFor("/me/playback-suggestions/movie-r", "profile-kids"));
+	const missing = await app.handle(requestFor("/me/playback-suggestions/movie-missing", "profile-kids"));
+
+	expect(hidden.status).toBe(404);
+	expect(missing.status).toBe(404);
+	expect(await hidden.json()).toMatchObject({
+		statusCode: 404,
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "movie-r" },
+	});
+	expect(await missing.json()).toMatchObject({
+		statusCode: 404,
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "movie-missing" },
+	});
+});
+
+test("a restricted profile reads playback progress and suggestions of a title inside its ceiling", async () => {
+	const progress = await app.handle(requestFor("/me/playback-progress?metadataId=movie-g", "profile-kids"));
+	const suggestion = await app.handle(requestFor("/me/playback-suggestions/movie-g", "profile-kids"));
+
+	expect(progress.status).toBe(200);
+	expect(await progress.json()).toMatchObject({ status: "in_progress" });
+	expect(suggestion.status).toBe(200);
+	expect(await suggestion.json()).toMatchObject({ suggestion: { mediaFileId: fileGId } });
 });

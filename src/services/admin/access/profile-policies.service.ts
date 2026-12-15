@@ -14,6 +14,7 @@ import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { listProfilePolicies, toProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { profilePolicyRuleRegistry, toPublicDefinition } from "@/services/users/profiles/profile-policy-rules.registry";
+import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -71,6 +72,8 @@ class ProfilePoliciesService {
 				...(body.rules === undefined ? {} : { rules: profilePolicyRuleRegistry.applyPatch(before.rules, body.rules) }),
 			});
 			assertFound(row, "Profile policy", id);
+			// A changed ceiling changes every cached title, episode and progress body of its profiles.
+			invalidateResponseBodies();
 			const counts = await profilePoliciesRepository.countProfilesByPolicy();
 			const policy = toProfilePolicy(row, counts.get(id) ?? 0);
 			recordAuditSafe(
@@ -96,6 +99,7 @@ class ProfilePoliciesService {
 			assertFound(before, "Profile policy", id);
 			const { deleted, releasedProfiles } = await profilePoliciesRepository.delete(id);
 			if (deleted) {
+				invalidateResponseBodies();
 				recordAuditSafe(
 					{
 						action: "delete",

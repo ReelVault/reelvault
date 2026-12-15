@@ -6,6 +6,7 @@ import { isProgressCompleted, latestProgressByEpisode } from "@/services/playbac
 import { resumePositionSeconds } from "@/services/playback/progress/resume-position.utils";
 import { findMostRecentProgress } from "@/services/playback/smart-play/smart-play.resolver";
 import { isSpecialEpisode, nextUpEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
+import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -262,29 +263,39 @@ class EpisodeQueueService {
 		return await runSafely(this, "getNeighbors", async () => {
 			assertProfileId(profileId);
 			const { queue } = await this.loadSeries(metadataId, profileId);
-			const index = queue.findIndex((episode) => episode.id === episodeId);
-			const current = queue[index];
-			assertFound(current, "Episode", episodeId);
-			const previous = index > 0 ? queue[index - 1] : null;
-			const next = index < queue.length - 1 ? queue[index + 1] : null;
 
-			return {
-				metadataId,
-				episodeId: current.id,
-				previous: previous ? toEpisodeSummary(previous) : null,
-				next: next ? toEpisodeSummary(next) : null,
-			};
+			return this.neighborsFromQueue(queue, metadataId, episodeId);
 		});
 	}
 
 	/** Neighbors of an episode whose series is not known to the caller. */
 	async getNeighborsOfEpisode(episodeId: string, profileId: string | undefined): Promise<EpisodeNeighbors> {
 		return await runSafely(this, "getNeighborsOfEpisode", async () => {
+			assertProfileId(profileId);
 			const metadataId = await episodesRepository.findMetadataIdOfEpisode(episodeId);
 			assertFound(metadataId, "Episode", episodeId);
+			// The route names only the episode, so a title above the ceiling answers the same
+			// missing episode as an unknown id instead of revealing the parent title's id.
+			if (!(await allowedMetadataIdsForProfile(profileId, [metadataId])).has(metadataId)) assertFound(undefined, "Episode", episodeId);
+			const { queue } = await this.loadSeriesData(metadataId, profileId);
 
-			return await this.getNeighbors(metadataId, episodeId, profileId);
+			return this.neighborsFromQueue(queue, metadataId, episodeId);
 		});
+	}
+
+	private neighborsFromQueue(queue: readonly QueueEpisode[], metadataId: string, episodeId: string): EpisodeNeighbors {
+		const index = queue.findIndex((episode) => episode.id === episodeId);
+		const current = queue[index];
+		assertFound(current, "Episode", episodeId);
+		const previous = index > 0 ? queue[index - 1] : null;
+		const next = index < queue.length - 1 ? queue[index + 1] : null;
+
+		return {
+			metadataId,
+			episodeId: current.id,
+			previous: previous ? toEpisodeSummary(previous) : null,
+			next: next ? toEpisodeSummary(next) : null,
+		};
 	}
 
 	async getProgress(metadataId: string, profileId: string | undefined): Promise<SeriesProgress> {
@@ -307,8 +318,15 @@ class EpisodeQueueService {
 		});
 	}
 
-	/** One data statement plus the profile's cached playback preferences. */
+	/** Refuses a series above the profile ceiling as a missing title before any queue read runs. */
 	private async loadSeries(metadataId: string, profileId: string, now?: Date) {
+		if (!(await allowedMetadataIdsForProfile(profileId, [metadataId])).has(metadataId)) assertFound(undefined, "Metadata", metadataId);
+
+		return await this.loadSeriesData(metadataId, profileId, now);
+	}
+
+	/** One data statement plus the profile's cached playback preferences. */
+	private async loadSeriesData(metadataId: string, profileId: string, now?: Date) {
 		const { repository, preferences } = this.dependencies;
 		const [data, policies, orders, rules] = await Promise.all([
 			repository.findPlaybackProgressAndSmartPlayData(metadataId, profileId),

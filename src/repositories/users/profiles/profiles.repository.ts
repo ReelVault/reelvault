@@ -12,6 +12,7 @@ import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/r
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
+import { invalidateProfileResponseBodies } from "@/utils/cache/response-body.cache";
 
 const profiles = defineTableAccess("profiles", {
 	primaryKeyColumn: "id",
@@ -215,6 +216,8 @@ const overrides = {
 		const { fields } = parseStandardQuery(query);
 		const updated = await profiles.updateAndReturn({ primaryId: profileId, values, fields });
 		profileCache.delete(profileId);
+		// A policy assignment change can hide or reveal titles, so cached bodies of this profile drop.
+		invalidateProfileResponseBodies(profileId);
 		// The projection may not name the owner, so every open verdict drops.
 		openAccountCache.clear();
 
@@ -226,6 +229,7 @@ const overrides = {
 			where: and(eq(profiles.table.userId, userId), eq(profiles.table.id, profileId)),
 		});
 		profileCache.delete(profileId);
+		invalidateProfileResponseBodies(profileId);
 		openAccountCache.delete(userId);
 	},
 };

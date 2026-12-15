@@ -73,9 +73,45 @@ beforeEach(async () => {
 	);
 });
 
-function upNextRequest(metadataId: string, query = ""): Request {
+function upNextRequest(metadataId: string, query = "", profileId = "profile-1"): Request {
 	return new Request(`http://localhost/me/series/${metadataId}/up-next${query}`, {
-		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		headers: { authorization: "Bearer test", "x-profile-id": profileId },
+	});
+}
+
+async function insertKidsProfile(): Promise<void> {
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+}
+
+async function insertRatedShow(id: string, rating: string): Promise<void> {
+	await insertMetadata(client(), {
+		id,
+		stableKey: id,
+		title: id,
+		type: "tv_show",
+		releaseDate: "2026-01-01",
+		contentRating: rating,
+	});
+	await insertSeasons(client(), { id: `season-${id}`, stableKey: `season-${id}`, metadataId: id, seasonNumber: 1 });
+	await insertEpisodes(client(), {
+		id: `e-${id}`,
+		stableKey: `e-${id}`,
+		seasonId: `season-${id}`,
+		episodeNumber: 1,
+		title: "Episode",
+	});
+	await insertMediaFiles(client(), {
+		id: `mf-${id}`,
+		libraryId: "lib-tv",
+		metadataId: id,
+		episodeId: `e-${id}`,
+		filePath: `/tv/${id}.mkv`,
+		fileName: `${id}.mkv`,
 	});
 }
 
@@ -856,9 +892,9 @@ test("up-next is limited to 30 requests per minute", async () => {
 	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
 });
 
-function neighborsRequest(episodeId: string): Request {
+function neighborsRequest(episodeId: string, profileId = "profile-1"): Request {
 	return new Request(`http://localhost/episodes/${episodeId}/neighbors`, {
-		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		headers: { authorization: "Bearer test", "x-profile-id": profileId },
 	});
 }
 
@@ -895,9 +931,9 @@ test("neighbors is limited to 30 requests per minute", async () => {
 	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
 });
 
-function progressRequest(metadataId: string): Request {
+function progressRequest(metadataId: string, profileId = "profile-1"): Request {
 	return new Request(`http://localhost/me/series/${metadataId}/progress`, {
-		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		headers: { authorization: "Bearer test", "x-profile-id": profileId },
 	});
 }
 
@@ -934,6 +970,87 @@ test("progress is limited to 30 requests per minute", async () => {
 
 	expect(response.status).toBe(429);
 	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
+});
+
+test("up-next refuses a series above the profile ceiling exactly like a missing series", async () => {
+	signIn();
+	await insertKidsProfile();
+	await insertRatedShow("show-r", "R");
+
+	const hidden = await app.handle(upNextRequest("show-r", "", "profile-kids"));
+	const missing = await app.handle(upNextRequest("show-missing", "", "profile-kids"));
+
+	expect(hidden.status).toBe(404);
+	expect(missing.status).toBe(404);
+	expect(await hidden.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "show-r" },
+	});
+	expect(await missing.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "show-missing" },
+	});
+});
+
+test("series progress refuses a series above the profile ceiling exactly like a missing series", async () => {
+	signIn();
+	await insertKidsProfile();
+	await insertRatedShow("show-r", "R");
+
+	const hidden = await app.handle(progressRequest("show-r", "profile-kids"));
+	const missing = await app.handle(progressRequest("show-missing", "profile-kids"));
+
+	expect(hidden.status).toBe(404);
+	expect(missing.status).toBe(404);
+	expect(await hidden.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "show-r" },
+	});
+	expect(await missing.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "show-missing" },
+	});
+});
+
+test("neighbors refuses an episode of a series above the profile ceiling exactly like a missing episode", async () => {
+	signIn();
+	await insertKidsProfile();
+	await insertRatedShow("show-r", "R");
+
+	const hidden = await app.handle(neighborsRequest("e-show-r", "profile-kids"));
+	const missing = await app.handle(neighborsRequest("e-missing", "profile-kids"));
+
+	expect(hidden.status).toBe(404);
+	expect(missing.status).toBe(404);
+	expect(await hidden.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Episode", entityId: "e-show-r" },
+	});
+	expect(await missing.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Episode", entityId: "e-missing" },
+	});
+});
+
+test("a restricted profile reads up-next, progress and neighbors of a series inside its ceiling", async () => {
+	signIn();
+	await insertKidsProfile();
+	await insertRatedShow("show-g", "G");
+	await insertRatedShow("show-r", "R");
+
+	const upNext = await app.handle(upNextRequest("show-g", "", "profile-kids"));
+	const progress = await app.handle(progressRequest("show-g", "profile-kids"));
+	const neighbors = await app.handle(neighborsRequest("e-show-g", "profile-kids"));
+	const adult = await app.handle(upNextRequest("show-r", "", "profile-1"));
+
+	expect(upNext.status).toBe(200);
+	expect(await upNext.json()).toMatchObject({ data: [{ episodeId: "e-show-g", mediaFileId: "mf-show-g" }] });
+	expect(progress.status).toBe(200);
+	expect(await progress.json()).toMatchObject({ metadataId: "show-g", total: 1 });
+	expect(neighbors.status).toBe(200);
+	expect(await neighbors.json()).toMatchObject({ metadataId: "show-g", episodeId: "e-show-g", previous: null, next: null });
+	expect(adult.status).toBe(200);
+	expect(await adult.json()).toMatchObject({ data: [{ episodeId: "e-show-r" }] });
 });
 
 test("list route narrows titles by SDK resolution and stream-language filters", async () => {

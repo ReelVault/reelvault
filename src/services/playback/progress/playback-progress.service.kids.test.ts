@@ -97,3 +97,37 @@ test("a restricted profile still marks a title above its ceiling unwatched", asy
 
 	expect(await selectPlaybackProgress(client())).toEqual([]);
 });
+
+test("playback progress refuses a title above the profile ceiling as a missing title", async () => {
+	await expect(createService().getPlaybackProgress("movie-r", "profile-kids")).rejects.toMatchObject({
+		category: "not_found",
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "movie-r" },
+	});
+});
+
+test("smart play refuses a title above the profile ceiling as a missing title", async () => {
+	await expect(createService().getSmartPlay("movie-r", "profile-kids")).rejects.toMatchObject({
+		category: "not_found",
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "movie-r" },
+	});
+});
+
+test("playback overview refuses a title above the profile ceiling as a missing title", async () => {
+	await expect(createService().getPlaybackOverview("movie-r", "profile-kids")).rejects.toMatchObject({
+		category: "not_found",
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "movie-r" },
+	});
+});
+
+test("a restricted profile reads progress and smart play of a title inside its ceiling", async () => {
+	const service = createService();
+	const fileId = await mediaFileIdOf("movie-g");
+	const progress = await service.getPlaybackProgress("movie-g", "profile-kids");
+	const smartPlay = await service.getSmartPlay("movie-g", "profile-kids");
+
+	expect(progress.status).toBe("unwatched");
+	expect(smartPlay.suggestion?.mediaFileId).toBe(fileId);
+});

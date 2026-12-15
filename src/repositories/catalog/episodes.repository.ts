@@ -16,7 +16,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import { combineFilters, filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
@@ -37,6 +37,11 @@ import {
 	preparedEpisodeWithMediaFiles,
 } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import { createChildStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
+import {
+	buildContentRatingPolicyFilter,
+	buildContentRatingPolicyFilterFor,
+	type ContentRatingPolicyFilter,
+} from "@/repositories/catalog/metadata-filters.utils";
 import type { ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
 import { serializeFullRowDates, serializeRowDates, toWireMediaFile } from "@/repositories/shared/wire-serialization.utils";
 import { unique } from "@/utils/array/array.utils";
@@ -115,8 +120,22 @@ const preparedEpisodeById = createPreparedQuery((client: EpisodesReadClient) =>
 		.prepare(),
 );
 
-const episodeQueryMap: QueryMap<EpisodeFilters, EpisodeSorting> = {
+/** The public episode filters plus the server-derived rating ceiling, which a client query can never set. */
+type EpisodeListFilters = EpisodeFilters & { contentRatingPolicy?: ContentRatingPolicyFilter | undefined };
+
+export interface EpisodeReadOptions {
+	includeMediaFiles?: boolean | undefined;
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
+}
+
+/** An episode is visible only when its season's title passes the ceiling. */
+function episodeVisibilityFilter(policy: ContentRatingPolicyFilter): SQL {
+	return sql`${schema.episodes.seasonId} IN (SELECT ${schema.seasons.id} FROM ${schema.seasons} WHERE ${schema.seasons.metadataId} IN (SELECT ${schema.metadata.id} FROM ${schema.metadata} WHERE ${buildContentRatingPolicyFilter(policy)}))`;
+}
+
+const episodeQueryMap: QueryMap<EpisodeListFilters, EpisodeSorting> = {
 	filters: {
+		contentRatingPolicy: (value: ContentRatingPolicyFilter) => episodeVisibilityFilter(value),
 		seasonId: (value: string) => filterEquals(schema.episodes.seasonId, value),
 		metadataId: (value: string) =>
 			inArray(
@@ -147,21 +166,33 @@ function loadEpisodeByPrimaryId<F extends string>(
 const overrides = {
 	async findPage<F extends string>(
 		query?: PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & EpisodeFilters & EpisodeSorting,
-		options?: { includeMediaFiles?: boolean | undefined },
+		options?: EpisodeReadOptions,
 	): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
+		const listQuery = options?.contentRatingPolicy === undefined ? query : { ...query, contentRatingPolicy: options.contentRatingPolicy };
+
 		return await findPageWithQueryMap({
 			access: episodes,
 			queryMap: episodeQueryMap,
-			query,
+			query: listQuery,
 			findMany: (params) => loadEpisodes({ ...params, includeMediaFiles: options?.includeMediaFiles }),
 		});
 	},
 
-	async findByIdForRead<F extends string>(id: string, query?: FieldsQuery<F>, options?: { includeMediaFiles?: boolean | undefined }) {
-		return await loadEpisodeByPrimaryId({
-			primaryId: id,
+	async findByIdForRead<F extends string>(id: string, query?: FieldsQuery<F>, options?: EpisodeReadOptions) {
+		if (options?.contentRatingPolicy === undefined) {
+			return await loadEpisodeByPrimaryId({
+				primaryId: id,
+				fields: parseFieldsForRead(query),
+				includeMediaFiles: options?.includeMediaFiles,
+			});
+		}
+		const row = await episodes.selectFirst({
+			where: and(eq(episodes.table.id, id), episodeVisibilityFilter(options.contentRatingPolicy)),
+		});
+
+		return await projectWithMediaFiles(row, {
 			fields: parseFieldsForRead(query),
-			includeMediaFiles: options?.includeMediaFiles,
+			includeMediaFiles: options.includeMediaFiles,
 		});
 	},
 
@@ -170,8 +201,15 @@ const overrides = {
 	 * title numbering mode the profile ordering needs. Ordered by airing order
 	 * so unordered ties in the effective order stay deterministic.
 	 */
-	async findScopedForOrdering(filters: EpisodeFilters): Promise<ScopedEpisodeOrderRow[]> {
-		const where = buildWhereConditions(filters, episodeQueryMap.filters);
+	async findScopedForOrdering(
+		filters: EpisodeFilters,
+		options?: Pick<EpisodeReadOptions, "contentRatingPolicy">,
+	): Promise<ScopedEpisodeOrderRow[]> {
+		let ratingWhere: SQL | undefined;
+		if (options?.contentRatingPolicy) {
+			ratingWhere = buildContentRatingPolicyFilterFor(schema.metadata.contentRating, options.contentRatingPolicy);
+		}
+		const where = combineFilters([buildWhereConditions(filters, episodeQueryMap.filters), ratingWhere]);
 
 		return await databaseFactory
 			.getClient()

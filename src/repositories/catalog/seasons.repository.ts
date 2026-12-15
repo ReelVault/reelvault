@@ -1,5 +1,5 @@
 import type { FieldsQuery, Page, PaginationQuery, Season, SeasonFilters, SeasonSorting, SelectFields } from "@reelvault/sdk/common";
-import { and, asc, eq, ne, or } from "drizzle-orm";
+import { and, asc, eq, ne, or, type SQL, sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
@@ -9,17 +9,34 @@ import { buildOrderBy, buildWhereConditions, type QueryMap, resolveSortOrder } f
 import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { type FindFirstReadParams, type PrimaryIdReadParams, selectByPrimaryId } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
-import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import {
+	defineRepository,
+	defineTableAccess,
+	parseFieldsForRead,
+} from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { upsertByStableKeyIdentity } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
 import { createChildStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
-import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 
 const seasons = defineTableAccess("seasons", {
 	primaryKeyColumn: "id",
 });
 
-const seasonQueryMap: QueryMap<SeasonFilters, SeasonSorting> = {
+/** The public season filters plus the server-derived rating ceiling, which a client query can never set. */
+type SeasonListFilters = SeasonFilters & { contentRatingPolicy?: ContentRatingPolicyFilter | undefined };
+
+interface SeasonReadOptions {
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
+}
+
+/** A season is visible only when its title passes the ceiling. */
+function seasonVisibilityFilter(policy: ContentRatingPolicyFilter): SQL {
+	return sql`${schema.seasons.metadataId} IN (SELECT ${schema.metadata.id} FROM ${schema.metadata} WHERE ${buildContentRatingPolicyFilter(policy)})`;
+}
+
+const seasonQueryMap: QueryMap<SeasonListFilters, SeasonSorting> = {
 	filters: {
+		contentRatingPolicy: (value: ContentRatingPolicyFilter) => seasonVisibilityFilter(value),
 		metadataId: (value: string) => filterEquals(schema.seasons.metadataId, value),
 		name: (value: string) => filterLike(schema.seasons.name, value),
 		seasonNumber: (value: number) => filterEquals(schema.seasons.seasonNumber, value),
@@ -37,10 +54,6 @@ const seasonQueryMap: QueryMap<SeasonFilters, SeasonSorting> = {
 	defaults: { sortBy: "seasonNumber", sortOrder: "asc" },
 };
 
-function loadSeasonByPrimaryId<F extends string>(params: ReadByIdParams<F>): Promise<SelectFields<Season, F> | undefined> {
-	return getSeasonsRepository().findByPrimaryId(params);
-}
-
 /** Serializes a stored season row's timestamps into its SDK DTO shape. */
 function toWireSeasonRow(row: typeof schema.seasons.$inferSelect): Season {
 	const { createdAt, updatedAt, ...rest } = row;
@@ -51,11 +64,13 @@ function toWireSeasonRow(row: typeof schema.seasons.$inferSelect): Season {
 const overrides = {
 	async findPage<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & SeasonFilters & SeasonSorting,
+		options?: SeasonReadOptions,
 	): Promise<Page<SelectFields<Season, F>>> {
+		const listQuery = options?.contentRatingPolicy === undefined ? query : { ...query, contentRatingPolicy: options.contentRatingPolicy };
 		const page = await findPageWithQueryMap({
 			access: seasons,
 			queryMap: seasonQueryMap,
-			query,
+			query: listQuery,
 			findMany: async (params) => {
 				const { fields: _fields, ...rest } = params;
 
@@ -67,7 +82,19 @@ const overrides = {
 		return { ...page, data: page.data.map((row) => applyFields<Season, F>(row, fields)) };
 	},
 
-	findByIdForRead: defineFindByIdForRead<Season>(loadSeasonByPrimaryId),
+	async findByIdForRead<F extends string>(
+		id: string,
+		query?: FieldsQuery<F>,
+		contentRatingPolicy?: ContentRatingPolicyFilter,
+	): Promise<SelectFields<Season, F> | undefined> {
+		const fields = parseFieldsForRead(query);
+		if (contentRatingPolicy === undefined) return await getSeasonsRepository().findByPrimaryId({ primaryId: id, fields });
+
+		return await getSeasonsRepository().findFirst({
+			where: and(eq(schema.seasons.id, id), seasonVisibilityFilter(contentRatingPolicy)),
+			fields,
+		});
+	},
 
 	/** All seasons for a metadata row (raw rows, no relations), in season order. */
 	async findByMetadataId(metadataId: string) {

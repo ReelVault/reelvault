@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { providerService } from "@/plugins/capabilities/provider.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
@@ -8,7 +9,10 @@ import {
 	insertLibraries,
 	insertMediaFiles,
 	insertMetadata,
+	insertProfilePolicies,
+	insertProfiles,
 	insertSeasons,
+	insertUsers,
 	selectEpisodes,
 	selectMediaFiles,
 } from "../../../tests/helpers/rows.fixture";
@@ -42,10 +46,17 @@ test("refreshes an episode in its library's language, so a Polish title stays Po
 });
 
 /** One show whose single episode carries one enabled media file. */
-async function seedEpisodeWithFile(): Promise<void> {
+async function seedEpisodeWithFile(contentRating?: string): Promise<void> {
 	const client = db.client();
 	await insertLibraries(client, { id: "lib-tv", name: "TV", type: "tv_shows" });
-	await insertMetadata(client, { id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2026-01-01" });
+	await insertMetadata(client, {
+		id: "show-1",
+		stableKey: "show-1",
+		title: "Show",
+		type: "tv_show",
+		releaseDate: "2026-01-01",
+		...(contentRating === undefined ? {} : { contentRating }),
+	});
 	await insertSeasons(client, { id: "season-1", stableKey: "season-1", metadataId: "show-1", seasonNumber: 1 });
 	await insertEpisodes(client, { id: "e-1", stableKey: "e-1", seasonId: "season-1", episodeNumber: 1, title: "Pilot" });
 	await insertMediaFiles(client, {
@@ -154,6 +165,27 @@ test("a list read for a season without episodes answers an empty page", async ()
 	expect(page.data).toEqual([]);
 	expect(page.total).toBe(0);
 	expect(mediaFileStatements(statements)).toHaveLength(0);
+});
+
+test("a restricted profile's episode list filters hidden titles in its page and count statements", async () => {
+	await seedEpisodeWithFile("R");
+	const client = db.client();
+	await insertUsers(client, { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+	await insertProfilePolicies(client, {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G"], "content.includeUnrated": false },
+	});
+	await insertProfiles(client, { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	// Auth middleware resolves the profile before the route runs; warm that cache so the count is the route's own.
+	await resolveProfilePolicy("profile-kids");
+
+	const { result: page, statements } = await countStatements(() => episodesService.getAll({ limit: 10 }, new Set(), "profile-kids"));
+
+	expect(page.data).toEqual([]);
+	expect(page.total).toBe(0);
+	expect(mediaFileStatements(statements)).toHaveLength(0);
+	expect(statements).toHaveLength(2);
 });
 
 test("a by-id read for the route's empty include set answers the row without media files", async () => {

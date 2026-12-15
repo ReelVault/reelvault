@@ -91,6 +91,19 @@ async function setManualOrder(episodeIds: string[]): Promise<void> {
 	});
 }
 
+async function insertKidsPolicy(): Promise<void> {
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+}
+
+async function setShowRating(rating: string): Promise<void> {
+	await client().update(schema.metadata).set({ contentRating: rating }).where(eq(schema.metadata.id, "show-1"));
+}
+
 /** Adds two later episodes and puts them before the seeded pilot in the profile's manual order. */
 async function seedManualSeasonOrder(): Promise<void> {
 	await insertEpisodes(client(), [
@@ -535,12 +548,9 @@ test("include=state reports unwatched for an episode with no media file", async 
 
 test("include=state reads the kids profile's own progress", async () => {
 	stubSignedInSession("user-1");
-	await insertProfilePolicies(client(), {
-		id: "policy-kids",
-		name: "Kids",
-		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
-	});
-	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await insertKidsPolicy();
+	// The show sits inside the kids ceiling; the test pins which profile's progress row wins.
+	await setShowRating("G");
 	await insertPlaybackProgress(client(), [
 		{
 			profileId: "profile-kids",
@@ -1100,4 +1110,96 @@ test("a profile-less episode list keeps aired order including specials", async (
 	expect(response.status).toBe(200);
 	expect(body.data).toEqual([{ id: "e-1" }, { id: "e-2" }, { id: "e-special" }]);
 	expect(body.total).toBe(3);
+});
+
+test("an episode of a title above the profile ceiling is refused exactly like a missing episode", async () => {
+	stubSignedInSession("user-1");
+	await insertKidsPolicy();
+	await setShowRating("R");
+
+	const hidden = await app.handle(episodeRequest("?include=mediaFiles,state", "e-1", "profile-kids"));
+	const missing = await app.handle(episodeRequest("", "e-missing", "profile-kids"));
+
+	expect(hidden.status).toBe(404);
+	expect(missing.status).toBe(404);
+	expect(await hidden.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Episode", entityId: "e-1" },
+	});
+	expect(await missing.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Episode", entityId: "e-missing" },
+	});
+});
+
+test("the unscoped episode list drops episodes of titles above the profile ceiling", async () => {
+	stubSignedInSession("user-1");
+	await insertKidsPolicy();
+	await setShowRating("R");
+
+	const response = await app.handle(episodeListRequest("fields=id", "profile-kids"));
+	const body = (await response.json()) as EpisodePageBody;
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([]);
+	expect(body.total).toBe(0);
+});
+
+test("the series-scoped episode list drops episodes of a title above the profile ceiling", async () => {
+	stubSignedInSession("user-1");
+	await insertKidsPolicy();
+	await setShowRating("R");
+
+	const byMetadata = await app.handle(episodeListRequest("metadataId=show-1&fields=id", "profile-kids"));
+	const bySeason = await app.handle(episodeListRequest("seasonId=season-1&fields=id", "profile-kids"));
+	const byMetadataExplicitSort = await app.handle(episodeListRequest("metadataId=show-1&sortBy=title&fields=id", "profile-kids"));
+
+	expect(byMetadata.status).toBe(200);
+	expect(byMetadataExplicitSort.status).toBe(200);
+	expect(bySeason.status).toBe(200);
+	expect(((await byMetadata.json()) as EpisodePageBody).data).toEqual([]);
+	expect(((await bySeason.json()) as EpisodePageBody).data).toEqual([]);
+	expect(((await byMetadataExplicitSort.json()) as EpisodePageBody).data).toEqual([]);
+});
+
+test("a restricted profile's episode list keeps only the titles inside its ceiling", async () => {
+	stubSignedInSession("user-1");
+	await insertKidsPolicy();
+	await setShowRating("R");
+	await insertMetadata(client(), {
+		id: "show-allowed",
+		stableKey: "show-allowed",
+		title: "Allowed",
+		type: "tv_show",
+		releaseDate: "2026-01-01",
+		contentRating: "G",
+	});
+	await insertSeasons(client(), { id: "season-allowed", stableKey: "season-allowed", metadataId: "show-allowed", seasonNumber: 1 });
+	await insertEpisodes(client(), {
+		id: "e-allowed",
+		stableKey: "e-allowed",
+		seasonId: "season-allowed",
+		episodeNumber: 1,
+		title: "Allowed One",
+	});
+
+	const response = await app.handle(episodeListRequest("fields=id", "profile-kids"));
+	const body = (await response.json()) as EpisodePageBody;
+
+	expect(response.status).toBe(200);
+	expect(body.data).toEqual([{ id: "e-allowed" }]);
+	expect(body.total).toBe(1);
+});
+
+test("a restricted profile reads an episode inside its ceiling with its media files", async () => {
+	stubSignedInSession("user-1");
+	await insertKidsPolicy();
+	await setShowRating("G");
+
+	const response = await app.handle(episodeRequest("?include=mediaFiles", "e-1", "profile-kids"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe("e-1");
+	expect(body.mediaFiles?.map((file) => file.id)).toEqual(["mf-1"]);
 });

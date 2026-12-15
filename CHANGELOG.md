@@ -150,6 +150,7 @@
 
 ### Fixes
 
+- **A profile's content ceiling applies to title-addressed playback and catalog reads** — playback progress, playback suggestions, series up-next/progress, episode neighbors, episode and season lists and episode/season by-id reads now hide titles outside the active profile's content-rating policy exactly like the title and media-file reads (hidden ids answer the same 404 as unknown ones or disappear from filtered lists), while profile-less requests keep the previous behavior and policy updates invalidate cached responses.
 - **Series preferences answer 404 for an unknown or hidden title** — `GET` and `PATCH /me/series/:metadataId/preferences` now verify the title exists and is visible to the active profile before reading or writing, matching the media-file preference routes, instead of returning defaults or storing a preference for an arbitrary id.
 - **Readiness checks hide host details from non-administrators** — `GET /health/ready` applies the same redaction as `GET /health` (zeroed uptime, empty environment, status-only subsystems) for anonymous and non-admin callers while administrators still receive the full readiness details; status codes are unchanged.
 - **Invalid query values on SDK-schema routes answer a validation error instead of a server error** — a malformed or out-of-range transformed query value (such as the calendar's `page=0`) from a schema owned by the SDK package is recognised as a decode check error even when the TypeBox class comes from another copy, so it answers `400 validation.invalid_request` instead of 500.

@@ -269,7 +269,7 @@ test("the list adds each season's progress only when include=progress is asked f
 	expect(plainPage.data.find((row) => row.id === "season-1")).not.toHaveProperty("progress");
 });
 
-test("a restricted profile's progress counts no episode of a season above its rating ceiling", async () => {
+test("a restricted profile cannot read a season above its rating ceiling even with include=progress", async () => {
 	stubSignedInSession("user-1");
 	await insertProfilePolicies(client(), {
 		id: "policy-kids",
@@ -280,10 +280,98 @@ test("a restricted profile's progress counts no episode of a season above its ra
 	await seedEpisodeProgress("profile-kids", ["e-1", "e-2"], []);
 
 	const response = await app.handle(seasonRequest("season-1", "?include=progress", "profile-kids"));
+
+	expect(response.status).toBe(404);
+	expect(await response.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Season", entityId: "season-1" },
+	});
+});
+
+test("a season of a title above the profile ceiling is refused exactly like a missing season", async () => {
+	stubSignedInSession("user-1");
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+
+	const hidden = await app.handle(seasonRequest("season-1", "?include=episodes", "profile-kids"));
+	const missing = await app.handle(seasonRequest("season-missing", "?include=episodes", "profile-kids"));
+
+	expect(hidden.status).toBe(404);
+	expect(missing.status).toBe(404);
+	expect(await hidden.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Season", entityId: "season-1" },
+	});
+	expect(await missing.json()).toMatchObject({
+		code: "entity.not_found",
+		params: { entityType: "Season", entityId: "season-missing" },
+	});
+});
+
+test("the season list filters out seasons of titles above the profile ceiling", async () => {
+	stubSignedInSession("user-1");
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await insertMetadata(client(), {
+		id: "show-allowed",
+		stableKey: "show-allowed",
+		title: "Allowed",
+		type: "tv_show",
+		releaseDate: "2026-01-01",
+		contentRating: "G",
+	});
+	await insertSeasons(client(), { id: "season-allowed", stableKey: "season-allowed", metadataId: "show-allowed", seasonNumber: 1 });
+
+	const response = await app.handle(
+		new Request("http://localhost/seasons", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-kids" },
+		}),
+	);
+	const body = (await response.json()) as { data: SeasonBody[]; total: number };
+
+	expect(response.status).toBe(200);
+	expect(body.data.map((season) => season.id)).toEqual(["season-allowed"]);
+	expect(body.total).toBe(1);
+});
+
+test("a restricted profile reads a season inside its ceiling with its episodes", async () => {
+	stubSignedInSession("user-1");
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await insertMetadata(client(), {
+		id: "show-allowed",
+		stableKey: "show-allowed",
+		title: "Allowed",
+		type: "tv_show",
+		releaseDate: "2026-01-01",
+		contentRating: "G",
+	});
+	await insertSeasons(client(), { id: "season-allowed", stableKey: "season-allowed", metadataId: "show-allowed", seasonNumber: 1 });
+	await insertEpisodes(client(), {
+		id: "e-allowed",
+		stableKey: "e-allowed",
+		seasonId: "season-allowed",
+		episodeNumber: 1,
+		title: "Allowed One",
+	});
+
+	const response = await app.handle(seasonRequest("season-allowed", "?include=episodes", "profile-kids"));
 	const body = (await response.json()) as SeasonBody;
 
 	expect(response.status).toBe(200);
-	expect(body.progress).toEqual({ watchedCount: 0, totalCount: 0, percent: null });
+	expect(body.episodes?.data.map((episode) => episode.id)).toEqual(["e-allowed"]);
 });
 
 test("a genre still answers its full row", async () => {

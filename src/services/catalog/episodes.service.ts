@@ -17,7 +17,7 @@ import { includesField, parseFields } from "@/integrations/drizzle-orm/query/par
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { episodesRepository, type ScopedEpisodeOrderRow } from "@/repositories/catalog/episodes.repository";
+import { type EpisodeReadOptions, episodesRepository, type ScopedEpisodeOrderRow } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { imageRepository } from "@/repositories/images/images.repository";
@@ -27,6 +27,7 @@ import type { ResourceActionContext } from "@/services/auth/permissions/resource
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
 import { isSpecialEpisode, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
+import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { assertPaginationMode } from "@/utils/http/pagination.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -53,6 +54,17 @@ function mediaFilesGate(included: ReadonlySet<string> | undefined, fields: strin
 	if (included === undefined) return undefined;
 
 	return { includeMediaFiles: included.has("mediaFiles") || included.has("actions") || fieldsNameMediaFiles(fields) };
+}
+
+async function episodeReadOptions(
+	profileId: string | undefined,
+	included: ReadonlySet<string> | undefined,
+	fields: string | undefined,
+): Promise<EpisodeReadOptions | undefined> {
+	const mediaFiles = mediaFilesGate(included, fields);
+	const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
+
+	return contentRatingPolicy === undefined ? mediaFiles : { ...mediaFiles, contentRatingPolicy };
 }
 
 type EpisodeListQuery<F extends string> = PaginationQuery & CursorPaginationQuery & FieldsQuery<F> & EpisodeFilters & EpisodeSorting;
@@ -150,7 +162,7 @@ async function offsetOrderedPage<F extends string>(
 async function resolveProfileOrderedPage<F extends string>(
 	query: EpisodeListQuery<F>,
 	profileId: string | undefined,
-	options: { includeMediaFiles: boolean } | undefined,
+	options: EpisodeReadOptions | undefined,
 ): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
 	const pagination = parsePagination(query);
 	const fields = parseFields({ fields: query.fields });
@@ -163,7 +175,7 @@ async function resolveProfileOrderedPage<F extends string>(
 
 	const preferencesPromise =
 		profileId === undefined ? Promise.resolve() : profilePreferencesRepository.getSmartPlayPreferences({ profileId });
-	const [preferences, rows] = await Promise.all([preferencesPromise, episodesRepository.findScopedForOrdering(query)]);
+	const [preferences, rows] = await Promise.all([preferencesPromise, episodesRepository.findScopedForOrdering(query, options)]);
 	const first = rows[0];
 	if (first === undefined) {
 		if (anchorId !== undefined) throw missingCursorRow();
@@ -190,12 +202,12 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 		profileId?: string,
 	): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
 		return await runSafely(this, "getAll", async () => {
-			const mediaFiles = mediaFilesGate(included, query?.fields);
+			const options = await episodeReadOptions(profileId, included, query?.fields);
 			if (query === undefined || !isEffectiveProfileOrderList(query)) {
-				return await episodesRepository.findPage(query, mediaFiles);
+				return await episodesRepository.findPage(query, options);
 			}
 
-			return await resolveProfileOrderedPage(query, profileId, mediaFiles);
+			return await resolveProfileOrderedPage(query, profileId, options);
 		});
 	}
 
@@ -204,9 +216,11 @@ class EpisodesService extends DictionaryReadService<EpisodeWithRelations, Episod
 		query?: FieldsQuery<F>,
 		_actionContext?: ResourceActionContext,
 		included?: ReadonlySet<string>,
+		profileId?: string,
 	): Promise<SelectFields<EpisodeWithRelations, F>> {
 		return await runSafely(this, "getById", async () => {
-			const item = await episodesRepository.findByIdForRead(id, query, mediaFilesGate(included, query?.fields));
+			const options = await episodeReadOptions(profileId, included, query?.fields);
+			const item = await episodesRepository.findByIdForRead(id, query, options);
 			assertFound(item, this.entityName, id);
 
 			return item;

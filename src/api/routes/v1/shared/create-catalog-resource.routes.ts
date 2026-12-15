@@ -47,6 +47,7 @@ interface CatalogResourceService<TFilters extends TSchema, TSorting extends TSch
 		query: Static<typeof FieldsSchema>,
 		actionContext?: ResourceActionContext,
 		included?: ReadonlySet<string>,
+		profileId?: string,
 	): Promise<unknown>;
 }
 
@@ -310,7 +311,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 				);
 				const included =
 					detailIncludes && detailIncludeNames ? parseMetadataIncludes(includeNamesOf(query), detailIncludeNames) : undefined;
-				const entity = await options.service.getById(id, query, actionContext, included);
+				const entity = await options.service.getById(id, query, actionContext, included, profile?.id);
 
 				if (!detailIncludes || included === undefined || !isRecord(entity)) return entity;
 

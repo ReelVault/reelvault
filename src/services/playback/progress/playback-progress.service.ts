@@ -30,6 +30,7 @@ import { resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.p
 import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/services/users/profiles/cache-invalidation.cache";
 import { assertMetadataExists } from "@/services/users/profiles/metadata-existence.utils";
 import { assertTitlesAllowedForProfile } from "@/services/users/ratings/content-rating.service";
+import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/errors/domain.errors";
@@ -139,18 +140,34 @@ function publishCompletion(
 	});
 }
 
+/** A title above the profile ceiling is indistinguishable from a missing one on every title read. */
+async function assertTitleVisibleToProfile(metadataId: string, profileId: string): Promise<void> {
+	if (!(await allowedMetadataIdsForProfile(profileId, [metadataId])).has(metadataId)) assertFound(undefined, "Metadata", metadataId);
+}
+
+async function loadProgressData(metadataId: string, profileId: string) {
+	const data = await playbackRepository.findPlaybackProgressAndSmartPlayData(metadataId, profileId);
+	assertFound(data, "Metadata", metadataId);
+
+	return data;
+}
+
 /** The progress DTO from the shared title-progress load; the core form skips the per-file fragment. */
 async function loadProgressState(metadataId: string, profileId: string | undefined, includeFileProgress = true) {
 	assertProfileId(profileId);
-	const data = await playbackRepository.findPlaybackProgressAndSmartPlayData(metadataId, profileId);
-	assertFound(data, "Metadata", metadataId);
+	// The progress rows of a hidden title are as invisible as the title itself, and the check
+	// runs before any progress read so a restricted read never touches rows its catalog hides.
+	// awaits: sequential — the visibility verdict decides whether the progress read runs
+	await assertTitleVisibleToProfile(metadataId, profileId);
+	const data = await loadProgressData(metadataId, profileId);
 
 	return includeFileProgress ? computePlaybackProgress(data) : computeCoreProgress(data);
 }
 
 /** Takes a watched title off every list of the profile whose auto-remove toggle is on. */
 async function removeWatchedTitleFromAutoRemoveLists(profileId: string, metadataId: string): Promise<void> {
-	const progress = await loadProgressState(metadataId, profileId);
+	// A write's own follow-up reads the row it just committed, not a ceiling-filtered view.
+	const progress = computePlaybackProgress(await loadProgressData(metadataId, profileId));
 	if (progress.status !== "watched") return;
 
 	await playlistItemsRepository.deleteWatchedFromAutoRemovePlaylists(profileId, [metadataId]);
@@ -269,12 +286,14 @@ async function applyBulkWatchState(fileIds: string[], profileId: string, depende
 /** One title's progress data and the preferences that resolve its specials, rules and episode order. */
 async function loadTitlePlayback(metadataId: string, profileId: string | undefined) {
 	assertProfileId(profileId);
-	const [data, policies, rules, orders] = await Promise.all([
+	const [data, policies, rules, orders, allowed] = await Promise.all([
 		playbackRepository.findPlaybackProgressAndSmartPlayData(metadataId, profileId),
 		profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
 		profilePreferencesRepository.getNextUpRules({ profileId }),
 		profilePreferencesRepository.getSeriesEpisodeOrders({ profileId }),
+		allowedMetadataIdsForProfile(profileId, [metadataId]),
 	]);
+	if (!allowed.has(metadataId)) assertFound(undefined, "Metadata", metadataId);
 	assertFound(data, "Metadata", metadataId);
 
 	return {
