@@ -2,6 +2,8 @@ import {
 	PLUGIN_DIALOG_SIZES as PLUGIN_DIALOG_SIZE_VALUES,
 	PLUGIN_SLOT_NAMES as PLUGIN_SLOT_NAME_VALUES,
 	PLUGIN_TAB_HOST_NAMES as PLUGIN_TAB_HOST_NAME_VALUES,
+	PLUGIN_UI_CUSTOM_ELEMENT_PATTERN,
+	PLUGIN_UI_PAGE_PATH_PATTERN,
 	type PluginUiManifest,
 } from "@reelvault/sdk/plugin";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
@@ -26,12 +28,6 @@ const PLUGIN_SLOT_NAMES: ReadonlySet<string> = new Set(PLUGIN_SLOT_NAME_VALUES);
 const PLUGIN_TAB_HOST_NAMES: ReadonlySet<string> = new Set(PLUGIN_TAB_HOST_NAME_VALUES);
 
 const PLUGIN_DIALOG_SIZES: ReadonlySet<string> = new Set(PLUGIN_DIALOG_SIZE_VALUES);
-
-/** Page paths are single URL segments mounted under `/plugins/<id>/page/`. */
-const PLUGIN_UI_PAGE_PATH_PATTERN = /^[A-Za-z0-9._-]+$/;
-
-/** Custom element names must contain a hyphen and be lowercase (WHATWG custom elements spec). */
-const CUSTOM_ELEMENT_NAME_PATTERN = /^[a-z][a-z0-9._]*-[a-z0-9._-]*$/;
 
 export function validatePluginUiManifest(value: unknown): asserts value is PluginUiManifest {
 	if (!isRecord(value)) throw validationError("plugin.ui.manifest_not_object", "Plugin ui.json must be an object");
@@ -337,7 +333,7 @@ function validateUiSurface(surface: unknown, field: string): void {
 }
 
 function assertSurfaceTag(tag: unknown, field: string): asserts tag is string {
-	if (typeof tag !== "string" || !CUSTOM_ELEMENT_NAME_PATTERN.test(tag)) {
+	if (typeof tag !== "string" || !PLUGIN_UI_CUSTOM_ELEMENT_PATTERN.test(tag)) {
 		throw validationError(
 			"plugin.ui.element_tag_invalid",
 			`Plugin ui.json ${field} must be a valid custom element tag (lowercase, hyphenated)`,

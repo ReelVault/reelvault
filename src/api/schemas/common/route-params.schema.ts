@@ -1,6 +1,6 @@
+import { PLUGIN_ID_PATTERN } from "@reelvault/sdk/plugin";
 import { t } from "elysia";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
-import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 
 /** Shared route-param schemas — one definition per path parameter so ID
  * validation rules (length caps etc.) never drift between route files. */
@@ -47,7 +47,7 @@ export const MediaFileIdParams = idParams("mediaFileId");
 export const JobIdParams = idParams("jobId");
 
 export const PluginIdParams = t.Object({
-	pluginId: t.String({ minLength: 1, maxLength: 128, pattern: PLUGIN_IDENTIFIER_PATTERN.source, description: "Plugin identifier." }),
+	pluginId: t.String({ minLength: 1, maxLength: 128, pattern: PLUGIN_ID_PATTERN.source, description: "Plugin identifier." }),
 });
 
 export const UserIdParams = idParams("userId");

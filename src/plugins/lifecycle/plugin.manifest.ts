@@ -2,6 +2,7 @@ import { join } from "node:path";
 import {
 	type ConfigDefinition,
 	PLUGIN_CAPABILITY_SET,
+	PLUGIN_ID_PATTERN,
 	PLUGIN_SLOT_NAMES,
 	type PluginConfig,
 	type PluginManifest,
@@ -11,7 +12,6 @@ import {
 	type PluginUiManifest,
 	type PluginUiSchemaSurface,
 } from "@reelvault/sdk/plugin";
-import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats, readJsonFile } from "@/utils/filesystem/file.utils";
@@ -38,7 +38,7 @@ export function validatePluginManifest(value: unknown): asserts value is PluginM
 	if (!isRecord(value)) throw new DomainError("validation", "Plugin manifest must be an object", { code: "plugin.manifest_not_object" });
 
 	assertNonEmptyString(value.id, "id");
-	if (!PLUGIN_IDENTIFIER_PATTERN.test(value.id)) {
+	if (!PLUGIN_ID_PATTERN.test(value.id)) {
 		throw new DomainError("validation", `Plugin manifest id contains unsupported characters: ${value.id}`, {
 			code: "plugin.id_invalid",
 			params: { id: value.id },

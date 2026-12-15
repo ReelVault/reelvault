@@ -1,4 +1,5 @@
 import { isAbsolute, resolve } from "node:path";
+import { PLUGIN_UI_ID_PATTERN } from "@reelvault/sdk/plugin";
 import { DomainError, type DomainErrorParams } from "@/utils/errors/domain.errors";
 import { isSubpath } from "@/utils/filesystem/path.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
@@ -7,9 +8,6 @@ import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 export function validationError(code: string, message: string, params?: DomainErrorParams): DomainError {
 	return new DomainError("validation", message, { code, ...(params === undefined ? {} : { params }) });
 }
-
-/** Contribution identifiers are referenced across surfaces (tabs → pages, slots → actions). */
-const PLUGIN_UI_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** Matches an absolute URL scheme prefix (`javascript:`, `data:`, `https:` …). */
 const URL_SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:/i;

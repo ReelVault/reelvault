@@ -1,11 +1,12 @@
 import { PLUGIN_MAX_JOB_ATTEMPTS, type TaskTrigger } from "@reelvault/sdk/common";
-import type {
-	PluginEnqueueOptions,
-	PluginJobBatchItem,
-	PluginJobBatchOptions,
-	PluginJobDefinition,
-	PluginJobHandle,
-	PluginJobRegistration,
+import {
+	PLUGIN_BACKOFF_TYPE_SET,
+	type PluginEnqueueOptions,
+	type PluginJobBatchItem,
+	type PluginJobBatchOptions,
+	type PluginJobDefinition,
+	type PluginJobHandle,
+	type PluginJobRegistration,
 } from "@reelvault/sdk/plugin";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -49,8 +50,6 @@ function clampJobOption(value: number | undefined, min: number, max: number): nu
 	return clamp(Math.floor(value), min, max);
 }
 
-const PLUGIN_BACKOFF_TYPES: ReadonlySet<string> = new Set(["fixed", "exponential"]);
-
 function invalidJobOption(pluginId: string, option: string, value: unknown): DomainError {
 	return new DomainError("validation", `Plugin '${pluginId}' job enqueue option '${option}' is invalid.`, {
 		code: "plugin.job_options_invalid",
@@ -61,7 +60,7 @@ function invalidJobOption(pluginId: string, option: string, value: unknown): Dom
 /** Validates one backoff and returns its normalized (floored, non-negative) form; an absent backoff stays absent. */
 function validateBackoff(pluginId: string, backoff: PluginEnqueueOptions["backoff"]): PluginEnqueueOptions["backoff"] {
 	if (!backoff) return undefined;
-	if (!PLUGIN_BACKOFF_TYPES.has(backoff.type)) throw invalidJobOption(pluginId, "backoff.type", backoff.type);
+	if (!PLUGIN_BACKOFF_TYPE_SET.has(backoff.type)) throw invalidJobOption(pluginId, "backoff.type", backoff.type);
 	if (!Number.isFinite(backoff.delayMs)) throw invalidJobOption(pluginId, "backoff.delayMs", backoff.delayMs);
 
 	return { type: backoff.type, delayMs: Math.max(0, Math.floor(backoff.delayMs)) };

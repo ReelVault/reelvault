@@ -1,4 +1,5 @@
-import { isPluginChecksum, PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
+import { PLUGIN_ID_PATTERN } from "@reelvault/sdk/plugin";
+import { isPluginChecksum } from "@/plugins/shared/plugin.constants";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isValidSemver } from "@/utils/release/semver.utils";
@@ -201,7 +202,7 @@ function validateEntry(entry: unknown, index: number): PluginCatalogEntry {
 	const where = (field: string): CatalogField => ({ index, field });
 
 	const id = assertString(entry.id, where("id"), 128);
-	if (!PLUGIN_IDENTIFIER_PATTERN.test(id)) {
+	if (!PLUGIN_ID_PATTERN.test(id)) {
 		throw new DomainError("validation", `Catalog plugin #${index}: 'id' has an unsupported identifier format`, {
 			code: "plugin.catalog_id_invalid",
 			params: { index },

@@ -1,18 +1,17 @@
 import {
 	PLUGIN_CAPABILITY_SET,
-	PLUGIN_OPERATION_PHASES,
+	PLUGIN_ID_PATTERN,
+	PLUGIN_OPERATION_ID_PATTERN,
+	PLUGIN_OPERATION_PHASE_SET,
 	PLUGIN_PROVIDER_KINDS,
+	PLUGIN_QUOTA_MAX,
 	PLUGIN_ROUTE_ACCESS_LEVEL_SET,
-	type PluginManifest,
 	SERVICE_ID_PATTERN,
 } from "@reelvault/sdk/plugin";
 import { isPluginChecksum } from "@/plugins/shared/plugin.constants";
-import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import { validationError } from "./manifest-fields.validator";
-
-type QuotaName = keyof NonNullable<PluginManifest["quotas"]>;
 
 /** Format limits on admin-installed manifest data, independent of host hardware. */
 const MAX_PERMISSIONS = 32;
@@ -26,23 +25,12 @@ const MAX_VERSION_LENGTH = 64;
 
 /** Provider contribution kinds, derived from the SDK vocabulary (single source; order preserved). */
 const CONTRIBUTION_KINDS: ReadonlySet<string> = new Set(PLUGIN_PROVIDER_KINDS);
-const OPERATION_PHASES: ReadonlySet<string> = new Set(Object.values(PLUGIN_OPERATION_PHASES).flat());
-const OPERATION_ID_PATTERN = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*$/;
-const PLUGIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** Hosts are plain domains with an optional scheme and port — a path changes what a grant means. */
 const HOST_NAME_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
 const HOST_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:"]);
 /** Base64url signature without padding; the digest algorithm is agreed with the catalog, not chosen here. */
 const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{32,512}$/;
-
-/** Quota ceilings keep a manifest from claiming limits above what the host can enforce. */
-const QUOTA_MAX = {
-	storageBytes: 1024 * MIB,
-	httpRequestsPerMinute: 10_000,
-	cpuMsPerCall: 300_000,
-	memoryBytes: 512 * MIB,
-} as const satisfies Readonly<Record<QuotaName, number>>;
 
 /** Validates the optional fields of the v2 manifest contract; omitted fields keep their v1 meaning. */
 export function validateManifestV2(value: Record<string, unknown>): void {
@@ -175,8 +163,8 @@ const CONTRIBUTION_RULES: ReadonlyArray<readonly [name: string, rule: Contributi
 				kind: "object",
 				dedupe: true,
 				fields: [
-					["id", { kind: "id", pattern: OPERATION_ID_PATTERN, noun: "identifier" }],
-					["phase", { kind: "enum", values: OPERATION_PHASES }],
+					["id", { kind: "id", pattern: PLUGIN_OPERATION_ID_PATTERN, noun: "identifier" }],
+					["phase", { kind: "enum", values: PLUGIN_OPERATION_PHASE_SET }],
 					["priority", { kind: "integer" }],
 				],
 			},
@@ -192,7 +180,7 @@ const CONTRIBUTION_RULES: ReadonlyArray<readonly [name: string, rule: Contributi
 				kind: "object",
 				dedupe: true,
 				fields: [
-					["id", { kind: "id", pattern: OPERATION_ID_PATTERN, noun: "identifier" }],
+					["id", { kind: "id", pattern: PLUGIN_OPERATION_ID_PATTERN, noun: "identifier" }],
 					["kind", { kind: "enum", values: CONTRIBUTION_KINDS }],
 				],
 			},
@@ -409,7 +397,7 @@ function validateQuotas(value: unknown): void {
 	if (value === undefined) return;
 	if (!isRecord(value)) throw validationError("plugin.quotas_not_object", "Plugin manifest quotas must be an object");
 
-	for (const [name, max] of Object.entries(QUOTA_MAX)) {
+	for (const [name, max] of Object.entries(PLUGIN_QUOTA_MAX)) {
 		const quota = value[name];
 		if (quota === undefined) continue;
 

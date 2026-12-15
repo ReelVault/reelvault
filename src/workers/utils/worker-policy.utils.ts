@@ -1,22 +1,10 @@
-import { PLUGIN_MAX_JOB_RETRY_DELAY_MS, type TaskTrigger } from "@reelvault/sdk/common";
-import { type BackoffType, validateCronExpression } from "@reelvault/sdk/plugin";
+import type { TaskTrigger } from "@reelvault/sdk/common";
+import { computePluginJobRetryDelay, validateCronExpression } from "@reelvault/sdk/plugin";
 import { MINUTE } from "@/config/server/server.constants";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 
-export function getRetryDelay({
-	attempts,
-	backoffType,
-	backoffDelayMs,
-}: {
-	attempts: number;
-	backoffType: BackoffType;
-	backoffDelayMs: number;
-}): number {
-	if (backoffType === "fixed") return Math.min(backoffDelayMs, PLUGIN_MAX_JOB_RETRY_DELAY_MS);
-
-	return Math.min(backoffDelayMs * 2 ** Math.max(0, attempts - 1), PLUGIN_MAX_JOB_RETRY_DELAY_MS);
-}
+export const getRetryDelay = computePluginJobRetryDelay;
 
 type CompiledCronField = (value: number) => boolean;
 /** Cron expressions come from worker definitions and persisted triggers — bound the compiled cache. */

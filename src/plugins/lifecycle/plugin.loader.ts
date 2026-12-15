@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import {
 	type ConfigDefinition,
 	isConfigDefinition,
+	PLUGIN_ID_PATTERN,
 	type PluginCapabilityName,
 	type PluginLoadPhase,
 	type PluginManifest,
@@ -16,7 +17,6 @@ import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { resolvePluginDirectoryName } from "@/plugins/lifecycle/host/plugin-directory.resolver";
 import { assertInstalledPluginDirectory, assertRecordedIntegrity } from "@/plugins/lifecycle/installer/checks.guard";
 import { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
-import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 import { consentFromManifest, pluginGrantsService, pluginPermissionsHash } from "@/services/plugins/plugin-grants.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
@@ -283,7 +283,7 @@ export class PluginLoader {
 		await ensurePluginSdkShim(this.pluginsDirectory);
 
 		// Never join an unvalidated identifier: a `..%2F` path param must not escape the plugins directory.
-		if (!PLUGIN_IDENTIFIER_PATTERN.test(pluginNameOrId)) {
+		if (!PLUGIN_ID_PATTERN.test(pluginNameOrId)) {
 			throw new DomainError("validation", "Invalid plugin identifier", { code: "plugin.invalid_identifier" });
 		}
 

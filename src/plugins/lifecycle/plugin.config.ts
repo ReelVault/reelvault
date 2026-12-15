@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { ErrorCode } from "@reelvault/sdk/common";
+import { PLUGIN_ID_PATTERN } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";
 import { KIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -94,7 +94,7 @@ export class PluginConfig {
 	}
 
 	resolvePluginDirectory(pluginName: string): string {
-		if (!PLUGIN_IDENTIFIER_PATTERN.test(pluginName)) {
+		if (!PLUGIN_ID_PATTERN.test(pluginName)) {
 			throw new DomainError("validation", "Plugin configuration requested with an invalid directory name", {
 				code: "plugin.config_directory_invalid",
 			});

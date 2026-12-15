@@ -198,6 +198,22 @@ describe("plugin manifest v2 fields", () => {
 		}
 	});
 
+	it("accepts quotas at their exact bound and refuses one unit above it", () => {
+		const atBound = { storageBytes: 1_073_741_824, httpRequestsPerMinute: 10_000, cpuMsPerCall: 300_000, memoryBytes: 536_870_912 };
+		expect(validatePluginManifest({ ...validManifest, quotas: atBound })).toBeUndefined();
+
+		for (const quotas of [
+			{ ...atBound, storageBytes: 1_073_741_825 },
+			{ ...atBound, httpRequestsPerMinute: 10_001 },
+			{ ...atBound, cpuMsPerCall: 300_001 },
+			{ ...atBound, memoryBytes: 536_870_913 },
+		]) {
+			expect(() => validatePluginManifest({ ...validManifest, quotas })).toThrow(
+				expect.objectContaining({ category: "validation", code: "plugin.quota_invalid" }),
+			);
+		}
+	});
+
 	it("rejects malformed checksums and signatures", () => {
 		expect(() => validatePluginManifest({ ...validManifest, checksum: "sha256-not-a-digest" })).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.checksum_invalid" }),
