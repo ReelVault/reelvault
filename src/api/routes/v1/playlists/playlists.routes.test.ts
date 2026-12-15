@@ -7,7 +7,7 @@ import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-se
 import { setContentRating } from "../../../../../tests/helpers/kids-policy.fixture";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { playlistSeed } from "../../../../../tests/helpers/playlists.fixture";
-import { insertPlaylistItems, insertPlaylists, selectPlaylists } from "../../../../../tests/helpers/rows.fixture";
+import { insertPlaylistItems, insertPlaylists, selectPlaylistItems, selectPlaylists } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
 const { playlistsRoutes: routes } = await import("./playlists.routes");
@@ -83,6 +83,38 @@ test("answers a reorder that leaves out a visible item with a validation error",
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "playlists.reorder_mismatch" });
+});
+
+test("reorders a default list holding more than the custom-list cap, and refuses more ids than the reorder bound", async () => {
+	await insertPlaylists(client(), {
+		...playlistSeed("default-1", "profile-1", "Weekend", "2026-01-01T00:00:00Z"),
+		kind: "watchlist",
+		name: null,
+	});
+	const itemIds = Array.from({ length: 501 }, (_, index) => `item-${index}`);
+	await insertPlaylistItems(
+		client(),
+		itemIds.map((id, index) => ({
+			id,
+			playlistId: "default-1",
+			metadataId: `movie-${index}`,
+			position: index,
+			addedAt: new Date("2026-01-01T00:00:00Z"),
+		})),
+	);
+
+	const response = await send("PUT", "/me/playlists/default-1/items/order", { itemIds: itemIds.toReversed() });
+
+	expect(response.status).toBe(204);
+	const ordered = (await selectPlaylistItems(client())).toSorted((left, right) => left.position - right.position);
+	expect({ first: ordered[0]?.id, last: ordered.at(-1)?.id }).toEqual({ first: "item-500", last: "item-0" });
+
+	const overflow = await send("PUT", "/me/playlists/default-1/items/order", {
+		itemIds: Array.from({ length: 5001 }, (_, index) => `overflow-${index}`),
+	});
+
+	expect(overflow.status).toBe(400);
+	expect(await overflow.json()).toMatchObject({ code: "validation.invalid_request" });
 });
 
 test("answers another profile's playlist as not found", async () => {

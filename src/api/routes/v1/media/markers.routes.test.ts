@@ -31,7 +31,7 @@ test("the marker list refuses an unauthenticated request", async () => {
 test("the marker list refuses a limit outside the 1–1000 bounds and accepts them", async () => {
 	stubSignedInSession("user-1", "admin");
 
-	for (const query of ["?limit=0", "?limit=1001"]) {
+	for (const query of ["?limit=0", "?limit=1001", "?limit=abc", "?limit=1.5", "?page=0", "?page=abc", "?page=1.5"]) {
 		const response = await app.handle(markersRequest(`/markers${query}`));
 
 		expect(response.status).toBe(400);
@@ -42,6 +42,19 @@ test("the marker list refuses a limit outside the 1–1000 bounds and accepts th
 
 		expect(response.status).toBe(200);
 	}
+
+	const paged = await app.handle(markersRequest("/markers?page=2&limit=10"));
+	const pagedBody = (await paged.json()) as { page: number; limit: number };
+
+	expect({ status: paged.status, page: pagedBody.page, limit: pagedBody.limit }).toEqual({ status: 200, page: 2, limit: 10 });
+});
+
+test("the marker list refuses a non-admin caller", async () => {
+	stubSignedInSession("user-1", "user");
+
+	const response = await app.handle(markersRequest("/markers"));
+
+	expect(response.status).toBe(403);
 });
 
 test("an admin reads the marker page at the top-level path", async () => {

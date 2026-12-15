@@ -2,6 +2,7 @@ import {
 	type AddPlaylistItemRequest,
 	MAX_PLAYLIST_ITEMS,
 	PLAYLIST_ITEM_INCLUDES,
+	PLAYLIST_REORDER_MAX_ITEMS,
 	type PlaylistItem,
 	type PlaylistItemsQuery,
 	type PlaylistItemsResponse,
@@ -36,7 +37,7 @@ import { classifyPlaylistItem, type PlaylistItemVisibility } from "./playlist-vi
 export const DEFAULT_ITEM_PAGE_LIMIT = 100;
 
 /** Page bound for the system default list, which has no item cap: a client may page a long list in large pages. */
-export const DEFAULT_LIST_ITEMS_MAX_LIMIT = 5000;
+export const DEFAULT_LIST_ITEMS_MAX_LIMIT = PLAYLIST_REORDER_MAX_ITEMS;
 
 /** The catalog filters of an items query; `watched` is rebound to the active profile, never to a query-string id. */
 export function playlistItemFilters(profileId: string, query: PlaylistItemsQuery): PlaylistItemFilters {

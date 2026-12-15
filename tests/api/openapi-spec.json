@@ -49429,7 +49429,7 @@
                 ],
                 "properties": {
                   "itemIds": {
-                    "maxItems": 500,
+                    "maxItems": 5000,
                     "uniqueItems": true,
                     "type": "array",
                     "items": {
@@ -49449,7 +49449,7 @@
                 ],
                 "properties": {
                   "itemIds": {
-                    "maxItems": 500,
+                    "maxItems": 5000,
                     "uniqueItems": true,
                     "type": "array",
                     "items": {
@@ -49469,7 +49469,7 @@
                 ],
                 "properties": {
                   "itemIds": {
-                    "maxItems": 500,
+                    "maxItems": 5000,
                     "uniqueItems": true,
                     "type": "array",
                     "items": {
@@ -63492,6 +63492,46 @@
         "description": "List timeline markers across all media files (admin). `type`, `source` and `q` filter and `limit` sets the page size and `page` picks the page; the filters run in the database query.",
         "parameters": [
           {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "intro",
+                "credits",
+                "recap",
+                "chapter",
+                "highlight"
+              ]
+            },
+            "description": "Only entries of this type."
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "automatic",
+                "manual",
+                "plugin"
+              ]
+            },
+            "description": "Only entries from this source."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "description": "Free-text search query."
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
@@ -63532,46 +63572,6 @@
               ]
             },
             "description": "Maximum number of entries per page."
-          },
-          {
-            "name": "type",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "intro",
-                "credits",
-                "recap",
-                "chapter",
-                "highlight"
-              ]
-            },
-            "description": "Only entries of this type."
-          },
-          {
-            "name": "source",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "automatic",
-                "manual",
-                "plugin"
-              ]
-            },
-            "description": "Only entries from this source."
-          },
-          {
-            "name": "q",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "maxLength": 200,
-              "type": "string"
-            },
-            "description": "Free-text search query."
           }
         ],
         "responses": {
