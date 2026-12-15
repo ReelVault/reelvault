@@ -40,16 +40,25 @@ export const healthRoutes = new Elysia({
 	.model({
 		"health.response": HealthResponseSchema,
 	})
-	.get("/live", () => ({ status: "ok" as const, uptime: process.uptime() }), {
-		rateLimit: routeLimit("health-live", 120),
-		response: { 200: HealthLiveResponseSchema },
-		detail: {
-			operationId: "getHealthLive",
-			summary: "Liveness probe: the process is up",
-			security: [],
-			description: "Liveness probe: the process is up. Probes no dependency, so it never fails while the server runs.",
+	.get(
+		"/live",
+		async ({ user, profile, apiKey }) => {
+			const isAdmin = await isAdminHealthCaller(user, profile, apiKey);
+
+			return { status: "ok" as const, uptime: isAdmin ? process.uptime() : 0 };
 		},
-	})
+		{
+			rateLimit: routeLimit("health-live", 120),
+			response: { 200: HealthLiveResponseSchema },
+			detail: {
+				operationId: "getHealthLive",
+				summary: "Liveness probe: the process is up",
+				security: [],
+				description:
+					"Liveness probe: the process is up. Probes no dependency, so it never fails while the server runs. Public and unauthenticated; the process uptime is withheld unless the caller is an administrator, exactly as on `GET /health`.",
+			},
+		},
+	)
 	.get(
 		"/ready",
 		async ({ status, user, profile, apiKey }) => {

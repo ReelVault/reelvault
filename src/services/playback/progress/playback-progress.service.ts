@@ -597,7 +597,7 @@ async function getSmartPlayBatch(metadataIds: string[], profileId?: string): Pro
 		const ids = unique(trimAndFilter(metadataIds));
 		assertBatchIds(ids);
 		if (ids.length === 0) return { suggestions: [] };
-		const [preferences, batch] = await Promise.all([
+		const [preferences, batch, allowed] = await Promise.all([
 			profilePreferencesRepository.getSmartPlayPreferences({ profileId }),
 			playbackRepository.findSmartPlayBatchData(ids, profileId).catch((error: unknown) => {
 				serviceContext.logger.warn("Smart-play batch read failed — reporting no suggestion for those cards", {
@@ -606,10 +606,12 @@ async function getSmartPlayBatch(metadataIds: string[], profileId?: string): Pro
 
 				return null;
 			}),
+			allowedMetadataIdsForProfile(profileId, ids),
 		]);
 		const suggestionByMetadataId = new Map<string, SmartPlaySuggestion | null>();
 		for (const entry of batch ?? []) {
-			if (!entry.data) {
+			// A title above the profile ceiling answers like a missing one, as on the single read.
+			if (!(entry.data && allowed.has(entry.metadataId))) {
 				suggestionByMetadataId.set(entry.metadataId, null);
 				continue;
 			}

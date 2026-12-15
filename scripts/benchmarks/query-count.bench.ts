@@ -45,6 +45,7 @@ const { adminAuditRepository } = await import("@/repositories/admin/admin-audit.
 const { getApi16PlaybackView } = await import("@/services/compat/api-1-6-playback-view.reader");
 const { SidecarMetadataStorageService } = await import("@/modules/metadata-sidecars/sidecar-metadata-storage.service");
 const { playbackProgressService } = await import("@/services/playback/progress/playback-progress.service");
+const { resolveProfilePolicy } = await import("@/services/users/profiles/profile-policy.service");
 const { listFindings } = await import("@/services/admin/curation/curation.service");
 const { loadRelations } = await import("@/repositories/catalog/metadata-relations/metadata-relations.repository");
 const { subtitlesRepository } = await import("@/repositories/subtitles/subtitles.repository");
@@ -599,8 +600,12 @@ function playbackOperationCases(sidecar: SidecarFixture): OperationCase[] {
 			// The batch statement carries the media files, the profile's progress,
 			// the title rows and the seasons/episodes arrays;
 			// the one additional read is the coalesced smart-play preferences.
+			// The content-ceiling check resolves the profile policy from the
+			// profile cache the auth derive already filled; the warmup refills it
+			// past its TTL so the measured run pays no cold profile lookup.
 			name: `playbackProgressService.getSmartPlayBatch (${BATCH_SIZE} ids)`,
 			target: 2,
+			warmup: () => resolveProfilePolicy(PROFILE_ID),
 			run: () => playbackProgressService.getSmartPlayBatch(BATCH_IDS, PROFILE_ID),
 		},
 		{

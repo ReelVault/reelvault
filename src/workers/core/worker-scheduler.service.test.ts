@@ -382,6 +382,41 @@ describe("WorkerSchedulerService trigger management", () => {
 });
 
 describe("WorkerSchedulerService trigger overrides", () => {
+	// A schedule row written by an older server still carries the removed field
+	// as JSON; the row type already speaks the current contract.
+	const legacyStored: TaskTrigger[] = [
+		{ id: "legacy", type: "daily", timeOfDay: "04:30", maxRuntimeMinutes: 45 },
+	] as unknown as TaskTrigger[];
+
+	test("a stored legacy trigger never round-trips its removed field on read", async () => {
+		defs = [def("w-legacy")];
+		await workerSchedulesRepository.setTriggers("w-legacy", legacyStored);
+
+		const scheduler = new WorkerSchedulerService();
+		await scheduler.init();
+		try {
+			expect(scheduler.getTriggersForWorker("w-legacy")).toEqual([{ id: "legacy", type: "daily", timeOfDay: "04:30" }]);
+			const summaries = await scheduler.listWorkerSummaries();
+			expect(summaries.find((summary) => summary.id === "w-legacy")?.triggers).toEqual([
+				{ id: "legacy", type: "daily", timeOfDay: "04:30" },
+			]);
+		} finally {
+			scheduler.dispose();
+		}
+	});
+
+	test("updating triggers with a legacy field stores and returns it stripped", async () => {
+		defs = [def("w-legacy-update")];
+		const scheduler = new WorkerSchedulerService();
+
+		const updated = await scheduler.updateWorkerTriggers("w-legacy-update", legacyStored);
+
+		expect(updated).toEqual([{ id: "legacy", type: "daily", timeOfDay: "04:30" }]);
+		expect((await workerSchedulesRepository.getSchedule("w-legacy-update"))?.triggers).toEqual([
+			{ id: "legacy", type: "daily", timeOfDay: "04:30" },
+		]);
+	});
+
 	test("clearing every trigger stores an empty override that survives a restart", async () => {
 		defs = [def("w-cleared", { defaultTriggers: [{ id: "default-daily", type: "daily", timeOfDay: "04:30" }] })];
 		const scheduler = new WorkerSchedulerService();

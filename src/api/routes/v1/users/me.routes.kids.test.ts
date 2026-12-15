@@ -138,6 +138,26 @@ test("playback suggestions refuse a title above the profile ceiling exactly like
 	});
 });
 
+test("batch playback suggestions omit a title above the profile ceiling and keep one inside it", async () => {
+	const kids = await app.handle(requestFor("/me/playback-suggestions?metadataIds=movie-r,movie-g", "profile-kids"));
+	const adult = await app.handle(requestFor("/me/playback-suggestions?metadataIds=movie-r,movie-g", "profile-adult"));
+
+	expect(kids.status).toBe(200);
+	expect(await kids.json()).toEqual({
+		suggestions: [
+			{ metadataId: "movie-r", suggestion: null },
+			{ metadataId: "movie-g", suggestion: expect.objectContaining({ mediaFileId: fileGId }) },
+		],
+	});
+	expect(adult.status).toBe(200);
+	const adultBody = (await adult.json()) as { suggestions: Array<{ metadataId: string; suggestion: unknown }> };
+	expect(adultBody.suggestions[0]).toEqual({
+		metadataId: "movie-r",
+		suggestion: expect.objectContaining({ mediaFileId: expect.any(String) }),
+	});
+	expect(adultBody.suggestions[1]).toEqual({ metadataId: "movie-g", suggestion: expect.objectContaining({ mediaFileId: fileGId }) });
+});
+
 test("a restricted profile reads playback progress and suggestions of a title inside its ceiling", async () => {
 	const progress = await app.handle(requestFor("/me/playback-progress?metadataId=movie-g", "profile-kids"));
 	const suggestion = await app.handle(requestFor("/me/playback-suggestions/movie-g", "profile-kids"));

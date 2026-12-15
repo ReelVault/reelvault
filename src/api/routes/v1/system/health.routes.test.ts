@@ -44,6 +44,31 @@ test("live answers while the database is down, because it probes nothing", async
 	expect(((await res.json()) as { status: string }).status).toBe("ok");
 });
 
+test("an anonymous liveness probe gets status without the process uptime", async () => {
+	stubs.push(stubMethod(process, "uptime", () => 86_400));
+
+	const res = await app.handle(new Request("http://localhost/v1/health/live"));
+
+	expect(res.status).toBe(200);
+	expect(await res.json()).toEqual({ status: "ok", uptime: 0 });
+});
+
+test("an administrator liveness probe still gets the process uptime", async () => {
+	stubs.push(
+		stubMethod(process, "uptime", () => 86_400),
+		stubMethod(sessionResolver, "fromSessionCookie", () =>
+			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: null }),
+		),
+	);
+
+	const res = await app.handle(
+		new Request("http://localhost/v1/health/live", { headers: { cookie: "better-auth.session_token=admin-live-token" } }),
+	);
+
+	expect(res.status).toBe(200);
+	expect(await res.json()).toEqual({ status: "ok", uptime: 86_400 });
+});
+
 test("ready is 200 while the database answers", async () => {
 	const res = await app.handle(new Request("http://localhost/v1/health/ready"));
 	const body = (await res.json()) as { status: string; apiContractVersion: string; subsystems: Array<{ name: string; status: string }> };

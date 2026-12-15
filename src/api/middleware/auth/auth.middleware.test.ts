@@ -196,7 +196,7 @@ test("public health, setup and capability GETs skip session verification", async
 		return Promise.resolve(null);
 	}) as typeof auth.api.getSession;
 
-	for (const path of ["/v1/health", "/v1/health/", "/v1/health/live", "/v1/server", "/v1/server/capabilities", "/v1/announcement"]) {
+	for (const path of ["/v1/health", "/v1/health/", "/v1/server", "/v1/server/capabilities", "/v1/announcement"]) {
 		const response = await probeApp().handle(new Request(`http://localhost${path}`, { headers: { cookie: "session_token=abc" } }));
 		expect(response.status).toBe(200);
 	}
@@ -499,13 +499,13 @@ test("peeking a credential-less request returns its anonymous verdict instead of
 	expect(await response.json()).toEqual({ userId: null, profileId: null, peekMiss: false });
 });
 
-test("peeking a public GET misses because no verdict is stored for it", async () => {
+test("peeking a credentialed liveness probe returns the verdict the derive resolved for it", async () => {
 	mockSession();
 
 	const response = await peekApp().handle(new Request("http://localhost/v1/health/live", { headers: { cookie: "session_token=abc" } }));
 
 	expect(response.status).toBe(200);
-	expect(await response.json()).toEqual({ userId: null, profileId: null, peekMiss: true });
+	expect(await response.json()).toEqual({ userId: "user-1", profileId: null, peekMiss: false });
 });
 
 function stubFullApiKey(): void {

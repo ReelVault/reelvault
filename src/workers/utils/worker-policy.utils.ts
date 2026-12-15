@@ -222,6 +222,16 @@ export interface NormalizedTaskTriggers {
 	ids: string[];
 }
 
+/** A stored trigger written before the SDK removed `maxRuntimeMinutes` still carries it as JSON; the current contract has no such field, so it never round-trips. */
+function withoutRemovedFields(trigger: TaskTrigger): TaskTrigger {
+	if (!Object.hasOwn(trigger, "maxRuntimeMinutes")) return trigger;
+
+	const copy = { ...trigger };
+	Reflect.deleteProperty(copy, "maxRuntimeMinutes");
+
+	return copy;
+}
+
 /**
  * Gives every trigger a server-owned id in declaration order. Explicit ids
  * are preserved; missing ids become `trigger-N`, skipping ids already in
@@ -238,7 +248,8 @@ export function normalizeTaskTriggers(triggers: readonly TaskTrigger[] | undefin
 	let counter = 0;
 	const normalized: TaskTrigger[] = [];
 	const ids: string[] = [];
-	for (const trigger of source) {
+	for (const rawTrigger of source) {
+		const trigger = withoutRemovedFields(rawTrigger);
 		if (trigger.id !== undefined && trigger.id.length > 0) {
 			usedIds.add(trigger.id);
 			normalized.push(trigger);
@@ -265,7 +276,11 @@ export function normalizeTaskTriggers(triggers: readonly TaskTrigger[] | undefin
  * filling missing ones on read for definitions that predate server-owned ids.
  */
 export function ensureTaskTriggerIds(triggers: TaskTrigger[] | undefined): TaskTrigger[] | undefined {
-	if (triggers === undefined || triggers.every((trigger) => trigger.id !== undefined && trigger.id.length > 0)) return triggers;
+	if (
+		triggers === undefined ||
+		triggers.every((trigger) => trigger.id !== undefined && trigger.id.length > 0 && !Object.hasOwn(trigger, "maxRuntimeMinutes"))
+	)
+		return triggers;
 
 	return normalizeTaskTriggers(triggers, new Set<string>()).triggers;
 }

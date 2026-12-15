@@ -101,8 +101,9 @@ const MetadataByIdRouteResponseSchema = t.Object({
 
 /**
  * List filters plus the bounded facet list. The names themselves are checked by the
- * service: SDK `NameListSchema` makes TypeBox throw a transform-decode error (a 500)
- * for an invalid name instead of a validation error, so only the shape lives here.
+ * service: SDK `NameListSchema` makes TypeBox throw a transform-decode error for an
+ * invalid name, which the error middleware maps to a 400 validation error, so only
+ * the shape lives here.
  */
 const MetadataFacetsQuerySchema = t.Composite([
 	MetadataFiltersSchema,

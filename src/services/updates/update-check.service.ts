@@ -93,25 +93,27 @@ async function toWebRelease(payload: unknown, fetcher: ReleaseFetcher): Promise<
 	const manifestAsset = release.assets.find((asset) => asset.name === "release.json");
 	if (!manifestAsset) return release;
 
+	// A missing or unreadable manifest degrades to "no compatibility constraint";
+	// a manifest that parses but declares an invalid minimum fails the web check
+	// below instead, so the release is never mistaken for unconstrained.
+	let manifest: unknown;
 	try {
 		const response = await fetcher(manifestAsset.url);
-		if (!response.ok)
-			throw new DomainError("internal", `Compatibility manifest download failed with HTTP ${response.status}`, {
+		if (!response.ok) return release;
+
+		manifest = await response.json();
+	} catch {
+		return release;
+	}
+
+	if (isRecord(manifest) && typeof manifest.minServerVersion === "string") {
+		const min = manifest.minServerVersion.replace(TAG_V_PREFIX_REGEX, "");
+		if (!isValidSemver(min))
+			throw new DomainError("internal", `Compatibility manifest has an invalid minServerVersion: ${manifest.minServerVersion}`, {
 				code: "update.check_failed",
 			});
 
-		const manifest: unknown = await response.json();
-		if (isRecord(manifest) && typeof manifest.minServerVersion === "string") {
-			const min = manifest.minServerVersion.replace(TAG_V_PREFIX_REGEX, "");
-			if (!isValidSemver(min))
-				throw new DomainError("internal", `Compatibility manifest has an invalid minServerVersion: ${manifest.minServerVersion}`, {
-					code: "update.check_failed",
-				});
-
-			release.minServerVersion = min;
-		}
-	} catch {
-		// A missing or broken manifest degrades to "no compatibility constraint".
+		release.minServerVersion = min;
 	}
 
 	return release;

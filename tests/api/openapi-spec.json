@@ -30707,10 +30707,6 @@
                   "intervalMinutes": {
                     "minimum": 1,
                     "type": "integer"
-                  },
-                  "maxRuntimeMinutes": {
-                    "minimum": 1,
-                    "type": "integer"
                   }
                 }
               }
@@ -30876,10 +30872,6 @@
                   "type": "integer"
                 },
                 "intervalMinutes": {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                "maxRuntimeMinutes": {
                   "minimum": 1,
                   "type": "integer"
                 }
@@ -78979,7 +78971,7 @@
         "operationId": "getHealthLive",
         "summary": "Liveness probe: the process is up",
         "security": [],
-        "description": "Liveness probe: the process is up. Probes no dependency, so it never fails while the server runs.",
+        "description": "Liveness probe: the process is up. Probes no dependency, so it never fails while the server runs. Public and unauthenticated; the process uptime is withheld unless the caller is an administrator, exactly as on `GET /health`.",
         "responses": {
           "200": {
             "description": "Response for status 200",
@@ -83639,10 +83631,6 @@
                         "intervalMinutes": {
                           "minimum": 1,
                           "type": "integer"
-                        },
-                        "maxRuntimeMinutes": {
-                          "minimum": 1,
-                          "type": "integer"
                         }
                       }
                     }
@@ -83693,10 +83681,6 @@
                         "intervalMinutes": {
                           "minimum": 1,
                           "type": "integer"
-                        },
-                        "maxRuntimeMinutes": {
-                          "minimum": 1,
-                          "type": "integer"
                         }
                       }
                     }
@@ -83745,10 +83729,6 @@
                           "type": "integer"
                         },
                         "intervalMinutes": {
-                          "minimum": 1,
-                          "type": "integer"
-                        },
-                        "maxRuntimeMinutes": {
                           "minimum": 1,
                           "type": "integer"
                         }
@@ -83817,10 +83797,6 @@
                             "type": "integer"
                           },
                           "intervalMinutes": {
-                            "minimum": 1,
-                            "type": "integer"
-                          },
-                          "maxRuntimeMinutes": {
                             "minimum": 1,
                             "type": "integer"
                           }

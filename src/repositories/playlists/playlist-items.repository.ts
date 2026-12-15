@@ -212,7 +212,7 @@ function mergeDuplicatePositions(entries: readonly PlaylistItemPosition[]): Play
 }
 
 export const playlistItemsRepository = {
-	/** Every item of one playlist in playlist order. A playlist holds at most MAX_PLAYLIST_ITEMS rows, so the read is bounded. */
+	/** Every item of one playlist in playlist order. Custom playlists are capped when items are added; the watchlist kind is not, so this read is unbounded for it. */
 	async listByPlaylist(playlistId: string, tx?: DatabaseTransaction): Promise<PlaylistItemRow[]> {
 		return await databaseFactory
 			.getClient({ tx })

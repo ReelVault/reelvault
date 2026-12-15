@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { validateCronExpression } from "@reelvault/sdk/plugin";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { assertCronExpression, computeNextRunAt, getRetryDelay } from "@/workers/utils/worker-policy.utils";
+import {
+	assertCronExpression,
+	computeNextRunAt,
+	ensureTaskTriggerIds,
+	getRetryDelay,
+	normalizeTaskTriggers,
+} from "@/workers/utils/worker-policy.utils";
 
 /** The server's cron refusal for one expression, or null when it accepts it. */
 function cronRefusal(expression: string): DomainError | null {
@@ -93,6 +99,24 @@ describe("assertCronExpression", () => {
 		expect(refusal?.category ?? null).toBe(valid ? null : "validation");
 		expect(refusal?.code ?? null).toBe(valid ? null : "worker.cron_invalid");
 		expect(refusal?.params ?? null).toEqual(valid ? null : { expression: expr });
+	});
+});
+
+describe("stored trigger cleanup", () => {
+	// Rows written before the SDK removed the field still carry it as JSON; the
+	// stored shape reaches this module typed as the current contract.
+	const legacyTrigger = { id: "t1", type: "daily", timeOfDay: "04:30", maxRuntimeMinutes: 30 } as unknown as NonNullable<
+		Parameters<typeof normalizeTaskTriggers>[0]
+	>[number];
+
+	test("normalizing a stored trigger drops the removed maxRuntimeMinutes field", () => {
+		const { triggers } = normalizeTaskTriggers([legacyTrigger], new Set<string>());
+
+		expect(triggers).toEqual([{ id: "t1", type: "daily", timeOfDay: "04:30" }]);
+	});
+
+	test("ensuring ids on a stored trigger drops the removed maxRuntimeMinutes field", () => {
+		expect(ensureTaskTriggerIds([legacyTrigger])).toEqual([{ id: "t1", type: "daily", timeOfDay: "04:30" }]);
 	});
 });
 

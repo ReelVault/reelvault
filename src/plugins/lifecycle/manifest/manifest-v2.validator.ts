@@ -1,5 +1,6 @@
 import {
 	PLUGIN_CAPABILITY_SET,
+	PLUGIN_OPERATION_PHASES,
 	PLUGIN_PROVIDER_KINDS,
 	PLUGIN_ROUTE_ACCESS_LEVEL_SET,
 	type PluginManifest,
@@ -25,7 +26,7 @@ const MAX_VERSION_LENGTH = 64;
 
 /** Provider contribution kinds, derived from the SDK vocabulary (single source; order preserved). */
 const CONTRIBUTION_KINDS: ReadonlySet<string> = new Set(PLUGIN_PROVIDER_KINDS);
-const OPERATION_PHASES: ReadonlySet<string> = new Set(["before", "around", "after"]);
+const OPERATION_PHASES: ReadonlySet<string> = new Set(Object.values(PLUGIN_OPERATION_PHASES).flat());
 const OPERATION_ID_PATTERN = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*$/;
 const PLUGIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 

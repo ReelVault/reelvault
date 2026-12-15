@@ -8,6 +8,7 @@ import { playbackRepository } from "@/repositories/playback/playback.repository"
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { discoverService } from "@/services/users/discover/discover.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -807,6 +808,9 @@ describe("playback progress service: smart play batch", () => {
 			policy: "seasonZero",
 		});
 
+		// The auth derive fills the profile cache on every real request; warm it here so the
+		// ceiling check's policy resolution is the cache hit production pays, not a cold lookup.
+		await resolveProfilePolicy("profile-1");
 		const { result, calls } = await withCountedClientCalls(async () => await createService().getSmartPlayBatch(["meta-1"], "profile-1"));
 
 		expect(calls).toBe(2);

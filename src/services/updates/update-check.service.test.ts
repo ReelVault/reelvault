@@ -188,6 +188,30 @@ describe("UpdateCheckService (two sources)", () => {
 	});
 });
 
+describe("UpdateCheckService compatibility manifest", () => {
+	test("an invalid minServerVersion fails the web check instead of silently dropping the constraint", async () => {
+		const webWithManifest = {
+			...WEB_PAYLOAD,
+			assets: [{ name: "release.json", browser_download_url: "https://example.com/release.json", size: 40 }],
+		};
+		const service = serviceWith(
+			new Map<string, () => { status: number; body: unknown }>([
+				[SERVER_URL, () => ({ status: 200, body: SERVER_PAYLOAD })],
+				[WEB_URL, () => ({ status: 200, body: webWithManifest })],
+				["https://example.com/release.json", () => ({ status: 200, body: { minServerVersion: "not-a-version" } })],
+			]),
+		);
+
+		await service.checkLatest(true);
+		const state = service.getState();
+
+		expect(state.webLatest).toBeNull();
+		expect(state.webLastError).toBe("update.check_failed");
+		expect(state.serverLatest?.version).toBe("99.0.0");
+		expect(state.serverLastError).toBeNull();
+	});
+});
+
 describe("UpdateCheckService failed check retry", () => {
 	test("retries a failed check after the retry delay instead of waiting out the six-hour TTL", async () => {
 		setSystemTime(new Date("2026-01-01T00:00:00Z"));
