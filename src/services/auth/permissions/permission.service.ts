@@ -6,8 +6,8 @@ type Principal = Pick<User, "role"> | null | undefined;
 
 type Navigation = MeNavigation;
 
-/** Only the two policy flags that change which pages this session should be offered. */
-type NavigationPolicy = Pick<ResolvedProfilePolicy, "blockPlayback" | "blockProfileCreation">;
+/** Only the policy flags that change which pages this session should be offered. */
+type NavigationPolicy = Pick<ResolvedProfilePolicy, "blockPlayback" | "blockDownloads" | "blockProfileCreation">;
 
 /**
  * Admin owns every server-owned permission. The `adminOnly` route macro stays
@@ -54,6 +54,8 @@ const PLAYBACK_ROUTE_IDS: readonly string[] = Object.freeze([
 	"player",
 	"settings",
 	"my",
+	"downloads",
+	"remote",
 ]);
 const ADMIN_ROUTE_IDS: readonly string[] = Object.freeze([
 	"admin.dashboard",
@@ -102,15 +104,22 @@ export function getNavigation(permissions: readonly Permission[], policy?: Navig
 	const isAdmin = permissions.includes("admin.access");
 	const canPlay = permissions.includes("playback.play");
 	const hidden = [...(isAdmin ? [] : ADMIN_ROUTE_IDS), ...(canPlay ? [] : PLAYBACK_ROUTE_IDS)];
+	// Policy-hidden pages are blocked in both lists: clients that read only `user`
+	// and clients that AND `hidden` see the same offer.
+	const policyHidden: string[] = [];
 	// Profile management lives on "my"; a profile that forbids creating siblings
 	// must not offer that page even though its role still holds playback.play.
-	if (policy?.blockProfileCreation === true && !hidden.includes("my")) hidden.push("my");
-	// A policy that blocks playback keeps browsing: only the player page goes.
-	if (policy?.blockPlayback === true && !hidden.includes("player")) hidden.push("player");
+	if (policy?.blockProfileCreation === true) policyHidden.push("my");
+	// A policy that blocks playback keeps browsing: the player and remote pages go.
+	if (policy?.blockPlayback === true) policyHidden.push("player", "remote");
+	if (policy?.blockDownloads === true) policyHidden.push("downloads");
+	for (const pageId of policyHidden) {
+		if (!hidden.includes(pageId)) hidden.push(pageId);
+	}
 
 	return {
 		admin: isAdmin ? [...ADMIN_ROUTE_IDS] : [],
-		user: [...(canPlay ? PLAYBACK_ROUTE_IDS : [])],
+		user: canPlay ? PLAYBACK_ROUTE_IDS.filter((pageId) => !policyHidden.includes(pageId)) : [],
 		hidden,
 		pluginPages: [],
 	};

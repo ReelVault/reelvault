@@ -35,6 +35,8 @@ test("derives action inputs from the session role, profile and live capabilities
 		permissions: USER_PERMISSIONS,
 		capabilities: { trickplay: false, downloads: true, cast: false, discovery: false },
 		hasProfile: true,
+		blockPlayback: false,
+		blockDownloads: false,
 	});
 });
 
@@ -43,6 +45,8 @@ test("reports no selected profile as a session fact", () => {
 		permissions: ADMIN_PERMISSIONS,
 		capabilities: { trickplay: false, downloads: true, cast: false, discovery: false },
 		hasProfile: false,
+		blockPlayback: false,
+		blockDownloads: false,
 	});
 });
 
@@ -52,6 +56,8 @@ test("offers an admin every title action when a profile and a playable file are 
 			permissions: ADMIN_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFiles: PLAYABLE_FILES,
 		}),
 	).toEqual({
@@ -71,6 +77,8 @@ test("offers a regular user playback and download but denies catalog management"
 			permissions: USER_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFiles: PLAYABLE_FILES,
 		}),
 	).toEqual({
@@ -90,6 +98,8 @@ test("refuses playback and download until a profile is selected", () => {
 			permissions: ADMIN_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: false,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFiles: PLAYABLE_FILES,
 		}),
 	).toEqual({
@@ -109,6 +119,8 @@ test("refuses playback and download when a title has no media files", () => {
 			permissions: ADMIN_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFiles: [],
 		}),
 	).toEqual({
@@ -128,6 +140,8 @@ test("refuses playback and download when every file is disabled", () => {
 			permissions: ADMIN_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFiles: [{ isEnabled: false }, { isEnabled: false }],
 		}),
 	).toEqual({
@@ -147,6 +161,8 @@ test("keeps playback but refuses download when the server disables downloads", (
 			permissions: USER_PERMISSIONS,
 			capabilities: DOWNLOADS_DISABLED,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFiles: PLAYABLE_FILES,
 		}),
 	).toEqual({
@@ -166,6 +182,8 @@ test("refuses playback and download from zero file counts even for an admin with
 			permissions: ADMIN_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFileCounts: { fileCount: 0, enabledCount: 0 },
 		}),
 	).toEqual({
@@ -185,6 +203,8 @@ test("allows playback and download from many counts when one file is enabled", (
 			permissions: USER_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFileCounts: { fileCount: 300, enabledCount: 1 },
 		}),
 	).toEqual({
@@ -204,6 +224,8 @@ test("refuses playback and download from many counts when no file is enabled", (
 			permissions: USER_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFileCounts: { fileCount: 300, enabledCount: 0 },
 		}),
 	).toEqual({
@@ -223,6 +245,8 @@ test("refuses playback and download from counts until a profile is selected", ()
 			permissions: ADMIN_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: false,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFileCounts: { fileCount: 1, enabledCount: 1 },
 		}),
 	).toEqual({
@@ -242,6 +266,8 @@ test("offers playback when at least one file of a title is enabled", () => {
 			permissions: USER_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFiles: [{ isEnabled: false }, { isEnabled: true }],
 		}).play,
 	).toEqual({ allowed: true });
@@ -253,6 +279,8 @@ test("reports an unavailable file while keeping the admin's media permissions", 
 			permissions: ADMIN_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFile: { isEnabled: false },
 		}),
 	).toEqual({
@@ -272,6 +300,8 @@ test("refuses a regular user's media-file management while allowing playback", (
 			permissions: USER_PERMISSIONS,
 			capabilities: CAPABILITIES,
 			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: false,
 			mediaFile: { isEnabled: true },
 		}),
 	).toEqual({
@@ -285,8 +315,75 @@ test("refuses a regular user's media-file management while allowing playback", (
 	});
 });
 
+test("refuses playback and download when the profile policy blocks playback", () => {
+	expect(
+		metadataActions({
+			permissions: USER_PERMISSIONS,
+			capabilities: CAPABILITIES,
+			hasProfile: true,
+			blockPlayback: true,
+			blockDownloads: false,
+			mediaFiles: PLAYABLE_FILES,
+		}),
+	).toEqual({
+		play: { allowed: false, code: "profile.playback_blocked" },
+		download: { allowed: false, code: "profile.playback_blocked" },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
+	});
+});
+
+test("keeps playback but refuses download when the profile policy blocks downloads", () => {
+	expect(
+		mediaFileActions({
+			permissions: USER_PERMISSIONS,
+			capabilities: CAPABILITIES,
+			hasProfile: true,
+			blockPlayback: false,
+			blockDownloads: true,
+			mediaFile: { isEnabled: true },
+		}),
+	).toEqual({
+		play: { allowed: true },
+		download: { allowed: false, code: "profile.downloads_blocked" },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
+	});
+});
+
+test("derives the profile policy blocks into the action context unblocked by default", () => {
+	expect(toResourceActionContext({ role: "user" }, { id: "profile-1" }, CAPABILITIES)).toEqual({
+		permissions: USER_PERMISSIONS,
+		capabilities: CAPABILITIES,
+		hasProfile: true,
+		blockPlayback: false,
+		blockDownloads: false,
+	});
+	expect(
+		toResourceActionContext({ role: "user" }, { id: "profile-1" }, CAPABILITIES, { blockPlayback: true, blockDownloads: true }),
+	).toEqual({
+		permissions: USER_PERMISSIONS,
+		capabilities: CAPABILITIES,
+		hasProfile: true,
+		blockPlayback: true,
+		blockDownloads: true,
+	});
+});
+
 test("offers collection management only to a catalog editor", () => {
-	const context = { permissions: ADMIN_PERMISSIONS, capabilities: CAPABILITIES, hasProfile: true };
+	const context = {
+		permissions: ADMIN_PERMISSIONS,
+		capabilities: CAPABILITIES,
+		hasProfile: true,
+		blockPlayback: false,
+		blockDownloads: false,
+	};
 	expect(collectionActions(context)).toEqual({ manage: { allowed: true } });
 	expect(collectionActions({ ...context, permissions: USER_PERMISSIONS })).toEqual({
 		manage: { allowed: false, code: "permission.denied" },
@@ -294,7 +391,13 @@ test("offers collection management only to a catalog editor", () => {
 });
 
 test("offers library management only to a library manager", () => {
-	const context = { permissions: ADMIN_PERMISSIONS, capabilities: CAPABILITIES, hasProfile: true };
+	const context = {
+		permissions: ADMIN_PERMISSIONS,
+		capabilities: CAPABILITIES,
+		hasProfile: true,
+		blockPlayback: false,
+		blockDownloads: false,
+	};
 	expect(libraryActions(context)).toEqual({ manage: { allowed: true } });
 	expect(libraryActions({ ...context, permissions: USER_PERMISSIONS })).toEqual({
 		manage: { allowed: false, code: "permission.denied" },

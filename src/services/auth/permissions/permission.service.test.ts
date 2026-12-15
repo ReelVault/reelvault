@@ -21,7 +21,7 @@ const ALL_PERMISSIONS: Permission[] = [
 
 const SELF_SERVICE_PERMISSIONS: Permission[] = ["playback.play", "playlists.manage.own"];
 
-const USER_PAGES = ["home", "library", "search", "history", "collections", "playlists", "player", "settings", "my"];
+const USER_PAGES = ["home", "library", "search", "history", "collections", "playlists", "player", "settings", "my", "downloads", "remote"];
 const ADMIN_PAGES = [
 	"admin.dashboard",
 	"admin.libraries",
@@ -83,19 +83,50 @@ test("anonymous navigation offers no pages", () => {
 	});
 });
 
-test("a policy playback block hides only the player, even for an administrator", () => {
-	expect(getNavigation(getPermissions({ role: "admin" }), { blockPlayback: true, blockProfileCreation: false })).toEqual({
+test("a policy playback block hides the player and remote pages from every list, even for an administrator", () => {
+	expect(
+		getNavigation(getPermissions({ role: "admin" }), { blockPlayback: true, blockDownloads: false, blockProfileCreation: false }),
+	).toEqual({
 		admin: ADMIN_PAGES,
-		user: USER_PAGES,
-		hidden: ["player"],
+		user: USER_PAGES.filter((pageId) => pageId !== "player" && pageId !== "remote"),
+		hidden: ["player", "remote"],
 		pluginPages: [],
 	});
 });
 
+test("a downloads block hides the downloads page without hiding playback or remote", () => {
+	const navigation = getNavigation(getPermissions({ role: "user" }), {
+		blockPlayback: false,
+		blockDownloads: true,
+		blockProfileCreation: false,
+	});
+
+	expect(navigation.hidden).toContain("downloads");
+	expect(navigation.user).not.toContain("downloads");
+	expect(navigation.user).toContain("player");
+	expect(navigation.user).toContain("remote");
+});
+
+test("a playback block hides the player and remote pages", () => {
+	const navigation = getNavigation(getPermissions({ role: "user" }), {
+		blockPlayback: true,
+		blockDownloads: false,
+		blockProfileCreation: false,
+	});
+
+	expect(navigation.hidden).toContain("player");
+	expect(navigation.hidden).toContain("remote");
+	expect(navigation.user).not.toContain("player");
+	expect(navigation.user).not.toContain("remote");
+	expect(navigation.user).toContain("downloads");
+});
+
 test("a creation block hides the profile page without hiding playback", () => {
-	expect(getNavigation(getPermissions({ role: "user" }), { blockPlayback: false, blockProfileCreation: true })).toEqual({
+	expect(
+		getNavigation(getPermissions({ role: "user" }), { blockPlayback: false, blockDownloads: false, blockProfileCreation: true }),
+	).toEqual({
 		admin: [],
-		user: USER_PAGES,
+		user: USER_PAGES.filter((pageId) => pageId !== "my"),
 		hidden: [...ADMIN_PAGES, "my"],
 		pluginPages: [],
 	});

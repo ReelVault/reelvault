@@ -35,6 +35,7 @@ import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metad
 import { librariesService } from "@/services/libraries/libraries.service";
 import { LIBRARY_ICON_MAX_BYTES } from "@/services/libraries/library-icon.utils";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { isRecord } from "@/utils/types/type.utils";
 import {
 	LIBRARY_STAT_KEYS,
@@ -108,7 +109,10 @@ export const librariesRoutes = new Elysia({
 			]);
 			let actions: ReturnType<typeof libraryActions> | undefined;
 
-			if (included.has("actions")) actions = libraryActions(toResourceActionContext(user, profile, serverCapabilitiesService.get()));
+			if (included.has("actions"))
+				actions = libraryActions(
+					toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id)),
+				);
 			const data = page.data.map((entity) =>
 				libraryListRow(entity, { included, requested, scanByLibraryId, healthByLibraryId, actions, isAdmin: user?.role === "admin" }),
 			);
@@ -197,7 +201,7 @@ export const librariesRoutes = new Elysia({
 				params.libraryId,
 				query,
 				loadOptions,
-				toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+				toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id)),
 			);
 
 			if (!isRecord(entity)) return entity;

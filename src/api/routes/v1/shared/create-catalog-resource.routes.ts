@@ -23,6 +23,7 @@ import {
 import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { assertPresent } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 
@@ -258,7 +259,12 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 				const page = await options.service.getAll(query, included);
 				if (!(isRecord(page) && Array.isArray(page.data))) return page;
 
-				const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
+				const actionContext = toResourceActionContext(
+					user,
+					profile,
+					serverCapabilitiesService.get(),
+					await resolveProfilePolicy(profile?.id),
+				);
 				const context: DetailIncludeContext = { profileId: profile?.id, actionContext };
 				let batched: Map<string, Record<string, unknown>> | undefined;
 				if (listIncludes.batchAugment) {
@@ -296,7 +302,12 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 			async ({ params, query, user, profile }) => {
 				const id = params[paramKey];
 				assertPresent(id, "Catalog resource route id is missing");
-				const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
+				const actionContext = toResourceActionContext(
+					user,
+					profile,
+					serverCapabilitiesService.get(),
+					await resolveProfilePolicy(profile?.id),
+				);
 				const included = detailIncludes ? parseMetadataIncludes(includeNamesOf(query), detailIncludeNames) : undefined;
 				const entity = await options.service.getById(id, query, actionContext, included);
 

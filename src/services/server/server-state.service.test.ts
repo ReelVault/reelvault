@@ -44,13 +44,28 @@ async function seedProfile(values: { id: string; name: string }, rules?: Record<
 	return profile;
 }
 
-test("a policy that blocks playback hides only the player", async () => {
+test("a policy that blocks playback hides the player and remote pages", async () => {
 	const profile = await seedProfile({ id: "locked", name: "Locked" }, { "playback.block": true });
 
 	const navigation = await serverStateService.getMeNavigation(user, profile);
 
 	expect(navigation.hidden).toContain("player");
+	expect(navigation.hidden).toContain("remote");
 	expect(navigation.hidden).not.toContain("library");
+	expect(navigation.user).not.toContain("player");
+	expect(navigation.user).not.toContain("remote");
+	expect(navigation.user).toContain("downloads");
+});
+
+test("a policy that blocks downloads hides the downloads page", async () => {
+	const profile = await seedProfile({ id: "no-downloads", name: "NoDownloads" }, { "downloads.block": true });
+
+	const navigation = await serverStateService.getMeNavigation(user, profile);
+
+	expect(navigation.hidden).toContain("downloads");
+	expect(navigation.user).not.toContain("downloads");
+	expect(navigation.user).toContain("player");
+	expect(navigation.user).toContain("remote");
 });
 
 test("a rating policy leaves the player available", async () => {

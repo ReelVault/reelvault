@@ -148,6 +148,7 @@
 
 ### Fixes
 
+- **Blocked profiles get truthful playback and download actions and navigation entries** — action blocks now answer `profile.playback_blocked` / `profile.downloads_blocked` like execution does, and `/me/navigation` lists or hides `player`, `downloads` and `remote` according to the profile policy instead of offering actions the server would refuse.
 - **Deleting a library clears cached catalog responses** — titles that only lived in a removed library no longer linger on cached metadata lists, Continue Watching or season reads; the catalog cache is flushed right away.
 - **A failed Windows update or rollback keeps its recovery folders** — when a folder move fails, the pending update, the previous-version marker and the displaced folder stay in place so the rollback can be retried instead of requiring manual repair.
 - **A locked folder stops a Windows update or rollback without mixing live and replacement trees** — every folder move waits for the previous one to succeed, so the replacement is not nested inside the live folder and a retry still restores the previous version instead of reporting success over a mixed tree.

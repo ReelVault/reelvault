@@ -48,6 +48,7 @@ import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/met
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
@@ -178,7 +179,7 @@ function mediaFileListRow(
 	const fragment = mediaFileId === undefined ? {} : mediaFileListFragment(mediaFileId, entity, included, fragments, isAdmin);
 
 	let actions: ReturnType<typeof mediaFileActions> | undefined;
-	if (actionContext !== undefined) {
+	if (actionContext !== undefined && included.has("actions")) {
 		// A fields projection may drop isEnabled at runtime although the row type carries it.
 		const isEnabled: unknown = entity.isEnabled;
 		actions = mediaFileActions({ ...actionContext, mediaFile: { isEnabled: isEnabled === false ? false : undefined } });
@@ -208,8 +209,8 @@ export const mediaFilesRoutes = new Elysia({
 		"/",
 		async ({ query, profile, user }) => {
 			const included = parseMetadataIncludes(query.include, MEDIA_FILE_INCLUDE_NAMES);
-			const page = await mediaService.getAll(query, profile?.id, included);
-			const actionContext = included.has("actions") ? toResourceActionContext(user, profile, serverCapabilitiesService.get()) : undefined;
+			const [page, policy] = await Promise.all([mediaService.getAll(query, profile?.id, included), resolveProfilePolicy(profile?.id)]);
+			const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy);
 
 			const fragments = await mediaFileListFragments(page.data, included, profile?.id);
 			const data = page.data.map((entity) => mediaFileListRow(entity, included, actionContext, fragments, user?.role === "admin"));
@@ -440,7 +441,7 @@ export const mediaFilesRoutes = new Elysia({
 			const entity = await mediaService.getById(
 				params.mediaFileId,
 				query,
-				toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+				toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id)),
 				included,
 			);
 

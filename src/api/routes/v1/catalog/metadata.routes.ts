@@ -67,6 +67,7 @@ import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh
 import { seasonsService } from "@/services/catalog/seasons.service";
 import { mediaService as mediaFilesService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 const TITLE_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_INCLUDES);
@@ -145,7 +146,7 @@ async function listMetadata(
 	}
 	if (!includes.has("actions")) return result;
 
-	const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
+	const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id));
 	const countsByMetadataId = await mediaFilesService.getMediaFileActionCountsByMetadataIds(result.data.map((row) => row.id));
 	const data = result.data.map((row) =>
 		withActions(
@@ -324,7 +325,7 @@ export const metadataRoutes = new Elysia({
 				result = page.data[0] ?? result;
 			}
 			if (!includes.has("actions")) return result;
-			const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
+			const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profileId));
 			const mediaFileCounts = await mediaFilesService.getMediaFileActionCounts(params.metadataId);
 			return withActions(result, metadataActionsFromCounts({ ...actionContext, mediaFileCounts }));
 		},

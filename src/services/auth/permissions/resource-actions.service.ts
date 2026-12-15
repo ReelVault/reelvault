@@ -1,11 +1,17 @@
 import type { ActionDecision, ErrorCode, Permission, ResourceActions, ServerCapabilities, User } from "@reelvault/sdk/common";
+import type { ResolvedProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { getPermissions } from "./permission.service";
+
+/** The two resolved profile-policy flags an action map may depend on. */
+export type ActionPolicyBlocks = Pick<ResolvedProfilePolicy, "blockPlayback" | "blockDownloads">;
 
 /** The session facts an action map may depend on. No request, database or clock is read here. */
 export interface ResourceActionContext {
 	permissions: readonly Permission[];
 	capabilities: ServerCapabilities;
 	hasProfile: boolean;
+	blockPlayback: boolean;
+	blockDownloads: boolean;
 }
 
 /** A file only needs its enabled flag to decide whether playback or download can work. */
@@ -28,13 +34,24 @@ function countsFromFiles(files: readonly PlayableFile[]): MediaFileActionCounts 
 	return { fileCount: files.length, enabledCount };
 }
 
-/** Derives the pure decision inputs from a resolved session and the live server capabilities. */
+/**
+ * Derives the pure decision inputs from a resolved session and the live server capabilities.
+ * `policy` is the caller's already-resolved profile policy (resolved server-side from the
+ * session profile, never from the request); omitted means an unrestricted profile.
+ */
 export function toResourceActionContext(
 	user: Pick<User, "role"> | null | undefined,
 	profile: { id: string } | null | undefined,
 	capabilities: ServerCapabilities,
+	policy?: ActionPolicyBlocks,
 ): ResourceActionContext {
-	return { permissions: getPermissions(user), capabilities, hasProfile: Boolean(profile?.id) };
+	return {
+		permissions: getPermissions(user),
+		capabilities,
+		hasProfile: Boolean(profile?.id),
+		blockPlayback: policy?.blockPlayback === true,
+		blockDownloads: policy?.blockDownloads === true,
+	};
 }
 
 /** Adds the optional action block to a detail DTO without shipping `actions: undefined`. */
@@ -56,6 +73,8 @@ function permissionDecision(context: ResourceActionContext, permission: Permissi
 
 function playDecision(context: ResourceActionContext, counts: MediaFileActionCounts): ActionDecision {
 	if (!context.hasProfile) return denied("play.profile_required");
+	// Mirrors execution: the stream-access guard refuses a playback-blocked profile first.
+	if (context.blockPlayback) return denied("profile.playback_blocked");
 	if (counts.fileCount === 0) return denied("play.no_files");
 	if (counts.enabledCount === 0) return denied("play.unavailable");
 
@@ -64,6 +83,9 @@ function playDecision(context: ResourceActionContext, counts: MediaFileActionCou
 
 function downloadDecision(context: ResourceActionContext, counts: MediaFileActionCounts): ActionDecision {
 	if (!context.hasProfile) return denied("download.profile_required");
+	// Mirrors execution order (smart downloads and the stream-access guard): playback block first.
+	if (context.blockPlayback) return denied("profile.playback_blocked");
+	if (context.blockDownloads) return denied("profile.downloads_blocked");
 	if (!context.capabilities.downloads) return denied("download.disabled");
 	if (counts.fileCount === 0) return denied("download.no_files");
 	if (counts.enabledCount === 0) return denied("download.unavailable");

@@ -9,6 +9,7 @@ import { playlistItemsRepository } from "@/repositories/playlists/playlist-items
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import {
+	type ActionPolicyBlocks,
 	metadataActions,
 	type ResourceActionContext,
 	toResourceActionContext,
@@ -53,36 +54,38 @@ export interface DetailsViewCaller {
  * The caller's facts for the details view, read off the `/me` answer the same way the title route derived them from
  * the resolved session: the profile and user ids, and the action context (role, profile presence, live capabilities).
  */
-export function detailsViewCallerFromMe(meBody: Record<string, unknown>): DetailsViewCaller {
+export function detailsViewCallerFromMe(meBody: Record<string, unknown>, policy?: ActionPolicyBlocks): DetailsViewCaller {
 	const profile = isRecord(meBody.profile) ? meBody.profile : undefined;
 	const profileId = profile !== undefined && typeof profile.id === "string" ? profile.id : undefined;
 	const user = isRecord(meBody.user) ? meBody.user : undefined;
 	const userId = user !== undefined && typeof user.id === "string" ? user.id : undefined;
 
-	return detailsViewCaller(user, userId, profileId);
+	return detailsViewCaller(user, userId, profileId, policy);
 }
 
 /**
  * The same caller facts read off the already-resolved verdict instead of a `/me` round trip:
  * `peekResolvedSession` returns the very user/profile objects the `/me` handler serializes
  * (the derive resolved them), so ids and role match `detailsViewCallerFromMe` exactly. What this skips
- * never fed the caller facts — `getMe`'s policy resolution, serialization and response
- * validation — so a `/me`-only failure no longer short-circuits the details view (the one
- * disclosed divergence of this fast path).
+ * never fed the caller facts — `getMe`'s serialization and response validation — so a `/me`-only
+ * failure no longer short-circuits the details view (the one disclosed divergence of this fast
+ * path). The profile policy both paths feed in is resolved the same way execution resolves it.
  */
-export function detailsViewCallerFromResolvedSession(resolved: ResolvedSession): DetailsViewCaller {
-	return detailsViewCaller(resolved.user ?? undefined, resolved.user?.id, resolved.profile?.id);
+export function detailsViewCallerFromResolvedSession(resolved: ResolvedSession, policy?: ActionPolicyBlocks): DetailsViewCaller {
+	return detailsViewCaller(resolved.user ?? undefined, resolved.user?.id, resolved.profile?.id, policy);
 }
 
 function detailsViewCaller(
 	user: { role?: unknown } | undefined,
 	userId: string | undefined,
 	profileId: string | undefined,
+	policy?: ActionPolicyBlocks,
 ): DetailsViewCaller {
 	const actionContext = toResourceActionContext(
 		user === undefined ? undefined : { role: user.role === "admin" ? ("admin" as const) : ("user" as const) },
 		profileId === undefined ? undefined : { id: profileId },
 		serverCapabilitiesService.get(),
+		policy,
 	);
 
 	return { profileId, userId, actionContext };

@@ -17,7 +17,9 @@ import { API_1_6_DETAILS_VIEW_SECTIONS, type Api16DetailsViewQuery } from "@/ser
 import { getApi16PlaybackView } from "@/services/compat/api-1-6-playback-view.reader";
 import { API_1_6_PLAYBACK_VIEW_SECTIONS, type Api16PlaybackViewQuery } from "@/services/compat/api-1-6-playback-view.schema";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { assertMediaFileVisibleToProfile, assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
+import { isRecord } from "@/utils/types/type.utils";
 import { OuterBodyRequiredError } from "./api-1-6.errors";
 import {
 	type Composed,
@@ -145,7 +147,7 @@ function registerPlaybackViewRoute(app: Elysia<"/v1">): void {
 					return await getApi16PlaybackView(
 						params.mediaFileId,
 						profile?.id,
-						toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+						toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id)),
 						include,
 					);
 				},
@@ -211,11 +213,14 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 			const peeked = peekResolvedSession(request);
 			let caller: DetailsViewCaller;
 			if (peeked?.user !== null && peeked?.user !== undefined) {
-				caller = detailsViewCallerFromResolvedSession(peeked);
+				caller = detailsViewCallerFromResolvedSession(peeked, await resolveProfilePolicy(peeked.profile?.id));
 			} else {
 				const me = await dispatchInner(targetRequest(request, { method: "GET", path: "/me" }, NO_BYTES, { parseAnswer: true }));
 				if (!me.ok) return withDeprecation(me);
-				caller = detailsViewCallerFromMe(await jsonOf(me));
+				const meBody = await jsonOf(me);
+				const meProfile = isRecord(meBody.profile) ? meBody.profile : undefined;
+				const meProfileId = meProfile !== undefined && typeof meProfile.id === "string" ? meProfile.id : undefined;
+				caller = detailsViewCallerFromMe(meBody, await resolveProfilePolicy(meProfileId));
 			}
 			// The caller's actions come from the details bundle itself: its media files are exactly the rows the dropped
 			// title dispatch counted (`metadataId` filter, `isEnabled` revived boolean).
