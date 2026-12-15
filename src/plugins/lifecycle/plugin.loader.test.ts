@@ -20,6 +20,7 @@ const reloadKey = "__reelvaultPluginReload";
 const failUnloadKey = "__reelvaultPluginFailUnload";
 const analyzerDisposeKey = "__reelvaultPluginAnalyzerDispose";
 const jobRegistrationKey = "__reelvaultPluginJobRegistration";
+const manifestContractKey = "__reelvaultPluginManifestContract";
 const temporaryDirectories: string[] = [];
 // loadAll purges expired plugin blobs, so each test gets a migrated database.
 useTestDatabase();
@@ -30,6 +31,7 @@ afterEach(async () => {
 	Reflect.deleteProperty(globalThis, failUnloadKey);
 	Reflect.deleteProperty(globalThis, analyzerDisposeKey);
 	Reflect.deleteProperty(globalThis, jobRegistrationKey);
+	Reflect.deleteProperty(globalThis, manifestContractKey);
 	(globalThis as Record<string, unknown>).__reelvaultPluginDisableFails = undefined;
 	await Promise.all(temporaryDirectories.splice(0).map(async (directory) => await removeTree(directory)));
 });
@@ -735,6 +737,51 @@ export default {
   },
   onUnload() { events.push("unload"); }
 };`;
+}
+
+describe("plugin loader manifest contract reporting", () => {
+	const entrySource = `const seen = globalThis.${manifestContractKey} ??= [];
+export default { async setup(host) { seen.push([host.apiVersion, [...host.capabilities]]); } };
+`;
+
+	test("a plugin whose manifest omits apiVersion sees version 1 and its declared capabilities", async () => {
+		const manifest = {
+			id: "org.reelvault.v1-reporting",
+			name: "V1 reporting fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler", "storage"],
+		} satisfies PluginManifest;
+		const { loader, registry } = await createVersionedPluginFixture("v1-reporting", manifest, entrySource);
+
+		await loader.load("v1-reporting");
+
+		expect(registry.get("org.reelvault.v1-reporting")?.state).toBe("enabled");
+		expect(manifestContractEvents()).toEqual([[1, ["eventHandler", "storage"]]]);
+	});
+
+	test("a v2 plugin sees version 2 and only the capabilities its manifest declares", async () => {
+		const manifest = {
+			id: "org.reelvault.v2-reporting",
+			name: "V2 reporting fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler"],
+			apiVersion: 2,
+			permissions: [{ name: "eventHandler", reason: "observe library events" }],
+		} satisfies PluginManifest;
+		const { loader, registry } = await createVersionedPluginFixture("v2-reporting", manifest, entrySource);
+		await pluginGrantsService.approve(consentFromManifest(manifest), "admin-1");
+
+		await loader.load("v2-reporting");
+
+		expect(registry.get("org.reelvault.v2-reporting")?.state).toBe("enabled");
+		expect(manifestContractEvents()).toEqual([[2, ["eventHandler"]]]);
+	});
+});
+
+function manifestContractEvents(): unknown {
+	return (globalThis as Record<string, unknown>)[manifestContractKey] ?? [];
 }
 
 describe("plugin loader consent enforcement", () => {

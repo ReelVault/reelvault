@@ -417,7 +417,12 @@ export class PluginLoader {
 		scope.bindPluginId(manifest.id);
 
 		await this.runPluginStep("setup", serverConfig.plugins.lifecycle.loadTimeoutMs, () =>
-			plugin.setup(createPluginHost(manifest.id, pluginLogger, config, scope)),
+			plugin.setup(
+				createPluginHost(manifest.id, pluginLogger, config, scope, {
+					apiVersion: manifest.apiVersion,
+					capabilities: manifest.capabilities,
+				}),
+			),
 		);
 		this.registry.advance(manifest.id, "initialized", "initialization");
 

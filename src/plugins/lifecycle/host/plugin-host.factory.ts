@@ -1,6 +1,4 @@
 import {
-	PLUGIN_CAPABILITIES,
-	PLUGIN_MANIFEST_API_VERSION_RECORDS,
 	PLUGIN_OPERATION_CAPABILITIES,
 	type PluginCapabilityName,
 	type PluginEnqueueOptions,
@@ -9,7 +7,7 @@ import {
 	type PluginJobBatchOptions,
 	type PluginJobDefinition,
 	type PluginJobRegistration,
-	type PluginManifestApiVersion,
+	type PluginManifest,
 	type PluginPlaybackAuthorization,
 	type PluginPlaybackAuthorizationResult,
 	type PluginScheduledTaskDefinition,
@@ -38,26 +36,6 @@ import { buildServicesCapability } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { pickDefined } from "@/utils/types/type.utils";
 import type { PluginScopeApi } from "./plugin.scope";
-
-/** The newest manifest contract version in the SDK vocabulary records — never a hand-written version. */
-function latestPluginManifestApiVersion(): PluginManifestApiVersion {
-	let latest: PluginManifestApiVersion = PLUGIN_MANIFEST_API_VERSION_RECORDS[0].value;
-	for (const record of PLUGIN_MANIFEST_API_VERSION_RECORDS) {
-		if (record.value > latest) latest = record.value;
-	}
-
-	return latest;
-}
-
-const LATEST_PLUGIN_MANIFEST_API_VERSION = latestPluginManifestApiVersion();
-
-/**
- * The advertised capabilities are the SDK vocabulary verbatim: every entry is
- * gated by a builder below (searchHooks/discoveryHooks via the operation
- * capabilities, httpFetch and pluginService inside their own services). A
- * parity test pins the host list to `PLUGIN_CAPABILITIES`.
- */
-const SUPPORTED_PLUGIN_CAPABILITIES: readonly PluginCapabilityName[] = PLUGIN_CAPABILITIES;
 
 /** Declares the capability, then runs the host action — the single gate every host method goes through. */
 const withCapability = <T>(scope: PluginScopeApi, capability: PluginCapabilityName, run: () => T): T => {
@@ -483,16 +461,24 @@ function buildRealtimeCapability(pluginId: string, scope: PluginScopeApi): Plugi
 	};
 }
 
-/** Builds the capability-scoped host object a plugin's setup() receives. */
+/**
+ * Builds the capability-scoped host object a plugin's setup() receives.
+ * `manifest` carries the loaded manifest's contract facts: the host reports
+ * the version the plugin was loaded under (an omitted `apiVersion` is the
+ * first version) and exactly the capabilities the manifest declares.
+ * Enforcement stays in the scope's declared/grant gates below, never in
+ * this reported list.
+ */
 export function createPluginHost(
 	pluginId: string,
 	logger: PluginHost["logger"],
 	config: PluginHost["config"],
 	scope: PluginScopeApi,
+	manifest: Pick<PluginManifest, "apiVersion" | "capabilities">,
 ): PluginHost {
 	return {
-		apiVersion: LATEST_PLUGIN_MANIFEST_API_VERSION,
-		capabilities: [...SUPPORTED_PLUGIN_CAPABILITIES],
+		apiVersion: manifest.apiVersion ?? 1,
+		capabilities: [...manifest.capabilities],
 		logger,
 		config,
 		media: buildMediaCapability(scope),

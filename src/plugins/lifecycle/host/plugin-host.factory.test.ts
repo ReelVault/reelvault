@@ -18,6 +18,7 @@ import {
 	type PluginScheduledTaskDefinition,
 	type SubtitleProvider,
 } from "@reelvault/sdk/plugin";
+import { createPluginTestHost } from "@reelvault/sdk/testing";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import type { RegisteredPluginJobIdentity } from "@/plugins/capabilities/plugin.jobs";
@@ -187,8 +188,14 @@ const pluginLogger: PluginHost["logger"] = {
 	time: () => () => undefined,
 };
 
-function makeHost(scope: ScopeSpy): PluginHost {
-	return createPluginHost("org.reelvault.hosted", pluginLogger, {}, scope);
+function makeHost(scope: ScopeSpy, manifest?: Pick<PluginManifest, "apiVersion" | "capabilities">): PluginHost {
+	return createPluginHost(
+		"org.reelvault.hosted",
+		pluginLogger,
+		{},
+		scope,
+		manifest ?? { apiVersion: 2, capabilities: [...PLUGIN_CAPABILITIES] },
+	);
 }
 
 let activeStubs: Array<{ restore(): void }> = [];
@@ -227,11 +234,6 @@ function useHostFixtures(): void {
 
 describe("createPluginHost", () => {
 	useHostFixtures();
-
-	test("advertises the newest supported manifest version and the SDK capability vocabulary", () => {
-		expect(host.apiVersion).toBe(2);
-		expect(host.capabilities).toEqual([...PLUGIN_CAPABILITIES]);
-	});
 
 	test("media and metadata reads require their read capability and read the stored rows", async () => {
 		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/Hosted (2020)/hosted.mkv", "m-hosted");
@@ -319,6 +321,43 @@ describe("createPluginHost", () => {
 	});
 });
 
+describe("createPluginHost manifest contract reporting", () => {
+	useHostFixtures();
+
+	test("reports the api version and declared capabilities of a v2 manifest, matching the test host", () => {
+		const reported = makeHost(new ScopeSpy(), { apiVersion: 2, capabilities: ["storage", "mediaRead"] });
+		const testHost = createPluginTestHost({ manifest: { capabilities: ["storage", "mediaRead"], apiVersion: 2 } });
+
+		expect(reported.apiVersion).toBe(2);
+		expect(reported.capabilities).toEqual(["storage", "mediaRead"]);
+		expect(testHost.apiVersion).toBe(2);
+		expect(testHost.capabilities).toEqual(["storage", "mediaRead"]);
+	});
+
+	test("reports version 1 and the declared capabilities when the manifest omits apiVersion", () => {
+		const reported = makeHost(new ScopeSpy(), { capabilities: ["eventHandler", "storage"] });
+
+		expect(reported.apiVersion).toBe(1);
+		expect(reported.capabilities).toEqual(["eventHandler", "storage"]);
+	});
+
+	test("refuses a capability call the reported manifest does not declare", async () => {
+		const realScope = new PluginScope();
+		realScope.bindPluginId("org.reelvault.hosted");
+		realScope.setDeclaredCapabilities(["storage"]);
+		const narrow = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope, {
+			apiVersion: 2,
+			capabilities: ["storage"],
+		});
+
+		await expect(narrow.media.get("file-1")).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.capability_undeclared",
+			params: { capability: "mediaRead" },
+		});
+	});
+});
+
 describe("createPluginHost rooms", () => {
 	useHostFixtures();
 
@@ -338,7 +377,7 @@ describe("createPluginHost rooms", () => {
 		const realScope = new PluginScope();
 		realScope.bindPluginId("org.reelvault.hosted");
 		realScope.setDeclaredCapabilities(["eventHandler"]);
-		const gated = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+		const gated = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope, { apiVersion: 2, capabilities: ["eventHandler"] });
 
 		expect(() => gated.realtime.rooms.open("watch-1")).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.capability_undeclared" }),
@@ -417,7 +456,7 @@ describe("plugin route host capability", () => {
 		const realScope = new PluginScope();
 		realScope.bindPluginId("org.reelvault.hosted");
 		realScope.setDeclaredCapabilities(["httpRoute"]);
-		const routeHost = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+		const routeHost = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope, { apiVersion: 2, capabilities: ["httpRoute"] });
 
 		expect(() => routeHost.routes.register(publicRoute)).toThrow(
 			expect.objectContaining({
@@ -446,7 +485,7 @@ describe("discovery read host capabilities", () => {
 
 		const realScope = new PluginScope();
 		realScope.setDeclaredCapabilities([]);
-		const closedHost = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+		const closedHost = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope, { apiVersion: 2, capabilities: [] });
 		await expect(closedHost.metadata.list({})).rejects.toMatchObject({
 			category: "validation",
 			code: "plugin.capability_undeclared",
@@ -505,7 +544,7 @@ describe("plugin operation host capability", () => {
 		const realScope = new PluginScope();
 		realScope.bindPluginId(operationPluginId);
 		realScope.setDeclaredCapabilities([]);
-		const scopedHost = createPluginHost(operationPluginId, pluginLogger, {}, realScope);
+		const scopedHost = createPluginHost(operationPluginId, pluginLogger, {}, realScope, { apiVersion: 2, capabilities: [] });
 
 		expect(() => scopedHost.operations.before("recommendations.rank", () => undefined)).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.capability_undeclared", params: { capability: "discoveryHooks" } }),
@@ -522,7 +561,7 @@ describe("plugin operation host capability", () => {
 		const realScope = new PluginScope();
 		realScope.bindPluginId(operationPluginId);
 		realScope.setDeclaredCapabilities([]);
-		const scopedHost = createPluginHost(operationPluginId, pluginLogger, {}, realScope);
+		const scopedHost = createPluginHost(operationPluginId, pluginLogger, {}, realScope, { apiVersion: 2, capabilities: [] });
 
 		expect(() => scopedHost.operations.before("search.query", () => undefined)).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.capability_undeclared" }),
@@ -626,7 +665,10 @@ describe("plugin playback host capability", () => {
 		const realScope = new PluginScope();
 		realScope.bindPluginId("org.reelvault.hosted");
 		realScope.setDeclaredCapabilities(["playbackAuthorize"]);
-		const playbackHost = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+		const playbackHost = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope, {
+			apiVersion: 2,
+			capabilities: ["playbackAuthorize"],
+		});
 		const playback = playbackHost.playback;
 		if (!playback) throw new Error("playback capability was not created");
 
@@ -708,7 +750,7 @@ describe("plugin service host capability", () => {
 		const realScope = new PluginScope();
 		realScope.bindPluginId("org.reelvault.hosted");
 		realScope.setDeclaredCapabilities([]);
-		const gated = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+		const gated = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope, { apiVersion: 2, capabilities: [] });
 
 		expect(() => gated.services.provide({ id: "org.example.store", version: "1.0.0" }, {})).toThrow(
 			expect.objectContaining({ code: "plugin.capability_undeclared" }),
@@ -739,7 +781,7 @@ describe("plugin host capability lifetime", () => {
 		const realScope = new PluginScope();
 		realScope.bindPluginId("org.reelvault.hosted");
 		realScope.setDeclaredCapabilities(["storage"]);
-		const hosted = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+		const hosted = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope, { apiVersion: 2, capabilities: ["storage"] });
 		const retainedStorage = hosted.storage;
 
 		await retainedStorage.set("settings", { theme: "dark" });

@@ -150,6 +150,7 @@
 
 ### Fixes
 
+- **Plugins see their own manifest contract and capabilities** — the production host now reports `host.apiVersion` from the loaded manifest (default `1` when omitted) and `host.capabilities` as exactly the capabilities that manifest declares, instead of always advertising the newest API version and every supported capability; capability calls remain gated by the declared and granted sets.
 - **A profile's content ceiling applies to title-addressed playback and catalog reads** — playback progress, playback suggestions (single and batch), series up-next/progress, episode neighbors, episode and season lists and episode/season by-id reads now hide titles outside the active profile's content-rating policy exactly like the title and media-file reads (hidden ids answer the same 404 as unknown ones, disappear from filtered lists, and batch suggestions omit them), while profile-less requests keep the previous behavior and policy updates invalidate cached responses.
 - **An invalid minimum server version in a web release fails the update check** — a release manifest whose `minServerVersion` is not a valid version now records the check failure instead of being cached with no constraint and silently letting the install precondition pass; fetch or JSON failures still degrade as before.
 - **Liveness checks hide process uptime from non-administrators** — `GET /health/live` now applies the same redaction as `/health` and `/health/ready` (zeroed uptime for anonymous and non-admin callers, real uptime for administrators) while keeping its status codes.
