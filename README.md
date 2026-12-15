@@ -28,13 +28,13 @@ ReelVault is a program you run on your own computer. You show it the folders wit
 
 **You need three things:** a computer that stays on, your video files, and a few minutes.
 
-| You want to… | Start here |
-|---|---|
-| Try it on your own PC | [Install](#install) |
-| Run it on a NAS or home server | [Docker install](#docker--nas) |
-| Watch on a phone or TV | [Watch anywhere](#watch-anywhere) |
-| Fix a problem | [Questions people ask](#questions-people-ask) |
-| Write a plugin or work on the code | [For developers](#for-developers) |
+| You want to…                       | Start here                                    |
+| ---------------------------------- | --------------------------------------------- |
+| Try it on your own PC              | [Install](#install)                           |
+| Run it on a NAS or home server     | [Docker install](#docker--nas)                |
+| Watch on a phone or TV             | [Watch anywhere](#watch-anywhere)             |
+| Fix a problem                      | [Questions people ask](#questions-people-ask) |
+| Write a plugin or work on the code | [For developers](#for-developers)             |
 
 ## What you get
 
@@ -139,11 +139,11 @@ curl -fsSL https://raw.githubusercontent.com/ReelVault/installer/main/install/in
 
 Then open `http://<address-of-that-computer>:3030` on your other device.
 
-| Device | How |
-|---|---|
-| Computer, tablet, iPhone | Open the address in your browser. On a phone you can add it to the home screen. |
-| Android phone | Download the [app](https://github.com/ReelVault/app/releases/latest) (`ReelVault-….apk`) |
-| Android TV | Download the [TV app](https://github.com/ReelVault/app/releases/latest) (`ReelVault-TV-….apk`) |
+| Device                   | How                                                                                            |
+| ------------------------ | ---------------------------------------------------------------------------------------------- |
+| Computer, tablet, iPhone | Open the address in your browser. On a phone you can add it to the home screen.                |
+| Android phone            | Download the [app](https://github.com/ReelVault/app/releases/latest) (`ReelVault-….apk`)       |
+| Android TV               | Download the [TV app](https://github.com/ReelVault/app/releases/latest) (`ReelVault-TV-….apk`) |
 
 > [!WARNING]
 > Watching away from home? Use a VPN such as [Tailscale](https://tailscale.com). Read [Remote access](https://reelvault.org/guide/remote-access) before you open ReelVault to the internet.
@@ -152,13 +152,13 @@ Then open `http://<address-of-that-computer>:3030` on your other device.
 
 Install them in **Admin → Plugins**. No restart needed.
 
-| Plugin | What it does |
-|---|---|
-| TMDB, OMDb | Posters, descriptions and ratings |
-| Community Markers | Skip intros, recaps and credits |
-| Trailers, Cinemamode | Watch trailers, or play some before the movie |
-| Media Requests, Bug Reports | Let others ask for titles and report problems |
-| Webhooks, Notify Webhook | Send alerts to Discord, Telegram or your own service |
+| Plugin                      | What it does                                         |
+| --------------------------- | ---------------------------------------------------- |
+| TMDB, OMDb                  | Posters, descriptions and ratings                    |
+| Community Markers           | Skip intros, recaps and credits                      |
+| Trailers, Cinemamode        | Watch trailers, or play some before the movie        |
+| Media Requests, Bug Reports | Let others ask for titles and report problems        |
+| Webhooks, Notify Webhook    | Send alerts to Discord, Telegram or your own service |
 
 > [!CAUTION]
 > A plugin runs inside your server and can access it. Install only plugins you trust.
@@ -241,13 +241,13 @@ This runs the API only. The web app lives in [ReelVault/website](https://github.
 
 Most settings are in the admin panel. Without a `.env` file the server uses port 3030, keeps data in `./data` and generates its secrets on first start. Copy `.env.example` to `.env` to change that.
 
-| Variable | Default | What it does |
-|---|---|---|
-| `APP_PORT` | `3030` | HTTP port |
-| `APP_HOST` | `127.0.0.1` | Set to `0.0.0.0` to reach the server from other devices |
-| `ROOT_DIR` | `./data` | Database, images, plugins, logs and secrets |
-| `APP_PUBLIC_URL` | none | Public address, used for links and sign-in if you use a domain |
-| `SETUP_TOKEN_ENABLED` | `false` | Ask for a one-time code at first-run setup. Needed to set up from another device |
+| Variable              | Default     | What it does                                                                     |
+| --------------------- | ----------- | -------------------------------------------------------------------------------- |
+| `APP_PORT`            | `3030`      | HTTP port                                                                        |
+| `APP_HOST`            | `127.0.0.1` | Set to `0.0.0.0` to reach the server from other devices                          |
+| `ROOT_DIR`            | `./data`    | Database, images, plugins, logs and secrets                                      |
+| `APP_PUBLIC_URL`      | none        | Public address, used for links and sign-in if you use a domain                   |
+| `SETUP_TOKEN_ENABLED` | `false`     | Ask for a one-time code at first-run setup. Needed to set up from another device |
 
 The full list is in the [configuration guide](https://reelvault.org/guide/configuration).
 
@@ -272,33 +272,33 @@ bunx lefthook install     # git hooks
 <details>
 <summary><b>Where things are</b></summary>
 
-| Folder | What is inside |
-|---|---|
-| `src/index.ts` | Start-up, the HTTP app and shutdown order |
-| `src/api/` | HTTP routes, middleware and schemas |
-| `src/services/` | What the server does, one folder per feature |
-| `src/repositories/` | Database access |
-| `src/modules/` | Engines: streaming, scanner, images, subtitles, downloads and so on |
-| `src/plugins/` | Plugin runtime |
-| `src/workers/` | Background jobs |
-| `src/system/` | Runtime supervisors and plugin extension points |
-| `src/integrations/` | ffmpeg, database, auth and other external pieces |
-| `src/config/`, `src/utils/` | Settings and helpers |
+| Folder                      | What is inside                                                      |
+| --------------------------- | ------------------------------------------------------------------- |
+| `src/index.ts`              | Start-up, the HTTP app and shutdown order                           |
+| `src/api/`                  | HTTP routes, middleware and schemas                                 |
+| `src/services/`             | What the server does, one folder per feature                        |
+| `src/repositories/`         | Database access                                                     |
+| `src/modules/`              | Engines: streaming, scanner, images, subtitles, downloads and so on |
+| `src/plugins/`              | Plugin runtime                                                      |
+| `src/workers/`              | Background jobs                                                     |
+| `src/system/`               | Runtime supervisors and plugin extension points                     |
+| `src/integrations/`         | ffmpeg, database, auth and other external pieces                    |
+| `src/config/`, `src/utils/` | Settings and helpers                                                |
 
 A request goes `api/` → `services/` → `repositories/`. Tests sit next to the file they cover. More: [architecture](docs/architecture.md) and [AGENTS.md](AGENTS.md).
 
 </details>
 
-| Repository | What it is |
-|---|---|
-| [reelvault](https://github.com/ReelVault/reelvault) | The server (you are here) |
-| [website](https://github.com/ReelVault/website) | Web app |
-| [app](https://github.com/ReelVault/app) | Android phone and TV app |
-| [installer](https://github.com/ReelVault/installer) | Installers and Docker setup |
-| [plugins](https://github.com/ReelVault/plugins) | Official plugins |
-| [plugin-template](https://github.com/ReelVault/plugin-template) | Start your own plugin |
-| [sdk](https://github.com/ReelVault/sdk) | TypeScript SDK, `@reelvault/sdk` |
-| [reelvault.org](https://github.com/ReelVault/reelvault.org) | Documentation site |
+| Repository                                                      | What it is                       |
+| --------------------------------------------------------------- | -------------------------------- |
+| [reelvault](https://github.com/ReelVault/reelvault)             | The server (you are here)        |
+| [website](https://github.com/ReelVault/website)                 | Web app                          |
+| [app](https://github.com/ReelVault/app)                         | Android phone and TV app         |
+| [installer](https://github.com/ReelVault/installer)             | Installers and Docker setup      |
+| [plugins](https://github.com/ReelVault/plugins)                 | Official plugins                 |
+| [plugin-template](https://github.com/ReelVault/plugin-template) | Start your own plugin            |
+| [sdk](https://github.com/ReelVault/sdk)                         | TypeScript SDK, `@reelvault/sdk` |
+| [reelvault.org](https://github.com/ReelVault/reelvault.org)     | Documentation site               |
 
 Contributions are welcome: read [CONTRIBUTING.md](https://github.com/ReelVault/.github/blob/main/CONTRIBUTING.md). Found a security problem? [Report it privately](https://github.com/ReelVault/.github/blob/main/SECURITY.md).
 
