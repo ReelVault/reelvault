@@ -253,7 +253,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 		.get(
 			"/",
 			async ({ query, user, profile }) => {
-				if (!listIncludes) return await options.service.getAll(query, undefined, profile?.id);
+				if (!(listIncludes && listIncludeNames)) return await options.service.getAll(query, undefined, profile?.id);
 
 				const included = parseMetadataIncludes(includeNamesOf(query), listIncludeNames);
 				const page = await options.service.getAll(query, included, profile?.id);
@@ -308,7 +308,8 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 					serverCapabilitiesService.get(),
 					await resolveProfilePolicy(profile?.id),
 				);
-				const included = detailIncludes ? parseMetadataIncludes(includeNamesOf(query), detailIncludeNames) : undefined;
+				const included =
+					detailIncludes && detailIncludeNames ? parseMetadataIncludes(includeNamesOf(query), detailIncludeNames) : undefined;
 				const entity = await options.service.getById(id, query, actionContext, included);
 
 				if (!detailIncludes || included === undefined || !isRecord(entity)) return entity;

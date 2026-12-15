@@ -1,13 +1,14 @@
-import type {
-	CreateUserRatingRequest,
-	FieldsQuery,
-	IncludeQuery,
-	MetadataWithRelation,
-	PaginationQuery,
-	SelectFields,
-	UserRating,
-	UserRatingFilters,
-	UserRatingSorting,
+import {
+	type CreateUserRatingRequest,
+	type FieldsQuery,
+	type IncludeQuery,
+	type MetadataWithRelation,
+	type PaginationQuery,
+	type SelectFields,
+	USER_RATING_INCLUDES,
+	type UserRating,
+	type UserRatingFilters,
+	type UserRatingSorting,
 } from "@reelvault/sdk/common";
 import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
@@ -24,7 +25,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { assertTitleAllowedForProfile } from "./content-rating.service";
 
-const RATING_INCLUDE_NAMES: ReadonlySet<string> = new Set(["metadata"]);
+const RATING_INCLUDE_NAMES: ReadonlySet<string> = new Set(USER_RATING_INCLUDES);
 
 export const userRatingsService = {
 	serviceName: "UserRatingsService",

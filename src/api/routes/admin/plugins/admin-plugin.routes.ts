@@ -4,6 +4,7 @@ import {
 	InstallCatalogPluginBodySchema,
 	InstallCatalogPluginResponseSchema,
 	MetadataProviderConfigurationSchema,
+	PLUGIN_INCLUDES,
 	type PluginAdminStatus,
 	PluginAdminStatusSchema,
 	PluginBulkStateBodySchema,
@@ -66,7 +67,6 @@ const UninstallPluginPreviewSchema = t.Object({
 	dataKeys: t.Array(t.String()),
 });
 
-const PLUGIN_INCLUDES = ["contributions", "config", "grant"] as const;
 const PLUGIN_INCLUDE_NAMES: ReadonlySet<string> = new Set(PLUGIN_INCLUDES);
 
 /**

@@ -1,4 +1,5 @@
 import {
+	DISCOVER_INCLUDES,
 	DiscoverListQuerySchema,
 	type DiscoverSection,
 	type DiscoverTitles,
@@ -8,6 +9,7 @@ import {
 	MetadataListItemSchema,
 	RandomPickQuerySchema,
 	RandomPickSchema,
+	RECOMMENDATION_INCLUDES,
 	RecommendationReasonSchema,
 	Top10ItemSchema,
 	Top10QuerySchema,
@@ -28,8 +30,8 @@ import { discoverTop10Service, TOP10_CACHE_MAX_AGE_SECONDS } from "@/services/us
 import { getUpcomingPage } from "@/services/users/discover/discover-upcoming.service";
 
 /** The row fragments every discover list accepts; each is off by default, so a row is the title core unless asked. */
-const DISCOVER_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "images", "genres", "rating"]);
-const RECOMMENDATION_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "images", "genres", "rating", "reasons"]);
+const DISCOVER_INCLUDE_NAMES: ReadonlySet<string> = new Set(DISCOVER_INCLUDES);
+const RECOMMENDATION_INCLUDE_NAMES: ReadonlySet<string> = new Set(RECOMMENDATION_INCLUDES);
 
 interface SectionQuery {
 	limit?: number | undefined;

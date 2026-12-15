@@ -1,3 +1,4 @@
+import { DISCOVER_INCLUDES } from "@reelvault/sdk/common";
 import { applyFields, includesField, type ParsedFieldsConfig, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import type { LocalMetadataCard } from "@/repositories/catalog/metadata.types";
@@ -20,7 +21,8 @@ export interface Top10Query {
 }
 
 /** Relations an unprojected card read has always carried; a projected read loads no others. */
-const CARD_RELATIONS: ReadonlySet<string> = new Set(["images", "genres", "rating"]);
+const CARD_RELATION_NAMES = DISCOVER_INCLUDES.filter((name) => name !== "state");
+const CARD_RELATIONS: ReadonlySet<string> = new Set(CARD_RELATION_NAMES);
 
 export interface Top10Item {
 	rank: number;
@@ -47,7 +49,7 @@ async function getTop10(query: Top10Query, nowMs: number = Date.now(), profileId
 	const fields = parseFields({ fields: query.fields });
 	// The route prunes every relation but included images/genres, so for that caller they never load; direct callers keep the card relations above.
 	const included = query.included;
-	const relations = included ? new Set(["images", "genres", "rating"].filter((name) => included.has(name))) : CARD_RELATIONS;
+	const relations = included ? new Set(CARD_RELATION_NAMES.filter((name) => included.has(name))) : CARD_RELATIONS;
 	// One batched card read covers the whole page, projected to the caller's fields; `contentRating` rides along for the filter below and the projection after it strips it when unrequested.
 	const cards = await metadataRepository.findManyByIdsWithRelations(
 		ranking.rows.map((row) => row.metadataId),

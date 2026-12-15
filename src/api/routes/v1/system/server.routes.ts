@@ -1,11 +1,9 @@
-import { ServerCapabilitiesSchema, ServerInfoSchema } from "@reelvault/sdk/common";
+import { SERVER_INCLUDES, ServerCapabilitiesSchema, ServerInfoSchema } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel } from "@/api/schemas/common/common.schema";
 import { serverStateService } from "@/services/server/server-state.service";
 import { splitCommaList } from "@/utils/array/array.utils";
-
-const SERVER_INCLUDES = ["capabilities"] as const;
 
 export const serverRoutes = new Elysia({ prefix: "/server", tags: ["Server"] })
 	.use(commonModel)

@@ -9,6 +9,8 @@ import {
 	IncludeQuerySchema,
 	LinkMetadataProviderSchema,
 	METADATA_INCLUDES,
+	METADATA_LIST_INCLUDES,
+	METADATA_SIMILAR_INCLUDES,
 	MetadataByIdResponseSchema,
 	MetadataFiltersSchema,
 	MetadataGroupingSchema,
@@ -73,7 +75,10 @@ import { DomainError } from "@/utils/errors/domain.errors";
 const TITLE_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_INCLUDES);
 
 /** The `include` values the list route accepts; every fragment is off by default. */
-const METADATA_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "actions", "images", "genres", "rating"]);
+const METADATA_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_LIST_INCLUDES);
+
+/** The `include` values the similar route accepts; every fragment is off by default. */
+const METADATA_SIMILAR_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_SIMILAR_INCLUDES);
 
 /**
  * `GET /:metadataId` query: `fields` plus `include` with at most as many names as
@@ -497,7 +502,7 @@ export const metadataRoutes = new Elysia({
 	.get(
 		"/:metadataId/similar",
 		async ({ params, query, profile }) => {
-			const includes = parseMetadataIncludes(query.include);
+			const includes = parseMetadataIncludes(query.include, METADATA_SIMILAR_INCLUDE_NAMES);
 			const page = await metadataService.getSimilar(params.metadataId, query, profile?.id);
 			if (!includes.has("state") || profile?.id === undefined) return page;
 

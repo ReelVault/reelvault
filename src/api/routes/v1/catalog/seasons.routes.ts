@@ -1,4 +1,6 @@
 import {
+	SEASON_INCLUDES,
+	SEASON_LIST_INCLUDES,
 	SeasonByIdResponseSchema,
 	SeasonFiltersSchema,
 	SeasonListItemSchema,
@@ -11,9 +13,6 @@ import { episodesService } from "@/services/catalog/episodes.service";
 import { seasonsService } from "@/services/catalog/seasons.service";
 import { getSeasonProgresses } from "@/services/playback/progress/season-progress.reader";
 import { isRecord } from "@/utils/types/type.utils";
-
-const SEASON_INCLUDES = ["episodes", "images", "progress"] as const;
-const SEASON_LIST_INCLUDES = ["progress"] as const;
 
 function stringField(entity: unknown, key: string): string | undefined {
 	if (!isRecord(entity)) return undefined;

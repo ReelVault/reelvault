@@ -1,12 +1,13 @@
-import type {
-	CursorPaginationQuery,
-	FieldsQuery,
-	Page,
-	SelectFields,
-	WatchedHistoryFilters,
-	WatchedHistoryListItem,
-	WatchedHistorySorting,
-	WatchedHistoryWithRelations,
+import {
+	type CursorPaginationQuery,
+	type FieldsQuery,
+	type Page,
+	type SelectFields,
+	WATCHED_HISTORY_INCLUDES,
+	type WatchedHistoryFilters,
+	type WatchedHistoryListItem,
+	type WatchedHistorySorting,
+	type WatchedHistoryWithRelations,
 } from "@reelvault/sdk/common";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
@@ -32,7 +33,7 @@ export function clearCache(profileId?: string): void {
 }
 
 /** Every relation, for callers that pass no include set and read the full row. */
-const ALL_WATCHED_HISTORY_INCLUDES: ReadonlySet<string> = new Set(["metadata", "episode", "season", "backdrop"]);
+const ALL_WATCHED_HISTORY_INCLUDES: ReadonlySet<string> = new Set(WATCHED_HISTORY_INCLUDES);
 
 /** Without an include set the page carries every relation, as direct callers have always seen it. */
 export async function getAll<F extends string>(

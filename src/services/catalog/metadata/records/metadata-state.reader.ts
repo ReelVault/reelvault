@@ -4,8 +4,6 @@ import { playlistItemsRepository } from "@/repositories/playlists/playlist-items
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { parseIncludes } from "@/utils/http/include.utils";
 
-const INCLUDE_NAMES: ReadonlySet<string> = new Set(["state"]);
-
 /** Attribute groups of the title row; each rides a list/by-id row only when its `include` name is asked for. */
 const ATTRIBUTE_GROUPS = ["images", "genres", "companies", "keywords", "cast", "crew", "rating", "collections"] as const;
 
@@ -43,7 +41,7 @@ export function pruneMetadataRow<T extends object>(row: T, includes: ReadonlySet
 }
 
 /** The list's `include` names, validated; an unknown name is refused rather than silently ignored. */
-export function parseMetadataIncludes(include: IncludeQuery["include"], allowed: ReadonlySet<string> = INCLUDE_NAMES): ReadonlySet<string> {
+export function parseMetadataIncludes(include: IncludeQuery["include"], allowed: ReadonlySet<string>): ReadonlySet<string> {
 	return parseIncludes(include, allowed);
 }
 

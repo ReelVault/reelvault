@@ -1,4 +1,5 @@
 import {
+	COLLECTION_INCLUDES,
 	CollectionByIdResponseSchema,
 	CollectionFiltersSchema,
 	CollectionSortingSchema,
@@ -17,8 +18,6 @@ import { actorContext } from "@/api/utils/audit-context.utils";
 import { collectionActions } from "@/services/auth/permissions/resource-actions.service";
 import { collectionsService } from "@/services/catalog/collections.service";
 import { isRecord } from "@/utils/types/type.utils";
-
-const COLLECTION_INCLUDES = ["actions", "images", "providers", "metadataCount"] as const;
 
 function stringField(entity: unknown, key: string): string | undefined {
 	if (!isRecord(entity)) return undefined;

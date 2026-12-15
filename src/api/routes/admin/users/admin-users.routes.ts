@@ -15,6 +15,7 @@ import {
 	SeriesProgressTransferPreviewSchema,
 	SeriesProgressTransferResultSchema,
 	UpdateProfilePreferencesSchema,
+	USER_INCLUDES,
 	UserByIdResponseSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
@@ -28,7 +29,6 @@ import { previewSeriesProgressTransfer, transferSeriesProgress } from "@/service
 import { actionViewer } from "@/services/auth/permissions/admin-actions.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 
-const USER_INCLUDES = ["profiles", "sessions"] as const;
 const USER_INCLUDE_NAMES: ReadonlySet<string> = new Set(USER_INCLUDES);
 
 /**

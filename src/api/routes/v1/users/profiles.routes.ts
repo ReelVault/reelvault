@@ -2,6 +2,7 @@ import {
 	CopyProfilePreferencesSchema,
 	CreateProfileSchema,
 	PageResponseSchema,
+	PROFILE_INCLUDES,
 	ProfileAvatarResponseSchema,
 	ProfileByIdResponseSchema,
 	ProfileFiltersSchema,
@@ -38,7 +39,6 @@ function profileCookieOptions(secure: boolean, domain: string | undefined, maxAg
 	return { httpOnly: true, secure, sameSite: "lax" as const, path: "/", maxAge, domain };
 }
 
-const PROFILE_INCLUDES = ["preferences"] as const;
 const PROFILE_INCLUDE_NAMES: ReadonlySet<string> = new Set(PROFILE_INCLUDES);
 
 /**

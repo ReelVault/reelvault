@@ -1,5 +1,6 @@
 import {
 	CreateLibrarySchema,
+	LIBRARY_INCLUDES,
 	LibraryDetailSchema,
 	LibraryFiltersSchema,
 	LibraryIconResponseSchema,
@@ -55,7 +56,6 @@ const LIBRARY_ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox
 // The icon has no version of its own in the URL, so a client reloads it on every view and a 304 answers when the ETag still matches.
 const LIBRARY_ICON_CACHE_CONTROL = cacheControlFor({ maxAge: 0, private: true });
 
-const LIBRARY_INCLUDES = ["actions", "scan", "health", "paths", "configuration"] as const;
 const LIBRARY_INCLUDE_NAMES: ReadonlySet<string> = new Set(LIBRARY_INCLUDES);
 
 /**

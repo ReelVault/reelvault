@@ -3,6 +3,7 @@ import {
 	BulkRefreshBodySchema,
 	BulkResultSchema,
 	CreateMediaFileSchema,
+	MEDIA_FILE_INCLUDES,
 	MediaChapterSchema,
 	MediaFileFiltersSchema,
 	MediaFileScanResultSchema,
@@ -56,7 +57,6 @@ import { type MediaFileListFragments, mediaFileListFragments, stringField } from
 
 const trickplayAuditLogger = createLogger("MediaFilesTrickplayRoutes");
 
-const MEDIA_FILE_INCLUDES = ["state", "actions", "streams", "artifacts", "chapters", "configuration"] as const;
 const MEDIA_FILE_INCLUDE_NAMES: ReadonlySet<string> = new Set(MEDIA_FILE_INCLUDES);
 
 /** The stream rows that ride only under `include=streams`; the stream counts are fields-driven, so a projection may add them without the rows. */

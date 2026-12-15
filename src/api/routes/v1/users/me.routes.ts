@@ -4,6 +4,7 @@ import {
 	CreateWatchedHistorySchema,
 	IncludeQuerySchema,
 	InsightsRangeSchema,
+	METADATA_PLAYBACK_PROGRESS_INCLUDES,
 	MeNavigationSchema,
 	MePermissionsSchema,
 	MetadataPlaybackProgressItemSchema,
@@ -12,6 +13,7 @@ import {
 	SessionResponseSchema,
 	UpdateContinueWatchingStateSchema,
 	UpdatePlaybackProgressSchema,
+	WATCHED_HISTORY_INCLUDES,
 	WatchedHistoryFiltersSchema,
 	WatchedHistoryListItemSchema,
 	WatchedHistorySortingSchema,
@@ -51,17 +53,14 @@ import { splitCommaList } from "@/utils/array/array.utils";
 const BATCH_IDS_QUERY_MAX_LENGTH = 20_000;
 
 /** The `include` values the watched-history list accepts; every relation is off by default. */
-const WATCHED_HISTORY_INCLUDE_NAMES: ReadonlySet<string> = new Set(["metadata", "episode", "season", "backdrop"]);
+const WATCHED_HISTORY_INCLUDE_NAMES: ReadonlySet<string> = new Set(WATCHED_HISTORY_INCLUDES);
 
 /** The `include` values the playback-progress read accepts; every relation is off by default. */
-const PLAYBACK_PROGRESS_INCLUDE_NAMES: ReadonlySet<string> = new Set(["fileProgress", "episodes"]);
-
-/** Relation keys dropped from the aggregate unless the matching include was asked for. */
-const PLAYBACK_PROGRESS_RELATIONS = ["fileProgress", "episodes"] as const;
+const PLAYBACK_PROGRESS_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_PLAYBACK_PROGRESS_INCLUDES);
 
 function prunePlaybackProgress<T extends object>(progress: T, includes: ReadonlySet<string>): T {
 	const base = { ...progress };
-	for (const relation of PLAYBACK_PROGRESS_RELATIONS) {
+	for (const relation of METADATA_PLAYBACK_PROGRESS_INCLUDES) {
 		if (!includes.has(relation)) Reflect.deleteProperty(base, relation);
 	}
 

@@ -1,6 +1,7 @@
 import {
 	type AddPlaylistItemRequest,
 	MAX_PLAYLIST_ITEMS,
+	PLAYLIST_ITEM_INCLUDES,
 	type PlaylistItem,
 	type PlaylistItemsQuery,
 	type PlaylistItemsResponse,
@@ -103,7 +104,7 @@ export async function requireAddableTitle(profileId: string, metadataId: string,
 	throw new DomainError("not_found", "Title was not found", { code: "playlists.title_not_found", params: { metadataId } });
 }
 
-const ITEM_INCLUDES: ReadonlySet<string> = new Set(["metadata", "state"]);
+const ITEM_INCLUDES: ReadonlySet<string> = new Set(PLAYLIST_ITEM_INCLUDES);
 
 /** The `include` names of an items request; an unknown name is refused rather than silently ignored. */
 function parseItemIncludes(include: PlaylistItemsQuery["include"]): ReadonlySet<string> {

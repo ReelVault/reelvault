@@ -3,6 +3,7 @@ import {
 	BulkCreateDownloadsBodySchema,
 	BulkDownloadsBodySchema,
 	BulkResultSchema,
+	DOWNLOADS_LIST_INCLUDES,
 	DownloadJobSchema,
 	DownloadPlanQuerySchema,
 	DownloadsListItemSchema,
@@ -36,7 +37,7 @@ const DownloadsListPageSchema = t.Object({
 });
 
 /** The `include` values the list route accepts; every fragment is off by default. */
-const DOWNLOADS_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(["display"]);
+const DOWNLOADS_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(DOWNLOADS_LIST_INCLUDES);
 
 /** The pin and display fields `include=display` adds to the job core. */
 /** The title fields of a download row, answered only with `include=display`; the pin is core on the detail read. */

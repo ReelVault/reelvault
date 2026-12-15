@@ -4,6 +4,7 @@ import {
 	type FacetResults,
 	type FieldsQuery,
 	isMetadataImageKind,
+	METADATA_LIST_INCLUDES,
 	type MetadataFilters,
 	type MetadataImageKind,
 	type MetadataImageTypesQuery,
@@ -117,7 +118,7 @@ type CatalogListQuery<F extends string> = CursorPaginationQuery &
  * The batched list relations the route can ask for by `include` name; every
  * other include (`state`, `actions`) is assembled by the route itself.
  */
-const LIST_INCLUDE_RELATIONS = ["images", "genres", "rating"] as const;
+const LIST_INCLUDE_RELATIONS = METADATA_LIST_INCLUDES.filter((name) => name !== "state" && name !== "actions");
 
 export async function getAll<F extends string>(
 	query?: CatalogListQuery<F>,

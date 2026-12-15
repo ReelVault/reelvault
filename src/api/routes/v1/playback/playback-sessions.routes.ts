@@ -6,7 +6,9 @@ import {
 	IdempotencyKeyHeadersSchema,
 	IncludeQuerySchema,
 	MediaChaptersResponseSchema,
+	MY_PLAYBACK_SESSIONS_INCLUDES,
 	MyPlaybackSessionsResponseSchema,
+	PLAYBACK_SESSION_INCLUDES,
 	PlaybackCommandResponseSchema,
 	PlaybackCommandSchema,
 	PlaybackSessionByIdResponseSchema,
@@ -69,7 +71,6 @@ function castPlaylistUrl(requestUrl: string, sessionId: string, link: string): s
 	return `${origin}${API_ROUTER_PREFIX}/playback-sessions/${sessionId}/cast/${link}/playlist`;
 }
 
-const PLAYBACK_SESSION_INCLUDES = ["transcode", "diagnostics"] as const;
 const PLAYBACK_SESSION_INCLUDE_NAMES: ReadonlySet<string> = new Set(PLAYBACK_SESSION_INCLUDES);
 
 /** `GET /:sessionId` query: `fields` plus the named fragments; an unknown name is refused by the handler (400), not the schema. */
@@ -391,7 +392,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	);
 
 /** The caller's own playback sessions: the remote-control page. */
-const MY_SESSIONS_INCLUDE_NAMES: ReadonlySet<string> = new Set(["display"]);
+const MY_SESSIONS_INCLUDE_NAMES: ReadonlySet<string> = new Set(MY_PLAYBACK_SESSIONS_INCLUDES);
 
 /** Title display fields of a session row, answered only with `include=display`. */
 const MY_SESSION_DISPLAY_KEYS = ["metadataId", "releaseDate", "bitRate", "episodeTitle", "episodeNumber", "seasonNumber"] as const;

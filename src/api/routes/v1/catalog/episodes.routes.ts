@@ -1,4 +1,5 @@
 import {
+	EPISODE_INCLUDES,
 	EpisodeByIdResponseSchema,
 	EpisodeFiltersSchema,
 	EpisodeSortingSchema,
@@ -12,8 +13,6 @@ import { episodesService } from "@/services/catalog/episodes.service";
 import { getEpisodeStates } from "@/services/playback/progress/episode-states.reader";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { isRecord } from "@/utils/types/type.utils";
-
-const EPISODE_INCLUDES = ["state", "mediaFiles", "images", "actions"] as const;
 
 function stringField(entity: unknown, key: string): string | undefined {
 	if (!isRecord(entity)) return undefined;

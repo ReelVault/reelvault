@@ -1,9 +1,13 @@
-import { PersonByIdResponseSchema, PersonFiltersSchema, PersonSortingSchema, PersonWithRelationsSchema } from "@reelvault/sdk/common";
+import {
+	PERSON_INCLUDES,
+	PersonByIdResponseSchema,
+	PersonFiltersSchema,
+	PersonSortingSchema,
+	PersonWithRelationsSchema,
+} from "@reelvault/sdk/common";
 import { createRefreshableCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
 import { PersonIdParams } from "@/api/schemas/common/route-params.schema";
 import { peopleService } from "@/services/catalog/people.service";
-
-const PEOPLE_INCLUDES = ["image"] as const;
 
 /**
  * The image already rides on the entity, and the prune step keeps it exactly
@@ -31,13 +35,13 @@ export const peopleRoutes = createRefreshableCatalogResourceRoutes({
 	summaries: { list: "List people", detail: "Read one person" },
 	operationIds: { list: "listPeople", detail: "getPerson" },
 	detailIncludes: {
-		names: PEOPLE_INCLUDES,
+		names: PERSON_INCLUDES,
 		prune: ["image"],
 		response: PersonByIdResponseSchema,
 		augment: augmentPersonImage,
 	},
 	listIncludes: {
-		names: PEOPLE_INCLUDES,
+		names: PERSON_INCLUDES,
 		prune: ["image"],
 		response: PersonByIdResponseSchema,
 		augment: augmentPersonImage,
