@@ -1,4 +1,12 @@
-import type { CompanyFilters, CompanySorting, CreateCompany, Metadata, UpdateCompany } from "@reelvault/sdk/common";
+import {
+	COMPANY_METADATA_DEFAULT_LIMIT,
+	COMPANY_METADATA_MAX_LIMIT,
+	type CompanyFilters,
+	type CompanySorting,
+	type CreateCompany,
+	type Metadata,
+	type UpdateCompany,
+} from "@reelvault/sdk/common";
 import { companiesRepository } from "@/repositories/catalog/companies.repository";
 import type { WireEntityRow } from "@/repositories/catalog/named-entity-repository.factory";
 import type { MetadataNewContentFields } from "@/repositories/catalog/new-content.mapper";
@@ -18,13 +26,13 @@ class CompaniesService extends DictionaryCrudService<
 		super("CompaniesService", "Company", companiesRepository);
 	}
 
-	async getMetadata(companyId: string, limit = 100): Promise<Array<Metadata & MetadataNewContentFields>> {
+	async getMetadata(companyId: string, limit = COMPANY_METADATA_DEFAULT_LIMIT): Promise<Array<Metadata & MetadataNewContentFields>> {
 		return await runSafely(this, "getMetadata", async () => {
 			await this.getById(companyId, { fields: "id" });
 
 			return await this.repository.findMetadata({
 				companyId,
-				limit: clamp(limit, 1, 100),
+				limit: clamp(limit, 1, COMPANY_METADATA_MAX_LIMIT),
 			});
 		});
 	}

@@ -1,4 +1,10 @@
-import { CompanyFiltersSchema, CompanySchema, CompanySortingSchema, MetadataWithNewContentSchema } from "@reelvault/sdk/common";
+import {
+	COMPANY_METADATA_MAX_LIMIT,
+	CompanyFiltersSchema,
+	CompanySchema,
+	CompanySortingSchema,
+	MetadataWithNewContentSchema,
+} from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
@@ -24,7 +30,7 @@ export const companiesRoutes = createCatalogResourceRoutes({
 	operationIds: { list: "listCompanies", detail: "getCompany" },
 }).get("/:companyId/metadata", async ({ params, query }) => await companiesService.getMetadata(params.companyId, query.limit), {
 	params: CompanyIdParams,
-	query: t.Object({ limit: t.Optional(ClampedNumeric(1, 100)) }),
+	query: t.Object({ limit: t.Optional(ClampedNumeric(1, COMPANY_METADATA_MAX_LIMIT)) }),
 	response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(MetadataWithNewContentSchema) },
 	...cached({ maxAge: 60, private: true }),
 	detail: {
