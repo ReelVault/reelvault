@@ -1,4 +1,30 @@
 import { join } from "node:path";
+import {
+	PLUGIN_ACCESS_POLICY_TIMEOUT_MS,
+	PLUGIN_ALLOWED_ARTIFACT_CONTENT_TYPES,
+	PLUGIN_FFMPEG_MAX_FRAME_DIMENSION,
+	PLUGIN_FFMPEG_MAX_SPRITE_FRAMES,
+	PLUGIN_FFMPEG_MAX_SPRITE_HEIGHT,
+	PLUGIN_FFMPEG_MAX_SPRITE_PIXELS,
+	PLUGIN_FFMPEG_MAX_SPRITE_WIDTH,
+	PLUGIN_FFMPEG_MIN_FRAME_DIMENSION,
+	PLUGIN_HOOK_TIMEOUT_MS,
+	PLUGIN_MAX_ARTIFACT_BYTES,
+	PLUGIN_MAX_ARTIFACT_TOTAL_BYTES,
+	PLUGIN_MAX_BLOB_BYTES,
+	PLUGIN_MAX_BLOB_RETENTION_MS,
+	PLUGIN_MAX_BLOB_TOTAL_BYTES,
+	PLUGIN_MAX_CONTENT_TYPE_LENGTH,
+	PLUGIN_MAX_HTTP_ROUTES,
+	PLUGIN_MAX_JOBS,
+	PLUGIN_MAX_MEDIA_ANALYZERS,
+	PLUGIN_MAX_PROVIDERS,
+	PLUGIN_MAX_SCHEDULED_TASKS,
+	PLUGIN_MAX_STORAGE_KEY_LENGTH,
+	PLUGIN_MAX_STORAGE_VALUE_BYTES,
+	PLUGIN_MAX_SUBTITLE_PROVIDERS,
+	PLUGIN_ROUTE_TIMEOUT_MS,
+} from "@reelvault/sdk/common/plugin-runtime-limits";
 import { env } from "@/config/env.config";
 import { KIB, MIB } from "@/utils/bytes/bytes.utils";
 
@@ -230,34 +256,34 @@ export const serverConstants = {
 	},
 	plugins: {
 		storage: {
-			maxKeyLength: 128,
-			maxValueBytes: 64 * KIB,
+			maxKeyLength: PLUGIN_MAX_STORAGE_KEY_LENGTH,
+			maxValueBytes: PLUGIN_MAX_STORAGE_VALUE_BYTES,
 		},
 		blobs: {
-			maxBlobBytes: 20 * MIB,
-			maxStorageBytes: 100 * MIB,
-			retentionMs: 30 * DAY,
-			maxContentTypeLength: 255,
+			maxBlobBytes: PLUGIN_MAX_BLOB_BYTES,
+			maxStorageBytes: PLUGIN_MAX_BLOB_TOTAL_BYTES,
+			retentionMs: PLUGIN_MAX_BLOB_RETENTION_MS,
+			maxContentTypeLength: PLUGIN_MAX_CONTENT_TYPE_LENGTH,
 			cleanupConcurrency: 8,
 		},
 		artifacts: {
-			maxSizeBytes: 100 * MIB,
+			maxSizeBytes: PLUGIN_MAX_ARTIFACT_BYTES,
 			// Ceiling for the sum of one plugin's stored artifacts — a runaway
 			// generator must not be able to fill the artifacts volume alone.
-			maxTotalBytesPerPlugin: 512 * MIB,
+			maxTotalBytesPerPlugin: PLUGIN_MAX_ARTIFACT_TOTAL_BYTES,
 			// Content types a plugin artifact may carry; artifacts are served to
 			// clients with this Content-Type, so scripts/markup stay out.
-			allowedContentTypes: ["text/vtt", "text/plain", "application/json", "image/webp", "image/png", "image/jpeg"],
+			allowedContentTypes: PLUGIN_ALLOWED_ARTIFACT_CONTENT_TYPES,
 			cleanupConcurrency: 8,
 		},
 		ffmpeg: {
 			maxOutputBytes: 10 * MIB,
-			minFrameDimension: 64,
-			maxFrameDimension: 3840,
-			maxSpriteFrames: 100,
-			maxSpriteWidth: 1920,
-			maxSpriteHeight: 1080,
-			maxSpritePixels: 16_000_000,
+			minFrameDimension: PLUGIN_FFMPEG_MIN_FRAME_DIMENSION,
+			maxFrameDimension: PLUGIN_FFMPEG_MAX_FRAME_DIMENSION,
+			maxSpriteFrames: PLUGIN_FFMPEG_MAX_SPRITE_FRAMES,
+			maxSpriteWidth: PLUGIN_FFMPEG_MAX_SPRITE_WIDTH,
+			maxSpriteHeight: PLUGIN_FFMPEG_MAX_SPRITE_HEIGHT,
+			maxSpritePixels: PLUGIN_FFMPEG_MAX_SPRITE_PIXELS,
 		},
 		providers: {
 			detailsCacheMaxSize: 1_000,
@@ -273,10 +299,10 @@ export const serverConstants = {
 			providerConcurrency: 8,
 		},
 		runtime: {
-			accessPolicyTimeoutMs: 1_000,
-			hookTimeoutMs: 5_000,
+			accessPolicyTimeoutMs: PLUGIN_ACCESS_POLICY_TIMEOUT_MS,
+			hookTimeoutMs: PLUGIN_HOOK_TIMEOUT_MS,
 			/** Plugin HTTP route handlers run arbitrary code; the request must still answer. */
-			routeTimeoutMs: 30_000,
+			routeTimeoutMs: PLUGIN_ROUTE_TIMEOUT_MS,
 			/** A stream may outlive the handler deadline, but not this total duration. */
 			streamTimeoutMs: 60_000,
 			/** One plugin route request keeps at most this much body bytes in memory. */
@@ -295,10 +321,12 @@ export const serverConstants = {
 		// fails with a registration-limit code instead of growing the route table, job
 		// queue or handler maps without bound.
 		registration: {
-			maxHttpRoutes: 64,
-			maxJobs: 32,
-			maxScheduledTasks: 32,
-			maxHandlers: 128,
+			maxHttpRoutes: PLUGIN_MAX_HTTP_ROUTES,
+			maxJobs: PLUGIN_MAX_JOBS,
+			maxScheduledTasks: PLUGIN_MAX_SCHEDULED_TASKS,
+			maxProviders: PLUGIN_MAX_PROVIDERS,
+			maxSubtitleProviders: PLUGIN_MAX_SUBTITLE_PROVIDERS,
+			maxMediaAnalyzers: PLUGIN_MAX_MEDIA_ANALYZERS,
 		},
 		lifecycle: {
 			loadTimeoutMs: MINUTE,

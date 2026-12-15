@@ -235,24 +235,25 @@ export class PluginScope {
 	}
 
 	addProvider(provider: MetadataProvider): void {
-		this.registerEntity("plugin.registration_limit.providers", this.providers, provider);
+		this.registerEntity("plugin.registration_limit.providers", this.providers, provider, "maxProviders");
 	}
 
 	addSubtitleProvider(provider: SubtitleProvider): void {
-		this.registerEntity("plugin.registration_limit.subtitle_providers", this.subtitleProviders, provider);
+		this.registerEntity("plugin.registration_limit.subtitle_providers", this.subtitleProviders, provider, "maxSubtitleProviders");
 	}
 
 	addAnalyzer(analyzer: MediaAnalyzer): void {
-		this.registerEntity("plugin.registration_limit.analyzers", this.analyzers, analyzer);
+		this.registerEntity("plugin.registration_limit.analyzers", this.analyzers, analyzer, "maxMediaAnalyzers");
 	}
 
-	/** Checks the registration limit and adds the entity to its table. */
+	/** Checks the per-kind registration limit and adds the entity to its table. */
 	private registerEntity<T extends { id: string; name: string; version: string }>(
 		code: string,
 		table: PluginEntityTable<T>,
 		entity: T,
+		limitKey: "maxProviders" | "maxSubtitleProviders" | "maxMediaAnalyzers",
 	): void {
-		this.assertUnderLimit(code, table.getAll().length, serverConfig.plugins.registration.maxHandlers);
+		this.assertUnderLimit(code, table.getAll().length, serverConfig.plugins.registration[limitKey]);
 		table.register(undefined, [entity]);
 	}
 

@@ -1,5 +1,5 @@
 import type { TaskTrigger } from "@reelvault/sdk/common";
-import type { BackoffType } from "@reelvault/sdk/plugin";
+import { type BackoffType, validateCronExpression } from "@reelvault/sdk/plugin";
 import { DAY, MINUTE } from "@/config/server/server.constants";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -25,7 +25,7 @@ type CompiledCronField = (value: number) => boolean;
 /** Cron expressions come from worker definitions and persisted triggers — bound the compiled cache. */
 const cronCache = new MemoryCache<CompiledCron>({ ttlMs: -1, maxSize: 256, name: "cron" });
 const cronFieldSeparator = /\s+/;
-const cronStepPattern = /^\d+$/;
+/** Field ranges the compiled matcher falls back to; validation itself lives in the SDK. */
 const CRON_RANGES: ReadonlyArray<[number, number]> = [
 	[0, 59],
 	[0, 23],
@@ -33,10 +33,6 @@ const CRON_RANGES: ReadonlyArray<[number, number]> = [
 	[1, 12],
 	[0, 6],
 ];
-
-function invalidCronExpression(expression: string): DomainError {
-	return new DomainError("validation", `Invalid cron expression: ${expression}`, { code: "worker.cron_invalid", params: { expression } });
-}
 
 function compileCronField(field: string, min: number, max: number): CompiledCronField {
 	const parts = field.split(",").map((part) => {
@@ -92,35 +88,8 @@ function cronDayMatches(rawFields: string[], domMatch: boolean, dowMatch: boolea
 }
 
 export function assertCronExpression(expression: string): void {
-	const fields = expression.trim().split(cronFieldSeparator);
-	if (fields.length !== 5) throw invalidCronExpression(expression);
-
-	for (const [index, field] of fields.entries()) {
-		const range = CRON_RANGES[index];
-		if (!range) throw invalidCronExpression(expression);
-
-		assertCronField(field, range[0], range[1], expression);
-	}
-}
-
-function assertCronField(field: string, min: number, max: number, expression: string): void {
-	for (const part of field.split(",")) {
-		const [rangePart, stepPart, extraPart] = part.split("/");
-		if (!rangePart || extraPart) throw invalidCronExpression(expression);
-
-		if (stepPart && (!cronStepPattern.test(stepPart) || Number(stepPart) < 1)) throw invalidCronExpression(expression);
-
-		if (rangePart === "*") continue;
-
-		const range = rangePart.split("-");
-		if (range.length > 2 || !range.every((value) => cronStepPattern.test(value))) {
-			throw invalidCronExpression(expression);
-		}
-
-		const start = Number(range[0]);
-		const end = Number(range[1] ?? range[0]);
-		if (start < min || end > max || start > end) throw invalidCronExpression(expression);
-	}
+	const message = validateCronExpression(expression);
+	if (message) throw new DomainError("validation", message, { code: "worker.cron_invalid", params: { expression } });
 }
 
 /**

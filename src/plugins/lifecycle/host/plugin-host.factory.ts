@@ -1,4 +1,5 @@
 import {
+	PLUGIN_CAPABILITIES,
 	PLUGIN_MANIFEST_API_VERSION_RECORDS,
 	PLUGIN_OPERATION_CAPABILITIES,
 	type PluginCapabilityName,
@@ -51,41 +52,12 @@ function latestPluginManifestApiVersion(): PluginManifestApiVersion {
 const LATEST_PLUGIN_MANIFEST_API_VERSION = latestPluginManifestApiVersion();
 
 /**
- * Every capability a builder below gates and backs with a service, in SDK
- * vocabulary order. The host advertises no capability it does not implement;
- * a capability the SDK adds later stays unadvertised until a builder backs it.
+ * The advertised capabilities are the SDK vocabulary verbatim: every entry is
+ * gated by a builder below (searchHooks/discoveryHooks via the operation
+ * capabilities, httpFetch and pluginService inside their own services). A
+ * parity test pins the host list to `PLUGIN_CAPABILITIES`.
  */
-const SUPPORTED_PLUGIN_CAPABILITIES = [
-	"metadataProvider",
-	"providerAccess",
-	"subtitleProvider",
-	"mediaAnalyzer",
-	"mediaRead",
-	"mediaWrite",
-	"metadataRead",
-	"metadataWrite",
-	"historyRead",
-	"artifactsRead",
-	"artifactsWrite",
-	"ffmpegRun",
-	"markers",
-	"jobs",
-	"eventHandler",
-	"realtimeRooms",
-	"storage",
-	"httpRoute",
-	"httpPublicRoute",
-	"accessPolicy",
-	"notification",
-	"notificationChannel",
-	"httpFetch",
-	"playbackAuthorize",
-	"authProvider",
-	"searchHooks",
-	"discoveryHooks",
-	"pluginService",
-	"profilePolicy",
-] as const satisfies readonly PluginCapabilityName[];
+const SUPPORTED_PLUGIN_CAPABILITIES: readonly PluginCapabilityName[] = PLUGIN_CAPABILITIES;
 
 /** Declares the capability, then runs the host action — the single gate every host method goes through. */
 const withCapability = <T>(scope: PluginScopeApi, capability: PluginCapabilityName, run: () => T): T => {

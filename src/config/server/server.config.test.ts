@@ -1,4 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import {
+	PLUGIN_ACCESS_POLICY_TIMEOUT_MS,
+	PLUGIN_ALLOWED_ARTIFACT_CONTENT_TYPES,
+	PLUGIN_HOOK_TIMEOUT_MS,
+	PLUGIN_MAX_ARTIFACT_BYTES,
+	PLUGIN_MAX_ARTIFACT_TOTAL_BYTES,
+	PLUGIN_MAX_BLOB_BYTES,
+	PLUGIN_MAX_BLOB_RETENTION_MS,
+	PLUGIN_MAX_BLOB_TOTAL_BYTES,
+	PLUGIN_MAX_CONTENT_TYPE_LENGTH,
+	PLUGIN_MAX_STORAGE_KEY_LENGTH,
+	PLUGIN_MAX_STORAGE_VALUE_BYTES,
+	PLUGIN_ROUTE_TIMEOUT_MS,
+} from "@reelvault/sdk/common/plugin-runtime-limits";
 import { env } from "@/config/env.config";
 import { bootConfig, resetBootConfigSnapshot } from "@/config/server/boot.config";
 import { serverConfig } from "@/config/server/server.config";
@@ -146,5 +160,24 @@ describe("serverConfig load-test env hatches", () => {
 		expect(serverConfig.api.rateLimit.globalMax).toBe(1_000_000);
 		expect(serverConfig.api.rateLimit.routeMultiplier).toBe(100_000);
 		expect(serverConfig.auth.loginAccountMaxAttempts).toBe(10_000_000);
+	});
+});
+
+describe("serverConfig plugin limits", () => {
+	test("storage, blob, artifact and runtime limits match the SDK plugin limits", () => {
+		const plugins = serverConfig.plugins;
+
+		expect(plugins.storage.maxKeyLength).toBe(PLUGIN_MAX_STORAGE_KEY_LENGTH);
+		expect(plugins.storage.maxValueBytes).toBe(PLUGIN_MAX_STORAGE_VALUE_BYTES);
+		expect(plugins.blobs.maxBlobBytes).toBe(PLUGIN_MAX_BLOB_BYTES);
+		expect(plugins.blobs.maxStorageBytes).toBe(PLUGIN_MAX_BLOB_TOTAL_BYTES);
+		expect(plugins.blobs.retentionMs).toBe(PLUGIN_MAX_BLOB_RETENTION_MS);
+		expect(plugins.blobs.maxContentTypeLength).toBe(PLUGIN_MAX_CONTENT_TYPE_LENGTH);
+		expect(plugins.artifacts.maxSizeBytes).toBe(PLUGIN_MAX_ARTIFACT_BYTES);
+		expect(plugins.artifacts.maxTotalBytesPerPlugin).toBe(PLUGIN_MAX_ARTIFACT_TOTAL_BYTES);
+		expect(plugins.artifacts.allowedContentTypes).toEqual([...PLUGIN_ALLOWED_ARTIFACT_CONTENT_TYPES]);
+		expect(plugins.runtime.accessPolicyTimeoutMs).toBe(PLUGIN_ACCESS_POLICY_TIMEOUT_MS);
+		expect(plugins.runtime.hookTimeoutMs).toBe(PLUGIN_HOOK_TIMEOUT_MS);
+		expect(plugins.runtime.routeTimeoutMs).toBe(PLUGIN_ROUTE_TIMEOUT_MS);
 	});
 });

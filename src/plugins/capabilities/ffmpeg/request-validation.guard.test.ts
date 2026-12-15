@@ -1,4 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import {
+	PLUGIN_FFMPEG_MAX_FRAME_DIMENSION,
+	PLUGIN_FFMPEG_MAX_SPRITE_FRAMES,
+	PLUGIN_FFMPEG_MAX_SPRITE_HEIGHT,
+	PLUGIN_FFMPEG_MAX_SPRITE_PIXELS,
+	PLUGIN_FFMPEG_MAX_SPRITE_WIDTH,
+	PLUGIN_FFMPEG_MIN_FRAME_DIMENSION,
+} from "@reelvault/sdk/common/plugin-runtime-limits";
 import type { FrameExtractionRequest, SpriteExtractionRequest } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { assertFrameExtractionRequest, assertSpriteExtractionRequest, contentTypeFor } from "./request-validation.guard";
@@ -32,6 +40,17 @@ function acceptedSprite(request: SpriteExtractionRequest): string {
 
 	return "accepted";
 }
+
+describe("server ffmpeg bounds", () => {
+	test("match the SDK plugin ffmpeg limits the validators enforce", () => {
+		expect(limits.minFrameDimension).toBe(PLUGIN_FFMPEG_MIN_FRAME_DIMENSION);
+		expect(limits.maxFrameDimension).toBe(PLUGIN_FFMPEG_MAX_FRAME_DIMENSION);
+		expect(limits.maxSpriteFrames).toBe(PLUGIN_FFMPEG_MAX_SPRITE_FRAMES);
+		expect(limits.maxSpriteWidth).toBe(PLUGIN_FFMPEG_MAX_SPRITE_WIDTH);
+		expect(limits.maxSpriteHeight).toBe(PLUGIN_FFMPEG_MAX_SPRITE_HEIGHT);
+		expect(limits.maxSpritePixels).toBe(PLUGIN_FFMPEG_MAX_SPRITE_PIXELS);
+	});
+});
 
 describe("assertFrameExtractionRequest", () => {
 	test("accepts a minimal frame request", () => {

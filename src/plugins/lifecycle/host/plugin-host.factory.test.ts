@@ -1,21 +1,22 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { PlaybackArtifactWrite } from "@reelvault/sdk/common";
-import type {
-	MediaAnalyzer,
-	MetadataProvider,
-	PluginAccessPolicy,
-	PluginCapabilityName,
-	PluginEventName,
-	PluginHost,
-	PluginHttpRoute,
-	PluginJobDefinition,
-	PluginJobHandle,
-	PluginManifest,
-	PluginNotificationChannel,
-	PluginOperationId,
-	PluginOperationPhase,
-	PluginScheduledTaskDefinition,
-	SubtitleProvider,
+import {
+	type MediaAnalyzer,
+	type MetadataProvider,
+	PLUGIN_CAPABILITIES,
+	type PluginAccessPolicy,
+	type PluginCapabilityName,
+	type PluginEventName,
+	type PluginHost,
+	type PluginHttpRoute,
+	type PluginJobDefinition,
+	type PluginJobHandle,
+	type PluginManifest,
+	type PluginNotificationChannel,
+	type PluginOperationId,
+	type PluginOperationPhase,
+	type PluginScheduledTaskDefinition,
+	type SubtitleProvider,
 } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
@@ -227,12 +228,9 @@ function useHostFixtures(): void {
 describe("createPluginHost", () => {
 	useHostFixtures();
 
-	test("advertises the newest supported manifest version and every capability the host implements", () => {
+	test("advertises the newest supported manifest version and the SDK capability vocabulary", () => {
 		expect(host.apiVersion).toBe(2);
-		expect(host.capabilities).toHaveLength(29);
-		expect(host.capabilities).toContain("mediaWrite");
-		expect(host.capabilities).toContain("historyRead");
-		expect(host.capabilities).toContain("playbackAuthorize");
+		expect(host.capabilities).toEqual([...PLUGIN_CAPABILITIES]);
 	});
 
 	test("media and metadata reads require their read capability and read the stored rows", async () => {

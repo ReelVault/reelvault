@@ -1,5 +1,19 @@
 import { describe, expect, test } from "bun:test";
+import { validateCronExpression } from "@reelvault/sdk/plugin";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { assertCronExpression, computeNextRunAt, getRetryDelay } from "@/workers/utils/worker-policy.utils";
+
+/** The server's cron refusal for one expression, or null when it accepts it. */
+function cronRefusal(expression: string): DomainError | null {
+	try {
+		assertCronExpression(expression);
+	} catch (error) {
+		if (error instanceof DomainError) return error;
+		throw error;
+	}
+
+	return null;
+}
 
 // Cron and wall-clock dates are built with local constructors on purpose: the scheduler
 // reads local fields, so the expectations hold in every time zone.
@@ -53,6 +67,32 @@ describe("assertCronExpression", () => {
 		expect(() => assertCronExpression("1-2-3 * * * *")).toThrow(
 			expect.objectContaining({ category: "validation", code: "worker.cron_invalid" }),
 		);
+	});
+
+	// Server and SDK must agree field for field: the expected verdicts are the
+	// cron ranges themselves (minute 0-59, hour 0-23, day 1-31, month 1-12, weekday 0-6).
+	test.each([
+		{ expr: "* * * * *", valid: true },
+		{ expr: "0 3 * * 5", valid: true },
+		{ expr: "*/15 1-10/2 1,15 1-6 0-6", valid: true },
+		{ expr: "59 23 31 12 6", valid: true },
+		{ expr: "60 * * * *", valid: false },
+		{ expr: "* 24 * * *", valid: false },
+		{ expr: "* * 0 * *", valid: false },
+		{ expr: "* * * 13 *", valid: false },
+		{ expr: "* * * * 7", valid: false },
+		{ expr: "5-1 * * * *", valid: false },
+		{ expr: "*/0 * * * *", valid: false },
+		{ expr: "1,,2 * * * *", valid: false },
+		{ expr: "* * * *", valid: false },
+	])("agrees with the SDK validator on $expr", ({ expr, valid }) => {
+		const refusal = cronRefusal(expr);
+
+		expect(validateCronExpression(expr) === null).toBe(valid);
+		expect(refusal === null).toBe(valid);
+		expect(refusal?.category ?? null).toBe(valid ? null : "validation");
+		expect(refusal?.code ?? null).toBe(valid ? null : "worker.cron_invalid");
+		expect(refusal?.params ?? null).toEqual(valid ? null : { expression: expr });
 	});
 });
 

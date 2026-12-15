@@ -1,4 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+	PLUGIN_MAX_HTTP_ROUTES,
+	PLUGIN_MAX_JOBS,
+	PLUGIN_MAX_MEDIA_ANALYZERS,
+	PLUGIN_MAX_PROVIDERS,
+	PLUGIN_MAX_SCHEDULED_TASKS,
+	PLUGIN_MAX_SUBTITLE_PROVIDERS,
+} from "@reelvault/sdk/common/plugin-runtime-limits";
 import type { MetadataProvider, PluginHttpRoute, PluginNotificationChannel } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { dispatchNotificationToChannels } from "@/plugins/runtime/notification-channel.registry";
@@ -203,13 +211,38 @@ describe("PluginScope registration limits", () => {
 		).toBe("plugin.registration_limit.scheduled_tasks");
 	});
 
-	test("caps metadata providers per plugin", () => {
+	test("registration limits match the SDK plugin limits", () => {
 		const limits = serverConfig.plugins.registration;
 
-		for (let index = 0; index < limits.maxHandlers; index++) {
+		expect(limits.maxHttpRoutes).toBe(PLUGIN_MAX_HTTP_ROUTES);
+		expect(limits.maxJobs).toBe(PLUGIN_MAX_JOBS);
+		expect(limits.maxScheduledTasks).toBe(PLUGIN_MAX_SCHEDULED_TASKS);
+		expect(limits.maxProviders).toBe(PLUGIN_MAX_PROVIDERS);
+		expect(limits.maxSubtitleProviders).toBe(PLUGIN_MAX_SUBTITLE_PROVIDERS);
+		expect(limits.maxMediaAnalyzers).toBe(PLUGIN_MAX_MEDIA_ANALYZERS);
+	});
+
+	test("caps each handler kind per plugin without sharing one budget across kinds", () => {
+		const limits = serverConfig.plugins.registration;
+
+		for (let index = 0; index < limits.maxProviders; index++) {
 			scope.addProvider(createProvider(`provider-${index}`));
 		}
 		expect(limitCodeOf(() => scope.addProvider(createProvider("one-too-many")))).toBe("plugin.registration_limit.providers");
+
+		for (let index = 0; index < limits.maxSubtitleProviders; index++) {
+			scope.addSubtitleProvider(createSubtitleProvider(`subtitle-${index}`));
+		}
+		expect(limitCodeOf(() => scope.addSubtitleProvider(createSubtitleProvider("one-too-many")))).toBe(
+			"plugin.registration_limit.subtitle_providers",
+		);
+
+		for (let index = 0; index < limits.maxMediaAnalyzers; index++) {
+			scope.addAnalyzer({ id: `analyzer-${index}`, name: "A", version: "1.0.0", analyze: () => ({}) });
+		}
+		expect(limitCodeOf(() => scope.addAnalyzer({ id: "one-too-many", name: "A", version: "1.0.0", analyze: () => ({}) }))).toBe(
+			"plugin.registration_limit.analyzers",
+		);
 	});
 });
 
