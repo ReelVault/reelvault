@@ -18,6 +18,19 @@ function withoutHostDetails(result: HealthStatus): HealthStatus {
 	};
 }
 
+/**
+ * The one caller rule for host details on every health surface: an administrator
+ * acting under an unlocked profile, never through a read-only API key. Everyone
+ * else — anonymous probes included — gets the redacted public result.
+ */
+async function isAdminHealthCaller(
+	user: { role: string } | null | undefined,
+	profile: { policyId: string | null } | null | undefined,
+	apiKey: { scope: string } | null | undefined,
+): Promise<boolean> {
+	return user?.role === "admin" && apiKey?.scope !== "read_only" && (await isUnlockedAdminProfile(profile ?? null));
+}
+
 export const healthRoutes = new Elysia({
 	prefix: "/health",
 	tags: ["Health"],
@@ -39,8 +52,10 @@ export const healthRoutes = new Elysia({
 	})
 	.get(
 		"/ready",
-		async ({ status }) => {
-			const result = await healthService.checkReady();
+		async ({ status, user, profile, apiKey }) => {
+			const isAdmin = await isAdminHealthCaller(user, profile, apiKey);
+			const checked = await healthService.checkReady();
+			const result = isAdmin ? checked : withoutHostDetails(checked);
 
 			return result.status === "ok" ? result : status(503, result);
 		},
@@ -51,7 +66,8 @@ export const healthRoutes = new Elysia({
 				operationId: "getHealthReady",
 				summary: "Readiness probe: 200 when the database responds, 503 otherwise",
 				security: [],
-				description: "Readiness probe: 200 when the database responds, 503 otherwise. Public and unauthenticated.",
+				description:
+					"Readiness probe: 200 when the database responds, 503 otherwise. Public and unauthenticated; host details (uptime, environment, subsystem messages) are withheld unless the caller is an administrator, exactly as on `GET /health`.",
 			},
 		},
 	)
@@ -65,7 +81,7 @@ export const healthRoutes = new Elysia({
 			// and so does an administrator under a switch-locked profile: the same
 			// profile lock every other admin surface applies, downgraded here to
 			// the public result this route already serves everyone else.
-			const isAdmin = user?.role === "admin" && apiKey?.scope !== "read_only" && (await isUnlockedAdminProfile(profile));
+			const isAdmin = await isAdminHealthCaller(user, profile, apiKey);
 			const fresh = coerceBoolean(query.fresh) && isAdmin;
 			const checked = await healthService.check({ fresh });
 			const result = isAdmin ? checked : withoutHostDetails(checked);

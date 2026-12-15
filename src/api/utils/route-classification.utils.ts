@@ -44,14 +44,14 @@ export function isHealthPath(pathname: string): boolean {
 	return pathname === "/v1/health" || pathname.startsWith("/v1/health/");
 }
 
-/** GET endpoints that carry no per-user data and need no session verification. */
-const publicV1GetPaths: ReadonlySet<string> = new Set([
-	"/v1/health/live",
-	"/v1/health/ready",
-	"/v1/server",
-	"/v1/server/capabilities",
-	"/v1/announcement",
-]);
+/**
+ * GET endpoints that carry no per-user data and need no session verification.
+ * `/v1/health/ready` is deliberately absent: like the health summary it resolves
+ * the caller, so an administrator gets host details and everyone else the
+ * redacted public result. A credential-less probe still answers anonymously
+ * without a session lookup.
+ */
+const publicV1GetPaths: ReadonlySet<string> = new Set(["/v1/health/live", "/v1/server", "/v1/server/capabilities", "/v1/announcement"]);
 
 export function isPublicV1GetPath(pathname: string): boolean {
 	return publicV1GetPaths.has(pathname);

@@ -66,6 +66,60 @@ test("ready is 503 when the database does not answer", async () => {
 	expect(body.subsystems[0]?.status).toBe("unavailable");
 });
 
+function stubReadyCheck(): void {
+	stubs.push(
+		stubMethod(healthService, "checkReady", () =>
+			Promise.resolve({
+				status: "ok" as const,
+				timestamp: "2026-01-01T00:00:00.000Z",
+				uptime: 86_400,
+				environment: "production",
+				subsystems: [{ name: "database", status: "healthy" as const, message: "1 ms" }],
+				apiContractVersion: "1.6.0",
+			}),
+		),
+	);
+}
+
+test("an anonymous readiness probe gets subsystem status without uptime, environment or subsystem messages", async () => {
+	stubReadyCheck();
+
+	const res = await app.handle(new Request("http://localhost/v1/health/ready"));
+
+	expect(res.status).toBe(200);
+	expect(await res.json()).toEqual({
+		status: "ok",
+		timestamp: "2026-01-01T00:00:00.000Z",
+		uptime: 0,
+		environment: "",
+		subsystems: [{ name: "database", status: "healthy" }],
+		apiContractVersion: "1.6.0",
+	});
+});
+
+test("an administrator readiness probe still gets uptime, environment and subsystem messages", async () => {
+	stubReadyCheck();
+	stubs.push(
+		stubMethod(sessionResolver, "fromSessionCookie", () =>
+			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: null }),
+		),
+	);
+
+	const res = await app.handle(
+		new Request("http://localhost/v1/health/ready", { headers: { cookie: "better-auth.session_token=admin-ready-token" } }),
+	);
+
+	expect(res.status).toBe(200);
+	expect(await res.json()).toEqual({
+		status: "ok",
+		timestamp: "2026-01-01T00:00:00.000Z",
+		uptime: 86_400,
+		environment: "production",
+		subsystems: [{ name: "database", status: "healthy", message: "1 ms" }],
+		apiContractVersion: "1.6.0",
+	});
+});
+
 test("?fresh=true bypasses the cache only for an authenticated admin", async () => {
 	const requestedFresh: Array<boolean | undefined> = [];
 	stubs.push(
@@ -183,6 +237,7 @@ test("an administrator asking for ?fresh=true still gets the full diagnostics", 
 				uptime: 86_400,
 				environment: "production",
 				subsystems: [{ name: "disk", status: "healthy" as const, message: "346.8 GB free" }],
+				apiContractVersion: "1.6.0",
 			}),
 		),
 		stubMethod(sessionResolver, "fromSessionCookie", () =>

@@ -34,12 +34,12 @@ export const mePreferenceResourceRoutes = new Elysia({ prefix: "/me", tags: ["My
 		async ({ params, profile }) => await getSeriesPreferences(params.metadataId, requireProfileId(profile)),
 		{
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-preferences.response" },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.series-preferences.response" },
 			detail: {
 				operationId: "getSeriesPreferences",
 				summary: "Get series preferences",
 				description:
-					"The active profile's saved settings for one series: specials policy and count, episode order, and subtitle delay in milliseconds (0 when unset).",
+					"The active profile's saved settings for one series: specials policy and count, episode order, and subtitle delay in milliseconds (0 when unset). An unknown series, or one above the profile's rating ceiling, answers 404.",
 			},
 		},
 	)
@@ -50,12 +50,12 @@ export const mePreferenceResourceRoutes = new Elysia({ prefix: "/me", tags: ["My
 			rateLimit: routeLimit("series-preferences-update", 120),
 			params: MetadataIdParams,
 			body: "me.series-preferences.body",
-			response: { ...ROUTE_ERRORS.VALIDATED, 200: "me.series-preferences.response" },
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "me.series-preferences.response" },
 			detail: {
 				operationId: "updateSeriesPreferences",
 				summary: "Update series preferences",
 				description:
-					"Merge-patch: send only the fields to change. `specialsPolicy` is `separate`, `seasonZero` or `hidden`; `order.mode` is `airing`, `dvd`, `absolute` or `manual` (manual needs `episodeIds`); `subtitleDelayMs` is -10000 to 10000, or null to remove it. Returns the stored state.",
+					"Merge-patch: send only the fields to change. `specialsPolicy` is `separate`, `seasonZero` or `hidden`; `order.mode` is `airing`, `dvd`, `absolute` or `manual` (manual needs `episodeIds`); `subtitleDelayMs` is -10000 to 10000, or null to remove it. Returns the stored state. An unknown series, or one above the profile's rating ceiling, answers 404 and stores nothing.",
 			},
 		},
 	)

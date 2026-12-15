@@ -196,15 +196,7 @@ test("public health, setup and capability GETs skip session verification", async
 		return Promise.resolve(null);
 	}) as typeof auth.api.getSession;
 
-	for (const path of [
-		"/v1/health",
-		"/v1/health/",
-		"/v1/health/live",
-		"/v1/health/ready",
-		"/v1/server",
-		"/v1/server/capabilities",
-		"/v1/announcement",
-	]) {
+	for (const path of ["/v1/health", "/v1/health/", "/v1/health/live", "/v1/server", "/v1/server/capabilities", "/v1/announcement"]) {
 		const response = await probeApp().handle(new Request(`http://localhost${path}`, { headers: { cookie: "session_token=abc" } }));
 		expect(response.status).toBe(200);
 	}

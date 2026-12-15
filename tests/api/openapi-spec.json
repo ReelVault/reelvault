@@ -58604,7 +58604,7 @@
         ],
         "operationId": "getSeriesPreferences",
         "summary": "Get series preferences",
-        "description": "The active profile's saved settings for one series: specials policy and count, episode order, and subtitle delay in milliseconds (0 when unset).",
+        "description": "The active profile's saved settings for one series: specials policy and count, episode order, and subtitle delay in milliseconds (0 when unset). An unknown series, or one above the profile's rating ceiling, answers 404.",
         "parameters": [
           {
             "name": "metadataId",
@@ -58638,6 +58638,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
           }
         }
       },
@@ -58647,7 +58657,7 @@
         ],
         "operationId": "updateSeriesPreferences",
         "summary": "Update series preferences",
-        "description": "Merge-patch: send only the fields to change. `specialsPolicy` is `separate`, `seasonZero` or `hidden`; `order.mode` is `airing`, `dvd`, `absolute` or `manual` (manual needs `episodeIds`); `subtitleDelayMs` is -10000 to 10000, or null to remove it. Returns the stored state.",
+        "description": "Merge-patch: send only the fields to change. `specialsPolicy` is `separate`, `seasonZero` or `hidden`; `order.mode` is `airing`, `dvd`, `absolute` or `manual` (manual needs `episodeIds`); `subtitleDelayMs` is -10000 to 10000, or null to remove it. Returns the stored state. An unknown series, or one above the profile's rating ceiling, answers 404 and stores nothing.",
         "parameters": [
           {
             "name": "metadataId",
@@ -58704,6 +58714,16 @@
           },
           "401": {
             "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error.response"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
             "content": {
               "application/json": {
                 "schema": {
@@ -78996,7 +79016,7 @@
         "operationId": "getHealthReady",
         "summary": "Readiness probe: 200 when the database responds, 503 otherwise",
         "security": [],
-        "description": "Readiness probe: 200 when the database responds, 503 otherwise. Public and unauthenticated.",
+        "description": "Readiness probe: 200 when the database responds, 503 otherwise. Public and unauthenticated; host details (uptime, environment, subsystem messages) are withheld unless the caller is an administrator, exactly as on `GET /health`.",
         "responses": {
           "200": {
             "description": "Response for status 200",

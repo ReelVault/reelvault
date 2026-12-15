@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -8,6 +9,7 @@ import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
+import { insertMetadata, insertProfilePolicies } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { mePreferenceResourceRoutes } from "./me-preferences.resources.routes";
 
@@ -45,8 +47,20 @@ function patch(path: string, body: unknown, extra: Record<string, string> = {}) 
 	);
 }
 
+async function insertSeries(metadataId: string, contentRating?: string): Promise<void> {
+	await insertMetadata(client(), {
+		id: metadataId,
+		stableKey: metadataId,
+		title: metadataId,
+		type: "tv_show",
+		releaseDate: "2020-01-01",
+		...(contentRating === undefined ? {} : { contentRating }),
+	});
+}
+
 test("series preferences PATCH saves the delay and null removes it", async () => {
 	stubs.push(stubSignedInSession("user-1"));
+	await insertSeries("meta-delay");
 	const path = "/me/series/meta-delay/preferences";
 
 	const saved = await patch(path, { subtitleDelayMs: -2_000 });
@@ -62,6 +76,7 @@ test("series preferences PATCH saves the delay and null removes it", async () =>
 
 test("series preferences PATCH changes only the fields it carries", async () => {
 	stubs.push(stubSignedInSession("user-1"));
+	await insertSeries("meta-merge");
 	const path = "/me/series/meta-merge/preferences";
 
 	await patch(path, { subtitleDelayMs: 500 });
@@ -112,6 +127,7 @@ test("media-file preferences refuse a shift beyond the supported bounds", async 
 
 test("series preferences PATCH rejects a series from Next Up and marks it for rewatch, each independently", async () => {
 	stubs.push(stubSignedInSession("user-1"));
+	await insertSeries("meta-next-up");
 	const path = "/me/series/meta-next-up/preferences";
 
 	const rejected = await patch(path, { nextUp: { rejected: true } });
@@ -125,4 +141,55 @@ test("series preferences PATCH rejects a series from Next Up and marks it for re
 
 	const other = await app.handle(new Request(`http://localhost${path}`, { headers: { ...headers, "x-profile-id": "profile-2" } }));
 	expect((await other.json()).nextUp).toEqual({ rejected: false, rewatch: false });
+});
+
+test("series preferences refuse an unknown series on read and write without storing a preference", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const path = "/me/series/meta-unknown/preferences";
+
+	const read = await app.handle(new Request(`http://localhost${path}`, { headers }));
+	expect(read.status).toBe(404);
+	expect(await read.json()).toMatchObject({
+		statusCode: 404,
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "meta-unknown" },
+	});
+
+	const saved = await patch(path, { specialsPolicy: "hidden", subtitleDelayMs: 500 });
+	expect(saved.status).toBe(404);
+	expect(await saved.json()).toMatchObject({
+		statusCode: 404,
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "meta-unknown" },
+	});
+	expect(await profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId: "profile-1" })).toEqual({});
+});
+
+test("series preferences refuse a series above the profile rating ceiling exactly like a missing one", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertSeries("meta-r", "R");
+	await insertSeries("meta-g", "G");
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G"], "content.includeUnrated": false },
+	});
+	await client().update(schema.profiles).set({ policyId: "policy-kids" }).where(eq(schema.profiles.id, "profile-1"));
+	profilesRepository.invalidateCached("profile-1");
+
+	const refused = await patch("/me/series/meta-r/preferences", { specialsPolicy: "hidden" });
+	expect(refused.status).toBe(404);
+	expect(await refused.json()).toMatchObject({
+		statusCode: 404,
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "meta-r" },
+	});
+	expect(await profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId: "profile-1" })).toEqual({});
+
+	const readRefused = await app.handle(new Request("http://localhost/me/series/meta-r/preferences", { headers }));
+	expect(readRefused.status).toBe(404);
+
+	const allowed = await patch("/me/series/meta-g/preferences", { specialsPolicy: "hidden" });
+	expect(allowed.status).toBe(200);
+	expect(await profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId: "profile-1" })).toEqual({ "meta-g": "hidden" });
 });

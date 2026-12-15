@@ -67,7 +67,6 @@ test.each([
 	["cached health summary", "GET", "/v1/health"],
 	["cached health summary with a trailing slash", "GET", "/v1/health/"],
 	["health liveness probe", "GET", "/v1/health/live"],
-	["health readiness probe", "GET", "/v1/health/ready"],
 	["web asset", "GET", "/assets/index-abc123.js"],
 	["plugin UI asset", "GET", "/v1/plugins/ui/org.example.x/dist/ui/index.js"],
 ])("a public %s GET reaches its handler with the unadapted cookie header over HTTP", async (_label, method, path) => {
@@ -80,6 +79,7 @@ test.each([
 	["authenticated resource", "GET", "/v1/me"],
 	["plugin UI manifest", "GET", "/v1/plugins/ui/manifest"],
 	["fresh health diagnostics", "GET", "/v1/health?fresh=true"],
+	["health readiness probe", "GET", "/v1/health/ready"],
 	["authenticated write", "POST", "/v1/me"],
 	["image deletion", "POST", "/v1/images/cache/poster.webp"],
 ])("a %s request reaches its handler with the cookie header adapted for HTTP", async (_label, method, path) => {
