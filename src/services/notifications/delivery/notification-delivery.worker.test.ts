@@ -25,6 +25,7 @@ import {
 	selectPushDevices,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 
 const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];
@@ -488,5 +489,83 @@ describe("notification delivery worker permanent failure", () => {
 		expect((await deliveries()).map((row) => [row.channel, row.status, row.attempt, row.lastErrorCode])).toEqual([
 			["push", "delivered", 1, null],
 		]);
+	});
+});
+
+describe("notification delivery worker shutdown", () => {
+	test("a nudge after the worker stops leaves a due push row pending and sends nothing", async () => {
+		await seedNotification(EVENT, { action: "deliver", delayMs: 0 }, { pushTargets: [DEVICE] });
+		const batches = stubExpo((messages) => Promise.resolve(messages.map(() => OK_TICKET)));
+		const worker = externalWorker();
+
+		await worker.stop();
+		worker.nudge();
+		// Joins a drain a nudge after stop wrongly started, if there is one.
+		await worker.stop();
+
+		expect(batches).toEqual([]);
+		expect((await deliveries()).map((row) => [row.channel, row.status, row.attempt, row.lastErrorCode])).toEqual([
+			["push", "pending", 0, null],
+		]);
+	});
+
+	test("the worker stops only after the drain in flight settles", async () => {
+		await seedNotification(EVENT, { action: "digest", delayMs: 60_000 }, {});
+		const due = new Date(T0.getTime() + 60_000);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let entered!: () => void;
+		const enteredPromise = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		const handled: number[] = [];
+		const worker = new NotificationDeliveryWorker({
+			publishDigestGroup: async (_items, deliveryIds) => {
+				handled.push(deliveryIds.length);
+				entered();
+				await gate;
+				await notificationDeliveriesRepository.complete(deliveryIds, due);
+			},
+			publishQueuedItems: () => Promise.reject(new Error("queued items drained unexpectedly")),
+		});
+
+		const draining = worker.drainDue(due);
+		await enteredPromise;
+		let stopSettled = false;
+		const stopping = worker.stop().then(() => {
+			stopSettled = true;
+		});
+		try {
+			// One tick lets a stop that resolves early settle; a stop awaiting the gated drain cannot.
+			await Promise.resolve();
+			expect(stopSettled).toBe(false);
+		} finally {
+			release();
+		}
+		await stopping;
+		await draining;
+
+		expect(stopSettled).toBe(true);
+		expect(handled).toEqual([1]);
+		expect((await deliveries()).map((row) => [row.channel, row.status])).toEqual([["digest", "delivered"]]);
+	});
+
+	test("a restarted worker delivers a due push row through its own poller", async () => {
+		await seedNotification(EVENT, { action: "deliver", delayMs: 0 }, { pushTargets: [DEVICE] });
+		const batches = stubExpo((messages) => Promise.resolve(messages.map(() => OK_TICKET)));
+		const worker = externalWorker();
+
+		await worker.stop();
+		try {
+			worker.start();
+			await waitFor(async () => (await deliveries())[0]?.status === "delivered");
+		} finally {
+			await worker.stop();
+		}
+
+		expect(batches).toEqual([["ExponentPushToken[device-a]"]]);
+		expect((await deliveries()).map((row) => [row.channel, row.status, row.attempt])).toEqual([["push", "delivered", 1]]);
 	});
 });

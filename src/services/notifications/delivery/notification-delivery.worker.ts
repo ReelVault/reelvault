@@ -254,6 +254,8 @@ export class NotificationDeliveryWorker {
 	private draining: Promise<void> | undefined;
 	/** The instant the drain in flight is working to; a caller asking for a later one extends the loop. */
 	private drainingNow: Date | undefined;
+	/** Set by stop() before it awaits the drain in flight, so a late nudge cannot start a detached drain past shutdown. */
+	private stopped = false;
 
 	constructor(handlers: NotificationDeliveryHandlers) {
 		this.handlers = handlers;
@@ -261,6 +263,7 @@ export class NotificationDeliveryWorker {
 
 	/** Starts the background poller and drains immediately, so rows a restart left behind go out without waiting. */
 	start(): void {
+		this.stopped = false;
 		if (this.timer) return;
 		this.timer = setInterval(() => this.nudge(), DELIVERY_POLL_INTERVAL_MS);
 		this.timer.unref();
@@ -269,6 +272,7 @@ export class NotificationDeliveryWorker {
 
 	/** Stops the poller and waits for the drain in flight; rows not yet sent stay pending for the next start. */
 	async stop(): Promise<void> {
+		this.stopped = true;
 		if (this.timer) clearInterval(this.timer);
 		this.timer = undefined;
 		await this.draining;
@@ -276,6 +280,7 @@ export class NotificationDeliveryWorker {
 
 	/** Fire-and-forget drain after new rows are queued; joins the drain already running when there is one. */
 	nudge(): void {
+		if (this.stopped) return;
 		detachCatching(this.drainDue(), (error) => {
 			logger.warn("Notification delivery drain failed", { error: sanitizeLogValue(error) });
 		});
