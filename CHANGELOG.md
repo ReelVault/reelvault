@@ -287,6 +287,7 @@
 - **Removing the pin of a title deleted from the catalog now succeeds** — unpinning answers 204 and clears the stored pin, including for a state patch that only removes the pin, instead of answering 404; deleting a title from the catalog also prunes its pins from every profile.
 - **Errors always carry a catalogued code** — a `DomainError` now refuses a code outside the SDK catalogue instead of answering with only its category, and a plugin access denial whose code is not catalogued is reported as the generic plugin denial.
 - **Media-file search covers edition, quality tag and source** — `GET /media-files` `q` and `fileName` now match the file's edition, quality tag and source (case-insensitive for ASCII; wildcards literal) in addition to its name, path and id.
+- **Signed notification webhooks authenticate their timestamp** — the `x-reelvault-timestamp` header now carries Unix seconds instead of milliseconds, and the signature covers `<timestamp>.<body>`, so changing the timestamp invalidates the signature; receivers should verify the seconds timestamp together with the body.
 
 ### Performance
 

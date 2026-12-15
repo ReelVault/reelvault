@@ -157,7 +157,13 @@ export async function dispatchWebhook(event: NotificationEvent): Promise<void> {
 	});
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	if (secret) {
-		const timestamp = String(now.getTime());
+		// Canonical input `<unix-seconds>.<raw body>`, matching the SDK's
+		// `webhookSignatureInput` (`@reelvault/sdk/plugin`): the timestamp is
+		// signed together with the body. That helper is not in the released SDK
+		// yet — import it once the next SDK release is bumped here. The header
+		// names stay `x-reelvault-*`; the SDK verifier accepts them through its
+		// `timestampHeader`/`signatureHeader` options.
+		const timestamp = String(Math.floor(now.getTime() / 1000));
 		const signature = createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
 		headers["x-reelvault-timestamp"] = timestamp;
 		headers["x-reelvault-signature"] = `sha256=${signature}`;

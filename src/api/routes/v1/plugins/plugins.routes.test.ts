@@ -72,7 +72,7 @@ test("a public route receives exact bytes that a signature verifier accepts", as
 	const secret = "webhook-secret";
 	const timestamp = Math.floor(Date.now() / 1000);
 	const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-	const signature = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)))]
+	const signature = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${body}`)))]
 		.map((byte) => byte.toString(16).padStart(2, "0"))
 		.join("");
 	const verifier = createWebhookVerifier({ secret });

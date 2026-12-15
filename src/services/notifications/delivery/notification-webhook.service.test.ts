@@ -64,7 +64,7 @@ function bodyText(init: RequestInit | undefined): string {
 	return typeof init?.body === "string" ? init.body : "";
 }
 
-/** HMAC-SHA256 over `<timestamp>.<body>` with the given secret, per the signing scheme. */
+/** HMAC-SHA256 over `<unix-seconds timestamp>.<body>` with the given secret, per the signing scheme. */
 function signatureMatches(secret: string, init: RequestInit | undefined): boolean {
 	if (!init) return false;
 	const headers = init.headers as Record<string, string>;
@@ -304,7 +304,7 @@ test("a unicode signing secret signs the routed payload", async () => {
 	expect(bodyText(captured[0]?.init)).toContain("メッセージ ✓");
 });
 
-test("the sentAt field and the signature timestamp name the same instant when the clock crosses a millisecond between reads", async () => {
+test("the sentAt field and the signature timestamp name the same second when the clock crosses a millisecond between reads", async () => {
 	configureWebhook({ types: "new_episode", secret: "signing-secret" });
 	const captured = captureWebhookCalls();
 	installAdvancingClock([1735689599999, 1735689600000]);
@@ -313,12 +313,12 @@ test("the sentAt field and the signature timestamp name the same instant when th
 
 	expect(captured).toHaveLength(1);
 	const headers = captured[0]?.init.headers as Record<string, string>;
-	expect(headers["x-reelvault-timestamp"]).toBe("1735689599999");
+	expect(headers["x-reelvault-timestamp"]).toBe("1735689599");
 	expect(bodyText(captured[0]?.init)).toContain('"sentAt":"2024-12-31T23:59:59.999Z"');
 	expect(signatureMatches("signing-secret", captured[0]?.init)).toBe(true);
 });
 
-test("the sentAt field and the signature timestamp carry the pinned instant on a steady clock", async () => {
+test("the sentAt field and the signature timestamp carry the pinned second on a steady clock", async () => {
 	configureWebhook({ types: "new_episode", secret: "signing-secret" });
 	const captured = captureWebhookCalls();
 	installAdvancingClock([1735689600000]);
@@ -327,7 +327,7 @@ test("the sentAt field and the signature timestamp carry the pinned instant on a
 
 	expect(captured).toHaveLength(1);
 	const headers = captured[0]?.init.headers as Record<string, string>;
-	expect(headers["x-reelvault-timestamp"]).toBe("1735689600000");
+	expect(headers["x-reelvault-timestamp"]).toBe("1735689600");
 	expect(bodyText(captured[0]?.init)).toContain('"sentAt":"2025-01-01T00:00:00.000Z"');
 	expect(signatureMatches("signing-secret", captured[0]?.init)).toBe(true);
 });
