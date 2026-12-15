@@ -166,19 +166,21 @@ A coverage test compares the left column with the old route table and the right 
 
 ## Libraries
 
-| Old                                                                              | New                                                                      |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `GET/POST /libraries`, `GET/PATCH/DELETE /libraries/:id`, `PUT /libraries/order` | = (`include=actions,scan,health,paths`)                                  |
-| `GET /libraries/scan-progress`                                                   | ✗ (`GET /libraries?include=scan`)                                        |
-| `GET /libraries/health`                                                          | ✗ (`GET /libraries?include=health`; `GET /libraries/:id?include=health`) |
-| `POST /libraries/scan`                                                           | `POST /libraries/bulk-scan` `{ ids \| all }`                             |
-| `POST /libraries/:id/scan`                                                       | `POST /libraries/:id/scan` (`202`)                                       |
-| `POST /libraries/:id/scan/cancel`                                                | `DELETE /libraries/:id/scan`                                             |
-| **NEW**                                                                          | `GET /libraries/:id?include=scan` (progress of the current scan)         |
-| `POST /libraries/:id/paths/:pathId/scan`                                         | =                                                                        |
-| `POST/DELETE /libraries/:id/image`                                               | `PUT/DELETE /libraries/:id/image`                                        |
-| `GET/PUT/DELETE /libraries/:id/icon`                                             | =                                                                        |
-| `GET /libraries/:id/metadata-sidecars/assets`                                    | `GET /libraries/:id/sidecar-assets` (`Page`)                             |
+| Old                                                                              | New                                                                       |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `GET/POST /libraries`, `GET/PATCH/DELETE /libraries/:id`, `PUT /libraries/order` | = (`include=actions,scan`; admin-only `health`, `paths`, `configuration`) |
+| `GET /libraries/scan-progress`                                                   | ✗ (`GET /libraries?include=scan`)                                         |
+| `GET /libraries/health`                                                          | ✗ (`GET /libraries?include=health`; admin-only)                           |
+| `POST /libraries/scan`                                                           | `POST /libraries/bulk-scan` `{ ids \| all }`                              |
+| `POST /libraries/:id/scan`                                                       | `POST /libraries/:id/scan` (`202`)                                        |
+| `POST /libraries/:id/scan/cancel`                                                | `DELETE /libraries/:id/scan`                                              |
+| **NEW**                                                                          | `GET /libraries/:id?include=scan` (progress of the current scan)          |
+| `POST /libraries/:id/paths/:pathId/scan`                                         | =                                                                         |
+| `POST/DELETE /libraries/:id/image`                                               | `PUT/DELETE /libraries/:id/image`                                         |
+| `GET/PUT/DELETE /libraries/:id/icon`                                             | =                                                                         |
+| `GET /libraries/:id/metadata-sidecars/assets`                                    | `GET /libraries/:id/sidecar-assets` (`Page`)                              |
+
+Library filesystem paths are administrator-only: `include=paths` and `include=health` are omitted for other callers, and `siblings=true` leaves `paths` out of the library and every sibling. The 1.6 compatibility reads inherit this restriction; `GET /libraries/health` answers a non-administrator an empty `data` list instead of paths.
 
 ## Files, playback and subtitles
 

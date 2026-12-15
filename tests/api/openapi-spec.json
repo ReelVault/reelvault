@@ -59190,7 +59190,7 @@
         ],
         "operationId": "listLibraries",
         "summary": "Retrieve a paginated list of all media libraries defined in the system",
-        "description": "Retrieve a paginated list of all media libraries defined in the system. Each row is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`), its paths (`paths`) or, for administrators, its scan/storage/provider policy (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
+        "description": "Retrieve a paginated list of all media libraries defined in the system. Each row is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running) or, for administrators, its path health (`health`), its paths (`paths`) and its scan/storage/provider policy (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
         "parameters": [
           {
             "name": "page",
@@ -59522,7 +59522,7 @@
         ],
         "operationId": "getLibrary",
         "summary": "Retrieve information about a specific library by its ID",
-        "description": "Retrieve information about a specific library by its ID. The response is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`), its paths (`paths`) or, for administrators, its scan/storage/provider policy (`configuration`). An unknown include value answers 400 `validation.invalid_include`. An explicit `siblings=true` answers the full detail including every other library.",
+        "description": "Retrieve information about a specific library by its ID. The response is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running) or, for administrators, its path health (`health`), its paths (`paths`) and its scan/storage/provider policy (`configuration`). An unknown include value answers 400 `validation.invalid_include`. An explicit `siblings=true` answers the full detail including every other library, with path lists only for administrators.",
         "parameters": [
           {
             "name": "libraryId",

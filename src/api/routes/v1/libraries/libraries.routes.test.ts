@@ -296,7 +296,7 @@ interface LibraryBody {
 		lastScanAt: string | null;
 		paths: Array<{ pathId: string; path: string; exists: boolean; isDirectory: boolean; watchStatus: string }>;
 	};
-	siblings?: Array<{ id: string }>;
+	siblings?: Array<{ id: string; paths?: Array<{ path: string }> }>;
 }
 
 async function insertLibraryWithPath(name: string): Promise<{ libraryId: string; root: string }> {
@@ -362,6 +362,18 @@ test("include=paths adds only the library's configured paths", async () => {
 	expect(body).not.toHaveProperty("health");
 });
 
+test("a non-administrator include=paths answer omits the library's filesystem paths", async () => {
+	stubs.push(stubSignedInSession("viewer-1", "user"));
+	const { libraryId, root } = await insertLibraryWithPath("Private paths movies");
+
+	const response = await app.handle(libraryRequest(libraryId, "?include=paths"));
+	const body = (await response.json()) as LibraryBody;
+
+	expect(response.status).toBe(200);
+	expect(body).not.toHaveProperty("paths");
+	expect(JSON.stringify(body)).not.toContain(root);
+});
+
 test("include=actions adds the manage decision for an administrator", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 	const { libraryId } = await insertLibraryWithPath("Actions movies");
@@ -392,6 +404,18 @@ test("include=health adds the library's path health", async () => {
 	expect(body).not.toHaveProperty("actions");
 	expect(body).not.toHaveProperty("paths");
 	expect(body).not.toHaveProperty("scan");
+});
+
+test("a non-administrator include=health answer omits the library's path health", async () => {
+	stubs.push(stubSignedInSession("viewer-1", "user"));
+	const { libraryId, root } = await insertLibraryWithPath("Private health movies");
+
+	const response = await app.handle(libraryRequest(libraryId, "?include=health"));
+	const body = (await response.json()) as LibraryBody;
+
+	expect(response.status).toBe(200);
+	expect(body).not.toHaveProperty("health");
+	expect(JSON.stringify(body)).not.toContain(root);
 });
 
 test("a missing library answers 404 with include=health even when the health read fails", async () => {
@@ -464,8 +488,16 @@ test("include=scan adds the running scan's progress and counters", async () => {
 test("an explicit siblings=true keeps the full detail with every other library", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 	const { libraryId, root } = await insertLibraryWithPath("Sibling movies");
+	const otherRoot = mkdtempSync(join(tmpdir(), "rv-sibling-route-"));
+	tempDirs.push(otherRoot);
 	const [other] = await insertLibraries(db.client(), { name: "Sibling shows", type: "tv_shows" });
 	if (!other) throw new Error("Expected the library insert to return a row");
+	await insertLibraryPaths(db.client(), {
+		id: `path-${other.id}`,
+		libraryId: other.id,
+		stableKey: `${other.id}:root`,
+		path: otherRoot,
+	});
 
 	const response = await app.handle(libraryRequest(libraryId, "?siblings=true"));
 	const body = (await response.json()) as LibraryBody;
@@ -474,6 +506,33 @@ test("an explicit siblings=true keeps the full detail with every other library",
 	expect(body.paths?.map((path) => path.path)).toEqual([root]);
 	expect(body.siblings?.map((sibling) => sibling.id)).toContain(other.id);
 	expect(body.siblings?.map((sibling) => sibling.id)).not.toContain(libraryId);
+	const sibling = body.siblings?.find((item) => item.id === other.id);
+	expect(sibling?.paths?.map((path) => path.path)).toEqual([otherRoot]);
+});
+
+test("a non-administrator siblings=true answer omits paths from the library and every sibling", async () => {
+	stubs.push(stubSignedInSession("viewer-1", "user"));
+	const { libraryId, root } = await insertLibraryWithPath("Private sibling movies");
+	const otherRoot = mkdtempSync(join(tmpdir(), "rv-private-sibling-route-"));
+	tempDirs.push(otherRoot);
+	const [other] = await insertLibraries(db.client(), { name: "Private sibling shows", type: "tv_shows" });
+	if (!other) throw new Error("Expected the library insert to return a row");
+	await insertLibraryPaths(db.client(), {
+		id: `path-${other.id}`,
+		libraryId: other.id,
+		stableKey: `${other.id}:root`,
+		path: otherRoot,
+	});
+
+	const response = await app.handle(libraryRequest(libraryId, "?siblings=true"));
+	const body = (await response.json()) as LibraryBody;
+
+	expect(response.status).toBe(200);
+	expect(body).not.toHaveProperty("paths");
+	expect(body.siblings?.map((sibling) => sibling.id)).toContain(other.id);
+	for (const sibling of body.siblings ?? []) expect(sibling).not.toHaveProperty("paths");
+	expect(JSON.stringify(body)).not.toContain(root);
+	expect(JSON.stringify(body)).not.toContain(otherRoot);
 });
 
 test("an unknown include name is refused with validation.invalid_include", async () => {
@@ -509,6 +568,17 @@ test("the library list adds only the configured paths when include=paths asks fo
 	expect(row).not.toHaveProperty("actions");
 	expect(row).not.toHaveProperty("scan");
 	expect(row).not.toHaveProperty("health");
+});
+
+test("the library list omits paths and path health for a non-administrator even when included", async () => {
+	stubs.push(stubSignedInSession("viewer-1", "user"));
+	const { libraryId, root } = await insertLibraryWithPath("List private movies");
+
+	const row = await listedLibrary(libraryId, "?include=paths,health");
+
+	expect(row).not.toHaveProperty("paths");
+	expect(row).not.toHaveProperty("health");
+	expect(JSON.stringify(row)).not.toContain(root);
 });
 
 test("the library list adds the manage decision for an administrator when include=actions asks for it", async () => {

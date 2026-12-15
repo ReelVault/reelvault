@@ -45,6 +45,7 @@ import {
 	libraryFragmentMaps,
 	libraryListRow,
 	pruneLibraryDetailConfiguration,
+	pruneLibraryDetailPaths,
 	pruneLibraryRow,
 	requestedFields,
 	resolveLibraryFragments,
@@ -101,11 +102,12 @@ export const librariesRoutes = new Elysia({
 		async ({ query, user, profile }) => {
 			const included = parseMetadataIncludes(query.include, LIBRARY_INCLUDE_NAMES);
 			const requested = requestedFields(query.fields);
-			const keepPaths = included.has("paths");
+			const isAdmin = user?.role === "admin";
+			const keepPaths = included.has("paths") && isAdmin;
 			const keepStats = LIBRARY_STAT_KEYS.some((key) => requested.has(key));
 			const [page, { scanByLibraryId, healthByLibraryId }] = await Promise.all([
 				librariesService.getAll(query, { skipPaths: !keepPaths, skipStats: !(keepPaths || keepStats) }),
-				libraryFragmentMaps(included),
+				libraryFragmentMaps(included, isAdmin),
 			]);
 			let actions: ReturnType<typeof libraryActions> | undefined;
 
@@ -114,7 +116,7 @@ export const librariesRoutes = new Elysia({
 					toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id)),
 				);
 			const data = page.data.map((entity) =>
-				libraryListRow(entity, { included, requested, scanByLibraryId, healthByLibraryId, actions, isAdmin: user?.role === "admin" }),
+				libraryListRow(entity, { included, requested, scanByLibraryId, healthByLibraryId, actions, isAdmin }),
 			);
 
 			return { ...page, data };
@@ -129,7 +131,7 @@ export const librariesRoutes = new Elysia({
 				operationId: "listLibraries",
 				summary: "Retrieve a paginated list of all media libraries defined in the system",
 				description:
-					"Retrieve a paginated list of all media libraries defined in the system. Each row is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`), its paths (`paths`) or, for administrators, its scan/storage/provider policy (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
+					"Retrieve a paginated list of all media libraries defined in the system. Each row is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running) or, for administrators, its path health (`health`), its paths (`paths`) and its scan/storage/provider policy (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
 			},
 		},
 	)
@@ -179,17 +181,19 @@ export const librariesRoutes = new Elysia({
 		async ({ params, query, user, profile }) => {
 			const included = parseMetadataIncludes(query.include, LIBRARY_INCLUDE_NAMES);
 			const requested = requestedFields(query.fields);
+			const isAdmin = user?.role === "admin";
 			const withSiblings = query.siblings === true;
 			// The scan and health fragments need only the library id, so they start beside the core
 			// read instead of after it; their outcomes are inspected only once the core read has
 			// answered, which keeps a missing library's 404 ahead of any fragment failure.
 			const scanOutcomePromise = included.has("scan") ? settled(librariesService.getScanProgress()) : undefined;
-			const healthOutcomePromise = included.has("health") ? settled(librariesService.getHealthForLibrary(params.libraryId)) : undefined;
-			const keepPaths = included.has("paths");
+			const healthOutcomePromise =
+				included.has("health") && isAdmin ? settled(librariesService.getHealthForLibrary(params.libraryId)) : undefined;
+			const keepPaths = included.has("paths") && isAdmin;
 			const keepStats = LIBRARY_STAT_KEYS.some((key) => requested.has(key));
 			let loadOptions: Parameters<typeof librariesService.getById>[2];
 			if (withSiblings) {
-				loadOptions = { siblings: true };
+				loadOptions = { siblings: true, skipPaths: !isAdmin };
 			} else {
 				loadOptions = {
 					skipPaths: !keepPaths,
@@ -210,7 +214,7 @@ export const librariesRoutes = new Elysia({
 				entity,
 				libraryId: params.libraryId,
 				included,
-				isAdmin: user?.role === "admin",
+				isAdmin,
 				scanOutcomePromise,
 				healthOutcomePromise,
 			});
@@ -222,6 +226,7 @@ export const librariesRoutes = new Elysia({
 				const detail = { ...entity, ...fragments };
 
 				pruneLibraryDetailConfiguration(detail);
+				if (!isAdmin) pruneLibraryDetailPaths(detail);
 
 				return detail;
 			}
@@ -230,7 +235,7 @@ export const librariesRoutes = new Elysia({
 
 			pruneLibraryRow(result, requested);
 			if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
-			if (!included.has("paths")) Reflect.deleteProperty(result, "paths");
+			if (!keepPaths) Reflect.deleteProperty(result, "paths");
 
 			return { ...result, ...fragments };
 		},
@@ -243,7 +248,7 @@ export const librariesRoutes = new Elysia({
 				operationId: "getLibrary",
 				summary: "Retrieve information about a specific library by its ID",
 				description:
-					"Retrieve information about a specific library by its ID. The response is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running), its path health (`health`), its paths (`paths`) or, for administrators, its scan/storage/provider policy (`configuration`). An unknown include value answers 400 `validation.invalid_include`. An explicit `siblings=true` answers the full detail including every other library.",
+					"Retrieve information about a specific library by its ID. The response is the library row by default; `fields` projects the row, and `include` adds the actions the caller may run (`actions`), its current scan progress (`scan`, null when no scan is queued or running) or, for administrators, its path health (`health`), its paths (`paths`) and its scan/storage/provider policy (`configuration`). An unknown include value answers 400 `validation.invalid_include`. An explicit `siblings=true` answers the full detail including every other library, with path lists only for administrators.",
 			},
 		},
 	)

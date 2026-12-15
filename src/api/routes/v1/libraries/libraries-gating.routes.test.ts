@@ -198,6 +198,26 @@ test("include=paths on the library list loads paths with their stats", async () 
 	expect(paths[0]?.size).toBe(3000);
 });
 
+test("a non-administrator include=paths,health on the library list loads no paths or health", async () => {
+	stubs.push(stubSignedInSession("viewer-1", "user"));
+	const libraryId = await seedGateLibrary();
+
+	const warmup = await getLibrary("?limit=24&include=paths,health");
+	expect(warmup.status).toBe(200);
+	librariesRepository.clearStatsCache();
+	clearCountCache();
+	db.reset();
+	const measured = await getLibrary("?limit=24&include=paths,health");
+	const row = firstRow(measured.body);
+
+	expect(measured.status).toBe(200);
+	// Page + count only: paths, the aggregate and path health are skipped for non-administrators.
+	expect(db.statements()).toBe(2);
+	expect(row.id).toBe(libraryId);
+	expect(row).not.toHaveProperty("paths");
+	expect(row).not.toHaveProperty("health");
+});
+
 test("a projected stats field on the library list loads the aggregate without paths", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 	const libraryId = await seedGateLibrary();

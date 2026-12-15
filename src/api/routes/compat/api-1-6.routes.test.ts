@@ -1182,6 +1182,28 @@ test("the 1.6 health route answers each library's path health as { data } from t
 	});
 });
 
+test("a 1.6 viewer never receives library filesystem paths from list, detail or health", async () => {
+	const root = "/nonexistent/rv-compat-private/movies";
+	await insertLibraries(client(), { id: "lib-compat-private", name: "Compat private", type: "movies" });
+	await insertLibraryPaths(client(), {
+		id: "path-compat-private",
+		libraryId: "lib-compat-private",
+		stableKey: "lib-compat-private:root",
+		path: root,
+	});
+
+	const listed = await legacy("GET", "/libraries?include=paths");
+	const detail = await legacy("GET", "/libraries/lib-compat-private?include=paths&siblings=true");
+	const health = await legacy("GET", "/libraries/health");
+
+	expect(listed.status).toBe(200);
+	expect(detail.status).toBe(200);
+	expect(health.status).toBe(200);
+	expect(JSON.stringify(await listed.json())).not.toContain(root);
+	expect(JSON.stringify(await detail.json())).not.toContain(root);
+	expect(await health.json()).toEqual({ data: [] });
+});
+
 test("the 1.6 scan-progress and health routes refuse a caller without a session", async () => {
 	const scanProgress = await legacy("GET", "/libraries/scan-progress", undefined, null);
 	const health = await legacy("GET", "/libraries/health", undefined, null);

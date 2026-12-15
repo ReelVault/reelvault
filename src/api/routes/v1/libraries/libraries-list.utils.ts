@@ -104,13 +104,16 @@ export const LibraryListItemWithCountersSchema = t.Object({
 export type LibraryScanProgressEntry = Awaited<ReturnType<typeof librariesService.getScanProgress>>["data"][number];
 export type LibraryHealthEntry = Awaited<ReturnType<typeof librariesService.getHealth>>["data"][number];
 
-/** The current scans and path health, fetched once and mapped by library id, each only when asked for. */
-export async function libraryFragmentMaps(included: ReadonlySet<string>): Promise<{
+/** The current scans and path health, fetched once and mapped by library id, each only when asked for; path health is administrator-only. */
+export async function libraryFragmentMaps(
+	included: ReadonlySet<string>,
+	isAdmin: boolean,
+): Promise<{
 	scanByLibraryId: Map<string, LibraryScanProgressEntry>;
 	healthByLibraryId: Map<string, LibraryHealthEntry>;
 }> {
 	const scanProgressPromise = included.has("scan") ? librariesService.getScanProgress() : undefined;
-	const healthPromise = included.has("health") ? librariesService.getHealth() : undefined;
+	const healthPromise = included.has("health") && isAdmin ? librariesService.getHealth() : undefined;
 	const [scanProgress, health] = await Promise.all([scanProgressPromise, healthPromise]);
 
 	return {
@@ -154,15 +157,17 @@ export function libraryListRow(entity: LibraryPageRow, options: LibraryListRowOp
 
 	const result = { ...entity };
 
+	const keepPaths = included.has("paths") && isAdmin;
+
 	pruneLibraryRow(result, requested);
-	if (!included.has("paths")) Reflect.deleteProperty(result, "paths");
+	if (!keepPaths) Reflect.deleteProperty(result, "paths");
 	if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
 
 	const fragment: Pick<LibraryListRow, "scan" | "health" | "configuration"> = {};
 
 	if (included.has("configuration") && isAdmin) fragment.configuration = libraryConfiguration(entity);
 	if (included.has("scan")) fragment.scan = scanByLibraryId.get(entity.id) ?? null;
-	if (included.has("health")) {
+	if (included.has("health") && isAdmin) {
 		const entry = healthByLibraryId.get(entity.id);
 
 		if (entry) fragment.health = entry;
@@ -173,18 +178,27 @@ export function libraryListRow(entity: LibraryPageRow, options: LibraryListRowOp
 
 export type LibraryFragments = Pick<(typeof LibraryByIdResponseWithCountersSchema)["static"], "scan" | "health" | "configuration">;
 
-/** Drops the flat administrator policy columns from a detail row and every sibling; the nested `configuration` fragment (already merged) stays. */
-export function pruneLibraryDetailConfiguration(detail: Record<string, unknown>): void {
-	for (const key of LIBRARY_CONFIGURATION_KEYS) Reflect.deleteProperty(detail, key);
+function forEachDetailRow(detail: Record<string, unknown>, visit: (row: Record<string, unknown>) => void): void {
+	visit(detail);
 
 	const siblings: unknown = Reflect.get(detail, "siblings");
 	if (!Array.isArray(siblings)) return;
 
 	for (const sibling of siblings) {
-		if (!isRecord(sibling)) continue;
-
-		for (const key of LIBRARY_CONFIGURATION_KEYS) Reflect.deleteProperty(sibling, key);
+		if (isRecord(sibling)) visit(sibling);
 	}
+}
+
+/** Drops the flat administrator policy columns from a detail row and every sibling; the nested `configuration` fragment (already merged) stays. */
+export function pruneLibraryDetailConfiguration(detail: Record<string, unknown>): void {
+	forEachDetailRow(detail, (row) => {
+		for (const key of LIBRARY_CONFIGURATION_KEYS) Reflect.deleteProperty(row, key);
+	});
+}
+
+/** Drops the path lists from a detail row and every sibling for a caller who is not an administrator. */
+export function pruneLibraryDetailPaths(detail: Record<string, unknown>): void {
+	forEachDetailRow(detail, (row) => Reflect.deleteProperty(row, "paths"));
 }
 
 /** Resolves the by-id fragments once the core read has answered, so a missing library's 404 keeps precedence over a fragment failure. */
@@ -214,7 +228,7 @@ export async function resolveLibraryFragments({
 		if (!scanOutcome.ok) throw scanOutcome.error;
 		fragments.scan = scanOutcome.value.data.find((scan) => scan.libraryId === libraryId) ?? null;
 	}
-	if (healthOutcomePromise) {
+	if (healthOutcomePromise && isAdmin) {
 		const healthOutcome = await healthOutcomePromise;
 		if (!healthOutcome.ok) throw healthOutcome.error;
 		if (healthOutcome.value) fragments.health = healthOutcome.value;

@@ -106,7 +106,7 @@ export async function getLibraryById<F extends string>(
 				providerPrioritiesPromise = libraryProviderSettingsRepository.listForLibrary(libraryId);
 			}
 			const [{ data: siblings }, providerPriorities] = await Promise.all([
-				librariesRepository.findPage({ limit: 50 }),
+				librariesRepository.findPage({ limit: 50 }, { skipPaths: options.skipPaths }),
 				providerPrioritiesPromise,
 			]);
 
