@@ -280,6 +280,7 @@
 - **Pinning or hiding a title that does not exist answers 404** — the Continue Watching pin and hide routes now refuse unknown titles like the state patch does, instead of answering success and storing a pin for a title that is not in the catalog.
 - **A Windows update stopped midway no longer offers a rollback to a mismatched version** — the post-exit script deletes the previous version's marker before it swaps any folders and records the new previous version only when every folder move succeeded, so stopping the script mid-swap cannot leave a marker describing partly swapped folders.
 - **Removing the pin of a title deleted from the catalog now succeeds** — unpinning answers 204 and clears the stored pin, including for a state patch that only removes the pin, instead of answering 404; deleting a title from the catalog also prunes its pins from every profile.
+- **Errors always carry a catalogued code** — a `DomainError` now refuses a code outside the SDK catalogue instead of answering with only its category, and a plugin access denial whose code is not catalogued is reported as the generic plugin denial.
 
 ### Performance
 

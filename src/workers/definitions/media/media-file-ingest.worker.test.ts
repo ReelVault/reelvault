@@ -444,7 +444,7 @@ describe("media-file-ingest worker: cached policy arrays", () => {
 describe("media-file-ingest worker: scan finding on failure", () => {
 	test("keeps the scan finding when the media file cannot be persisted", async () => {
 		const harness = createMultiEpisodeHarness();
-		const insertError = new DomainError("internal", "Media file insert failed", { code: "media_file.insert_failed" });
+		const insertError = new DomainError("internal", "Media file insert failed", { code: "media.ingest_failed" });
 		const dependencies: MediaFileIngestTaskDependencies = {
 			...harness.dependencies,
 			createMediaFile: () => Promise.reject(insertError),
@@ -456,7 +456,7 @@ describe("media-file-ingest worker: scan finding on failure", () => {
 				{},
 				dependencies,
 			),
-		).rejects.toMatchObject({ category: "internal", code: "media_file.insert_failed" });
+		).rejects.toMatchObject({ category: "internal", code: "media.ingest_failed" });
 
 		expect(harness.calls).toEqual([]);
 	});

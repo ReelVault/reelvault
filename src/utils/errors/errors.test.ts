@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { ErrorCode } from "@reelvault/sdk/common";
 import {
 	assertExists,
 	assertFound,
@@ -21,6 +22,27 @@ function thrownBy(run: () => void): unknown {
 
 	return undefined;
 }
+
+describe("DomainError", () => {
+	test("keeps a catalogued code instead of the category", () => {
+		const error = new DomainError("validation", "Invalid input", { code: "profile.not_found" });
+
+		expect({ category: error.category, code: error.code }).toEqual({ category: "validation", code: "profile.not_found" });
+	});
+
+	test("defaults the code to the category when none is given", () => {
+		const error = new DomainError("not_found", "Gone");
+
+		expect(error.code).toBe("not_found");
+	});
+
+	test("refuses a code outside the SDK catalogue", () => {
+		// A plugin is untyped JS at the boundary, so an arbitrary string can reach the constructor.
+		const pluginCode = "stream.region_blocked" as ErrorCode;
+
+		expect(() => new DomainError("forbidden", "Denied", { code: pluginCode })).toThrow(TypeError);
+	});
+});
 
 describe("assertFound", () => {
 	test("throws a not_found error with entityType and entityId when value is null or undefined", () => {
@@ -83,9 +105,9 @@ describe("isMissingFile", () => {
 
 describe("errorCodeOf", () => {
 	test("a domain error keeps its own code", () => {
-		const error = new DomainError("validation", "name is required", { code: "validation.name_required" });
+		const error = new DomainError("validation", "name is required", { code: "profile.name_too_long" });
 
-		expect(errorCodeOf(error, "download.failed")).toBe("validation.name_required");
+		expect(errorCodeOf(error, "download.failed")).toBe("profile.name_too_long");
 	});
 
 	test("any other failure gets the fallback, never its message", () => {
@@ -100,10 +122,7 @@ describe("bulkErrorCodeOf", () => {
 		expect(bulkErrorCodeOf(error, "download.failed")).toBe("person.not_found");
 	});
 
-	test("an uncatalogued domain code and any other failure take the fallback", () => {
-		const error = new DomainError("conflict", "busy", { code: "stream.session_busy" });
-
-		expect(bulkErrorCodeOf(error, "download.failed")).toBe("download.failed");
+	test("any other failure takes the fallback", () => {
 		expect(bulkErrorCodeOf(new Error("ffmpeg crashed at /media/secret.mkv"), "download.failed")).toBe("download.failed");
 	});
 });

@@ -352,7 +352,7 @@ describe("worker execution pool: failure details", () => {
 		pool.start(
 			makeDefinition(() => {
 				throw new DomainError("internal", "SELECT * from users at /srv/reelvault/secret.env with hunter2", {
-					code: "scan.file_missing",
+					code: "media.file_missing",
 					params: { entityId: "media-1", path: "/srv/reelvault/secret.env", secret: "hunter2" },
 				});
 			}),
@@ -361,12 +361,12 @@ describe("worker execution pool: failure details", () => {
 		await pool.drain();
 
 		const details = {
-			code: "worker.execution_failed",
+			code: "media.file_missing",
 			params: { entityId: "media-1" },
 			jobType: WORKER_ID,
 			jobId: JOB_ID,
 			attempts: 1,
-			labelKey: "scan.file_missing",
+			labelKey: "media.file_missing",
 		};
 		const notifications = await waitForNotifications();
 		expect(notifications[0]?.data).toEqual({ workerId: WORKER_ID, ...details });

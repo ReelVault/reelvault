@@ -1,3 +1,4 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { isAPIError } from "better-auth/api";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
@@ -6,7 +7,7 @@ import { isRecord } from "@/utils/types/type.utils";
 const CONFLICT_CODES = new Set(["USER_ALREADY_EXISTS", "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"]);
 const WEAK_PASSWORD_CODES = new Set(["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG"]);
 
-const DEFAULT_INVALID_PASSWORD_CODE = "auth.invalid_credentials";
+const DEFAULT_INVALID_PASSWORD_CODE: ErrorCode = "auth.invalid_credentials";
 
 /**
  * Translates a better-auth failure (HTTP status + its machine `code`) into a DomainError.
@@ -17,7 +18,7 @@ const DEFAULT_INVALID_PASSWORD_CODE = "auth.invalid_credentials";
  * default, or a flow-specific code (e.g. a wrong *current* password, which is a 400 so
  * that clients do not mistake it for an expired session).
  */
-function mapFailure(status: number, code: string, invalidPasswordCode: string, cause?: unknown): DomainError {
+function mapFailure(status: number, code: string, invalidPasswordCode: ErrorCode, cause?: unknown): DomainError {
 	if (CONFLICT_CODES.has(code)) return new DomainError("conflict", "Email is already registered", { code: "auth.email_registered", cause });
 
 	if (WEAK_PASSWORD_CODES.has(code))
@@ -51,7 +52,10 @@ function codeOf(body: unknown): string {
 }
 
 /** Maps a non-OK better-auth `Response` (`{ code, message }` body) to a DomainError. */
-export async function toAuthFailure(response: Response, invalidPasswordCode: string = DEFAULT_INVALID_PASSWORD_CODE): Promise<DomainError> {
+export async function toAuthFailure(
+	response: Response,
+	invalidPasswordCode: ErrorCode = DEFAULT_INVALID_PASSWORD_CODE,
+): Promise<DomainError> {
 	const body: unknown = await response
 		.clone()
 		.json()

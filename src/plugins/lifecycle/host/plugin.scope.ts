@@ -1,3 +1,4 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import {
 	type MediaAnalyzer,
 	type MetadataProvider,
@@ -199,7 +200,7 @@ export class PluginScope {
 	}
 
 	/** Refuses one more registration once the plugin reaches its cap; the code names the kind of entry for the admin. */
-	private assertUnderLimit(code: string, registered: number, limit: number): void {
+	private assertUnderLimit(code: ErrorCode, registered: number, limit: number): void {
 		if (registered < limit) return;
 
 		throw new DomainError("validation", `Plugin registration limit of ${limit} reached (${code})`, { code, params: { limit } });
@@ -249,7 +250,7 @@ export class PluginScope {
 
 	/** Checks the per-kind registration limit and adds the entity to its table. */
 	private registerEntity<T extends { id: string; name: string; version: string }>(
-		code: string,
+		code: ErrorCode,
 		table: PluginEntityTable<T>,
 		entity: T,
 		limitKey: "maxProviders" | "maxSubtitleProviders" | "maxMediaAnalyzers",

@@ -323,20 +323,22 @@ test("error categories map to stable problem titles and types", async () => {
 	]);
 });
 
-test("an uncatalogued code answers with its category code", async () => {
+test("a domain error answers with its own code, never a category-derived rewrite", async () => {
 	const app = new Elysia().use(domainErrorsMiddleware).get("/odd", () => {
-		throw new DomainError("validation", "Invalid input", { code: "mystery.unknown" });
+		// A catalogued code from a different vocabulary than the category: the
+		// middleware keeps the code and takes only the status from the category.
+		throw new DomainError("validation", "Invalid input", { code: "profile.not_found" });
 	});
 
 	const res = await app.handle(new Request("http://localhost/odd"));
 
 	expect(res.status).toBe(400);
 	expect(await res.json()).toMatchObject({
-		type: "https://reelvault.org/problems/validation",
+		type: "https://reelvault.org/problems/profile.not_found",
 		title: "Bad Request",
 		status: 400,
 		instance: "/odd",
-		code: "validation",
+		code: "profile.not_found",
 	});
 });
 

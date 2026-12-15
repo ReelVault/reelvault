@@ -1,4 +1,4 @@
-import type { WorkerDefinition, WorkerHandlerContext } from "@reelvault/sdk/common";
+import type { ErrorCode, WorkerDefinition, WorkerHandlerContext } from "@reelvault/sdk/common";
 import { computePluginJobRetryDelay } from "@reelvault/sdk/plugin";
 import { MINUTE } from "@/config/server/server.constants";
 import { workerConfig } from "@/config/server/workers.config";
@@ -37,7 +37,7 @@ interface ActiveExecution {
 type ExecutionAbortReason = "cancel" | "rescue" | "shutdown" | "timeout";
 
 /** Stable job-failure codes for the four ways the pool can stop a running job. */
-const ABORT_ERRORS: Record<ExecutionAbortReason, { category: DomainErrorCategory; code: string }> = {
+const ABORT_ERRORS: Record<ExecutionAbortReason, { category: DomainErrorCategory; code: ErrorCode }> = {
 	cancel: { category: "conflict", code: "worker.cancelled" },
 	rescue: { category: "conflict", code: "worker.rescued" },
 	shutdown: { category: "conflict", code: "worker.shutting_down" },

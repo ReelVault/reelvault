@@ -46,17 +46,29 @@ describe("plugin access policies on media access", () => {
 		]);
 	});
 
-	it("refuses a download the plugin denies with the plugin's own code", async () => {
+	it("refuses a download the plugin denies with a catalogued code", async () => {
 		unsubscribers.push(
 			pluginAccessBus.register("access-plugin", {
 				id: "download-quota",
 				beforeAccess: (context) =>
 					context.resource === "download" && context.action === "download"
-						? { allowed: false, code: "download.quota_exhausted", message: "Download quota is used up" }
+						? { allowed: false, code: "downloads.quota_exceeded", message: "Download quota is used up" }
 						: undefined,
 			}),
 		);
 
-		await expect(guard("download")).rejects.toMatchObject({ category: "forbidden", code: "download.quota_exhausted" });
+		await expect(guard("download")).rejects.toMatchObject({ category: "forbidden", code: "downloads.quota_exceeded" });
+	});
+
+	it("reports a plugin-authored denial code as the generic plugin denial", async () => {
+		unsubscribers.push(
+			pluginAccessBus.register("access-plugin", {
+				id: "download-quota",
+				beforeAccess: () => ({ allowed: false, code: "download.quota_exhausted", message: "Download quota is used up" }),
+			}),
+		);
+
+		// A plugin code is not in the server's catalogue: it never becomes the response code.
+		await expect(guard("download")).rejects.toMatchObject({ category: "forbidden", code: "stream.plugin_denied" });
 	});
 });

@@ -1,3 +1,4 @@
+import { type ErrorCode, isErrorCode } from "@reelvault/sdk/common";
 import type { PluginAccessContext } from "@reelvault/sdk/plugin";
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
 import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
@@ -29,6 +30,18 @@ const ACCESS_ACTION_BY_RESOURCE: Record<MediaAccessResource, PluginAccessContext
 	download: "download",
 	subtitle: "read",
 };
+
+/**
+ * A plugin-authored denial code is not a server `ErrorCode` (custom plugin codes
+ * are not catalogued). A catalogued code passes through; anything else is
+ * reported as the generic plugin denial instead of silently degrading to the
+ * `forbidden` category in the response middleware. Custom plugin codes stay a
+ * pending contract decision, so this keeps the denial working without inventing
+ * a namespace.
+ */
+function denialCode(code: string): ErrorCode {
+	return isErrorCode(code) ? code : "stream.plugin_denied";
+}
 
 function defaultStreamAccessCheck(input: {
 	userId: string;
@@ -85,7 +98,7 @@ export async function assertActiveStreamAccess({
 	if (decision) {
 		// Surface the structured denial code so clients can translate it (docs:
 		// access-control), with the human message as the error text.
-		throw new DomainError("forbidden", decision.message, { code: decision.code });
+		throw new DomainError("forbidden", decision.message, { code: denialCode(decision.code) });
 	}
 }
 
@@ -151,7 +164,7 @@ export async function assertActiveStreamAccessMany({
 			async (mediaFileId) => {
 				try {
 					const decision = await check({ userId, profileId, mediaFileId, resource });
-					if (decision) throw new DomainError("forbidden", decision.message, { code: decision.code });
+					if (decision) throw new DomainError("forbidden", decision.message, { code: denialCode(decision.code) });
 				} catch (error) {
 					failures.set(mediaFileId, error);
 				}

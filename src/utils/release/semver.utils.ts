@@ -1,3 +1,4 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -45,7 +46,11 @@ export function serverVersionRequirementMessage(minServerVersion: string): strin
 }
 
 /** The validation error for a subject that needs a newer server, or undefined when the server is new enough. */
-export function minServerVersionError(minServerVersion: string | null | undefined, subject: string, code: string): DomainError | undefined {
+export function minServerVersionError(
+	minServerVersion: string | null | undefined,
+	subject: string,
+	code: ErrorCode,
+): DomainError | undefined {
 	if (!requiresNewerServer(minServerVersion)) return undefined;
 
 	return new DomainError("validation", `${subject} ${serverVersionRequirementMessage(minServerVersion)} — update the server first`, {

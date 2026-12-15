@@ -224,7 +224,7 @@ describe("user data adoption safeguards", () => {
 			caught = error;
 		}
 
-		expect(caught).toMatchObject({ category: "forbidden", code: ADOPTION_CODES.profileMissing });
+		expect(caught).toMatchObject({ category: "forbidden", code: "user_adoption.manifest_owner" });
 		expect(await adoptedDefaultListMetadataIds("target-profile")).toEqual([]);
 		expect(audits).toEqual([]);
 	});

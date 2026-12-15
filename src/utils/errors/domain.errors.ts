@@ -3,9 +3,12 @@ import { isNullish, isRecord } from "@/utils/types/type.utils";
 
 /**
  * Coarse error categories. They map 1:1 to HTTP status codes and are used as the
- * default `code` when a call site does not provide a granular one.
+ * default `code` when a call site does not provide a granular one. Every one of
+ * them is itself a catalogued SDK `ErrorCode` (the `Extract` keeps that true at
+ * compile time).
  */
-export type DomainErrorCategory =
+export type DomainErrorCategory = Extract<
+	ErrorCode,
 	| "validation"
 	| "unauthorized"
 	| "forbidden"
@@ -14,7 +17,8 @@ export type DomainErrorCategory =
 	| "payload_too_large"
 	| "timeout"
 	| "too_many_requests"
-	| "internal";
+	| "internal"
+>;
 
 /** Interpolation values the frontend uses to render a translated message. */
 export type DomainErrorParams = Record<string, string | number | boolean | null | undefined>;
@@ -25,7 +29,7 @@ interface DomainErrorOptions extends ErrorOptions {
 	 * translates this; it must never be a human sentence. Defaults to the
 	 * category (`"not_found"`, …).
 	 */
-	code?: string | undefined;
+	code?: ErrorCode | undefined;
 	/** Values interpolated into the frontend translation. */
 	params?: DomainErrorParams | undefined;
 	/** Extra structured context (never translated). */
@@ -43,7 +47,7 @@ interface DomainErrorOptions extends ErrorOptions {
  */
 export class DomainError extends Error {
 	readonly category: DomainErrorCategory;
-	readonly code: string;
+	readonly code: ErrorCode;
 	readonly params?: DomainErrorParams | undefined;
 	readonly details?: unknown;
 
@@ -51,7 +55,16 @@ export class DomainError extends Error {
 		super(message, options);
 		this.name = "DomainError";
 		this.category = category;
-		this.code = options?.code ?? category;
+		// The option is typed as the SDK catalogue, but untyped callers (plugin JS,
+		// worker messages, values read back from storage) can still hand over a raw
+		// string at runtime. Refuse it here instead of letting the response
+		// middleware silently degrade it to the coarse category: a code no client
+		// knows is a contract violation, not a translatable error.
+		const code = options?.code;
+		if (code !== undefined && !isErrorCode(code)) {
+			throw new TypeError(`DomainError code is not in the SDK catalogue: ${String(code)}`);
+		}
+		this.code = code ?? category;
 		this.params = options?.params;
 		this.details = options?.details;
 	}
@@ -159,7 +172,7 @@ export const ERROR_CODE_PATTERN = /^[a-z][a-z0-9_.]{0,63}$/;
  * The code a failure is recorded and reported with: a domain error keeps its own code, anything else gets
  * the fallback. The exception message itself is never stored or returned.
  */
-export function errorCodeOf(error: unknown, fallback: string): string {
+export function errorCodeOf(error: unknown, fallback: ErrorCode): ErrorCode {
 	return error instanceof DomainError ? error.code : fallback;
 }
 
@@ -190,7 +203,7 @@ export function bulkErrorCodeOf(error: unknown, fallback: ErrorCode): ErrorCode 
  * An existing domain error keeps its own code; the fallback code names the
  * operation when a raw error (a driver, a tool, plugin code) is the cause.
  */
-export function toDomainError(error: unknown, fallbackMessage: string, fallbackCode?: string): DomainError {
+export function toDomainError(error: unknown, fallbackMessage: string, fallbackCode?: ErrorCode): DomainError {
 	if (error instanceof DomainError) return error;
 
 	const message = error instanceof Error && error.message ? error.message : fallbackMessage;
@@ -199,7 +212,7 @@ export function toDomainError(error: unknown, fallbackMessage: string, fallbackC
 }
 
 /** Wraps an async function so any thrown error is converted to a `DomainError`. */
-export async function withDomainError<T>(label: string, fn: () => Promise<T>, fallbackCode?: string): Promise<T> {
+export async function withDomainError<T>(label: string, fn: () => Promise<T>, fallbackCode?: ErrorCode): Promise<T> {
 	try {
 		return await fn();
 	} catch (error) {

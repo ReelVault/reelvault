@@ -222,7 +222,7 @@ describe("plugin loader lifecycle: resource cleanup after a failed disable", () 
 
 		await expect(loader.unloadPlugin("org.reelvault.lifecycle")).rejects.toMatchObject({
 			category: "internal",
-			code: "plugin.test.disable_failed",
+			code: "plugin.lifecycle_failed",
 		});
 		expect(registry.get("org.reelvault.lifecycle")).toBeUndefined();
 		expect(registry.getProvider("lifecycle-provider")).toBeUndefined();
@@ -368,7 +368,7 @@ describe("plugin loader lifecycle: unload after a partial setup failure", () => 
 			`import { DomainError } from "${DOMAIN_ERRORS_MODULE}";
 const events = globalThis.${failUnloadKey} ??= [];
 export default {
-  async setup() { events.push("setup"); throw new DomainError("internal", "setup failed", { code: "plugin.test.setup_failed" }); },
+  async setup() { events.push("setup"); throw new DomainError("internal", "setup failed", { code: "plugin.load_failed" }); },
   onUnload() { events.push("unload"); },
 };
 `,
@@ -378,7 +378,7 @@ export default {
 		const config: Pick<PluginConfig, "load"> = { load: async () => ({}) };
 		const loader = new PluginLoader(config as PluginConfig, registry, pluginsDirectory);
 
-		await expect(loader.load("fail-unload")).rejects.toMatchObject({ category: "internal", code: "plugin.test.setup_failed" });
+		await expect(loader.load("fail-unload")).rejects.toMatchObject({ category: "internal", code: "plugin.load_failed" });
 		expect((globalThis as Record<string, unknown>)[failUnloadKey]).toEqual(["setup", "unload"]);
 		expect(registry.get("org.reelvault.fail-unload")).toBeUndefined();
 	});
@@ -471,7 +471,7 @@ export default {
       id: "unconfigured-provider",
       name: "Unconfigured provider",
       version: "1.0.0",
-      initialize() { throw new DomainError("validation", "requires an access token", { code: "plugin.test.access_token_missing" }); },
+      initialize() { throw new DomainError("validation", "requires an access token", { code: "plugin.config_invalid" }); },
       async search() { return []; },
       async getDetails() { return null; },
       async getSeasonDetails() { return null; },
@@ -486,10 +486,10 @@ export default {
 		const config: Pick<PluginConfig, "load"> = { load: async () => ({}) };
 		const loader = new PluginLoader(config as PluginConfig, registry, pluginsDirectory);
 
-		await expect(loader.load("unconfigured")).rejects.toMatchObject({ category: "validation", code: "plugin.test.access_token_missing" });
+		await expect(loader.load("unconfigured")).rejects.toMatchObject({ category: "validation", code: "plugin.config_invalid" });
 		expect(registry.get("org.reelvault.unconfigured")).toBeUndefined();
 		expect(registry.getFailedStatuses()).toMatchObject([
-			{ id: "org.reelvault.unconfigured", state: "failed", errorCode: "plugin.load_failed" },
+			{ id: "org.reelvault.unconfigured", state: "failed", errorCode: "plugin.config_invalid" },
 		]);
 		expect(registry.getConfigDefinition("org.reelvault.unconfigured")?.descriptors).toEqual([
 			{ name: "accessToken", type: "secret", label: "Access token", required: true },
@@ -782,7 +782,7 @@ export default {
   onEnable() { events.push("enable"); },
   onDisable() {
     events.push("disable");
-    if (globalThis.__reelvaultPluginDisableFails) throw new DomainError("internal", "disable failed", { code: "plugin.test.disable_failed" });
+    if (globalThis.__reelvaultPluginDisableFails) throw new DomainError("internal", "disable failed", { code: "plugin.lifecycle_failed" });
   },
   onUnload() { events.push("unload"); }
 };`;

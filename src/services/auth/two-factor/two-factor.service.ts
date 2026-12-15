@@ -1,3 +1,4 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { countEncryptedBackupCodes } from "@/integrations/better-auth/backup-codes.reader";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
@@ -136,7 +137,7 @@ async function publishTwoFactorChanged(headers: Headers, enabled: boolean): Prom
 	if (userId) pluginEventBus.publish("user.two-factor-changed", { userId, enabled });
 }
 
-async function withErrorMapping(pending: Promise<Response>, rejectionCode: string): Promise<Response> {
+async function withErrorMapping(pending: Promise<Response>, rejectionCode: ErrorCode): Promise<Response> {
 	const response = await pending;
 	if (response.ok) return response;
 

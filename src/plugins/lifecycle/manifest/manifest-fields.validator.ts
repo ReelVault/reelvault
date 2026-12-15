@@ -1,11 +1,12 @@
 import { isAbsolute, resolve } from "node:path";
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { PLUGIN_UI_ID_PATTERN } from "@reelvault/sdk/plugin";
 import { DomainError, type DomainErrorParams } from "@/utils/errors/domain.errors";
 import { isSubpath } from "@/utils/filesystem/path.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 
 /** The one constructor for manifest/UI validation errors: a stable code plus optional interpolation params. */
-export function validationError(code: string, message: string, params?: DomainErrorParams): DomainError {
+export function validationError(code: ErrorCode, message: string, params?: DomainErrorParams): DomainError {
 	return new DomainError("validation", message, { code, ...(params === undefined ? {} : { params }) });
 }
 
@@ -159,19 +160,35 @@ export function assertSafePluginSubPath(value: unknown, field: string): asserts 
 	}
 }
 
+type FieldErrorProblem = "not_string" | "not_array" | "path_invalid" | "path_escapes" | "duplicates";
+
+/** Every field problem has a catalogued code in both vocabularies; a new problem must add both. */
+const FIELD_ERROR_CODES = {
+	manifest: {
+		not_string: "plugin.field_not_string",
+		not_array: "plugin.field_not_array",
+		path_invalid: "plugin.field_path_invalid",
+		path_escapes: "plugin.field_path_escapes",
+		duplicates: "plugin.field_duplicates",
+	},
+	ui: {
+		not_string: "plugin.ui.field_not_string",
+		not_array: "plugin.ui.field_not_array",
+		path_invalid: "plugin.ui.field_path_invalid",
+		path_escapes: "plugin.ui.field_path_escapes",
+		duplicates: "plugin.ui.field_duplicates",
+	},
+} as const satisfies Record<"manifest" | "ui", Record<FieldErrorProblem, ErrorCode>>;
+
 /**
  * A failure on one field. Interface fields (`ui.*`) are read from ui.json and get the `plugin.ui.*`
  * codes; every other field is read from plugin.json.
  */
-function fieldError(
-	field: string,
-	problem: "not_string" | "not_array" | "path_invalid" | "path_escapes" | "duplicates",
-	reason: string,
-): DomainError {
+function fieldError(field: string, problem: FieldErrorProblem, reason: string): DomainError {
 	const interfaceField = field.startsWith("ui.");
 
 	return new DomainError("validation", `Plugin ${interfaceField ? "ui.json" : "manifest"} ${field} ${reason}`, {
-		code: `plugin.${interfaceField ? "ui." : ""}field_${problem}`,
+		code: FIELD_ERROR_CODES[interfaceField ? "ui" : "manifest"][problem],
 		params: { field },
 	});
 }

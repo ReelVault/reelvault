@@ -1,4 +1,4 @@
-import type { MetadataCandidate } from "@reelvault/sdk/common";
+import type { ErrorCode, MetadataCandidate } from "@reelvault/sdk/common";
 import {
 	type ArtifactCreationCandidate,
 	type DownloadQueueCandidate,
@@ -68,7 +68,7 @@ export const PLUGIN_HOOK_NAMES = {
 } as const satisfies Record<string, PluginHookName>;
 
 /** Code of the error a call site raises when a hook changed a field it may not change, or left an allowed one invalid. */
-export const PLUGIN_HOOK_CANDIDATE_INVALID = "plugin.hook_candidate_invalid";
+export const PLUGIN_HOOK_CANDIDATE_INVALID = "plugin.hook_candidate_invalid" satisfies ErrorCode;
 
 /** The refusal for a hook result the call site will not apply. */
 export function hookCandidateInvalid(hook: PluginHookName, field: string): DomainError {

@@ -1,20 +1,23 @@
 import { describe, expect, test } from "bun:test";
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { APIError } from "better-auth/api";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { toAuthFailure, withAuthFailures } from "./better-auth.failures";
 
 const failure = (code: string, status = 400) => new Response(JSON.stringify({ code, message: "English prose" }), { status });
 
+const mappedFailures: ReadonlyArray<readonly [string, number, ErrorCode, string]> = [
+	["USER_ALREADY_EXISTS", 422, "auth.email_registered", "conflict"],
+	["USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL", 422, "auth.email_registered", "conflict"],
+	["PASSWORD_TOO_SHORT", 400, "auth.weak_password", "validation"],
+	["PASSWORD_TOO_LONG", 400, "auth.weak_password", "validation"],
+	["INVALID_EMAIL", 400, "auth.invalid_email", "validation"],
+	["BANNED_USER", 403, "auth.user_banned", "forbidden"],
+	["INVALID_EMAIL_OR_PASSWORD", 401, "auth.invalid_credentials", "unauthorized"],
+];
+
 describe("toAuthFailure", () => {
-	test.each([
-		["USER_ALREADY_EXISTS", 422, "auth.email_registered", "conflict"],
-		["USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL", 422, "auth.email_registered", "conflict"],
-		["PASSWORD_TOO_SHORT", 400, "auth.weak_password", "validation"],
-		["PASSWORD_TOO_LONG", 400, "auth.weak_password", "validation"],
-		["INVALID_EMAIL", 400, "auth.invalid_email", "validation"],
-		["BANNED_USER", 403, "auth.user_banned", "forbidden"],
-		["INVALID_EMAIL_OR_PASSWORD", 401, "auth.invalid_credentials", "unauthorized"],
-	])("%s becomes %s", async (betterAuthCode, status, code, category) => {
+	test.each(mappedFailures)("%s becomes %s", async (betterAuthCode, status, code, category) => {
 		const error = await toAuthFailure(failure(betterAuthCode, status));
 
 		expect(error.code).toBe(code);

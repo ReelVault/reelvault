@@ -45,7 +45,7 @@ describe("stream access guard", () => {
 		expect(resources).toEqual(["download", "subtitle"]);
 	});
 
-	test("surfaces a policy denial as forbidden with the policy's own code", async () => {
+	test("surfaces a policy denial as forbidden with the policy's catalogued code", async () => {
 		// The denial depends on the profile the guard forwards, so this also proves the identity reaches the policy.
 		await expect(
 			assertActiveStreamAccess({
@@ -55,10 +55,23 @@ describe("stream access guard", () => {
 				resolvePolicy: allowed,
 				check: (input) =>
 					Promise.resolve(
-						input.profileId === "profile" ? { code: "stream.region_blocked", message: "Not available in your region" } : null,
+						input.profileId === "profile" ? { code: "profile.playback_blocked", message: "Not available in your region" } : null,
 					),
 			}),
-		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.playback_blocked" });
+	});
+
+	test("reports a plugin-authored denial code as the generic plugin denial", async () => {
+		// Plugin codes are not in the server's catalogue, so they must never become the response code.
+		await expect(
+			assertActiveStreamAccess({
+				userId: "user",
+				profileId: "profile",
+				mediaFileId: "file",
+				resolvePolicy: allowed,
+				check: () => Promise.resolve({ code: "stream.region_blocked", message: "Not available in your region" }),
+			}),
+		).rejects.toMatchObject({ category: "forbidden", code: "stream.plugin_denied" });
 	});
 });
 
@@ -120,7 +133,7 @@ describe("stream access profile policy", () => {
 				resolvePolicy: allowed,
 				check: () => Promise.resolve({ code: "stream.region_blocked", message: "Not available in your region" }),
 			}),
-		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
+		).rejects.toMatchObject({ category: "forbidden", code: "stream.plugin_denied" });
 	});
 });
 
@@ -193,7 +206,7 @@ describe("assertActiveStreamAccessMany plugin policy", () => {
 				mediaFileIds: ["file-1", "file-2", "file-1"],
 				resolvePolicy: allowed,
 			}),
-		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
+		).rejects.toMatchObject({ category: "forbidden", code: "stream.plugin_denied" });
 		expect(seen).toEqual(["file-1", "file-2"]);
 	});
 
@@ -213,7 +226,7 @@ describe("assertActiveStreamAccessMany plugin policy", () => {
 					);
 				},
 			}),
-		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
+		).rejects.toMatchObject({ category: "forbidden", code: "stream.plugin_denied" });
 		expect(seen).toEqual(["file-1", "file-2"]);
 	});
 
@@ -234,7 +247,7 @@ describe("assertActiveStreamAccessMany plugin policy", () => {
 
 		await expect(
 			assertActiveStreamAccessMany({ userId: "user", profileId: "profile", mediaFileIds: ["file-1", "file-2"], resolvePolicy }),
-		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
+		).rejects.toMatchObject({ category: "forbidden", code: "stream.plugin_denied" });
 		expect(seen).toEqual(["file-1", "file-2"]);
 	});
 

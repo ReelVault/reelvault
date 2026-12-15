@@ -28,8 +28,8 @@ afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 });
 
-const TITLE_FAILURE = new DomainError("internal", "title artwork failed", { code: "stub.title_failed" });
-const SEASON_SYNC_FAILURE = new DomainError("internal", "season sync failed", { code: "stub.season_sync_failed" });
+const TITLE_FAILURE = new DomainError("internal", "title artwork failed", { code: "metadata.refresh_images_failed" });
+const SEASON_SYNC_FAILURE = new DomainError("internal", "season sync failed", { code: "metadata.refresh_failed" });
 
 interface RefreshWorld {
 	completed: string[];

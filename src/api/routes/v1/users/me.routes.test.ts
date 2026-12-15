@@ -251,7 +251,7 @@ test("media-file preferences are refused for a media file the stream-access poli
 	);
 
 	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "forbidden" });
+	expect(await response.json()).toMatchObject({ code: "stream.plugin_denied" });
 });
 
 test("continue watching refuses a limit outside the 1–50 bounds and accepts them", async () => {

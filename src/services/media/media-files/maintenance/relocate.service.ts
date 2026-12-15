@@ -1,5 +1,6 @@
 import { rename, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { forgetSubtitleInfo } from "@/modules/subtitles/info/subtitle-info.cache";
@@ -24,7 +25,7 @@ interface ActiveRoot {
 	path: string;
 }
 
-function invalidLocation(code: string): DomainError {
+function invalidLocation(code: ErrorCode): DomainError {
 	// Paths are deliberately absent: a plugin must not get a filesystem probe
 	// through an error message, only a stable code.
 	return new DomainError("validation", "Media write target is not inside an active library", { code });
@@ -40,13 +41,13 @@ async function activeRoots(): Promise<ActiveRoot[]> {
 	return paths.filter((path) => path.isActive).map((path) => ({ libraryId: path.libraryId, path: path.path }));
 }
 
-function rejectTraversal(value: string, code: string): void {
+function rejectTraversal(value: string, code: ErrorCode): void {
 	if (value.split(PATH_SEGMENTS).includes("..")) throw invalidLocation(code);
 }
 
 // Relocation renames/deletes files, so it judges confinement against roots
 // resolved on this call rather than the single-shot TTL cache.
-async function confine(path: string, roots: readonly string[], code: string): Promise<string> {
+async function confine(path: string, roots: readonly string[], code: ErrorCode): Promise<string> {
 	const result = await resolveConfinedRealPath(path, roots, { freshRoots: true });
 	if (result.status !== "confined") throw invalidLocation(code);
 

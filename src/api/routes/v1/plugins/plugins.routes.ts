@@ -169,6 +169,9 @@ async function handlePluginRouteDispatch({ params, request, set, user, profile, 
 	for (const [key, value] of Object.entries(headers)) set.headers[key] = value;
 	set.status = result.status;
 
+	// The plugin owns this body, including a fail() envelope. Plugin-authored codes are
+	// not server ErrorCodes (custom plugin codes are a pending contract decision), so they
+	// pass through verbatim; the SDK client leaves an uncatalogued code undefined.
 	return result.body;
 }
 

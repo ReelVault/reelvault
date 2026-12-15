@@ -1,9 +1,10 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { buildDiagnosticsBundle } from "./builder.service";
 import { collectDiagnosticsData } from "./collectors.service";
 import type { DiagnosticsBundle } from "./diagnostics.types";
 
-export const DIAGNOSTICS_BUILD_FAILED_CODE = "admin.diagnostics.build_failed";
+export const DIAGNOSTICS_BUILD_FAILED_CODE = "admin.diagnostics.build_failed" satisfies ErrorCode;
 
 /** Collects and packages a redacted support bundle, reporting one stable code when any step fails. */
 export async function getDiagnosticsBundle(signal?: AbortSignal): Promise<DiagnosticsBundle> {

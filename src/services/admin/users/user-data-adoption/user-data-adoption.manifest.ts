@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import {
@@ -8,7 +9,7 @@ import {
 	type UserDataOwnerMapping,
 } from "./user-data-adoption.types";
 
-function invalid(code: string): never {
+function invalid(code: ErrorCode): never {
 	throw new DomainError("validation", "User data adoption manifest is invalid", { code });
 }
 

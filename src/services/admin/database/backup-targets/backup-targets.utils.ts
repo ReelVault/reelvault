@@ -1,3 +1,4 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Backup names are timestamped, so lexical order is chronological order. */
@@ -27,7 +28,7 @@ export function selectBackupsToDelete(names: readonly string[], keepCount: numbe
 }
 
 /** One stable error per target failure, independent of the transport that produced it. */
-export function targetError(code: string, message: string, id: string, cause?: unknown): DomainError {
+export function targetError(code: ErrorCode, message: string, id: string, cause?: unknown): DomainError {
 	let category: "not_found" | "validation" | "internal" = "internal";
 	if (code === "backup.target_not_found") category = "not_found";
 	if (code === "backup.target_invalid") category = "validation";

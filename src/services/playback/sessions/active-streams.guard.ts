@@ -1,3 +1,4 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -9,7 +10,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
  */
 export function assertNoActiveStreamsForMediaFileIds(
 	mediaFileIds: ReadonlySet<string> | string,
-	options: { force?: boolean | undefined; message: string; code: string },
+	options: { force?: boolean | undefined; message: string; code: ErrorCode },
 ): void {
 	if (options.force === true) return;
 

@@ -1396,7 +1396,7 @@ describe("DownloadsService.process access recheck after later revocations", () =
 			id: "downloads-guard",
 			beforeAccess: (context) =>
 				context.resource === "download" && context.action === "download"
-					? { allowed: false, code: "plugin.downloads_denied", message: "Downloads are denied by a plugin" }
+					? { allowed: false, code: "download.unavailable", message: "Downloads are denied by a plugin" }
 					: undefined,
 		});
 		let starts = 0;
@@ -1412,7 +1412,7 @@ describe("DownloadsService.process access recheck after later revocations", () =
 		}
 
 		expect(starts).toBe(0);
-		expect(await downloadsRepository.findById(downloadId)).toMatchObject({ status: "cancelled", errorText: "plugin.downloads_denied" });
+		expect(await downloadsRepository.findById(downloadId)).toMatchObject({ status: "cancelled", errorText: "download.unavailable" });
 		expect(await fileExists(processedArtifactPath("My.Movie.720p-mobile.mp4"))).toBe(false);
 	});
 

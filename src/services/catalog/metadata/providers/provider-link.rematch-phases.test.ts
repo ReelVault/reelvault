@@ -20,8 +20,8 @@ afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 });
 
-const ARTWORK_FAILURE = new DomainError("internal", "artwork replacement failed", { code: "stub.artwork_failed" });
-const SEASON_SYNC_FAILURE = new DomainError("internal", "season sync failed", { code: "stub.season_failed" });
+const ARTWORK_FAILURE = new DomainError("internal", "artwork replacement failed", { code: "metadata.refresh_images_failed" });
+const SEASON_SYNC_FAILURE = new DomainError("internal", "season sync failed", { code: "metadata.refresh_failed" });
 
 interface WorldConfig {
 	providerOverrides?: Record<string, unknown>;

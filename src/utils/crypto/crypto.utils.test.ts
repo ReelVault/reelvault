@@ -46,7 +46,11 @@ describe("secureRandomInt", () => {
 });
 
 describe("assertChecksumMatches", () => {
-	const checksumFailure = { checksum: true, code: "update.checksum_mismatch", message: "Checksum mismatch" };
+	const checksumFailure: Parameters<typeof assertChecksumMatches>[2] = {
+		checksum: true,
+		code: "update.checksum_mismatch",
+		message: "Checksum mismatch",
+	};
 
 	test("throws a validation error carrying the failure code for a different digest or one of another length", () => {
 		expect(() => assertChecksumMatches("aabb", "ccdd", checksumFailure)).toThrow(

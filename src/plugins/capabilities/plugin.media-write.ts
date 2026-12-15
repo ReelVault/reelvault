@@ -1,4 +1,4 @@
-import type { PluginMediaFile } from "@reelvault/sdk/common";
+import type { ErrorCode, PluginMediaFile } from "@reelvault/sdk/common";
 import type { PluginMediaDeleteOptions, PluginMediaDeleteResult } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
@@ -7,7 +7,7 @@ import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { pluginMediaService } from "./plugin.media";
 
-function invalid(code: string): DomainError {
+function invalid(code: ErrorCode): DomainError {
 	return new DomainError("validation", "Plugin media write was rejected", { code });
 }
 

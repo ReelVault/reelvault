@@ -1,5 +1,6 @@
 import type {
 	CreateProfile,
+	ErrorCode,
 	FieldsQuery,
 	PaginationQuery,
 	Profile,
@@ -105,7 +106,7 @@ async function findSwitchOrigin(userId: string | undefined, context: ProfileSwit
 	return await profilesRepository.findByPrimaryId({ primaryId: context.activeProfileId });
 }
 
-function managementRefused(message: string, code: string): DomainError {
+function managementRefused(message: string, code: ErrorCode): DomainError {
 	return new DomainError("forbidden", message, { code });
 }
 

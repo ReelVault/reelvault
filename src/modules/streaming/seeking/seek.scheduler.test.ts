@@ -113,7 +113,7 @@ describe("seek scheduler", () => {
 
 	test("executor errors are delivered to all waiters", async () => {
 		const scheduler = new SeekScheduler(1, () =>
-			Promise.reject(new DomainError("internal", "seek exploded", { code: "stream.seek_failed" })),
+			Promise.reject(new DomainError("internal", "seek exploded", { code: "stream.start_failed" })),
 		);
 
 		const first = scheduler.schedule("s1", 10, decision);
@@ -121,8 +121,8 @@ describe("seek scheduler", () => {
 		const outcomes = await Promise.allSettled([first, second]);
 		const reasons = outcomes.map((outcome) => (outcome.status === "rejected" ? outcome.reason : undefined));
 
-		expect(reasons[0]).toMatchObject({ category: "internal", code: "stream.seek_failed" });
-		expect(reasons[1]).toMatchObject({ category: "internal", code: "stream.seek_failed" });
+		expect(reasons[0]).toMatchObject({ category: "internal", code: "stream.start_failed" });
+		expect(reasons[1]).toMatchObject({ category: "internal", code: "stream.start_failed" });
 	});
 });
 

@@ -111,7 +111,7 @@ describe("XmlParsePool", () => {
 
 	test("a queued parse aborted by its caller leaves the occupying and following parses intact", async () => {
 		const { pool, workers } = createPool({ timeoutMs: 5_000 });
-		const abortError = new DomainError("timeout", "caller gave up", { code: "test.caller_aborted" });
+		const abortError = new DomainError("timeout", "caller gave up", { code: "client.closed_request" });
 		const controller = new AbortController();
 
 		const occupying = pool.parse("<movie><title>Occupying</title></movie>");
@@ -132,7 +132,7 @@ describe("XmlParsePool", () => {
 
 	test("a parse expiring in flight retires its worker and queued parses continue on a fresh worker", async () => {
 		const { pool, workers } = createPool({ timeoutMs: 5_000 });
-		const abortError = new DomainError("timeout", "caller gave up", { code: "test.caller_aborted" });
+		const abortError = new DomainError("timeout", "caller gave up", { code: "client.closed_request" });
 		const controller = new AbortController();
 
 		const expiring = pool.parse("<movie><title>Expiring</title></movie>", controller.signal);

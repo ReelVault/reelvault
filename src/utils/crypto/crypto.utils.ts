@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { CryptoHasher, password } from "bun";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -33,7 +34,7 @@ function constantTimeChecksumEquals(actual: string, expected: string): boolean {
 export function assertChecksumMatches(
 	actual: string,
 	expected: string,
-	failure: { checksum: boolean; code: string; message: string },
+	failure: { checksum: boolean; code: ErrorCode; message: string },
 ): void {
 	const matches = failure.checksum ? constantTimeChecksumEquals(actual, expected) : constantTimeEquals(actual, expected);
 	if (!matches) {

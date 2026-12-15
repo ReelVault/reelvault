@@ -1,4 +1,4 @@
-import type { ApiKeyScope } from "@reelvault/sdk/common";
+import type { ApiKeyScope, ErrorCode } from "@reelvault/sdk/common";
 import type { PluginHttpStream, PluginRouteAccess } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
@@ -30,12 +30,12 @@ export type PluginRouteDispatchResult =
 			headers?: Record<string, string> | undefined;
 	  }
 	| { type: "not_found" }
-	| { type: "forbidden"; message: string; code?: string | undefined }
+	| { type: "forbidden"; message: string; code?: ErrorCode | undefined }
 	| { type: "invalid_request"; message: string; params?: DomainErrorParams | undefined };
 
 type RouteAuthorizationDenial = Extract<PluginRouteDispatchResult, { type: "forbidden" }>;
 
-function denial(message: string, code?: string): RouteAuthorizationDenial {
+function denial(message: string, code?: ErrorCode): RouteAuthorizationDenial {
 	return { type: "forbidden", message, code };
 }
 

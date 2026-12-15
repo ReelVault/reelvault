@@ -1,4 +1,4 @@
-import type { MetadataItem } from "@reelvault/sdk/common";
+import type { ErrorCode, MetadataItem } from "@reelvault/sdk/common";
 import type { PluginMetadataPatch, PluginUserRatingUpdate, PluginWatchedUpdate } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
@@ -23,7 +23,7 @@ const PATCH_KEYS = new Set(["title", "originalTitle", "overview", "tagline", "re
 
 const logger = createLogger("PluginMetadataWrite");
 
-function invalid(code: string): DomainError {
+function invalid(code: ErrorCode): DomainError {
 	return new DomainError("validation", "Plugin metadata write was rejected", { code });
 }
 

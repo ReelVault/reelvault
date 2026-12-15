@@ -151,11 +151,11 @@ export default {
 	${exportMembers}
 	setup() {
 		control().events.push("setup:" + ${name});
-		if (control().failSetup.has(${key})) throw new DomainError("internal", "setup failed", { code: "plugin.test.setup_failed" });
+		if (control().failSetup.has(${key})) throw new DomainError("internal", "setup failed", { code: "plugin.load_failed" });
 	},
 	onUnload() {
 		control().events.push("unload:" + ${name});
-		if (control().failUnload.has(${key})) throw new DomainError("internal", "onUnload failed", { code: "plugin.test.unload_failed" });
+		if (control().failUnload.has(${key})) throw new DomainError("internal", "onUnload failed", { code: "plugin.lifecycle_failed" });
 	},
 };
 `;
@@ -283,7 +283,7 @@ describe("PluginManager enable and disable", () => {
 
 		await expect(manager.setEnabled("org.reelvault.broken", true)).rejects.toMatchObject({
 			category: "internal",
-			code: "plugin.test.setup_failed",
+			code: "plugin.load_failed",
 		});
 		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.broken", state: "failed" })]);
 	});
@@ -297,7 +297,7 @@ describe("PluginManager unload and uninstall", () => {
 
 		await expect(manager.setEnabled("org.reelvault.stuck", false)).rejects.toMatchObject({
 			category: "internal",
-			code: "plugin.test.unload_failed",
+			code: "plugin.lifecycle_failed",
 		});
 		expect(await manager.getStatus()).toEqual([expect.objectContaining({ id: "org.reelvault.stuck", state: "disabled" })]);
 	});
@@ -535,7 +535,7 @@ describe("PluginManager install and upgrade", () => {
 
 		await expect(manager.setEnabled("org.reelvault.no-undo", true)).rejects.toMatchObject({
 			category: "internal",
-			code: "plugin.test.setup_failed",
+			code: "plugin.load_failed",
 		});
 	});
 });

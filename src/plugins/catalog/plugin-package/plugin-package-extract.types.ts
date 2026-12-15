@@ -1,3 +1,4 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import type { DomainErrorCategory, DomainErrorParams } from "@/utils/errors/domain.errors";
 
 /** One extraction request handed to the worker thread. */
@@ -16,7 +17,7 @@ export type PluginPackageExtractResponse =
 	| {
 			ok: false;
 			category: DomainErrorCategory;
-			code: string;
+			code: ErrorCode;
 			message: string;
 			params?: DomainErrorParams | undefined;
 	  };

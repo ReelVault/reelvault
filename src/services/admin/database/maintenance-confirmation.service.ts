@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { MaintenanceAction, MaintenancePreviewResponse } from "@reelvault/sdk/common";
+import type { ErrorCode, MaintenanceAction, MaintenancePreviewResponse } from "@reelvault/sdk/common";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 
@@ -30,7 +30,7 @@ const confirmations = new MemoryCache<ConfirmationEntry>({
 
 const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
-function confirmationError(code: string): DomainError {
+function confirmationError(code: ErrorCode): DomainError {
 	return new DomainError("conflict", "Destructive action must be confirmed again", { code });
 }
 

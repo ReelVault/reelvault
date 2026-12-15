@@ -12,7 +12,7 @@ import { extractPluginPackage } from "./extract.extractor";
 import { pluginPackageTempDirectory } from "./plugin-package-temp.utils";
 import { createTarStreamExtractor } from "./tar.extractor";
 
-const pluginFailure = {
+const pluginFailure: Parameters<typeof assertChecksumMatches>[2] = {
 	checksum: false,
 	code: "plugin.checksum_mismatch",
 	message: "Plugin package checksum does not match the catalog manifest",

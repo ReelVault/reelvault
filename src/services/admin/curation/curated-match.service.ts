@@ -1,5 +1,6 @@
-import type { MediaIdentity } from "@reelvault/sdk/common";
+import type { ErrorCode, MediaIdentity } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
+import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
 import { createMediaFileProcessor, type MetadataMatch } from "@/modules/scanner/processing/media-file.processor";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { moviesRepository } from "@/repositories/catalog/movies.repository";
@@ -24,6 +25,19 @@ import { curatorLog } from "./curator.logger";
 
 /** Largest selection one curator action accepts; the route schema caps it too. */
 export const CURATION_BULK_LIMIT = 50;
+
+/**
+ * The catalogued error code for each reason the ingest can skip a file. Explicit so a
+ * new skip reason fails the build instead of producing an uncatalogued code at runtime.
+ */
+const CURATION_SKIP_CODES = {
+	recognition_failed: "admin.curation.recognition_failed",
+	type_mismatch: "admin.curation.type_mismatch",
+	no_metadata_match: "admin.curation.no_metadata_match",
+	probe_failed: "admin.curation.probe_failed",
+	suspect_match: "admin.curation.suspect_match",
+	decode_errors: "admin.curation.decode_errors",
+} as const satisfies Record<ScanFindingReason, ErrorCode>;
 
 interface CuratedMetadata {
 	id: string;
@@ -169,7 +183,7 @@ export async function curatedIngest(input: CuratedIngestInput): Promise<{ mediaF
 
 		if (result.skipReason) {
 			throw new DomainError("validation", `Curated import skipped: ${result.skipReason}`, {
-				code: `admin.curation.${result.skipReason}`,
+				code: CURATION_SKIP_CODES[result.skipReason],
 				params: { filePath: input.filePath },
 			});
 		}

@@ -1,4 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils";
 import { backupManifestPath } from "@/services/admin/database/backup-manifest.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
@@ -189,7 +190,7 @@ interface SignedRequestOptions {
 	payloadHash?: string | undefined;
 	contentLength?: number | undefined;
 	signal: AbortSignal;
-	failureCode: string;
+	failureCode: ErrorCode;
 }
 
 async function signedRequest(target: S3BackupTarget, options: SignedRequestOptions): Promise<Response> {

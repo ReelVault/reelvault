@@ -1,4 +1,4 @@
-import type { AddTitleHistoryEntry, TitleHistoryQuery, TitleHistoryResponse } from "@reelvault/sdk/common";
+import type { AddTitleHistoryEntry, ErrorCode, TitleHistoryQuery, TitleHistoryResponse } from "@reelvault/sdk/common";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { findTitleHistoryPage, type TitleHistoryEntry } from "@/repositories/users/watched-history/history-export.reader";
@@ -40,7 +40,7 @@ function entryNotFound(historyId: string): DomainError {
 }
 
 /** A query bound expands a date-only value to the whole UTC day. */
-function parseDate(value: string | undefined, code: string, bound?: "from" | "to"): Date | undefined {
+function parseDate(value: string | undefined, code: ErrorCode, bound?: "from" | "to"): Date | undefined {
 	if (value === undefined) return undefined;
 	const date = bound ? parseDateRangeBound(value, bound) : new Date(value);
 	if (Number.isNaN(date.getTime())) throw new DomainError("validation", "Invalid date", { code });

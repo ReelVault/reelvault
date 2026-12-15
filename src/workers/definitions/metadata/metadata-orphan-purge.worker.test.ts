@@ -83,7 +83,7 @@ test("stops before the next page when the sweep is cancelled", async () => {
 
 test("a failed page keeps earlier deletions and a retry finishes the rest", async () => {
 	await seedOrphans(6);
-	const failure = new DomainError("internal", "second page failed", { code: "test.orphan_page_failed" });
+	const failure = new DomainError("internal", "second page failed", { code: "metadata.delete_failed" });
 	const realDelete = metadataRepository.deleteOrphansByIds.bind(metadataRepository);
 	let calls = 0;
 	const stub = stubMethod(metadataRepository, "deleteOrphansByIds", (ids: string[]) => {
@@ -96,7 +96,7 @@ test("a failed page keeps earlier deletions and a retry finishes the rest", asyn
 	try {
 		await expect(deleteOrphans(undefined, { pageSize: 3 })).rejects.toMatchObject({
 			category: "internal",
-			code: "test.orphan_page_failed",
+			code: "metadata.delete_failed",
 		});
 		expect(await remainingIds()).toEqual(["orphan-4", "orphan-5", "orphan-6"]);
 
@@ -111,7 +111,7 @@ test("a failed page keeps earlier deletions and a retry finishes the rest", asyn
 test("a failed page leaves the queued operation pending with a retry budget", async () => {
 	serverConfig.database.queryChunkSize = 3;
 	await seedOrphans(6);
-	const failure = new DomainError("internal", "second page failed", { code: "test.orphan_page_failed" });
+	const failure = new DomainError("internal", "second page failed", { code: "metadata.delete_failed" });
 	const realDelete = metadataRepository.deleteOrphansByIds.bind(metadataRepository);
 	let calls = 0;
 	const stub = stubMethod(metadataRepository, "deleteOrphansByIds", (ids: string[]) => {

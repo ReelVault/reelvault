@@ -1,3 +1,4 @@
+import type { ErrorCode } from "@reelvault/sdk/common";
 import { SERVER_VERSION } from "@/config/version.constants";
 import type { UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
@@ -10,7 +11,7 @@ import { publishJobProgress, recordComponentFailure, setJob } from "./update-ins
  * Swaps the previous version back into place. Returns the failure code, or null when the swap went through.
  * On Windows the server swap happens in the post-exit script, so this only marks the job as restarting.
  */
-export function runRollback(state: UpdateInstallState, target: UpdateComponent): string | null {
+export function runRollback(state: UpdateInstallState, target: UpdateComponent): ErrorCode | null {
 	try {
 		if (target === "web") {
 			// Static files — the rollback swap is live immediately, no restart.

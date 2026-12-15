@@ -1,4 +1,5 @@
 import {
+	type ErrorCode,
 	PLUGIN_PROFILE_POLICY_RULE_MAX_ARRAY_ITEMS,
 	PLUGIN_PROFILE_POLICY_RULE_MAX_DESCRIPTION_LENGTH,
 	PLUGIN_PROFILE_POLICY_RULE_MAX_LABEL_LENGTH,
@@ -193,7 +194,7 @@ const CORE_RULES: readonly PolicyRuleInput[] = [
 
 const CORE_SOURCE = "core";
 
-function invalidRule(code: string, message: string, key: string): DomainError {
+function invalidRule(code: ErrorCode, message: string, key: string): DomainError {
 	return new DomainError("validation", message, { code, params: { key } });
 }
 

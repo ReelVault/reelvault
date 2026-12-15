@@ -5,7 +5,7 @@ import { logRequestFailure } from "@/api/middleware/http/request-logger.middlewa
 import { applySecurityHeaders, type SecurityHeaderSet } from "@/api/middleware/security/security-headers.utils";
 import { problemDetails } from "@/api/utils/problem-details.utils";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
-import { cataloguedErrorCode, DomainError, type DomainErrorCategory, definedParams } from "@/utils/errors/domain.errors";
+import { DomainError, type DomainErrorCategory, definedParams } from "@/utils/errors/domain.errors";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
@@ -197,7 +197,9 @@ export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onErr
 		const retryAfter = params?.retryAfterSeconds;
 		if (status === 429 && typeof retryAfter === "number" && retryAfter > 0) set.headers["retry-after"] = String(Math.ceil(retryAfter));
 
-		const code = cataloguedErrorCode(error.code, error.category) ?? error.category;
+		// DomainError guarantees a catalogued code (constructor guard), so nothing
+		// is rewritten here: the category is only the default when no code was given.
+		const code = error.code;
 
 		logRequestFailure(logContext, { status, code, error });
 

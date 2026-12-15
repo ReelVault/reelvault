@@ -40,7 +40,9 @@ export interface UserDataAdoptionResult {
 
 function invalidValue(key: string): DomainError {
 	return new DomainError("validation", `Adoption row has an invalid ${key}`, {
-		code: ADOPTION_CODES.sourceInvalid,
+		// The item codes in the report are not server error codes; a thrown failure
+		// carries a catalogued manifest code instead.
+		code: "user_adoption.manifest_malformed",
 		params: { key },
 	});
 }
@@ -155,14 +157,14 @@ async function assertOwnedTarget(manifest: UserDataAdoptionManifest, profileId: 
 	const ownerId = mappedOwnerId(manifest, profileId);
 	if (isNullish(ownerId))
 		throw new DomainError("forbidden", `Target profile ${profileId} has no owner mapping`, {
-			code: ADOPTION_CODES.profileMissing,
+			code: "user_adoption.manifest_owner",
 			params: { profileId },
 		});
 
 	const profile = await profilesRepository.findByUserAndId(ownerId, profileId);
 	if (!profile)
 		throw new DomainError("forbidden", `Target profile ${profileId} is not owned by ${ownerId}`, {
-			code: ADOPTION_CODES.profileMissing,
+			code: "user_adoption.manifest_owner",
 			params: { profileId, userId: ownerId },
 		});
 }
