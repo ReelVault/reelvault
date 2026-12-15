@@ -25,7 +25,7 @@ const EXEMPT_WRITE_ROUTES: ReadonlyMap<string, string> = new Map<string, string>
  * in two places fails the key test.
  */
 const SHARED_BUDGETS: ReadonlyMap<string, string> = new Map<string, string>([
-	["admin-profile-policies-write", "create, update and delete of profile policies draw on one budget"],
+	["profile-policies-write", "create, update and delete of profile policies draw on one budget"],
 	["library-scan", "a whole-library scan and a single-path scan start the same kind of work and share one budget"],
 ]);
 

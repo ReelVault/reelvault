@@ -2,6 +2,7 @@ import { which } from "bun";
 import { systemdNotify } from "@/config/env.config";
 import { detachCatching, withTimeout } from "@/utils/async/promise.utils";
 import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 /** systemd sends these when the unit has `WatchdogSec=`; without them the integration is inert. */
@@ -62,7 +63,9 @@ export async function runSystemdNotify(command: string, args: readonly string[])
 	}
 	// `exited` resolves for failures too; a non-zero exit means systemd never
 	// accepted the message, so it must count as a failed heartbeat.
-	if (exitCode !== 0) throw new Error(`systemd-notify ${args.join(" ")} exited with code ${String(exitCode)}`);
+	if (exitCode !== 0) {
+		throw new DomainError("internal", `systemd-notify ${args.join(" ")} exited with code ${String(exitCode)}`);
+	}
 }
 
 /**
