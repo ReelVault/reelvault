@@ -2,25 +2,29 @@
 
 This page is a recovery runbook. Nothing on it runs on its own. Use it when the admin page cannot start an update, for example because the session has expired, or when an install was done by hand.
 
+Installs and rollbacks are two-step. The first call is a dry run (the default): it validates the action and returns a plan with a single-use `confirmToken`, changing nothing. The second call repeats the same body with `dryRun: false` and that token to actually run it. `target` is required on both calls and must be the same in each.
+
 ## Updating the server and the web UI together
 
 The admin page installs the server and the web UI as one combined update. Use these calls only when the page cannot be used.
 
-1. Preview the combined install. The response carries a `confirmToken`.
+1. Preview the combined install. The response carries a `confirmToken`, its `expiresAt`, an `operationId` and the plan.
 
-   `POST /admin/update/install-all/preview` with body `{}` (or `{ "force": true }`)
+   `POST /admin/update/install` with body `{ "target": "all" }` (or `{ "target": "all", "force": true }`). Omitting `dryRun`, or sending `"dryRun": true`, returns the preview.
 
-2. Confirm with that token, in the same session and with the same `force` value.
+2. Confirm with that token, in the same session, with the same `target` and `force` values.
 
-   `POST /admin/update/install-all` with body `{ "confirmToken": "<token from step 1>" }`
+   `POST /admin/update/install` with body `{ "target": "all", "dryRun": false, "confirmToken": "<token from step 1>" }`
 
-   The response is `{ "started": true, "versions": { "server": "<version>", "web": "<version>" } }`. Watch the progress on the admin page or in `GET /admin/update/status`, which shows the running job.
+   The response is `{ "started": true, "versions": { "server": "<version>", "web": "<version>" } }`. Watch the progress on the admin page or in `GET /admin/update`, whose `job` field shows the running install.
+
+Before starting, `POST /admin/update/check` (no body) forces a fresh release check, bypassing the cache; it answers with the same status resource as `GET /admin/update`. After a run, `GET /admin/update/history` lists past installs and rollbacks, newest first.
 
 Token rules:
 
 - A token lasts two minutes and works once. A second use is refused with `maintenance.invalid_token`.
 - A token is bound to the admin who previewed it and to the state at preview time: both component versions, both archives, the active streams and `force`. Another admin is refused with `maintenance.token_wrong_actor`. A change in that state is refused with `maintenance.token_state_changed`.
-- A token from one action cannot confirm another. A single-component token is refused by the combined install.
+- A token from one action cannot confirm another. A single-component token is refused by the combined install, and vice versa.
 
 Refusals you may see:
 
@@ -36,19 +40,19 @@ Refusals you may see:
 
 ## Installing one component at a time
 
-The same flow works for one component. Preview with `POST /admin/update/install/preview` and body `{ "target": "server" }` or `{ "target": "web" }`, then confirm with `POST /admin/update/install` and body `{ "target": "<component>", "confirmToken": "<token>" }`. A server install is refused with `update.blocked_active_streams` while streams play, unless `force` is set.
+The same flow works for one component. Preview with `POST /admin/update/install` and body `{ "target": "server" }` or `{ "target": "web" }` (`dryRun` omitted or `true`), then confirm with the same call, body `{ "target": "<component>", "dryRun": false, "confirmToken": "<token>" }`. The confirmed response is `{ "started": true, "target": "<component>", "version": "<version>" }`. A server install is refused with `update.blocked_active_streams` while streams play, unless `force` is set.
 
-Rollback uses `POST /admin/update/rollback/preview` and `POST /admin/update/rollback` the same way.
+Rollback uses `POST /admin/update/rollback` the same way: preview with `{ "target": "<component>" }`, then confirm with `{ "target": "<component>", "dryRun": false, "confirmToken": "<token>" }`.
 
-A download can be cancelled with `POST /admin/update/cancel` and body `{ "target": "<component>" }`. Once files are being replaced the install runs to the end, and the cancel is refused with `update.not_cancellable`.
+A download can be cancelled with `POST /admin/update/cancel` and body `{ "target": "<component>" }`, while it is still downloading, verifying or extracting. Once files are being replaced the install runs to the end, and the cancel is refused with `update.not_cancellable`.
 
 ## Mixed component versions
 
-After `update.install_rollback_failed`, or after any interrupted install, check the versions each component reports in `GET /admin/update/status`: `serverVersion` and `webVersion`. Bring the component that is ahead back to the other's version, with its single-component rollback where `serverRollbackAvailable` or `webRollbackAvailable` is true, or by installing the matching release.
+After `update.install_rollback_failed`, or after any interrupted install, check the versions each component reports in `GET /admin/update`: `serverVersion` and `webVersion`. Bring the component that is ahead back to the other's version, with its single-component rollback where `serverRollbackAvailable` or `webRollbackAvailable` is true, or by installing the matching release.
 
 ## Manual installs
 
 - `server/` and `web/` must be swapped together, from the same release pair.
 - `web/version.json` is what the server reports as the installed web version. Its `version` is the release version. Its `apiContractVersion`, when present and a plain semantic version, is the API contract the web UI speaks. Without it, the release version stands in for the contract.
-- After a manual install, `GET /admin/update/status` reports `contractCompatibility`. `matching` is the healthy value. `server_newer` means the web UI must be updated, `web_newer` means the server must be updated, and `updating` means a combined install is running.
+- After a manual install, `GET /admin/update` reports `contractCompatibility`. `matching` is the healthy value. `server_newer` means the web UI must be updated, `web_newer` means the server must be updated, and `updating` means a combined install is running.
 - The server logs a warning at startup when the installed web UI and the server speak different contracts. It keeps starting, so the warning is the signal to act on.
