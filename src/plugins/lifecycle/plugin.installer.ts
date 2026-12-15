@@ -220,7 +220,9 @@ export class PluginInstaller {
 		}
 		if (previousRecord?.previous) {
 			const superseded = previousRecord.previous;
-			await this.removeAfterCommit("Could not remove the superseded rollback point", () => this.removeRollbackPoint(superseded));
+			await this.removeAfterCommit("Could not remove the superseded rollback point", () =>
+				this.removeRollbackPoint(manifest.id, superseded),
+			);
 		}
 		if (!isUpgrade) {
 			await this.removeAfterCommit("Could not discard the config backup", () => discardConfigBackup(pluginsDirectory, manifest.id));
@@ -245,8 +247,8 @@ export class PluginInstaller {
 	}
 
 	/** Deletes the package an upgrade replaced, once its lockfile record no longer points at it. */
-	private async removeRollbackPoint(previous: { backupDirectory: string }): Promise<void> {
-		await removeTree(join(this.pluginsDirectory, previous.backupDirectory));
+	private async removeRollbackPoint(pluginId: string, previous: { backupDirectory: string }): Promise<void> {
+		await removeTree(this.lockfileStore.resolveBackupDirectory(pluginId, previous.backupDirectory));
 	}
 
 	/**
@@ -293,7 +295,7 @@ export class PluginInstaller {
 		// The confirm has landed in the lockfile; removing the backup is cleanup the startup
 		// reconciliation finishes, so its failure must not report the loaded upgrade as failed.
 		const previous = record.previous;
-		await this.removeAfterCommit("Could not remove the confirmed rollback point", () => this.removeRollbackPoint(previous));
+		await this.removeAfterCommit("Could not remove the confirmed rollback point", () => this.removeRollbackPoint(pluginId, previous));
 
 		return true;
 	}
@@ -309,7 +311,7 @@ export class PluginInstaller {
 		if (!record?.previous) return undefined;
 
 		const current = this.lockfileStore.resolveInstalledDirectory(pluginId, record);
-		const backup = join(this.pluginsDirectory, record.previous.backupDirectory);
+		const backup = this.lockfileStore.resolveBackupDirectory(pluginId, record.previous.backupDirectory);
 		const failed = join(this.pluginsDirectory, `.failed-${pluginId}-${crypto.randomUUID()}`);
 
 		const restored = restoredRecord(record.previous, record.directory);
@@ -482,7 +484,7 @@ export class PluginInstaller {
 			if (failedEntries.length === 0) continue;
 
 			const current = this.lockfileStore.resolveInstalledDirectory(pluginId, record);
-			const backup = join(this.pluginsDirectory, record.previous.backupDirectory);
+			const backup = this.lockfileStore.resolveBackupDirectory(pluginId, record.previous.backupDirectory);
 			try {
 				if (!(await directoryExists(current))) {
 					const failed = await newestStagingEntry(this.pluginsDirectory, failedEntries);
@@ -544,7 +546,7 @@ export class PluginInstaller {
 			if (!record?.previous) return true;
 
 			const current = this.lockfileStore.resolveInstalledDirectory(pluginId, record);
-			const backup = join(this.pluginsDirectory, record.previous.backupDirectory);
+			const backup = this.lockfileStore.resolveBackupDirectory(pluginId, record.previous.backupDirectory);
 
 			return (await directoryExists(current)) && (await directoryExists(backup));
 		}
@@ -635,7 +637,7 @@ export class PluginInstaller {
 
 		if (record.previous) {
 			const previous = record.previous;
-			await this.removeAfterCommit("Could not remove the uninstalled rollback point", () => this.removeRollbackPoint(previous));
+			await this.removeAfterCommit("Could not remove the uninstalled rollback point", () => this.removeRollbackPoint(pluginId, previous));
 		}
 
 		return record;

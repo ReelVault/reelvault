@@ -38,6 +38,24 @@ function createRecord(directory: string): InstalledPluginRecord {
 	};
 }
 
+function lockfileWithPrevious(backupDirectory: string): string {
+	return JSON.stringify({
+		version: 1,
+		plugins: {
+			"org.reelvault.a": {
+				...createRecord("org.reelvault.a"),
+				previous: {
+					backupDirectory,
+					integrity: "sha256-old",
+					installedAt: "2026-08-20T00:00:00.000Z",
+					source: "fixture",
+					version: "0.9.0",
+				},
+			},
+		},
+	});
+}
+
 describe("PluginLockfileStore", () => {
 	let pluginsDirectory: string;
 	let store: PluginLockfileStore;
@@ -135,6 +153,49 @@ describe("PluginLockfileStore", () => {
 	test("resolveInstalledDirectory returns the absolute package path for a valid record", () => {
 		expect(store.resolveInstalledDirectory("org.reelvault.a", createRecord("org.reelvault.a"))).toBe(
 			join(pluginsDirectory, "org.reelvault.a"),
+		);
+	});
+});
+
+describe("PluginLockfileStore: previous backup directory", () => {
+	let pluginsDirectory: string;
+	let store: PluginLockfileStore;
+
+	beforeEach(async () => {
+		pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-lockfile-"));
+		temporaryDirectories.push(pluginsDirectory);
+		store = new PluginLockfileStore(pluginsDirectory);
+	});
+
+	test("reading a lockfile whose previous backupDirectory escapes the plugins directory is refused", async () => {
+		for (const backupDirectory of ["../outside", "nested/path", "/outside", "..", "."]) {
+			await writeFile(join(pluginsDirectory, "plugins.lock.json"), lockfileWithPrevious(backupDirectory));
+
+			await expect(new PluginLockfileStore(pluginsDirectory).read()).rejects.toMatchObject({
+				category: "validation",
+				code: "plugin.lockfile_invalid",
+			});
+		}
+	});
+
+	test("reading a lockfile with a plain-basename previous backupDirectory keeps the rollback point", async () => {
+		await writeFile(join(pluginsDirectory, "plugins.lock.json"), lockfileWithPrevious(".upgrade-org.reelvault.a-backup"));
+
+		const lockfile = await store.read();
+
+		expect(lockfile.plugins["org.reelvault.a"]?.previous?.backupDirectory).toBe(".upgrade-org.reelvault.a-backup");
+		expect(lockfile.plugins["org.reelvault.a"]?.previous?.version).toBe("0.9.0");
+	});
+
+	test("resolveBackupDirectory confines a rollback point to the plugins directory", () => {
+		expect(store.resolveBackupDirectory("org.reelvault.a", ".upgrade-org.reelvault.a-backup")).toBe(
+			join(pluginsDirectory, ".upgrade-org.reelvault.a-backup"),
+		);
+		expect(() => store.resolveBackupDirectory("org.reelvault.a", "../outside")).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.lockfile_entry_unsafe" }),
+		);
+		expect(() => store.resolveBackupDirectory("org.reelvault.a", "..")).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.lockfile_entry_unsafe" }),
 		);
 	});
 });

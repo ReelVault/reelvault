@@ -50,7 +50,11 @@ export class PluginRegistry {
 	private readonly uiManifests = new Map<string, PluginUiManifest>();
 	/** Admin choice per plugin id: its declared CSP sources are not applied. Survives reloads; uninstall clears it. */
 	private readonly cspDisabledPlugins = new Set<string>();
-	/** Bumped on every register/unregister so provider-scoped caches keyed by ids are invalidated on reload. */
+	/**
+	 * Bumped whenever the live plugin set changes — `begin`, `register`, `fail`, a
+	 * `recordFailure` of a live record, and `unregister` of a live plugin — so
+	 * provider-scoped caches keyed by ids are invalidated on reload.
+	 */
 	private generation = 0;
 	/** Merged plugin CSP sources, keyed by the generation they were computed for. */
 	private cspCache: { generation: number; directives: Record<string, string[]> } | null = null;
@@ -242,7 +246,7 @@ export class PluginRegistry {
 		return this.plugins.get(pluginId)?.configDefinition;
 	}
 
-	/** Monotonic counter of register/unregister events — used to epoch provider caches. */
+	/** Monotonic counter of live plugin-set changes (see `generation`) — used to epoch provider caches. */
 	getGeneration(): number {
 		return this.generation;
 	}

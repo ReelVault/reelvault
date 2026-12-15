@@ -72643,12 +72643,12 @@
               "anyOf": [
                 {
                   "minLength": 1,
-                  "maxLength": 791,
-                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}(,[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}){0,11}$",
+                  "maxLength": 1039,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}(,[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}){0,15}$",
                   "type": "string"
                 },
                 {
-                  "maxItems": 12,
+                  "maxItems": 16,
                   "type": "array",
                   "items": {
                     "minLength": 1,
@@ -75028,19 +75028,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$id": "CollectionWithRelations",
                   "type": "object",
-                  "required": [
-                    "id",
-                    "stableKey",
-                    "name",
-                    "sortMode",
-                    "createdAt",
-                    "updatedAt",
-                    "providers",
-                    "metadataCount",
-                    "posterImages"
-                  ],
                   "properties": {
                     "id": {
                       "type": "string"
@@ -75061,17 +75049,12 @@
                       ]
                     },
                     "actions": {
-                      "$id": "ResourceActions",
                       "type": "object",
                       "properties": {
                         "play": {
-                          "$id": "ActionDecision",
                           "anyOf": [
                             {
                               "type": "object",
-                              "required": [
-                                "allowed"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": true,
@@ -75081,10 +75064,6 @@
                             },
                             {
                               "type": "object",
-                              "required": [
-                                "allowed",
-                                "code"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": false,
@@ -75115,13 +75094,9 @@
                           ]
                         },
                         "download": {
-                          "$id": "ActionDecision",
                           "anyOf": [
                             {
                               "type": "object",
-                              "required": [
-                                "allowed"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": true,
@@ -75131,10 +75106,6 @@
                             },
                             {
                               "type": "object",
-                              "required": [
-                                "allowed",
-                                "code"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": false,
@@ -75165,13 +75136,9 @@
                           ]
                         },
                         "edit": {
-                          "$id": "ActionDecision",
                           "anyOf": [
                             {
                               "type": "object",
-                              "required": [
-                                "allowed"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": true,
@@ -75181,10 +75148,6 @@
                             },
                             {
                               "type": "object",
-                              "required": [
-                                "allowed",
-                                "code"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": false,
@@ -75215,13 +75178,9 @@
                           ]
                         },
                         "delete": {
-                          "$id": "ActionDecision",
                           "anyOf": [
                             {
                               "type": "object",
-                              "required": [
-                                "allowed"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": true,
@@ -75231,10 +75190,6 @@
                             },
                             {
                               "type": "object",
-                              "required": [
-                                "allowed",
-                                "code"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": false,
@@ -75265,13 +75220,9 @@
                           ]
                         },
                         "refresh": {
-                          "$id": "ActionDecision",
                           "anyOf": [
                             {
                               "type": "object",
-                              "required": [
-                                "allowed"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": true,
@@ -75281,10 +75232,6 @@
                             },
                             {
                               "type": "object",
-                              "required": [
-                                "allowed",
-                                "code"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": false,
@@ -75315,13 +75262,9 @@
                           ]
                         },
                         "identify": {
-                          "$id": "ActionDecision",
                           "anyOf": [
                             {
                               "type": "object",
-                              "required": [
-                                "allowed"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": true,
@@ -75331,10 +75274,6 @@
                             },
                             {
                               "type": "object",
-                              "required": [
-                                "allowed",
-                                "code"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": false,
@@ -75365,13 +75304,9 @@
                           ]
                         },
                         "manage": {
-                          "$id": "ActionDecision",
                           "anyOf": [
                             {
                               "type": "object",
-                              "required": [
-                                "allowed"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": true,
@@ -75381,10 +75316,6 @@
                             },
                             {
                               "type": "object",
-                              "required": [
-                                "allowed",
-                                "code"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": false,
@@ -75415,13 +75346,9 @@
                           ]
                         },
                         "install": {
-                          "$id": "ActionDecision",
                           "anyOf": [
                             {
                               "type": "object",
-                              "required": [
-                                "allowed"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": true,
@@ -75431,10 +75358,6 @@
                             },
                             {
                               "type": "object",
-                              "required": [
-                                "allowed",
-                                "code"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": false,
@@ -75465,13 +75388,9 @@
                           ]
                         },
                         "cancel": {
-                          "$id": "ActionDecision",
                           "anyOf": [
                             {
                               "type": "object",
-                              "required": [
-                                "allowed"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": true,
@@ -75481,10 +75400,6 @@
                             },
                             {
                               "type": "object",
-                              "required": [
-                                "allowed",
-                                "code"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": false,
@@ -75515,13 +75430,9 @@
                           ]
                         },
                         "rollback": {
-                          "$id": "ActionDecision",
                           "anyOf": [
                             {
                               "type": "object",
-                              "required": [
-                                "allowed"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": true,
@@ -75531,10 +75442,6 @@
                             },
                             {
                               "type": "object",
-                              "required": [
-                                "allowed",
-                                "code"
-                              ],
                               "properties": {
                                 "allowed": {
                                   "const": false,
@@ -75577,17 +75484,7 @@
                     "providers": {
                       "type": "array",
                       "items": {
-                        "$id": "Provider",
                         "type": "object",
-                        "required": [
-                          "id",
-                          "stableKey",
-                          "name",
-                          "entityType",
-                          "externalId",
-                          "createdAt",
-                          "updatedAt"
-                        ],
                         "properties": {
                           "id": {
                             "type": "string"
@@ -75633,10 +75530,6 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "required": [
-                          "imageId",
-                          "updatedAt"
-                        ],
                         "properties": {
                           "imageId": {
                             "type": "string"

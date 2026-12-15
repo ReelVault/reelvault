@@ -1,4 +1,5 @@
 import type { ApiErrorResponse, ApiProblemError, ErrorCode } from "@reelvault/sdk/common";
+import { TransformDecodeCheckError } from "@sinclair/typebox/value";
 import { Elysia } from "elysia";
 import { logRequestFailure } from "@/api/middleware/http/request-logger.middleware";
 import { applySecurityHeaders, type SecurityHeaderSet } from "@/api/middleware/security/security-headers.utils";
@@ -41,6 +42,10 @@ const ELYSIA_ERROR_MAP: Record<string, { status: number; code: ErrorCode; hasDet
 };
 
 function mapElysiaError(error: unknown): ElysiaMappedError | undefined {
+	// Query/body coercion decodes inbound values; a value matching no union member
+	// throws this instead of Elysia's VALIDATION error, so it is the same client error.
+	if (error instanceof TransformDecodeCheckError) return { status: 400, code: "validation.invalid_request" };
+
 	if (!isRecord(error)) return undefined;
 
 	const code = error.code;

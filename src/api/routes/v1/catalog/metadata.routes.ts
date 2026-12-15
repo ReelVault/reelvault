@@ -76,14 +76,15 @@ const TITLE_INCLUDE_NAMES: ReadonlySet<string> = new Set(METADATA_INCLUDES);
 const METADATA_LIST_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "actions", "images", "genres", "rating"]);
 
 /**
- * `GET /:metadataId` query: `fields` plus `include` with at most 12 names. The
- * names themselves are checked by the handler against `METADATA_INCLUDES`, so an
- * unknown one answers `validation.invalid_include` instead of a schema error.
+ * `GET /:metadataId` query: `fields` plus `include` with at most as many names as
+ * `METADATA_INCLUDES` declares. The names themselves are checked by the handler
+ * against `METADATA_INCLUDES`, so an unknown one answers
+ * `validation.invalid_include` instead of a schema error.
  */
 const MetadataByIdQuerySchema = t.Composite([
 	FieldsSchema,
 	t.Object({
-		include: includeFieldSchema(12, 791),
+		include: includeFieldSchema(METADATA_INCLUDES.length),
 	}),
 ]);
 

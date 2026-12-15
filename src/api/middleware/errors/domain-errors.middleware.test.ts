@@ -131,6 +131,19 @@ test("an uploaded file of the wrong type is a client validation error, not a ser
 	expect(await res.json()).toMatchObject({ statusCode: 400, code: "validation.invalid_request" });
 });
 
+test("a query value matching no union member is a client validation error, not a server error", async () => {
+	const app = new Elysia().use(domainErrorsMiddleware).get("/echo", ({ query }) => query, {
+		query: t.Object({
+			include: t.Optional(t.Union([t.String({ maxLength: 3 }), t.Array(t.String({ maxLength: 3 }), { maxItems: 1 })])),
+		}),
+	});
+
+	const res = await app.handle(new Request("http://localhost/echo?include=toolongname"));
+
+	expect(res.status).toBe(400);
+	expect(await res.json()).toMatchObject({ statusCode: 400, code: "validation.invalid_request" });
+});
+
 test("an invalid body returns a problem document with a pointer to the failing field", async () => {
 	const app = new Elysia().use(domainErrorsMiddleware).post("/echo", ({ body }) => body, {
 		body: t.Object({ name: t.String() }),

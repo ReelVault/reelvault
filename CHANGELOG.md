@@ -150,6 +150,9 @@
 
 ### Fixes
 
+- **Editing a collection with a field projection returns the projected collection instead of failing** — `PATCH /collections/:id?fields=…` now answers through the projected response model like the list and detail reads, so a client asking only for some fields gets those fields instead of a validation failure.
+- **Title reads accept all sixteen include fragments** — the by-id include cap now comes from the shared include list instead of a stale hand-tuned limit of 12, and an over-limit or malformed query decode answers `400 validation.invalid_request` instead of a 500.
+- **A corrupted lockfile cannot point cleanup or rollback outside the plugins folder** — `previous.backupDirectory` must be a plain basename inside the plugins root just like `directory`, and every install/rollback/cleanup path resolves it through the confined resolver.
 - **The install-all preview reports the API contract, not the release version** — `apiContractVersion` in the update plan now carries the contract version (`X.Y.0`) instead of the server's patch release, matching what clients compare against.
 - **The 1.6 details view no longer leaks the 1.7 preferred media file** — the compatibility mapping strips `preferredMediaFileId` from season episodes just like `resumePositionSeconds`, so 1.6 responses keep their frozen shape while current reads carry both fields.
 - **A tampered plugin package is refused at load instead of having its recorded hash rewritten** — plugin integrity is recorded at install and verified on every load and boot; a mismatch fails the plugin with `plugin.integrity_mismatch` (and reports `integrityOk: false`) without changing `plugins.lock.json`, while packages without a recorded hash still load as before.

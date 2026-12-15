@@ -11,7 +11,7 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
-import { FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { CollectionIdParams } from "@/api/schemas/common/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { collectionActions } from "@/services/auth/permissions/resource-actions.service";
@@ -98,7 +98,10 @@ export const collectionRoutes = createCatalogResourceRoutes({
 			body: UpdateCollectionSchema,
 			query: FieldsSchema,
 			// Unsafe: Elysia's schema resolution collapses the SDK's map-built provider entity-type union to never.
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: t.Unsafe<CollectionWithRelations>(CollectionWithRelationsSchema) },
+			response: {
+				...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
+				200: t.Unsafe<CollectionWithRelations>(projectedResponseSchema(CollectionWithRelationsSchema)),
+			},
 			detail: {
 				operationId: "updateCollection",
 				summary: "Update a collection's display name or ordering mode",

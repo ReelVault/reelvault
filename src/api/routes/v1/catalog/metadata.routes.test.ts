@@ -1209,6 +1209,68 @@ test("a single title leaves crew, rating and collections out unless they are ask
 	expect(body).not.toHaveProperty("collections");
 });
 
+test("a single title accepts every include name the contract declares", async () => {
+	signIn();
+	await seedTitleRelations();
+	await insertMetadata(client(), { id: "show-2", stableKey: "show-2", title: "Other Show", type: "tv_show", releaseDate: "2026-01-01" });
+	await client().insert(schema.metadataGenres).values({ metadataId: "show-2", genreId: "genre-drama" });
+
+	const response = await app.handle(
+		titleRequest(
+			"include=state,actions,images,genres,companies,keywords,cast,crew,collection,collections,rating,seasons,mediaFiles,similar,externalIds,configuration",
+		),
+	);
+	const body = (await response.json()) as {
+		id: string;
+		state?: { status: string };
+		actions?: { play: { allowed: boolean } };
+		images?: Array<{ imageType: string }>;
+		genres?: Array<{ name: string }>;
+		companies?: Array<{ name: string }>;
+		keywords?: Array<{ name: string }>;
+		cast?: Array<{ role: string }>;
+		crew?: unknown[];
+		collection?: { id: string } | null;
+		collections?: Array<{ id: string }>;
+		rating?: { avgScore: number };
+		seasons?: { data: Array<{ id: string }> };
+		mediaFiles?: { data: Array<{ id: string }> };
+		similar?: { data: Array<{ id: string }> };
+		externalIds?: Array<{ externalId: string }>;
+	};
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe("show-1");
+	expect(body.state?.status).toBe("unwatched");
+	expect(body.actions?.play).toEqual({ allowed: true });
+	expect(body.images?.map((image) => image.imageType)).toEqual(["poster"]);
+	expect(body.genres?.map((genre) => genre.name)).toEqual(["Drama"]);
+	expect(body.companies?.map((company) => company.name)).toEqual(["Studio"]);
+	expect(body.keywords?.map((keyword) => keyword.name)).toEqual(["reunion"]);
+	expect(body.cast?.map((credit) => credit.role)).toEqual(["Lead"]);
+	expect(body.crew).toEqual([]);
+	expect(body.collection?.id).toBe("collection-saga");
+	expect(body.collections?.map((collection) => collection.id)).toEqual(["collection-saga"]);
+	expect(body.rating?.avgScore).toBe(0);
+	expect(body.seasons?.data.map((season) => season.id)).toEqual(["season-1"]);
+	expect(body.mediaFiles?.data).toHaveLength(6);
+	expect(body.similar?.data.map((row) => row.id)).toEqual(["show-2"]);
+	expect(body.externalIds?.map((provider) => provider.externalId)).toEqual(["42"]);
+});
+
+test("a single title refuses a seventeenth include name", async () => {
+	signIn();
+
+	const response = await app.handle(
+		titleRequest(
+			"include=state,actions,images,genres,companies,keywords,cast,crew,collection,collections,rating,seasons,mediaFiles,similar,externalIds,configuration,secrets",
+		),
+	);
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
+});
+
 test("the metadata list carries the rating when include=rating asks for it", async () => {
 	signIn();
 

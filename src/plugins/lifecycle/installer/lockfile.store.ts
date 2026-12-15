@@ -139,9 +139,39 @@ export class PluginLockfileStore {
 		return directory;
 	}
 
+	/**
+	 * The rollback point of an upgrade, resolved inside the plugins root. The
+	 * backup directory is recorded as a plain basename, like an installed
+	 * directory; anything else in a lockfile record is refused instead of being
+	 * joined into a rename or removal outside the plugins directory.
+	 */
+	resolveBackupDirectory(pluginId: string, backupDirectory: string): string {
+		if (!isSafeDirectoryBasename(backupDirectory)) {
+			throw new DomainError("validation", `Plugin ${pluginId} has an unsafe ${LOCKFILE_NAME} backup directory entry`, {
+				code: "plugin.lockfile_entry_unsafe",
+				params: { plugin: pluginId },
+			});
+		}
+
+		const pluginsDirectory = resolve(this.pluginsDirectory);
+		const directory = resolve(pluginsDirectory, backupDirectory);
+		if (dirname(directory) !== pluginsDirectory)
+			throw new DomainError("validation", `Plugin ${pluginId} backup directory escapes the plugins directory`, {
+				code: "plugin.directory_escape",
+				params: { plugin: pluginId },
+			});
+
+		return directory;
+	}
+
 	private lockfilePath(): string {
 		return join(resolve(this.pluginsDirectory), LOCKFILE_NAME);
 	}
+}
+
+/** A plain directory name inside the plugins root: not a path, not `.` or `..` (which resolve to the root or its parent). */
+function isSafeDirectoryBasename(value: string): boolean {
+	return value.length > 0 && value !== "." && value !== ".." && basename(value) === value;
 }
 
 function isPluginLockfile(value: unknown): value is PluginLockfile {
@@ -170,5 +200,7 @@ function isInstallFields(value: Record<string, unknown>): boolean {
 }
 
 function isPreviousInstall(value: unknown): value is PluginPreviousInstall {
-	return isRecord(value) && isNonEmptyString(value.backupDirectory) && isInstallFields(value);
+	return (
+		isRecord(value) && isNonEmptyString(value.backupDirectory) && isSafeDirectoryBasename(value.backupDirectory) && isInstallFields(value)
+	);
 }

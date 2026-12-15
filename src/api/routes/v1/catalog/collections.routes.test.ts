@@ -164,6 +164,15 @@ test("an admin renames a collection through the top-level patch", async () => {
 	expect(await response.json()).toMatchObject({ id: "collection-1", name: "Renamed" });
 });
 
+test("an admin renames a collection and receives only the fields the projection names", async () => {
+	await signInAdmin();
+
+	const response = await app.handle(adminRequest("/collections/collection-1?fields=id", "PATCH", { name: "Renamed" }));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ id: "collection-1" });
+});
+
 test("an admin persists a manual order through the top-level put", async () => {
 	await signInAdmin();
 
