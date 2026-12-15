@@ -79,8 +79,12 @@ function buildMetadataCapability(scope: PluginScopeApi): PluginHost["metadata"] 
  * context: the host only reads the profile bound to that request and refuses
  * any other profile id, even when the plugin declares the capability.
  */
-function buildHistoryCapability(pluginId: string, scope: PluginScopeApi): PluginHost["history"] {
-	if (!scope.hasCapability("historyRead")) return undefined;
+function buildHistoryCapability(
+	pluginId: string,
+	scope: PluginScopeApi,
+	declaredCapabilities: readonly PluginCapabilityName[],
+): PluginHost["history"] {
+	if (!declaredCapabilities.includes("historyRead")) return undefined;
 
 	return {
 		read: async (options) => withCapability(scope, "historyRead", () => pluginHistoryService.read(pluginId, options)),
@@ -88,14 +92,18 @@ function buildHistoryCapability(pluginId: string, scope: PluginScopeApi): Plugin
 	};
 }
 
-function buildMetadataWriteCapability(pluginId: string, scope: PluginScopeApi): PluginHost["metadataWrite"] {
-	if (!scope.hasCapability("metadataWrite")) return undefined;
+function buildMetadataWriteCapability(
+	pluginId: string,
+	scope: PluginScopeApi,
+	declaredCapabilities: readonly PluginCapabilityName[],
+): PluginHost["metadataWrite"] {
+	if (!declaredCapabilities.includes("metadataWrite")) return undefined;
 
-	pluginWriteBus.register(pluginId, ["metadataWrite"]);
-	const gate = () => {
-		scope.useCapability("metadataWrite");
-		pluginWriteBus.assertActive(pluginId, "metadataWrite");
-	};
+	if (scope.hasCapability("metadataWrite")) pluginWriteBus.register(pluginId, ["metadataWrite"]);
+	const gate = () =>
+		withCapability(scope, "metadataWrite", () => {
+			pluginWriteBus.assertActive(pluginId, "metadataWrite");
+		});
 
 	return {
 		update: async (metadataId, patch) => {
@@ -118,14 +126,18 @@ function buildMetadataWriteCapability(pluginId: string, scope: PluginScopeApi): 
 	};
 }
 
-function buildMediaWriteCapability(pluginId: string, scope: PluginScopeApi): PluginHost["mediaWrite"] {
-	if (!scope.hasCapability("mediaWrite")) return undefined;
+function buildMediaWriteCapability(
+	pluginId: string,
+	scope: PluginScopeApi,
+	declaredCapabilities: readonly PluginCapabilityName[],
+): PluginHost["mediaWrite"] {
+	if (!declaredCapabilities.includes("mediaWrite")) return undefined;
 
-	pluginWriteBus.register(pluginId, ["mediaWrite"]);
-	const gate = () => {
-		scope.useCapability("mediaWrite");
-		pluginWriteBus.assertActive(pluginId, "mediaWrite");
-	};
+	if (scope.hasCapability("mediaWrite")) pluginWriteBus.register(pluginId, ["mediaWrite"]);
+	const gate = () =>
+		withCapability(scope, "mediaWrite", () => {
+			pluginWriteBus.assertActive(pluginId, "mediaWrite");
+		});
 
 	return {
 		move: async (mediaFileId, targetDirectory) => {
@@ -342,8 +354,12 @@ function buildOperationsCapability(pluginId: string, scope: PluginScopeApi): Plu
  * during setup; the host validates its flows and claims, owns the session, and the
  * provider bus drops every registration when the plugin unloads.
  */
-function buildAuthProvidersCapability(pluginId: string, scope: PluginScopeApi): PluginHost["authProviders"] {
-	if (!scope.hasCapability("authProvider")) return undefined;
+function buildAuthProvidersCapability(
+	pluginId: string,
+	scope: PluginScopeApi,
+	declaredCapabilities: readonly PluginCapabilityName[],
+): PluginHost["authProviders"] {
+	if (!declaredCapabilities.includes("authProvider")) return undefined;
 
 	return {
 		register: (provider) =>
@@ -366,8 +382,12 @@ const DEFAULT_PLAYBACK_ALLOW: PluginPlaybackAuthorizationResult = Object.freeze(
  * call time and runs it through the capability gate. Registering `playback` itself
  * would let a replacement skip the gate, and a copy would ignore the replacement.
  */
-function buildPlaybackCapability(pluginId: string, scope: PluginScopeApi): PluginHost["playback"] {
-	if (!scope.hasCapability("playbackAuthorize")) return undefined;
+function buildPlaybackCapability(
+	pluginId: string,
+	scope: PluginScopeApi,
+	declaredCapabilities: readonly PluginCapabilityName[],
+): PluginHost["playback"] {
+	if (!declaredCapabilities.includes("playbackAuthorize")) return undefined;
 
 	const defaultAuthorize: PluginPlaybackAuthorization["authorize"] = () =>
 		withCapability(scope, "playbackAuthorize", () => Promise.resolve({ allowed: true }));
@@ -382,19 +402,21 @@ function buildPlaybackCapability(pluginId: string, scope: PluginScopeApi): Plugi
 			}),
 	};
 
-	const delegate: ErasedPluginPlaybackAuthorization = {
-		authorize: (context) =>
-			withCapability(scope, "playbackAuthorize", () => {
-				// Untouched default: skip the slot gate and the promise; the delegate gate
-				// above has already run, and the plain frozen result lets the bus skip
-				// its timer race. A replaced authorizer keeps the full path below.
-				if (playback.authorize === defaultAuthorize) return DEFAULT_PLAYBACK_ALLOW;
+	if (scope.hasCapability("playbackAuthorize")) {
+		const delegate: ErasedPluginPlaybackAuthorization = {
+			authorize: (context) =>
+				withCapability(scope, "playbackAuthorize", () => {
+					// Untouched default: skip the slot gate and the promise; the delegate gate
+					// above has already run, and the plain frozen result lets the bus skip
+					// its timer race. A replaced authorizer keeps the full path below.
+					if (playback.authorize === defaultAuthorize) return DEFAULT_PLAYBACK_ALLOW;
 
-				return playback.authorize(context);
-			}),
-		terminate: (sessionId, reason) => playback.terminate(sessionId, reason),
-	};
-	scope.registerPlaybackAuthorization(pluginId, delegate);
+					return playback.authorize(context);
+				}),
+			terminate: (sessionId, reason) => playback.terminate(sessionId, reason),
+		};
+		scope.registerPlaybackAuthorization(pluginId, delegate);
+	}
 
 	return playback;
 }
@@ -482,10 +504,10 @@ export function createPluginHost(
 		logger,
 		config,
 		media: buildMediaCapability(scope),
-		mediaWrite: buildMediaWriteCapability(pluginId, scope),
+		mediaWrite: buildMediaWriteCapability(pluginId, scope, manifest.capabilities),
 		metadata: buildMetadataCapability(scope),
-		metadataWrite: buildMetadataWriteCapability(pluginId, scope),
-		history: buildHistoryCapability(pluginId, scope),
+		metadataWrite: buildMetadataWriteCapability(pluginId, scope, manifest.capabilities),
+		history: buildHistoryCapability(pluginId, scope, manifest.capabilities),
 		artifacts: buildArtifactsCapability(pluginId, scope),
 		ffmpeg: buildFfmpegCapability(scope),
 		providers: buildProvidersCapability(scope),
@@ -501,8 +523,8 @@ export function createPluginHost(
 		hooks: buildHooksCapability(pluginId, scope),
 		operations: buildOperationsCapability(pluginId, scope),
 		access: buildAccessCapability(pluginId, scope),
-		authProviders: buildAuthProvidersCapability(pluginId, scope),
-		playback: buildPlaybackCapability(pluginId, scope),
+		authProviders: buildAuthProvidersCapability(pluginId, scope, manifest.capabilities),
+		playback: buildPlaybackCapability(pluginId, scope, manifest.capabilities),
 		notifications: buildNotificationsCapability(pluginId, scope),
 		notificationChannels: buildNotificationChannelsCapability(scope),
 		realtime: buildRealtimeCapability(pluginId, scope),

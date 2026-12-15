@@ -150,6 +150,7 @@
 
 ### Fixes
 
+- **A plugin with a partially granted manifest keeps its declared host capabilities** — a declared capability the administrator did not grant now answers `plugin.capability_not_granted` through its host methods instead of leaving the host slot missing, while the granted capabilities keep working.
 - **A 1.6 details view for a restricted profile keeps a full similar section** — the content ceiling now filters the ranked similar titles before the page limit instead of dropping blocked rows after reading the first 20, so a profile whose top similar titles are blocked receives the allowed titles behind them instead of a shortened or empty section.
 - **A plugin UI entry must stay inside the plugin's UI directory** — `ui.entry` is validated as a confined relative path (no absolute paths, traversal or encoded dot segments, backslashes or controls) because the web UI turns it into a same-origin asset URL; the asset route remains the second layer.
 - **Plugin markers enforce the SDK's type, range and ownership rules** — a negative or non-finite marker position and an invalid marker type are refused with `plugin.marker_invalid` before any write, and caller-supplied `source`/`pluginId` are replaced with the host-owned plugin identity instead of being stored; notification reserved-type checks and the 24-hour job timeout cap now read the shared SDK vocabulary.

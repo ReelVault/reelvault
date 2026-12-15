@@ -494,10 +494,11 @@ describe("discovery read host capabilities", () => {
 	});
 
 	test("history is absent without historyRead and each method uses that capability", async () => {
-		expect(host.history).toBeUndefined();
+		const undeclaredHost = makeHost(scope, { apiVersion: 2, capabilities: ["storage"] });
+		expect(undeclaredHost.history).toBeUndefined();
 
 		scope.declareCapability("historyRead");
-		const historyHost = makeHost(scope);
+		const historyHost = makeHost(scope, { apiVersion: 2, capabilities: ["storage", "historyRead"] });
 		const history = historyHost.history;
 		if (!history) throw new Error("history capability was not created");
 
@@ -588,14 +589,15 @@ describe("plugin write host capabilities", () => {
 	useHostFixtures();
 
 	test("write slots are absent when the manifest does not declare them", () => {
-		expect(Object.keys(host.metadataWrite ?? {})).toEqual([]);
-		expect(Object.keys(host.mediaWrite ?? {})).toEqual([]);
+		const undeclaredHost = makeHost(scope, { apiVersion: 2, capabilities: [] });
+		expect(Object.keys(undeclaredHost.metadataWrite ?? {})).toEqual([]);
+		expect(Object.keys(undeclaredHost.mediaWrite ?? {})).toEqual([]);
 	});
 
 	test("declared write capabilities expose their host methods", () => {
 		scope.declareCapability("metadataWrite");
 		scope.declareCapability("mediaWrite");
-		const writeHost = makeHost(scope);
+		const writeHost = makeHost(scope, { apiVersion: 2, capabilities: ["metadataWrite", "mediaWrite"] });
 
 		expect(Object.keys(writeHost.metadataWrite ?? {})).toEqual(["update", "setUserRating", "setTags", "setWatched"]);
 		expect(Object.keys(writeHost.mediaWrite ?? {})).toEqual(["move", "rename", "delete"]);
@@ -604,7 +606,7 @@ describe("plugin write host capabilities", () => {
 	test("disabling a plugin unregisters its write slots", async () => {
 		scope.declareCapability("metadataWrite");
 		scope.declareCapability("mediaWrite");
-		const writeHost = makeHost(scope);
+		const writeHost = makeHost(scope, { apiVersion: 2, capabilities: ["metadataWrite", "mediaWrite"] });
 		pluginWriteBus.offPlugin("org.reelvault.hosted");
 
 		await expect(writeHost.metadataWrite?.setTags("meta-1", ["tag"])).rejects.toMatchObject({
@@ -622,13 +624,14 @@ describe("plugin auth provider host capability", () => {
 	afterEach(() => pluginAuthProviderBus.offPlugin("org.reelvault.hosted"));
 
 	test("the auth slot is absent when the manifest does not declare authProvider", () => {
-		expect(host.authProviders).toBeUndefined();
+		const undeclaredHost = makeHost(scope, { apiVersion: 2, capabilities: [] });
+		expect(undeclaredHost.authProviders).toBeUndefined();
 		expect(pluginAuthProviderBus.list()).toEqual([]);
 	});
 
 	test("a declared slot registers a provider under the plugin id after gating the capability", async () => {
 		scope.declareCapability("authProvider");
-		const declaredHost = makeHost(scope);
+		const declaredHost = makeHost(scope, { apiVersion: 2, capabilities: ["authProvider"] });
 
 		await declaredHost.authProviders?.register({
 			id: "ldap",
@@ -645,13 +648,14 @@ describe("plugin playback host capability", () => {
 	useHostFixtures();
 
 	test("the playback slot is absent when the plugin does not declare playbackAuthorize", () => {
-		expect(host.playback).toBeUndefined();
+		const undeclaredHost = makeHost(scope, { apiVersion: 2, capabilities: [] });
+		expect(undeclaredHost.playback).toBeUndefined();
 		expect(scope.playbackAuthorizations).toEqual([]);
 	});
 
 	test("the declared playback slot defaults to allow and is registered for its plugin", async () => {
 		scope.declarePlaybackCapability();
-		authorizedHost = makeHost(scope);
+		authorizedHost = makeHost(scope, { apiVersion: 2, capabilities: ["playbackAuthorize"] });
 		const context = { sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" };
 
 		await expect(authorizedHost.playback?.authorize(context)).resolves.toEqual({ allowed: true });
@@ -738,6 +742,108 @@ describe("plugin playback host capability", () => {
 			["missing", "plugin-terminate"],
 		]);
 		expect(scope.used).toEqual(["playbackAuthorize", "playbackAuthorize"]);
+	});
+});
+
+describe("partial capability grants", () => {
+	useHostFixtures();
+
+	const declaredCapabilities: PluginCapabilityName[] = [
+		"storage",
+		"mediaWrite",
+		"metadataWrite",
+		"historyRead",
+		"authProvider",
+		"playbackAuthorize",
+	];
+
+	function makeGrantedHost(granted: readonly PluginCapabilityName[]): PluginHost {
+		const realScope = new PluginScope();
+		realScope.bindPluginId("org.reelvault.hosted");
+		realScope.setDeclaredCapabilities(declaredCapabilities);
+		realScope.setGrant(granted, false);
+
+		return createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope, {
+			apiVersion: 2,
+			capabilities: declaredCapabilities,
+		});
+	}
+
+	test("a declared slot omitted from the grant refuses its methods with capability_not_granted", async () => {
+		const partialHost = makeGrantedHost(["storage"]);
+
+		const mediaWrite = partialHost.mediaWrite;
+		if (!mediaWrite) throw new Error("mediaWrite slot is missing");
+		await expect(mediaWrite.move("file-1", "/target")).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.capability_not_granted",
+			params: { capability: "mediaWrite" },
+		});
+
+		const metadataWrite = partialHost.metadataWrite;
+		if (!metadataWrite) throw new Error("metadataWrite slot is missing");
+		await expect(metadataWrite.setTags("meta-1", ["tag"])).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.capability_not_granted",
+			params: { capability: "metadataWrite" },
+		});
+
+		const history = partialHost.history;
+		if (!history) throw new Error("history slot is missing");
+		await expect(history.read({ profileId: "profile-1" })).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.capability_not_granted",
+			params: { capability: "historyRead" },
+		});
+
+		const authProviders = partialHost.authProviders;
+		if (!authProviders) throw new Error("authProviders slot is missing");
+		expect(() => authProviders.register({ id: "ldap", displayName: "LDAP", authenticate: async () => null })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.capability_not_granted",
+				params: { capability: "authProvider" },
+			}),
+		);
+
+		const playback = partialHost.playback;
+		if (!playback) throw new Error("playback slot is missing");
+		const context = { sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" };
+		expect(() => playback.authorize(context)).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.capability_not_granted",
+				params: { capability: "playbackAuthorize" },
+			}),
+		);
+		expect(() => playback.terminate("s1")).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.capability_not_granted",
+				params: { capability: "playbackAuthorize" },
+			}),
+		);
+
+		expect(() => pluginWriteBus.assertActive("org.reelvault.hosted", "mediaWrite")).toThrow(
+			expect.objectContaining({ category: "forbidden", code: "plugin.write_unavailable" }),
+		);
+		expect(() => pluginWriteBus.assertActive("org.reelvault.hosted", "metadataWrite")).toThrow(
+			expect.objectContaining({ category: "forbidden", code: "plugin.write_unavailable" }),
+		);
+		await expect(pluginPlaybackBus.authorize(context)).resolves.toBeUndefined();
+	});
+
+	test("granted capabilities remain usable when the grant is a subset of the manifest", async () => {
+		const partialHost = makeGrantedHost(["storage", "playbackAuthorize"]);
+
+		await partialHost.storage.set("settings", { theme: "dark" });
+		await expect(partialHost.storage.get("settings")).resolves.toEqual({ theme: "dark" });
+
+		const playback = partialHost.playback;
+		if (!playback) throw new Error("playback slot is missing");
+		await expect(playback.authorize({ sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" })).resolves.toEqual(
+			{ allowed: true },
+		);
 	});
 });
 
