@@ -15,6 +15,7 @@
 		"dev": "NODE_ENV=development bun --watch src/index.ts",
 		"start": "bun src/index.ts",
 		"format": "biome check --write",
+		"openapi:generate": "bun scripts/generate-openapi-spec.script.ts",
 		"lint": "bun scripts/lint/lint.script.ts",
 		"test": "bun scripts/test-memory-guard.script.ts --parallel --timeout=15000",
 		"coverage": "bun scripts/coverage-check.script.ts",

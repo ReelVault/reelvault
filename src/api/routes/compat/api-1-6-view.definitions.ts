@@ -17,7 +17,7 @@ import { getApi16PlaybackView } from "@/services/compat/api-1-6-playback-view.re
 import { API_1_6_PLAYBACK_VIEW_SECTIONS, type Api16PlaybackViewQuery } from "@/services/compat/api-1-6-playback-view.schema";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
-import { assertMediaFileVisibleToProfile, assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
+import { assertMediaFileAllowedForProfile, assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
 import { isRecord } from "@/utils/types/type.utils";
 import { type Composed, type Dispatch, enc, jsonOf, NO_BYTES, param, type RequestParts, targetRequest } from "./api-1-6.utils";
 import { composeBootstrap } from "./api-1-6-bootstrap.utils";
@@ -129,12 +129,13 @@ async function composePlaybackView(request: Request, parts: RequestParts, _dispa
 		request,
 		set,
 		async () => {
-			await assertMediaFileVisibleToProfile(profile?.id, mediaFileId);
+			const policy = await resolveProfilePolicy(profile?.id);
+			if (profile) await assertMediaFileAllowedForProfile(profile.id, mediaFileId, policy);
 
 			return await getApi16PlaybackView(
 				mediaFileId,
 				profile?.id,
-				toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+				toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy),
 				include,
 			);
 		},

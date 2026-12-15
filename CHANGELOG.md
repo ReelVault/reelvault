@@ -150,6 +150,8 @@
 
 ### Fixes
 
+- **1.6 clients can again confirm update installs, rollbacks and database restores** — a request that carries the preview's `confirmToken` without `dryRun` now runs the action instead of returning a new preview, so the released 1.6 app and web page can complete those maintenance actions on a 1.7 server.
+- **The 1.6 playback view applies the profile's playback and download blocks to its actions** — `include=actions` now reports `profile.playback_blocked` and `profile.downloads_blocked` like execution and the title details view do, instead of offering actions the profile cannot perform.
 - **A plugin with a partially granted manifest keeps its declared host capabilities** — a declared capability the administrator did not grant now answers `plugin.capability_not_granted` through its host methods instead of leaving the host slot missing, while the granted capabilities keep working.
 - **A 1.6 details view for a restricted profile keeps a full similar section** — the content ceiling now filters the ranked similar titles before the page limit instead of dropping blocked rows after reading the first 20, so a profile whose top similar titles are blocked receives the allowed titles behind them instead of a shortened or empty section.
 - **A plugin UI entry must stay inside the plugin's UI directory** — `ui.entry` is validated as a confined relative path (no absolute paths, traversal or encoded dot segments, backslashes or controls) because the web UI turns it into a same-origin asset URL; the asset route remains the second layer.

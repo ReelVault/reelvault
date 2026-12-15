@@ -60798,7 +60798,7 @@
         ],
         "operationId": "listMediaFiles",
         "summary": "List media files",
-        "description": "Retrieve a paginated list of media files with extensive filtering by library, metadata, and technical properties. Each row is the media file row by default; `fields` projects the row, and `include` adds its video, audio and subtitle tracks (`streams`), its generated artifacts (`artifacts`), its container chapters (`chapters`), the active profile's title state (`state`), the actions the caller may run (`actions`) or, for administrators, the file's server path (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
+        "description": "Retrieve a paginated list of media files with extensive filtering by library, metadata, and technical properties. `q` and `fileName` match a substring of the file name, path, id, edition, quality tag or source (case-insensitive for ASCII; wildcards are literal). Each row is the media file row by default; `fields` projects the row, and `include` adds its video, audio and subtitle tracks (`streams`), its generated artifacts (`artifacts`), its container chapters (`chapters`), the active profile's title state (`state`), the actions the caller may run (`actions`) or, for administrators, the file's server path (`configuration`). An unknown include value answers 400 `validation.invalid_include`.",
         "parameters": [
           {
             "name": "page",
@@ -96331,7 +96331,7 @@
         ],
         "operationId": "restoreAdminDatabase",
         "summary": "Restore from an existing backup",
-        "description": "Restore from an existing backup. The default dry run validates the backup and reports what a restore would change without touching the live database — manifest status, row counts, migration direction, active streams, disk space and the library path remap plan — and issues a single-use `confirmToken` bound to the backup and options. `dryRun: false` with that token queues the restore (202). Refuses an invalid manifest, a newer schema or an invalid mapping with a stable error code; a missing, expired or stale token is refused with 409. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a newer schema is refused rather than downgraded. An optional `pathRemap` array rewrites library and media paths in the staged copy only. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
+        "description": "Restore from an existing backup. The default dry run validates the backup and reports what a restore would change without touching the live database — manifest status, row counts, migration direction, active streams, disk space and the library path remap plan — and issues a single-use `confirmToken` bound to the backup and options. `dryRun: false` with that token queues the restore (202); a 1.6 client sending that token without `dryRun` queues it too. Refuses an invalid manifest, a newer schema or an invalid mapping with a stable error code; a missing, expired or stale token is refused with 409. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a newer schema is refused rather than downgraded. An optional `pathRemap` array rewrites library and media paths in the staged copy only. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
         "requestBody": {
           "required": true,
           "content": {
@@ -96374,7 +96374,7 @@
                     "type": "string"
                   },
                   "dryRun": {
-                    "description": "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore.",
+                    "description": "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore. A token sent without this field (a 1.6 client) also restores.",
                     "type": "boolean"
                   }
                 }
@@ -96419,7 +96419,7 @@
                     "type": "string"
                   },
                   "dryRun": {
-                    "description": "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore.",
+                    "description": "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore. A token sent without this field (a 1.6 client) also restores.",
                     "type": "boolean"
                   }
                 }
@@ -96464,7 +96464,7 @@
                     "type": "string"
                   },
                   "dryRun": {
-                    "description": "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore.",
+                    "description": "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore. A token sent without this field (a 1.6 client) also restores.",
                     "type": "boolean"
                   }
                 }
@@ -103290,7 +103290,7 @@
         ],
         "operationId": "installUpdate",
         "summary": "Install an update",
-        "description": "Install the latest release of the server, the web UI or both (`target: all`). The default dry run validates the install and returns its plan with a single-use `confirmToken`; `dryRun: false` with that token downloads, verifies (SHA256) and installs, then restarts the server when it is part of the install. Archive installs only; a missing, expired or stale token is refused with a stable code.",
+        "description": "Install the latest release of the server, the web UI or both (`target: all`). The default dry run validates the install and returns its plan with a single-use `confirmToken`; `dryRun: false` with that token downloads, verifies (SHA256) and installs, then restarts the server when it is part of the install. A 1.6 client sending that token without `dryRun` installs too. Archive installs only; a missing, expired or stale token is refused with a stable code.",
         "requestBody": {
           "required": true,
           "content": {
@@ -103317,7 +103317,7 @@
                     "type": "string"
                   },
                   "dryRun": {
-                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it.",
+                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it. A token sent without this field (a 1.6 client) also runs it.",
                     "type": "boolean"
                   }
                 }
@@ -103346,7 +103346,7 @@
                     "type": "string"
                   },
                   "dryRun": {
-                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it.",
+                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it. A token sent without this field (a 1.6 client) also runs it.",
                     "type": "boolean"
                   }
                 }
@@ -103375,7 +103375,7 @@
                     "type": "string"
                   },
                   "dryRun": {
-                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it.",
+                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it. A token sent without this field (a 1.6 client) also runs it.",
                     "type": "boolean"
                   }
                 }
@@ -103522,7 +103522,7 @@
         ],
         "operationId": "rollbackUpdate",
         "summary": "Roll an update back",
-        "description": "Restore the chosen component from its previous-version backup (server rollback restarts, web rollback is live immediately). The default dry run validates the rollback and returns its plan with a single-use `confirmToken`; `dryRun: false` with that token performs it. A missing, expired or stale token is refused with a stable code.",
+        "description": "Restore the chosen component from its previous-version backup (server rollback restarts, web rollback is live immediately). The default dry run validates the rollback and returns its plan with a single-use `confirmToken`; `dryRun: false` with that token performs it. A 1.6 client sending that token without `dryRun` performs it too. A missing, expired or stale token is refused with a stable code.",
         "requestBody": {
           "required": true,
           "content": {
@@ -103548,7 +103548,7 @@
                     "type": "string"
                   },
                   "dryRun": {
-                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it.",
+                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it. A token sent without this field (a 1.6 client) also runs it.",
                     "type": "boolean"
                   }
                 }
@@ -103576,7 +103576,7 @@
                     "type": "string"
                   },
                   "dryRun": {
-                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it.",
+                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it. A token sent without this field (a 1.6 client) also runs it.",
                     "type": "boolean"
                   }
                 }
@@ -103604,7 +103604,7 @@
                     "type": "string"
                   },
                   "dryRun": {
-                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it.",
+                    "description": "Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it. A token sent without this field (a 1.6 client) also runs it.",
                     "type": "boolean"
                   }
                 }

@@ -63,10 +63,16 @@ const restoreConfirmBody = t.Object({
 	confirmToken: t.Optional(t.String()),
 	dryRun: t.Optional(
 		t.Boolean({
-			description: "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore.",
+			description:
+				"Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore. A token sent without this field (a 1.6 client) also restores.",
 		}),
 	),
 });
+
+/** The 1.7 contract previews unless `dryRun: false`; a 1.6 apply sends its `confirmToken` with no `dryRun`. */
+function isRestorePreview(dryRun: boolean | undefined, confirmToken: string | undefined): boolean {
+	return dryRun === true || (dryRun === undefined && confirmToken === undefined);
+}
 
 const confirmedRestorePreviewSchema = t.Object({
 	...AdminDatabaseRestorePreviewSchema.properties,
@@ -194,7 +200,7 @@ export const adminDatabaseRoutes = adminShell()
 				force: body.force,
 				pathRemap: body.pathRemap,
 			});
-			if (body.dryRun !== false) {
+			if (isRestorePreview(body.dryRun, body.confirmToken)) {
 				const confirmation = issueConfirmation({
 					action: "database-restore",
 					actorUserId: user?.id ?? "",
@@ -251,7 +257,7 @@ export const adminDatabaseRoutes = adminShell()
 				operationId: "restoreAdminDatabase",
 				summary: "Restore from an existing backup",
 				description:
-					"Restore from an existing backup. The default dry run validates the backup and reports what a restore would change without touching the live database — manifest status, row counts, migration direction, active streams, disk space and the library path remap plan — and issues a single-use `confirmToken` bound to the backup and options. `dryRun: false` with that token queues the restore (202). Refuses an invalid manifest, a newer schema or an invalid mapping with a stable error code; a missing, expired or stale token is refused with 409. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a newer schema is refused rather than downgraded. An optional `pathRemap` array rewrites library and media paths in the staged copy only. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
+					"Restore from an existing backup. The default dry run validates the backup and reports what a restore would change without touching the live database — manifest status, row counts, migration direction, active streams, disk space and the library path remap plan — and issues a single-use `confirmToken` bound to the backup and options. `dryRun: false` with that token queues the restore (202); a 1.6 client sending that token without `dryRun` queues it too. Refuses an invalid manifest, a newer schema or an invalid mapping with a stable error code; a missing, expired or stale token is refused with 409. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a newer schema is refused rather than downgraded. An optional `pathRemap` array rewrites library and media paths in the staged copy only. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
 			},
 		},
 	)

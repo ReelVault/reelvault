@@ -26,7 +26,7 @@ const updateRoutesLogger = createLogger("AdminUpdateRoutes");
 const TargetBody = t.Object({ target: t.Union([t.Literal("server"), t.Literal("web")]) });
 const ActionBody = t.Object({ ...TargetBody.properties, force: t.Optional(t.Boolean()) });
 const DRY_RUN_DESCRIPTION =
-	"Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it.";
+	"Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it. A token sent without this field (a 1.6 client) also runs it.";
 const InstallBody = t.Object({
 	target: t.Union([t.Literal("server"), t.Literal("web"), t.Literal("all")], {
 		description: "`all` installs the server and the web UI together.",
@@ -43,6 +43,11 @@ const RollbackBody = t.Object({
 
 type UpdateAction = "update-install" | "update-rollback";
 type UpdateTarget = "server" | "web";
+
+/** The 1.7 contract previews unless `dryRun: false`; a 1.6 apply sends its `confirmToken` with no `dryRun`. */
+function isPreviewAction(dryRun: boolean | undefined, confirmToken: string | undefined): boolean {
+	return dryRun === true || (dryRun === undefined && confirmToken === undefined);
+}
 
 async function previewPlan(action: UpdateAction, target: UpdateTarget, force: boolean): Promise<UpdateActionPreview> {
 	if (action === "update-install") return await updateInstallService.previewInstall(target, force);
@@ -159,11 +164,12 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 		async ({ body, user, actor }) => {
 			const actorUserId = user?.id ?? "";
 			if (body.target === "all") {
-				if (body.dryRun !== false) return await previewInstallAllAction(body.force === true, actorUserId);
+				if (isPreviewAction(body.dryRun, body.confirmToken)) return await previewInstallAllAction(body.force === true, actorUserId);
 
 				return await confirmedInstallAll({ force: body.force, token: body.confirmToken, actorUserId, context: actor });
 			}
-			if (body.dryRun !== false) return await previewAction("update-install", body.target, body.force === true, actorUserId);
+			if (isPreviewAction(body.dryRun, body.confirmToken))
+				return await previewAction("update-install", body.target, body.force === true, actorUserId);
 
 			return await confirmedAction({
 				action: "update-install",
@@ -189,7 +195,7 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 				operationId: "installUpdate",
 				summary: "Install an update",
 				description:
-					"Install the latest release of the server, the web UI or both (`target: all`). The default dry run validates the install and returns its plan with a single-use `confirmToken`; `dryRun: false` with that token downloads, verifies (SHA256) and installs, then restarts the server when it is part of the install. Archive installs only; a missing, expired or stale token is refused with a stable code.",
+					"Install the latest release of the server, the web UI or both (`target: all`). The default dry run validates the install and returns its plan with a single-use `confirmToken`; `dryRun: false` with that token downloads, verifies (SHA256) and installs, then restarts the server when it is part of the install. A 1.6 client sending that token without `dryRun` installs too. Archive installs only; a missing, expired or stale token is refused with a stable code.",
 			},
 		},
 	)
@@ -197,7 +203,8 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 		"/rollback",
 		async ({ body, user, actor }) => {
 			const actorUserId = user?.id ?? "";
-			if (body.dryRun !== false) return await previewAction("update-rollback", body.target, body.force === true, actorUserId);
+			if (isPreviewAction(body.dryRun, body.confirmToken))
+				return await previewAction("update-rollback", body.target, body.force === true, actorUserId);
 
 			return await confirmedAction({
 				action: "update-rollback",
@@ -220,7 +227,7 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 				operationId: "rollbackUpdate",
 				summary: "Roll an update back",
 				description:
-					"Restore the chosen component from its previous-version backup (server rollback restarts, web rollback is live immediately). The default dry run validates the rollback and returns its plan with a single-use `confirmToken`; `dryRun: false` with that token performs it. A missing, expired or stale token is refused with a stable code.",
+					"Restore the chosen component from its previous-version backup (server rollback restarts, web rollback is live immediately). The default dry run validates the rollback and returns its plan with a single-use `confirmToken`; `dryRun: false` with that token performs it. A 1.6 client sending that token without `dryRun` performs it too. A missing, expired or stale token is refused with a stable code.",
 			},
 		},
 	)

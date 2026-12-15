@@ -7,12 +7,13 @@ import { apiRouter } from "@/api/routes/api.routes";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { Api16PlaybackViewResponseSchema } from "@/services/compat/api-1-6-playback-view.schema";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";
 import { PLAYBACK_VIEW_MOVIE_BODY, seedPlaybackViewMovie } from "../../../../tests/helpers/playback-view.fixture";
-import { insertMediaMarkers, updateMediaFileDuration } from "../../../../tests/helpers/rows.fixture";
+import { insertMediaMarkers, insertProfilePolicies, updateMediaFileDuration } from "../../../../tests/helpers/rows.fixture";
 import { useStreamRouteFixtures } from "../../../../tests/helpers/stream-route.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createLegacyApiRoutes } from "./api-1-6.routes";
@@ -202,6 +203,41 @@ test("the playback view carries saved progress and a subtitle delay when those s
 	expect(body.subtitles).toEqual([]);
 	expect(body.progress).toBeNull();
 	expect(body.subtitleDelayMs).toBe(-2_500);
+});
+
+/** Gives the test's active profile a policy with the given rule keys set to true. */
+async function blockActiveProfile(policyId: string, rules: Record<string, boolean>): Promise<void> {
+	await insertProfilePolicies(client(), { id: policyId, name: policyId, rules });
+	await client().update(schema.profiles).set({ policyId }).where(eq(schema.profiles.id, "profile-1"));
+	profilesRepository.invalidateCached("profile-1");
+}
+
+test("the playback view actions refuse playback and download for a profile whose policy blocks playback", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await blockActiveProfile("policy-playback-blocked", { "playback.block": true });
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-view-playback-blocked.mkv");
+
+	const response = await legacyView(mediaFileId, "?include=actions");
+	const body = (await response.json()) as { actions?: { play?: unknown; download?: unknown } };
+
+	expect(response.status).toBe(200);
+	expect(Value.Check(Api16PlaybackViewResponseSchema, body)).toBe(true);
+	expect(body.actions?.play).toEqual({ allowed: false, code: "profile.playback_blocked" });
+	expect(body.actions?.download).toEqual({ allowed: false, code: "profile.playback_blocked" });
+});
+
+test("the playback view actions refuse only downloads for a profile whose policy blocks downloads", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await blockActiveProfile("policy-downloads-blocked", { "downloads.block": true });
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-view-downloads-blocked.mkv");
+
+	const response = await legacyView(mediaFileId, "?include=actions");
+	const body = (await response.json()) as { actions?: { play?: unknown; download?: unknown } };
+
+	expect(response.status).toBe(200);
+	expect(Value.Check(Api16PlaybackViewResponseSchema, body)).toBe(true);
+	expect(body.actions?.play).toEqual({ allowed: true });
+	expect(body.actions?.download).toEqual({ allowed: false, code: "profile.downloads_blocked" });
 });
 
 test("the playback view refuses an unknown include section", async () => {

@@ -141,9 +141,10 @@ async function loadItemCards(profileId: string, page: readonly PlaylistItemRow[]
 
 /**
  * One page of a playlist's items in playlist order. `total` counts the visible items; `hiddenCount` counts the items
- * the profile's rating ceiling keeps out of the list. The caller must have verified the playlist belongs to the profile.
+ * the profile's rating ceiling keeps out of the list. Only the checked entry points below call it, after resolving the
+ * playlist under this profile.
  */
-export async function listPlaylistItemsForPlaylist(
+async function listPlaylistItemsForPlaylist(
 	profileId: string,
 	playlist: PlaylistRow,
 	query: PlaylistItemsQuery,
@@ -189,6 +190,14 @@ export async function listPlaylistItems(
 ): Promise<PlaylistItemsResponse> {
 	assertProfileId(profileId);
 	const playlist = await requireOwnedPlaylist(profileId, playlistId);
+
+	return await listPlaylistItemsForPlaylist(profileId, playlist, query);
+}
+
+/** One page of the active profile's default list; the default list is resolved under the profile, so it is owned. */
+export async function listDefaultPlaylistItems(profileId: string | undefined, query: PlaylistItemsQuery): Promise<PlaylistItemsResponse> {
+	assertProfileId(profileId);
+	const playlist = await playlistsRepository.ensureDefaultForProfile(profileId);
 
 	return await listPlaylistItemsForPlaylist(profileId, playlist, query);
 }
