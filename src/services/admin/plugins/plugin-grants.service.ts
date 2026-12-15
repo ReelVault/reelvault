@@ -110,7 +110,6 @@ export async function approvePluginGrant(
 
 /** Revokes consent and unloads the plugin so a running instance keeps no granted capabilities. */
 export async function revokePluginGrant(pluginId: string, context?: AdminAuditContext): Promise<PluginGrantView> {
-	// awaits: sequential — the before snapshot is read before consent is withdrawn
 	const [consent, before] = await Promise.all([pluginManager.getDeclaredConsent(pluginId), pluginGrantsService.findByPluginId(pluginId)]);
 	assertV2Consent(consent);
 	await pluginGrantsService.revoke(pluginId);
