@@ -55,6 +55,8 @@ the verdict.
 
 | 2026-12-15 | `src/repositories/workers/worker-jobs/claims.writer.batch.test.ts` (claim-batch UPDATE statement-count cases) | the helper monkey-patched `update` onto the proxied transaction client; the scoped proxy resolves the method from its target at call time, so the captured method called itself until the stack overflowed | test bug: the helper patched a property on a proxy instead of wrapping the client | the helper returns its own proxy that intercepts only `update` and delegates through the scoped client; every count and counter assertion unchanged |
 
+| 2026-12-15 | `src/services/playback/smart-play/smart-play.test.ts`, `src/services/playback/progress/playback-progress.aggregator.test.ts`, `src/services/playback/progress/playback-progress.service.test.ts`, `src/api/routes/v1/users/me.routes.test.ts` | the new optional SDK fields `resumePositionSeconds` (smart-play suggestions and progress statuses) added keys to exact expected objects and key lists; the compat 1.6 projection tests stayed unchanged | change detector (intended additive contract) | expected literals and key lists include the additive fields; no assertion loosened |
+
 ## Two-week window
 
 Started 2026-12-10. At the end: every row must carry a verdict, change-detector files are

@@ -63,6 +63,7 @@ const mediaFileColumns = {
 	movieId: schema.mediaFiles.movieId,
 	episodeId: schema.mediaFiles.episodeId,
 	isDefault: schema.mediaFiles.isDefault,
+	duration: schema.mediaFiles.duration,
 	updatedAt: schema.mediaFiles.updatedAt,
 };
 
@@ -78,7 +79,10 @@ const batchMetadataColumns = {
 	...metadataColumns,
 };
 
-type SmartPlayMediaFile = Pick<typeof schema.mediaFiles.$inferSelect, "id" | "movieId" | "episodeId" | "isDefault" | "updatedAt">;
+type SmartPlayMediaFile = Pick<
+	typeof schema.mediaFiles.$inferSelect,
+	"id" | "movieId" | "episodeId" | "isDefault" | "duration" | "updatedAt"
+>;
 type SmartPlayBatchMediaFile = SmartPlayMediaFile & { metadataId: string };
 type SmartPlayProgressRow = Pick<
 	typeof schema.playbackProgress.$inferSelect,

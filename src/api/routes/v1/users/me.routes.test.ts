@@ -801,6 +801,7 @@ test("GET /me/playback-progress projects the requested progress keys and answers
 	expect(await full.json()).toEqual({
 		status: "unwatched",
 		progress: null,
+		resumePositionSeconds: null,
 		completedEpisodes: 0,
 		totalEpisodes: 0,
 	});
@@ -853,15 +854,15 @@ test("GET /me/playback-progress answers only the core keys by default and adds t
 		episodeCounts: [withEpisodes.body.completedEpisodes, withEpisodes.body.totalEpisodes],
 	}).toEqual({
 		status: 200,
-		plainKeys: ["completedEpisodes", "progress", "status", "totalEpisodes"],
+		plainKeys: ["completedEpisodes", "progress", "resumePositionSeconds", "status", "totalEpisodes"],
 		plainStatus: "in_progress",
 		plainCounts: [0, 0],
-		fileKeys: ["completedEpisodes", "fileProgress", "progress", "status", "totalEpisodes"],
+		fileKeys: ["completedEpisodes", "fileProgress", "progress", "resumePositionSeconds", "status", "totalEpisodes"],
 		fileProgressOnlyKey: [fileId],
 		fileStatus: "in_progress",
 		filePosition: 400,
 		fileCounts: [0, 0],
-		episodeKeys: ["completedEpisodes", "episodes", "progress", "status", "totalEpisodes"],
+		episodeKeys: ["completedEpisodes", "episodes", "progress", "resumePositionSeconds", "status", "totalEpisodes"],
 		episodes: {},
 		episodeCounts: [0, 0],
 	});
@@ -909,6 +910,7 @@ test("GET /me/playback-progress answers no fileProgress for fields naming it wit
 					completed: false,
 					updatedAt: "2026-01-02T00:00:00.000Z",
 				}),
+				resumePositionSeconds: 400,
 			},
 		},
 	});

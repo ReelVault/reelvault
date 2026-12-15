@@ -41,8 +41,12 @@ export function buildRelationProjection(
 	return pickColumns(columns, new Set(relationFields), required);
 }
 
-export function buildMediaFileProjection(relationFields: string[] | undefined, relation: MediaFileRelation): typeof mediaFileColumns {
-	return buildRelationProjection(relationFields, mediaFileColumns, ["id", relation]);
+export function buildMediaFileProjection(
+	relationFields: string[] | undefined,
+	relation: MediaFileRelation,
+	requiredMediaFileFields: readonly string[] = [],
+): typeof mediaFileColumns {
+	return buildRelationProjection(relationFields, mediaFileColumns, ["id", relation, ...requiredMediaFileFields]);
 }
 
 interface WithMediaFiles {
@@ -72,6 +76,10 @@ interface MediaFileAttachmentOptions<F extends string> {
 	/** Parent FK column on `media_files` (`movieId` / `episodeId`). */
 	relation: MediaFileRelation;
 	tx?: DatabaseTransaction | undefined;
+	/** Relation columns a computed field needs beyond the id (e.g. the preferred-file rule). */
+	requiredMediaFileFields?: readonly string[] | undefined;
+	/** Load the relation even when an explicit `fields` projection does not name it. */
+	requireMediaFiles?: boolean | undefined;
 }
 
 /**
@@ -86,9 +94,10 @@ async function attachMediaFiles<F extends string, TRow extends { id: string }>(
 	if (rows.length === 0) return [];
 
 	const client = databaseFactory.getClient({ tx: options.tx });
-	const projection = options.fields?.relations.mediaFiles?.length
-		? buildMediaFileProjection(options.fields.relations.mediaFiles, options.relation)
-		: undefined;
+	let projection: typeof mediaFileColumns | undefined;
+	if (options.fields?.relations.mediaFiles?.length) {
+		projection = buildMediaFileProjection(options.fields.relations.mediaFiles, options.relation, options.requiredMediaFileFields);
+	}
 	const ids = rows.map((row) => row.id);
 	let mediaFiles: Array<typeof schema.mediaFiles.$inferSelect>;
 	if (projection) {
@@ -111,7 +120,7 @@ export async function findManyWithMediaFiles<F extends string, TRow extends { id
 	rows: TRow[],
 	options: MediaFileAttachmentOptions<F>,
 ): Promise<Array<TRow & WithMediaFiles>> {
-	if (!includesField(options.fields, "mediaFiles")) {
+	if (options.requireMediaFiles !== true && !includesField(options.fields, "mediaFiles")) {
 		return rows.map((row) => ({ ...row, mediaFiles: [] }));
 	}
 

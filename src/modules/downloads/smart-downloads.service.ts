@@ -4,13 +4,13 @@ import { downloadsRepository } from "@/repositories/downloads/downloads.reposito
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { findSmartPlayData } from "@/repositories/playback/smart-play.reader";
 import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
-import { selectPreferredMediaFile } from "@/services/playback/smart-play/smart-play.resolver";
 import { loadDownloadsEnabledForPath } from "@/services/policies/library-policy.service";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { toMap } from "@/utils/array/array.utils";
 import { assertFound, bulkErrorCodeOf, DomainError } from "@/utils/errors/domain.errors";
 import { clamp } from "@/utils/math/math.utils";
+import { selectPreferredMediaFile } from "@/utils/media/preferred-media-file.utils";
 import { isNullish } from "@/utils/types/type.utils";
 import { planSmartDownloads, type SmartDownloadEpisode, type SmartDownloadPlan } from "./smart-downloads.planner";
 

@@ -163,6 +163,9 @@ test("ships the full season, episode and media rows of the bundled read", async 
 	});
 	expect(view.userState.isWatched).toBe(false);
 	expect(view.smartPlay).toMatchObject({ mediaFileId: "mf-1", seasonNumber: 1, episodeNumber: 1, seriesTitle: "Series" });
+	expect(view.smartPlay).not.toHaveProperty("resumePositionSeconds");
+	expect(view.userState.progress).not.toHaveProperty("resumePositionSeconds");
+	expect(view.userState.progress?.episodes["ep-1"]).not.toHaveProperty("resumePositionSeconds");
 });
 
 test("two projections in sequence do not strip fields from the shared metadata row", async () => {

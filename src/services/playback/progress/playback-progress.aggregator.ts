@@ -78,6 +78,7 @@ function seriesProgress(
 	return {
 		status,
 		progress: null,
+		resumePositionSeconds: null,
 		completedEpisodes,
 		totalEpisodes: totalPlayable,
 		episodes: episodeStatuses,

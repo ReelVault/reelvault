@@ -21,6 +21,7 @@ import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.serv
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { assertExists, assertFound } from "@/utils/errors/domain.errors";
+import { selectPreferredMediaFile } from "@/utils/media/preferred-media-file.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { mediaFilesLog } from "./media-files.logger";
 
@@ -150,6 +151,7 @@ export async function getPlaybackContext(mediaFileId: string): Promise<PlaybackC
 					createdAt: file.createdAt.toISOString(),
 					updatedAt: file.updatedAt.toISOString(),
 				})),
+				preferredMediaFileId: selectPreferredMediaFile(context.episode.mediaFiles)?.id ?? null,
 			};
 		}
 

@@ -3,11 +3,13 @@ import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { playbackRepository as defaultPlaybackRepository } from "@/repositories/playback/playback.repository";
 import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
-import { findMostRecentProgress, selectPreferredMediaFile } from "@/services/playback/smart-play/smart-play.resolver";
+import { resumePositionSeconds } from "@/services/playback/progress/resume-position.utils";
+import { findMostRecentProgress } from "@/services/playback/smart-play/smart-play.resolver";
 import { isSpecialEpisode, nextUpEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { selectPreferredMediaFile } from "@/utils/media/preferred-media-file.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order.resolver";
 import { isNextUpRejected, isRewatching, selectNextUpProgress } from "./next-up-rules.policy";
@@ -206,13 +208,6 @@ export function findQueueStart(
 	return isRewatching(rules, metadataId) && queue.length > 0 ? { index: 0, reason: "rewatch" } : null;
 }
 
-/** Saved position of an unfinished episode, offered as a resume point. */
-export function resumePosition(progress: ProgressRow | null): number | null {
-	if (!progress || isProgressCompleted(progress) || progress.position <= 0) return null;
-
-	return Math.floor(progress.position);
-}
-
 export function toEpisodeSummary(episode: QueueEpisode): EpisodeSummary {
 	return {
 		episodeId: episode.id,
@@ -221,7 +216,7 @@ export function toEpisodeSummary(episode: QueueEpisode): EpisodeSummary {
 		seasonNumber: episode.seasonNumber,
 		episodeNumber: episode.episodeNumber,
 		available: episode.mediaFileId !== null,
-		resumePositionSeconds: resumePosition(episode.progress),
+		resumePositionSeconds: resumePositionSeconds(episode.progress),
 	};
 }
 

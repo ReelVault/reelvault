@@ -142,7 +142,14 @@ export interface PlaybackProgressComputeData {
 
 export interface SmartPlayComputeData {
 	metadata: { type: string; numberingMode?: string | null; title?: string; releaseDate?: string | null };
-	mediaFiles: Array<{ id: string; movieId: string | null; episodeId: string | null; isDefault?: boolean; updatedAt?: Date }>;
+	mediaFiles: Array<{
+		id: string;
+		movieId: string | null;
+		episodeId: string | null;
+		isDefault?: boolean;
+		updatedAt?: Date;
+		duration?: number | null | undefined;
+	}>;
 	progressRows: ProgressComputeRow[];
 	seasons?: Array<{ id: string; seasonNumber: number }> | undefined;
 	episodes: Array<{

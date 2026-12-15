@@ -135,6 +135,7 @@ describe("playback view service", () => {
 			seriesTitle: "Show",
 			year: 2020,
 		});
+		expect(view.nextEpisode).not.toHaveProperty("resumePositionSeconds");
 	});
 });
 

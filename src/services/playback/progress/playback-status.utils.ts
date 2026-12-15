@@ -1,6 +1,6 @@
 import type { MetadataPlaybackProgress, PlaybackItemStatus, PlaybackProgressItem } from "@reelvault/sdk/common";
 import { maxBy } from "@/utils/array/array.utils";
-import { isProgressCompleted } from "./progress.utils";
+import { decideProgressResume } from "./resume-position.utils";
 
 export function getPlaybackItemStatus(progress: readonly PlaybackProgressItem[]): PlaybackItemStatus {
 	// Status follows whichever record was updated most recently, not "any completed
@@ -10,13 +10,15 @@ export function getPlaybackItemStatus(progress: readonly PlaybackProgressItem[])
 	// so a rewatch-in-progress never showed up as in_progress.
 	const latest = maxBy(progress, (item) => new Date(item.updatedAt).getTime());
 
-	if (!latest) return { status: "unwatched", progress: null };
+	if (!latest) return { status: "unwatched", progress: null, resumePositionSeconds: null };
 
-	if (isProgressCompleted(latest)) return { status: "watched", progress: { ...latest, completed: true } };
+	const { completed, resumePositionSeconds } = decideProgressResume(latest);
 
-	if (latest.position > 0) return { status: "in_progress", progress: latest };
+	if (completed) return { status: "watched", progress: { ...latest, completed: true }, resumePositionSeconds };
 
-	return { status: "unwatched", progress: latest };
+	if (latest.position > 0) return { status: "in_progress", progress: latest, resumePositionSeconds };
+
+	return { status: "unwatched", progress: latest, resumePositionSeconds };
 }
 
 /** One title's pre-aggregated watch-status inputs (see the lean batch reader). */
@@ -61,6 +63,7 @@ export function watchStatusProgress(row: WatchStatusAggregateRow): MetadataPlayb
 	return {
 		status,
 		progress: null,
+		resumePositionSeconds: null,
 		completedEpisodes: row.completedEpisodes,
 		totalEpisodes: row.totalPlayable,
 		episodes: {},

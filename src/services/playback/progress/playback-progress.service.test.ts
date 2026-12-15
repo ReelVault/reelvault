@@ -607,15 +607,17 @@ describe("playback progress service: progress fragment reads", () => {
 		expect(core).toEqual({
 			status: "in_progress",
 			progress: progressItem,
+			resumePositionSeconds: 600,
 			completedEpisodes: 0,
 			totalEpisodes: 0,
 			episodes: {},
 		});
-		const fullKeys = ["completedEpisodes", "episodes", "fileProgress", "progress", "status", "totalEpisodes"];
+		const fullKeys = ["completedEpisodes", "episodes", "fileProgress", "progress", "resumePositionSeconds", "status", "totalEpisodes"];
 		const expectedFull = expect.objectContaining({
 			status: "in_progress",
 			progress: progressItem,
-			fileProgress: { [fileId]: { status: "in_progress", progress: progressItem } },
+			resumePositionSeconds: 600,
+			fileProgress: { [fileId]: { status: "in_progress", progress: progressItem, resumePositionSeconds: 600 } },
 			completedEpisodes: 0,
 			totalEpisodes: 0,
 			episodes: {},
@@ -642,6 +644,7 @@ describe("playback progress service: progress fragment reads", () => {
 					[fileId]: {
 						status: "in_progress",
 						progress: expect.objectContaining({ mediaFileId: fileId, position: 600, duration: 1000, completed: false }),
+						resumePositionSeconds: 600,
 					},
 				},
 			}),
@@ -790,7 +793,7 @@ describe("playback progress service: smart play batch", () => {
 		expect(result.suggestions).toHaveLength(2);
 		expect(result.suggestions[0]).toEqual({
 			metadataId: "meta-1",
-			suggestion: { type: "new", mediaFileId: fileId, seriesTitle: "meta-1", year: 2020 },
+			suggestion: { type: "new", mediaFileId: fileId, resumePositionSeconds: null, seriesTitle: "meta-1", year: 2020 },
 		});
 		expect(result.suggestions[1]).toEqual({ metadataId: "meta-2", suggestion: null });
 	});
@@ -810,7 +813,7 @@ describe("playback progress service: smart play batch", () => {
 		expect(result.suggestions).toEqual([
 			{
 				metadataId: "meta-1",
-				suggestion: { type: "new", mediaFileId: fileId, seriesTitle: "meta-1", year: 2020 },
+				suggestion: { type: "new", mediaFileId: fileId, resumePositionSeconds: null, seriesTitle: "meta-1", year: 2020 },
 			},
 		]);
 	});
@@ -852,6 +855,83 @@ describe("playback progress service: smart play batch", () => {
 		expect(result.suggestions).toHaveLength(2);
 		expect(result.suggestions[0]).toMatchObject({ metadataId: "meta-1", suggestion: null });
 		expect(result.suggestions[1]).toMatchObject({ metadataId: "meta-2", suggestion: null });
+	});
+});
+
+describe("playback progress service: smart play resume", () => {
+	test("single and batch smart play agree on the resume position of an in-progress movie", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 600 });
+		const service = createService();
+
+		const single = await service.getSmartPlay("meta-1", "profile-1");
+		const batch = await service.getSmartPlayBatch(["meta-1"], "profile-1");
+
+		expect(single.suggestion).toEqual({
+			type: "continue",
+			mediaFileId: fileId,
+			audioStreamIndex: null,
+			subtitleId: null,
+			resumePositionSeconds: 600,
+			seriesTitle: "meta-1",
+			year: 2020,
+		});
+		expect(batch.suggestions[0]?.suggestion).toEqual(single.suggestion);
+	});
+
+	test("single and batch smart play start a completed or near-end movie from the beginning", async () => {
+		const finishedFile = await seedMovie("meta-finished");
+		await seedProgress(finishedFile, { position: 1000, completed: true });
+		const nearEndFile = await seedMovie("meta-near-end");
+		await seedProgress(nearEndFile, { position: 950 });
+		const service = createService();
+
+		const finishedSingle = await service.getSmartPlay("meta-finished", "profile-1");
+		const finishedBatch = await service.getSmartPlayBatch(["meta-finished"], "profile-1");
+		const nearEndSingle = await service.getSmartPlay("meta-near-end", "profile-1");
+		const nearEndBatch = await service.getSmartPlayBatch(["meta-near-end"], "profile-1");
+
+		expect(finishedSingle.suggestion).toEqual({
+			type: "new",
+			mediaFileId: finishedFile,
+			resumePositionSeconds: null,
+			seriesTitle: "meta-finished",
+			year: 2020,
+		});
+		expect(finishedBatch.suggestions[0]?.suggestion).toEqual(finishedSingle.suggestion);
+		expect(nearEndSingle.suggestion).toEqual({
+			type: "new",
+			mediaFileId: nearEndFile,
+			resumePositionSeconds: null,
+			seriesTitle: "meta-near-end",
+			year: 2020,
+		});
+		expect(nearEndBatch.suggestions[0]?.suggestion).toEqual(nearEndSingle.suggestion);
+	});
+
+	test("single and batch smart play derive the next episode's resume position consistently", async () => {
+		const [episodeOneFile, episodeTwoFile] = await seedSeries();
+		await seedProgress(episodeOneFile, { position: 1000, completed: true, updatedAt: new Date("2026-01-02T00:00:00Z") });
+		await seedProgress(episodeTwoFile, {
+			position: 400,
+			updatedAt: new Date("2026-01-01T00:00:00Z"),
+		});
+		const service = createService();
+
+		const single = await service.getSmartPlay("show-1", "profile-1");
+		const batch = await service.getSmartPlayBatch(["show-1"], "profile-1");
+
+		expect(single.suggestion).toEqual({
+			type: "next_episode",
+			mediaFileId: episodeTwoFile,
+			resumePositionSeconds: 400,
+			seasonNumber: 1,
+			episodeNumber: 2,
+			episodeTitle: "Episode 2",
+			seriesTitle: "show-1",
+			year: 2020,
+		});
+		expect(batch.suggestions[0]?.suggestion).toEqual(single.suggestion);
 	});
 });
 

@@ -10,6 +10,7 @@ import {
 	insertMetadata,
 	insertSeasons,
 	selectEpisodes,
+	selectMediaFiles,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { episodesService } from "./episodes.service";
@@ -31,9 +32,13 @@ test("refreshes an episode in its library's language, so a Polish title stays Po
 		),
 	);
 
-	await episodesService.refresh(episodeId);
+	const refreshed = await episodesService.refresh(episodeId);
+	const mediaFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
+	if (!mediaFile) throw new Error("Expected the episode's media file");
 
 	expect((await selectEpisodes(db.client())).find((row) => row.id === episodeId)).toMatchObject({ title: "Pilot (polski)" });
+	expect(refreshed.preferredMediaFileId).toBe(mediaFile.id);
+	expect(refreshed.mediaFiles.map((file) => file.id)).toEqual([mediaFile.id]);
 });
 
 /** One show whose single episode carries one enabled media file. */
@@ -115,6 +120,18 @@ test("an internal list read without an include set keeps the default media files
 
 	const row = page.data.find((item) => item.id === "e-1");
 	expect(row?.mediaFiles?.map((file) => file.id)).toEqual(["mf-1"]);
+	expect(row?.preferredMediaFileId).toBe("mf-1");
+	expect(mediaFileStatements(statements)).toHaveLength(1);
+});
+
+test("a list read naming the preferred media file loads its files even without the include", async () => {
+	await seedEpisodeWithFile();
+
+	const { result: page, statements } = await countStatements(() =>
+		episodesService.getAll({ limit: 10, fields: "id,preferredMediaFileId" }, new Set()),
+	);
+
+	expect(page.data).toEqual([{ id: "e-1", preferredMediaFileId: "mf-1" }]);
 	expect(mediaFileStatements(statements)).toHaveLength(1);
 });
 
@@ -168,5 +185,17 @@ test("an internal by-id read without an include set keeps the default media file
 	const { result: episode, statements } = await countStatements(() => episodesService.getById("e-1"));
 
 	expect(episode.mediaFiles?.map((file) => file.id)).toEqual(["mf-1"]);
+	expect(episode.preferredMediaFileId).toBe("mf-1");
+	expect(mediaFileStatements(statements)).toHaveLength(1);
+});
+
+test("a by-id read naming the preferred media file loads its files without the include", async () => {
+	await seedEpisodeWithFile();
+
+	const { result: episode, statements } = await countStatements(() =>
+		episodesService.getById("e-1", { fields: "id,preferredMediaFileId" }, undefined, new Set()),
+	);
+
+	expect(episode).toEqual({ id: "e-1", preferredMediaFileId: "mf-1" });
 	expect(mediaFileStatements(statements)).toHaveLength(1);
 });

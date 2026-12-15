@@ -60,6 +60,7 @@ interface EpisodeBody {
 	id: string;
 	title: string | null;
 	mediaFiles?: Array<{ id: string }>;
+	preferredMediaFileId?: string | null;
 	state?: { status: string; progressPercent: number | null };
 	actions?: { play?: { allowed: boolean; code?: string }; edit?: { allowed: boolean } };
 }
@@ -90,7 +91,7 @@ test("an episode answers its core row without media files, state or actions", as
 	expect(body).not.toHaveProperty("actions");
 });
 
-test("include=mediaFiles adds only the episode's media files", async () => {
+test("include=mediaFiles adds only the episode's media files and its preferred file", async () => {
 	stubSignedInSession("user-1");
 
 	const response = await app.handle(episodeRequest("?include=mediaFiles"));
@@ -98,8 +99,187 @@ test("include=mediaFiles adds only the episode's media files", async () => {
 
 	expect(response.status).toBe(200);
 	expect(body.mediaFiles?.map((file) => file.id)).toEqual(["mf-1"]);
+	expect(body.preferredMediaFileId).toBe("mf-1");
 	expect(body).not.toHaveProperty("state");
 	expect(body).not.toHaveProperty("actions");
+});
+
+test("the preferred media file is the default file even when another version is newer", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), { id: "e-pref", stableKey: "e-pref", seasonId: "season-1", episodeNumber: 2, title: "Pref" });
+	await insertMediaFiles(client(), [
+		{
+			id: "mf-default",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-pref",
+			filePath: "/tv/default.mkv",
+			fileName: "default.mkv",
+			isDefault: true,
+			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+		},
+		{
+			id: "mf-newer",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-pref",
+			filePath: "/tv/newer.mkv",
+			fileName: "newer.mkv",
+			isDefault: false,
+			updatedAt: new Date("2026-02-01T00:00:00.000Z"),
+		},
+	]);
+
+	const response = await app.handle(episodeRequest("?include=mediaFiles", "e-pref"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(response.status).toBe(200);
+	expect(body.preferredMediaFileId).toBe("mf-default");
+});
+
+test("the preferred media file is the newest file when no version is marked default", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), { id: "e-newest", stableKey: "e-newest", seasonId: "season-1", episodeNumber: 2, title: "Newest" });
+	await insertMediaFiles(client(), [
+		{
+			id: "mf-old",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-newest",
+			filePath: "/tv/old.mkv",
+			fileName: "old.mkv",
+			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+		},
+		{
+			id: "mf-new",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-newest",
+			filePath: "/tv/new.mkv",
+			fileName: "new.mkv",
+			updatedAt: new Date("2026-02-01T00:00:00.000Z"),
+		},
+	]);
+
+	const response = await app.handle(episodeRequest("?include=mediaFiles", "e-newest"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(response.status).toBe(200);
+	expect(body.preferredMediaFileId).toBe("mf-new");
+});
+
+test("an episode with no playable file reports a null preferred media file", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), { id: "e-empty", stableKey: "e-empty", seasonId: "season-1", episodeNumber: 2, title: "Empty" });
+
+	const response = await app.handle(episodeRequest("?include=mediaFiles", "e-empty"));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(response.status).toBe(200);
+	expect(body.mediaFiles).toEqual([]);
+	expect(body.preferredMediaFileId).toBeNull();
+});
+
+test("the episode list carries each row's preferred media file with include=mediaFiles", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), [
+		{ id: "e-newest-list", stableKey: "e-newest-list", seasonId: "season-1", episodeNumber: 2, title: "Newest" },
+		{ id: "e-empty-list", stableKey: "e-empty-list", seasonId: "season-1", episodeNumber: 3, title: "Empty" },
+	]);
+	await insertMediaFiles(client(), [
+		{
+			id: "mf-old-list",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-newest-list",
+			filePath: "/tv/old-list.mkv",
+			fileName: "old-list.mkv",
+			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+		},
+		{
+			id: "mf-new-list",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-newest-list",
+			filePath: "/tv/new-list.mkv",
+			fileName: "new-list.mkv",
+			updatedAt: new Date("2026-02-01T00:00:00.000Z"),
+		},
+	]);
+
+	const response = await app.handle(
+		new Request("http://localhost/episodes?include=mediaFiles", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+	const body = (await response.json()) as { data: EpisodeBody[] };
+
+	expect(response.status).toBe(200);
+	expect(body.data.find((row) => row.id === "e-1")?.preferredMediaFileId).toBe("mf-1");
+	expect(body.data.find((row) => row.id === "e-newest-list")?.preferredMediaFileId).toBe("mf-new-list");
+	expect(body.data.find((row) => row.id === "e-empty-list")?.preferredMediaFileId).toBeNull();
+});
+
+test("fields can select the preferred media file and resolve the episode's files for it", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(episodeRequest("?fields=id,preferredMediaFileId&include=mediaFiles"));
+	const body = (await response.json()) as Record<string, unknown>;
+
+	expect(response.status).toBe(200);
+	expect(body).toEqual({ id: "e-1", preferredMediaFileId: "mf-1" });
+});
+
+test("fields can select media-file columns and the preferred media file together", async () => {
+	stubSignedInSession("user-1");
+	await insertEpisodes(client(), {
+		id: "e-pref-fields",
+		stableKey: "e-pref-fields",
+		seasonId: "season-1",
+		episodeNumber: 2,
+		title: "Pref",
+	});
+	await insertMediaFiles(client(), [
+		{
+			id: "mf-pref-default",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-pref-fields",
+			filePath: "/tv/default-fields.mkv",
+			fileName: "default-fields.mkv",
+			isDefault: true,
+			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+		},
+		{
+			id: "mf-pref-newer",
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: "e-pref-fields",
+			filePath: "/tv/newer-fields.mkv",
+			fileName: "newer-fields.mkv",
+			updatedAt: new Date("2026-02-01T00:00:00.000Z"),
+		},
+	]);
+
+	const response = await app.handle(episodeRequest("?fields=id,mediaFiles.id,preferredMediaFileId&include=mediaFiles", "e-pref-fields"));
+	const body = (await response.json()) as Record<string, unknown>;
+
+	expect(response.status).toBe(200);
+	expect(body).toEqual({
+		id: "e-pref-fields",
+		mediaFiles: [{ id: "mf-pref-default" }, { id: "mf-pref-newer" }],
+		preferredMediaFileId: "mf-pref-default",
+	});
+});
+
+test("the core episode row omits the preferred media file until files are resolved", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(episodeRequest(""));
+	const body = (await response.json()) as EpisodeBody;
+
+	expect(response.status).toBe(200);
+	expect(body).not.toHaveProperty("preferredMediaFileId");
 });
 
 test("include=state adds the profile's in-progress state at half the episode", async () => {

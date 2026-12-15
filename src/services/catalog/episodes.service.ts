@@ -25,12 +25,12 @@ import { isNonEmptyString } from "@/utils/types/type.utils";
 import { findFirstProviderResult, invalidateCatalogLists, mapProviderLinks, runBulkItems } from "./catalog.utils";
 import { DictionaryReadService } from "./dictionary-crud.service";
 
-/** True when an explicit `fields` projection names the media-files relation. */
+/** True when an explicit `fields` projection names the media-files relation or its computed preferred file. */
 function fieldsNameMediaFiles(fields: string | undefined): boolean {
 	if (!fields) return false;
 	const parsed = parseFields({ fields });
 
-	return parsed.fields.length > 0 && includesField(parsed, "mediaFiles");
+	return parsed.fields.length > 0 && (includesField(parsed, "mediaFiles") || includesField(parsed, "preferredMediaFileId"));
 }
 
 /**

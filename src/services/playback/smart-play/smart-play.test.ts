@@ -19,7 +19,7 @@ describe("smart play selection", () => {
 			{ id: "old", episodeId: null, updatedAt, isDefault: false },
 			{ id: "new", episodeId: null, updatedAt: new Date("2026-02-01T00:00:00.000Z"), isDefault: false },
 		];
-		expect(selectMovieSmartPlay(files)).toEqual({ type: "new", mediaFileId: "new" });
+		expect(selectMovieSmartPlay(files)).toEqual({ type: "new", mediaFileId: "new", resumePositionSeconds: null });
 	});
 
 	test("prefers the default movie file over a newer file", () => {
@@ -27,7 +27,7 @@ describe("smart play selection", () => {
 			{ id: "default", episodeId: null, updatedAt, isDefault: true },
 			{ id: "new", episodeId: null, updatedAt: new Date("2026-02-01T00:00:00.000Z"), isDefault: false },
 		];
-		expect(selectMovieSmartPlay(files)).toEqual({ type: "new", mediaFileId: "default" });
+		expect(selectMovieSmartPlay(files)).toEqual({ type: "new", mediaFileId: "default", resumePositionSeconds: null });
 	});
 
 	test("resumes a movie before choosing the latest file", () => {
@@ -38,6 +38,7 @@ describe("smart play selection", () => {
 		expect(selectMovieSmartPlay(files, { mediaFileId: "old", episodeId: null, position: 90, completed: false })).toEqual({
 			type: "continue",
 			mediaFileId: "old",
+			resumePositionSeconds: 90,
 		});
 	});
 
@@ -52,7 +53,11 @@ describe("smart play selection", () => {
 		];
 		const progress = [{ mediaFileId: "file-1", episodeId: "s1e1", position: 1080, duration: 1200, completed: false, updatedAt }];
 
-		expect(selectEpisodeSmartPlay(episodes, files, new Set(), progress)).toEqual({ type: "next_episode", mediaFileId: "file-2" });
+		expect(selectEpisodeSmartPlay(episodes, files, new Set(), progress)).toEqual({
+			type: "next_episode",
+			mediaFileId: "file-2",
+			resumePositionSeconds: null,
+		});
 	});
 
 	test("selects the next playable regular episode across seasons", () => {
@@ -68,7 +73,7 @@ describe("smart play selection", () => {
 			selectEpisodeSmartPlay(episodes, files, new Set(["s1e1"]), [
 				{ mediaFileId: "file-1", episodeId: "s1e1", position: 100, completed: true, updatedAt },
 			]),
-		).toEqual({ type: "next_episode", mediaFileId: "file-2" });
+		).toEqual({ type: "next_episode", mediaFileId: "file-2", resumePositionSeconds: null });
 	});
 
 	test("labels the first unwatched file as next_episode once any episode is watched", () => {
@@ -84,6 +89,7 @@ describe("smart play selection", () => {
 		expect(selectEpisodeSmartPlay(episodes, files, new Set(["s1e1"]), [])).toEqual({
 			type: "next_episode",
 			mediaFileId: "file-2",
+			resumePositionSeconds: null,
 		});
 	});
 
@@ -93,7 +99,11 @@ describe("smart play selection", () => {
 			{ id: "default", episodeId: "s1e1", updatedAt, isDefault: true },
 			{ id: "new", episodeId: "s1e1", updatedAt: new Date("2026-02-01T00:00:00.000Z"), isDefault: false },
 		];
-		expect(selectEpisodeSmartPlay(episodes, files, new Set(), [])).toEqual({ type: "new", mediaFileId: "default" });
+		expect(selectEpisodeSmartPlay(episodes, files, new Set(), [])).toEqual({
+			type: "new",
+			mediaFileId: "default",
+			resumePositionSeconds: null,
+		});
 	});
 
 	test("supports rewatching: recommends episode 2 after rewatching episode 1 even if all were previously watched", () => {
@@ -120,6 +130,7 @@ describe("smart play selection", () => {
 		expect(selectEpisodeSmartPlay(episodes, files, watchedEpisodeIds, progress)).toEqual({
 			type: "next_episode",
 			mediaFileId: "file-2",
+			resumePositionSeconds: null,
 		});
 	});
 
@@ -138,6 +149,99 @@ describe("smart play selection", () => {
 		expect(selectEpisodeSmartPlay(episodes, files, new Set(["s1e1", "s1e2"]), progress)).toEqual({
 			type: "continue",
 			mediaFileId: "file-1",
+			resumePositionSeconds: 500,
+		});
+	});
+});
+
+describe("smart play resume positions", () => {
+	test("starts a continuing file from the beginning when its saved runtime does not fit", () => {
+		const files = [{ id: "file-1", episodeId: null, updatedAt, isDefault: true, duration: 1800 }];
+		const progress = { mediaFileId: "file-1", episodeId: null, position: 600, duration: 1200, completed: false, updatedAt };
+
+		expect(selectMovieSmartPlay(files, progress)).toEqual({
+			type: "continue",
+			mediaFileId: "file-1",
+			resumePositionSeconds: null,
+		});
+	});
+
+	test("offers the saved position of the next episode's own progress", () => {
+		const episodes = [
+			{ id: "s1e1", seasonNumber: 1, episodeNumber: 1 },
+			{ id: "s1e2", seasonNumber: 1, episodeNumber: 2 },
+		];
+		const files = [
+			{ id: "file-1", episodeId: "s1e1", updatedAt, isDefault: false, duration: 1200 },
+			{ id: "file-2", episodeId: "s1e2", updatedAt, isDefault: false, duration: 1200 },
+		];
+		const progress = [
+			{
+				mediaFileId: "file-1",
+				episodeId: "s1e1",
+				position: 1200,
+				duration: 1200,
+				completed: true,
+				updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+			},
+			{
+				mediaFileId: "file-2",
+				episodeId: "s1e2",
+				position: 300,
+				duration: 1200,
+				completed: false,
+				updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+			},
+		];
+
+		expect(selectEpisodeSmartPlay(episodes, files, new Set(["s1e1"]), progress)).toEqual({
+			type: "next_episode",
+			mediaFileId: "file-2",
+			resumePositionSeconds: 300,
+		});
+	});
+
+	test("falls back to the suggested file's own progress when another version's saved runtime does not fit", () => {
+		const episodes = [
+			{ id: "s1e1", seasonNumber: 1, episodeNumber: 1 },
+			{ id: "s1e2", seasonNumber: 1, episodeNumber: 2 },
+		];
+		const files = [
+			{ id: "file-1", episodeId: "s1e1", updatedAt, isDefault: false, duration: 1200 },
+			{ id: "file-2-default", episodeId: "s1e2", updatedAt, isDefault: true, duration: 1200 },
+			{ id: "file-2-alt", episodeId: "s1e2", updatedAt, isDefault: false, duration: 1800 },
+		];
+		const progress = [
+			{
+				mediaFileId: "file-1",
+				episodeId: "s1e1",
+				position: 1200,
+				duration: 1200,
+				completed: true,
+				updatedAt: new Date("2026-01-03T00:00:00.000Z"),
+			},
+			{
+				mediaFileId: "file-2-alt",
+				episodeId: "s1e2",
+				position: 700,
+				duration: 1800,
+				completed: false,
+				updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+			},
+			{
+				mediaFileId: "file-2-default",
+				episodeId: "s1e2",
+				position: 200,
+				duration: 1200,
+				completed: false,
+				updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+			},
+		];
+
+		expect(selectEpisodeSmartPlay(episodes, files, new Set(["s1e1"]), progress)).toEqual({
+			type: "next_episode",
+			mediaFileId: "file-2-default",
+			resumePositionSeconds: 200,
 		});
 	});
 });
@@ -202,7 +306,11 @@ describe("ordered smart play selection", () => {
 			{ id: "file-2", episodeId: "s1e2", updatedAt, isDefault: false },
 		];
 
-		expect(selectEpisodeSmartPlay(episodes, files, new Set(), [])).toEqual({ type: "new", mediaFileId: "file-1" });
+		expect(selectEpisodeSmartPlay(episodes, files, new Set(), [])).toEqual({
+			type: "new",
+			mediaFileId: "file-1",
+			resumePositionSeconds: null,
+		});
 	});
 
 	test("selects the next episode from an already ordered episode list", () => {
@@ -219,6 +327,7 @@ describe("ordered smart play selection", () => {
 		expect(selectOrderedEpisodeSmartPlay(episodes, files, new Set(["s1e1"]), progress)).toEqual({
 			type: "next_episode",
 			mediaFileId: "file-2",
+			resumePositionSeconds: null,
 		});
 	});
 });

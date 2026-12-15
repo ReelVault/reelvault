@@ -102,6 +102,92 @@ describe("computePlaybackProgress", () => {
 	});
 });
 
+describe("computePlaybackProgress resume positions", () => {
+	test("movie: carries the resume position on the aggregate and the per-file status", () => {
+		const result = computePlaybackProgress({
+			metadata: { type: "movie" },
+			mediaFiles: [{ id: "file-1", movieId: "movie-1", episodeId: null }],
+			progressRows: [
+				{ mediaFileId: "file-1", position: 600, duration: 1200, completed: false, updatedAt: new Date("2026-01-02T00:00:00Z") },
+			],
+			episodes: [],
+		});
+
+		expect(result.resumePositionSeconds).toBe(600);
+		expect(result.fileProgress["file-1"]?.resumePositionSeconds).toBe(600);
+	});
+
+	test("tv: keeps the series aggregate without a resume target and fills per-file and per-episode resume positions", () => {
+		const result = computePlaybackProgress({
+			metadata: { type: "tv_show" },
+			mediaFiles: [
+				{ id: "file-1", movieId: null, episodeId: "ep-1" },
+				{ id: "file-2", movieId: null, episodeId: "ep-2" },
+			],
+			progressRows: [
+				{
+					mediaFileId: "file-1",
+					episodeId: "ep-1",
+					position: 1200,
+					duration: 1200,
+					completed: true,
+					updatedAt: new Date("2026-01-02T00:00:00Z"),
+				},
+				{
+					mediaFileId: "file-2",
+					episodeId: "ep-2",
+					position: 300,
+					duration: 1200,
+					completed: false,
+					updatedAt: new Date("2026-01-03T00:00:00Z"),
+				},
+			],
+			episodes: [{ id: "ep-1" }, { id: "ep-2" }, { id: "ep-3" }],
+		});
+
+		expect(result.resumePositionSeconds).toBeNull();
+		expect(result.fileProgress["file-1"]?.resumePositionSeconds).toBeNull();
+		expect(result.fileProgress["file-2"]?.resumePositionSeconds).toBe(300);
+		expect(result.episodes["ep-1"]?.resumePositionSeconds).toBeNull();
+		expect(result.episodes["ep-2"]?.resumePositionSeconds).toBe(300);
+		expect(result.episodes["ep-3"]?.resumePositionSeconds).toBeNull();
+	});
+
+	test("tv: reports null resume positions for completed and near-end items", () => {
+		const result = computePlaybackProgress({
+			metadata: { type: "tv_show" },
+			mediaFiles: [
+				{ id: "file-completed", movieId: null, episodeId: "ep-1" },
+				{ id: "file-near-end", movieId: null, episodeId: "ep-2" },
+			],
+			progressRows: [
+				{
+					mediaFileId: "file-completed",
+					episodeId: "ep-1",
+					position: 600,
+					duration: 1200,
+					completed: true,
+					updatedAt: new Date("2026-01-02T00:00:00Z"),
+				},
+				{
+					mediaFileId: "file-near-end",
+					episodeId: "ep-2",
+					position: 1080,
+					duration: 1200,
+					completed: false,
+					updatedAt: new Date("2026-01-03T00:00:00Z"),
+				},
+			],
+			episodes: [{ id: "ep-1" }, { id: "ep-2" }],
+		});
+
+		expect(result.fileProgress["file-completed"]?.resumePositionSeconds).toBeNull();
+		expect(result.fileProgress["file-near-end"]?.resumePositionSeconds).toBeNull();
+		expect(result.episodes["ep-1"]?.resumePositionSeconds).toBeNull();
+		expect(result.episodes["ep-2"]?.resumePositionSeconds).toBeNull();
+	});
+});
+
 describe("computeCoreProgress", () => {
 	test("movie: derives status from the newest progress row without the fileProgress fragment", () => {
 		const result = computeCoreProgress({
@@ -122,6 +208,7 @@ describe("computeCoreProgress", () => {
 				completed: false,
 				updatedAt: "2026-01-02T00:00:00.000Z",
 			},
+			resumePositionSeconds: 600,
 			completedEpisodes: 0,
 			totalEpisodes: 0,
 			episodes: {},
@@ -168,6 +255,7 @@ describe("computeCoreProgress", () => {
 		expect(result).toEqual({
 			status: "in_progress",
 			progress: null,
+			resumePositionSeconds: null,
 			completedEpisodes: 1,
 			totalEpisodes: 2,
 			episodes: {
@@ -180,6 +268,7 @@ describe("computeCoreProgress", () => {
 						completed: true,
 						updatedAt: "2026-01-03T00:00:00.000Z",
 					}),
+					resumePositionSeconds: null,
 				},
 				"ep-2": {
 					status: "in_progress",
@@ -190,8 +279,9 @@ describe("computeCoreProgress", () => {
 						completed: false,
 						updatedAt: "2026-01-04T00:00:00.000Z",
 					}),
+					resumePositionSeconds: 300,
 				},
-				"ep-3": { status: "unwatched", progress: null },
+				"ep-3": { status: "unwatched", progress: null, resumePositionSeconds: null },
 			},
 		});
 	});
@@ -207,9 +297,10 @@ describe("computeCoreProgress", () => {
 		expect(result).toEqual({
 			status: "unwatched",
 			progress: null,
+			resumePositionSeconds: null,
 			completedEpisodes: 0,
 			totalEpisodes: 1,
-			episodes: { "ep-1": { status: "unwatched", progress: null } },
+			episodes: { "ep-1": { status: "unwatched", progress: null, resumePositionSeconds: null } },
 		});
 	});
 });
@@ -599,6 +690,7 @@ describe("computeSmartPlay suggestion parity for new and single-episode series",
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-1",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 1,
 				episodeTitle: "Episode 1",
@@ -622,6 +714,7 @@ describe("computeSmartPlay suggestion parity for new and single-episode series",
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-1",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 1,
 				episodeTitle: "Episode 1",
@@ -657,6 +750,7 @@ describe("computeSmartPlay parity for progress and same-timestamp ties", () => {
 			suggestion: {
 				type: "continue",
 				mediaFileId: "file-2",
+				resumePositionSeconds: 500,
 				seasonNumber: 1,
 				episodeNumber: 2,
 				episodeTitle: "Episode 2",
@@ -680,6 +774,7 @@ describe("computeSmartPlay parity for progress and same-timestamp ties", () => {
 			suggestion: {
 				type: "next_episode",
 				mediaFileId: "file-3",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 3,
 				episodeTitle: "Episode 3",
@@ -713,6 +808,7 @@ describe("computeSmartPlay parity for progress and same-timestamp ties", () => {
 			suggestion: {
 				type: "continue",
 				mediaFileId: "file-3",
+				resumePositionSeconds: 500,
 				seasonNumber: 1,
 				episodeNumber: 3,
 				episodeTitle: "Episode 3",
@@ -776,6 +872,7 @@ describe("computeSmartPlay parity for empty and multi-season series", () => {
 			suggestion: {
 				type: "next_episode",
 				mediaFileId: "file-s2e1",
+				resumePositionSeconds: null,
 				seasonNumber: 2,
 				episodeNumber: 1,
 				episodeTitle: "C",
@@ -810,6 +907,7 @@ describe("computeSmartPlay parity for specials and absent display fields", () =>
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-special",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 99,
 				episodeTitle: "OVA",
@@ -837,6 +935,7 @@ describe("computeSmartPlay parity for specials and absent display fields", () =>
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-a",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 1,
 				episodeTitle: "Episode 1",
@@ -860,7 +959,7 @@ describe("computeSmartPlay parity for specials and absent display fields", () =>
 		});
 
 		expect(result).toEqual({
-			suggestion: { type: "next_episode", mediaFileId: "file-2", seasonNumber: 1, episodeNumber: 2 },
+			suggestion: { type: "next_episode", mediaFileId: "file-2", resumePositionSeconds: null, seasonNumber: 1, episodeNumber: 2 },
 			specialsCount: 0,
 		});
 		expect(result.suggestion?.episodeTitle).toBeUndefined();
@@ -937,6 +1036,7 @@ describe("computePlaybackOverview in-progress and completed series", () => {
 			suggestion: {
 				type: "continue",
 				mediaFileId: "file-2",
+				resumePositionSeconds: 500,
 				seasonNumber: 1,
 				episodeNumber: 2,
 				episodeTitle: "Episode 2",
@@ -970,6 +1070,7 @@ describe("computePlaybackOverview in-progress and completed series", () => {
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-1",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 1,
 				episodeTitle: "Episode 1",
@@ -1010,6 +1111,7 @@ describe("computePlaybackOverview mid-season and season-zero specials", () => {
 			suggestion: {
 				type: "next_episode",
 				mediaFileId: "file-2",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 2,
 				episodeTitle: "Episode 2",
@@ -1053,6 +1155,7 @@ describe("computePlaybackOverview mid-season and season-zero specials", () => {
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-special",
+				resumePositionSeconds: null,
 				seasonNumber: 0,
 				episodeNumber: 1,
 				episodeTitle: "OVA",
@@ -1087,6 +1190,7 @@ describe("computePlaybackOverview specials stored in season 1", () => {
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-special",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 99,
 				episodeTitle: "OVA",
@@ -1127,6 +1231,7 @@ describe("computePlaybackOverview specials stored in season 1", () => {
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-special",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 99,
 				episodeTitle: "OVA",
@@ -1168,6 +1273,7 @@ describe("computePlaybackOverview multi-file and untouched series", () => {
 			suggestion: {
 				type: "next_episode",
 				mediaFileId: "file-2-default",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 2,
 				episodeTitle: "Episode 2",
@@ -1203,6 +1309,7 @@ describe("computePlaybackOverview multi-file and untouched series", () => {
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-1",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 1,
 				episodeTitle: "Episode 1",
@@ -1225,7 +1332,15 @@ describe("computePlaybackOverview empty series", () => {
 		);
 
 		expect(result).toEqual({
-			progress: { status: "unwatched", progress: null, completedEpisodes: 0, totalEpisodes: 0, episodes: {}, fileProgress: {} },
+			progress: {
+				status: "unwatched",
+				progress: null,
+				resumePositionSeconds: null,
+				completedEpisodes: 0,
+				totalEpisodes: 0,
+				episodes: {},
+				fileProgress: {},
+			},
 			smartPlay: { suggestion: null, specialsCount: 0 },
 			nextEpisode: null,
 		});
@@ -1238,7 +1353,15 @@ describe("computePlaybackOverview empty series", () => {
 		);
 
 		expect(result).toEqual({
-			progress: { status: "unwatched", progress: null, completedEpisodes: 0, totalEpisodes: 0, episodes: {}, fileProgress: {} },
+			progress: {
+				status: "unwatched",
+				progress: null,
+				resumePositionSeconds: null,
+				completedEpisodes: 0,
+				totalEpisodes: 0,
+				episodes: {},
+				fileProgress: {},
+			},
 			smartPlay: { suggestion: null, specialsCount: 0 },
 			nextEpisode: null,
 		});
@@ -1281,6 +1404,7 @@ describe("computePlaybackOverview across season boundaries", () => {
 			suggestion: {
 				type: "next_episode",
 				mediaFileId: "file-s2e1",
+				resumePositionSeconds: null,
 				seasonNumber: 2,
 				episodeNumber: 1,
 				episodeTitle: "Episode 1",
@@ -1315,6 +1439,7 @@ describe("computePlaybackOverview across season boundaries", () => {
 			suggestion: {
 				type: "next_episode",
 				mediaFileId: "file-s2e2",
+				resumePositionSeconds: null,
 				seasonNumber: 2,
 				episodeNumber: 2,
 				episodeTitle: "Episode 2",
@@ -1344,6 +1469,7 @@ describe("computePlaybackOverview missing follow-ups", () => {
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-1",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 1,
 				episodeTitle: "Episode 1",
@@ -1371,6 +1497,7 @@ describe("computePlaybackOverview missing follow-ups", () => {
 			suggestion: {
 				type: "new",
 				mediaFileId: "file-1",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 1,
 				episodeTitle: "Episode 1",
@@ -1416,6 +1543,7 @@ describe("computePlaybackOverview manual order and rejected series", () => {
 			suggestion: {
 				type: "new",
 				mediaFileId: "f-b",
+				resumePositionSeconds: null,
 				seasonNumber: 1,
 				episodeNumber: 2,
 				episodeTitle: "B",

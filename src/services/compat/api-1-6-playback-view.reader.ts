@@ -7,11 +7,12 @@ import { mediaFileActions, type ResourceActionContext, withActions } from "@/ser
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
+import { selectCompatibleProgress } from "@/services/playback/progress/resume-position.utils";
 import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
 import type { Api16PlaybackViewResponse, Api16PlaybackViewSection } from "./api-1-6-playback-view.schema";
-import { resolveEffectivePlaybackPreferences, selectCompatibleProgress } from "./api-1-6-playback-view.utils";
+import { resolveEffectivePlaybackPreferences } from "./api-1-6-playback-view.utils";
 
 const playbackViewLog: SafeExecuteContext = { serviceName: "PlaybackViewService", logger: createLogger("PlaybackViewService") };
 
@@ -36,6 +37,13 @@ export type Api16PlaybackViewWithChapters = Omit<
 
 function wantsSection(include: ReadonlySet<Api16PlaybackViewSection> | undefined, section: Api16PlaybackViewSection): boolean {
 	return include?.has(section) ?? false;
+}
+
+/** The frozen 1.6 episode row omits the 1.7 preferred-file field. */
+function withoutPreferredMediaFile<T extends { preferredMediaFileId?: unknown }>(episode: T): Omit<T, "preferredMediaFileId"> {
+	const { preferredMediaFileId: _preferred, ...legacy } = episode;
+
+	return legacy;
 }
 
 /** The progress overview, read only when `progress` or `nextEpisode` was asked for. */
@@ -146,7 +154,7 @@ export async function getApi16PlaybackView(
 				metadata,
 				effectivePreferences: resolveEffectivePlaybackPreferences(preferences, serverConfig.stream.maxPerStreamBandwidthKbps),
 				...includedSections(include, {
-					episode: episode ?? null,
+					episode: episode ? withoutPreferredMediaFile(episode) : null,
 					markers,
 					subtitles: mediaFile.subtitles.map(toPublicSubtitle),
 					progress,

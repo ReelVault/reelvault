@@ -1,3 +1,4 @@
+import type { MetadataPlaybackProgress, PlaybackItemStatus, SmartPlaySuggestion } from "@reelvault/sdk/common";
 import { DEFAULT_NEXT_UP_RULES, type EpisodeOrdering, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
@@ -160,6 +161,40 @@ function gateBundleReads(bundle: DetailsBundle | null, selection: DetailsReadSel
 
 type DetailsReads = Awaited<ReturnType<typeof loadDetailsReads>>;
 
+/** The frozen 1.6 suggestion shape omits the 1.7 resume target. */
+function toApi16SmartPlaySuggestion(suggestion: SmartPlaySuggestion): Omit<SmartPlaySuggestion, "resumePositionSeconds"> {
+	const { resumePositionSeconds: _resume, ...legacy } = suggestion;
+
+	return legacy;
+}
+
+/** The frozen 1.6 status shape omits the 1.7 resume target. */
+function toApi16PlaybackStatus(status: PlaybackItemStatus): Omit<PlaybackItemStatus, "resumePositionSeconds"> {
+	const { resumePositionSeconds: _resume, ...legacy } = status;
+
+	return legacy;
+}
+
+function toApi16StatusRecord(
+	record: Readonly<Record<string, PlaybackItemStatus>>,
+): Record<string, Omit<PlaybackItemStatus, "resumePositionSeconds">> {
+	const legacy: Record<string, Omit<PlaybackItemStatus, "resumePositionSeconds">> = {};
+	for (const [id, status] of Object.entries(record)) legacy[id] = toApi16PlaybackStatus(status);
+
+	return legacy;
+}
+
+/** The frozen 1.6 progress payload drops the 1.7 resume target from the aggregate and its nested statuses. */
+function toApi16PlaybackProgress(progress: MetadataPlaybackProgress): Api16MetadataPlaybackProgress {
+	const { resumePositionSeconds: _resume, ...rest } = progress;
+
+	return {
+		...rest,
+		fileProgress: toApi16StatusRecord(rest.fileProgress),
+		episodes: toApi16StatusRecord(rest.episodes),
+	};
+}
+
 /** Grouping and playback derivation shared by the `seasons`, `userState` and `smartPlay` sections. */
 function deriveDetailsProgress(
 	metadata: LocalMetadataCard,
@@ -196,17 +231,19 @@ function deriveDetailsProgress(
 
 	let progress: Api16MetadataPlaybackProgress | null = null;
 	if (profileId && wantUserState) {
-		progress = computePlaybackProgress({
-			metadata,
-			mediaFiles: reads.mediaFiles,
-			progressRows: reads.progressRows,
-			episodes: reads.episodes,
-		});
+		progress = toApi16PlaybackProgress(
+			computePlaybackProgress({
+				metadata,
+				mediaFiles: reads.mediaFiles,
+				progressRows: reads.progressRows,
+				episodes: reads.episodes,
+			}),
+		);
 	}
 
 	let smartPlay: SmartPlay | null = null;
 	if (profileId && wantSmartPlay) {
-		smartPlay = computeSmartPlay(
+		const computed = computeSmartPlay(
 			{
 				metadata,
 				mediaFiles: reads.mediaFiles,
@@ -216,6 +253,10 @@ function deriveDetailsProgress(
 			},
 			{ metadataId: metadata.id, specialsPolicy, nextUpRules: reads.rules, episodeOrder },
 		);
+		smartPlay = {
+			suggestion: computed.suggestion ? toApi16SmartPlaySuggestion(computed.suggestion) : null,
+			specialsCount: computed.specialsCount,
+		};
 	}
 
 	return { seasons, progress, smartPlay };

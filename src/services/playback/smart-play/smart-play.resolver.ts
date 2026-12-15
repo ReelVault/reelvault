@@ -1,9 +1,11 @@
 import { DEFAULT_EPISODE_ORDERING, type EpisodeOrdering } from "@/config/playback-rules.config";
 import type { SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
-import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
+import { latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
+import { decideProgressResume, resumePositionSeconds, selectCompatibleProgress } from "@/services/playback/progress/resume-position.utils";
 import { orderEpisodes } from "@/services/playback/queue/episode-order.resolver";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { extractYear } from "@/utils/media/media-match/normalize.utils";
+import { selectPreferredMediaFile } from "@/utils/media/preferred-media-file.utils";
 import { isNullish } from "@/utils/types/type.utils";
 
 /** Optional display fields a client can use to label a smart-play suggestion. */
@@ -70,6 +72,7 @@ interface MediaFile {
 	episodeId: string | null;
 	updatedAt?: Date | undefined;
 	isDefault?: boolean | undefined;
+	duration?: number | null | undefined;
 }
 
 interface Episode {
@@ -100,24 +103,6 @@ interface PlaybackProgress {
 	audioStreamIndex?: number | null | undefined;
 	subtitleId?: string | null | undefined;
 	updatedAt?: Date | undefined;
-}
-
-export function selectPreferredMediaFile<T extends { id: string; isDefault?: boolean | undefined; updatedAt?: Date | undefined }>(
-	mediaFiles: readonly T[],
-): T | undefined {
-	let newest: T | undefined;
-	let newestDefault: T | undefined;
-	for (const mediaFile of mediaFiles) {
-		const target = mediaFile.isDefault ? newestDefault : newest;
-		const targetTime = target?.updatedAt?.getTime() ?? 0;
-		const mediaFileTime = mediaFile.updatedAt?.getTime() ?? 0;
-		if (!target || mediaFileTime > targetTime || (mediaFileTime === targetTime && mediaFile.id < target.id)) {
-			if (mediaFile.isDefault) newestDefault = mediaFile;
-			else newest = mediaFile;
-		}
-	}
-
-	return newestDefault ?? newest;
 }
 
 /** Episode with the most recent `updatedAt`; ties keep the last one in order, so a batch marking a whole season watched points at its final episode. */
@@ -286,14 +271,17 @@ export function selectNextEpisodeFileInSeries(
 }
 
 export function selectMovieSmartPlay(mediaFiles: readonly MediaFile[], progress?: PlaybackProgress): SmartPlaySuggestion | undefined {
-	if (progress && mediaFiles.some((f) => f.id === progress.mediaFileId)) {
-		const continued = continueSuggestion(progress);
-		if (continued) return continued;
+	if (progress) {
+		const progressFile = mediaFiles.find((file) => file.id === progress.mediaFileId);
+		if (progressFile) {
+			const continued = continueSuggestion(progress, progressFile.duration);
+			if (continued) return continued;
+		}
 	}
 
 	const mediaFile = selectPreferredMediaFile(mediaFiles);
 
-	return mediaFile ? { type: "new", mediaFileId: mediaFile.id } : undefined;
+	return mediaFile ? { type: "new", mediaFileId: mediaFile.id, resumePositionSeconds: null } : undefined;
 }
 
 export function selectEpisodeSmartPlay(
@@ -362,12 +350,17 @@ function selectEpisodeSmartPlayFromPlayable(
 	// Find the episode with the most recent progress activity
 	const recent = findMostRecentProgress(playableEpisodes, progressByEpisode);
 	if (recent) {
-		const continued = continueSuggestion(recent.progress);
+		const recentFile = (filesByEpisode.get(recent.episode.id) ?? []).find((file) => file.id === recent.progress.mediaFileId);
+		const continued = continueSuggestion(recent.progress, recentFile?.duration);
 		if (continued) return continued;
 
 		const nextEpisode = selectNextEpisodeFile(playableEpisodes, recent.episode.id, (episode) => filesByEpisode.get(episode.id) ?? []);
 		if (nextEpisode) {
-			return { type: "next_episode", mediaFileId: nextEpisode.id };
+			return {
+				type: "next_episode",
+				mediaFileId: nextEpisode.id,
+				resumePositionSeconds: targetResumePositionSeconds(nextEpisode, nextEpisode.episodeId, progressByEpisode, progress),
+			};
 		}
 	}
 
@@ -375,7 +368,11 @@ function selectEpisodeSmartPlayFromPlayable(
 	if (firstUnwatched) {
 		const mediaFile = selectPreferredMediaFile(filesByEpisode.get(firstUnwatched.id) ?? []);
 		if (mediaFile) {
-			return { type: watchedEpisodeIds.size > 0 ? "next_episode" : "new", mediaFileId: mediaFile.id };
+			return {
+				type: watchedEpisodeIds.size > 0 ? "next_episode" : "new",
+				mediaFileId: mediaFile.id,
+				resumePositionSeconds: targetResumePositionSeconds(mediaFile, firstUnwatched.id, progressByEpisode, progress),
+			};
 		}
 	}
 
@@ -383,18 +380,47 @@ function selectEpisodeSmartPlayFromPlayable(
 	if (!firstEpisode) return undefined;
 
 	const firstFile = selectPreferredMediaFile(filesByEpisode.get(firstEpisode.id) ?? []);
+	if (!firstFile) return undefined;
 
-	return firstFile ? { type: "new", mediaFileId: firstFile.id } : undefined;
+	return {
+		type: "new",
+		mediaFileId: firstFile.id,
+		resumePositionSeconds: targetResumePositionSeconds(firstFile, firstEpisode.id, progressByEpisode, progress),
+	};
+}
+
+/**
+ * Resume target of a suggested file: its episode's newest progress when that
+ * runtime fits the target file (the compat playback-view rule), else the
+ * target file's own saved progress.
+ */
+function targetResumePositionSeconds(
+	targetFile: MediaFile,
+	targetEpisodeId: string | null | undefined,
+	progressByEpisode: ReadonlyMap<string, PlaybackProgress>,
+	progressRows: readonly PlaybackProgress[],
+): number | null {
+	const episodeProgress = targetEpisodeId ? progressByEpisode.get(targetEpisodeId) : undefined;
+	if (episodeProgress && selectCompatibleProgress([episodeProgress], targetFile.duration)) {
+		return resumePositionSeconds(episodeProgress, targetFile.duration);
+	}
+	if (episodeProgress?.mediaFileId === targetFile.id) return null;
+
+	const fileProgress = progressRows.find((row) => row.mediaFileId === targetFile.id);
+
+	return resumePositionSeconds(fileProgress, targetFile.duration);
 }
 
 /** The "continue" suggestion for a partially watched episode. */
-function continueSuggestion(progress: PlaybackProgress): SmartPlaySuggestion | undefined {
-	if (isProgressCompleted(progress) || progress.position <= 0) return undefined;
+function continueSuggestion(progress: PlaybackProgress, mediaFileDuration?: number | null): SmartPlaySuggestion | undefined {
+	const decision = decideProgressResume(progress, mediaFileDuration);
+	if (decision.completed || progress.position <= 0) return undefined;
 
 	return {
 		type: "continue",
 		mediaFileId: progress.mediaFileId,
 		...(progress.audioStreamIndex === undefined ? {} : { audioStreamIndex: progress.audioStreamIndex }),
 		...(progress.subtitleId === undefined ? {} : { subtitleId: progress.subtitleId }),
+		resumePositionSeconds: decision.resumePositionSeconds,
 	};
 }

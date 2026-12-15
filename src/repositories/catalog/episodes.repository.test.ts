@@ -164,9 +164,24 @@ test("a default page loads each episode's media files in one media-files stateme
 	const { result: page, statements } = await countStatements(() => episodesRepository.findPage({ limit: 10 }));
 
 	expect(page.data.find((row) => row.id === "e-1")?.mediaFiles?.map((file) => file.id)).toEqual(["mf-1"]);
+	expect(page.data.find((row) => row.id === "e-1")?.preferredMediaFileId).toBe("mf-1");
 	expect(page.data.find((row) => row.id === "e-2")?.mediaFiles).toEqual([]);
+	expect(page.data.find((row) => row.id === "e-2")?.preferredMediaFileId).toBeNull();
 	expect(mediaFileStatements(statements)).toHaveLength(1);
 	expect(statements).toHaveLength(3);
+});
+
+test("a projected episode read naming the preferred media file returns only that projection", async () => {
+	await seedEpisodeWithFile();
+
+	const row = await episodesRepository.findByPrimaryId({
+		primaryId: "e-1",
+		fields: parseFields({ fields: "id,preferredMediaFileId" }),
+	});
+
+	expect(Object.keys(row ?? {}).toSorted()).toEqual(["id", "preferredMediaFileId"]);
+	expect(row?.id).toBe("e-1");
+	expect(row?.preferredMediaFileId).toBe("mf-1");
 });
 
 test("a page with the media-files gate off answers the episode rows without media files", async () => {

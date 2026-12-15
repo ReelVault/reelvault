@@ -76,6 +76,7 @@ test("the playback view's episode section carries its media files", async () => 
 	expect(Value.Check(Api16PlaybackViewResponseSchema, body)).toBe(true);
 	expect(body.episode?.id).toBe(episodeId);
 	expect(body.episode?.mediaFiles?.map((media) => media.id)).toEqual([file.id]);
+	expect(body.episode).not.toHaveProperty("preferredMediaFileId");
 });
 
 test("the playback view response carries segment modes and decisions", async () => {

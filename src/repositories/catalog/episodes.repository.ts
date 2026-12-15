@@ -40,7 +40,10 @@ import { createChildStableKey } from "@/integrations/drizzle-orm/utils/stable-ke
 import type { ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
 import { serializeFullRowDates, serializeRowDates, toWireMediaFile } from "@/repositories/shared/wire-serialization.utils";
 import { unique } from "@/utils/array/array.utils";
+import { selectPreferredMediaFile } from "@/utils/media/preferred-media-file.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
+
+const PREFERRED_MEDIA_FILE_FIELDS = ["isDefault", "updatedAt"] as const;
 
 const episodes = defineTableAccess("episodes", {
 	primaryKeyColumn: "id",
@@ -331,18 +334,20 @@ const overrides = {
 		tx,
 		includeMediaFiles,
 	}: PrimaryIdReadParams<F> & { includeMediaFiles?: boolean | undefined }): Promise<SelectFields<EpisodeWithRelations, F> | undefined> {
+		const includePreferredMediaFile = includesField(fields, "preferredMediaFileId");
 		// Default projection: row and media files ride one prepared statement. An
 		// explicit relation projection keeps the per-relation read with its columns.
-		if (includeMediaFiles !== false && !fields?.relations.mediaFiles?.length && includesField(fields, "mediaFiles")) {
+		if (
+			includeMediaFiles !== false &&
+			!fields?.relations.mediaFiles?.length &&
+			(includesField(fields, "mediaFiles") || includePreferredMediaFile)
+		) {
 			const [row] = await preparedEpisodeWithMediaFiles(databaseFactory.getClient({ tx })).execute({ id: primaryId });
 			if (!row) return undefined;
 
 			const parsed = parseEpisodeWithMediaFiles(row);
 
-			return applyFields<EpisodeWithRelations, F>(
-				{ ...serializeFullRowDates(parsed), mediaFiles: parsed.mediaFiles.map(toWireMediaFile) },
-				fields,
-			);
+			return applyFields<EpisodeWithRelations, F>(toEpisodeWithRelations(parsed, parsed.mediaFiles, includePreferredMediaFile), fields);
 		}
 
 		if (includeMediaFiles === false) {
@@ -406,17 +411,45 @@ async function loadEpisodes<F extends string>({
 	const data = await selectManyWithFields(episodes, { fields, required: ["id"], where, orderBy, limit, offset, tx });
 	const hasMore = pageLimit !== undefined && data.length > pageLimit;
 	const pageData = pageLimit === undefined ? data : data.slice(0, pageLimit);
-	if (includeMediaFiles === false || (fields?.fields.length && !includesField(fields, "mediaFiles"))) {
+	if (!shouldLoadMediaFiles(fields, includeMediaFiles)) {
 		return { rows: pageData.map((item) => applyFieldsToPartialRow<EpisodeWithRelations, F>(serializeRowDates(item), fields)), hasMore };
 	}
 
-	const rows = await findManyWithMediaFiles(pageData, { fields, relation: "episodeId", tx });
+	const includePreferredMediaFile = includesField(fields, "preferredMediaFileId");
+	const rows = await findManyWithMediaFiles(pageData, {
+		fields,
+		relation: "episodeId",
+		tx,
+		requireMediaFiles: includePreferredMediaFile,
+		requiredMediaFileFields: includePreferredMediaFile ? PREFERRED_MEDIA_FILE_FIELDS : undefined,
+	});
 
 	return {
 		rows: rows.map((item) =>
-			applyFields<EpisodeWithRelations, F>({ ...serializeFullRowDates(item), mediaFiles: item.mediaFiles.map(toWireMediaFile) }, fields),
+			applyFields<EpisodeWithRelations, F>(toEpisodeWithRelations(item, item.mediaFiles, includePreferredMediaFile), fields),
 		),
 		hasMore,
+	};
+}
+
+/** Media files resolve when the caller asked for them, the preferred file needs them, or no field mask narrowed them away. */
+function shouldLoadMediaFiles<F extends string>(fields: FieldsConfig<F> | undefined, includeMediaFiles: boolean | undefined): boolean {
+	if (includeMediaFiles === false) return false;
+	if (!fields?.fields.length) return true;
+
+	return includesField(fields, "mediaFiles") || includesField(fields, "preferredMediaFileId");
+}
+
+/** The `EpisodeWithRelations` row: wire media files plus the preferred file when the caller resolves it. */
+function toEpisodeWithRelations(
+	row: typeof schema.episodes.$inferSelect,
+	mediaFiles: ReadonlyArray<typeof schema.mediaFiles.$inferSelect>,
+	includePreferredMediaFile: boolean,
+): EpisodeWithRelations {
+	return {
+		...serializeFullRowDates(row),
+		mediaFiles: mediaFiles.map((file) => toWireMediaFile(file)),
+		...(includePreferredMediaFile ? { preferredMediaFileId: selectPreferredMediaFile(mediaFiles)?.id ?? null } : {}),
 	};
 }
 
@@ -427,15 +460,19 @@ async function projectWithMediaFiles<F extends string>(
 ): Promise<SelectFields<EpisodeWithRelations, F> | undefined> {
 	if (!data) return undefined;
 
-	if (options.includeMediaFiles === false || (options.fields?.fields.length && !includesField(options.fields, "mediaFiles"))) {
+	if (!shouldLoadMediaFiles(options.fields, options.includeMediaFiles)) {
 		return applyFieldsToPartialRow<EpisodeWithRelations, F>(serializeRowDates(data), options.fields);
 	}
 
-	const row = await findFirstWithMediaFiles(data, { fields: options.fields, relation: "episodeId", tx: options.tx });
+	const includePreferredMediaFile = includesField(options.fields, "preferredMediaFileId");
+	const row = await findFirstWithMediaFiles(data, {
+		fields: options.fields,
+		relation: "episodeId",
+		tx: options.tx,
+		requireMediaFiles: includePreferredMediaFile,
+		requiredMediaFileFields: includePreferredMediaFile ? PREFERRED_MEDIA_FILE_FIELDS : undefined,
+	});
 	if (!row) return undefined;
 
-	return applyFields<EpisodeWithRelations, F>(
-		{ ...serializeFullRowDates(row), mediaFiles: row.mediaFiles.map(toWireMediaFile) },
-		options.fields,
-	);
+	return applyFields<EpisodeWithRelations, F>(toEpisodeWithRelations(row, row.mediaFiles, includePreferredMediaFile), options.fields);
 }

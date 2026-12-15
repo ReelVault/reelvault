@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Playback decisions expose the server's resume target and preferred file** — smart-play suggestions and playback progress items now carry `resumePositionSeconds` (computed once from the completion, near-end and compatible-version rules), and episode reads carry `preferredMediaFileId` whenever their media files are resolved (default file, else newest); 1.6 compatibility responses are unchanged.
 - **The server reports the 1.7 contract from the SDK's contract version** — `GET /server` answers `apiContractVersion` `1.7.0` (the SDK's `API_CONTRACT_VERSION` constant) with `minWebVersion` `1.6.0`, while `/health` and `/health/ready` keep reporting the oldest contract the compat layer still answers (`1.6.0`).
 - **Plugin jobs and scheduled tasks share one server-owned identity model** — `host.jobs.register` returns a registration handle with server-assigned job and trigger ids and bound enqueue helpers; triggers may omit ids, jobs and tasks share one worker namespace with collisions refused before activation, scheduled tasks count in the plugin's job status, and handler results are stored as job results rather than operation ids. The legacy `host.tasks.register` adapter keeps existing plugins working.
 - **Seasonal looks from plugins** - A plugin can ship holiday events with a date range; the interface manifest carries only the ones running today, and administrators can switch each event, or parts of it such as falling snow, off.
