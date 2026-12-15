@@ -24,7 +24,9 @@ export async function installFromDirectory(
 			upgrade: true,
 			...(options.source === undefined ? {} : { source: options.source }),
 		});
+		// The record just written carries the staged package's hash, so the install itself is the check.
 		state.integrityIssues.delete(result.id);
+		state.integrityVerified.add(result.id);
 
 		const previous = previousRecords.find(({ id }) => id === result.id)?.record;
 		const outcome = {
@@ -104,7 +106,15 @@ export async function rollBackUpgrade(state: PluginManagerState, pluginId: strin
 
 	// The restored lockfile record carries the disabled flag, so the status
 	// reader derives the disabled entry from it without a mirror update.
-	if (restored.disabled === true) return restored;
+	if (restored.disabled === true) {
+		// The restored record carries the hash recorded when that package was installed, and
+		// the rollback point was never loaded from, so nothing has verified it since — the
+		// boot advisory check owns its verdict from here.
+		state.integrityIssues.delete(pluginId);
+		state.integrityVerified.delete(pluginId);
+
+		return restored;
+	}
 
 	try {
 		await state.loader.load(restored.directory);

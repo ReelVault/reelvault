@@ -119,5 +119,7 @@ export async function uninstallPlugin(state: PluginManagerState, pluginId: strin
 		// Removes a failed record too; a live runtime was already unloaded above.
 		state.registry.unregister(pluginId);
 		state.registry.setCspDisabled(pluginId, false);
+		state.integrityIssues.delete(pluginId);
+		state.integrityVerified.delete(pluginId);
 	});
 }

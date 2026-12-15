@@ -86,7 +86,7 @@ describe("plugin installer", () => {
 		await installer.install(source);
 
 		await expect(installer.list()).resolves.toMatchObject([{ id: "org.reelvault.managed", record: { version: "1.0.0" } }]);
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 		await expect(installer.uninstall("org.reelvault.managed")).resolves.toMatchObject({ version: "1.0.0" });
 		expect(existsSync(join(pluginsDirectory, "org.reelvault.managed"))).toBeFalse();
 		await expect(installer.list()).resolves.toEqual([]);
@@ -107,7 +107,7 @@ describe("plugin installer: disabled flag in the lockfile", () => {
 		await expect(installer.list()).resolves.toMatchObject([{ id: "org.reelvault.toggled", record: { disabled: true } }]);
 		// Integrity covers the package files, not the lockfile flag — a disabled
 		// plugin must still verify.
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 
 		await installer.setDisabled("org.reelvault.toggled", true);
 		await expect(installer.getDisabledIds()).resolves.toEqual(new Set(["org.reelvault.toggled"]));
@@ -127,7 +127,7 @@ describe("plugin installer: disabled flag in the lockfile", () => {
 		await installer.install(source);
 		await write(join(pluginsDirectory, "org.reelvault.changed", "index.mjs"), "export default { setup() { return true; } };\n");
 
-		await expect(installer.verify()).rejects.toMatchObject({ category: "validation", code: "plugin.integrity_mismatch" });
+		await expect(installer.checkIntegrity()).resolves.toEqual(["org.reelvault.changed"]);
 	});
 
 	test("excludes the mutable admin config.json from package integrity", async () => {
@@ -141,24 +141,43 @@ describe("plugin installer: disabled flag in the lockfile", () => {
 		// config.json is admin-owned runtime state — writing it (or rotating a
 		// secret in it) must not make the package look tampered with.
 		await write(join(pluginsDirectory, "org.reelvault.mutable-config", "config.json"), '{"apiKey":"secret"}\n');
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 		await write(join(pluginsDirectory, "org.reelvault.mutable-config", "config.json"), '{"apiKey":"rotated"}\n');
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 
-	test("refreshIntegrity reconciles out-of-band package changes and reports them", async () => {
+	test("checkIntegrity reports an out-of-band package change without rewriting its record", async () => {
 		const root = await createRoot();
 		const source = join(root, "source");
 		const pluginsDirectory = join(root, "plugins");
 		await writePlugin(source, "org.reelvault.reconcile");
 		const installer = new PluginInstaller(pluginsDirectory);
 		await installer.install(source);
-		await expect(installer.refreshIntegrity()).resolves.toEqual([]);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
+		const lockfileBefore = await file(join(pluginsDirectory, "plugins.lock.json")).text();
 
 		await write(join(pluginsDirectory, "org.reelvault.reconcile", "index.mjs"), "export default { setup() { return 2; } };\n");
-		await expect(installer.refreshIntegrity()).resolves.toEqual(["org.reelvault.reconcile"]);
-		// The refreshed record makes the next boot's check clean.
-		await expect(installer.verify()).resolves.toHaveLength(1);
+
+		await expect(installer.checkIntegrity()).resolves.toEqual(["org.reelvault.reconcile"]);
+		// The recorded integrity still describes the installed bytes, so the mismatch is
+		// reported again on the next check instead of being accepted once and forgotten.
+		expect(await file(join(pluginsDirectory, "plugins.lock.json")).text()).toBe(lockfileBefore);
+		await expect(installer.checkIntegrity()).resolves.toEqual(["org.reelvault.reconcile"]);
+	});
+
+	test("checkIntegrity reports a package whose directory is gone and still verifies the others", async () => {
+		const root = await createRoot();
+		const goneSource = join(root, "gone-source");
+		const keptSource = join(root, "kept-source");
+		const pluginsDirectory = join(root, "plugins");
+		await writePlugin(goneSource, "org.reelvault.gone-package");
+		await writePlugin(keptSource, "org.reelvault.kept-package");
+		const installer = new PluginInstaller(pluginsDirectory);
+		await installer.install(goneSource);
+		await installer.install(keptSource);
+		await removeTree(join(pluginsDirectory, "org.reelvault.gone-package"));
+
+		await expect(installer.checkIntegrity()).resolves.toEqual(["org.reelvault.gone-package"]);
 	});
 });
 
@@ -188,7 +207,7 @@ describe("plugin installer: atomic upgrade", () => {
 			version: 1,
 			plugins: { "org.reelvault.upgrade": { version: "2.0.0" } },
 		});
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 		expect(await file(join(pluginsDirectory, "org.reelvault.upgrade", "plugin.json")).json()).toMatchObject({ version: "2.0.0" });
 		// The replaced package is kept as the rollback point until the upgrade is confirmed.
 		expect(await file(join(pluginsDirectory, "plugins.lock.json")).json()).toMatchObject({
@@ -295,7 +314,7 @@ describe("plugin installer: rollback after a failed upgrade", () => {
 			plugins: { "org.reelvault.manual": { directory: "manual-name", version: "1.0.0" } },
 		});
 		// The differently-named record still verifies and uninstalls.
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 		await installer.uninstall("org.reelvault.manual");
 		expect(existsSync(manualDirectory)).toBeFalse();
 	});
@@ -401,7 +420,7 @@ describe("plugin installer rollback point", () => {
 		expect(await file(join(pluginsDirectory, "org.reelvault.rollback", "plugin.json")).json()).toMatchObject({ version: "1.0.0" });
 		expect(await file(join(pluginsDirectory, "org.reelvault.rollback", "config.json")).json()).toEqual({ apiKey: "saved-after-upgrade" });
 		expect(await backupDirectories(pluginsDirectory)).toEqual([]);
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 
 	test("restores both packages and the lockfile when preserving the configuration fails after the swap", async () => {
@@ -438,7 +457,7 @@ describe("plugin installer rollback point", () => {
 		expect(await file(join(pluginsDirectory, "org.reelvault.rollback-restore", "config.json")).json()).toEqual({
 			apiKey: "saved-after-upgrade",
 		});
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 });
 
@@ -476,7 +495,7 @@ describe("plugin installer: rollback failures after the swap", () => {
 		expect(await file(join(pluginsDirectory, "org.reelvault.rollback-retry", "config.json")).json()).toEqual({
 			apiKey: "saved-after-upgrade",
 		});
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 
 	test("a rollback whose failed copy cannot be removed still returns the restored previous version", async () => {
@@ -501,7 +520,7 @@ describe("plugin installer: rollback failures after the swap", () => {
 		expect(await file(join(pluginsDirectory, "org.reelvault.rollback-cleanup", "config.json")).json()).toEqual({
 			apiKey: "saved-after-upgrade",
 		});
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 		expect(await failedDirectories(pluginsDirectory)).toHaveLength(1);
 		const [failedName] = await failedDirectories(pluginsDirectory);
 		await chmod(join(pluginsDirectory, failedName ?? "", "sealed"), 0o755);
@@ -633,7 +652,7 @@ describe("plugin installer: abandoned staging", () => {
 		expect(existsSync(referenced)).toBe(true);
 		expect(existsSync(freshInstall)).toBe(true);
 		expect(await file(join(pluginsDirectory, "org.reelvault.stale", "plugin.json")).json()).toMatchObject({ version: "2.0.0" });
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 });
 
@@ -659,7 +678,7 @@ describe("plugin installer: interrupted rollback and uninstall recovery", () => 
 		expect(await backupDirectories(pluginsDirectory)).toHaveLength(1);
 		const restored = await installer.rollbackUpgrade("org.reelvault.failed-rollback");
 		expect(restored).toMatchObject({ version: "1.0.0" });
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 
 	test("reconciliation completes a rollback whose swap reached disk before the stop", async () => {
@@ -690,7 +709,7 @@ describe("plugin installer: interrupted rollback and uninstall recovery", () => 
 		const lockfile = await file(join(pluginsDirectory, "plugins.lock.json")).json();
 		expect(lockfile.plugins["org.reelvault.died-rollback"]).toMatchObject({ version: "1.0.0" });
 		expect(lockfile.plugins["org.reelvault.died-rollback"].previous).toBeUndefined();
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 
 	test("reconciliation puts back a package an uninstall moved aside before its record was dropped", async () => {
@@ -709,7 +728,7 @@ describe("plugin installer: interrupted rollback and uninstall recovery", () => 
 
 		expect(await file(join(pluginsDirectory, "org.reelvault.died-uninstall", "plugin.json")).json()).toMatchObject({ version: "1.0.0" });
 		expect(await uninstallDirectories(pluginsDirectory)).toEqual([]);
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 
 	test("reconciliation sweeps the staging copy of an uninstall whose record was already dropped", async () => {
@@ -764,7 +783,7 @@ describe("plugin installer: recovery choices after a stop", () => {
 		await installer.reconcileAbandonedStaging();
 
 		expect(await file(join(pluginsDirectory, "org.reelvault.newest-uninstall", "plugin.json")).json()).toMatchObject({ version: "1.0.0" });
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 
 	test("reconciliation does not sweep the failed copy it still needs when the restored record cannot be written", async () => {
@@ -813,7 +832,7 @@ describe("plugin installer: recovery choices after a stop", () => {
 		const lockfile = await file(join(pluginsDirectory, "plugins.lock.json")).json();
 		expect(lockfile.plugins["org.reelvault.unwritten-rollback"]).toMatchObject({ version: "1.0.0" });
 		expect(lockfile.plugins["org.reelvault.unwritten-rollback"].previous).toBeUndefined();
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 });
 
@@ -838,7 +857,7 @@ describe("plugin installer: cleanup failures after the lockfile commit", () => {
 		expect(lockfile.plugins["org.reelvault.confirm-cleanup"].previous).toBeUndefined();
 		// The unremovable copy stays for the startup reconciliation sweep.
 		expect(await backupDirectories(pluginsDirectory)).toHaveLength(1);
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 		await chmod(join(backup, "sealed"), 0o755);
 	});
 
@@ -861,7 +880,7 @@ describe("plugin installer: cleanup failures after the lockfile commit", () => {
 		expect(await backupDirectories(pluginsDirectory)).toHaveLength(1);
 		const [backupName] = await backupDirectories(pluginsDirectory);
 		await chmod(join(pluginsDirectory, backupName ?? "", "sealed"), 0o755);
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 
 	test("a second upgrade succeeds when the superseded rollback point cannot be removed", async () => {
@@ -883,7 +902,7 @@ describe("plugin installer: cleanup failures after the lockfile commit", () => {
 		expect(installed.record).toMatchObject({ version: "3.0.0", previous: { version: "2.0.0" } });
 		// The sealed first rollback point stays beside the new one for the startup sweep.
 		expect(await backupDirectories(pluginsDirectory)).toHaveLength(2);
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 		await chmod(join(firstBackup, "sealed"), 0o755);
 	});
 
@@ -1075,7 +1094,7 @@ describe("plugin installer: rollback after a lockfile directory sync failure", (
 		const lockfile = await file(join(pluginsDirectory, "plugins.lock.json")).json();
 		expect(lockfile.plugins["org.reelvault.rollback-sync"]).toMatchObject({ version: "1.0.0" });
 		expect(lockfile.plugins["org.reelvault.rollback-sync"].previous).toBeUndefined();
-		await expect(installer.verify()).resolves.toHaveLength(1);
+		await expect(installer.checkIntegrity()).resolves.toEqual([]);
 	});
 });
 

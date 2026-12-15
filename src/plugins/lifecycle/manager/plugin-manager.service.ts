@@ -28,7 +28,12 @@ export class PluginManager {
 		const config = new PluginConfig();
 		const registry = pluginRegistry;
 		const pluginsDirectory = serverConfig.paths.plugins;
-		const loader = new PluginLoader(config, registry, pluginsDirectory, lockfileStore);
+		const integrityIssues = new Set<string>();
+		const integrityVerified = new Set<string>();
+		const loader = new PluginLoader(config, registry, pluginsDirectory, lockfileStore, {
+			issues: integrityIssues,
+			verified: integrityVerified,
+		});
 		this.state = {
 			logger: createLogger("PluginManager"),
 			config,
@@ -37,7 +42,8 @@ export class PluginManager {
 			installer: new PluginInstaller(pluginsDirectory, lockfileStore),
 			lockfileStore,
 			lifecycleMutex: new KeyedMutex(),
-			integrityIssues: new Set<string>(),
+			integrityIssues,
+			integrityVerified,
 			lifecycleTimedOut: false,
 		};
 	}

@@ -23,7 +23,7 @@ import {
 	restoreUninstalledConfig,
 } from "./installer/config-backup.service";
 import { calculateDirectoryIntegrity, calculateDirectoryIntegrityWithSymlinkCheck } from "./installer/directory-hash.utils";
-import { type InstalledPluginRecord, LOCKFILE_NAME, type PluginLockfile, PluginLockfileStore } from "./installer/lockfile.store";
+import { type InstalledPluginRecord, type PluginLockfile, PluginLockfileStore } from "./installer/lockfile.store";
 import { buildInstallRecord, restoredRecord } from "./installer/records.mapper";
 import { assertNoSymbolicLinks } from "./installer/symlink.guard";
 import { loadPluginManifest } from "./plugin.manifest";
@@ -368,42 +368,35 @@ export class PluginInstaller {
 			.toSorted((left, right) => left.id.localeCompare(right.id));
 	}
 
-	async verify(): Promise<InstalledPlugin[]> {
-		const hashed = await this.hashInstalledPlugins();
-		for (const { plugin, integrity } of hashed) {
-			if (integrity !== plugin.record.integrity) {
-				throw new DomainError("validation", `Plugin ${plugin.id} integrity does not match ${LOCKFILE_NAME}`, {
-					code: "plugin.integrity_mismatch",
-					params: { plugin: plugin.id },
-				});
-			}
-		}
-
-		return hashed.map(({ plugin }) => plugin);
-	}
-
 	/**
-	 * Advisory reconciliation: re-hashes every installed package and rewrites the
-	 * lockfile record when it no longer matches. A package refreshed out-of-band
-	 * stops reporting a false mismatch on every subsequent boot. Returns the ids
-	 * whose records changed.
+	 * Read-only integrity check: re-hashes the given installed packages (all of
+	 * them by default) and returns the ids whose current bytes no longer match
+	 * their lockfile record. A package that cannot be hashed at all (its
+	 * directory is gone, it holds a symbolic link, a read fails) also counts as
+	 * mismatched. The lockfile is never rewritten here — a mismatch stays
+	 * reported on every check until the package is reinstalled, rolled back, or
+	 * uninstalled, instead of the tampered bytes silently becoming the record.
 	 */
-	async refreshIntegrity(): Promise<string[]> {
-		const hashed = await this.hashInstalledPlugins();
-		if (hashed.length === 0) return [];
+	async checkIntegrity(pluginIds?: readonly string[]): Promise<string[]> {
+		const wanted = pluginIds === undefined ? undefined : new Set(pluginIds);
+		const plugins = (await this.list()).filter((plugin) => wanted?.has(plugin.id) ?? true);
+		const outcomes = await mapConcurrent(plugins, verificationConcurrency(), async (plugin) => {
+			const directory = this.lockfileStore.resolveInstalledDirectory(plugin.id, plugin.record);
+			try {
+				const integrity = await calculateDirectoryIntegrityWithSymlinkCheck(directory);
 
-		const lockfile = await this.lockfileStore.read();
-		const refreshed: string[] = [];
-		for (const { plugin, integrity } of hashed) {
-			if (integrity === plugin.record.integrity) continue;
+				return integrity === plugin.record.integrity;
+			} catch (error) {
+				logger.warn("Could not verify plugin integrity", { pluginId: plugin.id, error });
 
-			lockfile.plugins[plugin.id] = { ...plugin.record, integrity };
-			refreshed.push(plugin.id);
-		}
+				return false;
+			}
+		});
 
-		if (refreshed.length > 0) await this.lockfileStore.write(lockfile);
-
-		return refreshed.toSorted((left, right) => left.localeCompare(right));
+		return plugins
+			.filter((_, index) => outcomes[index] === false)
+			.map((plugin) => plugin.id)
+			.toSorted((left, right) => left.localeCompare(right));
 	}
 
 	/**
@@ -569,17 +562,6 @@ export class PluginInstaller {
 		}
 
 		return true;
-	}
-
-	/** Re-hashes every installed package and returns each plugin with its current on-disk integrity. */
-	private async hashInstalledPlugins(): Promise<Array<{ plugin: InstalledPlugin; integrity: string }>> {
-		const plugins = await this.list();
-
-		return await mapConcurrent(plugins, verificationConcurrency(), async (plugin) => {
-			const directory = this.lockfileStore.resolveInstalledDirectory(plugin.id, plugin.record);
-
-			return { plugin, integrity: await calculateDirectoryIntegrityWithSymlinkCheck(directory) };
-		});
 	}
 
 	/** Admin choice: keep the installed version, so the catalog offers no update for it. */

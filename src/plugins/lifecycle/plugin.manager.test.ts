@@ -566,16 +566,30 @@ describe("PluginManager status and integrity", () => {
 		});
 	});
 
-	test("a package edited after install is reported as not ok at the boot that notices it", async () => {
+	test("a package edited after install is refused at boot and stays reported at the next boot", async () => {
 		const manager = new PluginManager();
 		await manager.installFromDirectory(await writePackage("org.reelvault.tampered", "1.0.0"), { source: "test" });
 		const directory = await installedDirectory(manager, "org.reelvault.tampered");
-		await writeFile(join(directory, "index.mjs"), "export default { setup() {} };\n");
+		const lockfilePath = join(serverConfig.paths.plugins, "plugins.lock.json");
+		const lockfileBefore = await readFile(lockfilePath, "utf8");
+		await writeFile(join(directory, "index.mjs"), `${entrySource("org.reelvault.tampered", "1.0.0", "")}\n// edited after install\n`);
+		readControl().events.length = 0;
 
 		const afterRestart = restartedManager();
 		await afterRestart.loadPlugins();
 
+		// The edited entry never ran: its setup would have recorded an event.
+		expect(readControl().events).toEqual([]);
+		expect(await afterRestart.getStatus()).toEqual([
+			expect.objectContaining({ id: "org.reelvault.tampered", state: "failed", errorCode: "plugin.integrity_mismatch" }),
+		]);
 		await expect(afterRestart.getPackageDetails("org.reelvault.tampered")).resolves.toMatchObject({ integrityOk: false });
+
+		const secondRestart = restartedManager();
+		await secondRestart.loadPlugins();
+
+		await expect(secondRestart.getPackageDetails("org.reelvault.tampered")).resolves.toMatchObject({ integrityOk: false });
+		expect(await readFile(lockfilePath, "utf8")).toBe(lockfileBefore);
 	});
 });
 
@@ -794,6 +808,7 @@ describe("plugin lifecycle guard", () => {
 			lockfileStore,
 			lifecycleMutex: new KeyedMutex(),
 			integrityIssues: new Set(),
+			integrityVerified: new Set(),
 			lifecycleTimedOut: false,
 		};
 

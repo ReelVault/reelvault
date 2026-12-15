@@ -14,6 +14,7 @@ import { pluginArtifactsService } from "@/plugins/capabilities/plugin.artifacts"
 import { pluginBlobsService } from "@/plugins/capabilities/plugin.blobs";
 import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { resolvePluginDirectoryName } from "@/plugins/lifecycle/host/plugin-directory.resolver";
+import { assertInstalledPluginDirectory, assertRecordedIntegrity } from "@/plugins/lifecycle/installer/checks.guard";
 import { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
 import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 import { consentFromManifest, pluginGrantsService, pluginPermissionsHash } from "@/services/plugins/plugin-grants.service";
@@ -62,18 +63,22 @@ export class PluginLoader {
 	private readonly pluginScopes = new Map<string, PluginScope>();
 	/** The manager composition's lockfile store, shared with the installer: a write there clears the shared cache, so this loader never serves a size/mtime-colliding stale read. */
 	private readonly lockfileStore: PluginLockfileStore;
+	/** Load-time integrity verdicts (mismatched vs verified), shared with the manager's status reporting. */
+	private readonly integrityState: { issues: Set<string>; verified: Set<string> };
 
 	constructor(
 		config: PluginConfig,
 		registry: PluginRegistry,
 		pluginsDirectory = serverConfig.paths.plugins,
 		lockfileStore: PluginLockfileStore = new PluginLockfileStore(pluginsDirectory),
+		integrityState?: { issues: Set<string>; verified: Set<string> },
 	) {
 		this.config = config;
 		this.registry = registry;
 		this.pluginsDirectory = pluginsDirectory;
 		this.runtimeRoot = pluginRuntimeRoot(pluginsDirectory);
 		this.lockfileStore = lockfileStore;
+		this.integrityState = integrityState ?? { issues: new Set<string>(), verified: new Set<string>() };
 		this.batches = new PluginLoadBatches({
 			pluginsDirectory,
 			registry,
@@ -209,16 +214,6 @@ export class PluginLoader {
 		return { pluginDir, pluginName };
 	}
 
-	/** A plugin id or directory name that has no package on disk is not installed, not a broken package. */
-	private async assertInstalled(pluginDir: string, pluginId: string): Promise<void> {
-		if (await directoryExists(pluginDir)) return;
-
-		throw new DomainError("not_found", `Plugin not found: ${pluginId}`, {
-			code: "plugin.not_found",
-			params: { pluginId },
-		});
-	}
-
 	/** Loads the optional ui.json into the scope; a malformed manifest skips UI contributions, not the plugin. */
 	private async loadUiManifest(pluginDir: string, scope: PluginScope, declaredPath = "./ui.json"): Promise<void> {
 		const uiManifestPath = resolveWithin(pluginDir, declaredPath);
@@ -300,7 +295,7 @@ export class PluginLoader {
 		}
 
 		// A plugin that is not installed is not a broken package — refuse it before it can be recorded as failed.
-		await this.assertInstalled(pluginDir, pluginNameOrId);
+		await assertInstalledPluginDirectory(pluginDir, pluginNameOrId);
 
 		// A package whose manifest could not be read is listed under its directory name; a retry starts clean.
 		this.registry.clearFailure(pluginName);
@@ -317,6 +312,14 @@ export class PluginLoader {
 			// older server (or dropped in by hand) must never be loaded on boot.
 			const versionError = minServerVersionError(manifest.minServerVersion, `Plugin ${manifest.id}`, "plugin.server_too_old");
 			if (versionError) throw versionError;
+			// Installer-managed packages are verified against their lockfile record before any
+			// of their code is imported; a mismatch is a failed load, never a rewritten record.
+			await assertRecordedIntegrity({
+				lockfileStore: this.lockfileStore,
+				pluginId: manifest.id,
+				pluginDir,
+				integrityState: this.integrityState,
+			});
 			const loadedManifest = manifest;
 			this.directoryIndex.set(loadedManifest.id, pluginName);
 

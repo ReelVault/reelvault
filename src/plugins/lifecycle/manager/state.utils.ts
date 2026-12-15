@@ -26,6 +26,8 @@ export interface PluginManagerState {
 	readonly lifecycleMutex: KeyedMutex;
 	/** Plugins whose package did not match its lockfile record at the last integrity check. */
 	readonly integrityIssues: Set<string>;
+	/** Plugins whose package matched its lockfile record at their last check (load, install, or boot advisory). */
+	readonly integrityVerified: Set<string>;
 	/**
 	 * A lifecycle operation that missed its deadline may still be running. New
 	 * lifecycle work is refused until restart instead of racing the orphan.

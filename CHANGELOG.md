@@ -149,6 +149,7 @@
 
 ### Fixes
 
+- **A tampered plugin package is refused at load instead of having its recorded hash rewritten** — plugin integrity is recorded at install and verified on every load and boot; a mismatch fails the plugin with `plugin.integrity_mismatch` (and reports `integrityOk: false`) without changing `plugins.lock.json`, while packages without a recorded hash still load as before.
 - **Blocked profiles get truthful playback and download actions and navigation entries** — action blocks now answer `profile.playback_blocked` / `profile.downloads_blocked` like execution does, and `/me/navigation` lists or hides `player`, `downloads` and `remote` according to the profile policy instead of offering actions the server would refuse.
 - **Deleting a library clears cached catalog responses** — titles that only lived in a removed library no longer linger on cached metadata lists, Continue Watching or season reads; the catalog cache is flushed right away.
 - **A failed Windows update or rollback keeps its recovery folders** — when a folder move fails, the pending update, the previous-version marker and the displaced folder stay in place so the rollback can be retried instead of requiring manual repair.

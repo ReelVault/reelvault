@@ -9,6 +9,7 @@ import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { workerService } from "@/workers/worker.service";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { calculateDirectoryIntegrityWithSymlinkCheck } from "./installer/directory-hash.utils";
 import type { PluginConfig } from "./plugin.config";
 import { PluginLoader } from "./plugin.loader";
 import { PluginRegistry } from "./plugin.registry";
@@ -449,22 +450,7 @@ describe("plugin loader lifecycle: disabled plugin in the lockfile", () => {
 	test("loadAll skips a plugin disabled in the lockfile and a direct load succeeds after re-enable", async () => {
 		const { loader, registry, pluginsDirectory } = await createLoaderFixture();
 		// Simulate a plugin disabled via the admin API before a restart.
-		await write(
-			join(pluginsDirectory, "plugins.lock.json"),
-			JSON.stringify({
-				version: 1,
-				plugins: {
-					"org.reelvault.lifecycle": {
-						directory: "lifecycle",
-						integrity: "sha256-ignored",
-						installedAt: new Date().toISOString(),
-						source: "fixture",
-						version: "1.0.0",
-						disabled: true,
-					},
-				},
-			}),
-		);
+		await writeLifecycleLockfile(pluginsDirectory, { disabled: true });
 
 		await loader.loadAll();
 		expect(registry.get("org.reelvault.lifecycle")).toBeUndefined();
@@ -547,6 +533,90 @@ describe("plugin loader lifecycle: invalid plugin.json manifest", () => {
 		expect(registry.getFailedStatuses()).toEqual([]);
 	});
 });
+
+describe("plugin loader integrity", () => {
+	test("refuses a package whose bytes no longer match its lockfile record and never runs its setup", async () => {
+		const { pluginsDirectory } = await createLoaderFixture();
+		await writeLifecycleLockfile(pluginsDirectory);
+		// Edited after install: one appended comment is enough to change the tree hash.
+		const entry = join(pluginsDirectory, "lifecycle", "index.mjs");
+		await write(entry, `${await Bun.file(entry).text()}\n// tampered after install\n`);
+		const lockfileBefore = await Bun.file(join(pluginsDirectory, "plugins.lock.json")).text();
+		const { loader, registry, issues, verified } = createIntegrityLoader(pluginsDirectory);
+
+		await expect(loader.load("lifecycle")).rejects.toMatchObject({ category: "validation", code: "plugin.integrity_mismatch" });
+
+		expect(registry.get("org.reelvault.lifecycle")).toBeUndefined();
+		expect(registry.getFailedStatuses()).toMatchObject([
+			{ id: "org.reelvault.lifecycle", state: "failed", errorCode: "plugin.integrity_mismatch" },
+		]);
+		expect(lifecycleEvents()).toEqual([]);
+		expect([...issues]).toEqual(["org.reelvault.lifecycle"]);
+		expect([...verified]).toEqual([]);
+		// The refusal leaves the recorded integrity untouched.
+		expect(await Bun.file(join(pluginsDirectory, "plugins.lock.json")).text()).toBe(lockfileBefore);
+	});
+
+	test("loads a package matching its lockfile record and marks it verified", async () => {
+		const { pluginsDirectory } = await createLoaderFixture();
+		await writeLifecycleLockfile(pluginsDirectory);
+		const { loader, registry, issues, verified } = createIntegrityLoader(pluginsDirectory);
+		issues.add("org.reelvault.lifecycle");
+
+		await loader.load("lifecycle");
+
+		expect(registry.get("org.reelvault.lifecycle")?.state).toBe("enabled");
+		expect([...issues]).toEqual([]);
+		expect([...verified]).toEqual(["org.reelvault.lifecycle"]);
+	});
+
+	test("loads a dropped-in package that has no lockfile record", async () => {
+		const { pluginsDirectory } = await createLoaderFixture();
+		const { loader, registry, issues, verified } = createIntegrityLoader(pluginsDirectory);
+
+		await loader.load("lifecycle");
+
+		expect(registry.get("org.reelvault.lifecycle")?.state).toBe("enabled");
+		expect([...issues]).toEqual([]);
+		expect([...verified]).toEqual([]);
+	});
+});
+
+/** Writes the lifecycle fixture's lockfile record with the package's real integrity, as an install would. */
+async function writeLifecycleLockfile(pluginsDirectory: string, options: { disabled?: boolean } = {}): Promise<void> {
+	const integrity = await calculateDirectoryIntegrityWithSymlinkCheck(join(pluginsDirectory, "lifecycle"));
+	await write(
+		join(pluginsDirectory, "plugins.lock.json"),
+		JSON.stringify({
+			version: 1,
+			plugins: {
+				"org.reelvault.lifecycle": {
+					directory: "lifecycle",
+					integrity,
+					installedAt: "2026-09-20T00:00:00.000Z",
+					source: "fixture",
+					version: "1.0.0",
+					...(options.disabled === true ? { disabled: true } : {}),
+				},
+			},
+		}),
+	);
+}
+
+function createIntegrityLoader(pluginsDirectory: string): {
+	loader: PluginLoader;
+	registry: PluginRegistry;
+	issues: Set<string>;
+	verified: Set<string>;
+} {
+	const issues = new Set<string>();
+	const verified = new Set<string>();
+	const registry = new PluginRegistry();
+	const config: Pick<PluginConfig, "load"> = { load: async () => ({}) };
+	const loader = new PluginLoader(config as PluginConfig, registry, pluginsDirectory, undefined, { issues, verified });
+
+	return { loader, registry, issues, verified };
+}
 
 async function createLoaderFixture(): Promise<{ loader: PluginLoader; registry: PluginRegistry; pluginsDirectory: string }> {
 	const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));

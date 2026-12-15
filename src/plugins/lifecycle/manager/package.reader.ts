@@ -45,10 +45,13 @@ export async function getPackageDetails(state: PluginManagerState, pluginId: str
 		installState = {
 			installedAt: installed.installedAt,
 			source: installed.source,
-			integrityOk: !state.integrityIssues.has(pluginId),
 			cspDisabled: installed.cspDisabled === true,
 			pinned: installed.pinned === true,
 		};
+		// Only a completed check may claim the package is intact: a plugin no check has
+		// reached yet reports no verdict instead of an unearned `true`.
+		if (state.integrityIssues.has(pluginId)) installState.integrityOk = false;
+		else if (state.integrityVerified.has(pluginId)) installState.integrityOk = true;
 	}
 
 	return {

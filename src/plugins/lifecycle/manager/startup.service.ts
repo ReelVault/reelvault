@@ -24,19 +24,31 @@ async function reconcileAbandonedStaging(state: PluginManagerState): Promise<voi
 }
 
 /**
- * Advisory integrity check against `plugins.lock.json` (only installer-managed
- * plugins have lockfile entries). Never blocks boot: a package edited
- * out-of-band (a plugin directory refreshed by hand) or a lockfile written
- * under an older hash scheme is reconciled by rewriting the stale record, so
- * the mismatch is reported once instead of spamming every startup.
+ * Advisory integrity check against `plugins.lock.json` for the plugins the loader will
+ * not load at boot: enabled packages are verified by the loader as it loads them, so
+ * only disabled ones (which never reach the loader) are hashed here. Read-only — a
+ * mismatch is reported through the log and `integrityOk`, and the lockfile record is
+ * never rewritten to accept the changed bytes. Never blocks boot.
  */
 async function verifyInstalledPlugins(state: PluginManagerState): Promise<void> {
 	try {
-		const refreshed = await state.installer.refreshIntegrity();
-		state.integrityIssues.clear();
-		for (const pluginId of refreshed) state.integrityIssues.add(pluginId);
-		if (refreshed.length > 0) {
-			state.logger.warn("Plugin integrity changed — lockfile records refreshed", { plugins: refreshed });
+		const disabledIds = (await state.installer.list()).filter((entry) => entry.record.disabled === true).map((entry) => entry.id);
+		if (disabledIds.length === 0) return;
+
+		const mismatched = new Set(await state.installer.checkIntegrity(disabledIds));
+		for (const pluginId of disabledIds) {
+			if (mismatched.has(pluginId)) {
+				state.integrityIssues.add(pluginId);
+				state.integrityVerified.delete(pluginId);
+			} else {
+				state.integrityIssues.delete(pluginId);
+				state.integrityVerified.add(pluginId);
+			}
+		}
+		if (mismatched.size > 0) {
+			state.logger.warn("Installed plugin packages do not match their lockfile integrity records", {
+				plugins: [...mismatched].toSorted((left, right) => left.localeCompare(right)),
+			});
 		}
 	} catch (error) {
 		state.logger.error("Plugin integrity verification failed", error);
