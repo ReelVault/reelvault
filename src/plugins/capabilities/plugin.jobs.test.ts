@@ -283,6 +283,119 @@ describe("plugin job enqueue operations", () => {
 	});
 });
 
+describe("plugin job dedupe handles", () => {
+	test("returns the existing job and operation when a dedupe key is already queued", async () => {
+		await registerJobs("org.reelvault.dedupe", [{ name: "scan", handler: async () => undefined }]);
+
+		const first = await pluginJobsService.enqueue("org.reelvault.dedupe", "scan", { index: 1 }, { dedupeKey: "scan:1" });
+		const second = await pluginJobsService.enqueue("org.reelvault.dedupe", "scan", { index: 1 }, { dedupeKey: "scan:1" });
+
+		const rows = await client().select({ id: schema.workerJobs.id, operationId: schema.workerJobs.operationId }).from(schema.workerJobs);
+		expect(rows).toHaveLength(1);
+		const row = rows[0];
+		if (!row?.operationId) throw new Error("Expected the deduped job to carry an operation");
+		expect(second.id).toBe(row.id);
+		expect(second.operationId).toBe(row.operationId);
+		expect(second.operationId).toBe(first.operationId);
+		expect(await client().select({ id: schema.workerOperations.id }).from(schema.workerOperations)).toEqual([{ id: row.operationId }]);
+	});
+
+	test("returns the existing operation instead of the caller-supplied operation on a dedupe hit", async () => {
+		await registerJobs("org.reelvault.dedupe-op", [{ name: "scan", handler: async () => undefined }]);
+		const supplied = await workerOperationsService.create({ type: "org.reelvault.dedupe-op:scan" });
+
+		const first = await pluginJobsService.enqueue("org.reelvault.dedupe-op", "scan", {}, { dedupeKey: "scan:op" });
+		const second = await pluginJobsService.enqueue(
+			"org.reelvault.dedupe-op",
+			"scan",
+			{},
+			{ dedupeKey: "scan:op", operationId: supplied.id },
+		);
+
+		const [row] = await client().select({ id: schema.workerJobs.id, operationId: schema.workerJobs.operationId }).from(schema.workerJobs);
+		if (!row?.operationId) throw new Error("Expected the deduped job to carry an operation");
+		expect(second.id).toBe(row.id);
+		expect(second.operationId).toBe(row.operationId);
+		expect(second.operationId).toBe(first.operationId);
+	});
+
+	test("reports batch jobs in input order when one item dedupes onto a queued job", async () => {
+		await registerJobs("org.reelvault.dedupe-batch", [{ name: "scan", handler: async () => undefined }]);
+		const existing = await pluginJobsService.enqueue(
+			"org.reelvault.dedupe-batch",
+			"scan",
+			{ index: "existing" },
+			{ dedupeKey: "scan:batch" },
+		);
+
+		const handles = await pluginJobsService.enqueueMany("org.reelvault.dedupe-batch", "scan", [
+			{ data: { index: "new-a" } },
+			{ data: { index: "existing" }, options: { dedupeKey: "scan:batch" } },
+			{ data: { index: "new-b" } },
+		]);
+
+		expect(handles).toHaveLength(3);
+		expect(handles[1]?.id).toBe(existing.id);
+		expect(handles[1]?.operationId).toBe(existing.operationId);
+		const rows = await client()
+			.select({ id: schema.workerJobs.id, operationId: schema.workerJobs.operationId, data: schema.workerJobs.data })
+			.from(schema.workerJobs)
+			.where(
+				inArray(
+					schema.workerJobs.id,
+					handles.map((handle) => handle.id),
+				),
+			);
+		const byId = new Map(rows.map((row) => [row.id, row]));
+		expect(handles.map((handle) => byId.get(handle.id)?.data)).toEqual(['{"index":"new-a"}', '{"index":"existing"}', '{"index":"new-b"}']);
+		expect(handles.map((handle) => handle.operationId)).toEqual([
+			byId.get(handles[0]?.id ?? "")?.operationId ?? undefined,
+			existing.operationId,
+			byId.get(handles[2]?.id ?? "")?.operationId ?? undefined,
+		]);
+		expect(rows).toHaveLength(3);
+	});
+
+	test("resolves duplicate dedupe keys within one batch to the first queued job", async () => {
+		await registerJobs("org.reelvault.dedupe-dup", [{ name: "scan", handler: async () => undefined }]);
+		const firstOperation = await workerOperationsService.create({ type: "org.reelvault.dedupe-dup:scan" });
+		const secondOperation = await workerOperationsService.create({ type: "org.reelvault.dedupe-dup:scan" });
+
+		const handles = await pluginJobsService.enqueueMany("org.reelvault.dedupe-dup", "scan", [
+			{ data: { index: 1 }, options: { dedupeKey: "scan:dup", operationId: firstOperation.id } },
+			{ data: { index: 2 }, options: { dedupeKey: "scan:dup", operationId: secondOperation.id } },
+			{ data: { index: 3 } },
+		]);
+
+		expect(handles).toHaveLength(3);
+		expect(handles[1]?.id).toBe(handles[0]?.id);
+		expect(handles[0]?.operationId).toBe(firstOperation.id);
+		expect(handles[1]?.operationId).toBe(firstOperation.id);
+		const rows = await client().select({ id: schema.workerJobs.id, data: schema.workerJobs.data }).from(schema.workerJobs);
+		expect(rows).toHaveLength(2);
+		expect(rows.find((row) => row.id === handles[0]?.id)?.data).toBe('{"index":1}');
+		expect(rows.find((row) => row.id === handles[2]?.id)?.data).toBe('{"index":3}');
+	});
+
+	test("queues jobs sharing a dedupe key under different job names separately", async () => {
+		await registerJobs("org.reelvault.dedupe-scoped", [
+			{ name: "scan-a", handler: async () => undefined },
+			{ name: "scan-b", handler: async () => undefined },
+		]);
+
+		const a = await pluginJobsService.enqueue("org.reelvault.dedupe-scoped", "scan-a", {}, { dedupeKey: "shared" });
+		const b = await pluginJobsService.enqueue("org.reelvault.dedupe-scoped", "scan-b", {}, { dedupeKey: "shared" });
+
+		expect(b.id).not.toBe(a.id);
+		const rows = await client()
+			.select({ workerId: schema.workerJobs.workerId })
+			.from(schema.workerJobs)
+			.where(inArray(schema.workerJobs.id, [a.id, b.id]))
+			.orderBy(schema.workerJobs.workerId);
+		expect(rows).toEqual([{ workerId: "org.reelvault.dedupe-scoped:scan-a" }, { workerId: "org.reelvault.dedupe-scoped:scan-b" }]);
+	});
+});
+
 describe("plugin job identities and triggers", () => {
 	test("generates unique server-owned names, ids and trigger ids for unnamed jobs", async () => {
 		const registrations = await registerJobs("org.reelvault.generated", [

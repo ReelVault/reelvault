@@ -127,7 +127,7 @@ async function enqueuePluginJob(pluginId: string, name: string, data: unknown, o
 
 	const normalizedOptions = normalizeEnqueueOptions(pluginId, options);
 	const namespacedName = namespacedId(pluginId, name);
-	const { operationId, result: queuedItem } = await enqueueWithOperation(
+	const { result: queuedItem } = await enqueueWithOperation(
 		{ type: namespacedName, reference: normalizedOptions?.reference ?? { type: "plugin", id: pluginId } },
 		(opId) => workerService.addItem(namespacedName, data, { ...normalizedOptions, operationId: opId }),
 		{
@@ -138,7 +138,9 @@ async function enqueuePluginJob(pluginId: string, name: string, data: unknown, o
 		},
 	);
 
-	return { id: queuedItem.id, name, operationId };
+	// Report the queued row's own operation: on a dedupe hit that is the
+	// existing job's operation, not the fresh (possibly just dropped) one.
+	return { id: queuedItem.id, name, operationId: queuedItem.operationId ?? undefined };
 }
 
 async function enqueueManyPluginJobs(
@@ -163,7 +165,7 @@ async function enqueueManyPluginJobs(
 	}));
 
 	const namespacedName = namespacedId(pluginId, name);
-	const { operationId, result: queuedItems } = await enqueueWithOperation(
+	const { result: queuedItems } = await enqueueWithOperation(
 		{ type: namespacedName, reference: commonOptions?.reference ?? { type: "plugin", id: pluginId } },
 		(opId) =>
 			workerService.addItems(
@@ -183,25 +185,34 @@ async function enqueueManyPluginJobs(
 		},
 	);
 
-	// A dedupe hit returns the existing row (and its operation) appended after
-	// the inserted rows, so index-based mapping would report the batch's
-	// operation for an item that carried its own. Match deduped items by key
-	// and keep the remaining inserts in input order.
-	const operationIdsByDedupeKey = new Map<string, string | undefined>();
-	const operationIdsWithoutDedupe: Array<string | undefined> = [];
-	for (const item of items) {
-		const effective = item.options?.operationId ?? operationId;
-		if (item.options?.dedupeKey) operationIdsByDedupeKey.set(item.options.dedupeKey, effective);
-		else operationIdsWithoutDedupe.push(effective);
+	// Queued rows arrive inserted-first with dedupe fetch-backs appended, so
+	// they are not in input order. A dedupe key resolves to its one active
+	// row — the row this batch inserted or the pre-existing one it deduped
+	// onto — while rows without a key keep input order. Each handle reports
+	// its row's own operation: a dedupe hit belongs to the existing job's
+	// operation, not this batch's (which may have been dropped as orphaned).
+	const queuedByDedupeKey = new Map<string, (typeof queuedItems)[number]>();
+	const queuedWithoutDedupe: typeof queuedItems = [];
+	for (const queued of queuedItems) {
+		if (queued.dedupeKey) queuedByDedupeKey.set(queued.dedupeKey, queued);
+		else queuedWithoutDedupe.push(queued);
 	}
 
 	let nextWithoutDedupe = 0;
+	const handles: PluginJobHandle[] = [];
+	for (const item of items) {
+		const dedupeKey = item.options?.dedupeKey;
+		const queued = dedupeKey ? queuedByDedupeKey.get(dedupeKey) : queuedWithoutDedupe[nextWithoutDedupe++];
+		if (!queued) {
+			// The active row went terminal between the dedupe race and its
+			// fetch-back, so this item queued nothing (mirrors the worker queue).
+			throw new DomainError("conflict", `Failed to enqueue item for worker "${namespacedName}"`, { code: "worker.enqueue_failed" });
+		}
 
-	return queuedItems.map((item) => ({
-		id: item.id,
-		name,
-		operationId: item.dedupeKey ? operationIdsByDedupeKey.get(item.dedupeKey) : operationIdsWithoutDedupe[nextWithoutDedupe++],
-	}));
+		handles.push({ id: queued.id, name, operationId: queued.operationId ?? undefined });
+	}
+
+	return handles;
 }
 
 function registerJobWithState<TData, TResult>(
