@@ -32,6 +32,22 @@ describe("pluginMediaService.get", () => {
 		});
 	});
 
+	test("reports a disabled file as unavailable", async () => {
+		const mediaFileId = await seedMovieFile(42.5);
+		await db.client().update(schema.mediaFiles).set({ isEnabled: false }).where(eq(schema.mediaFiles.id, mediaFileId));
+
+		const result = await pluginMediaService.get(mediaFileId);
+
+		expect(result).toEqual({
+			id: mediaFileId,
+			metadataId: "meta-1",
+			fileName: "movie.mkv",
+			filePath: "/media/movie.mkv",
+			durationMs: 42_500,
+			available: false,
+		});
+	});
+
 	test("omits durationMs when duration is unknown", async () => {
 		const mediaFileId = await seedMovieFile(null);
 

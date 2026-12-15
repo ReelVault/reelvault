@@ -95,17 +95,48 @@ test("a change to the declared scope marks an approval outdated", async () => {
 	expect((await getPluginGrant(PLUGIN_ID, ["plugin.manage"])).status).toBe("outdated");
 });
 
+const legacyManifest: PluginManifest = {
+	id: PLUGIN_ID,
+	name: "Legacy fixture",
+	version: "1.0.0",
+	entry: "./index.mjs",
+	capabilities: ["eventHandler"],
+};
+
 test("a v1 plugin without a stored grant needs no administrator consent", async () => {
-	const legacyManifest: PluginManifest = {
-		id: PLUGIN_ID,
-		name: "Legacy fixture",
-		version: "1.0.0",
-		entry: "./index.mjs",
-		capabilities: ["eventHandler"],
-	};
 	stubManifest(legacyManifest);
 
 	expect((await getPluginGrant(PLUGIN_ID, ["plugin.manage"])).status).toBe("legacy");
+});
+
+test("a v1 plugin reports both grant mutations as unavailable", async () => {
+	stubManifest(legacyManifest);
+
+	expect((await getPluginGrant(PLUGIN_ID, ["plugin.manage"])).actions).toEqual({
+		approve: { allowed: false, code: "plugin.api_version_unsupported" },
+		revoke: { allowed: false, code: "plugin.api_version_unsupported" },
+	});
+});
+
+test("approving a v1 plugin is refused without storing a grant", async () => {
+	stubManifest(legacyManifest);
+
+	await expect(
+		approvePluginGrant(PLUGIN_ID, "admin-1", ["eventHandler"], { actorUserId: "admin-1", permissions: ["plugin.manage"] }),
+	).rejects.toMatchObject({ category: "validation", code: "plugin.api_version_unsupported", params: { version: 1 } });
+	expect(await pluginGrantsService.findByPluginId(PLUGIN_ID)).toBeUndefined();
+});
+
+test("revoking a v1 plugin leaves its legacy auto-grant active", async () => {
+	stubManifest(legacyManifest);
+	await pluginGrantsService.grantLegacy(consentFromManifest(legacyManifest));
+
+	await expect(revokePluginGrant(PLUGIN_ID, { actorUserId: "admin-1", permissions: ["plugin.manage"] })).rejects.toMatchObject({
+		category: "validation",
+		code: "plugin.api_version_unsupported",
+		params: { version: 1 },
+	});
+	expect(await pluginGrantsService.findByPluginId(PLUGIN_ID)).toMatchObject({ legacy: true, revokedAt: null });
 });
 
 test("the consent view denies grant actions without the plugin.manage permission", async () => {

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { PluginMetadataPatch, PluginUserRatingUpdate, PluginWatchedUpdate } from "@reelvault/sdk/plugin";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { userRatingsService } from "@/services/users/ratings/user-ratings.service";
 import { responseBodyEpoch } from "@/utils/cache/response-body.cache";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
@@ -18,6 +19,17 @@ import { pluginMetadataWriteService } from "./plugin.metadata-write";
 
 const PLUGIN_ID = "org.reelvault.writer";
 
+const REQUEST_CONTEXT: PluginRequestContext = {
+	pluginId: PLUGIN_ID,
+	user: { id: "user-1", role: "user" },
+	profileId: "profile-1",
+	isPublic: false,
+};
+
+function withRequestContext<T>(run: () => T, overrides: Partial<PluginRequestContext> = {}): T {
+	return runWithPluginRequestContext({ ...REQUEST_CONTEXT, ...overrides }, run);
+}
+
 function auditEntry(rows: Awaited<ReturnType<typeof selectAdminAuditLogs>>, resourceType: string) {
 	return rows.find((row) => row.resourceType === resourceType);
 }
@@ -30,7 +42,10 @@ const db = useTestDatabase();
 
 beforeEach(async () => {
 	await insertVerifiedUser(db.client(), "user-1", "Ada");
-	await insertProfiles(db.client(), { id: "profile-1", userId: "user-1", name: "Main" });
+	await insertProfiles(db.client(), [
+		{ id: "profile-1", userId: "user-1", name: "Main" },
+		{ id: "profile-2", userId: "user-1", name: "Other" },
+	]);
 });
 
 describe("plugin metadata writes", () => {
@@ -139,6 +154,51 @@ describe("plugin metadata rating writes", () => {
 		expect(await db.client().select().from(schema.userRatings)).toMatchObject([{ rating: 1 }]);
 	});
 
+	test("a request context refuses a rating write to another profile", async () => {
+		await insertMetadata(db.client(), { id: "meta-1", stableKey: "meta-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+
+		await expect(
+			withRequestContext(() =>
+				pluginMetadataWriteService.setUserRating(PLUGIN_ID, { metadataId: "meta-1", profileId: "profile-2", rating: 2 }),
+			),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.not_owned" });
+		expect(await db.client().select().from(schema.userRatings)).toEqual([]);
+	});
+
+	test("a public request context cannot write a profile rating", async () => {
+		await insertMetadata(db.client(), { id: "meta-1", stableKey: "meta-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+
+		await expect(
+			withRequestContext(
+				() => pluginMetadataWriteService.setUserRating(PLUGIN_ID, { metadataId: "meta-1", profileId: "profile-1", rating: 1 }),
+				{ user: { id: "", role: "public" }, profileId: undefined, isPublic: true },
+			),
+		).rejects.toMatchObject({ category: "forbidden", code: "forbidden" });
+		expect(await db.client().select().from(schema.userRatings)).toEqual([]);
+	});
+
+	test("a request context from another plugin cannot write a rating", async () => {
+		await insertMetadata(db.client(), { id: "meta-1", stableKey: "meta-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+
+		await expect(
+			withRequestContext(
+				() => pluginMetadataWriteService.setUserRating(PLUGIN_ID, { metadataId: "meta-1", profileId: "profile-1", rating: 1 }),
+				{ pluginId: "org.reelvault.other" },
+			),
+		).rejects.toMatchObject({ category: "forbidden", code: "forbidden" });
+		expect(await db.client().select().from(schema.userRatings)).toEqual([]);
+	});
+
+	test("a background call writes the rating of the profile it names", async () => {
+		await insertMetadata(db.client(), { id: "meta-1", stableKey: "meta-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
+
+		await pluginMetadataWriteService.setUserRating(PLUGIN_ID, { metadataId: "meta-1", profileId: "profile-2", rating: 1 });
+
+		expect(await db.client().select().from(schema.userRatings)).toMatchObject([
+			{ metadataId: "meta-1", profileId: "profile-2", rating: 1 },
+		]);
+	});
+
 	test("refuses a rating outside the 0-2 bucket scale", async () => {
 		await insertMetadata(db.client(), { id: "meta-1", stableKey: "meta-1", title: "Title", type: "movie", releaseDate: "2020-01-01" });
 
@@ -204,6 +264,17 @@ describe("plugin metadata tag and watched writes", () => {
 		const audits = (await selectAdminAuditLogs(db.client())).filter((entry) => entry.resourceType === "metadata_watched");
 		expect(audits[0]).toMatchObject({ resourceName: `plugin:${PLUGIN_ID}` });
 		expect(JSON.parse(audits.at(-1)?.afterJson ?? "null")).toMatchObject({ watched: false });
+	});
+
+	test("a request context refuses a watch write to another profile", async () => {
+		await insertMovieMediaFile(db.client(), "/media/Watched (2020)/watched.mkv", "meta-watched");
+
+		await expect(
+			withRequestContext(() =>
+				pluginMetadataWriteService.setWatched(PLUGIN_ID, { metadataId: "meta-watched", profileId: "profile-2", watched: true }),
+			),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.not_owned" });
+		expect(await selectWatchedHistory(db.client())).toEqual([]);
 	});
 
 	test("refuses a future watch date and a non-boolean watched value", async () => {

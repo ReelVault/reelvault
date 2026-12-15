@@ -1,14 +1,36 @@
-import type { ActionDecision, ErrorCode, Permission, PluginGrantStatus, PluginGrantView } from "@reelvault/sdk/common";
+import type { ActionDecision, Permission, PluginGrantStatus, PluginGrantView } from "@reelvault/sdk/common";
 import type { PluginCapabilityName } from "@reelvault/sdk/plugin";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { adminLog } from "@/services/admin/admin.logger";
 import { recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { type PluginConsent, type PluginGrant, pluginGrantsService, pluginPermissionsHash } from "@/services/plugins/plugin-grants.service";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { isNotNullish } from "@/utils/types/type.utils";
 
-function decision(allowed: boolean, code?: ErrorCode): ActionDecision {
-	return allowed ? { allowed: true } : { allowed: false, code: code ?? "permission.denied" };
+function approveDecision(consent: PluginConsent, canManage: boolean): ActionDecision {
+	if (!canManage) return { allowed: false, code: "permission.denied" };
+	if (consent.apiVersion !== 2) return { allowed: false, code: "plugin.api_version_unsupported" };
+
+	return { allowed: true };
+}
+
+function revokeDecision(consent: PluginConsent, canManage: boolean, hasActiveGrant: boolean): ActionDecision {
+	if (!canManage) return { allowed: false, code: "permission.denied" };
+	if (consent.apiVersion !== 2) return { allowed: false, code: "plugin.api_version_unsupported" };
+	if (!hasActiveGrant) return { allowed: false, code: "plugin.consent_not_granted" };
+
+	return { allowed: true };
+}
+
+/** Legacy v1 plugins are auto-granted on load; approving or revoking them would be undone by the next load. */
+function assertV2Consent(consent: PluginConsent): void {
+	if (consent.apiVersion === 2) return;
+
+	throw new DomainError("validation", `Plugin ${consent.pluginId} uses the legacy apiVersion 1 grant model`, {
+		code: "plugin.api_version_unsupported",
+		params: { version: consent.apiVersion },
+	});
 }
 
 /** A revoked grant stays revoked; a hash mismatch still needs a fresh approval. */
@@ -39,8 +61,8 @@ function viewOf(
 		status,
 		grant: grant ?? null,
 		actions: {
-			approve: decision(canManage, canManage ? undefined : "permission.denied"),
-			revoke: decision(canManage && hasActiveGrant, canManage && !hasActiveGrant ? "plugin.consent_not_granted" : "permission.denied"),
+			approve: approveDecision(consent, canManage),
+			revoke: revokeDecision(consent, canManage, hasActiveGrant),
 		},
 	};
 }
@@ -77,6 +99,7 @@ export async function approvePluginGrant(
 	context?: AdminAuditContext,
 ): Promise<PluginGrantView> {
 	const consent = await pluginManager.getDeclaredConsent(pluginId);
+	assertV2Consent(consent);
 	const before = (await pluginGrantsService.findByPluginId(pluginId)) ?? null;
 	const grant = await pluginGrantsService.approve(consent, approvedBy, capabilities);
 	auditGrant(pluginId, before, grant, context);
@@ -89,6 +112,7 @@ export async function approvePluginGrant(
 export async function revokePluginGrant(pluginId: string, context?: AdminAuditContext): Promise<PluginGrantView> {
 	// awaits: sequential — the before snapshot is read before consent is withdrawn
 	const [consent, before] = await Promise.all([pluginManager.getDeclaredConsent(pluginId), pluginGrantsService.findByPluginId(pluginId)]);
+	assertV2Consent(consent);
 	await pluginGrantsService.revoke(pluginId);
 	const after = (await pluginGrantsService.findByPluginId(pluginId)) ?? null;
 	auditGrant(pluginId, before ?? null, after, context);

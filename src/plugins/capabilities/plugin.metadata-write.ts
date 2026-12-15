@@ -1,6 +1,7 @@
 import type { ErrorCode, MetadataItem } from "@reelvault/sdk/common";
 import type { PluginMetadataPatch, PluginUserRatingUpdate, PluginWatchedUpdate } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
+import { currentPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
@@ -39,6 +40,30 @@ function requireId(value: unknown): string {
 	if (typeof value !== "string" || value.trim().length === 0) throw invalid("plugin.metadata.id_invalid");
 
 	return value;
+}
+
+/**
+ * The profile a plugin write may touch. A plugin request is bound to one plugin
+ * and one profile, so a write naming another profile — or made through a public
+ * or unprofiled route — is refused. A background call without a request context
+ * is trusted plugin code acting for the profile it names, like profile policy
+ * reads.
+ */
+function scopedProfileId(pluginId: string, requested: string): string {
+	const requestContext = currentPluginRequestContext();
+	if (!requestContext) return requested;
+
+	if (requestContext.pluginId !== pluginId || requestContext.isPublic || !requestContext.user.id || !requestContext.profileId) {
+		throw new DomainError("forbidden", "Plugin metadata write requires a profile-bound request");
+	}
+
+	if (requested !== requestContext.profileId) {
+		throw new DomainError("forbidden", "Plugin metadata write profile differs from the request profile", {
+			code: "profile.not_owned",
+		});
+	}
+
+	return requested;
 }
 
 /** Freezes a plugin-owned object before validation so it cannot change between checks and the write. */
@@ -121,7 +146,7 @@ async function setUserRating(pluginId: string, input: PluginUserRatingUpdate): P
 	await timeBoxed(async () => {
 		const safe = frozen(input);
 		const metadataId = requireId(safe.metadataId);
-		const profileId = requireId(safe.profileId);
+		const profileId = scopedProfileId(pluginId, requireId(safe.profileId));
 		const { rating } = safe;
 		if (rating !== null && (typeof rating !== "number" || !Number.isInteger(rating) || rating < 0 || rating > 2)) {
 			throw invalid("plugin.metadata.rating_invalid");
@@ -177,7 +202,7 @@ async function setWatched(pluginId: string, input: PluginWatchedUpdate): Promise
 	await timeBoxed(async () => {
 		const safe = frozen(input);
 		const metadataId = requireId(safe.metadataId);
-		const profileId = requireId(safe.profileId);
+		const profileId = scopedProfileId(pluginId, requireId(safe.profileId));
 		if (typeof safe.watched !== "boolean") throw invalid("plugin.metadata.watched_invalid");
 		const watchedAt = watchedDate(safe.watchedAt);
 		const before = (await watchedHistoryService.isWatched(metadataId, profileId)).watched;

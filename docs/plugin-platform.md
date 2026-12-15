@@ -101,10 +101,14 @@ binding:
 - `host.profilePolicies.getForProfile(profileId)` reads only the request profile; another profile
   fails with `plugin.profile_policy_profile_forbidden`, and a public route fails with
   `plugin.profile_policy_context_required`.
+- `host.metadataWrite.setUserRating`/`setWatched` follow the same binding: a request may only write
+  its own profile and another profile fails with `profile.not_owned`; a public, unprofiled or
+  foreign-plugin context is refused with `forbidden`.
 
 A job or scheduled task has no request context. `profilePolicies.getForProfile` then reads the
-profile the job names, which is how an enforcer reaches the profile it acts for; `history` stays
-unavailable there, and background work accumulates events into plugin storage instead.
+profile the job names, which is how an enforcer reaches the profile it acts for, and
+`metadataWrite` writes the profile it names; `history` stays unavailable there, and background
+work accumulates events into plugin storage instead.
 
 ### Consent and the boot floor
 
@@ -116,7 +120,8 @@ unavailable there, and background work accumulates events into plugin storage in
   them. The loader compares the grant's permission hash with the manifest's capabilities, reasons,
   outbound hosts, quotas, route access, providers, operations and CSP sources; a change revokes the
   approval until it is renewed (`plugin.consent_required`). Legacy v1 manifests keep loading without
-  a consent step.
+  a consent step; approving or revoking their grant is refused with `plugin.api_version_unsupported`
+  because the next load would auto-grant them again.
 
 ### Admin contribution view
 

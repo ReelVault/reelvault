@@ -151,6 +151,9 @@
 
 ### Fixes
 
+- **Plugin rating and watched writes stay on the request's profile** — a plugin request can only write the rating or watch state of its own active profile; a background call without a request keeps naming the profile it acts for.
+- **A plugin's media read reports a disabled file as unavailable** — `host.media.get` now reflects the scanner's persisted availability verdict instead of always answering available.
+- **Grant changes for legacy v1 plugins are refused** — approving or revoking a v1 plugin's grant answers `plugin.api_version_unsupported` instead of being silently replaced by the automatic grant on the next load.
 - **The web UI cannot be served from outside its folder** — a request that would leave the web folder through a `..%20` segment (which Windows normalizes to `..`) or a link planted in the web build that points outside it no longer serves the outside file: direct assets and the app entry answer 404, and a precompressed variant that escapes is dropped so the unencoded asset serves instead.
 - **1.6 clients can again confirm update installs, rollbacks and database restores** — a request that carries the preview's `confirmToken` without `dryRun` now runs the action instead of returning a new preview, so the released 1.6 app and web page can complete those maintenance actions on a 1.7 server.
 - **The 1.6 playback view applies the profile's playback and download blocks to its actions** — `include=actions` now reports `profile.playback_blocked` and `profile.downloads_blocked` like execution and the title details view do, instead of offering actions the profile cannot perform.

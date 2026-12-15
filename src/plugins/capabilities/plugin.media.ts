@@ -40,7 +40,7 @@ export const pluginMediaService = {
 	async get(mediaFileId: string): Promise<PluginMediaFile | null> {
 		const mediaFile = await pluginMediaData.findByPrimaryId({
 			primaryId: mediaFileId,
-			fields: parseFields({ fields: "id,metadataId,fileName,filePath,duration" }),
+			fields: parseFields({ fields: "id,metadataId,fileName,filePath,duration,isEnabled" }),
 		});
 		if (!mediaFile) return null;
 
@@ -50,7 +50,7 @@ export const pluginMediaService = {
 			fileName: mediaFile.fileName,
 			filePath: mediaFile.filePath,
 			durationMs: mediaFile.duration === null ? undefined : mediaFile.duration * 1000,
-			available: true,
+			available: mediaFile.isEnabled,
 		};
 	},
 
