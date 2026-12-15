@@ -288,6 +288,7 @@
 - **Errors always carry a catalogued code** — a `DomainError` now refuses a code outside the SDK catalogue instead of answering with only its category, and a plugin access denial whose code is not catalogued is reported as the generic plugin denial.
 - **Media-file search covers edition, quality tag and source** — `GET /media-files` `q` and `fileName` now match the file's edition, quality tag and source (case-insensitive for ASCII; wildcards literal) in addition to its name, path and id.
 - **Signed notification webhooks authenticate their timestamp** — the `x-reelvault-timestamp` header now carries Unix seconds instead of milliseconds, and the signature covers `<timestamp>.<body>`, so changing the timestamp invalidates the signature; receivers should verify the seconds timestamp together with the body.
+- **Registering a handler for an unknown plugin operation is refused cleanly** — an operation id outside the catalog, inherited names such as `__proto__` included, now answers `plugin.operation_phase_unsupported` instead of crashing the registration with an internal error.
 
 ### Performance
 

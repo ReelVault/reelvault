@@ -117,7 +117,7 @@ export class PluginOperationBus {
 
 	register<TId extends PluginOperationId>(registration: PluginOperationRegistration<TId>): () => void {
 		const { id, phase } = registration;
-		if (!this.phases[id].includes(phase)) {
+		if (!(this.isPluginOperationId(id) && this.phases[id].includes(phase))) {
 			throw new DomainError("validation", `Operation ${id} does not expose the ${phase} phase`, {
 				code: "plugin.operation_phase_unsupported",
 				params: { operation: id, phase },
@@ -197,6 +197,14 @@ export class PluginOperationBus {
 
 			return await this.runAfter(id, handlers, before.input, result, before.frozenEcho);
 		});
+	}
+
+	// An untyped caller can hand over an id outside the catalog — including
+	// inherited names (`__proto__`, `constructor`, `toString`) that a plain
+	// index would resolve to prototype members — so membership is an
+	// own-property check on the phase catalog, never a bare lookup.
+	private isPluginOperationId(id: unknown): id is PluginOperationId {
+		return typeof id === "string" && Object.hasOwn(this.phases, id);
 	}
 
 	private table<TId extends PluginOperationId>(id: TId): OperationHandlers<TId> {

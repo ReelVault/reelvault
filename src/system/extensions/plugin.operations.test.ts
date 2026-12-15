@@ -603,6 +603,21 @@ test("refuses a phase the operation does not expose", () => {
 	);
 });
 
+test("refuses an unknown or inherited operation id with plugin.operation_phase_unsupported instead of a TypeError", () => {
+	const bus = new PluginOperationBus();
+
+	for (const id of ["not-an-operation", "__proto__", "constructor", "toString"]) {
+		expect(() => bus.register({ pluginId: "policy", id: id as never, phase: "before", handler: () => undefined })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.operation_phase_unsupported",
+				params: { operation: id, phase: "before" },
+			}),
+		);
+	}
+	expect(bus.has("search.query")).toBe(false);
+});
+
 test("caps one phase at sixteen contributions", () => {
 	const bus = new PluginOperationBus();
 	for (let index = 0; index < 16; index++) {
