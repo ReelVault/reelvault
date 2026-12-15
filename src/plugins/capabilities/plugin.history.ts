@@ -1,3 +1,4 @@
+import { PLUGIN_HISTORY_DEFAULT_LIMIT, PLUGIN_HISTORY_MAX_LIMIT } from "@reelvault/sdk/common/plugin-runtime-limits";
 import type { PluginHistoryEntry, PluginHistoryReadOptions, PluginHistoryStats, PluginHistoryStatsOptions } from "@reelvault/sdk/plugin";
 import { currentPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { pluginHistoryData } from "@/services/plugins/plugin-data.service";
@@ -5,9 +6,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp } from "@/utils/math/math.utils";
 
-/** Host-side page bounds: a plugin never gets an unbounded history scan. */
-export const PLUGIN_HISTORY_MAX_LIMIT = 5000;
-export const PLUGIN_HISTORY_DEFAULT_LIMIT = 100;
+/** Host-side stats bound: how many top titles/genres a stats call ranks. The read page bounds come from the SDK limits. */
 export const PLUGIN_HISTORY_TOP_LIMIT = 5;
 
 function pageLimit(limit: number | undefined): number {

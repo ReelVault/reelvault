@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { PluginRoomMessage } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/errors/domain.errors";
 import {
-	closePluginRooms,
-	createPluginRooms,
 	PLUGIN_ROOM_MAX_MEMBERS,
 	PLUGIN_ROOM_MAX_MESSAGE_BYTES,
 	PLUGIN_ROOM_MESSAGES_PER_MINUTE,
 	PLUGIN_ROOM_TTL_MS,
-} from "./plugin.rooms";
+} from "@reelvault/sdk/common/plugin-runtime-limits";
+import type { PluginRoomMessage } from "@reelvault/sdk/plugin";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { closePluginRooms, createPluginRooms } from "./plugin.rooms";
 
 const PLUGIN_ID = "org.reelvault.test-rooms";
 const FIXED_NOW = 1_700_000_000_000;

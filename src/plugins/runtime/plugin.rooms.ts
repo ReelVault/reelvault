@@ -1,12 +1,14 @@
+import {
+	PLUGIN_ROOM_MAX_MEMBERS,
+	PLUGIN_ROOM_MAX_MESSAGE_BYTES,
+	PLUGIN_ROOM_MAX_PER_PLUGIN,
+	PLUGIN_ROOM_MESSAGES_PER_MINUTE,
+	PLUGIN_ROOM_TTL_MS,
+} from "@reelvault/sdk/common/plugin-runtime-limits";
 import type { PluginRealtimeRooms, PluginRoom, PluginRoomMember, PluginRoomOptions } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 
-export const PLUGIN_ROOM_MAX_PER_PLUGIN = 64;
-export const PLUGIN_ROOM_MAX_MEMBERS = 64;
-export const PLUGIN_ROOM_MAX_MESSAGE_BYTES = 32 * 1024;
-export const PLUGIN_ROOM_MESSAGES_PER_MINUTE = 120;
-export const PLUGIN_ROOM_TTL_MS = 12 * 60 * 60 * 1000;
 const RATE_WINDOW_MS = 60 * 1000;
 
 /** The one realtime event type a plugin room may use. */

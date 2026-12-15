@@ -1,9 +1,9 @@
+import { PLUGIN_STORAGE_KEY_PATTERN } from "@reelvault/sdk/common/plugin-runtime-limits";
 import { serverConfig } from "@/config/server/server.config";
-import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 export function assertStorageKey(key: string): void {
-	if (!PLUGIN_IDENTIFIER_PATTERN.test(key) || key.length > serverConfig.plugins.storage.maxKeyLength) {
+	if (!PLUGIN_STORAGE_KEY_PATTERN.test(key) || key.length > serverConfig.plugins.storage.maxKeyLength) {
 		throw new DomainError(
 			"validation",
 			`Plugin storage key must match [A-Za-z0-9._-] and be at most ${serverConfig.plugins.storage.maxKeyLength} characters`,

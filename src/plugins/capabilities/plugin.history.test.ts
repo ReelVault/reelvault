@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { PLUGIN_HISTORY_MAX_LIMIT } from "@reelvault/sdk/common/plugin-runtime-limits";
 import type { PluginHttpRoute, PluginManifest, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
@@ -253,6 +254,36 @@ describe("pluginHistoryService.read paging defaults", () => {
 		const entries = await withRequestContext(() => pluginHistoryService.read(HISTORY_PLUGIN_ID, { limit: Number.NaN }));
 
 		expect(entries).toHaveLength(100);
+	});
+
+	test("caps a read page at the maximum even when more entries are requested", async () => {
+		const fileId = await seedTitle("meta-cap");
+		const now = Date.now();
+		const total = PLUGIN_HISTORY_MAX_LIMIT + 100;
+		for (let start = 0; start < total; start += 500) {
+			const count = Math.min(500, total - start);
+			await db
+				.client()
+				.insert(schema.watchedHistory)
+				.values(
+					Array.from({ length: count }, (_, index) => ({
+						id: `play-cap-${start + index}`,
+						mediaFileId: fileId,
+						profileId: "profile-1",
+						durationWatched: 60,
+						isFullWatch: false,
+						watchedAt: new Date(now - (start + index) * 60_000),
+						createdAt: new Date(),
+						updatedAt: new Date(),
+					})),
+				);
+		}
+
+		const entries = await withRequestContext(() =>
+			pluginHistoryService.read(HISTORY_PLUGIN_ID, { limit: PLUGIN_HISTORY_MAX_LIMIT + 1000 }),
+		);
+
+		expect(entries).toHaveLength(5000);
 	});
 });
 
