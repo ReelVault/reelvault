@@ -269,7 +269,14 @@ export const metadataRoutes = new Elysia({
 		async ({ params, query, profile, user }) => {
 			const includes = parseMetadataIncludes(query.include, TITLE_INCLUDE_NAMES);
 			const profileId: string | undefined = profile?.id;
-			const row = await metadataService.getById(params.metadataId, { fields: byIdFieldsMask(query.fields, includes) }, profileId);
+			// Only the opt-in similar read shares this title verdict with the detail read.
+			const titleVerdicts = includes.has("similar") ? new Map<string, boolean>() : undefined;
+			const row = await metadataService.getById(
+				params.metadataId,
+				{ fields: byIdFieldsMask(query.fields, includes) },
+				profileId,
+				titleVerdicts,
+			);
 
 			// The row carries only the core (or the caller's projection) plus the
 			// requested attribute groups; the internal loads are read off it and
@@ -293,7 +300,7 @@ export const metadataRoutes = new Elysia({
 			};
 			const loadSimilar = async () => {
 				if (!includes.has("similar")) return;
-				return await metadataService.getSimilar(params.metadataId, { page: 1, limit: 20 }, profileId);
+				return await metadataService.getSimilar(params.metadataId, { page: 1, limit: 20 }, profileId, titleVerdicts);
 			};
 			const [collection, seasonsPage, mediaFilesPage, similarPage] = await Promise.all([
 				loadCollection(),

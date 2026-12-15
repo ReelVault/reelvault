@@ -10,6 +10,7 @@ import {
 	selectPlaylistItems,
 	selectPlaylists,
 } from "../../../tests/helpers/rows.fixture";
+import { countStatements } from "../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { defaultListService } from "./default-list.service";
 import { playlistsService } from "./playlists.service";
@@ -168,4 +169,14 @@ test("counts hidden items and per-type totals over the filtered default list", a
 	expect(moviesOnly.total).toBe(1);
 	expect(moviesOnly.counts).toEqual({ movie: 1, tv_show: 1 });
 	expect(moviesOnly.data.map((row) => row.metadataId)).toEqual(["movie-g"]);
+});
+
+test("the default list items page reads the playlist row once", async () => {
+	await defaultListService.listItems("profile-adult", {});
+
+	const { result: page, statements } = await countStatements(db.sqlite(), () => defaultListService.listItems("profile-adult", {}));
+
+	expect(page.data).toEqual([]);
+	// One playlist read plus the three visible-page statements (totals, one count aggregate, rows).
+	expect(statements).toHaveLength(4);
 });

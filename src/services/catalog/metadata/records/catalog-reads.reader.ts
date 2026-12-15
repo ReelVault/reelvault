@@ -210,11 +210,12 @@ export async function getById<F extends string>(
 	metadataId: string,
 	query?: FieldsQuery<F>,
 	viewerProfileId?: string,
+	titleVerdicts?: Map<string, boolean>,
 ): Promise<LocalMetadataCard<F>> {
 	return await runSafely(metadataLog, "getById", async () => {
 		// A title above the profile ceiling is indistinguishable from a missing
 		// one, and the `fields` query cannot be used to read it by id.
-		if (!(await allowedMetadataIdsForProfile(viewerProfileId, [metadataId])).has(metadataId))
+		if (!(await allowedMetadataIdsForProfile(viewerProfileId, [metadataId], undefined, titleVerdicts)).has(metadataId))
 			assertFound(undefined, "Metadata", metadataId);
 
 		const metadata = await metadataRepository.findByIdForRead(metadataId, query);
@@ -240,12 +241,13 @@ export async function getSimilar<F extends string>(
 	metadataId: string,
 	query?: PaginationQuery & FieldsQuery<F> & MetadataImageTypesQuery,
 	viewerProfileId?: string,
+	titleVerdicts?: Map<string, boolean>,
 ): Promise<Page<LocalMetadataCard<F>>> {
 	return await runSafely(metadataLog, "getSimilar", async () => {
 		const imageTypes = parseImageTypes(query?.imageTypes);
 		// A title above the profile ceiling is indistinguishable from a missing
 		// one here as in getById, and the page below counts only allowed titles.
-		if (!(await allowedMetadataIdsForProfile(viewerProfileId, [metadataId])).has(metadataId))
+		if (!(await allowedMetadataIdsForProfile(viewerProfileId, [metadataId], undefined, titleVerdicts)).has(metadataId))
 			assertFound(undefined, "Metadata", metadataId);
 
 		// The source read doubles as the 404 probe, so no separate existence query.

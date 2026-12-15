@@ -19,7 +19,7 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { unique } from "@/utils/array/array.utils";
 import { assertProfileId } from "@/utils/errors/domain.errors";
 import { toPlaylist, toPlaylistItem } from "./playlist.mapper";
-import { listPlaylistItems, requireAddableTitle } from "./playlist-items.service";
+import { listPlaylistItemsForPlaylist, requireAddableTitle } from "./playlist-items.service";
 
 /** The profile's system default list, created empty when the profile has none yet: the list always exists. */
 async function requireDefaultList(profileId: string): Promise<PlaylistRow> {
@@ -49,7 +49,7 @@ export async function listDefaultItems(profileId: string | undefined, query: Pla
 	assertProfileId(profileId);
 	const playlist = await requireDefaultList(profileId);
 
-	return await listPlaylistItems(profileId, playlist.id, query);
+	return await listPlaylistItemsForPlaylist(profileId, playlist, query);
 }
 
 /**

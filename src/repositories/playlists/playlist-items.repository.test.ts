@@ -12,6 +12,7 @@ import {
 	insertSeasons,
 	selectPlaylistItems,
 } from "../../../tests/helpers/rows.fixture";
+import { countStatements } from "../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { type PlaylistItemPosition, playlistItemsRepository } from "./playlist-items.repository";
 
@@ -176,6 +177,32 @@ test("keeps unrated titles visible when the policy includes them and hides nothi
 		["meta-pgpad", true],
 		["ep-g-nofile", false],
 	]);
+});
+
+test("a default items page runs one type-agnostic count aggregate", async () => {
+	await seedVisiblePagePlaylist();
+
+	const { result: page, statements } = await countStatements(db.sqlite(), () =>
+		playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, { offset: 0, limit: 100 }),
+	);
+
+	// Hidden/visible totals, one filtered count aggregate and the page rows.
+	expect(statements).toHaveLength(3);
+	expect(page.total).toBe(6);
+	expect(page.counts).toEqual({ movie: 3, tv_show: 2 });
+});
+
+test("a type-filtered items page keeps the type-filtered total and the type-agnostic counts", async () => {
+	await seedVisiblePagePlaylist();
+
+	const { result: page, statements } = await countStatements(db.sqlite(), () =>
+		playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, { offset: 0, limit: 100, filters: { type: "movie" } }),
+	);
+
+	expect(statements).toHaveLength(4);
+	expect(page.total).toBe(3);
+	expect(page.counts).toEqual({ movie: 3, tv_show: 2 });
+	expect(page.items.map((entry) => entry.item.metadataId)).toEqual(["meta-g", "meta-disabled", "meta-pgpad"]);
 });
 
 test("writes nothing for an empty entry list", async () => {

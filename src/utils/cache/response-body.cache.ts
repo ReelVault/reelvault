@@ -314,10 +314,31 @@ const PROGRESS_RESPONSE_PATH_PREFIXES: readonly string[] = [
 	"/v1/metadata/",
 ];
 
+/** Include names that embed the active profile's watch state and change on a progress heartbeat. */
+const PROGRESS_RESPONSE_INCLUDES: ReadonlySet<string> = new Set(["state", "progress"]);
+
+/** Whether a cached key's request query asks for an include that carries profile watch state. */
+function hasProgressInclude(key: string): boolean {
+	const queryStart = key.indexOf("?");
+	if (queryStart === -1) return false;
+	const keyEnd = key.indexOf(KEY_SEGMENT_SEPARATOR, queryStart);
+	const query = key.slice(queryStart + 1, keyEnd === -1 ? key.length : keyEnd);
+	if (!query.includes("include")) return false;
+
+	for (const value of new URLSearchParams(query).getAll("include")) {
+		for (const name of value.split(",")) {
+			if (PROGRESS_RESPONSE_INCLUDES.has(name.trim())) return true;
+		}
+	}
+
+	return false;
+}
+
 /**
  * Drops only the profile's progress-bearing bodies after a non-terminal
- * heartbeat. The old full profile flush evicted every browse/search body for
- * the same profile on every 10 s heartbeat.
+ * heartbeat: the progress routes and any cached read whose `include` asks for
+ * `state` or `progress`. The old full profile flush evicted every browse/search
+ * body for the same profile on every 10 s heartbeat.
  */
 export function invalidateProgressResponseBodies(profileId: string): void {
 	const keys = profileKeyIndex.get(profileId);
@@ -325,6 +346,6 @@ export function invalidateProgressResponseBodies(profileId: string): void {
 
 	// The progress prefixes hold no separator, so testing the key itself is the segment test.
 	for (const key of keys) {
-		if (PROGRESS_RESPONSE_PATH_PREFIXES.some((prefix) => key.startsWith(prefix))) responseBodyCache.delete(key);
+		if (PROGRESS_RESPONSE_PATH_PREFIXES.some((prefix) => key.startsWith(prefix)) || hasProgressInclude(key)) responseBodyCache.delete(key);
 	}
 }

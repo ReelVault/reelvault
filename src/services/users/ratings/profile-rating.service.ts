@@ -12,13 +12,30 @@ export async function allowedMetadataIdsForProfile(
 	profileId: string | undefined,
 	metadataIds: readonly string[],
 	policy?: ResolvedProfilePolicy,
+	titleVerdicts?: Map<string, boolean>,
 ): Promise<Set<string>> {
 	const active = policy ?? (await resolveProfilePolicy(profileId));
 	if (allowsAllContent(active)) return new Set(metadataIds);
 	if (metadataIds.length === 0) return new Set();
 
-	const cards: RatedCardKey[] = unique(metadataIds).map((id) => ({ id, type: "movie" }));
-	const ratings = await findCardContentRatings(cards);
+	const uniqueIds = unique(metadataIds);
+	if (!titleVerdicts) {
+		const cards: RatedCardKey[] = uniqueIds.map((id) => ({ id, type: "movie" }));
+		const ratings = await findCardContentRatings(cards);
 
-	return new Set(cards.filter((card) => isRatingAllowed(ratings.get(card.id), active)).map((card) => card.id));
+		return new Set(cards.filter((card) => isRatingAllowed(ratings.get(card.id), active)).map((card) => card.id));
+	}
+
+	const missing = uniqueIds.filter((id) => !titleVerdicts.has(id));
+	if (missing.length > 0) {
+		const cards: RatedCardKey[] = missing.map((id) => ({ id, type: "movie" }));
+		const ratings = await findCardContentRatings(cards);
+		for (const card of cards) titleVerdicts.set(card.id, isRatingAllowed(ratings.get(card.id), active));
+	}
+	const allowed = new Set<string>();
+	for (const id of uniqueIds) {
+		if (titleVerdicts.get(id) === true) allowed.add(id);
+	}
+
+	return allowed;
 }

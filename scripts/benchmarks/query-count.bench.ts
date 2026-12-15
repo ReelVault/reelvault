@@ -58,6 +58,8 @@ const { sessionResolver } = await import("@/services/auth/sessions/session-resol
 const { playlistItemsRepository } = await import("@/repositories/playlists/playlist-items.repository");
 const { playlistsRepository } = await import("@/repositories/playlists/playlists.repository");
 const { downloadsService } = await import("@/modules/downloads/downloads.service");
+const { defaultListService } = await import("@/services/playlists/default-list.service");
+const { createRouteMediaAccessChecker } = await import("@/api/utils/access-context.utils");
 const { downloadsRepository } = await import("@/repositories/downloads/downloads.repository");
 const { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest } = await import(
 	"@/modules/downloads/download-storage.utils"
@@ -128,7 +130,14 @@ const DOWNLOAD_SEASON_ID = "season-0-0";
 const SEEDED_SOURCE_SIZE = 4_000_000_000;
 const FIND_DOWNLOAD_SOURCE_CASE = "findDownloadSource (flat source fields)";
 const MEDIA_FILE_ALLOWED_CASE = "assertMediaFileAllowedForProfile (restricted policy object)";
+const MEDIA_FILE_ALLOWED_RESTRICTED_CASE = "assertMediaFileAllowedForProfile (restricted profile)";
+const ROUTE_ACCESS_SEASON_CASE = "createRouteMediaAccessChecker (10 episodes, restricted profile)";
+const PLAYLIST_PAGE_CASE = "playlistItemsRepository.findVisiblePage (default filters, 100 items)";
+const DEFAULT_LIST_PAGE_CASE = "defaultListService.listItems (warm default list)";
 const SYNC_WATCHED_HISTORY_CASE = "watchedHistoryService.sync (record play)";
+const PROFILE_KIDS_ID = "profile-kids";
+const PROFILE_KIDS_POLICY_ID = "policy-bench-kids";
+const SEASON_FILE_IDS = Array.from({ length: 10 }, (_, index) => `mf-episode-0-0-${index}`);
 /** Dedicated seeded files for the narrow-read cases; the sync case writes, so it runs last. */
 const ALLOWED_MEDIA_FILE_ID = "mf-meta-0000304";
 const SYNC_HISTORY_FILE_ID = "mf-meta-0000303";
@@ -704,6 +713,23 @@ function narrowConsumerCases(): OperationCase[] {
 			run: assertAllowed,
 		},
 		{
+			// A truly restricted profile: the file identity lookup and the title rating read are both counted.
+			name: MEDIA_FILE_ALLOWED_RESTRICTED_CASE,
+			target: 2,
+			warmup: () => resolveProfilePolicy(PROFILE_KIDS_ID),
+			run: () => assertMediaFileAllowedForProfile(PROFILE_KIDS_ID, ALLOWED_MEDIA_FILE_ID, restrictedPolicy),
+		},
+		{
+			// Ten episodes share one show title: one identity read per file and one shared rating read.
+			name: ROUTE_ACCESS_SEASON_CASE,
+			target: 11,
+			warmup: () => resolveProfilePolicy(PROFILE_KIDS_ID),
+			run: async () => {
+				const check = createRouteMediaAccessChecker({ user: { id: API_KEY_OWNER_ID }, profile: { id: PROFILE_KIDS_ID } }, "download");
+				for (const fileId of SEASON_FILE_IDS) await check(fileId);
+			},
+		},
+		{
 			// History sync: the existence probe carries only id + metadataId before the write.
 			// The warmup records once and fills the profile cache.
 			name: SYNC_WATCHED_HISTORY_CASE,
@@ -814,6 +840,48 @@ function workerClaimCases(): OperationCase[] {
 	];
 }
 
+/** Playlist pages: the default-filter visible page runs one count aggregate; the default list reads its row once. */
+function playlistPageCases(): OperationCase[] {
+	let seeded = false;
+
+	return [
+		{
+			name: PLAYLIST_PAGE_CASE,
+			target: 3,
+			warmup: async () => {
+				if (seeded) return;
+				seeded = true;
+				const playlist = await playlistsRepository.insert({
+					id: "playlist-bench-page",
+					profileId: PROFILE_ID,
+					kind: "custom",
+					name: "Bench Page",
+					description: null,
+					autoRemoveWatched: false,
+				});
+				await playlistItemsRepository.insertManyIgnoringDuplicates(
+					BATCH_IDS.map((metadataId, index) => ({
+						playlistId: playlist.id,
+						metadataId,
+						position: index,
+						addedAt: new Date(),
+					})),
+				);
+			},
+			run: () => playlistItemsRepository.findVisiblePage("playlist-bench-page", undefined, { offset: 0, limit: 100 }),
+		},
+		{
+			name: DEFAULT_LIST_PAGE_CASE,
+			target: 4,
+			warmup: async () => {
+				await resolveProfilePolicy(PROFILE_ID);
+				await playlistsRepository.ensureDefaultForProfile(PROFILE_ID);
+			},
+			run: () => defaultListService.listItems(PROFILE_ID, {}),
+		},
+	];
+}
+
 /** The title details view for a seeded series: detail row, policy, preferences and the aggregate section reads. */
 function detailsViewCases(): OperationCase[] {
 	return [
@@ -876,6 +944,34 @@ function findCase(results: OperationResult[], name: string): OperationResult {
 	return found;
 }
 
+/** Metrics for the narrow reads, playlist pages and the restricted-profile access cases. */
+function narrowConsumerMetrics(results: OperationResult[]) {
+	const findDownloadSourceResult = findCase(results, FIND_DOWNLOAD_SOURCE_CASE);
+	const mediaFileAllowed = findCase(results, MEDIA_FILE_ALLOWED_CASE);
+	const mediaFileAllowedRestricted = findCase(results, MEDIA_FILE_ALLOWED_RESTRICTED_CASE);
+	const routeAccessSeason = findCase(results, ROUTE_ACCESS_SEASON_CASE);
+	const playlistPage = findCase(results, PLAYLIST_PAGE_CASE);
+	const defaultListPage = findCase(results, DEFAULT_LIST_PAGE_CASE);
+	const syncWatchedHistory = findCase(results, SYNC_WATCHED_HISTORY_CASE);
+
+	return {
+		[`${FIND_DOWNLOAD_SOURCE_CASE} statements`]: metric(findDownloadSourceResult.statements, false),
+		[`${FIND_DOWNLOAD_SOURCE_CASE} ms`]: metric(findDownloadSourceResult.ms, false),
+		[`${MEDIA_FILE_ALLOWED_CASE} statements`]: metric(mediaFileAllowed.statements, false),
+		[`${MEDIA_FILE_ALLOWED_CASE} ms`]: metric(mediaFileAllowed.ms, false),
+		[`${MEDIA_FILE_ALLOWED_RESTRICTED_CASE} statements`]: metric(mediaFileAllowedRestricted.statements, false),
+		[`${MEDIA_FILE_ALLOWED_RESTRICTED_CASE} ms`]: metric(mediaFileAllowedRestricted.ms, false),
+		[`${ROUTE_ACCESS_SEASON_CASE} statements`]: metric(routeAccessSeason.statements, false),
+		[`${ROUTE_ACCESS_SEASON_CASE} ms`]: metric(routeAccessSeason.ms, false),
+		[`${PLAYLIST_PAGE_CASE} statements`]: metric(playlistPage.statements, false),
+		[`${PLAYLIST_PAGE_CASE} ms`]: metric(playlistPage.ms, false),
+		[`${DEFAULT_LIST_PAGE_CASE} statements`]: metric(defaultListPage.statements, false),
+		[`${DEFAULT_LIST_PAGE_CASE} ms`]: metric(defaultListPage.ms, false),
+		[`${SYNC_WATCHED_HISTORY_CASE} statements`]: metric(syncWatchedHistory.statements, false),
+		[`${SYNC_WATCHED_HISTORY_CASE} ms`]: metric(syncWatchedHistory.ms, false),
+	};
+}
+
 /** The gated cases' statement counts and timings, with the presence checks the task has always made. */
 function operationMetrics(results: OperationResult[]) {
 	const preExtraction = results.find((result) => result.name === PRE_EXTRACTION_CASE);
@@ -902,11 +998,6 @@ function operationMetrics(results: OperationResult[]) {
 	const downloadFresh = results.find((result) => result.name === DOWNLOAD_PREPARE_FRESH_CASE);
 	const downloadSeason = results.find((result) => result.name === DOWNLOAD_QUEUE_SEASON_CASE);
 	if (!(downloadShared && downloadFresh && downloadSeason)) throw new Error("[query-count] download prepare case did not run");
-	const findDownloadSourceResult = results.find((result) => result.name === FIND_DOWNLOAD_SOURCE_CASE);
-	const mediaFileAllowed = results.find((result) => result.name === MEDIA_FILE_ALLOWED_CASE);
-	const syncWatchedHistory = results.find((result) => result.name === SYNC_WATCHED_HISTORY_CASE);
-	if (!(findDownloadSourceResult && mediaFileAllowed && syncWatchedHistory))
-		throw new Error("[query-count] narrow consumer case did not run");
 	const detailsView = results.find((result) => result.name === DETAILS_VIEW_CASE);
 	if (!detailsView) throw new Error("[query-count] details view case did not run");
 	const explicitFields = results.find((result) => result.name === EXPLICIT_FIELDS_CASE);
@@ -949,12 +1040,7 @@ function operationMetrics(results: OperationResult[]) {
 		[`${DOWNLOAD_PREPARE_FRESH_CASE} statements`]: metric(downloadFresh.statements, false),
 		[`${DOWNLOAD_QUEUE_SEASON_CASE} statements`]: metric(downloadSeason.statements, false),
 		[`${DOWNLOAD_QUEUE_SEASON_CASE} ms`]: metric(downloadSeason.ms, false),
-		[`${FIND_DOWNLOAD_SOURCE_CASE} statements`]: metric(findDownloadSourceResult.statements, false),
-		[`${FIND_DOWNLOAD_SOURCE_CASE} ms`]: metric(findDownloadSourceResult.ms, false),
-		[`${MEDIA_FILE_ALLOWED_CASE} statements`]: metric(mediaFileAllowed.statements, false),
-		[`${MEDIA_FILE_ALLOWED_CASE} ms`]: metric(mediaFileAllowed.ms, false),
-		[`${SYNC_WATCHED_HISTORY_CASE} statements`]: metric(syncWatchedHistory.statements, false),
-		[`${SYNC_WATCHED_HISTORY_CASE} ms`]: metric(syncWatchedHistory.ms, false),
+		...narrowConsumerMetrics(results),
 		[`${DETAILS_VIEW_CASE} statements`]: metric(detailsView.statements, false),
 		[`${DETAILS_VIEW_CASE} ms`]: metric(detailsView.ms, false),
 		[`${EXPLICIT_FIELDS_CASE} statements`]: metric(explicitFields.statements, false),
@@ -997,6 +1083,18 @@ task("query-count: statement counts per operation", async () => {
 			"INSERT INTO api_keys (id, name, key_hash, key_prefix, scope, created_by, expires_at, last_used_at, created_at, updated_at) VALUES ('bench-api-key', 'Bench', ?, ?, 'full', ?, NULL, NULL, ?, ?)",
 		)
 		.run(createHash("sha256").update(API_KEY_RAW).digest("hex"), API_KEY_RAW.slice(0, 12), API_KEY_OWNER_ID, seededAt, seededAt);
+	// A restricted profile for the ceiling read cases: the seeded profile-1 stays unrestricted.
+	databaseFactory.sqlite
+		.prepare("INSERT INTO profile_policies (id, name, description, rules, created_at, updated_at) VALUES (?, 'Bench Kids', NULL, ?, ?, ?)")
+		.run(
+			PROFILE_KIDS_POLICY_ID,
+			JSON.stringify({ "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": true }),
+			seededAt,
+			seededAt,
+		);
+	databaseFactory.sqlite
+		.prepare("INSERT INTO profiles (id, userId, name, policy_id, created_at, updated_at) VALUES (?, ?, 'Kids', ?, ?, ?)")
+		.run(PROFILE_KIDS_ID, API_KEY_OWNER_ID, PROFILE_KIDS_POLICY_ID, seededAt, seededAt);
 
 	const sidecar = createSidecarFixture();
 	const cases = [
@@ -1005,6 +1103,7 @@ task("query-count: statement counts per operation", async () => {
 		...repositoryOperationCases(),
 		...apiKeyAuthCases(),
 		...playbackOperationCases(sidecar),
+		...playlistPageCases(),
 		...detailsViewCases(),
 		...downloadOperationCases(),
 		...narrowConsumerCases(),

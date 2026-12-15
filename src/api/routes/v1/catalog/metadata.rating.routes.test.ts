@@ -70,6 +70,17 @@ test("a restricted profile's similar list leaves out titles above its ceiling an
 	expect(body.total).toBe(1);
 });
 
+test("a restricted profile reads the detail with its allowed similar section", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	const response = await get("/metadata/movie-g-source?include=similar&fields=id,title", "profile-kids");
+	const body = (await response.json()) as { id: string; similar?: { data: Array<{ id: string }> } };
+
+	expect(response.status).toBe(200);
+	expect(body.id).toBe("movie-g-source");
+	expect(body.similar?.data.map((title) => title.id)).toEqual(["movie-g"]);
+});
+
 test("a restricted profile gets a not-found answer for the similar list of a title above its ceiling", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 

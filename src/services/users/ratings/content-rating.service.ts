@@ -33,14 +33,23 @@ export function isRatingAllowed(
 }
 
 /**
+ * The SQL-ready ceiling predicate for an already-resolved profile policy.
+ * `undefined` means the profile is unrestricted, keeping queries byte-for-byte unchanged.
+ */
+export function toContentRatingPolicyFilter(
+	policy: Pick<ResolvedProfilePolicy, "allowedRatings" | "includeUnrated">,
+): ContentRatingPolicyFilter | undefined {
+	if (policy.allowedRatings === null) return undefined;
+
+	return { allowedRatings: [...policy.allowedRatings], includeUnrated: policy.includeUnrated };
+}
+
+/**
  * A SQL-ready predicate for catalog lists and facets. Returning `undefined` for
  * unrestricted profiles keeps their queries and counts byte-for-byte unchanged.
  */
 export async function contentRatingPolicyForProfile(profileId: string | undefined): Promise<ContentRatingPolicyFilter | undefined> {
-	const policy = await resolveProfilePolicy(profileId);
-	if (policy.allowedRatings === null) return undefined;
-
-	return { allowedRatings: [...policy.allowedRatings], includeUnrated: policy.includeUnrated };
+	return toContentRatingPolicyFilter(await resolveProfilePolicy(profileId));
 }
 
 /**
@@ -76,11 +85,25 @@ export async function assertTitlesAllowedForProfile(
 	profileId: string,
 	metadataIds: readonly string[],
 	tx?: DatabaseTransaction,
+	titleVerdicts?: Map<string, boolean>,
 ): Promise<void> {
 	if (metadataIds.length === 0) return;
 
 	const policy = await resolveProfilePolicy(profileId);
 	if (allowsAllContent(policy)) return;
+
+	if (titleVerdicts) {
+		const missing = unique(metadataIds.filter((id) => !titleVerdicts.has(id)));
+		if (missing.length > 0) {
+			const ratings = await findCardContentRatings(
+				missing.map((id): RatedCardKey => ({ id, type: "movie" })),
+				tx,
+			);
+			for (const metadataId of missing) titleVerdicts.set(metadataId, isRatingAllowed(ratings.get(metadataId), policy));
+		}
+		for (const metadataId of metadataIds) assertExists(titleVerdicts.get(metadataId) === true, "Metadata", metadataId);
+		return;
+	}
 
 	const ratings = await findCardContentRatings(
 		unique(metadataIds).map((id): RatedCardKey => ({ id, type: "movie" })),
@@ -94,25 +117,31 @@ export async function assertTitlesAllowedForProfile(
  * reported exactly as reads report it — as a title that does not exist for this
  * profile — so a write cannot confirm a title the reads would hide.
  */
-export async function assertTitleAllowedForProfile(profileId: string, metadataId: string): Promise<void> {
-	await assertTitlesAllowedForProfile(profileId, [metadataId]);
+export async function assertTitleAllowedForProfile(
+	profileId: string,
+	metadataId: string,
+	titleVerdicts?: Map<string, boolean>,
+): Promise<void> {
+	await assertTitlesAllowedForProfile(profileId, [metadataId], undefined, titleVerdicts);
 }
 
 /**
  * Playback, downloads and subtitles of a file whose title the profile's ceiling hides are refused
  * as a file that does not exist, so a restricted profile cannot reach by file id what its lists omit.
- * An unrestricted profile returns before any file lookup.
+ * An unrestricted profile returns before any file lookup. A caller checking several files of one
+ * bulk request may pass `titleVerdicts` to reuse each title's rating verdict within that request.
  */
 export async function assertMediaFileAllowedForProfile(
 	profileId: string,
 	mediaFileId: string,
 	policy: Pick<ResolvedProfilePolicy, "allowedRatings" | "includeUnrated">,
+	titleVerdicts?: Map<string, boolean>,
 ): Promise<void> {
 	if (policy.allowedRatings === null) return;
 
 	const mediaFile = await mediaRepository.findIdentityWithLibrary(mediaFileId);
 	assertFound(mediaFile, "MediaFile", mediaFileId);
-	await assertTitleAllowedForProfile(profileId, mediaFile.metadataId);
+	await assertTitleAllowedForProfile(profileId, mediaFile.metadataId, titleVerdicts);
 }
 
 /**

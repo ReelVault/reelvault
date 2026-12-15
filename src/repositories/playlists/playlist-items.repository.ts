@@ -268,7 +268,8 @@ export const playlistItemsRepository = {
 		const [hidden, totals, typeCounts, rows] = await Promise.all([
 			countVisibleAndHidden(client, playlistId, contentRatingPolicy),
 			filteredCounts(false),
-			filteredCounts(true),
+			// Without a `type` filter the type-agnostic aggregate is the same query as `totals`.
+			filters?.type === undefined ? null : filteredCounts(true),
 			client
 				.select({
 					id: playlistItems.id,
@@ -290,6 +291,8 @@ export const playlistItemsRepository = {
 				.offset(offset),
 		]);
 
+		const counts = typeCounts ?? totals;
+
 		return {
 			items: rows.map((row) => ({
 				item: { id: row.id, playlistId: row.playlistId, metadataId: row.metadataId, position: row.position, addedAt: row.addedAt },
@@ -297,7 +300,7 @@ export const playlistItemsRepository = {
 			})),
 			total: totals.total,
 			hiddenCount: hidden.hiddenCount,
-			counts: { movie: typeCounts.movie, tv_show: typeCounts.tvShow },
+			counts: { movie: counts.movie, tv_show: counts.tvShow },
 		};
 	},
 

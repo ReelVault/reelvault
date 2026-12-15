@@ -22,8 +22,8 @@ import { computePlaybackProgress, computeSmartPlay } from "@/services/playback/p
 import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
 import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
-import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
-import { isRatingAllowed } from "@/services/users/ratings/content-rating.service";
+import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+import { isRatingAllowed, toContentRatingPolicyFilter } from "@/services/users/ratings/content-rating.service";
 import { groupBy } from "@/utils/array/array.utils";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -277,15 +277,16 @@ async function loadRelatedSections(
 ): Promise<RelatedSections> {
 	const related: RelatedSections = {};
 	if (wants("similar")) {
-		// Read full rows first: a `fields` list may omit contentRating, and the
-		// ceiling must be applied before the response is projected.
-		const page = await metadataRepository.findSimilarPage(metadata.id, { limit: DETAILS_SIMILAR_LIMIT }, metadata);
-		let allowed = page.data;
-		if (!allowsAllContent(policy)) {
-			allowed = page.data.filter((row) => isRatingAllowed(row.contentRating, policy));
-		}
+		// The ceiling filters the ranked window before the page limit, so blocked
+		// titles cannot shorten the section, and `fields` cannot hide the ceiling.
+		const page = await metadataRepository.findSimilarPage(
+			metadata.id,
+			{ limit: DETAILS_SIMILAR_LIMIT },
+			metadata,
+			toContentRatingPolicyFilter(policy),
+		);
 		const projection = parseFields({ fields });
-		related.similar = allowed.map((row) => applyFields(row, projection));
+		related.similar = page.data.map((row) => applyFields(row, projection));
 	}
 	if (wants("collection") && metadata.collections[0]) {
 		related.collection = (await collectionRepository.findByIdForRead(metadata.collections[0].id)) ?? null;

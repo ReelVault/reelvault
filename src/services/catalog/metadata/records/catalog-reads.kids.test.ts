@@ -2,9 +2,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { clearPolicyState, insertPolicyProfiles, RESTRICTED_PROFILE_IDS } from "../../../../../tests/helpers/kids-policy.fixture";
+import { countStatements } from "../../../../../tests/helpers/statement-count.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { getAll, getById, getFacets } from "./catalog-reads.reader";
+import { getAll, getById, getFacets, getSimilar } from "./catalog-reads.reader";
 import { clearDefaultFacetCache } from "./facets.cache";
 
 const db = useTestDatabase();
@@ -77,4 +79,35 @@ test("an excluded title cannot be read directly by id", async () => {
 		params: { entityType: "Metadata", entityId: "movie-r" },
 	});
 	expect((await getById("movie-r", undefined, "profile-adult")).id).toBe("movie-r");
+});
+
+test("a detail request reuses the title visibility verdict for its similar read", async () => {
+	await resolveProfilePolicy("profile-kids");
+	const titleVerdicts = new Map<string, boolean>();
+
+	const { result, statements } = await countStatements(db.sqlite(), async () => {
+		const detail = await getById("movie-g", undefined, "profile-kids", titleVerdicts);
+		const similar = await getSimilar("movie-g", { limit: 12 }, "profile-kids", titleVerdicts);
+
+		return { detail, similar };
+	});
+
+	expect(result.detail.id).toBe("movie-g");
+	expect(result.similar.data.map((item) => item.id)).toEqual([]);
+	// One rating read for the title, the detail row, the source-trait read, the crew-weight read and the ranked fallback page.
+	expect(statements).toHaveLength(5);
+	expect(titleVerdicts.get("movie-g")).toBe(true);
+	expect(titleVerdicts.size).toBe(1);
+});
+
+test("a reused verdict map still refuses a different hidden title", async () => {
+	await resolveProfilePolicy("profile-kids");
+	const titleVerdicts = new Map<string, boolean>();
+	await getById("movie-g", undefined, "profile-kids", titleVerdicts);
+
+	await expect(getSimilar("movie-r", undefined, "profile-kids", titleVerdicts)).rejects.toMatchObject({
+		category: "not_found",
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: "movie-r" },
+	});
 });

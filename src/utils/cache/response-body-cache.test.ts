@@ -558,6 +558,49 @@ describe("invalidation properties", () => {
 	});
 });
 
+test("a progress flush drops cached bodies whose include asks for state or progress on any path", () => {
+	const droppedPaths = [
+		"/v1/episodes?seasonId=season-1&include=state",
+		"/v1/episodes?include=images,state",
+		"/v1/episodes?include=state%2Cimages",
+		"/v1/seasons?include=progress",
+		"/v1/seasons/season-1?include=episodes&include=progress",
+		"/v1/discover/recommendations?include=state",
+		"/v1/discover/popular?include=images,state",
+		"/v1/metadata?include=state",
+		"/v1/media-files?include=state",
+		"/v1/metadata/meta-1?include=state",
+	];
+	const keptPaths = [
+		"/v1/episodes?include=images",
+		"/v1/episodes?include=stateful",
+		"/v1/seasons?include=episodes",
+		"/v1/discover/trending",
+		"/v1/discover/recommendations?include=images",
+		"/v1/metadata?page=2",
+		"/v1/media-files?q=state",
+		"/v1/search?q=progress",
+	];
+	for (const path of [...droppedPaths, ...keptPaths]) setCachedResponseBody(cacheKey(path), entry());
+	setCachedResponseBody(cacheKey("/v1/metadata/meta-plain"), entry());
+	const otherProfileKey = responseCacheKey({
+		pathWithQuery: "/v1/episodes?include=state",
+		cookie: "c",
+		profileId: "other",
+		auth: "",
+		apiKey: "",
+	});
+	setCachedResponseBody(otherProfileKey, entry());
+
+	invalidateProgressResponseBodies("p");
+
+	for (const path of droppedPaths) expect(getCachedResponseBody(cacheKey(path))).toBeUndefined();
+	for (const path of keptPaths) expect(getCachedResponseBody(cacheKey(path))).toBeDefined();
+	// The broad metadata prefix drop stays in place for every cached metadata body.
+	expect(getCachedResponseBody(cacheKey("/v1/metadata/meta-plain"))).toBeUndefined();
+	expect(getCachedResponseBody(otherProfileKey)).toBeDefined();
+});
+
 test("invalidating one profile never drops another whose id starts with it", () => {
 	const PROFILES = ["p", "p1", "p11", "p2"];
 

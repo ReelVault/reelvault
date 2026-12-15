@@ -20,7 +20,7 @@ import {
 	playlistItemsRepository,
 } from "@/repositories/playlists/playlist-items.repository";
 import { type PlaylistTitle, playlistTitlesReader } from "@/repositories/playlists/playlist-titles.reader";
-import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
+import { type PlaylistRow, playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
@@ -141,15 +141,13 @@ async function loadItemCards(profileId: string, page: readonly PlaylistItemRow[]
 
 /**
  * One page of a playlist's items in playlist order. `total` counts the visible items; `hiddenCount` counts the items
- * the profile's rating ceiling keeps out of the list.
+ * the profile's rating ceiling keeps out of the list. The caller must have verified the playlist belongs to the profile.
  */
-export async function listPlaylistItems(
-	profileId: string | undefined,
-	playlistId: string,
+export async function listPlaylistItemsForPlaylist(
+	profileId: string,
+	playlist: PlaylistRow,
 	query: PlaylistItemsQuery,
 ): Promise<PlaylistItemsResponse> {
-	assertProfileId(profileId);
-	const playlist = await requireOwnedPlaylist(profileId, playlistId);
 	const maxLimit = playlist.kind === "watchlist" ? DEFAULT_LIST_ITEMS_MAX_LIMIT : MAX_PLAYLIST_ITEMS;
 	const pagination = resolvePageParams(query, { defaultLimit: DEFAULT_ITEM_PAGE_LIMIT, maxLimit });
 	const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
@@ -178,6 +176,21 @@ export async function listPlaylistItems(
 		hiddenCount: page.hiddenCount,
 		counts: page.counts,
 	};
+}
+
+/**
+ * One page of a playlist's items in playlist order. `total` counts the visible items; `hiddenCount` counts the items
+ * the profile's rating ceiling keeps out of the list.
+ */
+export async function listPlaylistItems(
+	profileId: string | undefined,
+	playlistId: string,
+	query: PlaylistItemsQuery,
+): Promise<PlaylistItemsResponse> {
+	assertProfileId(profileId);
+	const playlist = await requireOwnedPlaylist(profileId, playlistId);
+
+	return await listPlaylistItemsForPlaylist(profileId, playlist, query);
 }
 
 /** Stores the item. A title the playlist already holds conflicts on the unique (playlist, title) index and is refused. */

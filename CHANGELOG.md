@@ -150,6 +150,7 @@
 
 ### Fixes
 
+- **A 1.6 details view for a restricted profile keeps a full similar section** — the content ceiling now filters the ranked similar titles before the page limit instead of dropping blocked rows after reading the first 20, so a profile whose top similar titles are blocked receives the allowed titles behind them instead of a shortened or empty section.
 - **A plugin UI entry must stay inside the plugin's UI directory** — `ui.entry` is validated as a confined relative path (no absolute paths, traversal or encoded dot segments, backslashes or controls) because the web UI turns it into a same-origin asset URL; the asset route remains the second layer.
 - **Plugin markers enforce the SDK's type, range and ownership rules** — a negative or non-finite marker position and an invalid marker type are refused with `plugin.marker_invalid` before any write, and caller-supplied `source`/`pluginId` are replaced with the host-owned plugin identity instead of being stored; notification reserved-type checks and the 24-hour job timeout cap now read the shared SDK vocabulary.
 - **Downloads hide titles outside the profile's content ceiling** — the downloads list and job detail now filter by the active profile's content-rating policy before paging, search and sorting, so a title restricted after a download is not advertised by name/id and cannot be probed with `q`/`sortBy=title`; hidden jobs answer the same 404 as missing ones, while the file route already refused them. The auto-delete preview keeps counting every owned finished download because it describes the real sweep, and cleanup actions remain reachable by id.
@@ -282,6 +283,9 @@
 
 ### Performance
 
+- **Bulk download access shares one title rating verdict per series** — for a restricted profile, episodes of the same show no longer repeat the identical title-rating read: the route checker memoizes each title's verdict for the request (10-episode season: 20 → 11 statements, one identity read per file plus one shared rating read), while per-file identity/missing-file/plugin checks and per-item results are unchanged. The title detail read with `include=similar` shares its verdict with the similar query too (6 → 5 statements), and the query-count benchmark now covers a restricted profile and the season queue path.
+- **A default playlist page drops redundant count and row reads** — when no `type` filter is sent the items page reuses the type-agnostic count aggregate instead of running the identical query twice (4 → 3 statements), and the default-list items path passes its already-ensured playlist row instead of reading it again (6 → 4 statements for the page with both changes); counts and filtered totals are unchanged.
+- **A progress heartbeat invalidates every cached read that embeds watch state** — invalidation now also drops cached entries whose `include` asks for `state` or `progress` on any path (episodes, seasons, discover, metadata and media-file reads), so a heartbeat cannot leave stale watch state for up to a minute; the existing progress path prefixes stay.
 - **A backup is verified once before restoring** — the restore fingerprint reuses the digest from the fresh inspection instead of hashing the file again.
 - **Finding the backup to restore no longer reads every retained backup** first; only the selected backup is verified.
 - **Catalog title search uses the trigram index** instead of scanning every row, so substring searches stay fast as the catalog grows.

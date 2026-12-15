@@ -55,6 +55,7 @@ export async function assertActiveStreamAccess({
 	resource = "stream",
 	check = defaultStreamAccessCheck,
 	resolvePolicy = resolveProfilePolicy,
+	titleVerdicts,
 }: {
 	userId?: string | undefined;
 	profileId?: string | undefined;
@@ -62,6 +63,7 @@ export async function assertActiveStreamAccess({
 	resource?: MediaAccessResource | undefined;
 	check?: StreamAccessChecker | undefined;
 	resolvePolicy?: PolicyResolver | undefined;
+	titleVerdicts?: Map<string, boolean> | undefined;
 }): Promise<void> {
 	if (!userId) throw new DomainError("unauthorized", "Session expired or invalid", { code: "stream.session_expired" });
 
@@ -77,7 +79,7 @@ export async function assertActiveStreamAccess({
 
 	// The rating ceiling hides titles from lists; the same ceiling must stop a file id taken from elsewhere.
 	// awaits: sequential — the core decision comes before the optional plugin is asked
-	await assertMediaFileAllowedForProfile(profileId, mediaFileId, policy);
+	await assertMediaFileAllowedForProfile(profileId, mediaFileId, policy, titleVerdicts);
 
 	const decision = await check({ userId, profileId, mediaFileId, resource });
 	if (decision) {

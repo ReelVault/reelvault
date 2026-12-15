@@ -44,15 +44,18 @@ export async function assertRouteMediaAccessMany(context: RouteAccessContext, me
 
 /**
  * Route media-access checker for one bulk request: the profile policy is resolved
- * on the first check and reused for the rest of the request, while the rating and
- * plugin decisions still run per media file. A failed resolution is not held, so
- * the next check retries it exactly as a fresh resolution would.
+ * on the first check and reused for the rest of the request, and each title's
+ * rating verdict is reused for the files that share it (season episodes). The
+ * identity lookup and plugin decisions still run per media file. A failed policy
+ * resolution is not held, so the next check retries it exactly as a fresh
+ * resolution would.
  */
 export function createRouteMediaAccessChecker(
 	context: RouteAccessContext,
 	resource: PluginAccessContext["resource"] = "stream",
 ): (mediaFileId: string) => Promise<void> {
 	let policyPromise: Promise<ResolvedProfilePolicy> | undefined;
+	const titleVerdicts = new Map<string, boolean>();
 	const resolvePolicy = async (profileId: string) => {
 		policyPromise ??= resolveProfilePolicy(profileId);
 		try {
@@ -64,7 +67,14 @@ export function createRouteMediaAccessChecker(
 	};
 
 	return (mediaFileId) =>
-		assertActiveStreamAccess({ userId: context.user?.id, profileId: context.profile?.id, mediaFileId, resource, resolvePolicy });
+		assertActiveStreamAccess({
+			userId: context.user?.id,
+			profileId: context.profile?.id,
+			mediaFileId,
+			resource,
+			resolvePolicy,
+			titleVerdicts,
+		});
 }
 
 /** Route guard for a playback session: ownership plus the plugin stream-access policy. */
