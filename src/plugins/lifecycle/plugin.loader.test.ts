@@ -15,6 +15,8 @@ import { PluginLoader } from "./plugin.loader";
 import { PluginRegistry } from "./plugin.registry";
 
 const DOMAIN_ERRORS_MODULE = join(import.meta.dir, "../../utils/errors/domain.errors.ts");
+const SDK_CONFIG_MODULE = join(import.meta.dir, "../../../node_modules/@reelvault/sdk/dist/plugin/config.mjs");
+const lenientConfigKey = "__reelvaultPluginLenientConfig";
 const lifecycleKey = "__reelvaultPluginLifecycle";
 const reloadKey = "__reelvaultPluginReload";
 const failUnloadKey = "__reelvaultPluginFailUnload";
@@ -32,6 +34,7 @@ afterEach(async () => {
 	Reflect.deleteProperty(globalThis, analyzerDisposeKey);
 	Reflect.deleteProperty(globalThis, jobRegistrationKey);
 	Reflect.deleteProperty(globalThis, manifestContractKey);
+	Reflect.deleteProperty(globalThis, lenientConfigKey);
 	(globalThis as Record<string, unknown>).__reelvaultPluginDisableFails = undefined;
 	await Promise.all(temporaryDirectories.splice(0).map(async (directory) => await removeTree(directory)));
 });
@@ -125,6 +128,52 @@ export default { async setup() { events.push(value); } };
 		await loader.reloadPlugin("org.reelvault.reloadable");
 
 		expect((globalThis as Record<string, unknown>)[reloadKey]).toEqual(["v1", "v2"]);
+	});
+});
+
+describe("plugin loader stored configuration", () => {
+	test("loads a plugin whose required field has no default and whose stored config is empty", async () => {
+		const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
+		temporaryDirectories.push(pluginsDirectory);
+		const pluginDirectory = join(pluginsDirectory, "needs-key");
+		await mkdir(pluginDirectory, { recursive: true });
+		await write(
+			join(pluginDirectory, "plugin.json"),
+			JSON.stringify({
+				id: "org.reelvault.needs-key",
+				name: "Needs key fixture",
+				version: "1.0.0",
+				entry: "./index.mjs",
+				capabilities: ["eventHandler"],
+			}),
+		);
+		await write(
+			join(pluginDirectory, "index.mjs"),
+			`import { defineConfig, field } from "${SDK_CONFIG_MODULE}";
+export default {
+  config: defineConfig({
+    apiKey: field.secret({ label: "API key", required: true }),
+    retries: field.number({ label: "Retries", default: 2, min: 0, max: 5 }),
+  }),
+  async setup(host) {
+    globalThis.${lenientConfigKey} = { ...host.config };
+  },
+};
+`,
+		);
+
+		const registry = new PluginRegistry();
+		const config: Pick<PluginConfig, "load"> = { load: async () => ({}) };
+		const loader = new PluginLoader(config as PluginConfig, registry, pluginsDirectory);
+
+		await loader.load("needs-key");
+
+		expect(registry.get("org.reelvault.needs-key")?.state).toBe("enabled");
+		const captured = (globalThis as Record<string, unknown>)[lenientConfigKey] as Record<string, unknown>;
+		expect(captured.apiKey).toBeUndefined();
+		expect(captured.retries).toBe(2);
+
+		await loader.unloadPlugin("org.reelvault.needs-key");
 	});
 });
 

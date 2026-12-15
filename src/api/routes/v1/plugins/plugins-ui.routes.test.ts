@@ -96,6 +96,64 @@ test("refuses to serve config.json from a plugin directory", async () => {
 	expect(JSON.stringify(payload)).not.toContain("top-secret");
 });
 
+test("refuses extension-less files and dotfiles from a plugin directory", async () => {
+	writeAsset(".env", "env-secret");
+	writeAsset("config", "config-secret");
+	writeAsset("id_rsa", "key-secret");
+	writeAsset(".npmrc", "npmrc-secret");
+	writeAsset("dist/ui/.hidden.js", "hidden-secret");
+	writeAsset("dist/ui/.env", "nested-env-secret");
+
+	for (const [path, secret] of [
+		[".env", "env-secret"],
+		["config", "config-secret"],
+		["id_rsa", "key-secret"],
+		[".npmrc", "npmrc-secret"],
+		["dist/ui/.hidden.js", "hidden-secret"],
+		["dist/ui/.env", "nested-env-secret"],
+	] as const) {
+		const response = await get(path);
+		const body = await response.text();
+
+		expect(response.status).toBe(403);
+		expect((JSON.parse(body) as { code: string }).code).toBe("plugin_ui.forbidden");
+		expect(body).not.toContain(secret);
+	}
+});
+
+test("serves an allowlisted plugin UI script with its JavaScript content type", async () => {
+	writeAsset("dist/ui/app.js", 'console.log("ui");');
+
+	const response = await get("dist/ui/app.js");
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+	expect(await response.text()).toBe('console.log("ui");');
+});
+
+test("refuses a symlinked UI asset whose target leaves the plugin directory or is not servable", async () => {
+	writeFileSync(join(root, "outside-secret.js"), "outside-secret");
+	writeAsset("config.json", "config-secret");
+	writeAsset("dist/index.js", "server-entry-secret");
+	mkdirSync(join(pluginDir, "dist", "ui"), { recursive: true });
+	symlinkSync(join(root, "outside-secret.js"), join(pluginDir, "dist", "ui", "linked.js"));
+	symlinkSync(join(pluginDir, "config.json"), join(pluginDir, "dist", "ui", "config-link.js"));
+	symlinkSync(join(pluginDir, "dist", "index.js"), join(pluginDir, "dist", "ui", "entry-link.js"));
+
+	for (const [path, secret] of [
+		["dist/ui/linked.js", "outside-secret"],
+		["dist/ui/config-link.js", "config-secret"],
+		["dist/ui/entry-link.js", "server-entry-secret"],
+	] as const) {
+		const response = await get(path);
+		const body = await response.text();
+
+		expect(response.status).toBe(403);
+		expect((JSON.parse(body) as { code: string }).code).toBe("plugin_ui.forbidden");
+		expect(body).not.toContain(secret);
+	}
+});
+
 test("refuses to serve the plugin's server entry module and installed dependencies", async () => {
 	writeAsset("dist/index.js", 'export const secret = "server-side-key";');
 	writeAsset("node_modules/dep/index.js", "export default 1;");

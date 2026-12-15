@@ -115,6 +115,28 @@ describe("plugin manifest", () => {
 			expect.objectContaining({ category: "validation", code: "plugin.config_not_object" }),
 		);
 	});
+
+	it("loads stored values leniently on defaults but refuses the same values on a strict parse", () => {
+		const definition = defineConfig({
+			apiKey: field.secret({ label: "API key", required: true }),
+			retries: field.number({ label: "Retries", default: 2, min: 0, max: 5 }),
+		});
+
+		const empty = validatePluginConfig({}, definition, { lenient: true });
+
+		expect(empty.apiKey).toBeUndefined();
+		expect(empty.retries).toBe(2);
+
+		const outOfBounds = validatePluginConfig({ apiKey: "key", retries: 99 }, definition, { lenient: true });
+
+		expect(outOfBounds.apiKey).toBe("key");
+		expect(outOfBounds.retries).toBe(2);
+
+		expect(() => validatePluginConfig({}, definition)).toThrow("Plugin configuration 'apiKey' is required");
+		expect(() => validatePluginConfig({ apiKey: "key", retries: 99 }, definition)).toThrow(
+			"Plugin configuration 'retries' must be at most 5",
+		);
+	});
 });
 
 describe("plugin manifest v2 fields", () => {

@@ -5,6 +5,7 @@ import {
 	PLUGIN_ID_PATTERN,
 	PLUGIN_SLOT_NAMES,
 	type PluginConfig,
+	type PluginConfigParseOptions,
 	type PluginManifest,
 	type PluginSeasonalEvent,
 	type PluginSlotContribution,
@@ -220,8 +221,8 @@ export async function resolvePluginUiSchemas(pluginDir: string, manifest: Plugin
 	};
 }
 
-export function validatePluginConfig(config: unknown, definition?: ConfigDefinition): PluginConfig {
-	const validated = definition ? definition.parse(config) : config;
+export function validatePluginConfig(config: unknown, definition?: ConfigDefinition, options?: PluginConfigParseOptions): PluginConfig {
+	const validated = definition ? definition.parse(config, options) : config;
 	if (!isRecord(validated))
 		throw new DomainError("validation", "Plugin configuration must be an object", { code: "plugin.config_not_object" });
 

@@ -401,7 +401,9 @@ export class PluginLoader {
 		scope: PluginScope;
 	}): Promise<void> {
 		const { manifest, plugin, rawConfig, configDefinition, scope } = params;
-		const config = validatePluginConfig(rawConfig, configDefinition);
+		// Lenient at load: a stored config that is empty, partial, or predates tightened bounds must not keep the
+		// plugin from starting on defaults; the strict parse stays on the save path (manager/config.service.ts).
+		const config = validatePluginConfig(rawConfig, configDefinition, { lenient: true });
 		// Saving the configuration reloads the plugin, so the gate is applied once, here.
 		const uiManifest = scope.getUiManifest();
 		if (uiManifest) scope.setUiManifest(filterDecorationsBySettings(uiManifest, config));

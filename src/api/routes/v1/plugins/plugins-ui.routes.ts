@@ -1,4 +1,5 @@
-import { dirname, join, resolve, sep } from "node:path";
+import { realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { file } from "bun";
 import Elysia, { t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
@@ -12,7 +13,7 @@ import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats } from "@/utils/filesystem/file.utils";
-import { getExtension, isSubpath } from "@/utils/filesystem/path.utils";
+import { getExtension, isSubpath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { contentTypeForPath, MIME_TYPES } from "@/utils/http/mime.utils";
 
 /**
@@ -128,6 +129,48 @@ function isServerSideAsset(dir: ResolvedPluginDir, resolvedPath: string): boolea
 	return resolvedPath === dir.entryPath;
 }
 
+/** A dotfile basename (`.env`, `.hidden.js`); a `..` prefix is a traversal spelling, not a dotfile name. */
+function isDotfileBasename(name: string): boolean {
+	return name.startsWith(".") && !name.startsWith("..");
+}
+
+function forbiddenUiAsset(pluginId: string): DomainError {
+	return new DomainError("forbidden", "Plugin UI asset type is not servable", { code: "plugin_ui.forbidden", params: { pluginId } });
+}
+
+/**
+ * The real path of a servable asset, or a refusal. Lexical checks cannot see
+ * through a symlink planted in the bundle (`link.js` → `../config.json`, the
+ * server entry, or a file outside the plugin directory), so the target itself
+ * must stay confined to the plugin directory and pass the same dotfile,
+ * extension, entry and `node_modules` rules as the requested path.
+ */
+async function confinedServablePath(dir: ResolvedPluginDir, assetPath: string, pluginId: string, filePath: string): Promise<string> {
+	const confined = await resolveConfinedRealPath(assetPath, [dir.root]);
+
+	if (confined.status === "missing") {
+		throw new DomainError("not_found", `Plugin UI asset not found: ${filePath}`, {
+			code: "plugin_ui.asset_not_found",
+			params: { pluginId },
+		});
+	}
+
+	if (confined.status === "escaped") throw forbiddenUiAsset(pluginId);
+
+	if (isDotfileBasename(basename(confined.path)) || !SERVABLE_EXTENSIONS.has(getExtension(confined.path))) {
+		throw forbiddenUiAsset(pluginId);
+	}
+
+	const [realRoot, realEntry] = await Promise.all([
+		realpath(dir.root).catch(() => dir.root),
+		realpath(dir.entryPath).catch(() => dir.entryPath),
+	]);
+
+	if (confined.path === realEntry || hasNodeModulesSegment(realRoot, confined.path)) throw forbiddenUiAsset(pluginId);
+
+	return confined.path;
+}
+
 function safePath(base: string, relative: string): string | null {
 	const resolved = resolve(base, relative);
 	if (!isSubpath(resolved, base)) return null;
@@ -219,16 +262,25 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			}
 
 			const extension = getExtension(resolved);
+			// Dotfiles (.env, .npmrc, a hidden bundle) are never UI assets. Node's
+			// extname gives them (and extension-less names like `config`/`id_rsa`) an
+			// empty extension, so the allowlist check alone cannot vet them.
+			if (isDotfileBasename(basename(resolved))) throw forbiddenUiAsset(pluginId);
+
 			// config.json lives in the same directory and may hold provider secrets.
-			if (extension && !SERVABLE_EXTENSIONS.has(extension)) {
-				throw new DomainError("forbidden", "Plugin UI asset type is not servable", { code: "plugin_ui.forbidden", params: { pluginId } });
-			}
+			if (extension && !SERVABLE_EXTENSIONS.has(extension)) throw forbiddenUiAsset(pluginId);
 
 			// A directory is not a file: Bun.file(dir) would answer 200 and abort
-			// the body, so only a regular file counts as a direct hit.
+			// the body, so only a regular file counts as a direct hit. An
+			// extension-less direct hit is a file the allowlist cannot vet, never
+			// an SPA route — only a miss falls back to the nearest index.html.
 			let asset: ServablePluginAsset | null = null;
 			const directStats = await statServablePluginFile(resolved);
-			if (directStats) asset = { path: resolved, stats: directStats };
+			if (directStats) {
+				if (!extension) throw forbiddenUiAsset(pluginId);
+
+				asset = { path: resolved, stats: directStats };
+			}
 			// Extension-less request → SPA deep link, serve the nearest index.html.
 			else if (!extension) asset = await resolveSpaFallback(resolvedDir.root, resolved);
 
@@ -239,12 +291,14 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 				});
 			}
 
+			const servablePath = await confinedServablePath(resolvedDir, asset.path, pluginId, filePath);
+
 			// Serve the BunFile directly (Bun streams it from disk). Headers are set
 			// on the Response so they survive even though the handler returns its own
 			// Response: plugin elements are imported cross-origin by the website, so
 			// CORS headers from the global cors middleware must be carried over exactly
 			// once (duplicate `Access-Control-Allow-Origin` is a CORS failure).
-			const pluginFile = file(asset.path);
+			const pluginFile = file(servablePath);
 			const extraHeaders = headersFromRecord(set.headers);
 
 			if (!extraHeaders.has("access-control-allow-origin")) extraHeaders.set("access-control-allow-origin", "*");
@@ -254,7 +308,7 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			// every import, so a rebuilt bundle is picked up immediately instead of
 			// after a 1 h max-age. The ETag comes from the stat above, so the
 			// asset is statted once per request.
-			return binaryFileResponse(pluginFile, contentTypeForPath(asset.path), "no-cache", request.headers.get("if-none-match"), {
+			return binaryFileResponse(pluginFile, contentTypeForPath(servablePath), "no-cache", request.headers.get("if-none-match"), {
 				headers: extraHeaders,
 				fileStats: asset.stats,
 			});
