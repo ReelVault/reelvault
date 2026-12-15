@@ -126,7 +126,7 @@ function presentOptionalDependencies(node: PluginLoadNode, canonicalNameById: Re
 }
 
 interface GraphEdges {
-	/** Required edges: drive cycles and transitive failure propagation. */
+	/** Required edges: drive cycle detection. */
 	required: Map<string, string[]>;
 	/** Required + present optional edges: drive only load ordering. */
 	order: Map<string, string[]>;
@@ -197,28 +197,6 @@ function detectCycles(
 	}
 }
 
-/** A blocked dependency (conflict, missing, cycle) fails its required dependents transitively. */
-function propagateFailures(
-	nodes: readonly PluginLoadNode[],
-	edges: ReadonlyMap<string, string[]>,
-	blocked: Map<string, BlockedPlugin>,
-	block: Blocker,
-	index: GraphIndex,
-): void {
-	let changed = true;
-	while (changed) {
-		changed = false;
-		for (const node of nodes) {
-			if (blocked.has(node.name)) continue;
-			const dependencyName = (edges.get(node.name) ?? []).find((name) => blocked.has(name));
-			if (!dependencyName) continue;
-			const dependencyNode = index.nodeByName.get(dependencyName);
-			block(pluginIdOf(node), dependencyFailedError(pluginIdOf(node), dependencyNode ? pluginIdOf(dependencyNode) : dependencyName));
-			changed = true;
-		}
-	}
-}
-
 /** Kahn batches: indegree counts only required dependencies that are still loadable. */
 function buildBatches(
 	nodes: readonly PluginLoadNode[],
@@ -257,8 +235,12 @@ function buildBatches(
  *
  * Required dependencies define edges; optional dependencies only order a plugin
  * after another when that plugin is actually present and loadable. Conflicts,
- * missing required dependencies and cycles are refused up front. Independent
- * nodes stay in the same batch so boot keeps its bounded concurrency.
+ * missing required dependencies and cycles are refused up front. Required
+ * dependents of a refused plugin stay in the batches: the batch filter refuses
+ * them through the same path that refuses dependents of a plugin that failed
+ * at load time, so dependency failure propagates in exactly one place.
+ * Independent nodes stay in the same batch so boot keeps its bounded
+ * concurrency.
  */
 export function planPluginLoads(nodes: readonly PluginLoadNode[]): PluginLoadPlan {
 	const index = indexNodes(nodes);
@@ -267,7 +249,6 @@ export function planPluginLoads(nodes: readonly PluginLoadNode[]): PluginLoadPla
 	applyConflicts(nodes, index.canonicalNameById, block);
 	const edges = collectEdges(nodes, index, block);
 	detectCycles(nodes, edges.required, blocked, index);
-	propagateFailures(nodes, edges.required, blocked, block, index);
 
 	return { batches: buildBatches(nodes, edges.order, blocked), blocked: [...blocked.values()] };
 }

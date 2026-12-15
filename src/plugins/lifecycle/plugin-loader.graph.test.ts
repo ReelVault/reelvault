@@ -97,7 +97,7 @@ describe("plugin load dependency graph", () => {
 		});
 	});
 
-	test("a blocked dependency fails its required dependents transitively", () => {
+	test("required dependents of a refused plugin stay in the batches for the batch filter to refuse", () => {
 		const plan = planPluginLoads(
 			nodes(
 				manifest("a", { dependencies: [{ id: "ghost", version: "1.0.0" }] }),
@@ -107,12 +107,8 @@ describe("plugin load dependency graph", () => {
 			),
 		);
 
-		expect(codes(plan)).toEqual({
-			a: "plugin.dependency_missing",
-			b: "plugin.dependency_failed",
-			c: "plugin.dependency_failed",
-		});
-		expect(plan.batches).toEqual([["optional"]]);
+		expect(codes(plan)).toEqual({ a: "plugin.dependency_missing" });
+		expect(plan.batches).toEqual([["b"], ["c", "optional"]]);
 	});
 
 	test("conflicts refuse both sides even when only one declares it", () => {

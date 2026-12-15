@@ -60,7 +60,7 @@ export class PluginLoadBatches {
 		return manifests;
 	}
 
-	/** Records graph rejections before any plugin code runs; returns their ids for dependent checks. */
+	/** Records graph refusals before any plugin code runs; returns their ids to seed the batch filter. */
 	recordBlocked(blocked: readonly BlockedPlugin[]): Set<string> {
 		const failedIds = new Set<string>();
 		for (const entry of blocked) {
@@ -72,7 +72,12 @@ export class PluginLoadBatches {
 		return failedIds;
 	}
 
-	/** Skips nodes whose required dependency already failed, recording the transitive failure. */
+	/**
+	 * The single dependency-failure propagation path: skips every node whose
+	 * required dependency already failed — refused by the graph before load, or
+	 * failed at load time in an earlier batch — recording its failure once.
+	 * `failedIds` carries both sources and grows as batches are refused or fail.
+	 */
 	filterBatch(
 		names: readonly string[],
 		manifests: ReadonlyMap<string, PluginManifest | undefined>,

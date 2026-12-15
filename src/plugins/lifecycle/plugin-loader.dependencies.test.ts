@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { write } from "bun";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import type { PluginConfig } from "./plugin.config";
 import { PluginLoader } from "./plugin.loader";
@@ -12,6 +14,7 @@ import { PluginRegistry } from "./plugin.registry";
 
 const orderKey = "__reelvaultDependencyOrder";
 const temporaryDirectories: string[] = [];
+const stubs: Array<{ restore(): void }> = [];
 useTestDatabase();
 
 function manifest(id: string, extra: Partial<PluginManifest> = {}): PluginManifest {
@@ -66,9 +69,35 @@ function order(): string[] {
 }
 
 afterEach(async () => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 	Reflect.deleteProperty(globalThis, orderKey);
 	await Promise.all(temporaryDirectories.splice(0).map(async (directory) => await removeTree(directory)));
 });
+
+interface RecordedFailure {
+	id: string;
+	code: string;
+	dependency: string | number | boolean | null | undefined;
+}
+
+/** Delegates to the real registry while recording failures, so a failure recorded twice is directly observable. */
+function countingRecordFailures(registry: PluginRegistry): RecordedFailure[] {
+	const recorded: RecordedFailure[] = [];
+	const realRecordFailure = registry.recordFailure.bind(registry);
+	const stub = stubMethod(registry, "recordFailure", (...args: Parameters<typeof realRecordFailure>) => {
+		const error = args[1];
+		recorded.push({
+			id: args[0].id,
+			code: error instanceof DomainError ? error.code : "not-a-domain-error",
+			dependency: error instanceof DomainError ? error.params?.dependency : undefined,
+		});
+
+		return realRecordFailure(...args);
+	});
+	stubs.push(stub);
+
+	return recorded;
+}
 
 describe("plugin loader dependency graph", () => {
 	test("loads a chain and a diamond in dependency order", async () => {
@@ -129,6 +158,10 @@ describe("plugin loader dependency graph", () => {
 			pluginsDirectory,
 			manifest("org.example.optional-consumer", { dependencies: [{ id: "org.example.provider", version: "1.0.0", optional: true }] }),
 		);
+		await writePlugin(
+			pluginsDirectory,
+			manifest("org.example.downstream", { dependencies: [{ id: "org.example.consumer", version: "1.0.0" }] }),
+		);
 
 		await loader.loadAll();
 
@@ -136,11 +169,59 @@ describe("plugin loader dependency graph", () => {
 		expect(registry.getFailedStatuses()).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ id: "org.example.consumer", state: "failed", errorCode: "plugin.dependency_failed" }),
+				expect.objectContaining({ id: "org.example.downstream", state: "failed", errorCode: "plugin.dependency_failed" }),
 				expect.objectContaining({ id: "org.example.provider", state: "failed", errorCode: "plugin.load_failed" }),
 			]),
 		);
+		expect(order()).toEqual(["org.example.provider", "org.example.optional-consumer"]);
+	});
+});
+
+describe("plugin loader dependency failure propagation", () => {
+	test("a missing dependency records each transitive dependent failure once with plugin.dependency_failed naming its immediate dependency", async () => {
+		const { loader, registry, pluginsDirectory } = await fixture();
+		const recorded = countingRecordFailures(registry);
+		await writePlugin(pluginsDirectory, manifest("org.example.a", { dependencies: [{ id: "org.example.ghost", version: "1.0.0" }] }));
+		await writePlugin(pluginsDirectory, manifest("org.example.b", { dependencies: [{ id: "org.example.a", version: "1.0.0" }] }));
+		await writePlugin(pluginsDirectory, manifest("org.example.c", { dependencies: [{ id: "org.example.b", version: "1.0.0" }] }));
+		await writePlugin(
+			pluginsDirectory,
+			manifest("org.example.optional", { dependencies: [{ id: "org.example.b", version: "1.0.0", optional: true }] }),
+		);
+
+		await loader.loadAll();
+
+		expect(recorded).toEqual([
+			{ id: "org.example.a", code: "plugin.dependency_missing", dependency: "org.example.ghost" },
+			{ id: "org.example.b", code: "plugin.dependency_failed", dependency: "org.example.a" },
+			{ id: "org.example.c", code: "plugin.dependency_failed", dependency: "org.example.b" },
+		]);
+		expect(registry.get("org.example.optional")?.state).toBe("enabled");
+		expect(order()).toEqual(["org.example.optional"]);
 	});
 
+	test("a dependency cycle refuses its downstream required dependents with plugin.dependency_failed", async () => {
+		const { loader, registry, pluginsDirectory } = await fixture();
+		await writePlugin(pluginsDirectory, manifest("org.example.x", { dependencies: [{ id: "org.example.y", version: "1.0.0" }] }));
+		await writePlugin(pluginsDirectory, manifest("org.example.y", { dependencies: [{ id: "org.example.x", version: "1.0.0" }] }));
+		await writePlugin(pluginsDirectory, manifest("org.example.c", { dependencies: [{ id: "org.example.x", version: "1.0.0" }] }));
+		await writePlugin(pluginsDirectory, manifest("org.example.d", { dependencies: [{ id: "org.example.c", version: "1.0.0" }] }));
+
+		await loader.loadAll();
+
+		expect(registry.getFailedStatuses()).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ id: "org.example.x", errorCode: "plugin.dependency_cycle" }),
+				expect.objectContaining({ id: "org.example.y", errorCode: "plugin.dependency_cycle" }),
+				expect.objectContaining({ id: "org.example.c", errorCode: "plugin.dependency_failed" }),
+				expect.objectContaining({ id: "org.example.d", errorCode: "plugin.dependency_failed" }),
+			]),
+		);
+		expect(order()).toEqual([]);
+	});
+});
+
+describe("plugin loader dependency graph refusals", () => {
 	test("a dependency cycle is refused with plugin.dependency_cycle", async () => {
 		const { loader, registry, pluginsDirectory } = await fixture();
 		await writePlugin(pluginsDirectory, manifest("org.example.x", { dependencies: [{ id: "org.example.y", version: "1.0.0" }] }));
