@@ -93,6 +93,41 @@ export const notificationDeliveriesRepository = {
 	},
 
 	/**
+	 * Marks delivered rows terminal with one UPDATE per `lastErrorCode` group, all stamped `at`: the same
+	 * rows and SET values as completing each row on its own. A group whose UPDATE fails falls back to one
+	 * UPDATE per row, so one bad row cannot force its whole group to be delivered again; the rows that
+	 * still fail are returned (with their error) for the caller to schedule or surface, never swallowed.
+	 */
+	async completeGrouped(
+		entries: ReadonlyArray<{ id: string; lastErrorCode: string | null }>,
+		at: Date,
+	): Promise<Array<{ id: string; error: unknown }>> {
+		const groups = new Map<string | null, string[]>();
+		for (const entry of entries) {
+			const ids = groups.get(entry.lastErrorCode);
+			if (ids) ids.push(entry.id);
+			else groups.set(entry.lastErrorCode, [entry.id]);
+		}
+
+		const failures: Array<{ id: string; error: unknown }> = [];
+		for (const [lastErrorCode, ids] of groups) {
+			try {
+				await notificationDeliveriesRepository.complete(ids, at, lastErrorCode);
+			} catch {
+				for (const id of ids) {
+					try {
+						await notificationDeliveriesRepository.complete([id], at, lastErrorCode);
+					} catch (error) {
+						failures.push({ id, error });
+					}
+				}
+			}
+		}
+
+		return failures;
+	},
+
+	/**
 	 * Schedules one pending row's next attempt with its bounded backoff, or retires it as `failed` once the
 	 * attempt budget is spent. A row that is no longer pending (a group flush completed it) is left alone.
 	 */

@@ -77,6 +77,23 @@ function stubExpo(answer: (messages: readonly ExpoPushMessage[]) => Promise<Expo
 	return stubExpoTransport(stubs, answer);
 }
 
+/** Records every terminal `complete` call while delegating to the real repository, failing the calls `shouldFail` selects. */
+function stubTerminalCompletes(shouldFail: (ids: readonly string[]) => boolean): MethodStub {
+	const realComplete = notificationDeliveriesRepository.complete;
+	const stub = stubMethod(
+		notificationDeliveriesRepository,
+		"complete",
+		(ids: readonly string[], at: Date, lastErrorCode: string | null = null) => {
+			if (shouldFail(ids)) return Promise.reject(new Error("terminal update failed"));
+
+			return realComplete(ids, at, lastErrorCode);
+		},
+	);
+	stubs.push(stub);
+
+	return stub;
+}
+
 async function deliveries() {
 	return await selectNotificationDeliveries(client());
 }
@@ -146,6 +163,115 @@ describe("notification delivery worker push drain", () => {
 		expect(batches).toEqual([["ExponentPushToken[device-a]"]]);
 		expect((await deliveries()).map((row) => [row.status, row.attempt])).toEqual([["delivered", 1]]);
 	});
+});
+
+describe("notification delivery worker batched terminal updates", () => {
+	test("one drained push batch completes each ticket-error group with a single terminal update at the drain instant", async () => {
+		await insertPushDevices(client(), [
+			pushDeviceSeed("device-b", "user-1", "ExponentPushToken[device-b]", "profile-1"),
+			pushDeviceSeed("device-c", "user-1", "ExponentPushToken[device-c]", "profile-1"),
+			pushDeviceSeed("device-d", "user-1", "ExponentPushToken[device-d]", "profile-1"),
+		]);
+		await seedNotification(
+			EVENT,
+			{ action: "deliver", delayMs: 0 },
+			{
+				pushTargets: [
+					DEVICE,
+					{ id: "device-b", token: "ExponentPushToken[device-b]" },
+					{ id: "device-c", token: "ExponentPushToken[device-c]" },
+					{ id: "device-d", token: "ExponentPushToken[device-d]" },
+				],
+			},
+		);
+		const targetById = new Map((await deliveries()).map((row) => [row.id, row.target]));
+		const completeStub = stubTerminalCompletes(() => false);
+		stubExpo((messages) =>
+			Promise.resolve(
+				messages.map((message) => {
+					if (message.to.endsWith("[device-c]")) {
+						return { status: "error", message: "gone", details: { error: "DeviceNotRegistered" } };
+					}
+					if (message.to.endsWith("[device-d]")) {
+						return { status: "error", message: "bad credentials", details: { error: "InvalidCredentials" } };
+					}
+
+					return OK_TICKET;
+				}),
+			),
+		);
+		const worker = externalWorker();
+
+		await worker.drainDue(T0);
+
+		const groups = completeStub.calls
+			.map(([ids, at, lastErrorCode]) => ({
+				code: (lastErrorCode as string | null | undefined) ?? null,
+				at: (at as Date).getTime(),
+				targets: [...(ids as string[])].map((id) => targetById.get(id)).toSorted((left, right) => (String(left) < String(right) ? -1 : 1)),
+			}))
+			.toSorted((left, right) => (String(left.targets[0]) < String(right.targets[0]) ? -1 : 1));
+		expect(groups).toEqual([
+			{ code: null, at: T0.getTime(), targets: ["device-a", "device-b"] },
+			{ code: "DeviceNotRegistered", at: T0.getTime(), targets: ["device-c"] },
+			{ code: "InvalidCredentials", at: T0.getTime(), targets: ["device-d"] },
+		]);
+		expect(
+			(await deliveries())
+				.map((row): [string, string, number, string | null, number] => [
+					row.target,
+					row.status,
+					row.attempt,
+					row.lastErrorCode,
+					row.updatedAt.getTime(),
+				])
+				.toSorted((left, right) => (left[0] < right[0] ? -1 : 1)),
+		).toEqual([
+			["device-a", "delivered", 1, null, T0.getTime()],
+			["device-b", "delivered", 1, null, T0.getTime()],
+			["device-c", "delivered", 1, "DeviceNotRegistered", T0.getTime()],
+			["device-d", "delivered", 1, "InvalidCredentials", T0.getTime()],
+		]);
+	});
+});
+
+describe("notification delivery worker push drain fallback", () => {
+	test("a failed grouped push terminal update falls back per row so one bad row stays pending while its group is delivered", async () => {
+		await insertPushDevices(client(), [
+			pushDeviceSeed("device-b", "user-1", "ExponentPushToken[device-b]", "profile-1"),
+			pushDeviceSeed("device-c", "user-1", "ExponentPushToken[device-c]", "profile-1"),
+		]);
+		await seedNotification(
+			EVENT,
+			{ action: "deliver", delayMs: 0 },
+			{
+				pushTargets: [
+					DEVICE,
+					{ id: "device-b", token: "ExponentPushToken[device-b]" },
+					{ id: "device-c", token: "ExponentPushToken[device-c]" },
+				],
+			},
+		);
+		const badId = (await deliveries()).find((row) => row.target === "device-b")?.id;
+		stubTerminalCompletes((ids) => ids.length > 1 || (ids.length === 1 && ids[0] === badId));
+		stubExpo((messages) => Promise.resolve(messages.map(() => OK_TICKET)));
+		const worker = externalWorker();
+
+		await worker.drainDue(T0);
+
+		const rows = await deliveries();
+		expect(
+			rows
+				.map((row): [string, string, number, string | null] => [row.target, row.status, row.attempt, row.lastErrorCode])
+				.toSorted((left, right) => (left[0] < right[0] ? -1 : 1)),
+		).toEqual([
+			["device-a", "delivered", 1, null],
+			["device-b", "pending", 1, "notifications.push_delivery_failed"],
+			["device-c", "delivered", 1, null],
+		]);
+		expect(rows.find((row) => row.target === "device-b")?.nextAttemptAt.getTime()).toBe(T0.getTime() + 30_000);
+		expect(rows.filter((row) => row.status === "delivered").map((row) => row.updatedAt.getTime())).toEqual([T0.getTime(), T0.getTime()]);
+	});
 
 	test("re-queueing the same push delivery keeps a single row", async () => {
 		await seedNotification(EVENT, { action: "deliver", delayMs: 0 }, { pushTargets: [DEVICE] });
@@ -161,6 +287,52 @@ describe("notification delivery worker push drain", () => {
 
 		expect((await deliveries()).map((row) => [row.notificationId, row.channel, row.target, row.status])).toEqual([
 			["notification-1", "push", "device-a", "pending"],
+		]);
+	});
+});
+
+describe("notification delivery worker push drain terminal failures", () => {
+	test("two push rows whose terminal completes still fail are both rescheduled after the grouped fallback", async () => {
+		await insertPushDevices(client(), [
+			pushDeviceSeed("device-b", "user-1", "ExponentPushToken[device-b]", "profile-1"),
+			pushDeviceSeed("device-c", "user-1", "ExponentPushToken[device-c]", "profile-1"),
+			pushDeviceSeed("device-d", "user-1", "ExponentPushToken[device-d]", "profile-1"),
+		]);
+		await seedNotification(
+			EVENT,
+			{ action: "deliver", delayMs: 0 },
+			{
+				pushTargets: [
+					DEVICE,
+					{ id: "device-b", token: "ExponentPushToken[device-b]" },
+					{ id: "device-c", token: "ExponentPushToken[device-c]" },
+					{ id: "device-d", token: "ExponentPushToken[device-d]" },
+				],
+			},
+		);
+		const seeded = await deliveries();
+		const badIds = new Set(seeded.filter((row) => row.target === "device-b" || row.target === "device-c").map((row) => row.id));
+		stubTerminalCompletes((ids) => ids.length > 1 || (ids.length === 1 && badIds.has(ids[0] ?? "")));
+		stubExpo((messages) => Promise.resolve(messages.map(() => OK_TICKET)));
+		const worker = externalWorker();
+
+		await worker.drainDue(T0);
+
+		expect(
+			(await deliveries())
+				.map((row): [string, string, number, string | null, number] => [
+					row.target,
+					row.status,
+					row.attempt,
+					row.lastErrorCode,
+					row.nextAttemptAt.getTime(),
+				])
+				.toSorted((left, right) => (left[0] < right[0] ? -1 : 1)),
+		).toEqual([
+			["device-a", "delivered", 1, null, T0.getTime()],
+			["device-b", "pending", 1, "notifications.push_delivery_failed", T0.getTime() + 30_000],
+			["device-c", "pending", 1, "notifications.push_delivery_failed", T0.getTime() + 30_000],
+			["device-d", "delivered", 1, null, T0.getTime()],
 		]);
 	});
 });
@@ -193,6 +365,34 @@ describe("notification delivery worker webhook drain", () => {
 		expect(fetches).toBe(2);
 		expect(JSON.parse(bodies[1] ?? "{}")).toMatchObject({ id: "notification-1", type: "new_episode" });
 		expect((await deliveries()).map((row) => [row.channel, row.status, row.attempt])).toEqual([["webhook", "delivered", 2]]);
+	});
+
+	test("a failed grouped webhook terminal update falls back per row and reschedules only the row that still fails", async () => {
+		systemSettingsStore.setRuntimeValue(WEBHOOK_URL_KEY, "https://hooks.example.com/notify");
+		systemSettingsStore.setRuntimeValue(WEBHOOK_TYPES_KEY, "new_episode");
+		await seedNotification(EVENT, { action: "deliver", delayMs: 0 }, { webhookRouted: true });
+		await seedNotification({ ...EVENT, id: "notification-2" }, { action: "deliver", delayMs: 0 }, { webhookRouted: true });
+		const badId = (await deliveries()).find((row) => row.notificationId === "notification-2")?.id;
+		stubTerminalCompletes((ids) => ids.length > 1 || (ids.length === 1 && ids[0] === badId));
+		stubs.push(stubMethod(webhookTransport, "fetch", () => Promise.resolve(new Response("ok", { status: 200 }))));
+		const worker = externalWorker();
+
+		await worker.drainDue(T0);
+
+		expect(
+			(await deliveries())
+				.map((row): [string, string, number, string | null, number] => [
+					row.notificationId,
+					row.status,
+					row.attempt,
+					row.lastErrorCode,
+					row.nextAttemptAt.getTime(),
+				])
+				.toSorted((left, right) => (left[0] < right[0] ? -1 : 1)),
+		).toEqual([
+			["notification-1", "delivered", 1, null, T0.getTime()],
+			["notification-2", "pending", 1, "notifications.webhook_delivery_failed", T0.getTime() + 30_000],
+		]);
 	});
 });
 

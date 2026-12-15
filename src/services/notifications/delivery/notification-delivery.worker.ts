@@ -1,5 +1,3 @@
-// awaits: sequential-file — drain phases run in order so digest/queue flushes land before the external rows they create are sent
-
 import { systemSettingsStore } from "@/config/system-settings.store";
 import type { NotificationDeliveryPayload } from "@/integrations/drizzle-orm/schemas/notifications/notification-deliveries.schema";
 import {
@@ -381,19 +379,45 @@ export class NotificationDeliveryWorker {
 		if (rows.length === 0) return false;
 
 		const notifications = await this.notificationsById(rows.map((row) => row.notificationId));
+		const completed: NotificationDeliveryRow[] = [];
+		const dispatchedIds = new Set<string>();
 		for (const row of rows) {
 			const notification = notifications.get(row.notificationId);
 			if (!notification) {
-				await notificationDeliveriesRepository.complete([row.id], now);
+				completed.push(row);
 				continue;
 			}
 			try {
 				await dispatchWebhook(eventFromNotificationRow(notification));
-				await notificationDeliveriesRepository.complete([row.id], now);
+				completed.push(row);
+				dispatchedIds.add(row.id);
 			} catch (error) {
 				logger.warn("Notification webhook delivery failed", { error: sanitizeLogValue(error), type: notification.type });
 				await notificationDeliveriesRepository.scheduleRetry(row.id, retryPlan(row, error, now, WEBHOOK_DELIVERY_FAILED_CODE));
 			}
+		}
+
+		const failures = await notificationDeliveriesRepository.completeGrouped(
+			completed.map((row) => ({ id: row.id, lastErrorCode: null })),
+			now,
+		);
+		if (failures.length > 0) {
+			const rowById = new Map(completed.map((row) => [row.id, row]));
+			let missingFailure: { error: unknown } | undefined;
+			for (const failure of failures) {
+				const row = rowById.get(failure.id);
+				if (!row) continue;
+				if (dispatchedIds.has(row.id)) {
+					logger.warn("Notification webhook delivery failed", {
+						error: sanitizeLogValue(failure.error),
+						type: notifications.get(row.notificationId)?.type,
+					});
+					await notificationDeliveriesRepository.scheduleRetry(row.id, retryPlan(row, failure.error, now, WEBHOOK_DELIVERY_FAILED_CODE));
+				} else {
+					missingFailure ??= { error: failure.error };
+				}
+			}
+			if (missingFailure) throw missingFailure.error;
 		}
 
 		return true;
@@ -426,6 +450,7 @@ export class NotificationDeliveryWorker {
 		if (attempts.length === 0) return true;
 
 		const outcomes = await sendPushMessages(attempts);
+		const successes: Array<{ row: NotificationDeliveryRow; type: string; lastErrorCode: string | null }> = [];
 		for (let index = 0; index < outcomes.length; index++) {
 			const row = deliverable[index];
 			const outcome = outcomes[index];
@@ -440,9 +465,40 @@ export class NotificationDeliveryWorker {
 				await notificationDeliveriesRepository.scheduleRetry(row.id, retryPlan(row, outcome.databaseError, now, PUSH_DELIVERY_FAILED_CODE));
 				continue;
 			}
-			await notificationDeliveriesRepository.complete([row.id], now, outcome.ticketError ?? null);
+			successes.push({ row, type: outcome.event.type, lastErrorCode: outcome.ticketError ?? null });
 		}
 
+		await this.completePushSuccesses(successes, now);
+
 		return true;
+	}
+
+	/**
+	 * Completes accepted push rows in one grouped terminal update per error code. Every row whose terminal
+	 * update still fails after the per-row fallback is logged and rescheduled like any other push failure;
+	 * the first failure is then thrown so the drain loop records the batch failure as before.
+	 */
+	private async completePushSuccesses(
+		successes: ReadonlyArray<{ row: NotificationDeliveryRow; type: string; lastErrorCode: string | null }>,
+		now: Date,
+	): Promise<void> {
+		const failures = await notificationDeliveriesRepository.completeGrouped(
+			successes.map((success) => ({ id: success.row.id, lastErrorCode: success.lastErrorCode })),
+			now,
+		);
+		if (failures.length === 0) return;
+
+		const successById = new Map(successes.map((success) => [success.row.id, success]));
+		for (const failure of failures) {
+			const success = successById.get(failure.id);
+			if (!success) continue;
+			logger.warn("Push delivery failed", { error: sanitizeLogValue(failure.error), type: success.type });
+			await notificationDeliveriesRepository.scheduleRetry(
+				success.row.id,
+				retryPlan(success.row, failure.error, now, PUSH_DELIVERY_FAILED_CODE),
+			);
+		}
+		const firstFailure = failures[0];
+		if (firstFailure) throw firstFailure.error;
 	}
 }
