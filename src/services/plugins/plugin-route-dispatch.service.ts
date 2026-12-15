@@ -18,7 +18,14 @@ export interface PluginRouteDispatchInput {
 	body: unknown;
 	/** Exact request bytes, for plugins that verify signatures over them. */
 	rawBody?: Uint8Array | undefined;
-	user: { id: string; role?: string; profileId?: string; apiKeyScope?: ApiKeyScope | undefined };
+	user: {
+		id: string;
+		role?: string;
+		name?: string | undefined;
+		profileId?: string | undefined;
+		profileName?: string | undefined;
+		apiKeyScope?: ApiKeyScope | undefined;
+	};
 }
 
 export type PluginRouteDispatchResult =
@@ -33,6 +40,8 @@ export type PluginRouteDispatchResult =
 	| { type: "forbidden"; message: string; code?: ErrorCode | undefined }
 	| { type: "invalid_request"; message: string; params?: DomainErrorParams | undefined };
 
+type PluginRouteDispatchUser = PluginRouteDispatchInput["user"];
+
 type RouteAuthorizationDenial = Extract<PluginRouteDispatchResult, { type: "forbidden" }>;
 
 function denial(message: string, code?: ErrorCode): RouteAuthorizationDenial {
@@ -44,10 +53,7 @@ function denial(message: string, code?: ErrorCode): RouteAuthorizationDenial {
  * user routes need any authenticated account; admin routes need the admin role
  * on an account whose active profile does not lock switching.
  */
-async function authorize(
-	userContext: { id: string; role?: string; profileId?: string; apiKeyScope?: ApiKeyScope | undefined },
-	routeAccess: PluginRouteAccess,
-) {
+async function authorize(userContext: PluginRouteDispatchUser, routeAccess: PluginRouteAccess) {
 	if (routeAccess === "public") return null;
 	if (!userContext.id) return denial("Authentication required");
 
@@ -79,6 +85,16 @@ function withoutCallerCredentials(headers: Record<string, string> | undefined): 
 	return Object.fromEntries(Object.entries(headers).filter(([name]) => !CALLER_CREDENTIAL_HEADERS.has(name.toLowerCase())));
 }
 
+function buildContextUser(user: PluginRouteDispatchUser): PluginRequestContext["user"] {
+	return {
+		id: user.id,
+		role: user.role ?? "user",
+		...(user.name ? { name: user.name } : {}),
+		...(user.profileId ? { profileId: user.profileId } : {}),
+		...(user.profileName ? { profileName: user.profileName } : {}),
+	};
+}
+
 /** Resolves the route, checks the access level and forwards the request to the plugin. */
 async function dispatch(input: PluginRouteDispatchInput): Promise<PluginRouteDispatchResult> {
 	const resolvedRoute = pluginRoutesRegistry.resolve(input.pluginId, input.method, input.path);
@@ -92,13 +108,7 @@ async function dispatch(input: PluginRouteDispatchInput): Promise<PluginRouteDis
 	const context: PluginRequestContext = {
 		pluginId: input.pluginId,
 		// Public handlers never see a caller identity, and must not inherit its profile.
-		user: isPublic
-			? { id: "", role: "public" }
-			: {
-					id: input.user.id,
-					role: input.user.role ?? "user",
-					...(input.user.profileId ? { profileId: input.user.profileId } : {}),
-				},
+		user: isPublic ? { id: "", role: "public" } : buildContextUser(input.user),
 		...(isPublic || !input.user.profileId ? {} : { profileId: input.user.profileId }),
 		isPublic,
 	};

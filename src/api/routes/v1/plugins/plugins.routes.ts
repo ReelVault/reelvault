@@ -41,8 +41,8 @@ interface PluginRouteContext {
 	params: { pluginId: string; "*"?: string };
 	request: Request;
 	set: { status?: number | keyof StatusMap; headers: HTTPHeaders };
-	user: { id?: string; role?: string } | null | undefined;
-	profile?: { id: string } | null | undefined;
+	user: { id?: string; role?: string; name?: string | undefined } | null | undefined;
+	profile?: { id: string; name?: string | undefined } | null | undefined;
 	apiKey?: { scope: ApiKeyScope } | null | undefined;
 }
 
@@ -154,7 +154,9 @@ async function handlePluginRouteDispatch({ params, request, set, user, profile, 
 		user: {
 			id: user?.id ?? "",
 			role: user?.role ?? "user",
+			...(user?.name ? { name: user.name } : {}),
 			...(profile ? { profileId: profile.id } : {}),
+			...(profile?.name ? { profileName: profile.name } : {}),
 			...(apiKey ? { apiKeyScope: apiKey.scope } : {}),
 		},
 	};

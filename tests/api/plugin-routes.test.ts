@@ -82,6 +82,31 @@ describe("plugin routes through the full HTTP router", () => {
 		expect(await response.json()).toEqual({ method, title: null });
 	});
 
+	test("forwards the signed-in account display name on user routes and keeps public routes anonymous", async () => {
+		registerPlugin([
+			{
+				method: "GET",
+				path: "/whoami",
+				access: "user",
+				handler: async ({ user }) => ({ body: { id: user.id, role: user.role, name: user.name ?? null } }),
+			},
+			{
+				method: "GET",
+				path: "/open",
+				access: "public",
+				handler: async ({ user }) => ({ body: { id: user.id, role: user.role, name: user.name ?? null } }),
+			},
+		]);
+
+		const userResponse = await signedInRequest("GET", `/v1/ext/${PLUGIN_ID}/whoami`);
+		const publicResponse = await signedInRequest("GET", `/v1/ext/${PLUGIN_ID}/open`);
+
+		expect(userResponse.status).toBe(200);
+		expect(await userResponse.json()).toEqual({ id: "security-user", role: "user", name: "security-user" });
+		expect(publicResponse.status).toBe(200);
+		expect(await publicResponse.json()).toEqual({ id: "", role: "public", name: null });
+	});
+
 	test("reports a request for an undeclared plugin route with the plugin's not-found code", async () => {
 		registerPlugin([echoRoute("GET", "/trailer")]);
 

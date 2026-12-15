@@ -127,7 +127,7 @@ describe("pluginRouteDispatchService access rules", () => {
 		expect(handled).toHaveLength(1);
 		expect(handled[0]?.rawBody).toEqual(rawBody);
 		expect(handled[0]?.isPublic).toBe(true);
-		expect(handled[0]?.user).toEqual({ id: "", role: "public" });
+		expect(handled[0]?.user).toStrictEqual({ id: "", role: "public" });
 	});
 
 	test("user routes run for a signed-in non-admin caller", async () => {
@@ -233,12 +233,20 @@ describe("pluginRouteDispatchService request handling", () => {
 		]);
 	});
 
-	test("gives the handler the caller's profile id on its user", async () => {
+	test("gives the handler the caller's display name and active profile on its user", async () => {
 		registerPlugin([echoRoute({ access: "user" })]);
 
-		await pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-1", role: "user", profileId: "profile-1" } }));
+		await pluginRouteDispatchService.dispatch(
+			createInput({ user: { id: "user-1", role: "user", name: "Admin", profileId: "profile-1", profileName: "Main" } }),
+		);
 
-		expect(handled[0]?.user).toEqual({ id: "user-1", role: "user", profileId: "profile-1" });
+		expect(handled[0]?.user).toStrictEqual({
+			id: "user-1",
+			role: "user",
+			name: "Admin",
+			profileId: "profile-1",
+			profileName: "Main",
+		});
 	});
 
 	test("withholds the caller's session and API key from the handler", async () => {
@@ -277,22 +285,32 @@ describe("pluginRouteDispatchService request context", () => {
 		observed.length = 0;
 	});
 
-	test("gives the handler the caller's plugin, user and profile", async () => {
+	test("gives the handler the caller's plugin, display name, user and profile", async () => {
 		registerPlugin([observeContext({ access: "user" })]);
 
-		await pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-1", role: "admin", profileId: "profile-1" } }));
+		await pluginRouteDispatchService.dispatch(
+			createInput({ user: { id: "user-1", role: "admin", name: "Admin", profileId: "profile-1", profileName: "Main" } }),
+		);
 
-		expect(observed).toEqual([
-			{ pluginId: PLUGIN_ID, user: { id: "user-1", role: "admin", profileId: "profile-1" }, profileId: "profile-1", isPublic: false },
+		expect(observed).toStrictEqual([
+			{
+				pluginId: PLUGIN_ID,
+				user: { id: "user-1", role: "admin", name: "Admin", profileId: "profile-1", profileName: "Main" },
+				profileId: "profile-1",
+				isPublic: false,
+			},
 		]);
 		expect(currentPluginRequestContext()).toBeUndefined();
 	});
 
-	test("public routes give the handler no caller profile", async () => {
+	test("public routes keep the handler's user anonymous without caller names or profile", async () => {
 		registerPlugin([observeContext({ access: "public" })]);
 
-		await pluginRouteDispatchService.dispatch(createInput({ user: { id: "", role: "user", profileId: "profile-1" } }));
+		await pluginRouteDispatchService.dispatch(
+			createInput({ user: { id: "user-1", role: "admin", name: "Admin", profileId: "profile-1", profileName: "Main" } }),
+		);
 
-		expect(observed).toEqual([{ pluginId: PLUGIN_ID, user: { id: "", role: "public" }, isPublic: true }]);
+		expect(observed).toStrictEqual([{ pluginId: PLUGIN_ID, user: { id: "", role: "public" }, isPublic: true }]);
+		expect(handled[0]?.user).toStrictEqual({ id: "", role: "public" });
 	});
 });

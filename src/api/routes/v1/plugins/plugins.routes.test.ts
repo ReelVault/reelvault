@@ -16,14 +16,14 @@ const app = new Elysia().use(domainErrorsMiddleware).use(pluginsRoutes).use(extR
 const SESSION_COOKIE = "better-auth.session_token=user-token";
 const stubs: Array<{ restore(): void }> = [];
 
-let activeProfile: { id: string } | null;
+let activeProfile: { id: string; name: string } | null;
 
 beforeEach(() => {
 	clearRateLimitBuckets();
 	activeProfile = null;
 	stubs.push(
 		stubMethod(sessionResolver, "fromSessionCookie", () =>
-			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: activeProfile }),
+			Promise.resolve({ user: { id: "user-1", role: "admin", name: "Admin" }, session: null, profile: activeProfile }),
 		),
 	);
 });
@@ -163,12 +163,25 @@ test("does not interpret a body without a JSON content type as JSON", async () =
 });
 
 test("passes the active profile id to the plugin user context", async () => {
-	activeProfile = { id: "profile-7" };
+	activeProfile = { id: "profile-7", name: "Kids" };
 	stubDispatch((input: PluginRouteDispatchInput) => ({ type: "success" as const, status: 200, body: input.user.profileId ?? null }));
 
 	const response = await signedRequest("/ext/org.example.menu/items");
 
 	expect(await response.text()).toBe("profile-7");
+});
+
+test("passes the caller and active profile display names to the plugin user context", async () => {
+	activeProfile = { id: "profile-7", name: "Kids" };
+	stubDispatch((input: PluginRouteDispatchInput) => ({
+		type: "success" as const,
+		status: 200,
+		body: { name: input.user.name ?? null, profileName: input.user.profileName ?? null },
+	}));
+
+	const response = await signedRequest("/ext/org.example.menu/items");
+
+	expect(await response.json()).toEqual({ name: "Admin", profileName: "Kids" });
 });
 
 test("gives each plugin its own rate-limit bucket", async () => {

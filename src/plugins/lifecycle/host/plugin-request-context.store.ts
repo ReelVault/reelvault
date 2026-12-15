@@ -3,7 +3,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 /** The caller a plugin route is acting for. Set only around the plugin's route handler. */
 export interface PluginRequestContext {
 	pluginId: string;
-	user: { id: string; role: string; profileId?: string | undefined };
+	user: {
+		id: string;
+		role: string;
+		name?: string | undefined;
+		profileId?: string | undefined;
+		profileName?: string | undefined;
+	};
 	profileId?: string | undefined;
 	isPublic: boolean;
 }
