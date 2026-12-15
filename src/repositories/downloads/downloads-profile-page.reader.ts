@@ -5,6 +5,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { anyOf, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 
 type DownloadRow = typeof schema.downloads.$inferSelect;
 
@@ -24,6 +25,12 @@ export interface DownloadProfilePageQuery {
 	 * `metadataId`, while the joins the WHERE and ORDER BY reference still run.
 	 */
 	includeDisplay?: boolean | undefined;
+	/**
+	 * The viewing profile's content-rating ceiling, resolved by the service. When set, only downloads
+	 * whose title passes the ceiling survive — in the page rows and in the count alike, so search,
+	 * sort and paging never see a hidden title. Unset (unrestricted profile) adds no predicate.
+	 */
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 }
 
 /** A job plus the title/episode facts the downloads page needs to label it. */
@@ -75,6 +82,12 @@ const profilePageCoreColumns = {
 function profilePageWhere(query: DownloadProfilePageQuery) {
 	const conditions = [eq(schema.downloads.profileId, query.profileId), ...(query.id ? [eq(schema.downloads.id, query.id)] : [])];
 	if (query.status) conditions.push(eq(schema.downloads.status, query.status));
+	if (query.contentRatingPolicy) {
+		const policy = query.contentRatingPolicy;
+		conditions.push(
+			sql`${schema.mediaFiles.metadataId} IN (SELECT ${schema.metadata.id} FROM ${schema.metadata} WHERE ${buildContentRatingPolicyFilter(policy)})`,
+		);
+	}
 	if (query.type) conditions.push(eq(schema.metadata.type, query.type === "series" ? "tv_show" : "movie"));
 
 	const term = query.q?.trim();
@@ -107,13 +120,15 @@ export async function findDownloadsProfilePage(
 
 	const client = databaseFactory.getClient();
 	const hasSearch = Boolean(query.q?.trim());
-	// The COUNT keeps only the joins its WHERE references (type → metadata, search → metadata + episodes);
-	// seasons is selected only by the page, and with neither filter the joins repeat PK lookups per row.
+	// The COUNT keeps only the joins its WHERE references (type → metadata, search → metadata + episodes,
+	// the rating ceiling → media files for its metadata id); seasons is selected only by the page, and
+	// with none of those filters the joins repeat PK lookups per row.
 	let countQuery = client.select({ total: count() }).from(schema.downloads).$dynamic();
-	if (query.type || hasSearch) {
-		countQuery = countQuery
-			.leftJoin(schema.mediaFiles, eq(schema.downloads.mediaFileId, schema.mediaFiles.id))
-			.leftJoin(schema.metadata, eq(schema.mediaFiles.metadataId, schema.metadata.id));
+	if (query.type || hasSearch || query.contentRatingPolicy) {
+		countQuery = countQuery.leftJoin(schema.mediaFiles, eq(schema.downloads.mediaFileId, schema.mediaFiles.id));
+		if (query.type || hasSearch) {
+			countQuery = countQuery.leftJoin(schema.metadata, eq(schema.mediaFiles.metadataId, schema.metadata.id));
+		}
 	}
 	if (hasSearch) countQuery = countQuery.leftJoin(schema.episodes, eq(schema.mediaFiles.episodeId, schema.episodes.id));
 

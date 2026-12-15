@@ -536,7 +536,10 @@ class DownloadsService {
 		);
 	}
 
-	/** Counts the downloads the watched-retention sweep would delete right now for the requesting profile, and reports the configured delay. No profile id (the admin twin) counts every profile. */
+	/**
+	 * Counts the downloads the watched-retention sweep would delete right now for the requesting profile, and reports the configured delay. No profile id (the admin twin) counts every profile.
+	 * Deliberately not rating-filtered: it describes the real sweep over the profile's rows (including any the ceiling now hides), so cleanup stays reachable and predictable.
+	 */
 	async previewAutoDeleteWatched(profileId?: string): Promise<{ count: number; retentionDays: number }> {
 		const retentionDays = serverConfig.downloads.autoDeleteWatchedDays;
 		if (retentionDays <= 0) return { count: 0, retentionDays };

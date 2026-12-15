@@ -3,6 +3,7 @@ import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downlo
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, includesField, type ParsedFieldsConfig, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
+import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { getStorageQuota, type StorageQuota } from "./download.runner";
 import { type DownloadDisplayFields, type DownloadJobView, displayOf, toDownloadView } from "./download-view.mapper";
 
@@ -59,6 +60,9 @@ export async function listDownloadsForProfile(
 	const pagination = resolvePageParams(query, { defaultLimit: DOWNLOADS_PAGE_DEFAULT_LIMIT, maxLimit: DOWNLOADS_PAGE_MAX_LIMIT });
 	const fields = parseFields({ fields: query.fields });
 	const loadDisplay = included === undefined || included.has("display") || fieldsNameAny(fields, DISPLAY_FIELD_NAMES);
+	// The profile's rating ceiling filters in SQL (page and count alike); an unrestricted profile
+	// resolves to no filter, so its read keeps today's statements byte-for-byte.
+	const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
 	const [result, quota] = await Promise.all([
 		downloadsRepository.findProfilePage({
 			...query,
@@ -66,6 +70,7 @@ export async function listDownloadsForProfile(
 			limit: pagination.limit,
 			offset: pagination.offset,
 			includeDisplay: loadDisplay,
+			...(contentRatingPolicy ? { contentRatingPolicy } : {}),
 		}),
 		getStorageQuota(profileId),
 	]);
@@ -105,8 +110,18 @@ export async function getProfileJobView(
 	const fields = parseFields({ fields: options?.fields });
 	const loadDisplay = included === undefined || included.has("display") || fieldsNameAny(fields, DETAIL_DISPLAY_FIELD_NAMES);
 	const loadPinned = included === undefined || fields.fields.length === 0 || includesField(fields, "pinned");
-	const [row] = (await downloadsRepository.findProfilePage({ profileId, id: jobId, limit: 1, offset: 0, includeDisplay: loadDisplay }))
-		.data;
+	// Same ceiling as the list: a job above it reads as absent, exactly like a missing or foreign id.
+	const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
+	const [row] = (
+		await downloadsRepository.findProfilePage({
+			profileId,
+			id: jobId,
+			limit: 1,
+			offset: 0,
+			includeDisplay: loadDisplay,
+			...(contentRatingPolicy ? { contentRatingPolicy } : {}),
+		})
+	).data;
 	if (!row) return null;
 	let pinned = false;
 	if (loadPinned) pinned = await downloadsRepository.isPinned(row.id);

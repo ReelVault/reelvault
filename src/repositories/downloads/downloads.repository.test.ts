@@ -275,3 +275,67 @@ describe("downloadsRepository profile page search counts", () => {
 		expect(page.total).toBe(0);
 	});
 });
+
+describe("downloadsRepository profile page rating ceiling", () => {
+	/** One G and one R movie download for profile-1. */
+	async function seedRatedDownloads(): Promise<void> {
+		const client = db.client();
+		const gFileId = await insertMovieMediaFile(client, "/media/g.mkv", "movie-g");
+		const rFileId = await insertMovieMediaFile(client, "/media/r.mkv", "movie-r");
+		await client.update(schema.metadata).set({ contentRating: "G", title: "Allowed G" }).where(eq(schema.metadata.id, "movie-g"));
+		await client.update(schema.metadata).set({ contentRating: "R", title: "Restricted R" }).where(eq(schema.metadata.id, "movie-r"));
+		await insertPageDownload("dl-g", "profile-1", gFileId, "completed", "allowed.mp4");
+		await insertPageDownload("dl-r", "profile-1", rFileId, "completed", "restricted.mp4");
+	}
+
+	test("pages and counts only downloads whose title passes the ceiling", async () => {
+		await seedRatedDownloads();
+		const contentRatingPolicy = { allowedRatings: ["G"], includeUnrated: false };
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, contentRatingPolicy });
+		const searched = await downloadsRepository.findProfilePage({
+			profileId: "profile-1",
+			limit: 10,
+			offset: 0,
+			q: "Restricted",
+			contentRatingPolicy,
+		});
+		const sorted = await downloadsRepository.findProfilePage({
+			profileId: "profile-1",
+			limit: 10,
+			offset: 0,
+			sortBy: "title",
+			sortOrder: "desc",
+			contentRatingPolicy,
+		});
+
+		expect(page.total).toBe(1);
+		expect(page.data.map((row) => row.id)).toEqual(["dl-g"]);
+		expect(searched.total).toBe(0);
+		expect(searched.data).toEqual([]);
+		expect(sorted.data.map((row) => row.id)).toEqual(["dl-g"]);
+	});
+
+	test("keeps an unrated download only when the ceiling includes unrated titles", async () => {
+		await seedRatedDownloads();
+		const unratedFileId = await insertMovieMediaFile(db.client(), "/media/unrated.mkv", "movie-unrated");
+		await insertPageDownload("dl-unrated", "profile-1", unratedFileId, "completed", "unrated.mp4");
+
+		const excludingUnrated = await downloadsRepository.findProfilePage({
+			profileId: "profile-1",
+			limit: 10,
+			offset: 0,
+			contentRatingPolicy: { allowedRatings: ["G"], includeUnrated: false },
+		});
+		const includingUnrated = await downloadsRepository.findProfilePage({
+			profileId: "profile-1",
+			limit: 10,
+			offset: 0,
+			contentRatingPolicy: { allowedRatings: ["G"], includeUnrated: true },
+		});
+
+		expect(excludingUnrated.total).toBe(1);
+		expect(includingUnrated.total).toBe(2);
+		expect(includingUnrated.data.map((row) => row.id).toSorted()).toEqual(["dl-g", "dl-unrated"]);
+	});
+});

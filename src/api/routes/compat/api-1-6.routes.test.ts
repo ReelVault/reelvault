@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Value } from "@sinclair/typebox/value";
+import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
@@ -295,6 +296,51 @@ test("the 1.6 downloads bulk route runs the action it names and reports each job
 
 	expect(body.results).toHaveLength(1);
 	expect(body.results[0]).toMatchObject({ id: "missing-job", ok: false });
+});
+
+test("the 1.6 downloads list hides downloads above the profile ceiling like the 1.7 list", async () => {
+	await insertLibraries(client(), { id: "lib-1", name: "Films", type: "movies" });
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G"], "content.includeUnrated": false },
+	});
+	await client().update(schema.profiles).set({ policyId: "policy-kids" }).where(eq(schema.profiles.id, "profile-1"));
+	profilesRepository.invalidateCached("profile-1");
+	for (const [metadataId, rating] of [
+		["movie-g", "G"],
+		["movie-r", "R"],
+	] as const) {
+		await insertMetadata(client(), {
+			id: metadataId,
+			stableKey: `movie:${metadataId}`,
+			title: metadataId,
+			type: "movie",
+			releaseDate: "2020-01-01",
+			contentRating: rating,
+		});
+		await client()
+			.insert(schema.movies)
+			.values({ id: `movie-row-${metadataId}`, stableKey: `movie:${metadataId}`, metadataId });
+		const [file] = await insertMediaFiles(client(), {
+			libraryId: "lib-1",
+			metadataId,
+			movieId: `movie-row-${metadataId}`,
+			fileName: `${metadataId}.mkv`,
+			filePath: `/movies/${metadataId}.mkv`,
+		});
+		if (file === undefined) throw new Error("Expected the media file insert to return a row");
+		await client()
+			.insert(schema.downloads)
+			.values({ id: `dl-${metadataId}`, profileId: "profile-1", mediaFileId: file.id, status: "completed" });
+	}
+
+	const response = await legacy("GET", "/downloads");
+	const body = (await response.json()) as { data: Array<{ id: string }>; total: number };
+
+	expect(response.status).toBe(200);
+	expect(body.total).toBe(1);
+	expect(body.data.map((job) => job.id)).toEqual(["dl-movie-g"]);
 });
 
 test("the 1.6 backup-code status answers { remaining } and is 0 while two-factor is off", async () => {

@@ -153,6 +153,14 @@ async function seedMovieFile(title = "Matrix", metadataId = "movie-1"): Promise<
 	return mediaFileId;
 }
 
+/** A movie file whose title carries the given content rating. */
+async function seedRatedMovieFile(title: string, metadataId: string, contentRating: string): Promise<string> {
+	const mediaFileId = await seedMovieFile(title, metadataId);
+	await client().update(schema.metadata).set({ contentRating }).where(eq(schema.metadata.id, metadataId));
+
+	return mediaFileId;
+}
+
 async function seedSeriesFile(): Promise<string> {
 	const { episodeId } = await insertSeriesEpisode(client(), null);
 	const [file] = await client()
@@ -914,6 +922,122 @@ test("GET /v1/me/downloads/auto-delete/preview counts only the requesting profil
 	expect(await ownResponse.json()).toEqual({ count: 1, retentionDays: 14 });
 	expect(otherResponse.status).toBe(200);
 	expect(await otherResponse.json()).toEqual({ count: 2, retentionDays: 14 });
+});
+
+test("GET /v1/me/downloads hides downloads above the profile ceiling from the page, its totals and its display fields", async () => {
+	await assignKidsPolicy();
+	const allowedFileId = await seedRatedMovieFile("Allowed G", "movie-g", "G");
+	const restrictedFileId = await seedRatedMovieFile("Restricted R", "movie-r", "R");
+	const unratedFileId = await seedRatedMovieFile("Unrated", "movie-unrated", "");
+	await seedDownload({ id: "dl-g", mediaFileId: allowedFileId, createdAt: at(1) });
+	await seedDownload({ id: "dl-r", mediaFileId: restrictedFileId, createdAt: at(2), fileName: "restricted.mp4" });
+	await seedDownload({ id: "dl-unrated", mediaFileId: unratedFileId, createdAt: at(3) });
+
+	const page = await get("/v1/me/downloads?limit=1");
+	const withDisplay = await get("/v1/me/downloads?include=display");
+
+	expect(page.status).toBe(200);
+	expect(page.body).toMatchObject({ total: 1, totalPages: 1, hasMore: false });
+	expect(page.body.data.map((job) => job.id)).toEqual(["dl-g"]);
+	expect(withDisplay.body.total).toBe(1);
+	expect(withDisplay.body.data).toHaveLength(1);
+	expect(withDisplay.body.data[0]).toMatchObject({ id: "dl-g", title: "Allowed G" });
+});
+
+test("GET /v1/me/downloads never surfaces a hidden title through search or the title sort", async () => {
+	await assignKidsPolicy();
+	const allowedFileId = await seedRatedMovieFile("Allowed G", "movie-g", "G");
+	const restrictedFileId = await seedRatedMovieFile("Restricted R", "movie-r", "R");
+	await seedDownload({ id: "dl-g", mediaFileId: allowedFileId });
+	await seedDownload({ id: "dl-r", mediaFileId: restrictedFileId, fileName: "restricted.mp4" });
+
+	const byTitle = await get("/v1/me/downloads?q=Restricted");
+	const byFileName = await get("/v1/me/downloads?q=restricted.mp4");
+	const bySort = await get("/v1/me/downloads?sortBy=title&sortOrder=desc");
+
+	expect(byTitle.body).toMatchObject({ total: 0, totalPages: 0 });
+	expect(byTitle.body.data).toEqual([]);
+	expect(byFileName.body).toMatchObject({ total: 0 });
+	expect(byFileName.body.data).toEqual([]);
+	expect(bySort.body.data.map((job) => job.id)).toEqual(["dl-g"]);
+});
+
+test("GET /v1/me/downloads/:jobId answers a hidden title exactly like a missing job and keeps an allowed one readable", async () => {
+	await assignKidsPolicy();
+	const allowedFileId = await seedRatedMovieFile("Allowed G", "movie-g", "G");
+	const restrictedFileId = await seedRatedMovieFile("Restricted R", "movie-r", "R");
+	await seedDownload({ id: "dl-g", mediaFileId: allowedFileId });
+	await seedDownload({ id: "dl-r", mediaFileId: restrictedFileId });
+
+	const allowed = await app.handle(new Request("http://localhost/v1/me/downloads/dl-g?include=display", { headers: HEADERS }));
+	const restricted = await app.handle(new Request("http://localhost/v1/me/downloads/dl-r?include=display", { headers: HEADERS }));
+	const missing = await app.handle(new Request("http://localhost/v1/me/downloads/dl-missing?include=display", { headers: HEADERS }));
+
+	expect(allowed.status).toBe(200);
+	expect(await allowed.json()).toMatchObject({ id: "dl-g", title: "Allowed G" });
+	expect(restricted.status).toBe(404);
+	expect(await restricted.json()).toMatchObject({ code: "downloads.not_found" });
+	expect(missing.status).toBe(404);
+	expect(await missing.json()).toMatchObject({ code: "downloads.not_found" });
+});
+
+test("GET /v1/me/downloads/:jobId/file refuses a download whose title sits above the profile ceiling", async () => {
+	await assignKidsPolicy();
+	const restrictedFileId = await seedRatedMovieFile("Restricted R", "movie-r", "R");
+	await seedDownload({ id: "dl-r", mediaFileId: restrictedFileId, status: "completed", fileName: "Restricted.mp4" });
+	mkdirSync(join(serverConfig.paths.downloads, "dl-r"), { recursive: true });
+	writeFileSync(join(serverConfig.paths.downloads, "dl-r", "Restricted.mp4"), "mp4-bytes");
+
+	const response = await app.handle(new Request("http://localhost/v1/me/downloads/dl-r/file", { headers: HEADERS }));
+	const body = (await response.json()) as ProblemEnvelope;
+
+	expect(response.status).toBe(404);
+	expect(body.code).toBe("entity.not_found");
+});
+
+test("delete, cancel and pin stay reachable for a download above the profile ceiling", async () => {
+	await assignKidsPolicy();
+	const restrictedFileId = await seedRatedMovieFile("Restricted R", "movie-r", "R");
+	await seedDownload({ id: "dl-r-pinned", mediaFileId: restrictedFileId, status: "failed" });
+	await seedDownload({ id: "dl-r-cancel", mediaFileId: restrictedFileId, status: "pending" });
+
+	const pin = await app.handle(
+		new Request("http://localhost/v1/me/downloads/dl-r-pinned/pin", {
+			method: "PUT",
+			headers: { ...HEADERS, "content-type": "application/json" },
+			body: JSON.stringify({ pinned: true }),
+		}),
+	);
+
+	expect(pin.status).toBe(200);
+	expect(await pin.json()).toEqual({ success: true, pinned: true });
+
+	const cancel = await app.handle(new Request("http://localhost/v1/me/downloads/dl-r-cancel/cancel", { method: "POST", headers: HEADERS }));
+	expect(cancel.status).toBe(200);
+
+	const removed = await app.handle(new Request("http://localhost/v1/me/downloads/dl-r-pinned", { method: "DELETE", headers: HEADERS }));
+	expect(removed.status).toBe(204);
+});
+
+test("an unrestricted downloads list keeps its current read count", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-1", mediaFileId });
+
+	await get("/v1/me/downloads");
+	const findProfilePage = spyOn(downloadsRepository, "findProfilePage");
+	const storageUsed = spyOn(downloadsRepository, "storageUsedByProfile");
+	try {
+		const { status, body } = await get("/v1/me/downloads");
+
+		expect(status).toBe(200);
+		expect(body.data.map((job) => job.id)).toEqual(["dl-1"]);
+		expect(findProfilePage.mock.calls).toHaveLength(1);
+		expect(findProfilePage.mock.calls[0]?.[0]).not.toHaveProperty("contentRatingPolicy");
+		expect(storageUsed.mock.calls).toEqual([["profile-1"]]);
+	} finally {
+		findProfilePage.mockRestore();
+		storageUsed.mockRestore();
+	}
 });
 
 test("GET /v1/me/downloads/:jobId answers the title fields with include=display", async () => {
