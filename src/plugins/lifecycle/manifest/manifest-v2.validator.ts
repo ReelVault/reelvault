@@ -3,7 +3,14 @@ import {
 	PLUGIN_CONTRIBUTION_LIMITS,
 	PLUGIN_HOST_NAME_PATTERN,
 	PLUGIN_ID_PATTERN,
+	PLUGIN_MANIFEST_MAX_CONFLICTS,
+	PLUGIN_MANIFEST_MAX_DEPENDENCIES,
+	PLUGIN_MANIFEST_MAX_HOST_LENGTH,
+	PLUGIN_MANIFEST_MAX_HOSTS,
+	PLUGIN_MANIFEST_MAX_ID_LENGTH,
+	PLUGIN_MANIFEST_MAX_PERMISSIONS,
 	PLUGIN_MANIFEST_MAX_SERVICES,
+	PLUGIN_MANIFEST_MAX_VERSION_LENGTH,
 	PLUGIN_OPERATION_ID_PATTERN,
 	PLUGIN_OPERATION_PHASE_SET,
 	PLUGIN_PROVIDER_KIND_MAXIMA,
@@ -17,14 +24,6 @@ import { isPluginChecksum } from "@/plugins/shared/plugin.constants";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import { validationError } from "./manifest-fields.validator";
-
-/** Format limits on admin-installed manifest data, independent of host hardware. */
-const MAX_PERMISSIONS = 32;
-const MAX_HOSTS = 50;
-const MAX_HOST_LENGTH = 253;
-const MAX_DEPENDENCIES = 32;
-const MAX_ID_LENGTH = 128;
-const MAX_VERSION_LENGTH = 64;
 
 /** Provider contribution kinds, derived from the SDK vocabulary (single source; order preserved). */
 const CONTRIBUTION_KINDS: ReadonlySet<string> = new Set(PLUGIN_PROVIDER_KINDS);
@@ -79,10 +78,14 @@ function validateIsolation(value: unknown): void {
 function validatePermissions(value: unknown): void {
 	if (value === undefined) return;
 	if (!Array.isArray(value)) throw validationError("plugin.permissions_not_array", "Plugin manifest permissions must be an array");
-	if (value.length > MAX_PERMISSIONS)
-		throw validationError("plugin.permissions_too_many", `Plugin manifest declares more than ${MAX_PERMISSIONS} permissions`, {
-			max: MAX_PERMISSIONS,
-		});
+	if (value.length > PLUGIN_MANIFEST_MAX_PERMISSIONS)
+		throw validationError(
+			"plugin.permissions_too_many",
+			`Plugin manifest declares more than ${PLUGIN_MANIFEST_MAX_PERMISSIONS} permissions`,
+			{
+				max: PLUGIN_MANIFEST_MAX_PERMISSIONS,
+			},
+		);
 
 	const seen = new Set<string>();
 	for (const entry of value) {
@@ -269,7 +272,8 @@ function assertKindWithinMaximum(
 /** Returns the entry's dedupe key, or undefined when the kind has no uniqueness rule. */
 function validateContributionEntry(entry: unknown, field: string, rule: EntryRule, fail: FieldError): string | undefined {
 	if (rule.kind === "plain") {
-		if (!isNonEmptyString(entry) || entry.length > MAX_ID_LENGTH) throw contributionError(`Plugin manifest ${field} is invalid`, field);
+		if (!isNonEmptyString(entry) || entry.length > PLUGIN_MANIFEST_MAX_ID_LENGTH)
+			throw contributionError(`Plugin manifest ${field} is invalid`, field);
 		return entry;
 	}
 
@@ -307,7 +311,7 @@ function assertField(value: unknown, field: string, check: FieldCheck, fail: Fie
 }
 
 function assertIdentifier(value: unknown, field: string, pattern: RegExp, noun: string, fail: FieldError): string {
-	if (!isNonEmptyString(value) || value.length > MAX_ID_LENGTH || !pattern.test(value))
+	if (!isNonEmptyString(value) || value.length > PLUGIN_MANIFEST_MAX_ID_LENGTH || !pattern.test(value))
 		throw fail(`Plugin manifest ${field} is not a valid ${noun}`, field);
 	return value;
 }
@@ -327,7 +331,8 @@ function validateDependencies(dependencies: unknown, conflictsWith: unknown): vo
 	const dependencyIds = collectDependencyIds(dependencies);
 	if (conflictsWith === undefined) return;
 	if (!Array.isArray(conflictsWith)) throw dependencyError("Plugin manifest conflictsWith must be an array", "conflictsWith");
-	if (conflictsWith.length > MAX_DEPENDENCIES) throw dependencyError("Plugin manifest has too many conflicts", "conflictsWith");
+	if (conflictsWith.length > PLUGIN_MANIFEST_MAX_CONFLICTS)
+		throw dependencyError("Plugin manifest has too many conflicts", "conflictsWith");
 
 	const conflictIds = new Set<string>();
 	for (const [index, entry] of conflictsWith.entries()) {
@@ -343,7 +348,7 @@ function collectDependencyIds(value: unknown): Set<string> {
 	const ids = new Set<string>();
 	if (value === undefined) return ids;
 	if (!Array.isArray(value)) throw dependencyError("Plugin manifest dependencies must be an array", "dependencies");
-	if (value.length > MAX_DEPENDENCIES) throw dependencyError("Plugin manifest has too many dependencies", "dependencies");
+	if (value.length > PLUGIN_MANIFEST_MAX_DEPENDENCIES) throw dependencyError("Plugin manifest has too many dependencies", "dependencies");
 
 	for (const [index, entry] of value.entries()) {
 		const field = `dependencies[${index}]`;
@@ -362,7 +367,7 @@ function collectDependencyIds(value: unknown): Set<string> {
 }
 
 function assertVersion(value: unknown, field: string, fail: FieldError): void {
-	if (!isNonEmptyString(value) || value.length > MAX_VERSION_LENGTH)
+	if (!isNonEmptyString(value) || value.length > PLUGIN_MANIFEST_MAX_VERSION_LENGTH)
 		throw fail(`Plugin manifest ${field} must be a non-empty string`, field);
 }
 
@@ -387,14 +392,16 @@ function validateServiceContracts(value: unknown, fieldName: "provides" | "requi
 function validateHosts(value: unknown): void {
 	if (value === undefined) return;
 	if (!Array.isArray(value)) throw validationError("plugin.hosts_not_array", "Plugin manifest hosts must be an array");
-	if (value.length > MAX_HOSTS)
-		throw validationError("plugin.hosts_too_many", `Plugin manifest declares more than ${MAX_HOSTS} hosts`, { max: MAX_HOSTS });
+	if (value.length > PLUGIN_MANIFEST_MAX_HOSTS)
+		throw validationError("plugin.hosts_too_many", `Plugin manifest declares more than ${PLUGIN_MANIFEST_MAX_HOSTS} hosts`, {
+			max: PLUGIN_MANIFEST_MAX_HOSTS,
+		});
 
 	for (const entry of value) assertHost(entry);
 }
 
 function assertHost(value: unknown): void {
-	if (!isNonEmptyString(value) || value.length > MAX_HOST_LENGTH || value.startsWith("//")) throw hostInvalid(value);
+	if (!isNonEmptyString(value) || value.length > PLUGIN_MANIFEST_MAX_HOST_LENGTH || value.startsWith("//")) throw hostInvalid(value);
 	if (value.includes("*"))
 		throw validationError("plugin.host_wildcard_unsupported", `Plugin manifest host '${value}' uses a wildcard`, { host: value });
 

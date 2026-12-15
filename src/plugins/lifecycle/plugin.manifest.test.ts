@@ -617,6 +617,72 @@ describe("plugin manifest v2 dependencies and service contracts", () => {
 	});
 });
 
+describe("plugin manifest v2 format bounds", () => {
+	it("accepts fifty bounded host grants", () => {
+		const hosts = Array.from({ length: 50 }, (_, index) => `host${index}.example.com`);
+
+		expect(validatePluginManifest({ ...validManifest, hosts })).toBeUndefined();
+	});
+
+	it("accepts a host label sequence at the 253-character bound and refuses one character more", () => {
+		const atBound = ["a".repeat(63), "a".repeat(63), "a".repeat(63), "a".repeat(61)].join(".");
+		expect(atBound.length).toBe(253);
+		expect(validatePluginManifest({ ...validManifest, hosts: [atBound] })).toBeUndefined();
+
+		expect(() => validatePluginManifest({ ...validManifest, hosts: [`${atBound}a`] })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.host_invalid" }),
+		);
+	});
+
+	it("accepts thirty-two dependencies and thirty-two conflicts and refuses a thirty-third conflict", () => {
+		const dependencies = Array.from({ length: 32 }, (_, index) => ({ id: `org.reelvault.dep${index}`, version: "1.0.0" }));
+		expect(validatePluginManifest({ ...v2Manifest, dependencies })).toBeUndefined();
+
+		const conflictsWith = Array.from({ length: 32 }, (_, index) => `org.reelvault.conflict${index}`);
+		expect(validatePluginManifest({ ...v2Manifest, conflictsWith })).toBeUndefined();
+
+		expect(rejection({ conflictsWith: [...conflictsWith, "org.reelvault.conflict32"] })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.dependency_invalid",
+				params: { field: "conflictsWith" },
+			}),
+		);
+	});
+
+	it("accepts a dependency id and version at their length bounds and refuses one character more", () => {
+		const atBound = [{ id: "a".repeat(128), version: "v".repeat(64) }];
+		expect(validatePluginManifest({ ...v2Manifest, dependencies: atBound })).toBeUndefined();
+
+		expect(rejection({ dependencies: [{ id: "a".repeat(129), version: "1.0.0" }] })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.dependency_invalid",
+				params: { field: "dependencies[0].id" },
+			}),
+		);
+		expect(rejection({ dependencies: [{ id: "org.reelvault.dep", version: "v".repeat(65) }] })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.service_contract_invalid",
+				params: { field: "dependencies[0].version" },
+			}),
+		);
+	});
+
+	it("accepts a plain contribution entry at the 128-character bound and refuses one character more", () => {
+		expect(validatePluginManifest({ ...v2Manifest, contributes: { events: ["e".repeat(128)] } })).toBeUndefined();
+
+		expect(rejection({ contributes: { events: ["e".repeat(129)] } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.events[0]" },
+			}),
+		);
+	});
+});
+
 describe("plugin ui manifest references and slots", () => {
 	it("requires the custom-element entry module", () => {
 		expect(() => validatePluginUiManifest({ ...validUiManifest, entry: undefined })).toThrow(

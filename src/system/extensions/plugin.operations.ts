@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { PLUGIN_MAX_OPERATION_HANDLERS_PER_PHASE } from "@reelvault/sdk/common";
 import {
 	PLUGIN_OPERATION_PHASES,
 	type PluginAfterHandler,
@@ -78,8 +79,6 @@ interface OperationHandlers<TId extends PluginOperationId> {
 }
 
 type OperationTables = { [TId in PluginOperationId]: OperationHandlers<TId> };
-
-const MAX_CONTRIBUTIONS_PER_PHASE = 16;
 
 /**
  * Runs the typed operation chain: `before` transforms the input, `around`
@@ -291,10 +290,10 @@ export class PluginOperationBus {
 				params: { operation: id, phase, plugin: contribution.pluginId },
 			});
 		}
-		if (entries.length >= MAX_CONTRIBUTIONS_PER_PHASE) {
+		if (entries.length >= PLUGIN_MAX_OPERATION_HANDLERS_PER_PHASE) {
 			throw new DomainError("validation", `Operation ${id} has too many ${phase} handlers`, {
 				code: "plugin.operation_limit",
-				params: { operation: id, phase, max: MAX_CONTRIBUTIONS_PER_PHASE },
+				params: { operation: id, phase, max: PLUGIN_MAX_OPERATION_HANDLERS_PER_PHASE },
 			});
 		}
 

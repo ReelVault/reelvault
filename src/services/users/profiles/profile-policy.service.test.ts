@@ -25,6 +25,18 @@ test("every core rule is projected into the resolved policy", () => {
 	expect(Object.values(CORE_POLICY_RULE_KEYS).filter((key) => !projected.has(key))).toEqual([]);
 });
 
+test("core policy rule keys keep the published vocabulary in definition order", () => {
+	expect(Object.entries(CORE_POLICY_RULE_KEYS)).toEqual([
+		["restrictRatings", "content.restrictRatings"],
+		["allowedRatings", "content.allowedRatings"],
+		["includeUnrated", "content.includeUnrated"],
+		["blockPlayback", "playback.block"],
+		["blockDownloads", "downloads.block"],
+		["blockProfileCreation", "profiles.blockCreation"],
+		["lockSwitching", "profiles.lockSwitching"],
+	]);
+});
+
 test("a policy without stored values allows every rating and blocks nothing", () => {
 	const policy = toResolvedPolicy(row({}));
 

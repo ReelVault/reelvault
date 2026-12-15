@@ -1,17 +1,11 @@
+import { CORE_POLICY_RULE_KEYS } from "@reelvault/sdk/common";
+
 /**
- * Rule keys core reads. They live in `config/` because the rule registry, the
- * policy templates and the resolved-policy projection all name them; a plugin
- * never uses these names.
+ * Rule keys core reads. The vocabulary lives in the SDK (`@reelvault/sdk/common`)
+ * so clients branch on the same names; this module keeps the server-side
+ * projections over it. A plugin never uses these names.
  */
-export const CORE_POLICY_RULE_KEYS = {
-	restrictRatings: "content.restrictRatings",
-	allowedRatings: "content.allowedRatings",
-	includeUnrated: "content.includeUnrated",
-	blockPlayback: "playback.block",
-	blockDownloads: "downloads.block",
-	blockProfileCreation: "profiles.blockCreation",
-	lockSwitching: "profiles.lockSwitching",
-} as const;
+export { CORE_POLICY_RULE_KEYS };
 
 /**
  * Boolean core rules with a top-level `ResolvedProfilePolicy` flag, keyed by
