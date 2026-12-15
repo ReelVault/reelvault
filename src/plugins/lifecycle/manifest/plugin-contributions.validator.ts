@@ -1,4 +1,4 @@
-import type { PluginContributions, PluginManifest } from "@reelvault/sdk/plugin";
+import { PLUGIN_PROVIDER_KIND_RECORDS, type PluginContributions, type PluginManifest } from "@reelvault/sdk/plugin";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /** What one plugin actually registered during setup; the manifest declares what it may register. */
@@ -12,12 +12,18 @@ export interface RuntimeContributions {
 }
 
 /**
- * Provider kinds the host can observe at runtime. `search`/`discovery` have no
- * host registration yet and notification channels register through a separate
- * capability, so those manifest entries are consent metadata rather than a
+ * Provider kinds reconciled against runtime registrations: every
+ * non-deprecated SDK kind except `notification`. Deprecated
+ * `search`/`discovery` have no host registration yet, and notification
+ * channels register through the separate `notificationChannel` capability,
+ * so those manifest entries stay consent metadata rather than a
  * reconciliation target.
  */
-const RECONCILED_PROVIDER_KINDS = new Set(["analyzer", "auth", "metadata", "subtitle"]);
+const RECONCILED_PROVIDER_KINDS: ReadonlySet<string> = new Set(
+	PLUGIN_PROVIDER_KIND_RECORDS.filter((record) => !("deprecated" in record) && record.value !== "notification").map(
+		(record) => record.value,
+	),
+);
 
 function routeKeys(routes: ReadonlyArray<{ method: string; path: string; access: string }>): string[] {
 	return routes.map((route) => `${route.method.toUpperCase()} ${route.path} ${route.access}`);

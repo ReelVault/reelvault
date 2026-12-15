@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defineConfig, field, type PluginManifest, type PluginUiSchemaSurface } from "@reelvault/sdk/plugin";
+import { defineConfig, field, PLUGIN_PROVIDER_KINDS, type PluginManifest, type PluginUiSchemaSurface } from "@reelvault/sdk/plugin";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { validatePluginSchema } from "./manifest/schema.validator";
 import { validatePluginUiManifest } from "./manifest/ui.validator";
@@ -257,6 +257,17 @@ describe("plugin manifest v2 contributions", () => {
 				requires: [{ id: "org.reelvault.base.catalog", version: "^2.0.0" }],
 			}),
 		).toBeUndefined();
+	});
+
+	it("accepts every provider kind in the SDK vocabulary", () => {
+		for (const kind of PLUGIN_PROVIDER_KINDS) {
+			expect(
+				validatePluginManifest({
+					...v2Manifest,
+					contributes: { providers: [{ id: "catalog.metadata", kind }] },
+				}),
+			).toBeUndefined();
+		}
 	});
 
 	it("accepts hyphenated dotted service contract ids in every service field", () => {

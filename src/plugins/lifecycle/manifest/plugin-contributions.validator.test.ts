@@ -142,11 +142,26 @@ test("an empty declaration refuses a runtime registration", () => {
 	expect(mismatchParams(manifest, { ...EMPTY, jobs: ["refresh"] })).toMatchObject({ kind: "jobs", missing: 0, undeclared: 1 });
 });
 
-test("a provider kind the host cannot observe is consent metadata, not a mismatch", () => {
-	const manifest = {
-		id: "org.test",
-		contributes: { providers: [{ id: "search-provider", kind: "search" }] },
-	} satisfies Pick<PluginManifest, "id" | "contributes">;
+test("provider kinds the host cannot observe are consent metadata, not a mismatch", () => {
+	// Deprecated `search`/`discovery` have no host registration, and `notification`
+	// channels register through the separate notificationChannel capability.
+	for (const kind of ["search", "discovery", "notification"] as const) {
+		const manifest = {
+			id: "org.test",
+			contributes: { providers: [{ id: `${kind}-provider`, kind }] },
+		} satisfies Pick<PluginManifest, "id" | "contributes">;
 
-	expect(failureCode(manifest, EMPTY)).toBeUndefined();
+		expect(failureCode(manifest, EMPTY)).toBeUndefined();
+	}
+});
+
+test("a declared reconciled provider kind that is not registered is refused", () => {
+	for (const kind of ["metadata", "subtitle", "analyzer", "auth"] as const) {
+		const manifest = {
+			id: "org.test",
+			contributes: { providers: [{ id: "catalog", kind }] },
+		} satisfies Pick<PluginManifest, "id" | "contributes">;
+
+		expect(failureCode(manifest, EMPTY)).toBe("plugin.contributions_mismatch");
+	}
 });
