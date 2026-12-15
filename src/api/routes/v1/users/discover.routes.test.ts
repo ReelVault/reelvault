@@ -409,6 +409,23 @@ test("refuses a discover or calendar limit outside the 1–50 bounds and accepts
 	expect(atMinimum.status).toBe(200);
 });
 
+test("refuses a calendar page or limit outside its bounds and accepts them at the bounds", async () => {
+	signIn();
+
+	for (const path of ["/v1/calendar?page=0", "/v1/calendar?page=abc", "/v1/calendar?limit=99"]) {
+		const { status, body } = await get(path);
+
+		expect(status).toBe(400);
+		expect(body.code).toBe("validation.invalid_request");
+	}
+
+	const atBounds = await get("/v1/calendar?page=1&limit=50");
+
+	expect(atBounds.status).toBe(200);
+	expect(atBounds.body.page).toBe(1);
+	expect(atBounds.body.limit).toBe(50);
+});
+
 test("returns an empty page for a range without dates", async () => {
 	signIn();
 	await seedMovie("movie-in", "Interior", "2026-12-10", "lib-1");

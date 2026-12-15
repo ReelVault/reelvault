@@ -41,10 +41,41 @@ const ELYSIA_ERROR_MAP: Record<string, { status: number; code: ErrorCode; hasDet
 	INVALID_COOKIE_SIGNATURE: { status: 401, code: "unauthorized" },
 };
 
+const TRANSFORM_DECODE_CHECK_MESSAGE = "Unable to decode value as it does not match the expected schema";
+
+/**
+ * The SDK ships its own TypeBox copy, so a decode failure on an SDK schema is
+ * thrown by a different class than the server's: `instanceof` is false while
+ * the constructor name, message and `schema`/`value`/`error` fields are the
+ * same. Require all of them — an `Error` instance, the exact constructor name
+ * and message, a schema record, an own `value`, and a compiler-error record
+ * carrying a numeric `type` — so an unrelated error cannot be downgraded to a
+ * client validation error. Encode check errors keep their own constructor
+ * name and message, so they never match and stay server errors.
+ */
+function isTransformDecodeCheckError(error: unknown): boolean {
+	if (error instanceof TransformDecodeCheckError) return true;
+	if (!(error instanceof Error && isRecord(error))) return false;
+	if (error.constructor.name !== "TransformDecodeCheckError" || error.message !== TRANSFORM_DECODE_CHECK_MESSAGE) return false;
+	if (!(isRecord(error.schema) && "value" in error && isRecord(error.error))) return false;
+
+	return typeof error.error.type === "number";
+}
+
 function mapElysiaError(error: unknown): ElysiaMappedError | undefined {
 	// Query/body coercion decodes inbound values; a value matching no union member
 	// throws this instead of Elysia's VALIDATION error, so it is the same client error.
-	if (error instanceof TransformDecodeCheckError) return { status: 400, code: "validation.invalid_request" };
+	// Elysia normally unwraps TransformDecodeError to this error itself; accept the
+	// wrapper too, judged by the same structural check on its inner error.
+	if (isTransformDecodeCheckError(error)) return { status: 400, code: "validation.invalid_request" };
+	if (
+		error instanceof Error &&
+		isRecord(error) &&
+		error.constructor.name === "TransformDecodeError" &&
+		isTransformDecodeCheckError(error.error)
+	) {
+		return { status: 400, code: "validation.invalid_request" };
+	}
 
 	if (!isRecord(error)) return undefined;
 

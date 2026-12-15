@@ -3,6 +3,7 @@ import Elysia, { t } from "elysia";
 import { requestLoggerMiddleware } from "@/api/middleware/http/request-logger.middleware";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { domainErrorsMiddleware } from "./domain-errors.middleware";
+import { foreignDecodeCheckError, foreignDecodeWrapper, foreignEncodeCheckError } from "./domain-errors-transform.fixture";
 
 test("domain error middleware maps categories to HTTP responses without user-facing text", async () => {
 	const app = new Elysia()
@@ -129,6 +130,50 @@ test("an uploaded file of the wrong type is a client validation error, not a ser
 
 	expect(res.status).toBe(400);
 	expect(await res.json()).toMatchObject({ statusCode: 400, code: "validation.invalid_request" });
+});
+
+test("a decode check error from another TypeBox copy is a client validation error, not a server error", async () => {
+	const app = new Elysia().use(domainErrorsMiddleware).get("/foreign", () => {
+		throw foreignDecodeCheckError();
+	});
+
+	const res = await app.handle(new Request("http://localhost/foreign"));
+
+	expect(res.status).toBe(400);
+	expect(await res.json()).toMatchObject({ statusCode: 400, code: "validation.invalid_request" });
+});
+
+test("a decode wrapper carrying a foreign decode check error is a client validation error, not a server error", async () => {
+	const app = new Elysia().use(domainErrorsMiddleware).get("/wrapped", () => {
+		throw foreignDecodeWrapper(foreignDecodeCheckError());
+	});
+
+	const res = await app.handle(new Request("http://localhost/wrapped"));
+
+	expect(res.status).toBe(400);
+	expect(await res.json()).toMatchObject({ statusCode: 400, code: "validation.invalid_request" });
+});
+
+test("an encode check error from another TypeBox copy stays a server error", async () => {
+	const app = new Elysia().use(domainErrorsMiddleware).get("/foreign-encode", () => {
+		throw foreignEncodeCheckError();
+	});
+
+	const res = await app.handle(new Request("http://localhost/foreign-encode"));
+
+	expect(res.status).toBe(500);
+	expect(await res.json()).toMatchObject({ statusCode: 500, code: "internal" });
+});
+
+test("a plain error carrying only the decode message stays a server error", async () => {
+	const app = new Elysia().use(domainErrorsMiddleware).get("/plain", () => {
+		throw new Error("Unable to decode value as it does not match the expected schema");
+	});
+
+	const res = await app.handle(new Request("http://localhost/plain"));
+
+	expect(res.status).toBe(500);
+	expect(await res.json()).toMatchObject({ statusCode: 500, code: "internal" });
 });
 
 test("a query value matching no union member is a client validation error, not a server error", async () => {
