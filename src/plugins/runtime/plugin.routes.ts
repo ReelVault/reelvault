@@ -1,4 +1,5 @@
 import {
+	PLUGIN_HTTP_METHODS,
 	PLUGIN_ROUTE_ACCESS_LEVEL_SET,
 	type PluginHttpMethod,
 	type PluginHttpRequest,
@@ -12,7 +13,7 @@ import { Value } from "@sinclair/typebox/value";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 
-const PLUGIN_HTTP_METHODS: ReadonlySet<string> = new Set<PluginHttpMethod>(["DELETE", "GET", "PATCH", "POST", "PUT"]);
+const PLUGIN_HTTP_METHOD_SET: ReadonlySet<string> = new Set(PLUGIN_HTTP_METHODS);
 
 /** Compiled (or fallback) schema check captured at registration; returns true when the value matches. */
 export type SchemaCheck = (value: unknown) => boolean;
@@ -344,7 +345,7 @@ function routesConflict(left: RegisteredPluginRoute, right: RegisteredPluginRout
 }
 
 function isPluginHttpMethod(value: string): value is PluginHttpMethod {
-	return PLUGIN_HTTP_METHODS.has(value);
+	return PLUGIN_HTTP_METHOD_SET.has(value);
 }
 
 function isPluginHttpResponse(value: unknown): value is PluginHttpResponse {

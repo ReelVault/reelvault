@@ -94,6 +94,23 @@ describe("plugin ROUTES registry", () => {
 		});
 	});
 
+	test("rejects unsupported and lowercase HTTP methods at registration time", () => {
+		const registry = new PluginRouteRegistry();
+		// Runtime guard: the type is a closed union, but JS callers can still pass anything.
+		for (const method of [JSON.parse('"get"'), JSON.parse('"OPTIONS"')]) {
+			expect(() =>
+				registry.register("org.example.method", [
+					{
+						method,
+						path: "/items",
+						access: "user",
+						handler: () => ({ body: {} }),
+					},
+				]),
+			).toThrow(expect.objectContaining({ category: "validation", code: "plugin.route_method_unsupported" }));
+		}
+	});
+
 	test("rejects unsupported access levels at registration time", () => {
 		const registry = new PluginRouteRegistry();
 		expect(() =>
