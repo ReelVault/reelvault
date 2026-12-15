@@ -1,13 +1,14 @@
-import type { ExternalIdentity, MetadataItem } from "@reelvault/sdk/common";
+import {
+	clampPluginPageOptions,
+	type ExternalIdentity,
+	type MetadataItem,
+	PLUGIN_METADATA_DEFAULT_LIMIT,
+	PLUGIN_METADATA_MAX_LIMIT,
+} from "@reelvault/sdk/common";
 import type { MetadataAvailability, ProviderMediaType } from "@reelvault/sdk/plugin";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { pluginMetadataData } from "@/services/plugins/plugin-data.service";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { clamp } from "@/utils/math/math.utils";
-
-/** Bounds for the plugin catalog page: no plugin may walk the whole table in one call. */
-export const PLUGIN_METADATA_MAX_LIMIT = 200;
-export const PLUGIN_METADATA_DEFAULT_LIMIT = 50;
 
 export const pluginMetadataService = {
 	serviceName: "PluginMetadataService",
@@ -42,16 +43,10 @@ export const pluginMetadataService = {
 	},
 
 	async list(options: { limit?: number; offset?: number } = {}): Promise<MetadataItem[]> {
-		// NaN must not reach clamp: every Math.* of NaN is NaN, so it would slip
-		// past the cap and bind as LIMIT NULL in SQLite — no limit at all.
-		const requestedLimit = options.limit ?? PLUGIN_METADATA_DEFAULT_LIMIT;
-		const limit = clamp(
-			Math.trunc(Number.isNaN(requestedLimit) ? PLUGIN_METADATA_DEFAULT_LIMIT : requestedLimit),
-			1,
-			PLUGIN_METADATA_MAX_LIMIT,
-		);
-		const requestedOffset = options.offset ?? 0;
-		const offset = Number.isFinite(requestedOffset) ? Math.max(0, Math.trunc(requestedOffset)) : 0;
+		const { limit, offset } = clampPluginPageOptions(options, {
+			defaultLimit: PLUGIN_METADATA_DEFAULT_LIMIT,
+			maxLimit: PLUGIN_METADATA_MAX_LIMIT,
+		});
 		const rows = await pluginMetadataData.findPluginPage({ limit, offset });
 		const links = await pluginMetadataData.findPluginProviderLinks(rows.map((row) => row.id));
 		const typeByMetadataId = new Map(rows.map((row) => [row.id, row.type]));

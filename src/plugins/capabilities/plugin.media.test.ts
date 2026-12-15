@@ -94,6 +94,43 @@ describe("pluginMediaService.listAllMediaFiles", () => {
 		expect(mediaTypeById.get(episodeFile.id)).toBe("episode");
 	});
 
+	test("returns one file for a limit of zero", async () => {
+		const client = db.client();
+		const firstId = await insertMovieMediaFile(client, "/media/first.mkv", "meta-first");
+		const secondId = await insertMovieMediaFile(client, "/media/second.mkv", "meta-second");
+		const expectedFirst = [firstId, secondId].toSorted()[0];
+
+		if (!expectedFirst) throw new Error("Expected a seeded media file id");
+
+		const files = await pluginMediaService.listAllMediaFiles({ limit: 0 });
+
+		expect(files.map((file) => file.mediaFileId)).toEqual([expectedFirst]);
+	});
+
+	test("starts at the first file for a negative offset", async () => {
+		const client = db.client();
+		const firstId = await insertMovieMediaFile(client, "/media/first.mkv", "meta-first");
+		const secondId = await insertMovieMediaFile(client, "/media/second.mkv", "meta-second");
+		const expectedIds = [firstId, secondId].toSorted();
+
+		const files = await pluginMediaService.listAllMediaFiles({ limit: 2, offset: -10 });
+
+		expect(files.map((file) => file.mediaFileId)).toEqual(expectedIds);
+	});
+
+	test("truncates a fractional limit and offset toward zero", async () => {
+		const client = db.client();
+		const firstId = await insertMovieMediaFile(client, "/media/first.mkv", "meta-first");
+		const secondId = await insertMovieMediaFile(client, "/media/second.mkv", "meta-second");
+		const expectedSecond = [firstId, secondId].toSorted()[1];
+
+		if (!expectedSecond) throw new Error("Expected a seeded media file id");
+
+		const files = await pluginMediaService.listAllMediaFiles({ limit: 1.9, offset: 1.9 });
+
+		expect(files.map((file) => file.mediaFileId)).toEqual([expectedSecond]);
+	});
+
 	test("treats an explicit zero offset as the first page", async () => {
 		const client = db.client();
 		const firstId = await insertMovieMediaFile(client, "/media/first.mkv", "meta-first");

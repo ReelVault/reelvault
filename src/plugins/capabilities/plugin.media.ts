@@ -1,12 +1,9 @@
-import type { PluginMediaFile } from "@reelvault/sdk/common";
+import { clampPluginPageOptions, PLUGIN_MEDIA_DEFAULT_LIMIT, PLUGIN_MEDIA_MAX_LIMIT, type PluginMediaFile } from "@reelvault/sdk/common";
 import type { PluginMediaRevision } from "@reelvault/sdk/plugin";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { pluginMediaData } from "@/services/plugins/plugin-data.service";
 import { groupBy } from "@/utils/array/array.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { clamp } from "@/utils/math/math.utils";
-
-const MAX_LIST_MEDIA_LIMIT = 10_000;
 
 interface PluginEpisodeMediaFile {
 	mediaFileId: string;
@@ -91,11 +88,10 @@ export const pluginMediaService = {
 	async listAllMediaFiles(options?: { limit?: number; offset?: number }) {
 		// Always bounded: an unbounded select would load the whole catalog into
 		// memory for a plugin. Callers page with offset for the rest.
-		const requestedLimit = options?.limit ?? MAX_LIST_MEDIA_LIMIT;
-		// NaN would slip past clamp (Math.* of NaN is NaN) and bind as LIMIT NULL — no limit at all.
-		const limit = clamp(Number.isNaN(requestedLimit) ? MAX_LIST_MEDIA_LIMIT : requestedLimit, 1, MAX_LIST_MEDIA_LIMIT);
-		const requestedOffset = options?.offset ?? 0;
-		const offset = Number.isFinite(requestedOffset) ? Math.max(0, requestedOffset) : 0;
+		const { limit, offset } = clampPluginPageOptions(options, {
+			defaultLimit: PLUGIN_MEDIA_DEFAULT_LIMIT,
+			maxLimit: PLUGIN_MEDIA_MAX_LIMIT,
+		});
 		const rows = await pluginMediaData.findFileRowsPage({ limit, offset });
 
 		return rows.map((row) => ({

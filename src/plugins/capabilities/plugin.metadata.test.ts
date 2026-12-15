@@ -164,6 +164,22 @@ describe("pluginMetadataService.list", () => {
 		expect(page).toHaveLength(50);
 		expect(page.at(-1)?.id).toBe("bulk-049");
 	});
+
+	test("returns one title for a limit of zero", async () => {
+		await seedCatalogTitles(3);
+
+		const page = await pluginMetadataService.list({ limit: 0 });
+
+		expect(page.map((item) => item.id)).toEqual(["bulk-000"]);
+	});
+
+	test("starts at the first title for a negative offset", async () => {
+		await seedCatalogTitles(3);
+
+		const page = await pluginMetadataService.list({ limit: 2, offset: -10 });
+
+		expect(page.map((item) => item.id)).toEqual(["bulk-000", "bulk-001"]);
+	});
 });
 
 describe("pluginMetadataService.findByExternalId", () => {
