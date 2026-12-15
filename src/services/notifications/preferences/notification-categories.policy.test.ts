@@ -38,6 +38,26 @@ describe("notification category classification", () => {
 		);
 	});
 
+	test.each([
+		"update_failed",
+		"worker_failed",
+		"resource_alert",
+		"backup_verification_failed",
+		"backup_stale",
+		"notification_channel_failed",
+		"security_alert",
+		"auth_session_revoked",
+	])("refuses a plugin-authored reserved notification type %s", (type) => {
+		expect(() => assertPluginNotificationType(type, "org.example.plugin")).toThrow(
+			expect.objectContaining({ category: "validation", params: { type }, code: "plugin.notification_type_reserved" }),
+		);
+	});
+
+	test("treats auth-prefixed types as security and critical", () => {
+		expect(categoryForNotification("auth_session_revoked")).toBe("security");
+		expect(isCriticalNotification("auth_session_revoked", "security")).toBe(true);
+	});
+
 	test("recognizes only the five stable categories and digest types", () => {
 		expect(isKnownNotificationCategory("playback")).toBe(true);
 		expect(isKnownNotificationCategory("misc")).toBe(false);

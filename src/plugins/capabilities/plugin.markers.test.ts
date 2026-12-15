@@ -150,6 +150,43 @@ describe("PluginMarkersService.setMarkers", () => {
 		expect(await storedMarkers()).toEqual(seededMarkers);
 	});
 
+	test("refuses to store a marker with a negative start and keeps the stored markers", async () => {
+		await seedMarkers();
+
+		await expect(
+			pluginMarkersService.setMarkers("intro-skipper", "mf-1", [{ type: "intro", startSeconds: -5, endSeconds: 10, label: "Negative" }]),
+		).rejects.toMatchObject({ category: "validation", code: "plugin.marker_invalid" });
+
+		expect(await storedMarkers()).toEqual(seededMarkers);
+	});
+
+	test.each([
+		{ title: "a NaN start", marker: { type: "intro", startSeconds: Number.NaN, endSeconds: 10, label: "NaN start" } },
+		{ title: "an infinite end", marker: { type: "intro", startSeconds: 0, endSeconds: Number.POSITIVE_INFINITY, label: "Infinite end" } },
+	])("refuses to store a marker with $title and keeps the stored markers", async ({ marker }) => {
+		await seedMarkers();
+
+		await expect(pluginMarkersService.setMarkers("intro-skipper", "mf-1", [marker])).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.marker_invalid",
+		});
+
+		expect(await storedMarkers()).toEqual(seededMarkers);
+	});
+
+	test("stamps the calling plugin as the source of a marker that claims another owner", async () => {
+		await seedMarkers();
+
+		await pluginMarkersService.setMarkers("intro-skipper", "mf-1", [
+			{ type: "intro", startSeconds: 0, endSeconds: 10, label: "Spoofed", source: "manual", pluginId: "some-other-plugin" },
+		]);
+
+		const stored = (await mediaMarkersRepository.findByMediaFileId("mf-1")).filter((marker) => marker.label === "Spoofed");
+		expect(stored).toHaveLength(1);
+		expect(stored[0]?.source).toBe("plugin");
+		expect(stored[0]?.pluginId).toBe("intro-skipper");
+	});
+
 	test("refuses to store a marker that ends before it starts and keeps the stored markers", async () => {
 		await seedMarkers();
 

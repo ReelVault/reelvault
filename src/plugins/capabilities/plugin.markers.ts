@@ -1,43 +1,34 @@
-import { type CreateMediaMarker, type MediaMarker, mediaMarkerTypes } from "@reelvault/sdk/common";
+import { type CreateMediaMarker, type MediaMarker, validatePluginMarkers } from "@reelvault/sdk/common";
 import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.mapper";
 import { pluginMarkerData, pluginMediaData } from "@/services/plugins/plugin-data.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertExists, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { isRecord } from "@/utils/types/type.utils";
 
 /**
  * A JS plugin can hand markers outside the TS types — the database enum is
- * TS-only, so an unknown type or a non-finite/inverted range would be stored
- * and handed back to clients verbatim. Refuse it here instead.
+ * TS-only, so an unknown type or a non-finite/negative/inverted range would be
+ * stored and handed back to clients verbatim. The SDK validator (shared with
+ * the test host) refuses it here and stamps the host-owned source/pluginId, so
+ * a plugin cannot spoof another plugin's or a manual marker's ownership.
  */
-function assertValidMarkers(pluginId: string, markers: readonly CreateMediaMarker[]): void {
-	const candidate: unknown = markers;
-	if (!Array.isArray(candidate)) {
+function assertValidMarkers(pluginId: string, markers: readonly CreateMediaMarker[]): readonly CreateMediaMarker[] {
+	const validation = validatePluginMarkers(pluginId, markers);
+	if (validation.ok) return validation.markers;
+
+	if (validation.reason === "not-array") {
 		throw new DomainError("validation", `Plugin '${pluginId}' markers must be an array`, {
 			code: "plugin.marker_invalid",
 			params: { plugin: pluginId },
 		});
 	}
 
-	for (const marker of markers) {
-		if (!isRecord(marker)) {
-			throw new DomainError("validation", `Plugin '${pluginId}' marker is invalid`, {
-				code: "plugin.marker_invalid",
-				params: { plugin: pluginId },
-			});
-		}
-
-		if (
-			!(mediaMarkerTypes.includes(marker.type) && Number.isFinite(marker.startSeconds) && Number.isFinite(marker.endSeconds)) ||
-			marker.endSeconds < marker.startSeconds
-		) {
-			throw new DomainError("validation", `Plugin '${pluginId}' marker is invalid`, {
-				code: "plugin.marker_invalid",
-				params: { plugin: pluginId, type: marker.type },
-			});
-		}
-	}
+	const { type } = validation;
+	const paramType = typeof type === "string" || typeof type === "number" || typeof type === "boolean" || type === null ? type : undefined;
+	throw new DomainError("validation", `Plugin '${pluginId}' marker is invalid`, {
+		code: "plugin.marker_invalid",
+		params: { plugin: pluginId, type: paramType },
+	});
 }
 
 export const pluginMarkersService = {
@@ -53,7 +44,7 @@ export const pluginMarkersService = {
 	},
 
 	async setMarkers(pluginId: string, mediaFileId: string, markers: readonly CreateMediaMarker[]): Promise<MediaMarker[]> {
-		assertValidMarkers(pluginId, markers);
+		const validatedMarkers = assertValidMarkers(pluginId, markers);
 
 		const saved = await pluginMarkerData.transaction(async (tx) => {
 			const mediaFileExists = await pluginMediaData.isExists({ primaryId: mediaFileId, tx });
@@ -66,7 +57,7 @@ export const pluginMarkersService = {
 
 			return await pluginMarkerData.replaceMarkersForMediaFile(
 				mediaFileId,
-				markers,
+				validatedMarkers,
 				{
 					pluginId,
 					source: "plugin",

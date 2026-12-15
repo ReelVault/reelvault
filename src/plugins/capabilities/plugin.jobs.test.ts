@@ -48,6 +48,20 @@ describe("plugin job clamps", () => {
 		expect(definition?.attempts).toBe(PLUGIN_MAX_JOB_ATTEMPTS);
 	});
 
+	test("clamps a job timeout one millisecond past the 24h cap to exactly 86400000ms", async () => {
+		stubs.push(stubMethod(systemResourcesService, "scaledTimeoutMs", (baseMs: number) => baseMs));
+		const [registration] = await registerJobs("org.reelvault.clamp-boundary", [
+			{
+				name: "boundary",
+				handler: async () => undefined,
+				options: { timeoutMs: 86_400_001 },
+			},
+		]);
+
+		const definition = workerService.getDefinitions().find((candidate) => candidate.id === registration?.id);
+		expect(definition?.timeoutMs).toBe(86_400_000);
+	});
+
 	test("namespaces a local job name with its plugin id", async () => {
 		const [registration] = await registerJobs("org.reelvault.trickplay", [{ name: "generate", handler: async () => undefined }]);
 

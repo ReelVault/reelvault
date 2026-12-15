@@ -1,4 +1,4 @@
-import { PLUGIN_MAX_JOB_ATTEMPTS, type TaskTrigger } from "@reelvault/sdk/common";
+import { PLUGIN_MAX_JOB_ATTEMPTS, PLUGIN_MAX_JOB_TIMEOUT_MS, type TaskTrigger } from "@reelvault/sdk/common";
 import {
 	PLUGIN_BACKOFF_TYPE_SET,
 	type PluginEnqueueOptions,
@@ -16,9 +16,6 @@ import { isNonEmptyString } from "@/utils/types/type.utils";
 import { anyAttachedToOperation, attachedToOperation, enqueueWithOperation } from "@/workers/core/worker-operation.service";
 import { assertCronExpression, normalizeTaskTriggers } from "@/workers/utils/worker-policy.utils";
 import { workerService } from "@/workers/worker.service";
-
-/** Absolute cap on a plugin-declared job timeout (24h) — a job must not stall a slot forever. */
-const MAX_PLUGIN_JOB_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 /** Server-owned identity of one job registered in a plugin scope. */
 export interface RegisteredPluginJobIdentity {
@@ -258,7 +255,7 @@ function registerJobWithState<TData, TResult>(
 		category: "plugins",
 		defaultTriggers: triggers,
 		concurrency: clampJobOption(job.options?.concurrency, 1, resourceAllocator.getWorkerConcurrencyCeiling(workerId)),
-		timeoutMs: clampJobOption(job.options?.timeoutMs, 1, MAX_PLUGIN_JOB_TIMEOUT_MS),
+		timeoutMs: clampJobOption(job.options?.timeoutMs, 1, PLUGIN_MAX_JOB_TIMEOUT_MS),
 		attempts: clampJobOption(job.options?.attempts, 1, PLUGIN_MAX_JOB_ATTEMPTS),
 		backoff: validateBackoff(pluginId, job.options?.backoff),
 		removeOnComplete: job.options?.removeOnComplete,

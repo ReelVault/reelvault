@@ -1,3 +1,8 @@
+import {
+	isReservedPluginNotificationType,
+	PLUGIN_RESERVED_NOTIFICATION_PREFIXES,
+	PLUGIN_RESERVED_NOTIFICATION_TYPE_SET,
+} from "@reelvault/sdk/common";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /**
@@ -25,16 +30,6 @@ const TYPE_CATEGORIES: Record<string, NotificationCategory> = {
 	notification_digest: "system",
 };
 
-/** Ops and security notices must reach an administrator whatever the user opted out of. */
-const CRITICAL_TYPES = new Set([
-	"update_failed",
-	"worker_failed",
-	"resource_alert",
-	"backup_verification_failed",
-	"backup_stale",
-	"notification_channel_failed",
-]);
-
 const DIGEST_TYPES = new Set(["new_episode_digest", "library_added_digest", "notification_digest"]);
 
 const CATEGORY_SET = new Set<string>(NOTIFICATION_CATEGORIES);
@@ -45,7 +40,7 @@ export function isKnownNotificationCategory(value: string): value is Notificatio
 
 export function categoryForNotification(type: string, sourcePluginId?: string | null): NotificationCategory {
 	if (type.startsWith("playback")) return "playback";
-	if (type.startsWith("security") || type.startsWith("auth")) return "security";
+	if (PLUGIN_RESERVED_NOTIFICATION_PREFIXES.some((prefix) => type.startsWith(prefix))) return "security";
 
 	const known = TYPE_CATEGORIES[type];
 	if (known) return known;
@@ -54,7 +49,8 @@ export function categoryForNotification(type: string, sourcePluginId?: string | 
 }
 
 export function isCriticalNotification(type: string, category: NotificationCategory): boolean {
-	return category === "security" || CRITICAL_TYPES.has(type);
+	// Ops and security notices must reach an administrator whatever the user opted out of.
+	return category === "security" || PLUGIN_RESERVED_NOTIFICATION_TYPE_SET.has(type);
 }
 
 /**
@@ -64,7 +60,7 @@ export function isCriticalNotification(type: string, category: NotificationCateg
  */
 export function assertPluginNotificationType(type: string, sourcePluginId: string | null | undefined): void {
 	if (!sourcePluginId) return;
-	if (categoryForNotification(type, sourcePluginId) === "security" || CRITICAL_TYPES.has(type)) {
+	if (isReservedPluginNotificationType(type)) {
 		throw new DomainError("validation", "A plugin cannot emit a reserved notification type", {
 			code: "plugin.notification_type_reserved",
 			params: { type },
