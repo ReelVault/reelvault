@@ -98,3 +98,65 @@ test.each([
 		expect.objectContaining({ category: "validation", code }),
 	);
 });
+
+test("a plugin rule default of the wrong type is refused with the type-mismatch message and the rule key param", () => {
+	expect(() => pluginProfilePoliciesService.defineRule("bedtime", { key: "limit", type: "number", default: "ten" })).toThrow(
+		expect.objectContaining({
+			category: "validation",
+			code: "profile_policy.rule_invalid_default",
+			message: "Profile policy rule default does not match its type",
+			params: { key: "plugin.bedtime.limit" },
+		}),
+	);
+});
+
+test("a plugin rule default at the shared string and array bounds is accepted and one past them is refused with the own-validation message", () => {
+	const label = pluginProfilePoliciesService.defineRule("bedtime", { key: "label", type: "string", default: "x".repeat(200) });
+	expect(profilePolicyRuleRegistry.get(label.key)?.default).toBe("x".repeat(200));
+	label.unregister();
+
+	expect(() => pluginProfilePoliciesService.defineRule("bedtime", { key: "label", type: "string", default: "x".repeat(201) })).toThrow(
+		expect.objectContaining({
+			category: "validation",
+			code: "profile_policy.rule_invalid_default",
+			message: "Profile policy rule default does not pass its own validation",
+			params: { key: "plugin.bedtime.label" },
+		}),
+	);
+
+	const tags = pluginProfilePoliciesService.defineRule("bedtime", {
+		key: "tags",
+		type: "string_array",
+		default: Array.from({ length: 500 }, (_, index) => `item-${index}`),
+	});
+	expect(profilePolicyRuleRegistry.get(tags.key)?.default).toHaveLength(500);
+	tags.unregister();
+
+	expect(() =>
+		pluginProfilePoliciesService.defineRule("bedtime", {
+			key: "tags",
+			type: "string_array",
+			default: Array.from({ length: 501 }, (_, index) => `item-${index}`),
+		}),
+	).toThrow(
+		expect.objectContaining({
+			category: "validation",
+			code: "profile_policy.rule_invalid_default",
+			message: "Profile policy rule default does not pass its own validation",
+			params: { key: "plugin.bedtime.tags" },
+		}),
+	);
+});
+
+test("a plugin rule label and description are cut to the shared lengths", () => {
+	const { key } = pluginProfilePoliciesService.defineRule("bedtime", {
+		key: "curfew",
+		type: "boolean",
+		default: false,
+		label: "x".repeat(121),
+		description: "y".repeat(501),
+	});
+
+	expect(profilePolicyRuleRegistry.get(key)?.label).toBe("x".repeat(120));
+	expect(profilePolicyRuleRegistry.get(key)?.description).toBe("y".repeat(500));
+});

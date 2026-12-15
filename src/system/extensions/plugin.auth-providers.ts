@@ -1,13 +1,15 @@
-import type {
-	PluginAuthBeginInput,
-	PluginAuthBeginResult,
-	PluginAuthClaims,
-	PluginAuthCompleteInput,
-	PluginAuthCompleteResult,
-	PluginAuthInput,
-	PluginAuthMethod,
-	PluginAuthProvider,
-	PluginAuthResult,
+import { PLUGIN_AUTH_PROVIDER_MAX_FIELD_LENGTH } from "@reelvault/sdk/common";
+import {
+	type PluginAuthBeginInput,
+	type PluginAuthBeginResult,
+	type PluginAuthClaims,
+	type PluginAuthCompleteInput,
+	type PluginAuthCompleteResult,
+	type PluginAuthInput,
+	type PluginAuthMethod,
+	type PluginAuthProvider,
+	type PluginAuthResult,
+	validatePluginAuthProviderRegistration,
 } from "@reelvault/sdk/plugin";
 import { runWithoutPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { raceWithAbort, withTimeout } from "@/utils/async/promise.utils";
@@ -15,13 +17,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 
-/** Ids are used in URLs and as mapping namespaces, so they stay URL-safe and bounded. */
-const AUTH_PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const METHOD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
-const MAX_DISPLAY_NAME_LENGTH = 200;
-const MAX_FIELD_LENGTH = 512;
 const MAX_URL_LENGTH = 2048;
-const MAX_METHODS = 8;
 const MAX_RAW_CLAIM_KEYS = 16;
 const MAX_RAW_CLAIMS_LENGTH = 2048;
 const MAX_GROUPS = 32;
@@ -43,17 +39,8 @@ interface Registration {
 	methods: readonly PluginAuthMethod[];
 }
 
-interface CheckedProvider {
-	provider: PluginAuthProvider;
-	methods: readonly PluginAuthMethod[];
-}
-
-function invalid(code: string, message: string): DomainError {
-	return new DomainError("validation", message, { code });
-}
-
 function boundedText(value: unknown): string | undefined {
-	if (!isNonEmptyString(value) || value.trim().length > MAX_FIELD_LENGTH) return undefined;
+	if (!isNonEmptyString(value) || value.trim().length > PLUGIN_AUTH_PROVIDER_MAX_FIELD_LENGTH) return undefined;
 
 	return value.trim();
 }
@@ -78,89 +65,6 @@ function boundedTtl(value: unknown): number | undefined {
 }
 
 /**
- * Derives flow descriptors for providers that do not implement `getMethods`.
- * The derived ids are stable so older plugins keep a usable discovery response.
- */
-function checkedMethods(provider: PluginAuthProvider, hasPassword: boolean, hasInteractive: boolean): readonly PluginAuthMethod[] {
-	let candidates: unknown;
-	if (provider.getMethods) {
-		try {
-			candidates = provider.getMethods();
-		} catch {
-			throw invalid("plugin.auth_provider_methods_invalid", "Plugin auth provider methods could not be read");
-		}
-	} else {
-		const derived: PluginAuthMethod[] = [];
-		if (hasPassword) derived.push({ id: "password", displayName: "Password", type: "password" });
-		if (hasInteractive) derived.push({ id: "external", displayName: provider.displayName.trim(), type: "redirect" });
-		candidates = derived;
-	}
-
-	if (!Array.isArray(candidates) || candidates.length === 0 || candidates.length > MAX_METHODS) {
-		throw invalid("plugin.auth_provider_methods_invalid", "Plugin auth provider methods are invalid");
-	}
-
-	const seen = new Set<string>();
-	const methods = candidates.map((raw: unknown): PluginAuthMethod => {
-		if (!isRecord(raw)) throw invalid("plugin.auth_provider_methods_invalid", "Plugin auth provider method is invalid");
-
-		const id = boundedText(raw.id);
-		const displayName = boundedText(raw.displayName);
-		if (!id || id.length > 64 || !METHOD_ID_PATTERN.test(id) || !displayName || displayName.length > MAX_DISPLAY_NAME_LENGTH) {
-			throw invalid("plugin.auth_provider_methods_invalid", "Plugin auth provider method is invalid");
-		}
-		if (raw.type !== "password" && raw.type !== "redirect" && raw.type !== "device") {
-			throw invalid("plugin.auth_provider_methods_invalid", "Plugin auth provider method type is invalid");
-		}
-		// A method that advertises a flow the provider cannot serve would fail at
-		// login time; refuse the registration instead (fail closed at the boundary).
-		if (raw.type === "password" ? !hasPassword : !hasInteractive) {
-			throw invalid("plugin.auth_provider_methods_invalid", "Plugin auth provider method has no matching flow");
-		}
-		if (seen.has(id)) throw invalid("plugin.auth_provider_methods_invalid", "Plugin auth provider method id is duplicated");
-		seen.add(id);
-
-		return Object.freeze({ id, displayName, type: raw.type });
-	});
-
-	return Object.freeze(methods);
-}
-
-function checkedProvider(provider: PluginAuthProvider): CheckedProvider {
-	if (!isRecord(provider) || typeof provider.id !== "string" || !AUTH_PROVIDER_ID_PATTERN.test(provider.id)) {
-		throw invalid("plugin.auth_provider_id_invalid", "Plugin auth provider id is invalid");
-	}
-
-	if (!isNonEmptyString(provider.displayName) || provider.displayName.trim().length > MAX_DISPLAY_NAME_LENGTH) {
-		throw invalid("plugin.auth_provider_name_invalid", "Plugin auth provider display name is invalid");
-	}
-
-	if (provider.getMethods !== undefined && typeof provider.getMethods !== "function") {
-		throw invalid("plugin.auth_provider_methods_invalid", "Plugin auth provider getMethods is invalid");
-	}
-	if (provider.mapClaims !== undefined && typeof provider.mapClaims !== "function") {
-		throw invalid("plugin.auth_provider_claims_invalid", "Plugin auth provider mapClaims is invalid");
-	}
-
-	const hasPassword = typeof provider.authenticate === "function";
-	const hasBegin = typeof provider.begin === "function";
-	const hasComplete = typeof provider.complete === "function";
-	if (hasBegin !== hasComplete) {
-		throw invalid("plugin.auth_provider_flow_invalid", "Plugin auth provider begin/complete must be implemented together");
-	}
-
-	// Keeps the historical code for a provider with no usable flow at all.
-	if (!(hasPassword || hasBegin || hasComplete)) {
-		throw invalid("plugin.auth_provider_authenticate_invalid", "Plugin auth provider authenticate is missing");
-	}
-
-	const methods = checkedMethods(provider, hasPassword, hasBegin && hasComplete);
-	const frozen = Object.freeze({ ...provider, id: provider.id.trim(), displayName: provider.displayName.trim() });
-
-	return { provider: frozen, methods };
-}
-
-/**
  * The live external authentication slots contributed by plugins. Registration is
  * gated by the `authProvider` capability in the host factory — a high-trust,
  * admin-consented grant — and the bus owns the global id namespace, the public
@@ -174,7 +78,11 @@ class PluginAuthProviderBus {
 	private readonly providers = new Map<string, Registration>();
 
 	register(pluginId: string, provider: PluginAuthProvider): () => void {
-		const { provider: checked, methods } = checkedProvider(provider);
+		const validation = validatePluginAuthProviderRegistration(provider);
+		if (!validation.ok) {
+			throw new DomainError("validation", validation.refusal.message, { code: validation.refusal.code });
+		}
+		const { provider: checked, methods } = validation;
 		if (this.providers.has(checked.id)) {
 			throw new DomainError("conflict", `Plugin auth provider ${checked.id} is already registered`, {
 				code: "plugin.auth_provider_duplicate",
@@ -424,7 +332,7 @@ class PluginAuthProviderBus {
 		for (const [key, item] of entries) {
 			if (!key || key.length > 64) return undefined;
 			if (typeof item !== "string" && typeof item !== "number" && typeof item !== "boolean") return undefined;
-			if (typeof item === "string" && item.length > MAX_FIELD_LENGTH) return undefined;
+			if (typeof item === "string" && item.length > PLUGIN_AUTH_PROVIDER_MAX_FIELD_LENGTH) return undefined;
 
 			size += key.length + String(item).length;
 			if (size > MAX_RAW_CLAIMS_LENGTH) return undefined;

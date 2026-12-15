@@ -65,6 +65,16 @@ function failureCode(register: () => void): string | undefined {
 	return undefined;
 }
 
+function registrationFailure(register: () => void): DomainError | undefined {
+	try {
+		register();
+	} catch (error) {
+		return error instanceof DomainError ? error : undefined;
+	}
+
+	return undefined;
+}
+
 afterEach(() => {
 	pluginAuthProviderBus.offPlugin(PLUGIN_A);
 	pluginAuthProviderBus.offPlugin(PLUGIN_B);
@@ -155,6 +165,94 @@ describe("plugin auth provider registration", () => {
 
 		pluginAuthProviderBus.offPlugin(PLUGIN_A);
 		expect(pluginAuthProviderBus.list()).toEqual([{ pluginId: PLUGIN_B, id: "saml", displayName: "Interactive", methods: DEVICES }]);
+	});
+});
+
+describe("plugin auth provider shared bounds", () => {
+	test("accepts ids, names and methods at the shared bounds and refuses one past them with the refusal message", () => {
+		const eightMethods: PluginAuthMethod[] = Array.from({ length: 8 }, (_, index) => ({
+			id: index === 0 ? "m".repeat(64) : `m${index}`,
+			displayName: index === 0 ? "x".repeat(200) : `Method ${index}`,
+			type: "password",
+		}));
+		pluginAuthProviderBus.register(PLUGIN_A, {
+			id: "a".repeat(128),
+			displayName: "x".repeat(200),
+			authenticate: accept,
+			getMethods: () => eightMethods,
+		});
+		expect(pluginAuthProviderBus.get("a".repeat(128))?.methods).toHaveLength(8);
+
+		expect(registrationFailure(() => pluginAuthProviderBus.register(PLUGIN_A, passwordProvider("a".repeat(129), accept)))).toMatchObject({
+			category: "validation",
+			code: "plugin.auth_provider_id_invalid",
+			message: "Plugin auth provider id is invalid",
+		});
+		expect(
+			registrationFailure(() => pluginAuthProviderBus.register(PLUGIN_A, passwordProvider("long-name", accept, "x".repeat(201)))),
+		).toMatchObject({
+			category: "validation",
+			code: "plugin.auth_provider_name_invalid",
+			message: "Plugin auth provider display name is invalid",
+		});
+		expect(
+			registrationFailure(() =>
+				pluginAuthProviderBus.register(PLUGIN_A, {
+					id: "nine-methods",
+					displayName: "Nine",
+					authenticate: accept,
+					getMethods: () => [...eightMethods, { id: "m9", displayName: "Method 9", type: "password" }],
+				}),
+			),
+		).toMatchObject({
+			category: "validation",
+			code: "plugin.auth_provider_methods_invalid",
+			message: "Plugin auth provider methods are invalid",
+		});
+		expect(
+			registrationFailure(() =>
+				pluginAuthProviderBus.register(PLUGIN_A, {
+					id: "long-method-id",
+					displayName: "Long",
+					authenticate: accept,
+					getMethods: () => [{ id: "m".repeat(65), displayName: "Long", type: "password" }],
+				}),
+			),
+		).toMatchObject({
+			category: "validation",
+			code: "plugin.auth_provider_methods_invalid",
+			message: "Plugin auth provider method is invalid",
+		});
+		expect(
+			registrationFailure(() =>
+				pluginAuthProviderBus.register(PLUGIN_A, {
+					id: "long-method-name",
+					displayName: "Long",
+					authenticate: accept,
+					getMethods: () => [{ id: "ok", displayName: "x".repeat(513), type: "password" }],
+				}),
+			),
+		).toMatchObject({
+			category: "validation",
+			code: "plugin.auth_provider_methods_invalid",
+			message: "Plugin auth provider method is invalid",
+		});
+	});
+
+	test("accepts a 512-character external id and treats a 513-character one as a non-match", async () => {
+		pluginAuthProviderBus.register(
+			PLUGIN_A,
+			passwordProvider("bounded-id", async () => ({ externalId: "e".repeat(512) })),
+		);
+		pluginAuthProviderBus.register(
+			PLUGIN_B,
+			passwordProvider("overlong-id", async () => ({ externalId: "e".repeat(513) })),
+		);
+
+		await expect(pluginAuthProviderBus.authenticate("bounded-id", { username: "alice", password: "pw" }, 1000)).resolves.toEqual({
+			externalId: "e".repeat(512),
+		});
+		await expect(pluginAuthProviderBus.authenticate("overlong-id", { username: "alice", password: "pw" }, 1000)).resolves.toBeNull();
 	});
 });
 

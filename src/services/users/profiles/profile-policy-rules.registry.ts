@@ -1,4 +1,12 @@
-import type { ProfilePolicyRuleDefinition, ProfilePolicyRuleValue } from "@reelvault/sdk/common";
+import {
+	PLUGIN_PROFILE_POLICY_RULE_MAX_ARRAY_ITEMS,
+	PLUGIN_PROFILE_POLICY_RULE_MAX_DESCRIPTION_LENGTH,
+	PLUGIN_PROFILE_POLICY_RULE_MAX_LABEL_LENGTH,
+	PLUGIN_PROFILE_POLICY_RULE_MAX_STRING_LENGTH,
+	type ProfilePolicyRuleDefinition,
+	type ProfilePolicyRuleValue,
+} from "@reelvault/sdk/common";
+import { validatePluginProfilePolicyRuleDefault } from "@reelvault/sdk/plugin";
 import { CORE_POLICY_RULE_KEYS } from "@/config/profile-policy-rules.config";
 import { createValueCodecs } from "@/config/value-codecs.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -24,8 +32,6 @@ export interface PolicyRuleDefinition<T extends ProfilePolicyRuleValue = Profile
 
 export type PolicyRuleInput<T extends ProfilePolicyRuleValue = ProfilePolicyRuleValue> = Omit<PolicyRuleDefinition<T>, "source">;
 
-const MAX_STRING_LENGTH = 200;
-const MAX_ARRAY_ITEMS = 500;
 const codecs = createValueCodecs();
 const booleanCodec = codecs.boolean();
 
@@ -54,7 +60,10 @@ export const policyRule = {
 	},
 
 	string(key: string, defaultValue: string, extra: { maxLength?: number; dependsOn?: string } = {}): PolicyRuleInput<string> {
-		const maxLength = Math.min(extra.maxLength ?? MAX_STRING_LENGTH, MAX_STRING_LENGTH);
+		const maxLength = Math.min(
+			extra.maxLength ?? PLUGIN_PROFILE_POLICY_RULE_MAX_STRING_LENGTH,
+			PLUGIN_PROFILE_POLICY_RULE_MAX_STRING_LENGTH,
+		);
 
 		return {
 			key,
@@ -82,8 +91,11 @@ export const policyRule = {
 		defaultValue: readonly string[],
 		extra: { maxItems?: number; maxItemLength?: number; options?: readonly string[]; dependsOn?: string } = {},
 	): PolicyRuleInput<string[]> {
-		const maxItems = Math.min(extra.maxItems ?? MAX_ARRAY_ITEMS, MAX_ARRAY_ITEMS);
-		const maxItemLength = Math.min(extra.maxItemLength ?? MAX_STRING_LENGTH, MAX_STRING_LENGTH);
+		const maxItems = Math.min(extra.maxItems ?? PLUGIN_PROFILE_POLICY_RULE_MAX_ARRAY_ITEMS, PLUGIN_PROFILE_POLICY_RULE_MAX_ARRAY_ITEMS);
+		const maxItemLength = Math.min(
+			extra.maxItemLength ?? PLUGIN_PROFILE_POLICY_RULE_MAX_STRING_LENGTH,
+			PLUGIN_PROFILE_POLICY_RULE_MAX_STRING_LENGTH,
+		);
 
 		return {
 			key,
@@ -125,15 +137,21 @@ export function ruleFromPluginInput(
 		description?: string | undefined;
 	},
 ): PolicyRuleInput {
-	const text = {
-		...(input.label ? { label: input.label.slice(0, 120) } : {}),
-		...(input.description ? { description: input.description.slice(0, 500) } : {}),
-	};
+	const text: { label?: string | undefined; description?: string | undefined } = {};
+	if (input.label) text.label = input.label.slice(0, PLUGIN_PROFILE_POLICY_RULE_MAX_LABEL_LENGTH);
+	if (input.description) text.description = input.description.slice(0, PLUGIN_PROFILE_POLICY_RULE_MAX_DESCRIPTION_LENGTH);
 
 	return { ...typedRuleFromPluginInput(fullKey, input), ...text };
 }
 
 function typedRuleFromPluginInput(fullKey: string, input: Parameters<typeof ruleFromPluginInput>[1]): PolicyRuleInput {
+	// The shared validator owns both default gates (type match, then the rule's
+	// own bounds) with the production codes and messages; the registry still
+	// runs the built validator closure at registration as its own gate. The
+	// type guards below only narrow the value for the builders.
+	const refusal = validatePluginProfilePolicyRuleDefault({ ...input, key: fullKey });
+	if (refusal !== null) throw invalidRule(refusal.code, refusal.message, fullKey);
+
 	const extra = input.dependsOn ? { dependsOn: input.dependsOn } : {};
 	const mismatch = () => invalidRule("profile_policy.rule_invalid_default", "Profile policy rule default does not match its type", fullKey);
 	switch (input.type) {
