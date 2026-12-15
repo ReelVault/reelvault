@@ -1,13 +1,7 @@
 import { expect, test } from "bun:test";
 import { apiRouter } from "@/api/routes/api.routes";
 import type { RequestParts } from "./api-1-6.utils";
-import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
-import { ADMIN_REWRITES } from "./api-1-6-admin.definitions";
-import { CONTENT_REWRITES } from "./api-1-6-content.definitions";
-import { EXT_REWRITES } from "./api-1-6-ext.definitions";
-import { ME_REWRITES } from "./api-1-6-me.definitions";
-import { SYSTEM_REWRITES } from "./api-1-6-system.definitions";
-import { TITLE_REWRITES } from "./api-1-6-title.definitions";
+import { API_1_6_REWRITES } from "./api-1-6-routes.definitions";
 
 interface Route {
 	method: string;
@@ -58,16 +52,7 @@ function partsOf(cookie: string): RequestParts {
 	};
 }
 
-const rewrites = [
-	...ACCOUNT_REWRITES,
-	...CONTENT_REWRITES,
-	...TITLE_REWRITES,
-	...ADMIN_REWRITES,
-	...ME_REWRITES,
-	...SYSTEM_REWRITES,
-	...EXT_REWRITES,
-	...EXT_REWRITES,
-];
+const rewrites = API_1_6_REWRITES;
 
 test("every 1.6 route that is rewritten lands on a route the 1.7 router has", () => {
 	const missing: string[] = [];

@@ -3,6 +3,7 @@ import { logger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { OuterBodyRequiredError } from "./api-1-6.errors";
 import type { BodyTransform } from "./api-1-6-body.utils";
+import type { LegacyResponseSet, LegacyRouteOptions } from "./api-1-6-route.types";
 
 /**
  * Backward compatibility for clients that still speak the 1.6 API (the mobile and TV app, and a web page, until
@@ -56,13 +57,15 @@ export interface Composed {
 	method: LegacyMethod;
 	/** The 1.6 path, relative to `/v1`. */
 	from: string;
+	/** Extra Elysia registration options; absent for the plain table defaults. */
+	route?: LegacyRouteOptions | undefined;
 	/**
 	 * The run reads the caller's body from the request itself (`request.formData()`) and never `parts.body`,
 	 * so the routes skip their outer body read for it: in Bun a second body read throws, so reading first
 	 * would break the run (and copy the upload for nothing).
 	 */
 	readsBodyFromRequest?: boolean | undefined;
-	run: (request: Request, parts: RequestParts, dispatch: Dispatch) => Promise<Response>;
+	run: (request: Request, parts: RequestParts, dispatch: Dispatch, set: LegacyResponseSet) => Promise<Response>;
 }
 
 export interface Rewrite {
