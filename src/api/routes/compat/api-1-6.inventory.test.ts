@@ -45,3 +45,30 @@ test("the 1.7 server still answers every route the 1.6.1 server answered", () =>
 
 	expect(unanswered).toEqual([]);
 });
+
+test("every compat rewrite answers a route the 1.6.1 server answered", () => {
+	const inventory = new Set(API_1_6_ROUTES);
+	const orphans: string[] = [];
+	for (const rewrite of API_1_6_REWRITES) {
+		if (!inventory.has(`${rewrite.method} ${shapeOf(rewrite.from)}`)) {
+			orphans.push(`${rewrite.method} ${rewrite.from}`);
+		}
+	}
+
+	expect(orphans).toEqual([]);
+});
+
+test("no two compat rewrites answer the same 1.6 route", () => {
+	const seen = new Set<string>();
+	const duplicates: string[] = [];
+	for (const rewrite of API_1_6_REWRITES) {
+		const key = `${rewrite.method} ${shapeOf(rewrite.from)}`;
+		if (seen.has(key)) {
+			duplicates.push(key);
+		} else {
+			seen.add(key);
+		}
+	}
+
+	expect(duplicates).toEqual([]);
+});
