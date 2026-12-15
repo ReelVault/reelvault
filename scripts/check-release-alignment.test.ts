@@ -12,7 +12,10 @@ afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-/** The version constants as the server ships them: the contract is derived from the package version. */
+/**
+ * Stands in for the shipped version constants, which re-export the SDK's contract literal:
+ * what the gate reads is the exported value, so the fixture derives it from its package version.
+ */
 const DERIVED_CONSTANTS = `import pkg from "../../package.json";
 
 export const SERVER_VERSION: string = pkg.version;

@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { API_CONTRACT_VERSION } from "@/config/version.constants";
 import { healthService } from "@/services/server/health.service";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { serverRoutes } from "./server.routes";
@@ -36,7 +35,8 @@ test("the server core is frozen and capabilities join it only on include", async
 		const included = await (await app.handle(new Request("http://localhost/server?include=capabilities"))).json();
 
 		expect(Object.keys(core).toSorted()).toEqual(["apiContractVersion", "minWebVersion", "status", "version"]);
-		expect(core.apiContractVersion).toBe(API_CONTRACT_VERSION);
+		// The current contract is the SDK's 1.7.0 literal, even though the server package is still 1.6.1 pre-release.
+		expect(core.apiContractVersion).toBe("1.7.0");
 		// Compat serves 1.6 pages, so the server demands nothing newer than the 1.6 contract.
 		expect(core.minWebVersion).toBe("1.6.0");
 		expect(included.capabilities).toEqual({ trickplay: true, downloads: true, cast: false, discovery: false });

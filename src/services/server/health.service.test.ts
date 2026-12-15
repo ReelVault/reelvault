@@ -118,6 +118,7 @@ test("the health check reports the oldest contract the server still answers, so 
 
 	try {
 		expect((await healthService.checkReady()).apiContractVersion).toBe("1.6.0");
+		expect((await healthService.check({ fresh: true })).apiContractVersion).toBe("1.6.0");
 	} finally {
 		ping.restore();
 	}

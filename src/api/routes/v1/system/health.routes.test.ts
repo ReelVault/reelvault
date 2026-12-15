@@ -46,10 +46,12 @@ test("live answers while the database is down, because it probes nothing", async
 
 test("ready is 200 while the database answers", async () => {
 	const res = await app.handle(new Request("http://localhost/v1/health/ready"));
-	const body = (await res.json()) as { status: string; subsystems: Array<{ name: string; status: string }> };
+	const body = (await res.json()) as { status: string; apiContractVersion: string; subsystems: Array<{ name: string; status: string }> };
 
 	expect(res.status).toBe(200);
 	expect(body.status).toBe("ok");
+	// Readiness reports the oldest contract still answered, not the current 1.7.0 contract of `GET /server`.
+	expect(body.apiContractVersion).toBe("1.6.0");
 	expect(body.subsystems).toEqual([{ name: "database", status: "healthy" }]);
 });
 
