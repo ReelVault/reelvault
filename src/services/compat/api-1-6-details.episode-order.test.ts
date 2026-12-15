@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
-import { insertEpisodes, insertMetadata, insertProfiles, insertSeasons, insertUsers } from "../../../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { getDetailsView } from "./details.reader";
+import { insertEpisodes, insertMetadata, insertProfiles, insertSeasons, insertUsers } from "../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { readLegacyDetailsView } from "./api-1-6-details.reader";
 
 const db = useTestDatabase();
 
@@ -26,7 +26,7 @@ beforeEach(async () => {
 
 describe("metadata details episode list order", () => {
 	test("uses season and episode order without a stored preference", async () => {
-		const view = await getDetailsView("meta-series", "profile-1");
+		const view = await readLegacyDetailsView("meta-series", "profile-1");
 
 		expect(view.seasons[0]?.episodes.map((episode) => episode.id)).toEqual(["ep-1", "ep-2"]);
 	});
@@ -38,7 +38,7 @@ describe("metadata details episode list order", () => {
 			ordering: { mode: "absolute", episodeIds: [] },
 		});
 
-		const view = await getDetailsView("meta-series", "profile-1");
+		const view = await readLegacyDetailsView("meta-series", "profile-1");
 
 		expect(view.seasons[0]?.episodes.map((episode) => episode.id)).toEqual(["ep-2", "ep-1"]);
 	});
@@ -50,7 +50,7 @@ describe("metadata details episode list order", () => {
 			ordering: { mode: "manual", episodeIds: ["ep-2", "ep-1"] },
 		});
 
-		const view = await getDetailsView("meta-series", "profile-1");
+		const view = await readLegacyDetailsView("meta-series", "profile-1");
 
 		expect(view.seasons[0]?.episodes.map((episode) => episode.id)).toEqual(["ep-2", "ep-1"]);
 	});

@@ -64,7 +64,7 @@ const { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest 
 const { findDownloadSource } = await import("@/modules/downloads/download.runner");
 const { assertMediaFileAllowedForProfile } = await import("@/services/users/ratings/content-rating.service");
 const { watchedHistoryService } = await import("@/services/users/history/watched-history.service");
-const { getDetailsView } = await import("@/services/catalog/metadata/records/details.reader");
+const { getApi16DetailsView } = await import("@/services/compat/api-1-6-details.reader");
 const { readCatalogFilterValues } = await import("@/repositories/catalog/catalog-filter-options.reader");
 const { pluginStorageService } = await import("@/plugins/capabilities/plugin.storage");
 const { workerJobRepository } = await import("@/repositories/workers/worker-jobs/worker-jobs.repository");
@@ -131,7 +131,7 @@ const SYNC_WATCHED_HISTORY_CASE = "watchedHistoryService.sync (record play)";
 /** Dedicated seeded files for the narrow-read cases; the sync case writes, so it runs last. */
 const ALLOWED_MEDIA_FILE_ID = "mf-meta-0000304";
 const SYNC_HISTORY_FILE_ID = "mf-meta-0000303";
-const DETAILS_VIEW_CASE = "getDetailsView (series, profile sections)";
+const DETAILS_VIEW_CASE = "getApi16DetailsView (series, profile sections)";
 const PLUGIN_STORAGE_SET_CASE = "pluginStorageService.set (quota, warm byte totals)";
 const PLUGIN_STORAGE_UPDATE_CASE = "pluginStorageService.update (quota, warm byte totals)";
 /** Dedicated plugin for the storage cases; their writes run last and touch no seeded rows. */
@@ -817,7 +817,7 @@ function detailsViewCases(): OperationCase[] {
 			// bundle statement (seasons/episodes/files/progress/watched).
 			name: DETAILS_VIEW_CASE,
 			target: 4,
-			run: () => getDetailsView("show-0", PROFILE_ID),
+			run: () => getApi16DetailsView("show-0", PROFILE_ID),
 		},
 	];
 }

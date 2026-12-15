@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { parseImageTypes } from "./catalog-reads.reader";
+import { insertMetadata } from "../../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
+import { getById, parseImageTypes } from "./catalog-reads.reader";
+
+const db = useTestDatabase();
 
 describe("parseImageTypes", () => {
 	test("an absent imageTypes value returns undefined", () => {
@@ -40,5 +44,25 @@ describe("parseImageTypes", () => {
 				params: { imageType: "Poster" },
 			}),
 		);
+	});
+});
+
+describe("getById", () => {
+	test("the current title read returns the title row without the legacy details-view composite", async () => {
+		await insertMetadata(db.client(), {
+			id: "meta-reader",
+			stableKey: "movie:meta-reader",
+			title: "Current Title",
+			type: "movie",
+			releaseDate: "2026-01-01",
+		});
+
+		const row = await getById("meta-reader");
+
+		expect(row.id).toBe("meta-reader");
+		expect(row.title).toBe("Current Title");
+		expect(Object.hasOwn(row, "specialsCount")).toBe(false);
+		expect(Object.hasOwn(row, "userState")).toBe(false);
+		expect(Object.hasOwn(row, "smartPlay")).toBe(false);
 	});
 });

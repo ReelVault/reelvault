@@ -1,16 +1,17 @@
-import type { MetadataDetailsViewQuery } from "@reelvault/sdk/compat";
 import Elysia, { t } from "elysia";
 import { markCompatSessionReuse, peekResolvedSession } from "@/api/middleware/auth/auth.middleware";
 import { markCompatRateLimitReuse } from "@/api/middleware/http/rate-limit.middleware";
 import { FieldsSchema } from "@/api/schemas/common/common.schema";
 import { withEtagResponse } from "@/api/utils/etag.utils";
-import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
-import type { ResolvedSession } from "@/services/auth/sessions/session-resolver.service";
-import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
-import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import {
+	type DetailsViewCaller,
+	detailsViewCallerFromMe,
+	detailsViewCallerFromResolvedSession,
+	getApi16DetailsView,
+} from "@/services/compat/api-1-6-details.reader";
+import { API_1_6_DETAILS_VIEW_SECTIONS, type Api16DetailsViewQuery } from "@/services/compat/api-1-6-details.schema";
 import { assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
-import { isRecord } from "@/utils/types/type.utils";
 import { OuterBodyRequiredError } from "./api-1-6.errors";
 import {
 	type Composed,
@@ -35,8 +36,7 @@ import { ME_REWRITES } from "./api-1-6-me.definitions";
 import { SYSTEM_REWRITES } from "./api-1-6-system.definitions";
 import { TITLE_REWRITES } from "./api-1-6-title.definitions";
 
-const DETAILS_VIEW_SECTIONS = ["similar", "collection", "mediaFiles", "seasons", "smartPlay", "userState"] as const;
-const DETAILS_VIEW_SECTION_NAMES: ReadonlySet<string> = new Set(DETAILS_VIEW_SECTIONS);
+const DETAILS_VIEW_SECTION_NAMES: ReadonlySet<string> = new Set(API_1_6_DETAILS_VIEW_SECTIONS);
 // `include` stays a plain string (or strings) here: the section names are checked in the handler
 // with `parseMetadataIncludes`, so an unknown name answers `validation.invalid_include` like the
 // title routes, not a schema `validation.invalid_request`.
@@ -51,97 +51,6 @@ const LegacyDetailsViewQuerySchema = t.Composite([
 		),
 	}),
 ]);
-
-interface DetailsViewCaller {
-	profileId: string | undefined;
-	userId: string | undefined;
-	actionContext: ResourceActionContext;
-}
-
-/**
- * The caller's facts for the details view, read off the `/me` answer the same way the title route derived them from
- * the resolved session: the profile and user ids, and the action context (role, profile presence, live capabilities).
- */
-function callerFromMe(meBody: Record<string, unknown>): DetailsViewCaller {
-	const profile = isRecord(meBody.profile) ? meBody.profile : undefined;
-	const profileId = profile !== undefined && typeof profile.id === "string" ? profile.id : undefined;
-	const user = isRecord(meBody.user) ? meBody.user : undefined;
-	const userId = user !== undefined && typeof user.id === "string" ? user.id : undefined;
-
-	return detailsViewCaller(user, userId, profileId);
-}
-
-/**
- * The same caller facts read off the already-resolved verdict instead of a `/me` round trip:
- * `peekResolvedSession` returns the very user/profile objects the `/me` handler serializes
- * (the derive resolved them), so ids and role match `callerFromMe` exactly. What this skips
- * never fed the caller facts — `getMe`'s policy resolution, serialization and response
- * validation — so a `/me`-only failure no longer short-circuits the details view (the one
- * disclosed divergence of this fast path).
- */
-function callerFromResolvedSession(resolved: ResolvedSession): DetailsViewCaller {
-	return detailsViewCaller(resolved.user ?? undefined, resolved.user?.id, resolved.profile?.id);
-}
-
-function detailsViewCaller(
-	user: { role?: unknown } | undefined,
-	userId: string | undefined,
-	profileId: string | undefined,
-): DetailsViewCaller {
-	const actionContext = toResourceActionContext(
-		user === undefined ? undefined : { role: user.role === "admin" ? ("admin" as const) : ("user" as const) },
-		profileId === undefined ? undefined : { id: profileId },
-		serverCapabilitiesService.get(),
-	);
-
-	return { profileId, userId, actionContext };
-}
-
-type LegacyActionDecision = { allowed: true } | { allowed: false; reason: string; params?: Record<string, string | number> };
-
-function legacyActionParams(value: unknown): Record<string, string | number> | undefined {
-	if (!isRecord(value)) return undefined;
-	const params: Record<string, string | number> = {};
-	for (const [key, entry] of Object.entries(value)) {
-		if (typeof entry === "string" || typeof entry === "number") params[key] = entry;
-	}
-
-	return Object.keys(params).length === 0 ? undefined : params;
-}
-
-function legacyActionDecision(value: unknown): LegacyActionDecision | undefined {
-	if (!isRecord(value)) return undefined;
-	if (value.allowed === true) return { allowed: true };
-	if (typeof value.code !== "string") return undefined;
-	const params = legacyActionParams(value.params);
-
-	return { allowed: false, reason: value.code, ...(params === undefined ? {} : { params }) };
-}
-
-function legacyResourceActions(value: unknown): Record<string, LegacyActionDecision> | undefined {
-	if (!isRecord(value)) return undefined;
-	const actions: Record<string, LegacyActionDecision> = {};
-	for (const [name, decision] of Object.entries(value)) {
-		const mapped = legacyActionDecision(decision);
-		if (mapped !== undefined) actions[name] = mapped;
-	}
-
-	return actions;
-}
-
-/** Maps the 1.7 details bundle onto the 1.6 wire names — `inWatchlist` for the default list and `reason` for refused actions. */
-function legacyDetailsView(view: Awaited<ReturnType<typeof metadataService.getDetailsView>>): Record<string, unknown> {
-	const result: Record<string, unknown> = { ...view };
-	const state = "userState" in view ? view.userState : undefined;
-	if (isRecord(state)) {
-		const { inDefaultList, ...rest } = state;
-		result.userState = { ...rest, inWatchlist: inDefaultList };
-	}
-	const actions = "actions" in view ? legacyResourceActions(view.actions) : undefined;
-	if (actions !== undefined) result.actions = actions;
-
-	return result;
-}
 
 interface OuterParts {
 	source: LazyRequestParts;
@@ -234,9 +143,9 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 		async ({ params, query, request, set }) => {
 			reportUse("GET /v1/metadata/:metadataId/details-view");
 			const included = parseMetadataIncludes(query.include, DETAILS_VIEW_SECTION_NAMES);
-			const detailsQuery: MetadataDetailsViewQuery = {
+			const detailsQuery: Api16DetailsViewQuery = {
 				fields: query.fields,
-				include: query.include === undefined ? undefined : DETAILS_VIEW_SECTIONS.filter((section) => included.has(section)),
+				include: query.include === undefined ? undefined : API_1_6_DETAILS_VIEW_SECTIONS.filter((section) => included.has(section)),
 			};
 			const dispatchInner = innerDispatchFor(request);
 			// A signed-in verdict the outer derive already resolved answers the caller without a
@@ -245,11 +154,11 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 			const peeked = peekResolvedSession(request);
 			let caller: DetailsViewCaller;
 			if (peeked?.user !== null && peeked?.user !== undefined) {
-				caller = callerFromResolvedSession(peeked);
+				caller = detailsViewCallerFromResolvedSession(peeked);
 			} else {
 				const me = await dispatchInner(targetRequest(request, { method: "GET", path: "/me" }, NO_BYTES, { parseAnswer: true }));
 				if (!me.ok) return withDeprecation(me);
-				caller = callerFromMe(await jsonOf(me));
+				caller = detailsViewCallerFromMe(await jsonOf(me));
 			}
 			// The caller's actions come from the details bundle itself: its media files are exactly the rows the dropped
 			// title dispatch counted (`metadataId` filter, `isEnabled` revived boolean).
@@ -259,7 +168,7 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 				const answer = await withEtagResponse(
 					request,
 					set,
-					async () => legacyDetailsView(await metadataService.getDetailsView(params.metadataId, profileId, actionContext, detailsQuery)),
+					async () => await getApi16DetailsView(params.metadataId, profileId, actionContext, detailsQuery),
 					{ profileId },
 				);
 

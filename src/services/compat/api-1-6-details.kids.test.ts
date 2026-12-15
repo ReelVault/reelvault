@@ -1,10 +1,10 @@
 // awaits: sequential-file — the details reads use the catalog rows written during setup
 import { afterEach, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { clearPolicyState, seedRatedTitles } from "../../../../../tests/helpers/kids-policy.fixture";
-import { insertGenres } from "../../../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { getDetailsView } from "./details.reader";
+import { clearPolicyState, seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
+import { insertGenres } from "../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { readLegacyDetailsView } from "./api-1-6-details.reader";
 
 const db = useTestDatabase();
 
@@ -15,11 +15,11 @@ afterEach(() => {
 test("details hides a title above the kids ceiling while the adult view keeps it", async () => {
 	await seedRatedTitles(db.client());
 
-	await expect(getDetailsView("movie-r", "profile-kids", undefined, { include: [] })).rejects.toMatchObject({
+	await expect(readLegacyDetailsView("movie-r", "profile-kids", undefined, { include: [] })).rejects.toMatchObject({
 		category: "not_found",
 		code: "entity.not_found",
 	});
-	const adult = await getDetailsView("movie-r", "profile-adult", undefined, { include: [] });
+	const adult = await readLegacyDetailsView("movie-r", "profile-adult", undefined, { include: [] });
 
 	expect(adult.metadata.id).toBe("movie-r");
 });
@@ -28,18 +28,18 @@ test("requesting the rating field cannot resurrect an excluded details title", a
 	await seedRatedTitles(db.client());
 
 	await expect(
-		getDetailsView("movie-r", "profile-kids", undefined, { include: [], fields: "id,title,contentRating" }),
+		readLegacyDetailsView("movie-r", "profile-kids", undefined, { include: [], fields: "id,title,contentRating" }),
 	).rejects.toMatchObject({ category: "not_found", code: "entity.not_found" });
 });
 
 test("an explicit ceiling on a non-kids profile hides the same details title", async () => {
 	await seedRatedTitles(db.client());
 
-	await expect(getDetailsView("movie-r", "profile-capped", undefined, { include: [] })).rejects.toMatchObject({
+	await expect(readLegacyDetailsView("movie-r", "profile-capped", undefined, { include: [] })).rejects.toMatchObject({
 		category: "not_found",
 		code: "entity.not_found",
 	});
-	const adult = await getDetailsView("movie-r", "profile-adult", undefined, { include: [] });
+	const adult = await readLegacyDetailsView("movie-r", "profile-adult", undefined, { include: [] });
 
 	expect(adult.metadata.id).toBe("movie-r");
 });
@@ -53,10 +53,10 @@ test("the similar section of an allowed title excludes titles above the ceiling"
 		{ metadataId: "movie-r", genreId: "genre-1" },
 	]);
 
-	const kids = await getDetailsView("movie-g", "profile-kids", undefined, { include: ["similar"] });
-	const adult = await getDetailsView("movie-g", "profile-adult", undefined, { include: ["similar"] });
+	const kids = await readLegacyDetailsView("movie-g", "profile-kids", undefined, { include: ["similar"] });
+	const adult = await readLegacyDetailsView("movie-g", "profile-adult", undefined, { include: ["similar"] });
 
-	type DetailsView = Awaited<ReturnType<typeof getDetailsView>>;
+	type DetailsView = Awaited<ReturnType<typeof readLegacyDetailsView>>;
 	const similarOf = (view: DetailsView): string[] => {
 		if (!("similar" in view && Array.isArray(view.similar))) return [];
 

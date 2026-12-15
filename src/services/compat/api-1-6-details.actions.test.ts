@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
-import { seedTitle } from "../../../../../tests/helpers/media.fixture";
-import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { getDetailsView } from "./details.reader";
+import { seedTitle } from "../../../tests/helpers/media.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { readLegacyDetailsView } from "./api-1-6-details.reader";
 
 const db = useTestDatabase();
 
@@ -14,7 +14,7 @@ test("attaches title actions while keeping the details view fields", async () =>
 		{ trickplay: false, downloads: true, cast: false, discovery: false },
 	);
 
-	const view = await getDetailsView("meta-1", "profile-1", context);
+	const view = await readLegacyDetailsView("meta-1", "profile-1", context);
 
 	expect(view.actions).toEqual({
 		play: { allowed: true },

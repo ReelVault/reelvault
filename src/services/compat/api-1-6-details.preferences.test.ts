@@ -1,9 +1,9 @@
 import { beforeEach, expect, test } from "bun:test";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
-import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
-import { insertEpisodes, insertMetadata, insertProfiles, insertSeasons, insertUsers } from "../../../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { getDetailsView } from "./details.reader";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { insertEpisodes, insertMetadata, insertProfiles, insertSeasons, insertUsers } from "../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { readLegacyDetailsView } from "./api-1-6-details.reader";
 
 const db = useTestDatabase();
 
@@ -50,7 +50,7 @@ test("applies all stored smart-play preferences from one read in the details vie
 		return original(input);
 	});
 	try {
-		const view = await getDetailsView("meta-series", "profile-1");
+		const view = await readLegacyDetailsView("meta-series", "profile-1");
 
 		expect(calls).toBe(1);
 		expect(view.metadata.title).toBe("Series");

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Value } from "@sinclair/typebox/value";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
@@ -10,6 +11,7 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { adminService } from "@/services/admin/admin.service";
 import { authService } from "@/services/auth/auth.service";
+import { Api16DetailsViewResponseSchema } from "@/services/compat/api-1-6-details.schema";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
 import { logger } from "@/utils/logging/logger.utils";
@@ -383,6 +385,132 @@ test("the 1.6 details view refuses an unknown include name", async () => {
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
+});
+
+const SHAPE_MOVIE_BODY = {
+	metadata: {
+		id: "shape-movie",
+		stableKey: "movie:shape",
+		primaryProviderId: null,
+		title: "Shape",
+		sortTitle: null,
+		titleKey: "shape",
+		sortTitleKey: "shape",
+		numberingMode: null,
+		originalTitle: null,
+		overview: null,
+		tagline: null,
+		contentRating: null,
+		type: "movie",
+		status: null,
+		releaseDate: "2020-01-01",
+		originCountry: null,
+		budget: null,
+		revenue: null,
+		popularity: 0,
+		matchScore: null,
+		hasMissingTranslation: false,
+		hasPoster: false,
+		ratingValue: null,
+		latestMediaCreatedAt: null,
+		runtimeSeconds: null,
+		castOrder: 9999,
+		createdAt: "2025-01-02T03:04:05.000Z",
+		updatedAt: "2025-01-02T03:04:05.000Z",
+		collections: [],
+		companies: [],
+		genres: [],
+		keywords: [],
+		cast: [],
+		crew: [],
+		images: [],
+		rating: { avgScore: 0, scores: [] },
+		providers: [],
+		lockedFields: [],
+		newContent: null,
+	},
+	mediaFiles: [
+		{
+			id: "shape-file",
+			libraryId: "lib-shape",
+			metadataId: "shape-movie",
+			movieId: "shape-movie-row",
+			episodeId: null,
+			filePath: "/movies/shape.mkv",
+			fileName: "shape.mkv",
+			formatName: null,
+			duration: null,
+			size: null,
+			sourceMtimeMs: null,
+			bitRate: null,
+			source: null,
+			edition: null,
+			qualityTag: null,
+			isDefault: false,
+			isEnabled: true,
+			createdAt: "2025-01-02T03:04:05.000Z",
+			updatedAt: "2025-01-02T03:04:05.000Z",
+		},
+	],
+	seasons: [],
+	userState: {
+		rating: null,
+		isWatched: false,
+		progress: {
+			status: "unwatched",
+			progress: null,
+			fileProgress: {},
+			completedEpisodes: 0,
+			totalEpisodes: 0,
+			episodes: {},
+		},
+		inWatchlist: false,
+	},
+	smartPlay: { type: "new", mediaFileId: "shape-file", seriesTitle: "Shape", year: 2020 },
+	specialsCount: 0,
+	actions: {
+		play: { allowed: true },
+		download: { allowed: true },
+		edit: { allowed: false, reason: "permission.denied" },
+		delete: { allowed: false, reason: "permission.denied" },
+		refresh: { allowed: false, reason: "permission.denied" },
+		identify: { allowed: false, reason: "permission.denied" },
+		manage: { allowed: false, reason: "permission.denied" },
+	},
+};
+
+test("the 1.6 details view keeps its frozen wire shape for a movie", async () => {
+	const timestamp = new Date("2025-01-02T03:04:05.000Z");
+	await insertLibraries(client(), { id: "lib-shape", name: "Shape", type: "movies" });
+	await insertMetadata(client(), {
+		id: "shape-movie",
+		stableKey: "movie:shape",
+		title: "Shape",
+		type: "movie",
+		releaseDate: "2020-01-01",
+		createdAt: timestamp,
+		updatedAt: timestamp,
+	});
+	await client().insert(schema.movies).values({ id: "shape-movie-row", stableKey: "movie:shape", metadataId: "shape-movie" });
+	await insertMediaFiles(client(), {
+		id: "shape-file",
+		libraryId: "lib-shape",
+		metadataId: "shape-movie",
+		movieId: "shape-movie-row",
+		fileName: "shape.mkv",
+		filePath: "/movies/shape.mkv",
+		createdAt: timestamp,
+		updatedAt: timestamp,
+	});
+
+	const response = await legacy("GET", "/metadata/shape-movie/details-view");
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body).toEqual(SHAPE_MOVIE_BODY);
+	expect(Value.Check(Api16DetailsViewResponseSchema, body)).toBe(true);
+	expect(Object.keys(body)).toEqual(["metadata", "mediaFiles", "seasons", "userState", "smartPlay", "specialsCount", "actions"]);
+	expect(Object.keys(body.userState)).toEqual(["rating", "isWatched", "progress", "inWatchlist"]);
 });
 
 test("the 1.6 details view reports first use by route, not by title id, so two titles report at most the one route line", async () => {

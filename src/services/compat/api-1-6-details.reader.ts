@@ -1,28 +1,92 @@
-import type { CollectionWithRelations, MetadataPlaybackProgress, Page } from "@reelvault/sdk/common";
-import type { DetailsViewSection, MetadataDetailsViewQuery, MetadataDetailsViewResponse, SeasonWithEpisodes } from "@reelvault/sdk/compat";
 import { DEFAULT_NEXT_UP_RULES, type EpisodeOrdering, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import type { LocalMetadataCard } from "@/repositories/catalog/metadata-relations/relations.types";
+import type { LocalMetadataCard } from "@/repositories/catalog/metadata.types";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
-import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
+import {
+	metadataActions,
+	type ResourceActionContext,
+	toResourceActionContext,
+	withActions,
+} from "@/services/auth/permissions/resource-actions.service";
+import type { ResolvedSession } from "@/services/auth/sessions/session-resolver.service";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { computePlaybackProgress, computeSmartPlay } from "@/services/playback/progress/playback-progress.aggregator";
 import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
 import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
+import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { isRatingAllowed } from "@/services/users/ratings/content-rating.service";
 import { groupBy } from "@/utils/array/array.utils";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { isRecord } from "@/utils/types/type.utils";
+import type {
+	Api16ActionDecision,
+	Api16CollectionWithRelations,
+	Api16DetailsViewQuery,
+	Api16DetailsViewRead,
+	Api16DetailsViewResponse,
+	Api16DetailsViewSection,
+	Api16DetailsViewUserState,
+	Api16MetadataPlaybackProgress,
+	Api16MetadataWithRelation,
+	Api16ResourceActions,
+	Api16SeasonWithEpisodes,
+} from "./api-1-6-details.schema";
 
 /** Bounded related-title read for the opt-in `similar` section. */
 const DETAILS_SIMILAR_LIMIT = 12;
+
+export interface DetailsViewCaller {
+	profileId: string | undefined;
+	userId: string | undefined;
+	actionContext: ResourceActionContext;
+}
+
+/**
+ * The caller's facts for the details view, read off the `/me` answer the same way the title route derived them from
+ * the resolved session: the profile and user ids, and the action context (role, profile presence, live capabilities).
+ */
+export function detailsViewCallerFromMe(meBody: Record<string, unknown>): DetailsViewCaller {
+	const profile = isRecord(meBody.profile) ? meBody.profile : undefined;
+	const profileId = profile !== undefined && typeof profile.id === "string" ? profile.id : undefined;
+	const user = isRecord(meBody.user) ? meBody.user : undefined;
+	const userId = user !== undefined && typeof user.id === "string" ? user.id : undefined;
+
+	return detailsViewCaller(user, userId, profileId);
+}
+
+/**
+ * The same caller facts read off the already-resolved verdict instead of a `/me` round trip:
+ * `peekResolvedSession` returns the very user/profile objects the `/me` handler serializes
+ * (the derive resolved them), so ids and role match `detailsViewCallerFromMe` exactly. What this skips
+ * never fed the caller facts — `getMe`'s policy resolution, serialization and response
+ * validation — so a `/me`-only failure no longer short-circuits the details view (the one
+ * disclosed divergence of this fast path).
+ */
+export function detailsViewCallerFromResolvedSession(resolved: ResolvedSession): DetailsViewCaller {
+	return detailsViewCaller(resolved.user ?? undefined, resolved.user?.id, resolved.profile?.id);
+}
+
+function detailsViewCaller(
+	user: { role?: unknown } | undefined,
+	userId: string | undefined,
+	profileId: string | undefined,
+): DetailsViewCaller {
+	const actionContext = toResourceActionContext(
+		user === undefined ? undefined : { role: user.role === "admin" ? ("admin" as const) : ("user" as const) },
+		profileId === undefined ? undefined : { id: profileId },
+		serverCapabilitiesService.get(),
+	);
+
+	return { profileId, userId, actionContext };
+}
 
 interface DetailsReadSelection {
 	metadataId: string;
@@ -111,7 +175,7 @@ function deriveDetailsProgress(
 
 	// `episodes` is empty for non-TV metadata, so no extra guard here.
 	const episodesBySeason = groupBy(enrichedEpisodes, (episode) => episode.seasonId);
-	const seasons: SeasonWithEpisodes[] = reads.seasons.map((season) => ({
+	const seasons: Api16SeasonWithEpisodes[] = reads.seasons.map((season) => ({
 		...season,
 		createdAt: season.createdAt.toISOString(),
 		updatedAt: season.updatedAt.toISOString(),
@@ -127,7 +191,7 @@ function deriveDetailsProgress(
 		})),
 	}));
 
-	let progress: MetadataPlaybackProgress | null = null;
+	let progress: Api16MetadataPlaybackProgress | null = null;
 	if (profileId && wantUserState) {
 		progress = computePlaybackProgress({
 			metadata,
@@ -154,18 +218,17 @@ function deriveDetailsProgress(
 	return { seasons, progress, smartPlay };
 }
 
-type SimilarRows = Page<LocalMetadataCard>["data"];
+type SimilarRows = Api16MetadataWithRelation[];
 interface RelatedSections {
 	similar?: SimilarRows;
-	collection?: CollectionWithRelations | null;
+	collection?: Api16CollectionWithRelations | null;
 }
-type FullDetailsView = (MetadataDetailsViewResponse & { specialsCount: number }) & RelatedSections;
 
 /** `similar` and `collection` are opt-in reads; neither runs for the default view. */
 async function loadRelatedSections(
 	metadata: LocalMetadataCard,
 	fields: string | undefined,
-	wants: (section: DetailsViewSection) => boolean,
+	wants: (section: Api16DetailsViewSection) => boolean,
 	policy: ResolvedProfilePolicy,
 ): Promise<RelatedSections> {
 	const related: RelatedSections = {};
@@ -194,17 +257,15 @@ interface AssembleDetailsInput {
 	related: RelatedSections;
 	actionContext: ResourceActionContext | undefined;
 	fields: ReturnType<typeof parseFields>;
-	wants: (section: DetailsViewSection) => boolean;
-	wantUserState: boolean;
-	wantSmartPlay: boolean;
+	wants: (section: Api16DetailsViewSection) => boolean;
 	wantFiles: boolean;
 }
 
 /** Assembles the response in the historical key order so the default body stays byte-identical. */
-function assembleDetailsView(input: AssembleDetailsInput): FullDetailsView {
+function assembleDetailsView(input: AssembleDetailsInput): Api16DetailsViewRead {
 	const { metadata, reads, derived, related, actionContext, fields, wants, wantFiles } = input;
 
-	const view: FullDetailsView = {
+	const view: Api16DetailsViewRead = {
 		metadata: applyFields(metadata, fields),
 		mediaFiles: reads.mediaFiles.map((file) => ({
 			...file,
@@ -230,12 +291,12 @@ function assembleDetailsView(input: AssembleDetailsInput): FullDetailsView {
 	return withActions(view, actionContext && metadataActions({ ...actionContext, mediaFiles: wantFiles ? reads.mediaFiles : [] }));
 }
 
-export async function getDetailsView(
+export async function readLegacyDetailsView(
 	metadataId: string,
 	profileId?: string,
 	actionContext?: ResourceActionContext,
-	query?: MetadataDetailsViewQuery,
-): Promise<MetadataDetailsViewResponse & { specialsCount: number }> {
+	query?: Api16DetailsViewQuery,
+): Promise<Api16DetailsViewRead> {
 	return await runSafely(metadataLog, "getDetailsView", async () => {
 		const metadata = await metadataRepository.findByIdForRead(metadataId);
 		assertFound(metadata, "Metadata", metadataId);
@@ -246,15 +307,15 @@ export async function getDetailsView(
 
 		// Without `include`, only the four historical sections are served: `similar`
 		// and `collection` are opt-in reads and never run on the default path.
-		const included = new Set<DetailsViewSection>(query?.include ?? ["mediaFiles", "seasons", "smartPlay", "userState"]);
-		const wants = (section: DetailsViewSection): boolean => included.has(section);
+		const included = new Set<Api16DetailsViewSection>(query?.include ?? ["mediaFiles", "seasons", "smartPlay", "userState"]);
+		const wants = (section: Api16DetailsViewSection): boolean => included.has(section);
 		const wantUserState = wants("userState");
 		const wantSmartPlay = wants("smartPlay");
 		// Seasons carry episode media files, so a season read also needs the file rows.
 		// Actions are computed from the files even when the section is omitted:
 		// `play`/`download` must not report "no files" for a playable title.
 		const wantFiles = actionContext !== undefined || wants("mediaFiles") || wants("seasons") || wantUserState || wantSmartPlay;
-		const wantSeasons = wants("seasons") || wantSmartPlay;
+		const wantSeasons = wants("seasons") || wants("smartPlay");
 		const fields = parseFields({ fields: query?.fields });
 
 		const reads = await loadDetailsReads({
@@ -277,9 +338,69 @@ export async function getDetailsView(
 			actionContext,
 			fields,
 			wants,
-			wantUserState,
-			wantSmartPlay,
 			wantFiles,
 		});
 	});
+}
+
+function legacyActionParams(value: unknown): Record<string, string | number> | undefined {
+	if (!isRecord(value)) return undefined;
+	const params: Record<string, string | number> = {};
+	for (const [key, entry] of Object.entries(value)) {
+		if (typeof entry === "string" || typeof entry === "number") params[key] = entry;
+	}
+
+	return Object.keys(params).length === 0 ? undefined : params;
+}
+
+function legacyActionDecision(value: unknown): Api16ActionDecision | undefined {
+	if (!isRecord(value)) return undefined;
+	if (value.allowed === true) return { allowed: true };
+	if (typeof value.code !== "string") return undefined;
+	const params = legacyActionParams(value.params);
+
+	return { allowed: false, reason: value.code, ...(params === undefined ? {} : { params }) };
+}
+
+function legacyResourceActions(value: unknown): Api16ResourceActions | undefined {
+	if (!isRecord(value)) return undefined;
+	const actions: Record<string, Api16ActionDecision> = {};
+	for (const [name, decision] of Object.entries(value)) {
+		const mapped = legacyActionDecision(decision);
+		if (mapped !== undefined) actions[name] = mapped;
+	}
+
+	return actions;
+}
+
+/** Maps the 1.7 details bundle onto the 1.6 wire names — `inWatchlist` for the default list and `reason` for refused actions. */
+export function toApi16DetailsView(view: Api16DetailsViewRead): Api16DetailsViewResponse {
+	const state: Api16DetailsViewRead["userState"] | undefined = "userState" in view ? view.userState : undefined;
+	const userState: Api16DetailsViewUserState | undefined =
+		state === undefined
+			? undefined
+			: { rating: state.rating, isWatched: state.isWatched, progress: state.progress, inWatchlist: state.inDefaultList };
+	const mappedActions = view.actions === undefined ? undefined : legacyResourceActions(view.actions);
+
+	return {
+		metadata: view.metadata,
+		...("mediaFiles" in view ? { mediaFiles: view.mediaFiles } : {}),
+		...("seasons" in view ? { seasons: view.seasons } : {}),
+		...(userState === undefined ? {} : { userState }),
+		...("smartPlay" in view ? { smartPlay: view.smartPlay } : {}),
+		specialsCount: view.specialsCount,
+		...(view.similar === undefined ? {} : { similar: view.similar }),
+		...(view.collection === undefined ? {} : { collection: view.collection }),
+		...(mappedActions === undefined ? {} : { actions: mappedActions }),
+	};
+}
+
+/** The compat route's entry point: the 1.6 read assembled from current services, in the 1.6 wire names. */
+export async function getApi16DetailsView(
+	metadataId: string,
+	profileId?: string,
+	actionContext?: ResourceActionContext,
+	query?: Api16DetailsViewQuery,
+): Promise<Api16DetailsViewResponse> {
+	return toApi16DetailsView(await readLegacyDetailsView(metadataId, profileId, actionContext, query));
 }

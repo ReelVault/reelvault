@@ -1,6 +1,5 @@
 import { linkProvider, rematch } from "./providers/provider-link.service";
 import { getAll, getById, getFacets, getRootsById, getSimilar } from "./records/catalog-reads.reader";
-import { getDetailsView } from "./records/details.reader";
 import { getImageOptions, refreshImages, refreshImagesMany, selectImage, uploadImage } from "./records/images.service";
 import { queueMetadataOrphanPurge } from "./records/orphan-purge.queue.service";
 import { deleteMany, deleteOne } from "./records/remove.service";
@@ -22,7 +21,6 @@ export const metadataService = {
 	getById,
 	/** The flat metadata row without relation queries, for composite views that only carry the root row. */
 	getRootsById,
-	getDetailsView,
 	create,
 	update,
 	/** Replaces a title's complete tag (keyword) set with normalized names. */

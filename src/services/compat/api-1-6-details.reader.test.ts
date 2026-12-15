@@ -14,8 +14,8 @@ import {
 	insertProfiles,
 	insertSeasons,
 	insertUsers,
-} from "../../../../../tests/helpers/rows.fixture";
-import { getDetailsView } from "./details.reader";
+} from "../../../tests/helpers/rows.fixture";
+import { getApi16DetailsView, readLegacyDetailsView } from "./api-1-6-details.reader";
 
 /** Statement counts need the timing proxy enabled at construction time. */
 function useCountedTestDatabase() {
@@ -69,10 +69,10 @@ beforeEach(async () => {
 
 test("the default details view keeps the historical key order and statement count", async () => {
 	db.reset();
-	const baseline = await getDetailsView("meta-series", "profile-1", actionContext);
+	const baseline = await readLegacyDetailsView("meta-series", "profile-1", actionContext);
 	const baselineStatements = db.statements();
 	db.reset();
-	const explicit = await getDetailsView("meta-series", "profile-1", actionContext, { include: [...ALL_SECTIONS] });
+	const explicit = await readLegacyDetailsView("meta-series", "profile-1", actionContext, { include: [...ALL_SECTIONS] });
 
 	expect(Object.keys(baseline)).toEqual(["metadata", "mediaFiles", "seasons", "userState", "smartPlay", "specialsCount", "actions"]);
 	expect(baseline.seasons.flatMap((season) => season.episodes.map((episode) => episode.id))).toEqual(["ep-1", "ep-2"]);
@@ -90,7 +90,7 @@ test("the default details view keeps the historical key order and statement coun
 });
 
 test("fields project only metadata, leaving the other sections full", async () => {
-	const view = await getDetailsView("meta-series", "profile-1", undefined, { fields: "id,title" });
+	const view = await readLegacyDetailsView("meta-series", "profile-1", undefined, { fields: "id,title" });
 
 	expect(Object.keys(view.metadata)).toEqual(["id", "title"]);
 	expect(view.metadata.id).toBe("meta-series");
@@ -101,11 +101,11 @@ test("fields project only metadata, leaving the other sections full", async () =
 
 test("a similar-only TV view omits seasons and media files but keeps playable actions", async () => {
 	db.reset();
-	const full = await getDetailsView("meta-series", "profile-1", actionContext);
+	const full = await readLegacyDetailsView("meta-series", "profile-1", actionContext);
 	const fullStatements = db.statements();
 
 	db.reset();
-	const view = await getDetailsView("meta-series", "profile-1", actionContext, { include: ["similar"] });
+	const view = await readLegacyDetailsView("meta-series", "profile-1", actionContext, { include: ["similar"] });
 
 	expect(Object.keys(view)).toEqual(["metadata", "specialsCount", "similar", "actions"]);
 	expect(view.specialsCount).toBe(full.specialsCount);
@@ -115,7 +115,7 @@ test("a similar-only TV view omits seasons and media files but keeps playable ac
 });
 
 test("ships the full season, episode and media rows of the bundled read", async () => {
-	const view = await getDetailsView("meta-series", "profile-1");
+	const view = await readLegacyDetailsView("meta-series", "profile-1");
 
 	expect(view.seasons[0]).toMatchObject({
 		id: "season-1",
@@ -166,10 +166,34 @@ test("ships the full season, episode and media rows of the bundled read", async 
 });
 
 test("two projections in sequence do not strip fields from the shared metadata row", async () => {
-	await getDetailsView("meta-series", "profile-1", undefined, { fields: "id" });
+	await readLegacyDetailsView("meta-series", "profile-1", undefined, { fields: "id" });
 
-	const view = await getDetailsView("meta-series", "profile-1", undefined, { fields: "id,title" });
+	const view = await readLegacyDetailsView("meta-series", "profile-1", undefined, { fields: "id,title" });
 
 	expect(Object.keys(view.metadata)).toEqual(["id", "title"]);
 	expect(view.metadata.title).toBe("Series");
+});
+
+test("the 1.6 wire details view maps the default-list flag and refused action reasons", async () => {
+	const view = await getApi16DetailsView("meta-series", "profile-1", actionContext);
+
+	expect(view.userState).toEqual({
+		rating: null,
+		isWatched: false,
+		progress: {
+			status: "unwatched",
+			progress: null,
+			fileProgress: {},
+			completedEpisodes: 0,
+			totalEpisodes: 2,
+			episodes: {
+				"ep-1": { status: "unwatched", progress: null },
+				"ep-2": { status: "unwatched", progress: null },
+			},
+		},
+		inWatchlist: false,
+	});
+	expect(view.actions?.play).toEqual({ allowed: true });
+	expect(view.actions?.download).toEqual({ allowed: true });
+	expect(view.actions?.edit).toEqual({ allowed: false, reason: "permission.denied" });
 });
