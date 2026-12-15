@@ -618,6 +618,44 @@ test("refuses an unknown or inherited operation id with plugin.operation_phase_u
 	expect(bus.has("search.query")).toBe(false);
 });
 
+test("reports no handlers for an unknown or inherited operation id", () => {
+	const bus = new PluginOperationBus();
+
+	for (const id of ["not-an-operation", "__proto__", "constructor", "toString"]) {
+		expect(bus.has(id as never)).toBe(false);
+	}
+});
+
+test("reports no phase handlers for an unknown or inherited operation id", () => {
+	const bus = new PluginOperationBus();
+
+	for (const id of ["not-an-operation", "__proto__", "constructor", "toString"]) {
+		for (const phase of ["before", "around", "after"] as const) {
+			expect(bus.hasPhase(id as never, phase)).toBe(false);
+		}
+	}
+});
+
+test("refuses to run an unknown or inherited operation id instead of running core", async () => {
+	const bus = new PluginOperationBus();
+	let coreCalls = 0;
+	const execute = (_value: SearchOperationInput): Promise<UniversalSearchResponse> => {
+		coreCalls++;
+
+		return Promise.resolve(output);
+	};
+
+	for (const id of ["not-an-operation", "__proto__", "constructor", "toString"]) {
+		await expect(bus.run(id as never, input as never, execute as never)).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.operation_phase_unsupported",
+			params: { operation: id },
+		});
+	}
+
+	expect(coreCalls).toBe(0);
+});
+
 test("caps one phase at sixteen contributions", () => {
 	const bus = new PluginOperationBus();
 	for (let index = 0; index < 16; index++) {

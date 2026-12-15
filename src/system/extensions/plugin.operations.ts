@@ -148,11 +148,13 @@ export class PluginOperationBus {
 	}
 
 	has(id: PluginOperationId): boolean {
+		if (!this.isPluginOperationId(id)) return false;
 		const handlers = this.tables[id];
 		return handlers !== undefined && this.count(handlers) > 0;
 	}
 
 	hasPhase(id: PluginOperationId, phase: PluginOperationPhase): boolean {
+		if (!this.isPluginOperationId(id)) return false;
 		const handlers = this.tables[id];
 		if (!handlers) return false;
 
@@ -180,7 +182,12 @@ export class PluginOperationBus {
 		input: PluginOperationInput<TId>,
 		execute: (input: PluginOperationInput<TId>) => Promise<PluginOperationOutput<TId>>,
 	): Promise<PluginOperationOutput<TId>> {
-		if (!this.has(id)) return await execute(input);
+		// table() refuses an id outside the catalog before execute runs, so an
+		// untyped caller bug surfaces as the catalogued refusal instead of a
+		// raw TypeError — or core running unintercepted. A catalogued id with
+		// no handlers still runs execute directly below.
+		const handlers = this.table(id);
+		if (this.count(handlers) === 0) return await execute(input);
 
 		const running = this.runningChain.getStore() ?? new Set<PluginOperationId>();
 		if (running.has(id)) {
@@ -191,7 +198,6 @@ export class PluginOperationBus {
 		}
 
 		return await this.runningChain.run(new Set<PluginOperationId>([...running, id]), async () => {
-			const handlers = this.table(id);
 			const before = await this.runBefore(id, handlers, input);
 			const result = await this.runAround(id, handlers, before.input, execute);
 
@@ -202,12 +208,28 @@ export class PluginOperationBus {
 	// An untyped caller can hand over an id outside the catalog — including
 	// inherited names (`__proto__`, `constructor`, `toString`) that a plain
 	// index would resolve to prototype members — so membership is an
-	// own-property check on the phase catalog, never a bare lookup.
+	// own-property check on the phase catalog, never a bare lookup. The
+	// predicates (`has`/`hasPhase`) answer false for such ids; `table` (and
+	// through it `run`) refuses them with the catalogued error.
 	private isPluginOperationId(id: unknown): id is PluginOperationId {
 		return typeof id === "string" && Object.hasOwn(this.phases, id);
 	}
 
 	private table<TId extends PluginOperationId>(id: TId): OperationHandlers<TId> {
+		// Get-or-create mutates the tables and callers expect a handlers
+		// object back, so an id outside the catalog refuses here instead of
+		// returning undefined. The catalog is a closed union, so running or
+		// registering under an unknown id is a caller bug worth surfacing.
+		// Params carry only the operation (registration refuses earlier with
+		// the phase included); this lookup is phase-agnostic.
+		if (!this.isPluginOperationId(id)) {
+			const operation = String(id);
+			throw new DomainError("validation", `Operation ${operation} is not a known plugin operation`, {
+				code: "plugin.operation_phase_unsupported",
+				params: { operation },
+			});
+		}
+
 		const existing = this.tables[id];
 		if (existing) return existing;
 
