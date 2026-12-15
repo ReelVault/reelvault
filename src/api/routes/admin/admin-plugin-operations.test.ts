@@ -76,7 +76,7 @@ test("the stats route returns sorted in-memory counters and an allowed reset dec
 		[PLUGIN_ID, "before"],
 		["org.example.b", "after"],
 	]);
-	expect(view.stats[0]).toMatchObject({ failures: 5, lastFailureAt: 20, circuitState: "open", skipped: 2, operation: "search.query" });
+	expect(view.stats[0]).toMatchObject({ failures: 5, lastFailureAtMs: 20, circuitState: "open", skipped: 2, operation: "search.query" });
 	expect(view.actions).toEqual({ reset: { allowed: true } });
 });
 
