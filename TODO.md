@@ -1,131 +1,160 @@
 # TODO
 
-Work that is still open. Items that shipped are removed; the CHANGELOG and `docs/` record what shipped.
-Every item is written so that someone who has not seen the earlier reviews — a person or an AI agent — can pick it up without asking.
+Open work only. Shipped items are removed; `CHANGELOG.md` and `docs/` record what shipped.
 
-Before you start any item:
+This file is not the program scope: every item here was checked against the current code, and the
+program master plan (outside this repository) is the source of truth for priorities and release
+scope. If an item here contradicts the code, the code wins and the item should be deleted.
 
-- Read `AGENTS.md` (architecture, layer rules, test gates, Definition of Done) and, for tests,
-  `.claude/rules/testing.md`. The Definition of Done is `bun run format`, `bun run lint`, `bun run test`.
-- The SDK (`@reelvault/sdk`) is a separate repository: https://github.com/ReelVault/sdk. The items in part 1 change it or the shape of returned data, so they wait for a release that bumps the SDK.
-- An SDK change is made in the SDK repository, published, then `@reelvault/sdk` is bumped in this
-  repository's `package.json` (and in the website and plugin repositories that consume it).
-- A behavior change gets a `CHANGELOG.md` entry under the newest untagged heading.
+Before starting an item: read `AGENTS.md` in this repository (including its verification tiers)
+and, for tests, `.claude/rules/testing.md`. The SDK (`@reelvault/sdk`) is a separate repository;
+an SDK contract change is made and published there first, then `@reelvault/sdk` is bumped here
+and in the website, app and plugin repositories. A behavior change gets a `CHANGELOG.md` entry
+under the newest untagged heading.
 
 ---
 
+## 1.7.0 — release blockers
+
+- **Measure the Universal API on a real low-end TV.** Before/after: time to the first visible
+  shelf, peak memory at start, and total bytes transferred; plus `bun run benchmark` for the new
+  routes. A regression on slow Wi-Fi blocks the release. The payload of
+  `GET /metadata?include=state` is already measured (see `docs/migration-1.7.md`,
+  "Release conditions").
+- **Finish progressive loading in the clients.** App details and home are progressive, but the
+  app home still sends its shelf requests in parallel instead of loading the visible shelf first
+  and the rest in the background. Verify the same for the website home and details screens.
+- **Release step.** Publish SDK 1.7.0, then bump `@reelvault/sdk` in the server, website, app and
+  plugin repositories. This is a human step; do not bump versions speculatively.
+
+Not 1.7 work: `GET /me/playback-limits` and `GET /media-files/:id/segments` do not exist and are
+deferred to 1.8.0 (see 1.8.0 below and `docs/migration-1.7.md`).
+
 ## 1.8.0
 
-- **Download over Wi-Fi only.** The website control was removed in 1.7.0 because nothing consumed it: the server has no transfer policy, so the switch only stored itself in `localStorage`. Bring it back with a real policy: the server exposes whether transfers may run on the current connection (and the client's connection type where available), the download queue honours it, and the website/app preference drives it. Until then downloads always run whenever the server accepts them.
+New features and capabilities. None of these block 1.7.0 (the server keeps 1.6 clients working
+through the compat layer in 1.7.0 and 1.8.0 alike).
 
-- **Bulk metadata image refresh.** The website refreshes artwork one title at a time in a client loop because the server has no bulk-refresh for metadata (people, episodes and media already have one). Add the matching bulk route and let the client call it once.
+### Plugin platform
 
-## App performance on low-end TVs — items that need an SDK or API change (December 2026)
+- **Thread `AbortSignal` through every plugin invocation API** (breaking). Host timeouts race a
+  plugin's promise but never cancel its work. Add a readonly `signal` to the hook, event, access,
+  operation, route and provider contexts that lack one. Done when a hanging hook/access/provider
+  test shows the underlying fetch or spawn actually aborting.
+- **Split the `eventHandler` god-capability.** One capability currently gates every hook plus all
+  realtime sends, including auth hooks that can set `role: "admin"` and broadcasts to arbitrary
+  ids. Split it into an observe capability, `hookMutate` per hook group (auth hooks separate from
+  metadata/library hooks), and a `realtimeSend` capability.
+- **Add a `notificationBroadcast` capability.** Plain `host.notifications.create` stays limited to
+  the own user; sending to arbitrary recipients or `createForAdmins` requires the new capability.
+  Document `link` as internal absolute paths only and `type` as plugin-prefixed.
+- **Manifest v2 consent and compat range.** Require `apiVersion: 2` with reasoned `permissions`,
+  `hosts` for `httpFetch` users and `quotas` (or a documented server default); remove the v1
+  auto-grant and the `"legacy"` grant status. Define the supported compat range (current plus
+  previous) so the host does not refuse a manifest it claims to support. Blocked on the signing
+  decision below only for the signing fields.
+- **Pinned signing keys and signatures in the catalog schemas.** Add a pinned publisher
+  key/fingerprint to the repository schemas and a signature field to catalog entries; redefine
+  `signature` as a verified Ed25519 signature over the canonical package checksum. Blocked on the
+  signing-key decision below.
+- **Sandbox plugin UI behind a serializable bridge (protocol v3).** Replace live-object custom
+  element mounting with a sandboxed iframe and postMessage envelopes (origin plus a per-surface
+  token); bump `PLUGIN_UI_PROTOCOL_VERSION` and fail closed on mismatch.
+- **Add `maxResponseBytes` to the plugin fetch type.** Export a
+  `PluginFetchInit extends RequestInit { maxResponseBytes?: number }`; the host enforces a
+  streaming cap (5 MiB by default) instead of letting consumers buffer unbounded bodies.
+- **Export the shared plugin guards and UI detach helper.** Publish tested `isRecord` and
+  `isStringArray` guards from `@reelvault/sdk/plugin` and the fire-and-forget `detach` helper from
+  `@reelvault/sdk/ui`, so plugins can delete their local copies.
+- **Remove caller-supplied `redirectUri` from the plugin-auth SDK contract.** The host already
+  builds the callback URI itself on a trusted origin; drop the field from the begin/complete
+  inputs and state the trusted-origin rule in the types.
+- **Narrow the declarative schema's mount/navigation actions.** `onMount` accepts data-load/refresh
+  actions only (no `navigate`, external opens, `toast`, `openDialog` or `delete`); document
+  `navigate.to` as an internal single-slash path and `embed.src` as a host-validated URL.
 
-Found while profiling the Android TV app on a 2 GB ARMv7 box. Each needs a server change and an SDK release before the app can use it.
+### Playback
 
-- **Home content for app start: do not add shelves to bootstrap.** Replaced by "1.7.0 — Universal API" below: bootstrap is removed in 1.7.0 and split into independent resources (`/server`, `/setup`, `/me`, `/me/navigation`, preferences, `/announcement`); home content is loaded from independent endpoints, the visible part first. The TV home currently calls `discover.getDiscoverView({ limit: 12 })` without `sections` or `fields`, so it downloads six sections of full `MetadataWithRelation` rows and shows three of them. The app can pass `sections` and `fields: metadataCardFields` today without any server or SDK change; the 1.7.0 routes make that the default shape.
-- **Image endpoint: `fit=cover`, exact sizes, AVIF.** `GET /v1/images/:id` already accepts `height` beside `width` and returns WebP for optimized variants, but requested sizes snap to the nearest supported width/height, the query has no `fit` option (sharp supports `cover` internally; clients cannot ask for it), and there is no AVIF or format negotiation. The TV asks for 360 px posters for 240 px tiles to stay safe when it cannot name the tile size exactly; decoded bitmaps are the largest memory cost on the box (about 105 MB of graphics after browsing). Support exact sizes with an explicit pixel ratio, `fit=cover`, and AVIF where the client accepts it.
+- **Extend the playback capability schema and report decoder failures.** Accept per-client maxima
+  (`maxWidth`/`maxHeight`/`maxFrameRate`, `maxAudioChannels`), an `av1-10bit` video key,
+  `dolbyVisionProfiles`, and `h264-10bit`/`h264-high10` in session creation; add per-codec
+  resolution/frame-rate/bit-depth to `ClientCapabilities`; accept a decoder-failure report
+  (`excludedCodecs` or `previousFailure: { codec, reason }`) so the server logs the mismatch
+  instead of re-recommending the codec. Land the session and client shapes together.
+- **Add the deferred playback routes.** `GET /me/playback-limits` (effective playback
+  preferences and session limits for the caller) and `GET /media-files/:id/segments` (segment
+  decisions for a media file). Deferred from 1.7.0; see `docs/migration-1.7.md`.
 
-## Playback decisions found on a Xiaomi TV (December 2026)
+### Media, images and downloads
 
-- **VAAPI initialisation failure on the dev machine.** Transcode sessions log `Failed setup for format vaapi: hwaccel initialisation returned error` before falling back to software. Since 1.6.0 the playlist wait notices an early ffmpeg exit and starts the software fallback at once instead of waiting out the spawn timeout, so the slow-first-segment path (an intermittent "Unexpected runtime error" in the player right after switching titles) is handled. What remains is whether hardware acceleration should be marked unavailable after the first failure instead of retried per session. Found while reading the code: the software fallback (`retryWithSoftwareEncoder` in `process.manager.ts`) is per session, so every new session starts the hardware encoder, fails, kills it and starts again. A process-wide cooldown after a hardware failure before the first segment would skip that, but a failure caused by one bad file must not switch hardware off for everyone; decide the rule from a real VAAPI log first.
+- **Image endpoint: `fit=cover`, exact sizes, AVIF.** Support exact sizes with an explicit pixel
+  ratio, `fit=cover`, and AVIF/format negotiation on `GET /v1/images/:id`.
+- **Bulk metadata image refresh.** The website refreshes artwork one title at a time; add the
+  matching bulk route for metadata (people, episodes and media files already have one) and call
+  it once from the client.
+- **Download over Wi-Fi only.** Bring back the website control with a real server transfer
+  policy: the server exposes whether transfers may run on the current connection, the download
+  queue honours it, and the website/app preference drives it.
 
-## 1.7.0 — Universal API: resources, a frozen core, opt-in `include`
+### Other
 
-Design agreed 2026-12-11: `docs/api-design.md` (rules), `docs/migration-1.7.md` (every old route to its target), `docs/adr/0012-universal-api.md` (decision and rejected alternatives), `docs/query-contract.md` (query and envelope). Goal: the server stays a general-purpose API. Any client (web, TV, phone, a third-party app) fetches exactly the resources it needs, the visible part first and the rest in the background. This is a clean cut: no aliases, no old routes, and the SDK, app and website ship in the same release.
+- **Replace the `read_only`/`full` API-key scopes with explicit scopes** (breaking), e.g.
+  `catalog.read` and `admin.read` excluding sensitive admin GETs by default. Decide the one-release
+  mapping for existing keys.
+- **Sorting and letters for the remaining languages.** The sort key folds Latin-script accents;
+  Greek, Cyrillic, Hebrew, Arabic and CJK titles still sort by character code, and browse-by-letter
+  folds only Polish. Check search, `LIKE` filters and the `#` bucket per language (Czech, Slovak,
+  German ä/ö/ü/ß, French, Spanish ñ, Nordic å/ø/æ, Turkish İ/ı, Greek, Cyrillic, Hebrew, Arabic,
+  CJK) with a seeded title per language and expected order from that language's own rule.
+- **Cast gaps (web).** Honour `expiresAt` so a longer cast does not fail on the TV, send the
+  poster (needs the image decision below), clear the cast overlay when the server ends the
+  session, make lock-screen media-session controls follow the cast session, and end the cast when
+  leaving the player.
+- **Cast in the mobile app.** A native Google Cast module in the Expo dev build, behind the
+  `PlayerEngine` abstraction, passing the device's codecs in session creation. Device check is in
+  "Manual device checks" below.
 
-Rules (full text in `docs/api-design.md`, pointer in `AGENTS.md`): an endpoint is a resource, not a view; the default response is the frozen core; `include` is opt-in and off by default; `/me`, `/admin`, `/auth`, `/ext`, `/lookup` placement; `Page<T>` for every collection; `bulk-<verb>`, `dryRun`, `202`, `404`; every schema named, exported and described in OpenAPI.
+## Needs a decision (not scheduled)
 
-Steps, in order:
+- **Images by id.** `GET /v1/images/:id` answers without a session, so rating-hidden artwork is
+  readable by anyone who knows the id. Decide signed URLs vs cookie-checked URLs; this also
+  decides whether the cast receiver can get a poster.
+- **Passkeys.** Deferred: accounts already have a password and two-factor authentication, and
+  passkeys need a stable HTTPS hostname most installs lack. If revisited, design: extra method
+  never the only one, hidden on `http://<LAN-IP>`, rpID stored per passkey, backup codes and an
+  administrator reset, any new table in the single unreleased migration folder. Passkey-only
+  accounts are out.
+- **Signing key ownership.** Signed update/plugin archives and catalog signing need who holds the
+  key and how CI signs, before any code. The server would ship only the public key and refuse
+  unsigned archives after a transition release.
+- **VAAPI cooldown rule.** The software fallback after a hardware-encoder failure is per session,
+  so every new session retries the failing hardware encoder first. Decide from a real VAAPI log
+  whether to add a process-wide cooldown; a failure caused by one bad file must not switch
+  hardware off for everyone. Implementation, if decided, is 1.8.0 work.
+- **SDK client generator.** The SDK client is hand-written and follows `operationId` (kept in step
+  by `tests/api/routes.contract.test.ts`). Decide whether a generated client lands in 1.7.0 or
+  1.8.0, and whether the generated artifact is versioned in the SDK repository.
+- **`rollback-all`.** Mirror `install-all` for rollback only if a real need appears; the
+  single-component rollbacks exist.
 
-1. **Baseline (read only).** Measure before any change: response bytes per block, and on the TV the time to the first visible shelf and the peak memory at start. Re-read the route table once more against `docs/migration-1.7.md` and settle the "to confirm in code" list at its end.
-2. **Gap audit.** _Baseline measured 2026-12-11 in `docs/api-gap-audit.md`; naming done in the SDK worktree (branch `api-1.7`: every named schema and 75 nested objects have a `$id` and an exported type; server suite green against it). Open: the 79 anonymous client returns, the 137 inline route `t.Object`, the 54 indexed picks in the clients, and the core field lists._ Collect every type workaround in the app and the website (`ReturnType`, `Awaited`, `Parameters`, indexed-access type picks; 147 on 2026-12-11), every anonymous return type in `sdk/client` (79) and every inline `t.Object` in route files (138). Classify each as a missing named type, a missing field, a missing `include`, or a client bug, and resolve it. Only then fix the core field list of each resource, because core can later only be narrowed.
-3. **Server: schemas and OpenAPI.** Name every request and response schema (`$id`) in `sdk/common`, export it, and describe every route, parameter, field, enum value and error status. Add the spec tests from `docs/api-design.md` (completeness, `operationId` uniqueness, spec snapshot, `include` parity, core-only default, route coverage against `docs/migration-1.7.md`).
-4. **Server: routes.** Apply `docs/migration-1.7.md` group by group: remove the composites, add `include=state` and `include=actions`, `ids`, `GET /discover/recommendations`, `GET /discover/popular`, `GET /me/permissions`, `GET /me/navigation`, `GET /server`, `GET /announcement`, `GET /me/playback-limits`, `GET /media-files/:id/segments`, `bulk-<verb>`, `dryRun`, `202` plus operation resources, `404` instead of `200` with `null`, `Page<T>` for notifications and the other bare lists, and the `/ext/:pluginId/*` plugin namespace. Mutations return state.
-5. **Rate limits.** Review per-route budgets (discover is 30 per window today) so loading a screen from several requests never returns `429`. This is a release condition.
-6. **SDK.** Choose the generator for types and the client (candidates: `openapi-typescript`, or an own generator over `operationId`; check TypeBox `$id` and `$ref` output and that TypeBox and Elysia stay out of the browser bundle) and decide whether the generated artifact is versioned in the SDK repository. Generate the client from `operationId` with a thin hand-written layer. Review `generated/plugin-contract.json` against the same rules. Release the SDK, then bump `@reelvault/sdk` in the server, website, app and plugin repositories.
-7. **Clients.** App and website move to the new routes and load progressively: the first visible shelf and hero first, the rest in order in the background (skeletons, not one spinner for the page). The details screen asks for the card projection first, then cast, seasons, similar and files in the background. Remove `ReturnType`-style type extraction and add the lint rule.
-8. **Docs and release.** Update the plugin guide for `/ext/:pluginId/*`, the CHANGELOG with every breaking change, and generate the reference documentation from OpenAPI.
-9. **Measure.** Repeat the baseline measurements and `bun run benchmark` for the new routes. Done when the first visible shelf on the TV appears clearly earlier than the baseline and the total bytes are not higher. Several parallel requests cost authorization and connection overhead, so a regression on slow Wi-Fi blocks the release.
+## Manual device checks
 
-### Status on 2026-12-12 (branch `api-1.7`)
+Checks that need real hardware or a real install; none can be settled in CI.
 
-Done: steps 2–5 and 8 (named schemas, routes per `docs/migration-1.7.md`, rate limits, docs and CHANGELOG), and the client side of 6 and 7 in the SDK, website and app. Open: step 1 and 9 on the TV (time to the first visible shelf and peak memory were not measured), a generator for the SDK client (the client is hand-written and follows `operationId`; `tests/api/routes.contract.test.ts` keeps it in step with the router), progressive loading of the home rows in the apps (they fetch the lists in parallel, not first shelf first), and the SDK 1.7.0 publish with the version bumps.
-
-## 1.7.0 — SDK changes from the December 2026 audit
-
-Collected from `audit-reports/01`–`08`: everything below needs a change in `@reelvault/sdk` (a separate repository) and waits for the next SDK release, after which the SDK is bumped in the server, website, app and plugin repositories. Finding codes (`07 F-08` …) refer to those reports; purely host-, website-, app- or plugin-side fixes from the same reports are not listed here.
-
-### Breaking changes
-
-- **Thread `AbortSignal` through every plugin invocation API.** Audit 07 F-08: host timeouts (`withTimeout`, load/setup, route dispatch, hooks, access policies, operations, events, playback authorization, provider calls) race the plugin's promise but never cancel its work, so a timed-out hook keeps running outside the request that authorized it and sequential hooks stack 5 s stalls. The SDK types give handlers nothing to cancel with: the `Before*Context` interfaces in `plugin/hooks.ts` carry only the candidate, `PluginEventHandler` takes only the payload (`plugin/events.ts:181`), `PluginAccessPolicy.beforeAccess` only the context (`plugin/access.ts:21`), the operation handlers only input/output (`plugin/operations.ts:45-57`), route handlers' `PluginHttpRequest` has no signal (`plugin/http.ts:20-35`), and provider, subtitle, analyzer, auth, playback-authorization and notification-channel methods take no signal either (`plugin/types.ts`, `plugin/notifications.ts`) — unlike `PluginJobContext`, which already carries `signal` (`plugin/types.ts:408`). Add a readonly `signal` to those contexts/requests (or as the next argument where there is no context object) and publish it as a breaking change with the manifest v2 work. Done when a hanging hook/access/provider test shows the underlying fetch or spawn actually aborting — not just the awaiting promise being abandoned — and the SDK changelog calls the change out as breaking.
-- **Split the `eventHandler` god-capability.** Audit 07 F-05: the single `"eventHandler"` capability (`plugin/vocabulary.ts:25`, one entry in `PLUGIN_CAPABILITIES`) gates every hook registration plus all realtime sends, including `beforeUserCreate` (can set `role: "admin"`), the `beforeUserLogin` veto, `beforeSettingsUpdate`, and `broadcast`/`sendToUser`/`sendToProfile`/`sendToSession` with arbitrary ids (`plugin/realtime.ts:53-57`) — so a plugin that only wants `media.file.ready` events silently gets login/settings mutation and broadcast rights with no consent diff. Split the vocabulary into an observe/publish-subscribe capability, `hookMutate` per hook group (auth hooks such as `beforeUserCreate`/`beforeUserRegister`/`beforeUserLogin` and `beforeSettingsUpdate` separate from metadata/library hooks), and a `realtimeSend` capability (the room primitive already has its own `realtimeRooms`). Done when `PLUGIN_CAPABILITIES`/`PluginCapabilityName` and the grant schemas in `common/plugin-grants.ts` carry the new names, the old single gate is gone, and a manifest that relied on `eventHandler` alone no longer type-checks against hook mutation or realtime sends.
-- **Make plugin route `access` explicit in the SDK types.** Audit 07 F-23: host dispatch defaults a missing route access to `"user"` (`route.access ?? "user"`), so forgetting `access: "admin"` exposes a handler to every authenticated account — and the SDK currently blesses that omission: `PluginHttpRoute.access` is optional with the comment "Defaults to `\"user\"`" (`plugin/http.ts:58-59`) and `RouteDefinition.access` is optional too (`plugin/http.ts:76`), even though the manifest route contribution already requires it (`plugin/manifest.ts:24`). Make `access` required in both `PluginHttpRoute` and `RouteDefinition` (the `route()` helper then forces the choice at compile time), paired with the host-side change that raw `host.routes.register` defaults to `admin` or throws instead of `user`. Done when omitting `access` is a type error in plugin code and the SDK's own fixtures/tests pass explicit values.
-- **Require manifest v2 consent fields and drop the v1 auto-grant from the SDK contract.** Audit 07 F-02 (and 01 F-03): all bundled plugins are manifest v1, which the host auto-grants every declared capability on every load with no consent, no `hosts` and no `quotas`; the SDK types encode that as the default — `apiVersion` is optional with "Omitted means v1" (`plugin/manifest.ts:78-79`), and `permissions`, `hosts` and `quotas` are all optional (`plugin/manifest.ts:87,99-108`). In the breaking SDK release, make `apiVersion: 2` required (remove `1` from the manifest and `PluginGrantView.apiVersion` unions in `common/plugin-grants.ts:34`), require `permissions` with a reason per capability, `hosts` for plugins using `httpFetch`, and `quotas` or a documented server default, and remove the `"legacy"` grant status (`common/plugin-grants.ts:20`) once the host refuses v1 auto-grants; a `pluginService` plugin must likewise declare `provides` in the manifest the SDK type describes (07 F-14). Runtime cross-field validation is already host-side for v2 manifests: the host validator requires a reasoned permission for every declared capability and validates `hosts`/`quotas`, and since 1.6.0 a metadata or subtitle provider's outbound HTTP needs the same `httpFetch` grant, declared host and quota as `host.http` (07 F-06). The SDK contract tests should pin that behavior, and refusing the v1 auto-grant host-side waits on the same breaking release. Done when a v1-shaped manifest fixture no longer satisfies the SDK types and the bundled plugins can be migrated against the published contract.
-- **Scope plugin notifications by a dedicated capability.** Audit 07 F-13: `host.notifications.create` forwards a caller-supplied `userId`/`profileId`/`type`/`link` verbatim (`plugin/notifications.ts:1-18`), so any `notification`-capable plugin can send every account a spoofed "re-authenticate" notice with an external `link`, and `createForAdmins` reaches all administrators. Add a `notificationBroadcast` capability to `PLUGIN_CAPABILITIES` (`plugin/vocabulary.ts`): plain `create` stays limited to the requesting/own user, and sending to arbitrary recipients or `createForAdmins` requires the new capability and its consent. Tighten the documented contract for `PluginNotification.link` (internal absolute paths only — the host rejects schemes and `//`) and for `type` (plugin-prefixed), keeping the runtime validation host-side. Done when the vocabulary and `PluginNotifications` types express the split and a broadcast-shaped call without the capability fails the SDK contract tests.
-- **Carry pinned signing keys and signatures in the catalog schemas.** Audits 07 F-10, 01 F-03 and 02 F-06: catalog installs verify a SHA-256 taken from the same manifest that names the download, `manifest.signature` is only format-checked, and the official repository has no pinned publisher key — so a compromised catalog host substitutes payload and checksum coherently. The SDK schemas have nowhere to put a key: `PluginRepositorySchema` and the create/update bodies carry only `id`/`name`/`url`/`enabled`/`token` (`common/plugin-catalog.ts:15-27,83-98`) and catalog entries carry no signature (`common/plugin-catalog.ts:43-63`), while `PluginManifest.signature` is documented merely as "when the catalog signs releases" (`plugin/manifest.ts:111-112`). Add an optional pinned signing key/fingerprint to the repository schemas and a signature field to catalog entry/version schemas, and redefine `signature` as a verified Ed25519 signature over the canonical catalog/package checksum; this item waits on the signing-key decision already recorded in the 1.6.0 section below (who holds the key, how CI signs). Done when a catalog fixture with a missing or mismatched signature fails the SDK contract tests and an unsigned official-repository entry is unrepresentable or rejected.
-- **Sandbox plugin UI behind a serializable bridge (protocol v3).** Audits 07 F-04 and 06 F-01: a plugin's ESM bundle is imported into the host document and handed the live `PluginUiHost` object, so plugin UI JS runs with the current user's credentials and can call any API directly — the SDK contract currently states this design as fact: "there is no postMessage bridge" (`plugin/ui-host.ts:4-11`, `PLUGIN_UI_PROTOCOL_VERSION = 2`) and `@reelvault/sdk/ui` documents inline mounting instead of iframes (`ui/index.ts:8-11`), with `ReelVaultElement` receiving the host by property assignment (`ui/index.ts:95-128`). When the host moves custom-element surfaces into a sandboxed iframe, the SDK must define the replacement contract: serializable postMessage request/response/event envelopes (origin plus a per-surface token validated host-side), an iframe-side proxy that still presents the `PluginUiHost` surface (`api.call`, navigate, dialogs, player state, `onEvent` subscriptions in `plugin/ui-host.ts:89-120`), and a bumped `PLUGIN_UI_PROTOCOL_VERSION`. Done when a plugin UI built against the new bridge runs opaque-origin with no direct credentialed `fetch` path to core APIs, and a protocol-version mismatch fails closed.
-
-### Additive exports and options
-
-- **Export the shared plugin guards (and the UI detach helper) from the SDK.** Audit 07 F-25: plugins hand-roll `isRecord`/`isStringArray` in roughly ten files because they cannot import host internals, while the SDK itself keeps private copies (`plugin/config.ts:253`, also in the client error and testing helpers). Export one tested `isRecord` type guard and `isStringArray` from `@reelvault/sdk/plugin` (reusing the SDK's own copies internally), so bundled plugins can delete theirs; likewise export the fire-and-forget `detach` helper from `@reelvault/sdk/ui`, which two plugin UI packages currently copy byte-identically. Done when both guards are public exports with tests, and a plugin can replace its local copies with the SDK import without behavior change.
-- **Add `maxResponseBytes` to the plugin fetch type.** Audit 07 F-07: the host fetch gate has no response-size option and the SDK type is plain fetch-compatible (`PluginFetch` in `plugin/types.ts:268`, `host.http.fetch` at `plugin/types.ts:813-820`), so bundled consumers reading `response.text()`/`.json()` can buffer unbounded bodies from a compromised endpoint. Add and export a `PluginFetchInit extends RequestInit { maxResponseBytes?: number }` used by `PluginFetch` and the provider contexts that carry it, with the host enforcing a streaming cap (5 MiB by default, opt-in raises) like the catalog download path. Done when passing `maxResponseBytes` type-checks without casts and an over-cap fixture response rejects instead of allocating.
-
-- **Extend the playback-session capability schema (maxima, channels, per-codec bit depth, Dolby Vision).** The app probes the device's real decoders (MediaCodecList / VideoToolbox / AudioToolbox) but `CreatePlaybackSessionSchema` (`common/playback-sessions.ts`, `additionalProperties: false`) only accepts `videoCodecs`, `audioCodecs`, `maxBitrate` and `hdrTransfers`, so the rest of what the probe knows is thrown away and the server decides on guesses: (1) `maxWidth`/`maxHeight`/`maxFrameRate` per client, so a 1080p-only TV is not sent 4K and a 4K60 box is not capped; (2) `maxAudioChannels`, so a phone or stereo soundbar is not sent 7.1 it cannot downmix; (3) an `av1-10bit` video key (like `h265-10bit`/`vp9-10bit`) — `judgeVideo` in `streaming/decisions/playback-decision.resolver.ts` currently treats every `av1` as 10-bit capable (`videoCodec === "av1" || ...`), so a device with only AV1 Main8 receives 10-bit AV1 untouched and fails; (4) `dolbyVisionProfiles` (e.g. `["5", "8"]`) for devices with a Dolby Vision decoder, so profile 5 can direct-play instead of always transcoding; (5) `h264-10bit`/`h264-high10` where the decoder supports High10. Server side: accept and clamp the new fields in the capability parser (`streaming.types.ts` `PlaybackSessionInput`), use them in `playback-decision.resolver.ts` and add `VIDEO_CODEC_MAP`/`AUDIO_CODEC_MAP` keys where needed. App side (once the SDK ships): `modules/reelvault-decoders` already has the data — `MediaCodecInfo.VideoCapabilities.getSupportedWidths/Heights`, `AudioCapabilities.getMaxInputChannelCount`, `AudioTrack.isDirectPlaybackSupported` — send it from `src/features/player/native-capabilities.ts`. Done when a 1080p-only fixture client is never given a 2160p direct stream, an AV1-Main8-only client is transcoded for 10-bit AV1, and the decision tests cover each new field.
-- **Accept a decoder-failure report on session creation.** The app retries a session when the player reports a decoder error, excluding the codec that failed (the vendor-reported capability was wrong). Today it can only do that by omitting the codec from `videoCodecs`/`audioCodecs`; a typed `excludedCodecs` (or `previousFailure: { codec, reason }`) field would let the server log the mismatch against the device, show it in the admin playback diagnostics and avoid re-recommending the codec in the same viewing. Done when the field is accepted by `CreatePlaybackSessionSchema`, logged server-side and covered by a decision test.
-
-### Type and response-shape changes
-
-- **Replace the `read_only`/`full` API-key scopes with explicit scopes.** Audit 01 F-04: a `read_only` key used to resolve to its creator admin in full for reads — user list, settings export, backup list/listing of server paths, and by code the database-backup download route. The host now refuses `read_only` keys on administrator routes (including read-only pages such as the user list, settings and database backups), but the SDK contract still models scope as a two-value union (`ApiKeyScopeSchema` in `common/api-keys.ts:3`, used by `CreateApiKeyRequestSchema` at `common/api-keys.ts:28-32`). Replace that union with explicit scopes (for example `catalog.read` and `admin.read`, excluding sensitive admin GETs by default) in `ApiKeyScope`, `ApiKeyCreatedSchema`, `ApiKeySchema` and the create/update request schemas, decide the one-release mapping for existing `read_only`/`full` keys, and note it as breaking in the SDK changelog. Done when the website/settings clients can no longer create a key typed as `read_only` that silently reads everything its creator can.
-- **Make `filePath`/`localPath` optional in the read schemas.** Audit 01 F-04 (backup listing exposing absolute server paths) and the decision already recorded in 1.6.1 below (hide full file paths from non-admins: media-file, details, playback-session and subtitle responses): today `MediaFileSchema.filePath` is a required string (`common/media-file.types.ts:32`) and is reused by the details/composite views (`common/composite-views.ts:28,58`), `SubtitleEntitySchema.filePath` is always present-but-nullable (`common/subtitle.types.ts:12`), and `ImageSchema.localPath` is required (`common/image.types.ts:8`). When the server redacts paths for non-admins (or returns the file name only), split the read schemas so `filePath`/`localPath` are optional on responses while `CreateMediaFileSchema` and other request schemas keep requiring a path; the plugin host's own server-side types (`PluginMediaFileRef.filePath`, `plugin/types.ts:441`) are unaffected because plugins are in-process code. Done when a non-admin response fixture without `filePath` validates against the SDK schemas and the admin-shaped fixture with it still does.
-- **Support signed (or cookie-checked) image URLs in the SDK client.** Audits 01 F-13 and 08 I2, and the open decision in 1.6.1 below: `GET /v1/images/:id` answers without a session, and the SDK mirrors that by building bare URLs — `ImagesClient.getUrlById` appends only width/height/quality (`client/resources/images.ts:9-18`) because `ImageQuery` has no signing fields (`common/images.ts:11-15`) — which is also why `<img>` and app image components can load rating-hidden artwork by id alone. If the server moves to signed URLs, extend `ImageQuery` (or a signed-URL response type) with the expiry/signature parameters and teach `getUrlById`/any URL builder to attach them; if it moves to cookie-checked URLs, document in the SDK types where `<img>`/native image components cannot attach the session cookie. Done when clients no longer construct unauthenticated bare image URLs for private artwork, while poster/backdrop rendering in web, app and cast (cookie-less) contexts still works through the typed helper.
-- **Remove caller-supplied `redirectUri` from the plugin-auth SDK contract.** Audit 01 F-08 is fixed host-side: the server builds the plugin-auth callback URI itself on a trusted origin (the configured public URL, a listed origin or host name, or a trusted local address) and refuses a caller-supplied target on any other origin, including one that merely agrees with the `Origin` header. What remains is the SDK side: `PluginAuthBeginInput.redirectUri` (`plugin/types.ts:663-667`) is still a caller-supplied field documented only as "same-origin with the login request" — exactly the self-trust the finding breaks. Drop the field from the begin/complete inputs (or document it as host-computed and never echoed back), and state the trusted-origin rule in the types; the SDK client currently exposes only password plugin login (`client/resources/auth.ts:128-130`), so any begin/complete types or client methods added to the SDK must omit a caller `redirectUri` field entirely. Done when the SDK types state the trusted-origin rule and no SDK request shape can express an off-site redirect target.
-- **Narrow the declarative schema's mount/navigation actions in the types.** Audit 06 F-03: schema (declarative) plugins can auto-run `navigate`/external actions on mount and embed arbitrary URLs, and the SDK types allow all of it — `onMount` accepts any `PluginSchemaAction[]` (`plugin/ui-schema.ts:188`), `navigate` carries an unrestricted `to: string` (`plugin/ui-schema.ts:67`), and the `embed` node's `src` is an unrestricted URL template (`plugin/ui-schema.ts:162-168`, helper at `ui/schema.ts:124`). Introduce a `PluginSchemaMountAction` subset for `onMount` (data-load/refresh actions only — no `navigate`, external opens, `toast`, `openDialog` or `delete` on mount), and document `navigate.to` as an internal single-slash path and `embed.src` as a host-validated https/player URL; the runtime allow-listing stays website/host-side, but the SDK types should make the unsafe declarations unrepresentable where they can. Done when a schema with a `navigate` action in `onMount` fails type checking against the published SDK, and the `ui/schema` helpers' docs state the URL constraints.
-
-- **Report decoder resolution and frame rate in the client capabilities.** The Android app's decoder probe (`modules/reelvault-decoders`, `ReelvaultDecodersModule.kt`) reports only codec names. It now filters software-only video decoders and requires 1080p levels for VP9/AV1, but it still cannot say that a hardware decoder is capped at 720p or 30 fps, so `ClientCapabilities` (`common/stream.types.ts:21`) lets a client claim a codec it can only decode below the file's resolution, and the playback decision has no way to pick a lower transcode target. This is the same probe data as the session-creation maxima in "Extend the playback-session capability schema" above: that item covers `CreatePlaybackSessionSchema`, this one the `ClientCapabilities` shape the decision resolvers consume, so land them together. Add per-codec max width/height/fps (and bit depth where known) to `ClientCapabilities`, fill it from `MediaCodecInfo.VideoCapabilities` in the app probe, and have the server's direct-play decision compare it with the media file's video stream. Done when a 1080p file on a decoder capped at 720p is transcoded to a supported resolution instead of direct-played, and a client that omits the new fields keeps today's behavior.
-
-## 1.6.0 — Security items that wait for a decision
-
-### Signed update and plugin archives
-
-Update and plugin archives are verified by a checksum taken from the same manifest that names them. Publish a detached signature and verify it against a key shipped with the server. This needs the project's signing key (who holds it, how CI signs) before any code: the server would only ship the public key and refuse an unsigned archive after a transition release.
-
-## 1.6.1 — Sorting and letters for every language
-
-- **Check the remaining languages with non-ASCII characters.** The sort key (`title-sort-key.utils.ts`) folds Latin-script accents, but Greek, Cyrillic, Hebrew, Arabic and CJK titles still sort by character code (Cyrillic capitals sort before lowercase). Browse by letter folds only Polish and `#` collects every other accented or non-Latin first letter. Still to check: search (FTS tokenizer and prefix match), `LIKE` filters and the `#` bucket for Czech, Slovak, German (ä ö ü ß), French, Spanish (ñ), Nordic (å ø æ), Turkish (İ ı), Greek, Cyrillic, Hebrew, Arabic and CJK titles. Seed a title per language and write the expected order from that language's own rule.
-- **Full file paths reach every signed-in user.** `filePath` is returned to non-admins by the media-file, details, playback-session and subtitle responses; the web UI shows it on purpose (copy path, duplicate-folder grouping). Add a setting such as "hide file paths from non-admins" and redact in each of those responses (and the UI copy action), or return the file name only.
-- **Images are public by id.** `GET /v1/images/:id` answers without a session (UUIDs, needed for `<img>`), so avatars and posters are readable by anyone who knows the id. Decide whether a signed or cookie-checked URL is worth it.
-
-## 1.6.0 — Checks before the release (not done)
-
-- Upgrade a copy of a real 1.5.x production database with the backup step and read the migration log.
-- Build the website for production, serve it from the server and check sign-in, playback and a poster upload.
-- NVENC on a real GPU and HDR through the server (only VAAPI and bare ffmpeg were tested).
-- After release, read the logs for `Event loop was blocked` entries.
-
-## 1.5.1 — finish the coordinated server and web update
-
-- **`rollback-all`.** Mirror `install-all` for rollback (`POST /v1/admin/update/rollback-all/preview` and `/rollback-all`, same confirmation rules) only if a real need appears; the single-component rollbacks still exist.
-
-## 1.5.1 — Chromecast: what is left
-
-The server side (the `cast` setting, the cast link, the receiver stream routes, the Cast sender script in the web UI's CSP while casting is on, CORS for the receiver) and the web player's Cast button shipped in 1.5.1. Not verified on a real Chromecast. The sender only runs on HTTPS or localhost, so it stays hidden on `http://<LAN-IP>`.
-
-- **Check on a real device (web).** A title plays from the web player; pause, seek and stop work from the page; the position is saved while casting; the button disappears when the toggle is off. If the Cast framework needs more CSP sources (`connect-src`, `frame-src`), add them in `src/api/middleware/security-headers.utils.ts` while casting is on.
-- **Web gaps.** The cast link lasts about four hours and `expiresAt` is ignored, so a longer cast fails on the TV; the poster is not sent (there is no cookie-less image URL); the cast overlay stays if the server ends the playback session while casting; lock-screen media-session controls still act on the local element; leaving the player ends the cast.
-- **Mobile app (`app`).** A native Google Cast module in the Expo dev build, behind the `PlayerEngine` abstraction (`app/AGENTS.md`). Pass the device's codecs in `CreatePlaybackSession.videoCodecs` and `audioCodecs`. Manual check on a real Chromecast.
-
-## 1.5.1 — Discovery and push: manual checks
-
-The discovery and push docs shipped in 1.6.0 (`docs/lan-access.md`, `docs/push-notifications.md`).
-
-- **Discovery manual check.** A phone on the same Wi-Fi lists the server without a typed address, and the server disappears from the list when `discovery.enabled` is off. Not verified on a device.
-- **Push manual check.** A physical phone with the app killed receives a `new_episode` push for the active profile, tapping it opens the right screen, and the TV build has no token row. Not verified.
-
-## 1.5.1 — Quick start and deployment tiers: what is left
-
-The first-run LAN addresses, the "run on a PC" path (`docs/lan-access.md`) and the deployment tier in the remote-access diagnostics shipped in 1.6.0.
-
-- **Manual check per tier** on one real install each (Quick, Home HTTPS, Remote).
-- **Passkeys — deferred.** Accounts already have a password and two-factor authentication; passkeys need a stable HTTPS hostname that most installs lack. Design when revisited: the better-auth passkey plugin (check it exists for the installed version), an extra method never the only one, hidden on `http://<LAN-IP>`, the rpID stored with each passkey, backup codes and an administrator reset for recovery, and any new table in the single unreleased migration folder. Passkey-only accounts are out.
+- **TV Universal API measurement** (see the 1.7.0 blocker above): first visible shelf and peak
+  memory on the low-end TV box.
+- **Cast on a real Chromecast (web).** A title plays from the web player; pause, seek and stop
+  work from the page; the position is saved while casting; the button disappears when the toggle
+  is off. If the Cast framework needs more CSP sources (`connect-src`, `frame-src`), add them in
+  `src/api/middleware/security/security-headers.utils.ts` while casting is on. The sender only
+  runs on HTTPS or localhost, so it stays hidden on `http://<LAN-IP>`.
+- **Cast in the mobile app.** Manual check on a real Chromecast once the native module exists.
+- **Discovery.** A phone on the same Wi-Fi lists the server without a typed address, and the
+  server disappears from the list when `discovery.enabled` is off (see `docs/lan-access.md`).
+- **Push.** A physical phone with the app killed receives a `new_episode` push for the active
+  profile, tapping it opens the right screen, and the TV build has no token row (see
+  `docs/push-notifications.md`).
+- **Deployment tiers.** One real install per tier (Quick, Home HTTPS, Remote).
+- **NVENC on a real GPU and HDR through the server** (only VAAPI and bare ffmpeg were tested).
+- **Database upgrade.** Upgrade a copy of a real 1.6.x production database with the backup step
+  and read the migration log.

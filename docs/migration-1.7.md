@@ -1,6 +1,8 @@
 # Route migration 1.6 to 1.7
 
-**Status:** implemented in 1.7.0 on branch `api-1.7` (server, SDK, website and app). Release 1.7.0 is a clean cut: every old route on the left stops existing and nothing aliases it. Two routes keep the 1.6 shape on purpose; they are listed under "Documented exceptions". Rules and reasons: `docs/api-design.md`.
+**Status:** implemented in 1.7.0 on branch `api-1.7` (server, SDK, website and app). Release 1.7.0 ships the new route table, and the server keeps 1.6 clients working through the compat layer described under "Compatibility with 1.6 clients" (1.8.0 likewise keeps 1.6). Two routes keep the 1.6 shape on purpose; they are listed under "Documented exceptions". Rules and reasons: `docs/api-design.md`.
+
+**Deferred to 1.8.0 (not in 1.7.0):** `GET /me/playback-limits` and `GET /media-files/:id/segments` do not exist in 1.7.0. They are planned additions for 1.8.0 and are not claimed as NEW 1.7.0 routes below.
 
 How to read it: `old → new`. `=` means unchanged apart from the removed trailing slash. `✗` means the route is removed and the replacement is named. **NEW** marks a route that did not exist. Paths are shown without the `/v1` prefix. Routes written with braces or commas share a row.
 
@@ -192,12 +194,12 @@ A coverage test compares the left column with the old route table and the right 
 | `GET /media-files/:id/chapters`                                                                                  | =                                                                                                             |
 | `GET/POST/DELETE /media-files/:id/markers`                                                                       | =                                                                                                             |
 | `GET /media-files/markers` (admin), `/markers/export`, `/markers/import`                                         | `GET /markers`, `GET /markers/export`, `POST /markers/import`                                                 |
-| **NEW**                                                                                                          | `GET /media-files/:id/segments`, `POST/DELETE /media-files/:id/trickplay`                                     |
+| **NEW**                                                                                                          | `POST/DELETE /media-files/:id/trickplay`                                                                       |
 | `GET /playback-sessions/view/:mediaFileId`                                                                       | ✗ (server compat surface for 1.6; player sections opt-in via `include`)                                       |
 | `POST /playback-sessions`                                                                                        | = (creates a session)                                                                                         |
 | `GET /playback-sessions/mine`                                                                                    | `GET /me/playback-sessions`                                                                                   |
 | `DELETE /playback-sessions/mine`                                                                                 | `POST /me/playback-sessions/bulk-delete` `{ all: true }`                                                      |
-| **NEW**                                                                                                          | `GET /playback-sessions/:id` (`include=transcode,diagnostics`), `GET /me/playback-limits`                     |
+| **NEW**                                                                                                          | `GET /playback-sessions/:id` (`include=transcode,diagnostics`)                                                 |
 | `POST /playback-sessions/:id/switch`                                                                             | = `POST /playback-sessions/:id/switch` (a replacement session, not a state change)                            |
 | `POST /playback-sessions/:id/seek`, `/heartbeat`                                                                 | =                                                                                                             |
 | `GET /playback-sessions/:id/transcode-progress`, `/diagnostics`                                                  | = (parity with `include`)                                                                                     |
