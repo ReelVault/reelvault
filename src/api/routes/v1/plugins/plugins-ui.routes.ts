@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { file } from "bun";
 import Elysia, { t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
@@ -129,9 +129,41 @@ function isServerSideAsset(dir: ResolvedPluginDir, resolvedPath: string): boolea
 	return resolvedPath === dir.entryPath;
 }
 
-/** A dotfile basename (`.env`, `.hidden.js`); a `..` prefix is a traversal spelling, not a dotfile name. */
-function isDotfileBasename(name: string): boolean {
-	return name.startsWith(".") && !name.startsWith("..");
+/**
+ * Whether any segment below `root` starts with `.` — a dotfile (`.env`,
+ * `.hidden.js`, `..hidden.js`) or a hidden directory (`.hidden/app.js`).
+ * `resolved` is a `safePath` result or a realpath, so exact `.`/`..`
+ * traversal segments have already been collapsed or refused; a segment
+ * merely starting with a dot is a hidden name. One spelling stays exempt:
+ * `..%2f`/`..%5c` — an encoded traversal segment the router leaves literal,
+ * which stays confined inside the root and misses as `asset_not_found`,
+ * as it did before hidden segments were refused. `..hidden.js` has no
+ * encoded separator after the dots, so it is a hidden name, not traversal.
+ * Mirrors the allocation-free segment scan of `hasNodeModulesSegment`.
+ */
+function hasHiddenSegment(root: string, resolved: string): boolean {
+	const separator = sep.charCodeAt(0);
+	let segmentStart = root.endsWith(sep) ? root.length : root.length + 1;
+
+	for (let index = segmentStart; index < resolved.length; index++) {
+		const code = resolved.charCodeAt(index);
+		if (code === separator) {
+			segmentStart = index + 1;
+			continue;
+		}
+		if (index !== segmentStart || code !== 46 /* . */) continue;
+
+		// `%2f` / `%5c` after `..`: char codes of %, 2/5 and f/c in either case.
+		const third = resolved.charCodeAt(index + 3);
+		const fourth = resolved.charCodeAt(index + 4);
+		const encodedSeparator =
+			resolved.charCodeAt(index + 1) === 46 &&
+			resolved.charCodeAt(index + 2) === 37 &&
+			((third === 50 && (fourth === 102 || fourth === 70)) || (third === 53 && (fourth === 99 || fourth === 67)));
+		if (!encodedSeparator) return true;
+	}
+
+	return false;
 }
 
 function forbiddenUiAsset(pluginId: string): DomainError {
@@ -142,7 +174,7 @@ function forbiddenUiAsset(pluginId: string): DomainError {
  * The real path of a servable asset, or a refusal. Lexical checks cannot see
  * through a symlink planted in the bundle (`link.js` → `../config.json`, the
  * server entry, or a file outside the plugin directory), so the target itself
- * must stay confined to the plugin directory and pass the same dotfile,
+ * must stay confined to the plugin directory and pass the same hidden-segment,
  * extension, entry and `node_modules` rules as the requested path.
  */
 async function confinedServablePath(dir: ResolvedPluginDir, assetPath: string, pluginId: string, filePath: string): Promise<string> {
@@ -157,14 +189,14 @@ async function confinedServablePath(dir: ResolvedPluginDir, assetPath: string, p
 
 	if (confined.status === "escaped") throw forbiddenUiAsset(pluginId);
 
-	if (isDotfileBasename(basename(confined.path)) || !SERVABLE_EXTENSIONS.has(getExtension(confined.path))) {
-		throw forbiddenUiAsset(pluginId);
-	}
-
 	const [realRoot, realEntry] = await Promise.all([
 		realpath(dir.root).catch(() => dir.root),
 		realpath(dir.entryPath).catch(() => dir.entryPath),
 	]);
+
+	if (hasHiddenSegment(realRoot, confined.path) || !SERVABLE_EXTENSIONS.has(getExtension(confined.path))) {
+		throw forbiddenUiAsset(pluginId);
+	}
 
 	if (confined.path === realEntry || hasNodeModulesSegment(realRoot, confined.path)) throw forbiddenUiAsset(pluginId);
 
@@ -262,10 +294,12 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			}
 
 			const extension = getExtension(resolved);
-			// Dotfiles (.env, .npmrc, a hidden bundle) are never UI assets. Node's
-			// extname gives them (and extension-less names like `config`/`id_rsa`) an
-			// empty extension, so the allowlist check alone cannot vet them.
-			if (isDotfileBasename(basename(resolved))) throw forbiddenUiAsset(pluginId);
+			// Hidden segments (.env, .npmrc, `.hidden/app.js`, `..hidden.js`) are
+			// never UI assets. Node's extname gives dotfiles (and extension-less
+			// names like `config`/`id_rsa`) an empty extension, so the allowlist
+			// check alone cannot vet them; a dotted name inside a segment
+			// (`app.min.js`) is not hidden and stays servable.
+			if (hasHiddenSegment(resolvedDir.root, resolved)) throw forbiddenUiAsset(pluginId);
 
 			// config.json lives in the same directory and may hold provider secrets.
 			if (extension && !SERVABLE_EXTENSIONS.has(extension)) throw forbiddenUiAsset(pluginId);

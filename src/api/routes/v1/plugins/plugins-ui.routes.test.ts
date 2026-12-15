@@ -121,6 +121,34 @@ test("refuses extension-less files and dotfiles from a plugin directory", async 
 	}
 });
 
+test("refuses assets under a hidden directory segment or with a dot-prefixed double-dot name", async () => {
+	writeAsset(".hidden/app.js", "hidden-dir-secret");
+	writeAsset("..hidden.js", "double-dot-secret");
+	writeAsset("dist/ui/.hidden/deep.js", "nested-hidden-secret");
+
+	for (const [path, secret] of [
+		[".hidden/app.js", "hidden-dir-secret"],
+		["..hidden.js", "double-dot-secret"],
+		["dist/ui/.hidden/deep.js", "nested-hidden-secret"],
+	] as const) {
+		const response = await get(path);
+		const body = await response.text();
+
+		expect(response.status).toBe(403);
+		expect((JSON.parse(body) as { code: string }).code).toBe("plugin_ui.forbidden");
+		expect(body).not.toContain(secret);
+	}
+});
+
+test("serves a plugin UI script whose filename contains dots inside the name", async () => {
+	writeAsset("dist/ui/app.min.js", 'console.log("minified");');
+
+	const response = await get("dist/ui/app.min.js");
+
+	expect(response.status).toBe(200);
+	expect(await response.text()).toBe('console.log("minified");');
+});
+
 test("serves an allowlisted plugin UI script with its JavaScript content type", async () => {
 	writeAsset("dist/ui/app.js", 'console.log("ui");');
 
