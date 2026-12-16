@@ -238,3 +238,37 @@ test("retention does not protect a corrupt newest remote copy over a verified ol
 	const remaining = (await readdir(fake.remoteDir)).filter((name) => name.endsWith(".sqlite")).toSorted();
 	expect(remaining).toEqual([middle, newest]);
 });
+
+test("retention reuses the upload's verification instead of downloading the newest copy again", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp(1);
+	const oldest = "reelvault_backup_2026-11-26_00-00-00-000.sqlite";
+	const second = "reelvault_backup_2026-11-27_00-00-00-000.sqlite";
+	const newest = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	for (const name of [oldest, second, newest]) await copyTestBackup(backup.replication, fake.remoteDir, name);
+
+	const deleted = await applySftpRetention(fake.target, new AbortController().signal, newest);
+
+	expect(deleted).toEqual([second, oldest]);
+	const calls = await readCalls(fake.logPath);
+	// Mutation caught: ignoring the hint downloads the newest manifest and its whole copy again.
+	expect(calls.flat().filter((command) => command.startsWith("get "))).toEqual([]);
+});
+
+test("retention still verifies a remote copy newer than the hint", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp(1);
+	const oldest = "reelvault_backup_2026-11-26_00-00-00-000.sqlite";
+	const second = "reelvault_backup_2026-11-27_00-00-00-000.sqlite";
+	const newest = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	for (const name of [oldest, second, newest]) await copyTestBackup(backup.replication, fake.remoteDir, name);
+
+	const deleted = await applySftpRetention(fake.target, new AbortController().signal, second);
+
+	expect(deleted).toEqual([second, oldest]);
+	const calls = await readCalls(fake.logPath);
+	// Mutation caught: trusting the hint unconditionally protects `second` and deletes only `oldest`.
+	expect(calls.flat().filter((command) => command.startsWith("get "))).toHaveLength(2);
+});

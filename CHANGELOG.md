@@ -299,6 +299,7 @@
 
 ### Performance
 
+- **Backup retention reuses the upload's verification** — a retention pass over a 64 MiB backup drops **38.1 → 0.06 ms** (−99.8%) because the newest copy is not re-hashed (and SFTP/S3 no longer re-download it), with identical deletion sets in every scenario.
 - **Download quota checks read a covering index** — the per-profile storage SUM drops **1.46 → 0.09 ms** (16×) at thousands of downloads because the profile-status index now carries the size, with the count/claim plans unchanged.
 - **Recently-added lists use the covering index after the daily maintenance** — the `recentlyAdded` page drops **1.64 → 0.49 ms** (−70%; library-filtered 3.57 → 2.57 ms, genre 0.68 → 0.52 ms) because the daily pass now fully analyzes `metadata` instead of sampling inside the first type (+4.4 ms once a day).
 - **Parent image variants are found at the first probe** — a derived image request drops **16.7 → 2.8 µs** (8 → 1 file probes; 17.5 → 4.9 µs when two wider variants exist), with the same selected width, cache key and files in every case.

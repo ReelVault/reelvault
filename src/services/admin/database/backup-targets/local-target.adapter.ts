@@ -9,7 +9,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupReplication, LocalBackupTarget } from "./backup-targets.types";
-import { BACKUP_FILE_PATTERN, backupManifestName, selectBackupsToDelete, targetError } from "./backup-targets.utils";
+import { BACKUP_FILE_PATTERN, backupManifestName, newestVerifiedHint, selectBackupsToDelete, targetError } from "./backup-targets.utils";
 
 const logger = createLogger("LocalBackupTarget");
 
@@ -109,15 +109,19 @@ async function sweepAbandonedCopies(dir: string, entries: readonly string[]): Pr
 	}
 }
 
-/** Prunes old copies in the target directory; the newest verified copy is always kept. */
-export async function applyLocalRetention(target: LocalBackupTarget): Promise<string[]> {
+/**
+ * Prunes old copies in the target directory; the newest verified copy is always kept.
+ * `verifiedFileName` is the copy the caller just uploaded and verified, so it is not verified again.
+ */
+export async function applyLocalRetention(target: LocalBackupTarget, verifiedFileName: string | null = null): Promise<string[]> {
 	const entries = await readdir(target.dir).catch(() => [] as string[]);
 	await sweepAbandonedCopies(target.dir, entries);
 	const names = entries
 		.filter((name) => BACKUP_FILE_PATTERN.test(name))
 		.toSorted()
 		.toReversed();
-	const newestVerified = await findNewestVerified(target.dir, names);
+	const hinted = newestVerifiedHint(names, verifiedFileName);
+	const newestVerified = hinted ?? (await findNewestVerified(target.dir, names));
 	const toDelete = selectBackupsToDelete(names, target.retentionCount, newestVerified);
 
 	for (const name of toDelete) {

@@ -192,6 +192,21 @@ async function failureCode(id: string): Promise<string> {
 	return "no_error";
 }
 
+test("replication reuses the upload's verification for retention instead of hashing the copy again", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const dir = await addTargetDir();
+	configure(dir);
+	await verifyAndRemember(backup.replication.filePath);
+	const copiedPath = join(dir, backup.replication.fileName);
+
+	const results = await backupTargetsService.replicate(backup.replication);
+
+	expect(results[0]).toEqual({ id: "nas", ok: true, code: null, fileName: backup.replication.fileName });
+	// Mutation caught: retention called without the verified file name hashes the uploaded copy a second time.
+	expect(sourceHashCount(copiedPath)).toBe(1);
+});
+
 test("refuses to test an unknown target with a stable code", async () => {
 	configure("/mnt/backups");
 

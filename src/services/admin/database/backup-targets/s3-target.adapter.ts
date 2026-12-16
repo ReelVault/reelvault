@@ -8,7 +8,14 @@ import { consumeStreamBounded, readResponseTextBounded } from "@/utils/filesyste
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupReplication, S3BackupTarget } from "./backup-targets.types";
-import { BACKUP_FILE_PATTERN, backupManifestName, joinRemoteDir, selectBackupsToDelete, targetError } from "./backup-targets.utils";
+import {
+	BACKUP_FILE_PATTERN,
+	backupManifestName,
+	joinRemoteDir,
+	newestVerifiedHint,
+	selectBackupsToDelete,
+	targetError,
+} from "./backup-targets.utils";
 
 const ALGORITHM = "AWS4-HMAC-SHA256";
 const SERVICE = "s3";
@@ -366,8 +373,15 @@ export async function uploadS3(target: S3BackupTarget, replication: BackupReplic
 	if (!(databaseOk && manifestOk)) throw verificationFailed(target.id);
 }
 
-/** Deletes objects past the retention count, never the newest object whose bytes match its manifest. */
-export async function applyS3Retention(target: S3BackupTarget, signal: AbortSignal): Promise<string[]> {
+/**
+ * Deletes objects past the retention count, never the newest object whose bytes match its manifest.
+ * `verifiedFileName` is the object the caller just uploaded and verified, so it is not downloaded again.
+ */
+export async function applyS3Retention(
+	target: S3BackupTarget,
+	signal: AbortSignal,
+	verifiedFileName: string | null = null,
+): Promise<string[]> {
 	const prefix = target.prefix.replace(TRAILING_SLASH_REGEX, "");
 	const keys = await listObjects(target, signal);
 	const names = keys
@@ -375,14 +389,17 @@ export async function applyS3Retention(target: S3BackupTarget, signal: AbortSign
 		.map((key) => key.slice(prefix === "" ? 0 : prefix.length + 1))
 		.filter((name) => BACKUP_FILE_PATTERN.test(name));
 
-	let newestVerified: string | null = null;
-	for (const name of [...names].toSorted().toReversed()) {
-		const raw = await getObjectText(target, objectUrl(target, joinRemoteDir(prefix, backupManifestName(name))), signal).catch(() => null);
-		const manifest = safeParseJson(raw);
-		if (!(isRecord(manifest) && isNonEmptyString(manifest.sha256) && Number.isFinite(manifest.sizeBytes))) continue;
-		if (await objectMatches(target, joinRemoteDir(prefix, name), manifest.sha256, Number(manifest.sizeBytes), signal)) {
-			newestVerified = name;
-			break;
+	const newestFirst = [...names].toSorted().toReversed();
+	let newestVerified = newestVerifiedHint(newestFirst, verifiedFileName);
+	if (newestVerified === null) {
+		for (const name of newestFirst) {
+			const raw = await getObjectText(target, objectUrl(target, joinRemoteDir(prefix, backupManifestName(name))), signal).catch(() => null);
+			const manifest = safeParseJson(raw);
+			if (!(isRecord(manifest) && isNonEmptyString(manifest.sha256) && Number.isFinite(manifest.sizeBytes))) continue;
+			if (await objectMatches(target, joinRemoteDir(prefix, name), manifest.sha256, Number(manifest.sizeBytes), signal)) {
+				newestVerified = name;
+				break;
+			}
 		}
 	}
 

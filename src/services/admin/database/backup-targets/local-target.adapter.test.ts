@@ -1,13 +1,34 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { copyTestBackup, createTestBackup, type TestBackup } from "../../../../../tests/helpers/backup-targets.fixture";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import type { LocalBackupTarget } from "./backup-targets.types";
 import { applyLocalRetention, uploadLocal } from "./local-target.adapter";
+
+const requireModule = createRequire(import.meta.url);
+const realHashBackupFile = (
+	requireModule("@/services/admin/database/backup-file-hash.utils") as typeof import("@/services/admin/database/backup-file-hash.utils")
+).hashBackupFile;
+const hashedPaths: string[] = [];
+// The hash is the expensive pass retention must not repeat; count it without changing what it computes.
+mockModuleWithRealExports("@/services/admin/database/backup-file-hash.utils", {
+	hashBackupFile: (path: string) => {
+		hashedPaths.push(path);
+
+		return realHashBackupFile(path);
+	},
+});
+afterAll(() => restoreModuleMocks());
+
+function hashCount(path: string): number {
+	return hashedPaths.filter((hashed) => hashed === path).length;
+}
 
 const active: TestBackup[] = [];
 const targetDirs: string[] = [];
@@ -90,3 +111,84 @@ test("retention removes abandoned copy temps older than a day and keeps fresh on
 	expect(deleted).toEqual([]);
 	expect((await readdir(target.dir)).filter((name) => name.endsWith(".tmp"))).toEqual([fresh]);
 });
+
+test("retention reuses the upload's verification instead of hashing the newest copy again", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const target = await makeTarget(1);
+	const newest = backup.replication.fileName;
+	await copyTestBackup(backup.replication, target.dir, newest);
+	const copiedPath = join(target.dir, newest);
+
+	const deleted = await applyLocalRetention(target, newest);
+
+	expect(deleted).toEqual([]);
+	// Mutation caught: ignoring the hint hashes the newest copy once more.
+	expect(hashCount(copiedPath)).toBe(0);
+});
+
+interface RetentionParityCase {
+	title: string;
+	copies: string[];
+	keepCount: number;
+	hint: string | null;
+	expectedDeleted: string[];
+}
+
+const OLDEST_BACKUP = "reelvault_backup_2026-11-27_00-00-00-000.sqlite";
+const MIDDLE_BACKUP = "reelvault_backup_2026-11-28_00-00-00-000.sqlite";
+const NEWEST_BACKUP = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+const ABSENT_BACKUP = "reelvault_backup_2026-11-30_00-00-00-000.sqlite";
+
+const RETENTION_PARITY: RetentionParityCase[] = [
+	{
+		title: "the newest copy is the verified hint",
+		copies: [OLDEST_BACKUP, MIDDLE_BACKUP, NEWEST_BACKUP],
+		keepCount: 1,
+		hint: NEWEST_BACKUP,
+		expectedDeleted: [MIDDLE_BACKUP, OLDEST_BACKUP],
+	},
+	{
+		title: "the hint is not the newest copy",
+		copies: [OLDEST_BACKUP, MIDDLE_BACKUP, NEWEST_BACKUP],
+		keepCount: 1,
+		hint: MIDDLE_BACKUP,
+		expectedDeleted: [MIDDLE_BACKUP, OLDEST_BACKUP],
+	},
+	{
+		title: "the hint is missing from the listing",
+		copies: [OLDEST_BACKUP, NEWEST_BACKUP],
+		keepCount: 1,
+		hint: ABSENT_BACKUP,
+		expectedDeleted: [OLDEST_BACKUP],
+	},
+	{
+		title: "the listing is empty",
+		copies: [],
+		keepCount: 1,
+		hint: NEWEST_BACKUP,
+		expectedDeleted: [],
+	},
+	{
+		title: "several copies fit the keep count",
+		copies: [OLDEST_BACKUP, MIDDLE_BACKUP, NEWEST_BACKUP],
+		keepCount: 2,
+		hint: NEWEST_BACKUP,
+		expectedDeleted: [OLDEST_BACKUP],
+	},
+];
+
+for (const parityCase of RETENTION_PARITY) {
+	test(`retention keeps the same copies with and without the verified hint: ${parityCase.title}`, async () => {
+		const backup = await createTestBackup();
+		active.push(backup);
+		const hintedTarget = await makeTarget(parityCase.keepCount);
+		const plainTarget = await makeTarget(parityCase.keepCount);
+		for (const target of [hintedTarget, plainTarget]) {
+			for (const name of parityCase.copies) await copyTestBackup(backup.replication, target.dir, name);
+		}
+
+		expect(await applyLocalRetention(hintedTarget, parityCase.hint)).toEqual(parityCase.expectedDeleted);
+		expect(await applyLocalRetention(plainTarget)).toEqual(parityCase.expectedDeleted);
+	});
+}

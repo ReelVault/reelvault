@@ -9,7 +9,14 @@ import { withTempPath } from "@/utils/filesystem/file.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupReplication, SftpBackupTarget } from "./backup-targets.types";
-import { BACKUP_FILE_PATTERN, backupManifestName, joinRemoteDir, selectBackupsToDelete, targetError } from "./backup-targets.utils";
+import {
+	BACKUP_FILE_PATTERN,
+	backupManifestName,
+	joinRemoteDir,
+	newestVerifiedHint,
+	selectBackupsToDelete,
+	targetError,
+} from "./backup-targets.utils";
 
 const SFTP_CONNECT_TIMEOUT_MS = 30_000;
 const SFTP_BATCH_TIMEOUT_MS = 30_000;
@@ -224,7 +231,15 @@ async function findNewestVerifiedRemote(target: SftpBackupTarget, names: readonl
 	return null;
 }
 
-export async function applySftpRetention(target: SftpBackupTarget, signal: AbortSignal): Promise<string[]> {
+/**
+ * Prunes old remote copies; the newest verified copy is always kept. `verifiedFileName` is the
+ * copy the caller just uploaded and verified, so it is not downloaded and hashed again.
+ */
+export async function applySftpRetention(
+	target: SftpBackupTarget,
+	signal: AbortSignal,
+	verifiedFileName: string | null = null,
+): Promise<string[]> {
 	assertSftpSupported(target.id);
 	const listing = await runBatch(target, [`ls -1 ${quote(target.remoteDir)}`], signal);
 	const entries = listing.stdout.split("\n").map((line) => line.trim().split(LIST_WHITESPACE_REGEX).at(-1) ?? "");
@@ -233,7 +248,8 @@ export async function applySftpRetention(target: SftpBackupTarget, signal: Abort
 		.toSorted()
 		.toReversed();
 	const withManifest = names.filter((name) => entries.includes(backupManifestName(name)));
-	const newestVerified = await findNewestVerifiedRemote(target, withManifest, signal);
+	const hinted = newestVerifiedHint(withManifest, verifiedFileName);
+	const newestVerified = hinted ?? (await findNewestVerifiedRemote(target, withManifest, signal));
 	const toDelete = selectBackupsToDelete(names, target.retentionCount, newestVerified);
 	if (toDelete.length === 0) return toDelete;
 

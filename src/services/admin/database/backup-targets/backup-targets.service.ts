@@ -42,20 +42,20 @@ async function replicateToTarget(target: BackupTarget, replication: BackupReplic
 	if (target.type === "local") {
 		// awaits: sequential — retention must see the copy just uploaded
 		await uploadLocal(target, replication);
-		await applyLocalRetention(target);
+		await applyLocalRetention(target, replication.fileName);
 		return;
 	}
 
 	if (target.type === "s3") {
 		// awaits: sequential — retention must see the objects just uploaded
 		await uploadS3(target, replication, signal);
-		await applyS3Retention(target, signal);
+		await applyS3Retention(target, signal, replication.fileName);
 		return;
 	}
 
 	// awaits: sequential — retention must see the copy just uploaded
 	await uploadSftp(target, replication, signal);
-	await applySftpRetention(target, signal);
+	await applySftpRetention(target, signal, replication.fileName);
 }
 
 async function testTarget(target: BackupTarget, signal: AbortSignal): Promise<void> {

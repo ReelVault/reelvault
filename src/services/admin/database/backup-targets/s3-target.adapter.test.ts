@@ -386,3 +386,43 @@ test("deletes nothing when a truncated listing carries no continuation token", a
 	expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
 	expect(objects.has("backups/reelvault_backup_2026-11-27_00-00-00-000.sqlite")).toBe(true);
 });
+
+test("retention reuses the upload's verification instead of downloading the newest object again", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const s3 = target(1);
+	await uploadS3(s3, backup.replication, new AbortController().signal);
+	calls.length = 0;
+
+	const deleted = await applyS3Retention(s3, new AbortController().signal, backup.replication.fileName);
+
+	expect(deleted).toEqual([]);
+	// Mutation caught: ignoring the hint adds a HEAD and a GET of the database object plus a GET of its manifest.
+	expect(calls.map((call) => call.method)).toEqual(["GET"]);
+	expect(calls[0]?.url).toContain("list-type=2");
+});
+
+test("retention still verifies the newest object when the hint names an older one", async () => {
+	const newest = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	const older = "reelvault_backup_2026-11-28_00-00-00-000.sqlite";
+	const newestBytes = new TextEncoder().encode("newest backup");
+	const olderBytes = new TextEncoder().encode("older backup");
+	objects.set(`backups/${newest}`, newestBytes);
+	objects.set(
+		`backups/${newest}.manifest.json`,
+		new TextEncoder().encode(JSON.stringify({ sha256: "0".repeat(64), sizeBytes: newestBytes.byteLength })),
+	);
+	objects.set(`backups/${older}`, olderBytes);
+	objects.set(
+		`backups/${older}.manifest.json`,
+		new TextEncoder().encode(
+			JSON.stringify({ sha256: createHash("sha256").update(olderBytes).digest("hex"), sizeBytes: olderBytes.byteLength }),
+		),
+	);
+
+	const deleted = await applyS3Retention(target(1), new AbortController().signal, older);
+
+	expect(deleted).toEqual([]);
+	// The corrupt newest object is still read back; a hint trusted unconditionally would never HEAD it.
+	expect(calls.filter((call) => call.method === "HEAD" && call.url.endsWith(`/${newest}`))).toHaveLength(1);
+});

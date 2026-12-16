@@ -16,6 +16,19 @@ export function joinRemoteDir(dir: string, name: string): string {
 }
 
 /**
+ * Reuses a verification made moments earlier: the hinted file counts as verified only while it
+ * is the newest candidate, which is exactly the name a full verification checks first. The one
+ * divergence is corruption (or a vanished manifest) of that head copy between the upload's
+ * verification and retention, where a full verification keeps one more file - SFTP, which drops
+ * names without a manifest before scanning, falls back on the vanished-manifest case.
+ */
+export function newestVerifiedHint(candidates: readonly string[], verifiedFileName: string | null): string | null {
+	if (verifiedFileName === null || candidates[0] !== verifiedFileName) return null;
+
+	return verifiedFileName;
+}
+
+/**
  * Keeps the newest `keepCount` copies and the newest verified copy whatever the
  * count says. A verified copy is never eligible for deletion.
  */
