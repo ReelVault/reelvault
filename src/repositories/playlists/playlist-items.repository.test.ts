@@ -121,6 +121,123 @@ async function seedVisiblePagePlaylist(): Promise<void> {
 
 const UP_TO_PG = { allowedRatings: ["G", "PG"], includeUnrated: false };
 
+/**
+ * One playlist holding every title shape the page counts judge: movies of each
+ * rating, a dangling id, a series row, valid episodes, an episode whose season
+ * points at a movie row, episodes whose season or show is gone, and episodes
+ * whose id is also a movie or series metadata row. Type counts follow the title
+ * behind the item: a valid episode counts under its show's type and every other
+ * item under its own metadata row's type, so a broken episode with a movie row
+ * counts as a movie, one with a series row as a tv_show, and one with no row at
+ * all as neither. Visibility follows the same title: the show's rating for a
+ * valid episode, the movie row's rating for a movie-counted broken episode, and
+ * never hidden when no such row exists.
+ */
+async function seedEdgePlaylist(): Promise<void> {
+	await insertLibraries(db.client(), [{ id: "lib-1", name: "Movies", type: "movies" }]);
+	await insertPlaylists(db.client(), [playlistSeed("playlist-1", "profile-1", "List", "2026-01-01T00:00:00Z")]);
+	await seedRatedMovie("meta-g", "G", "enabled");
+	await seedRatedMovie("meta-r", "R", "enabled");
+	await seedRatedMovie("meta-null", null, "none");
+	await seedRatedMovie("meta-pgpad", " PG ", "enabled");
+	await insertMetadata(db.client(), [
+		{ id: "series-1", stableKey: "series-1", title: "series-1", type: "tv_show", releaseDate: "2020-01-01", contentRating: "G" },
+		{
+			id: "meta-movieshow",
+			stableKey: "meta-movieshow",
+			title: "meta-movieshow",
+			type: "movie",
+			releaseDate: "2020-01-01",
+			contentRating: "G",
+		},
+		{
+			id: "ep-broken-meta-tv",
+			stableKey: "ep-broken-meta-tv",
+			title: "ep-broken-meta-tv",
+			type: "tv_show",
+			releaseDate: "2020-01-01",
+			contentRating: "R",
+		},
+		{
+			id: "ep-broken-meta-movie",
+			stableKey: "ep-broken-meta-movie",
+			title: "ep-broken-meta-movie",
+			type: "movie",
+			releaseDate: "2020-01-01",
+			contentRating: "R",
+		},
+	]);
+	await insertMovies(db.client(), [
+		{ id: "mrow-meta-movieshow", stableKey: "meta-movieshow", metadataId: "meta-movieshow" },
+		{ id: "mrow-ep-broken-meta-movie", stableKey: "ep-broken-meta-movie", metadataId: "ep-broken-meta-movie" },
+	]);
+	await seedShow("show-g", "G");
+	await seedEpisode("show-g", "ep-g", 1, "enabled");
+	await seedEpisode("show-g", "ep-g-nofile", 2, "none");
+	await seedShow("show-r", "R");
+	await seedEpisode("show-r", "ep-r", 1, "enabled");
+	await seedShow("show-null", null);
+	await seedEpisode("show-null", "ep-nullshow", 1, "enabled");
+	await insertSeasons(db.client(), [
+		{ id: "season-movieshow", stableKey: "season-movieshow", metadataId: "meta-movieshow", seasonNumber: 1 },
+		{ id: "season-broken-show", stableKey: "season-broken-show", metadataId: "show-missing", seasonNumber: 1 },
+	]);
+	await insertEpisodes(db.client(), [
+		{ id: "ep-movieshow", stableKey: "ep-movieshow", seasonId: "season-movieshow", episodeNumber: 1, title: "MovieShowEp" },
+		{ id: "ep-broken-season", stableKey: "ep-broken-season", seasonId: "season-missing", episodeNumber: 1, title: "BrokenSeason" },
+		{ id: "ep-broken-show", stableKey: "ep-broken-show", seasonId: "season-broken-show", episodeNumber: 1, title: "BrokenShow" },
+		{ id: "ep-broken-meta-tv", stableKey: "ep-broken-meta-tv", seasonId: "season-missing", episodeNumber: 2, title: "BrokenMetaTv" },
+		{
+			id: "ep-broken-meta-movie",
+			stableKey: "ep-broken-meta-movie",
+			seasonId: "season-missing",
+			episodeNumber: 3,
+			title: "BrokenMetaMovie",
+		},
+	]);
+	await insertMediaFiles(db.client(), [
+		{
+			id: "mf-ep-movieshow",
+			libraryId: "lib-1",
+			metadataId: "meta-movieshow",
+			episodeId: "ep-movieshow",
+			filePath: "/tv/ep-movieshow.mkv",
+			fileName: "ep-movieshow.mkv",
+			isEnabled: true,
+		},
+		{
+			id: "mf-ep-broken-meta-movie",
+			libraryId: "lib-1",
+			metadataId: "ep-broken-meta-movie",
+			movieId: "mrow-ep-broken-meta-movie",
+			filePath: "/movies/ep-broken-meta-movie.mkv",
+			fileName: "ep-broken-meta-movie.mkv",
+			isEnabled: true,
+		},
+	]);
+	const order = [
+		"meta-g",
+		"meta-r",
+		"meta-null",
+		"meta-pgpad",
+		"dangling-1",
+		"series-1",
+		"ep-g",
+		"ep-r",
+		"ep-nullshow",
+		"ep-movieshow",
+		"ep-broken-season",
+		"ep-broken-show",
+		"ep-broken-meta-tv",
+		"ep-broken-meta-movie",
+		"ep-g-nofile",
+	];
+	await insertPlaylistItems(
+		db.client(),
+		order.map((metadataId, index) => ({ id: `edge-${index}`, playlistId: "playlist-1", metadataId, position: index, addedAt: ADDED_AT })),
+	);
+}
+
 test("returns the visible items with playable flags and counts the hidden ones under a rating policy", async () => {
 	await seedVisiblePagePlaylist();
 
@@ -179,15 +296,15 @@ test("keeps unrated titles visible when the policy includes them and hides nothi
 	]);
 });
 
-test("a default items page runs one type-agnostic count aggregate", async () => {
+test("a default items page runs one count aggregate", async () => {
 	await seedVisiblePagePlaylist();
 
 	const { result: page, statements } = await countStatements(db.sqlite(), () =>
 		playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, { offset: 0, limit: 100 }),
 	);
 
-	// Hidden/visible totals, one filtered count aggregate and the page rows.
-	expect(statements).toHaveLength(3);
+	// Visible/hidden totals and per-type counts in one aggregate, plus the page rows.
+	expect(statements).toHaveLength(2);
 	expect(page.total).toBe(6);
 	expect(page.counts).toEqual({ movie: 3, tv_show: 2 });
 });
@@ -199,9 +316,114 @@ test("a type-filtered items page keeps the type-filtered total and the type-agno
 		playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, { offset: 0, limit: 100, filters: { type: "movie" } }),
 	);
 
-	expect(statements).toHaveLength(4);
+	// Visible/hidden totals (its per-type counts are the type-agnostic counts),
+	// the type-filtered total and the page rows.
+	expect(statements).toHaveLength(3);
 	expect(page.total).toBe(3);
 	expect(page.counts).toEqual({ movie: 3, tv_show: 2 });
+	expect(page.items.map((entry) => entry.item.metadataId)).toEqual(["meta-g", "meta-disabled", "meta-pgpad"]);
+});
+
+test("counts every edge title shape by type without a rating policy", async () => {
+	await seedEdgePlaylist();
+
+	const page = await playlistItemsRepository.findVisiblePage("playlist-1", undefined, { offset: 0, limit: 100 });
+
+	expect(page.total).toBe(15);
+	expect(page.hiddenCount).toBe(0);
+	expect(page.counts).toEqual({ movie: 6, tv_show: 6 });
+	expect(page.items.map((entry) => [entry.item.metadataId, entry.playable])).toEqual([
+		["meta-g", true],
+		["meta-r", true],
+		["meta-null", false],
+		["meta-pgpad", true],
+		["dangling-1", false],
+		["series-1", false],
+		["ep-g", true],
+		["ep-r", true],
+		["ep-nullshow", true],
+		["ep-movieshow", true],
+		["ep-broken-season", false],
+		["ep-broken-show", false],
+		["ep-broken-meta-tv", false],
+		["ep-broken-meta-movie", true],
+		["ep-g-nofile", false],
+	]);
+});
+
+test("counts every edge title shape under a kids ceiling with and without unrated titles", async () => {
+	await seedEdgePlaylist();
+
+	const kids = await playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, { offset: 0, limit: 100 });
+	const unratedKept = await playlistItemsRepository.findVisiblePage(
+		"playlist-1",
+		{ allowedRatings: ["G", "PG"], includeUnrated: true },
+		{ offset: 0, limit: 100 },
+	);
+
+	expect(kids.total).toBe(10);
+	expect(kids.hiddenCount).toBe(5);
+	expect(kids.counts).toEqual({ movie: 3, tv_show: 4 });
+	expect(kids.items.map((entry) => entry.item.metadataId)).toEqual([
+		"meta-g",
+		"meta-pgpad",
+		"dangling-1",
+		"series-1",
+		"ep-g",
+		"ep-movieshow",
+		"ep-broken-season",
+		"ep-broken-show",
+		"ep-broken-meta-tv",
+		"ep-g-nofile",
+	]);
+	expect(unratedKept.total).toBe(12);
+	expect(unratedKept.hiddenCount).toBe(3);
+	expect(unratedKept.counts).toEqual({ movie: 4, tv_show: 5 });
+});
+
+test("counts an empty playlist as zero with and without a type filter", async () => {
+	await insertPlaylists(db.client(), [playlistSeed("playlist-1", "profile-1", "List", "2026-01-01T00:00:00Z")]);
+
+	const { result: page, statements } = await countStatements(db.sqlite(), () =>
+		playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, { offset: 0, limit: 100 }),
+	);
+	const { result: typed, statements: typedStatements } = await countStatements(db.sqlite(), () =>
+		playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, {
+			offset: 0,
+			limit: 100,
+			filters: { type: "tv_show" },
+		}),
+	);
+
+	// The totals aggregate and the page rows; the typed page adds its type-filtered total.
+	expect(statements).toHaveLength(2);
+	expect(typedStatements).toHaveLength(3);
+	expect(page.total).toBe(0);
+	expect(page.hiddenCount).toBe(0);
+	expect(page.counts).toEqual({ movie: 0, tv_show: 0 });
+	expect(page.items).toEqual([]);
+	expect(typed.total).toBe(0);
+	expect(typed.hiddenCount).toBe(0);
+	expect(typed.counts).toEqual({ movie: 0, tv_show: 0 });
+	expect(typed.items).toEqual([]);
+});
+
+test("a year-filtered items page keeps the filtered counts while the hidden count stays unfiltered", async () => {
+	await seedVisiblePagePlaylist();
+
+	const { result: page, statements } = await countStatements(db.sqlite(), () =>
+		playlistItemsRepository.findVisiblePage("playlist-1", UP_TO_PG, {
+			offset: 0,
+			limit: 100,
+			filters: { yearFrom: 2020, yearTo: 2020 },
+		}),
+	);
+
+	// Visible/hidden totals, the year-filtered counts and the page rows.
+	expect(statements).toHaveLength(3);
+	expect(page.total).toBe(3);
+	expect(page.hiddenCount).toBe(3);
+	expect(page.counts).toEqual({ movie: 3, tv_show: 0 });
 	expect(page.items.map((entry) => entry.item.metadataId)).toEqual(["meta-g", "meta-disabled", "meta-pgpad"]);
 });
 

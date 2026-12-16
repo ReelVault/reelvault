@@ -177,6 +177,6 @@ test("the default list items page reads the playlist row once", async () => {
 	const { result: page, statements } = await countStatements(db.sqlite(), () => defaultListService.listItems("profile-adult", {}));
 
 	expect(page.data).toEqual([]);
-	// One playlist read plus the three visible-page statements (totals, one count aggregate, rows).
-	expect(statements).toHaveLength(4);
+	// One playlist read plus the two visible-page statements (one totals aggregate, rows).
+	expect(statements).toHaveLength(3);
 });

@@ -143,29 +143,30 @@ function hiddenPlaylistItem(contentRatingPolicy: ContentRatingPolicyFilter): SQL
 	return sql`case when ${episodes.id} is not null and ${seasons.id} is not null and ${showMetadata.id} is not null then ((${showAllowed}) is not 1) when ${movieMetadata.id} is not null then ((${movieAllowed}) is not 1) else 0 end`;
 }
 
-/** The media type an item counts under: an episode or a series is a tv_show, a movie is a movie. */
-function playlistItemType(): SQL<string> {
-	return sql`case when ${episodes.id} is not null then 'tv_show' when ${itemMetadata.type} = 'tv_show' then 'tv_show' when ${itemMetadata.type} = 'movie' then 'movie' else 'other' end`;
-}
-
-/** Item, hidden and per-type visible totals of one playlist in one aggregate over the joined title rows. */
+/**
+ * Item, hidden and per-type visible totals of one playlist in one aggregate over the joined title rows.
+ * The per-type counts use the same {@link itemType} CASE as the filtered counts, so the caller can reuse
+ * them whenever no catalog filter narrows the counted rows; with `withTypeCounts` false the caller reads
+ * only the hidden count, so the type CASEs are not selected and the returned counts are zero.
+ */
 async function countVisibleAndHidden(
 	client: DatabaseTransaction,
 	playlistId: string,
-	contentRatingPolicy: ContentRatingPolicyFilter | undefined,
+	hidden: SQL,
+	withTypeCounts: boolean,
 ): Promise<{ totalItems: number; hiddenCount: number; counts: PlaylistCounts }> {
-	const hidden = contentRatingPolicy ? hiddenPlaylistItem(contentRatingPolicy) : sql`0`;
-	const itemTypeCase = playlistItemType();
+	const typeCase = itemType();
+	const movieSum = sql<number>`coalesce(sum(case when not (${hidden}) and (${typeCase}) = 'movie' then 1 else 0 end), 0)`.mapWith(Number);
+	const tvShowSum = sql<number>`coalesce(sum(case when not (${hidden}) and (${typeCase}) = 'tv_show' then 1 else 0 end), 0)`.mapWith(
+		Number,
+	);
+	const zero = sql<number>`0`.mapWith(Number);
 	const [row] = await client
 		.select({
 			totalItems: sql<number>`count(*)`.mapWith(Number),
 			hiddenCount: sql<number>`coalesce(sum(case when (${hidden}) then 1 else 0 end), 0)`.mapWith(Number),
-			movieCount: sql<number>`coalesce(sum(case when not (${hidden}) and (${itemTypeCase}) = 'movie' then 1 else 0 end), 0)`.mapWith(
-				Number,
-			),
-			tvShowCount: sql<number>`coalesce(sum(case when not (${hidden}) and (${itemTypeCase}) = 'tv_show' then 1 else 0 end), 0)`.mapWith(
-				Number,
-			),
+			movieCount: withTypeCounts ? movieSum : zero,
+			tvShowCount: withTypeCounts ? tvShowSum : zero,
 		})
 		.from(playlistItems)
 		.leftJoin(itemMetadata, eq(itemMetadata.id, playlistItems.metadataId))
@@ -225,8 +226,9 @@ export const playlistItemsRepository = {
 	/**
 	 * One page of the items a profile may see, in playlist order, with the visible total and the hidden count.
 	 * Visibility is decided in SQL over the joined movie/episode title rows, so a page turn returns only the
-	 * requested page instead of classifying the whole playlist; the counts come from one aggregate over the
-	 * playlist. An unrestricted profile joins no title rows for the counts, since nothing is hidden.
+	 * requested page instead of classifying the whole playlist; one hidden expression is shared by every
+	 * aggregate and the page rows, and the totals aggregate carries the visible total and per-type counts
+	 * unless a catalog filter narrows the counted rows.
 	 */
 	async findVisiblePage(
 		playlistId: string,
@@ -239,20 +241,29 @@ export const playlistItemsRepository = {
 		}: { offset: number; limit: number; tx?: DatabaseTransaction | undefined; filters?: PlaylistItemFilters | undefined },
 	): Promise<PlaylistItemPage> {
 		const client = databaseFactory.getClient({ tx });
+		const hidden = contentRatingPolicy ? hiddenPlaylistItem(contentRatingPolicy) : sql`0`;
+		// The page-row filter conditions are generated once and reused by the filtered counts and the rows.
+		const pageFilterConditions = catalogFilterConditions(client, filters, false);
+		const hasTypeFilter = filters?.type !== undefined;
+		// Judged on the generated conditions, so an empty `q` (condition `1 = 0`) still counts as a filter
+		// while empty id lists, which generate none, take the unfiltered path. The generated conditions
+		// hold exactly one entry for a present `type` filter, so excluding it leaves the other filters.
+		const hasOtherFilters = pageFilterConditions.length > (hasTypeFilter ? 1 : 0);
 		const visibleConditions = (ignoreType: boolean): SQL[] => {
 			const conditions: SQL[] = [eq(playlistItems.playlistId, playlistId)];
-			if (contentRatingPolicy) conditions.push(sql`not (${hiddenPlaylistItem(contentRatingPolicy)})`);
-			conditions.push(...catalogFilterConditions(client, filters, ignoreType));
+			if (contentRatingPolicy) conditions.push(sql`not (${hidden})`);
+			conditions.push(...(ignoreType ? catalogFilterConditions(client, filters, true) : pageFilterConditions));
 
 			return conditions;
 		};
 
 		const filteredCounts = async (ignoreType: boolean): Promise<{ total: number; movie: number; tvShow: number }> => {
+			const typeCase = itemType();
 			const [row] = await client
 				.select({
 					total: sql<number>`count(*)`.mapWith(Number),
-					movie: sql<number>`coalesce(sum(case when (${itemType()}) = 'movie' then 1 else 0 end), 0)`.mapWith(Number),
-					tvShow: sql<number>`coalesce(sum(case when (${itemType()}) = 'tv_show' then 1 else 0 end), 0)`.mapWith(Number),
+					movie: sql<number>`coalesce(sum(case when (${typeCase}) = 'movie' then 1 else 0 end), 0)`.mapWith(Number),
+					tvShow: sql<number>`coalesce(sum(case when (${typeCase}) = 'tv_show' then 1 else 0 end), 0)`.mapWith(Number),
 				})
 				.from(playlistItems)
 				.leftJoin(movieMetadata, and(eq(movieMetadata.id, playlistItems.metadataId), eq(movieMetadata.type, "movie")))
@@ -265,11 +276,14 @@ export const playlistItemsRepository = {
 			return row ?? { total: 0, movie: 0, tvShow: 0 };
 		};
 
-		const [hidden, totals, typeCounts, rows] = await Promise.all([
-			countVisibleAndHidden(client, playlistId, contentRatingPolicy),
-			filteredCounts(false),
-			// Without a `type` filter the type-agnostic aggregate is the same query as `totals`.
-			filters?.type === undefined ? null : filteredCounts(true),
+		const [totals, filtered, typeCounts, rows] = await Promise.all([
+			countVisibleAndHidden(client, playlistId, hidden, !hasOtherFilters),
+			// With no catalog filter the totals aggregate already carries the visible total and the counts.
+			hasOtherFilters || hasTypeFilter ? filteredCounts(false) : null,
+			// Type-agnostic counts need their own aggregate only when another filter narrows them past the
+			// totals aggregate; without one they are the totals counts, and without a `type` filter they
+			// are the filtered counts.
+			hasTypeFilter && hasOtherFilters ? filteredCounts(true) : null,
 			client
 				.select({
 					id: playlistItems.id,
@@ -291,16 +305,23 @@ export const playlistItemsRepository = {
 				.offset(offset),
 		]);
 
-		const counts = typeCounts ?? totals;
+		let counts: PlaylistItemPage["counts"];
+		if (typeCounts) {
+			counts = { movie: typeCounts.movie, tv_show: typeCounts.tvShow };
+		} else if (hasTypeFilter || !filtered) {
+			counts = totals.counts;
+		} else {
+			counts = { movie: filtered.movie, tv_show: filtered.tvShow };
+		}
 
 		return {
 			items: rows.map((row) => ({
 				item: { id: row.id, playlistId: row.playlistId, metadataId: row.metadataId, position: row.position, addedAt: row.addedAt },
 				playable: row.playable,
 			})),
-			total: totals.total,
-			hiddenCount: hidden.hiddenCount,
-			counts: { movie: counts.movie, tv_show: counts.tvShow },
+			total: filtered?.total ?? totals.totalItems - totals.hiddenCount,
+			hiddenCount: totals.hiddenCount,
+			counts,
 		};
 	},
 
