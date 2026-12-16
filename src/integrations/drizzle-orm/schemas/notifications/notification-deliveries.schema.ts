@@ -47,7 +47,7 @@ export const notificationDeliveries = sqliteTable(
 	},
 	(t) => [
 		uniqueIndex("notification_deliveries_channel_unique").on(t.notificationId, t.channel, t.target),
-		index("notification_deliveries_status_next_idx").on(t.status, t.nextAttemptAt, t.createdAt),
-		index("notification_deliveries_channel_target_idx").on(t.channel, t.target, t.status),
+		index("notification_deliveries_status_next_idx").on(t.status, t.nextAttemptAt, t.createdAt, t.id),
+		index("notification_deliveries_channel_target_idx").on(t.channel, t.target, t.status, t.createdAt, t.id),
 	],
 );

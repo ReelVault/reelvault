@@ -10,6 +10,39 @@ export type NotificationDeliveryChannel = NotificationDeliveryRow["channel"];
 
 const deliveries = notificationDeliveries;
 
+/**
+ * The due-delivery page query, shared with the plan test so it pins the SQL that runs:
+ * `notification_deliveries_status_next_idx` carries `id`, so the three-term order is read
+ * straight from the index instead of a temp B-tree.
+ */
+export function dueDeliveriesQuery(
+	client: DatabaseTransaction,
+	now: Date,
+	channels: readonly NotificationDeliveryChannel[],
+	limit: number,
+) {
+	return client
+		.select()
+		.from(deliveries)
+		.where(and(eq(deliveries.status, "pending"), inArray(deliveries.channel, [...channels]), lte(deliveries.nextAttemptAt, now)))
+		.orderBy(asc(deliveries.nextAttemptAt), asc(deliveries.createdAt), asc(deliveries.id))
+		.limit(limit);
+}
+
+/**
+ * The delayed-group page query, shared with the plan test so it pins the SQL that runs:
+ * `notification_deliveries_channel_target_idx` carries `created_at` and `id`, so the
+ * arrival order is read straight from the index instead of a temp B-tree.
+ */
+export function pendingGroupDeliveriesQuery(client: DatabaseTransaction, channel: "digest" | "queue", target: string, limit: number) {
+	return client
+		.select()
+		.from(deliveries)
+		.where(and(eq(deliveries.channel, channel), eq(deliveries.target, target), eq(deliveries.status, "pending")))
+		.orderBy(asc(deliveries.createdAt), asc(deliveries.id))
+		.limit(limit);
+}
+
 /** Inserts delivery rows, ignoring a row whose `(notificationId, channel, target)` is already queued (idempotent enqueue). */
 async function insertRows(values: readonly NotificationDeliveryInsert[], tx?: DatabaseTransaction): Promise<void> {
 	if (values.length === 0) return;
@@ -67,24 +100,12 @@ export const notificationDeliveriesRepository = {
 		channels: readonly NotificationDeliveryChannel[];
 		limit: number;
 	}): Promise<NotificationDeliveryRow[]> {
-		return await databaseFactory
-			.getClient()
-			.select()
-			.from(deliveries)
-			.where(and(eq(deliveries.status, "pending"), inArray(deliveries.channel, [...channels]), lte(deliveries.nextAttemptAt, now)))
-			.orderBy(asc(deliveries.nextAttemptAt), asc(deliveries.createdAt), asc(deliveries.id))
-			.limit(limit);
+		return await dueDeliveriesQuery(databaseFactory.getClient(), now, channels, limit);
 	},
 
 	/** Every pending row of one delayed group, in arrival order. */
 	async listPendingForGroup(channel: "digest" | "queue", target: string, limit: number): Promise<NotificationDeliveryRow[]> {
-		return await databaseFactory
-			.getClient()
-			.select()
-			.from(deliveries)
-			.where(and(eq(deliveries.channel, channel), eq(deliveries.target, target), eq(deliveries.status, "pending")))
-			.orderBy(asc(deliveries.createdAt), asc(deliveries.id))
-			.limit(limit);
+		return await pendingGroupDeliveriesQuery(databaseFactory.getClient(), channel, target, limit);
 	},
 
 	/** Marks pending rows delivered (one counted attempt); rows no longer pending are left alone. */

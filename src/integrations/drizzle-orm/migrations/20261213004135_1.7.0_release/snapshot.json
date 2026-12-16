@@ -10585,6 +10585,10 @@
 				{
 					"value": "created_at",
 					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
 				}
 			],
 			"isUnique": false,
@@ -10606,6 +10610,14 @@
 				},
 				{
 					"value": "status",
+					"isExpression": false
+				},
+				{
+					"value": "created_at",
+					"isExpression": false
+				},
+				{
+					"value": "id",
 					"isExpression": false
 				}
 			],
