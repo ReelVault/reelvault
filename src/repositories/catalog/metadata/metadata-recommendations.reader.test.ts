@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { MIB } from "@/utils/bytes/bytes.utils";
+import { assertFound } from "@/utils/errors/domain.errors";
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { insertMetadataCrew, insertPeople } from "../../../../tests/helpers/rows.fixture";
@@ -44,6 +45,27 @@ describe("similar titles cache", () => {
 
 		expect(idsOf(first)).toEqual(["meta-b"]);
 		expect(idsOf(second)).toEqual(["meta-b"]);
+	});
+
+	test("serves a repeat read from the ranked window when the caller pre-fetches the source", async () => {
+		await seedSharedGenre();
+		const source = metadataRepository.findSimilarSource("meta-a");
+		expect(idsOf(await metadataRepository.findSimilarPage("meta-a", { limit: 2 }, source))).toEqual(["meta-b"]);
+
+		await db.client().insert(schema.metadataGenres).values({ metadataId: "meta-c", genreId: "g-action" });
+		const refetched = metadataRepository.findSimilarSource("meta-a");
+		expect(idsOf(await metadataRepository.findSimilarPage("meta-a", { limit: 2 }, refetched))).toEqual(["meta-b"]);
+	});
+
+	test("serves the compat card source from the window a catalog read filled", async () => {
+		await seedSharedGenre();
+		const source = metadataRepository.findSimilarSource("meta-a");
+		expect(idsOf(await metadataRepository.findSimilarPage("meta-a", { limit: 2 }, source))).toEqual(["meta-b"]);
+
+		await db.client().insert(schema.metadataGenres).values({ metadataId: "meta-c", genreId: "g-action" });
+		const card = await metadataRepository.findByIdForRead("meta-a");
+		assertFound(card, "Metadata", "meta-a");
+		expect(idsOf(await metadataRepository.findSimilarPage("meta-a", { limit: 2 }, card))).toEqual(["meta-b"]);
 	});
 
 	test("a projection change does not change the cached ranking", async () => {

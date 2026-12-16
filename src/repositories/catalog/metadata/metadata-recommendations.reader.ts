@@ -70,6 +70,11 @@ export function clearSimilarIdsCache(): void {
 
 export type MetadataContentType = "movie" | "tv_show";
 
+/**
+ * A caller-supplied source must be the full, DB-fabricated card for the
+ * metadataId it is passed with — no projection, no synthetic traits —
+ * because a miss publishes it into the shared window under that id.
+ */
 export interface MoreLikeThisSource {
 	type?: MetadataContentType | null | undefined;
 	collections?: Array<{ id: string }> | undefined;
@@ -269,6 +274,8 @@ function collectSimilarityTraits(source: MoreLikeThisSource, roleWeights: Readon
 	for (const crew of source.crew ?? []) {
 		if (crew.job && roleWeights.has(crew.job) && crew.data?.id) creditPersonIds.add(crew.data.id);
 	}
+	// The sort is stable, so a sortOrder tie straddling the cut can make the
+	// fifth slot caller-dependent (real catalog: 2 titles differ in order only, sets equal).
 	const topCast = (source.cast ?? [])
 		.flatMap((cast) => (cast.data?.id ? [{ id: cast.data.id, sortOrder: cast.sortOrder ?? 0 }] : []))
 		.toSorted((left, right) => left.sortOrder - right.sortOrder)
@@ -403,16 +410,28 @@ export async function getMoreLikeThis<F extends string>(
 ): Promise<{ total: number; data: Array<LocalMetadataCard<F>> }> {
 	const client = databaseFactory.getClient({ tx });
 	// The generation prefix retires a window the moment a catalog write clears
-	// the cache, so a load that started before the write cannot republish old
-	// traits. Traits (and therefore ranking) are viewer-independent; the rating
-	// ceiling is part of the key because it filters the page before paging, and
+	// the cache, so a fill that loads its source after this point cannot
+	// republish old traits under the live generation. The generation is read
+	// here, after a pre-fetching caller already loaded its source, so a write
+	// landing between that load and this call can publish stale traits under
+	// the new generation for up to the TTL; the no-republish claim holds only
+	// for the internally loaded source below. Traits (and therefore ranking)
+	// are viewer-independent; the rating ceiling is part of the key because
+	// it filters the page before paging, and
 	// fields only shape the hydration below, which runs once per request.
+	// A pre-fetched source is only the miss-path shortcut: both production
+	// callers fetch the same trait rows for the title (catalog reads via
+	// findSimilarSource, the 1.6 details view via its loaded card), and
+	// collectSimilarityTraits reduces either to the same unordered trait sets,
+	// so either caller's window serves the other unchanged. A transaction
+	// caller stays unshared: its traits and crew weights are read inside the
+	// transaction, so they must never publish to (or read) the shared window.
 	let ratingKey = "all-ratings";
 	if (contentRatingPolicy) {
 		ratingKey = `${contentRatingPolicy.includeUnrated}:${[...contentRatingPolicy.allowedRatings].toSorted().join("|")}`;
 	}
 	const cacheKey = `${similarGeneration}\u0000${metadataId}\u0000${ratingKey}`;
-	const shared = preFetchedSource === undefined && tx === undefined;
+	const shared = tx === undefined;
 	const cached = shared ? similarIdsCache.get(cacheKey) : null;
 	let page: { ids: string[]; total: number } | undefined;
 	if (cached !== null && canServeFromSimilarWindow(cached, limit, offset)) {
