@@ -46,6 +46,12 @@ test("the 1.7 server still answers every route the 1.6.1 server answered", () =>
 	expect(unanswered).toEqual([]);
 });
 
+test("no compat rewrite carries the /v1 prefix its 1.6 path is relative to", () => {
+	const prefixed = API_1_6_REWRITES.filter((rewrite) => rewrite.from.startsWith("/v1")).map((rewrite) => rewrite.from);
+
+	expect(prefixed).toEqual([]);
+});
+
 test("every compat rewrite answers a route the 1.6.1 server answered", () => {
 	const inventory = new Set(API_1_6_ROUTES);
 	const orphans: string[] = [];

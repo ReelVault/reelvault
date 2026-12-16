@@ -56,6 +56,22 @@ async function getJson(path: string): Promise<{ status: number; body: Record<str
 	return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
+function stubSession(role: "admin" | "user") {
+	return stubMethod(auth.api, "getSession", async () => ({
+		user: {
+			id: "user-1",
+			name: "User",
+			email: "user@example.com",
+			emailVerified: true,
+			createdAt: new Date("2026-01-02T03:04:05.000Z"),
+			updatedAt: new Date("2026-01-02T03:04:05.000Z"),
+			role,
+			banned: false,
+		},
+		session: { id: "session-1" },
+	}));
+}
+
 /** Relation keys the SDK contract promises must reach the JSON payload of the media, episode and library routes. */
 describe("entity relations reach API payloads", () => {
 	beforeEach(async () => {
@@ -65,21 +81,7 @@ describe("entity relations reach API payloads", () => {
 		await client.run(sql.raw("PRAGMA foreign_keys = OFF"));
 		for (const statement of SEED) await client.run(sql.raw(statement));
 
-		activeStubs.push(
-			stubMethod(auth.api, "getSession", async () => ({
-				user: {
-					id: "user-1",
-					name: "User",
-					email: "user@example.com",
-					emailVerified: true,
-					createdAt: new Date("2026-01-02T03:04:05.000Z"),
-					updatedAt: new Date("2026-01-02T03:04:05.000Z"),
-					role: "user",
-					banned: false,
-				},
-				session: { id: "session-1" },
-			})),
-		);
+		activeStubs.push(stubSession("user"));
 		activeStubs.push(stubMethod(auth.api, "userHasPermission", async () => ({ success: true })));
 	});
 
@@ -128,13 +130,18 @@ describe("entity relations reach API payloads", () => {
 		expect(mediaFiles.map((file) => file.fileName)).toContain("library.mkv");
 	});
 
-	test("library detail answers its core row by default, its paths with include=paths, and its siblings with ?siblings=true", async () => {
+	test("library detail answers its core row by default, its paths with include=paths for an administrator, and its siblings with ?siblings=true", async () => {
 		const plain = await getJson("/libraries/lib-movies");
 		expect(plain.status).toBe(200);
 		expect(plain.body.id).toBe("lib-movies");
 		expect("paths" in plain.body).toBe(false);
 		expect("siblings" in plain.body).toBe(false);
 
+		const nonAdminPaths = await getJson("/libraries/lib-movies?include=paths");
+		expect(nonAdminPaths.status).toBe(200);
+		expect("paths" in nonAdminPaths.body).toBe(false);
+
+		activeStubs.push(stubSession("admin"));
 		const withPaths = await getJson("/libraries/lib-movies?include=paths");
 		expect(withPaths.status).toBe(200);
 		const paths = withPaths.body.paths as Array<{ path: string }>;

@@ -761,6 +761,29 @@ describe("stream gate on single media file reads", () => {
 	});
 });
 
+test("page and single-row media reads carry only the public library fields", async () => {
+	const client = db.client();
+	const id = await insertMovieMediaFile(client, "/media/public-library.mkv", "public-library-meta");
+	const [stored] = await client
+		.select({ libraryId: schema.mediaFiles.libraryId })
+		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.id, id));
+	if (!stored) throw new Error("The fixture did not insert a media file");
+	const expectedLibrary = {
+		id: stored.libraryId,
+		name: "Movies",
+		type: "movies" as const,
+		createdAt: expect.any(String),
+		updatedAt: expect.any(String),
+	};
+
+	const page = await mediaRepository.findPage({ limit: 10 }, { includeStreams: false });
+	expect(page.data[0]?.library).toEqual(expectedLibrary);
+
+	const row = await findByPrimaryId({ primaryId: id, fields: parseFields({}) });
+	expect(row?.library).toEqual(expectedLibrary);
+});
+
 test("findExistingIds reads inside the caller's transaction", async () => {
 	const id = await insertMovieMediaFile(db.client(), "/media/tx-visible.mkv", "tx-visible");
 	const existing = await unitOfWorkRepository.run(

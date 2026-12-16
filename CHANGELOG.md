@@ -152,6 +152,7 @@
 ### Fixes
 
 - **Library filesystem paths are administrator-only** — `GET /libraries`, `GET /libraries/:id` and the 1.6 compatibility reads omit library paths and path health for non-administrators, including every sibling in a `siblings=true` answer; administrators keep the existing `paths` and `health` includes.
+- **Media-file library relations carry only public library fields** — a media file's nested library relation no longer carries administrator configuration such as scan, storage or provider policy, so those fields cannot leak through an include.
 - **Plugin rating and watched writes stay on the request's profile** — a plugin request can only write the rating or watch state of its own active profile; a background call without a request keeps naming the profile it acts for.
 - **A plugin's media read reports a disabled file as unavailable** — `host.media.get` now reflects the scanner's persisted availability verdict instead of always answering available.
 - **Grant changes for legacy v1 plugins are refused** — approving or revoking a v1 plugin's grant answers `plugin.api_version_unsupported` instead of being silently replaced by the automatic grant on the next load.

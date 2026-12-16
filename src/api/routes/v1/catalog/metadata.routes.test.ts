@@ -528,6 +528,25 @@ test("a single title adds its collection, seasons, media files, similar titles a
 	expect(body).not.toHaveProperty("genres");
 });
 
+test("metadata include=mediaFiles exposes only the public library fields to a non-administrator", async () => {
+	signIn();
+	await seedTitleRelations();
+
+	const response = await app.handle(titleRequest("include=mediaFiles"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as {
+		mediaFiles?: { data: Array<{ library?: Record<string, unknown> }> };
+	};
+	expect(body.mediaFiles?.data[0]?.library).toEqual({
+		id: "lib-tv",
+		name: "TV",
+		type: "tv_shows",
+		createdAt: expect.any(String),
+		updatedAt: expect.any(String),
+	});
+});
+
 /** A title with the given season and media file counts; files are oldest-first by id number. */
 async function seedCountedShow(id: string, seasonCount: number, fileCount: number): Promise<void> {
 	const pad = (n: number) => String(n).padStart(2, "0");

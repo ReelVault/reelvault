@@ -80,8 +80,17 @@ export const preparedSubtitleCounts = createPreparedQuery((client: MediaRelation
 		.prepare(),
 );
 
+/** The SDK media-file library relation — public core only, never the administrator policy columns. */
+export const libraryColumns = {
+	id: schema.libraries.id,
+	name: schema.libraries.name,
+	type: schema.libraries.type,
+	createdAt: schema.libraries.createdAt,
+	updatedAt: schema.libraries.updatedAt,
+};
+
 export const preparedLibraries = createPreparedQuery((client: MediaRelationClient) =>
-	client.select().from(schema.libraries).where(inArray(schema.libraries.id, idListSubquery)).prepare(),
+	client.select(libraryColumns).from(schema.libraries).where(inArray(schema.libraries.id, idListSubquery)).prepare(),
 );
 
 /** Relation bundle as loaded from the database — only includes entries where ALL relations are present. */
@@ -192,13 +201,6 @@ export const mediaFileSubtitles = defineTableAccess("subtitles", {
 export const videoStreamColumns = getTableColumns(schema.mediaFileVideoStreams);
 export const audioStreamColumns = getTableColumns(schema.mediaFileAudioStreams);
 export const subtitleColumns = getTableColumns(schema.subtitles);
-export const libraryColumns = {
-	id: schema.libraries.id,
-	name: schema.libraries.name,
-	type: schema.libraries.type,
-	createdAt: schema.libraries.createdAt,
-	updatedAt: schema.libraries.updatedAt,
-};
 
 /**
  * Single-row relation bundle: the whole graph of one media file as JSON in one
@@ -207,8 +209,6 @@ export const libraryColumns = {
  * list beats per-row correlated subqueries there (measured), while a single row
  * has nothing to batch.
  */
-const libraryTableColumns = getTableColumns(schema.libraries);
-
 function mediaRelationJsonArray(
 	columns: Record<string, SQLiteColumn>,
 	table: SQLiteTable,
@@ -240,7 +240,7 @@ export const mediaFileRelationsJson = {
 		schema.subtitles.createdAt,
 	),
 	library: (() => {
-		const { selectList, pairs } = aliasedColumns(libraryTableColumns, "");
+		const { selectList, pairs } = aliasedColumns(libraryColumns, "");
 		const from = sql`${schema.libraries} WHERE ${schema.libraries.id} = ${schema.mediaFiles.libraryId}`;
 
 		return jsonObjectRow(selectList, pairs, from);
@@ -382,11 +382,11 @@ export interface MediaFileRelationsRow {
 const videoStreamRevive = { booleanKeys: booleanKeysOf(videoStreamColumns), dateKeys: dateKeysOf(videoStreamColumns) };
 const audioStreamRevive = { booleanKeys: booleanKeysOf(audioStreamColumns), dateKeys: dateKeysOf(audioStreamColumns) };
 const subtitleRevive = { booleanKeys: booleanKeysOf(subtitleColumns), dateKeys: dateKeysOf(subtitleColumns) };
-const libraryRevive = { booleanKeys: booleanKeysOf(libraryTableColumns), dateKeys: dateKeysOf(libraryTableColumns) };
+const libraryRevive = { booleanKeys: booleanKeysOf(libraryColumns), dateKeys: dateKeysOf(libraryColumns) };
 const videoStreamKeys = Object.keys(videoStreamColumns);
 const audioStreamKeys = Object.keys(audioStreamColumns);
 const subtitleKeys = Object.keys(subtitleColumns);
-const libraryKeys = Object.keys(libraryTableColumns);
+const libraryKeys = Object.keys(libraryColumns);
 
 /** The stored file row and its relations fill the SDK media-file DTO: every timestamp serializes to ISO. */
 export interface LocalMediaFileWithRelation extends MediaFileWithRelation, MediaFileConfiguration {
