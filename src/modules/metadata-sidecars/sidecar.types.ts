@@ -152,8 +152,6 @@ export interface SidecarSaveSummary {
 	skipped: number;
 }
 
-export type SidecarDocumentReader = (documentPath: string) => Promise<CanonicalSidecarDocument | null>;
-
 /** The library a sidecar is written for: its storage mode per root and its target dialect. */
 export interface SidecarStorageLibrary {
 	metadataStorageMode: MetadataStorageMode;

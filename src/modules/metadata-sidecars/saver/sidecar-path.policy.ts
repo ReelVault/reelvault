@@ -14,10 +14,6 @@ export const REELVAULT_SEASON_SUFFIX = "-reelvault.nfo";
 export const KODI_SEASON_SUFFIX = ".nfo";
 export const UNPADDED_SEASON_NFO = `season${KODI_SEASON_SUFFIX}`;
 
-/** Standard name first, then our own snapshot, for documents imported from disk. */
-export const MOVIE_DOCUMENT_NAMES = [MOVIE_NFO, REELVAULT_MOVIE_NFO] as const;
-export const SERIES_DOCUMENT_NAMES = [SERIES_NFO, REELVAULT_SERIES_NFO] as const;
-
 /** Every ReelVault-owned snapshot (movie, series, season, episode) carries this suffix. */
 export const REELVAULT_SNAPSHOT_SUFFIX = ".reelvault.nfo";
 

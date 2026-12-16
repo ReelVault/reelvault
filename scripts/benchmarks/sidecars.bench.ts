@@ -1,11 +1,10 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bench, fixture, fmtMs, group, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+import { bench, fixture, fmtMs, group, printTable, summarizeLatencies, task } from "benchkit";
 import sharp from "sharp";
 import { JellyfinFormatAdapter } from "@/modules/metadata-sidecars/formats/jellyfin/jellyfin-format.adapter";
 import { ReelVaultFormatAdapter } from "@/modules/metadata-sidecars/formats/reelvault/reelvault-format.adapter";
-import { SqliteOfflineCatalogRebuildService } from "@/modules/metadata-sidecars/offline-catalog-rebuild.service";
 import { SidecarArtworkExporter } from "@/modules/metadata-sidecars/saver/sidecar-artwork.exporter";
 import type { SidecarSnapshotDocument } from "@/modules/metadata-sidecars/sidecar.types";
 import { writeXmlDocument } from "@/modules/metadata-sidecars/xml/xml.writer";
@@ -13,14 +12,13 @@ import { readXmlDocument } from "@/modules/metadata-sidecars/xml/xml-document.re
 import { imageRepository } from "@/repositories/images/images.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
-export const meta = { description: "Sidecar formats (XML round-trip, adapter file I/O, offline catalog rebuild)" };
+export const meta = { description: "Sidecar formats (XML round-trip, adapter file I/O)" };
 
 /**
- * Metadata sidecar suite. Zero coverage before this existed. Three layers:
+ * Metadata sidecar suite. Zero coverage before this existed:
  *  1. XML writer/reader round-trip (pure string functions),
  *  2. the ReelVault adapter's file write + read (atomic file I/O included),
- *  3. the offline catalog rebuild over a synthetic on-disk library tree
- *     (video file + movie.reelvault.nfo per title → fresh SQLite catalog).
+ *  3. artwork export over an unchanged source/target (measured in a task).
  *
  * Runs in-process against a throwaway tmpdir — no server, no app database.
  */
@@ -52,24 +50,6 @@ function buildSnapshot(index: number): SidecarSnapshotDocument {
 	};
 }
 
-function writeSidecarTree(root: string, movieCount: number): void {
-	const adapter = new ReelVaultFormatAdapter();
-	const queue: Array<Promise<unknown>> = [];
-	for (let index = 0; index < movieCount; index++) {
-		const directory = join(root, `Movie ${String(index).padStart(5, "0")}`);
-		mkdirSync(directory, { recursive: true });
-		writeFileSync(join(directory, "movie.mp4"), "benchmark placeholder video bytes");
-		queue.push(
-			adapter.write({
-				documentPath: join(directory, "movie.reelvault.nfo"),
-				document: buildSnapshot(index),
-			}),
-		);
-	}
-}
-
-const args = suiteArgs();
-
 const rootFixture = fixture("sidecars-root", ({ onCleanup }) => {
 	const root = mkdtempSync(join(tmpdir(), "reelvault-benchmark-sidecars-"));
 	onCleanup(() => {
@@ -80,36 +60,7 @@ const rootFixture = fixture("sidecars-root", ({ onCleanup }) => {
 	return root;
 });
 
-// ─── 1. Offline catalog rebuild (runs first: its table precedes the micro tables) ───
-task("sidecars: offline catalog rebuild", async () => {
-	const root = await rootFixture();
-	const treeRoot = join(root, "library");
-	const movieCount = Math.max(50, Math.min(2000, args.rows / 25));
-	writeSidecarTree(treeRoot, movieCount);
-
-	const rebuild = new SqliteOfflineCatalogRebuildService();
-	const outputDatabasePath = join(root, "catalog.sqlite");
-	const rebuildStartedAt = performance.now();
-	const report = await rebuild.rebuild({ libraries: [{ id: "lib-benchmark", type: "movies", paths: [treeRoot] }], outputDatabasePath });
-	const rebuildMs = performance.now() - rebuildStartedAt;
-
-	printTable(
-		`Offline catalog rebuild (${movieCount} movies on disk)`,
-		["wall clock", "imported movies", "imported media files", "skipped"],
-		[
-			[
-				`${(rebuildMs / 1000).toFixed(2)}s`,
-				String(report.importedMovies),
-				String(report.importedMediaFiles),
-				String(report.skipped.length),
-			],
-		],
-	);
-
-	return { ok: true, data: { movieCount, ...report } };
-});
-
-// ─── 1b. Artwork export on an unchanged source/target ───
+// ─── 1. Artwork export on an unchanged source/target ───
 task("sidecars: artwork export skip", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "rv-artwork-export-"));
 	try {
