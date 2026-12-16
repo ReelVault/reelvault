@@ -300,6 +300,7 @@
 
 ### Performance
 
+- **Plugin JSON bodies are parsed once** — a plugin dispatch of a 64 KiB JSON body drops **694 → 345 µs** (~half; 4 KiB 33 → 18 µs, 512 KiB 5.75 → 2.87 ms) because Elysia's already-parsed body is reused instead of decoding and parsing the raw bytes again, with identical values in every content-type case.
 - **Worker dedupe lookups use the active index** — a dedupe lookup on a 16k-job backlog drops **1,787 → 16 µs** (~112×; a 500-pair fetch-back 220 → 4.0 ms, ~55×) by matching literal statuses and grouping the fetch-back per worker, with identical rows in every scenario.
 - **Backup retention reuses the upload's verification** — a retention pass over a 64 MiB backup drops **38.1 → 0.06 ms** (−99.8%) because the newest copy is not re-hashed (and SFTP/S3 no longer re-download it), with identical deletion sets in every scenario.
 - **Download quota checks read a covering index** — the per-profile storage SUM drops **1.46 → 0.09 ms** (16×) at thousands of downloads because the profile-status index now carries the size, with the count/claim plans unchanged.

@@ -139,7 +139,7 @@ test("maps an invalid plugin request to the validation API envelope with its par
 	expect(payload).toMatchObject({ statusCode: 400, code: "plugin.route_request_invalid", params: { part: "body" } });
 });
 
-test("parses a JSON body the framework left unparsed", async () => {
+test("delivers an application/json body to the plugin as a parsed value", async () => {
 	stubDispatch((input: PluginRouteDispatchInput) => ({ type: "success" as const, status: 200, body: input.body ?? null }));
 
 	const response = await signedRequest("/ext/org.example.menu/items", {
@@ -149,6 +149,65 @@ test("parses a JSON body the framework left unparsed", async () => {
 	});
 
 	expect(await response.json()).toEqual({ count: 7 });
+});
+
+test("parses an application/json body once, so the raw-byte fallback does not run", async () => {
+	// Catches the mutation "re-parse the raw bytes for application/json instead of passing Elysia's body".
+	// The stub makes a re-parse of the exact request text visible by value, so the check does not depend
+	// on how the runtime implements Request.json().
+	const rawText = JSON.stringify({ count: 7 });
+	const reparseMarker = { reparsedRawBytes: true };
+	let received: unknown;
+	stubDispatch((input: PluginRouteDispatchInput) => {
+		received = input.body;
+		return { type: "success" as const, status: 200, body: null };
+	});
+	const originalParse = JSON.parse;
+	stubs.push(stubMethod(JSON, "parse", (text: string) => (text === rawText ? reparseMarker : originalParse(text))));
+
+	await signedRequest("/ext/org.example.menu/items", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: rawText,
+	});
+
+	expect(received).toEqual({ count: 7 });
+});
+
+test("falls back to the raw bytes when Elysia leaves a JSON body unparsed", async () => {
+	// Catches the mutation "drop the raw-byte fallback": Elysia never parses a GET body, so the handler
+	// sees no parsed body and must still receive the JSON parsed from the bytes onRequest captured.
+	let received: unknown;
+	stubDispatch((input: PluginRouteDispatchInput) => {
+		received = input.body;
+		return { type: "success" as const, status: 200, body: null };
+	});
+
+	await signedRequest("/ext/org.example.menu/items", {
+		method: "GET",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ count: 7 }),
+	});
+
+	expect(received).toEqual({ count: 7 });
+});
+
+test("keeps the raw-byte JSON parse for a content type that only mentions JSON", async () => {
+	// Catches the mutation "trust Elysia's body whenever the content type contains application/json":
+	// Elysia parses text/plain as text, so the handler must still read the raw bytes as JSON.
+	let received: unknown;
+	stubDispatch((input: PluginRouteDispatchInput) => {
+		received = input.body;
+		return { type: "success" as const, status: 200, body: null };
+	});
+
+	await signedRequest("/ext/org.example.menu/items", {
+		method: "POST",
+		headers: { "content-type": "text/plain; application/json" },
+		body: JSON.stringify({ count: 7 }),
+	});
+
+	expect(received).toEqual({ count: 7 });
 });
 
 test("does not interpret a body without a JSON content type as JSON", async () => {

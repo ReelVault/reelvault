@@ -41,6 +41,8 @@ interface PluginRouteContext {
 	params: { pluginId: string; "*"?: string };
 	request: Request;
 	set: { status?: number | keyof StatusMap; headers: HTTPHeaders };
+	/** Elysia's already-parsed body; undefined when it left the body unparsed. */
+	body: unknown;
 	user: { id?: string; role?: string; name?: string | undefined } | null | undefined;
 	profile?: { id: string; name?: string | undefined } | null | undefined;
 	apiKey?: { scope: ApiKeyScope } | null | undefined;
@@ -136,7 +138,7 @@ export const pluginsRoutes = new Elysia({ prefix: "/plugins", tags: ["Plugins"] 
 
 type SuccessfulPluginRouteResult = Extract<PluginRouteDispatchResult, { type: "success" }>;
 
-async function handlePluginRouteDispatch({ params, request, set, user, profile, apiKey }: PluginRouteContext) {
+async function handlePluginRouteDispatch({ params, request, set, body, user, profile, apiKey }: PluginRouteContext) {
 	// Bytes were read once in onRequest, before Elysia's JSON parser saw the body.
 	const rawBody = rawBodies.get(request);
 	const headersObj: Record<string, string> = {};
@@ -149,7 +151,7 @@ async function handlePluginRouteDispatch({ params, request, set, user, profile, 
 		path: params["*"] === undefined ? "/" : `/${params["*"]}`,
 		query: Object.fromEntries(getSearchParams(request.url)),
 		headers: headersObj,
-		body: request.headers.get("content-type")?.includes("application/json") ? parseJsonBody(rawBody) : undefined,
+		body: requestJsonBody(request.headers.get("content-type"), body, rawBody),
 		rawBody,
 		user: {
 			id: user?.id ?? "",
@@ -326,6 +328,18 @@ async function readRawBody(request: Request, maxBytes: number): Promise<Uint8Arr
 	}
 
 	return raw;
+}
+
+/**
+ * The JSON body a plugin receives. Elysia's default parser already parsed the JSON content types it
+ * recognizes, so only a body it left unparsed is decoded again: a content type that merely contains
+ * `application/json` is parsed as something else (text) by Elysia and keeps its JSON interpretation.
+ */
+function requestJsonBody(contentType: string | null, parsedBody: unknown, rawBody: Uint8Array | undefined): unknown {
+	if (!contentType?.includes("application/json")) return undefined;
+	if (contentType.startsWith("application/json") && parsedBody !== undefined) return parsedBody;
+
+	return parseJsonBody(rawBody);
 }
 
 function parseJsonBody(rawBody: Uint8Array | undefined): unknown {
