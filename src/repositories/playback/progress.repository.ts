@@ -200,8 +200,13 @@ export async function findEpisodeProgressData(
 		})
 		.from(schema.episodes)
 		.innerJoin(schema.seasons, and(eq(schema.seasons.id, schema.episodes.seasonId), eq(schema.seasons.metadataId, season.metadataId)))
+		// INDEXED BY pins the per-episode seek: without it the planner rides
+		// media_files_metadata_created_idx and walks every file of the title
+		// for this one episode (measured ~0.08 ms vs ~0.02 ms on an 861-file
+		// title). The index name is the one declared in media-files.schema.ts,
+		// so a rename fails loudly here (findSeasonsProgressData precedent).
 		.innerJoin(
-			schema.mediaFiles,
+			sql`${schema.mediaFiles} INDEXED BY ${sql.identifier("media_files_episode_idx")}`,
 			and(eq(schema.mediaFiles.episodeId, schema.episodes.id), eq(schema.mediaFiles.metadataId, season.metadataId)),
 		)
 		.innerJoin(

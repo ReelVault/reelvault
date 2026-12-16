@@ -299,6 +299,7 @@
 
 ### Performance
 
+- **Episode progress seeks the episode's files by the episode index** — a single-episode progress read in a large series drops **0.075 → 0.015 ms** (5.1×; 4.5× on a multi-file episode, still 1.4× on the smallest title) instead of walking every file of the title.
 - **Playlist pages compute their counts once** — at 5,000 items a default playlist page drops **6.3 → 3.2 ms** (−50%; kids policy **9.7 → 5.8 ms**, type-filtered **13.9 → 9.9 ms**) by sharing one visibility expression across rows and aggregates and reusing the totals aggregate when no filter narrows the list, with identical counts, rows and totals in every scenario.
 - **Episode pages stay limited when the default order is already the SQL order** — a series list no longer loads every episode to slice one page: a 480-episode series page drops **0.533 → 0.132 ms** (4×), with identical pages, cursors and totals.
 - **Completing a title skips the progress read when no list auto-removes it** — a completion on a 480-episode series drops **1.88–1.92 → 0.32–0.36 ms** (−82%) by probing an indexed flag first, with identical deletes, events and responses; when a list does auto-remove, one extra probe (~0.1 ms) is paid.
