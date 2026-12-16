@@ -150,4 +150,5 @@ CREATE TABLE `notification_deliveries` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `notification_deliveries_channel_unique` ON `notification_deliveries` (`notification_id`,`channel`,`target`);--> statement-breakpoint
 CREATE INDEX `notification_deliveries_status_next_idx` ON `notification_deliveries` (`status`,`next_attempt_at`,`created_at`,`id`);--> statement-breakpoint
-CREATE INDEX `notification_deliveries_channel_target_idx` ON `notification_deliveries` (`channel`,`target`,`status`,`created_at`,`id`);
+CREATE INDEX `notification_deliveries_channel_target_idx` ON `notification_deliveries` (`channel`,`target`,`status`,`created_at`,`id`);--> statement-breakpoint
+CREATE INDEX `subtitles_created_id_idx` ON `subtitles` (`created_at`,`id`);

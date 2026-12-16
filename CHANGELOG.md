@@ -300,6 +300,7 @@
 
 ### Performance
 
+- **Subtitle pages are served from an index** — the default subtitle page drops **2.0 → 0.008 ms** (offset 24,000: 9.5 → 0.36 ms) and common text filters 3.6 → 0.055 ms; one bounded trade: a text filter that matches nothing is ~0.8 ms slower.
 - **Notification delivery lists no longer sort in a temp B-tree** — the due list drops **0.52 → 0.37 ms** (−29%) and the digest group page **0.93 → 0.64 ms** (−31%) with the sort columns in the indexes.
 - **Plugin JSON bodies are parsed once** — a plugin dispatch of a 64 KiB JSON body drops **694 → 345 µs** (~half; 4 KiB 33 → 18 µs, 512 KiB 5.75 → 2.87 ms) because Elysia's already-parsed body is reused instead of decoding and parsing the raw bytes again, with identical values in every content-type case.
 - **Worker dedupe lookups use the active index** — a dedupe lookup on a 16k-job backlog drops **1,787 → 16 µs** (~112×; a 500-pair fetch-back 220 → 4.0 ms, ~55×) by matching literal statuses and grouping the fetch-back per worker, with identical rows in every scenario.

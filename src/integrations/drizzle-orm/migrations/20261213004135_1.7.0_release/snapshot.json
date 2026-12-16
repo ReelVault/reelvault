@@ -11165,6 +11165,24 @@
 			"entityType": "indexes"
 		},
 		{
+			"table": "subtitles",
+			"name": "subtitles_created_id_idx",
+			"columns": [
+				{
+					"value": "created_at",
+					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"entityType": "indexes"
+		},
+		{
 			"table": "update_history",
 			"name": "update_history_started_idx",
 			"columns": [
