@@ -165,6 +165,12 @@ export function buildServicesCapability(
 				if (!isRecord(contract) || typeof contract.id !== "string" || typeof contract.version !== "string") {
 					throw new DomainError("validation", "Invalid plugin service contract", { code: "plugin.service_invalid_id" });
 				}
+				if (implementation === undefined) {
+					throw new DomainError("validation", "Invalid plugin service contract: implementation is missing", {
+						code: "plugin.service_contract_invalid",
+						params: { id: contract.id, version: contract.version },
+					});
+				}
 
 				return pluginServicesBus.provide(pluginId, { id: contract.id, version: contract.version }, implementation);
 			}),

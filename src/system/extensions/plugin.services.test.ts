@@ -115,6 +115,26 @@ describe("buildServicesCapability", () => {
 		expect(pluginServicesBus.list()).toEqual([]);
 	});
 
+	test("refuses an undefined implementation and leaves the service missing", () => {
+		const services = buildServicesCapability(PROVIDER_A, scope(["pluginService"]));
+
+		expect(() => services.provide({ id: "org.example.store", version: "1.0.0" }, undefined)).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.service_contract_invalid",
+				params: { id: "org.example.store", version: "1.0.0" },
+			}),
+		);
+		expect(services.list()).toEqual([]);
+		expect(() => services.require("org.example.store")).toThrow(
+			expect.objectContaining({
+				category: "not_found",
+				code: "plugin.service_missing",
+				params: { id: "org.example.store" },
+			}),
+		);
+	});
+
 	test("granted methods publish under the plugin id and cleanup drops them", () => {
 		const services = buildServicesCapability(PROVIDER_A, scope(["pluginService"]));
 		services.provide({ id: "org.example.store", version: "1.0.0" }, { value: 3 });
