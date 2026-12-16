@@ -5,7 +5,7 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import type { CancelledClaimJob, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import {
-	ACTIVE_JOB_STATUSES,
+	activeJobStatusWhere,
 	applyOperationCounts,
 	items,
 	RELEASE_CLAIM,
@@ -270,7 +270,7 @@ export async function findActiveOperations(operationIds: readonly string[], tx?:
 			.getClient({ tx })
 			.selectDistinct({ operationId: items.operationId })
 			.from(items)
-			.where(and(inArray(items.operationId, chunkIds), inArray(items.status, ACTIVE_JOB_STATUSES))),
+			.where(and(inArray(items.operationId, chunkIds), activeJobStatusWhere)),
 	);
 
 	return new Set(rows.map((row) => row.operationId).filter((operationId): operationId is string => operationId !== null));

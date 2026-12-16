@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { DatabaseQueryLogger } from "@/integrations/drizzle-orm/query-logger.logger";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { workerJobRepository } from "./worker-jobs.repository";
 
@@ -99,6 +100,9 @@ describe("workerJobRepository.cancelPending", () => {
 	});
 });
 
+/** A status placeholder (`status = ?` or `status in (?, ?)`) in rendered SQL. */
+const STATUS_PLACEHOLDER = /status"?\s*(=|\bin\b)\s*\(?\s*\?/i;
+
 describe("workerJobRepository.findActiveOperations", () => {
 	test("returns only operation ids with pending or running jobs", async () => {
 		await insertJob("a-1", "w-1", 1, { status: "pending", operationId: "op-1" });
@@ -110,6 +114,24 @@ describe("workerJobRepository.findActiveOperations", () => {
 
 		expect([...active].toSorted()).toEqual(["op-1", "op-2"]);
 		expect(await workerJobRepository.findActiveOperations([])).toEqual(new Set());
+	});
+
+	test("inlines the active statuses so the probe binds only operation ids", async () => {
+		const statements: Array<{ sql: string; params: unknown[] }> = [];
+		const spy = spyOn(DatabaseQueryLogger.prototype, "logQuery").mockImplementation((query, params) => {
+			statements.push({ sql: query, params });
+		});
+		try {
+			await workerJobRepository.findActiveOperations(["op-1"]);
+		} finally {
+			spy.mockRestore();
+		}
+
+		expect(statements[0]?.sql).toContain("'pending'");
+		expect(statements[0]?.sql).toContain("'running'");
+		// Mutation caught: back to inArray(status, ACTIVE_JOB_STATUSES) renders status placeholders.
+		expect(statements[0]?.sql).not.toMatch(STATUS_PLACEHOLDER);
+		expect(statements[0]?.params).toEqual(["op-1"]);
 	});
 });
 

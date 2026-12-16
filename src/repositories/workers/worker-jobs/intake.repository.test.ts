@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { DatabaseQueryLogger } from "@/integrations/drizzle-orm/query-logger.logger";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { workerJobRepository } from "./worker-jobs.repository";
@@ -85,11 +86,12 @@ test("with no registered workers returns nothing and runs no statement", async (
 	expect(db.statements()).toBe(0);
 });
 
-function enqueueInput(id: string, operationId?: string) {
+function enqueueInput(id: string, operationId?: string, dedupeKey?: string, workerId = "w-intake") {
 	return {
 		id,
-		workerId: "w-intake",
+		workerId,
 		operationId,
+		dedupeKey,
 		data: "{}",
 		priority: 0,
 		maxAttempts: 3,
@@ -98,6 +100,94 @@ function enqueueInput(id: string, operationId?: string) {
 		runAt: new Date(0),
 	};
 }
+
+/** The SQL and bound parameters Drizzle hands to the query logger while `fn` runs. */
+async function captureStatements(fn: () => Promise<unknown>): Promise<Array<{ sql: string; params: unknown[] }>> {
+	const statements: Array<{ sql: string; params: unknown[] }> = [];
+	const spy = spyOn(DatabaseQueryLogger.prototype, "logQuery").mockImplementation((query, params) => {
+		statements.push({ sql: query, params });
+	});
+	try {
+		await fn();
+	} finally {
+		spy.mockRestore();
+	}
+
+	return statements;
+}
+
+async function insertActiveJob(id: string, workerId: string, dedupeKey: string): Promise<void> {
+	await db
+		.client()
+		.run(
+			sql`INSERT INTO worker_jobs (id, worker_id, status, operation_id, dedupe_key, data, run_at, created_at, updated_at) VALUES (${id}, ${workerId}, 'pending', NULL, ${dedupeKey}, '{}', 1500, 1500, 1500)`,
+		);
+}
+
+/** A status placeholder (`status = ?` or `status in (?, ?)`) in rendered SQL. */
+const STATUS_PLACEHOLDER = /status"?\s*(=|\bin\b)\s*\(?\s*\?/i;
+/** An IN list on dedupe_key in rendered SQL. */
+const DEDUPE_IN_LIST = /dedupe_key"?\s+in\s*\(/i;
+/** A per-pair dedupe equality in rendered SQL. */
+const DEDUPE_EQUALITY = /dedupe_key"?\s*=\s*\?/i;
+
+describe("active-status predicate is inlined", () => {
+	test("findActiveByDedupeKey binds only its two lookup keys", async () => {
+		const [statement] = await captureStatements(() => workerJobRepository.findActiveByDedupeKey("w-a", "k1"));
+
+		expect(statement?.sql).toContain("'pending'");
+		expect(statement?.sql).toContain("'running'");
+		// Mutation caught: back to inArray(status, ACTIVE_JOB_STATUSES) renders status placeholders.
+		expect(statement?.sql).not.toMatch(STATUS_PLACEHOLDER);
+		expect(statement?.params).toEqual(["w-a", "k1", 1]);
+	});
+
+	test("findActiveByWorkerAndDedupeKeys binds only the worker and its keys", async () => {
+		const [statement] = await captureStatements(() => workerJobRepository.findActiveByWorkerAndDedupeKeys("w-a", ["k1", "k2"]));
+
+		expect(statement?.sql).toContain("'pending'");
+		expect(statement?.sql).toContain("'running'");
+		// Mutation caught: back to inArray(status, ACTIVE_JOB_STATUSES) renders status placeholders.
+		expect(statement?.sql).not.toMatch(STATUS_PLACEHOLDER);
+		expect(statement?.params).toEqual(["w-a", "k1", "k2"]);
+	});
+
+	test("the dedupe fetch-back groups pairs per worker into an IN list", async () => {
+		await insertActiveJob("active-a1", "w-a", "k1");
+		await insertActiveJob("active-a3", "w-a", "k3");
+		await insertActiveJob("active-b", "w-b", "k2");
+
+		const statements = await captureStatements(() =>
+			workerJobRepository.enqueueMany([
+				enqueueInput("new-a1", undefined, "k1", "w-a"),
+				enqueueInput("new-a3", undefined, "k3", "w-a"),
+				enqueueInput("new-b", undefined, "k2", "w-b"),
+			]),
+		);
+		const fetchBack = statements.find((statement) => statement.sql.includes(`"worker_jobs"."dedupe_key"`));
+
+		expect(fetchBack?.sql).toContain("'pending'");
+		expect(fetchBack?.sql).toContain("'running'");
+		// Mutation caught: OR-of-pairs renders one `dedupe_key = ?` per pair instead of an IN list per worker.
+		expect(fetchBack?.sql).toMatch(DEDUPE_IN_LIST);
+		expect(fetchBack?.sql).not.toMatch(DEDUPE_EQUALITY);
+		// Mutation caught: parameterized statuses insert "pending"/"running" after each worker's keys.
+		expect(fetchBack?.params).toEqual(["w-a", "k1", "k3", "w-b", "k2"]);
+	});
+
+	test("fetches back every deduped pair at a size the OR-of-pairs tree cannot survive", async () => {
+		// 1,005 pairs stay inside queryChunkSize (2,000), so the old form emitted one
+		// statement whose 1,005-term OR exceeds SQLite's expression depth (max 1,000).
+		const pairs = Array.from({ length: 1_005 }, (_, index) => ({ workerId: `w-${index % 2}`, dedupeKey: `key-${index}` }));
+		for (const pair of pairs) await insertActiveJob(`active-${pair.dedupeKey}`, pair.workerId, pair.dedupeKey);
+
+		const stored = await workerJobRepository.enqueueMany(
+			pairs.map((pair) => enqueueInput(`new-${pair.dedupeKey}`, undefined, pair.dedupeKey, pair.workerId)),
+		);
+
+		expect(stored.map((row) => row.id).toSorted()).toEqual(pairs.map((pair) => `active-${pair.dedupeKey}`).toSorted());
+	});
+});
 
 describe("enqueueMany caller-created operations", () => {
 	test("stores a batch under a caller-created operation without re-reading it", async () => {

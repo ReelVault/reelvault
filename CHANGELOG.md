@@ -151,6 +151,7 @@
 
 ### Fixes
 
+- **Large deduplicated enqueues complete** — batches above a thousand pairs no longer stop with an expression-depth error.
 - **Library filesystem paths are administrator-only** — `GET /libraries`, `GET /libraries/:id` and the 1.6 compatibility reads omit library paths and path health for non-administrators, including every sibling in a `siblings=true` answer; administrators keep the existing `paths` and `health` includes.
 - **Media-file library relations carry only public library fields** — a media file's nested library relation no longer carries administrator configuration such as scan, storage or provider policy, so those fields cannot leak through an include.
 - **Plugin rating and watched writes stay on the request's profile** — a plugin request can only write the rating or watch state of its own active profile; a background call without a request keeps naming the profile it acts for.
@@ -299,6 +300,7 @@
 
 ### Performance
 
+- **Worker dedupe lookups use the active index** — a dedupe lookup on a 16k-job backlog drops **1,787 → 16 µs** (~112×; a 500-pair fetch-back 220 → 4.0 ms, ~55×) by matching literal statuses and grouping the fetch-back per worker, with identical rows in every scenario.
 - **Backup retention reuses the upload's verification** — a retention pass over a 64 MiB backup drops **38.1 → 0.06 ms** (−99.8%) because the newest copy is not re-hashed (and SFTP/S3 no longer re-download it), with identical deletion sets in every scenario.
 - **Download quota checks read a covering index** — the per-profile storage SUM drops **1.46 → 0.09 ms** (16×) at thousands of downloads because the profile-status index now carries the size, with the count/claim plans unchanged.
 - **Recently-added lists use the covering index after the daily maintenance** — the `recentlyAdded` page drops **1.64 → 0.49 ms** (−70%; library-filtered 3.57 → 2.57 ms, genre 0.68 → 0.52 ms) because the daily pass now fully analyzes `metadata` instead of sampling inside the first type (+4.4 ms once a day).

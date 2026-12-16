@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lt, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { TerminalRowsPurgeOptions } from "./worker-jobs.types";
@@ -41,6 +41,22 @@ export async function applyOperationCounts(
 
 /** Statuses a job still holds a run slot or waits for one in. */
 export const ACTIVE_JOB_STATUSES = ["pending", "running"] as const;
+
+/**
+ * Active-status predicate with the statuses inlined as SQL literals. They are
+ * frozen server constants, never request input, so there is no injection
+ * surface; a bound parameter would hide them from SQLite's planner and make the
+ * partial unique index `worker_jobs_active_dedupe_unique` (and every
+ * status-leading index) unusable for a dedupe lookup, which then scans the whole
+ * active backlog.
+ *
+ * `sql.raw` bypasses binding and escaping, so a status must stay plain
+ * identifier-like text (letters, digits, `_`): never request input.
+ */
+export const activeJobStatusWhere: SQL = sql`${items.status} IN (${sql.join(
+	ACTIVE_JOB_STATUSES.map((status) => sql.raw(`'${status}'`)),
+	sql`, `,
+)})`;
 
 /** Statuses a job never leaves. */
 export const TERMINAL_JOB_STATUSES = ["completed", "failed", "cancelled"] as const;

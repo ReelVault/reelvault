@@ -11,7 +11,7 @@ import { filterSignature } from "@/integrations/drizzle-orm/query/table-access/r
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { readWorkerJobSummaryPage } from "@/repositories/workers/worker-job.projection";
 import type { ActiveWorkerItem, EnqueueWorkerItemInput, WorkerItem, WorkerItemSummary } from "@/repositories/workers/worker-jobs.types";
-import { ACTIVE_JOB_STATUSES, applyOperationCounts, items, operations, toOperationCounts } from "@/repositories/workers/worker-jobs.utils";
+import { activeJobStatusWhere, applyOperationCounts, items, operations, toOperationCounts } from "@/repositories/workers/worker-jobs.utils";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { toMap, unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -137,7 +137,7 @@ export async function findActiveByDedupeKey(
 		.getClient({ tx })
 		.select({ id: items.id, operationId: items.operationId })
 		.from(items)
-		.where(and(eq(items.workerId, workerId), eq(items.dedupeKey, dedupeKey), or(eq(items.status, "pending"), eq(items.status, "running"))))
+		.where(and(eq(items.workerId, workerId), eq(items.dedupeKey, dedupeKey), activeJobStatusWhere))
 		.limit(1);
 
 	return item;
@@ -152,7 +152,7 @@ export async function findActiveByWorkerAndDedupeKeys(workerId: string, dedupeKe
 			.getClient()
 			.select({ id: items.id, operationId: items.operationId })
 			.from(items)
-			.where(and(eq(items.workerId, workerId), inArray(items.dedupeKey, chunkKeys), inArray(items.status, ACTIVE_JOB_STATUSES))),
+			.where(and(eq(items.workerId, workerId), inArray(items.dedupeKey, chunkKeys), activeJobStatusWhere)),
 	);
 }
 
@@ -329,8 +329,9 @@ async function fetchDedupedExisting(inputs: EnqueueWorkerItemInput[], insertedIt
 	const missingInputs = inputs.filter((input) => input.dedupeKey && !insertedIds.has(input.id));
 	if (missingInputs.length === 0) return;
 
-	// Deduplicate (workerId, dedupeKey) pairs so a single chunked query covers
-	// every worker in the batch instead of one query per worker group.
+	// Deduplicate (workerId, dedupeKey) pairs; the pairs stay the chunking unit,
+	// so chunk sizes are unchanged, but the grouped form binds fewer parameters
+	// per statement (1 + pairs instead of 2 + 2 * pairs).
 	const pairs = new Map<string, { workerId: string; dedupeKey: string }>();
 	for (const input of missingInputs) {
 		if (!input.dedupeKey) continue;
@@ -338,16 +339,29 @@ async function fetchDedupedExisting(inputs: EnqueueWorkerItemInput[], insertedIt
 		pairs.set(`${input.workerId}\u0000${input.dedupeKey}`, { workerId: input.workerId, dedupeKey: input.dedupeKey });
 	}
 
-	const existingRows = await mapChunked([...pairs.values()], (chunkPairs) =>
-		tx
+	const existingRows = await mapChunked([...pairs.values()], (chunkPairs) => {
+		// Group the chunk by worker: one `worker_id = ? AND dedupe_key IN (...)`
+		// branch instead of one OR branch per pair. The planner still picks
+		// `worker_jobs_worker_status_created_idx (worker_id, status, created_at)`:
+		// a `dedupe_key IN (...)` list does not satisfy the partial unique index's
+		// `IS NOT NULL` implication. The win is per row - one IN list evaluated
+		// instead of a 500-term OR tree - not a different index.
+		const keysByWorker = new Map<string, string[]>();
+		for (const pair of chunkPairs) {
+			const keys = keysByWorker.get(pair.workerId);
+			if (keys) keys.push(pair.dedupeKey);
+			else keysByWorker.set(pair.workerId, [pair.dedupeKey]);
+		}
+
+		return tx
 			.select()
 			.from(items)
 			.where(
 				and(
-					inArray(items.status, ACTIVE_JOB_STATUSES),
-					or(...chunkPairs.map((pair) => and(eq(items.workerId, pair.workerId), eq(items.dedupeKey, pair.dedupeKey)))),
+					activeJobStatusWhere,
+					or(...[...keysByWorker].map(([workerId, keys]) => and(eq(items.workerId, workerId), inArray(items.dedupeKey, keys)))),
 				),
-			),
-	);
+			);
+	});
 	insertedItems.push(...existingRows);
 }
