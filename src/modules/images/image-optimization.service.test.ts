@@ -6,6 +6,7 @@ import { write } from "bun";
 import sharp from "sharp";
 import { serverConfig } from "@/config/server/server.config";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
+import { boundedFileExists } from "@/utils/filesystem/file.utils";
 import { getStorageHealthPort, registerStorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { imageOptimizationService } from "./image-optimization.service";
@@ -602,4 +603,165 @@ describe("ImageOptimizationService source freshness", () => {
 			await rm(testRoot, { recursive: true, force: true });
 		}
 	});
+});
+
+interface ParentProbeFixture {
+	readonly previousImagesPath: string;
+	readonly testRoot: string;
+	readonly sourcePath: string;
+	readonly cacheDir: string;
+	readonly sourceVersion: string;
+}
+
+async function seedParentProbeFixture(): Promise<ParentProbeFixture> {
+	const previousImagesPath = serverConfig.paths.images;
+	const testRoot = await mkdtemp(join(tmpdir(), "reelvault-image-parent-probe-"));
+	serverConfig.paths.images = testRoot;
+	const sourcePath = join(testRoot, "source.png");
+	const source = await sharp({
+		create: { width: 64, height: 64, channels: 4, background: { r: 18, g: 52, b: 86, alpha: 1 } },
+	})
+		.png()
+		.toBuffer();
+	await write(sourcePath, source);
+	const sourceVersion = await pinSourceMtime(sourcePath, PINNED_MTIME_MS);
+
+	return { previousImagesPath, testRoot, sourcePath, cacheDir: join(testRoot, ".cache"), sourceVersion };
+}
+
+interface ParentProbeCase {
+	readonly name: string;
+	readonly requestWidth: number;
+	readonly warmWidths: readonly number[];
+	readonly outcome: "plain" | "derived" | "original";
+	readonly parentWidth: number | null;
+	/** Parent-candidate probes: boundedFileExists calls that are neither the requested plain key nor the derived key. */
+	readonly parentProbes: number;
+}
+
+const PARENT_PROBE_CASES: readonly ParentProbeCase[] = [
+	{
+		name: "serves the requested variant itself without probing for a parent",
+		requestWidth: 64,
+		warmWidths: [64, 128],
+		outcome: "plain",
+		parentWidth: null,
+		parentProbes: 0,
+	},
+	{
+		name: "picks the 128w variant for a 64px request between cached 48w and 128w after two probes",
+		requestWidth: 64,
+		warmWidths: [48, 128],
+		outcome: "derived",
+		parentWidth: 128,
+		parentProbes: 2,
+	},
+	{
+		name: "picks the 64w variant for a 48px request below every cached width after one probe",
+		requestWidth: 48,
+		warmWidths: [64, 96],
+		outcome: "derived",
+		parentWidth: 64,
+		parentProbes: 1,
+	},
+	{
+		name: "encodes from the original for a 1920px request above every cached width with zero probes",
+		requestWidth: 1920,
+		warmWidths: [1500],
+		outcome: "original",
+		parentWidth: null,
+		parentProbes: 0,
+	},
+	{
+		name: "encodes from the original with no cached variant after probing every wider width",
+		requestWidth: 384,
+		warmWidths: [],
+		outcome: "original",
+		parentWidth: null,
+		parentProbes: 8,
+	},
+	{
+		name: "derives from the 640w variant for a 384px request after one probe",
+		requestWidth: 384,
+		warmWidths: [640],
+		outcome: "derived",
+		parentWidth: 640,
+		parentProbes: 1,
+	},
+	{
+		name: "derives from the smallest of the cached 640w and 1000w variants after two probes",
+		requestWidth: 256,
+		warmWidths: [640, 1000],
+		outcome: "derived",
+		parentWidth: 640,
+		parentProbes: 2,
+	},
+];
+
+describe("ImageOptimizationService parent variant search", () => {
+	for (const testCase of PARENT_PROBE_CASES) {
+		it(testCase.name, async () => {
+			const fixture = await seedParentProbeFixture();
+			const imageId = `img-parent-${testCase.requestWidth}-${testCase.warmWidths.join("-") || "none"}`;
+			try {
+				for (const width of testCase.warmWidths) {
+					await imageOptimizationService.getOptimizedImage(fixture.sourcePath, { width, quality: 85 }, imageId);
+				}
+
+				const probes: string[] = [];
+				const realBoundedFileExists = boundedFileExists;
+				mockModuleWithRealExports("@/utils/filesystem/file.utils", {
+					boundedFileExists: (path: string): Promise<boolean> => {
+						probes.push(path);
+
+						return realBoundedFileExists(path);
+					},
+				});
+				const result = await imageOptimizationService.getOptimizedImage(
+					fixture.sourcePath,
+					{ width: testCase.requestWidth, quality: 85 },
+					imageId,
+				);
+				restoreModuleMocks();
+
+				const plainKey = `${imageId}_${testCase.requestWidth}_0_85_${fixture.sourceVersion}.webp`;
+				const warmKeys = testCase.warmWidths.map((width) => `${imageId}_${width}_0_85_${fixture.sourceVersion}.webp`);
+				const files = (await readdir(fixture.cacheDir)).toSorted();
+				const parentProbes = probes.filter((path) => !(path.endsWith(plainKey) || path.includes("_from")));
+
+				// The probe count is the invariant: the search stops at the first existing wider width.
+				expect(parentProbes.length).toBe(testCase.parentProbes);
+
+				let expectedKey: string;
+				let expectedFiles: string[];
+				switch (testCase.outcome) {
+					case "derived": {
+						expectedKey = `${imageId}_${testCase.requestWidth}_0_85_${fixture.sourceVersion}_from${testCase.parentWidth}.webp`;
+						expectedFiles = [...warmKeys, expectedKey];
+						break;
+					}
+					case "original": {
+						expectedKey = plainKey;
+						expectedFiles = [...warmKeys, plainKey];
+						break;
+					}
+					case "plain": {
+						expectedKey = plainKey;
+						expectedFiles = warmKeys;
+						break;
+					}
+				}
+
+				// The selected width is the `_fromN` suffix of the derived key: a
+				// different parent produces a different file list and key.
+				expect(files).toEqual(expectedFiles.toSorted());
+				expect(Buffer.from(await result.file.arrayBuffer())).toEqual(await readFile(join(fixture.cacheDir, expectedKey)));
+			} finally {
+				restoreModuleMocks();
+				invalidateImageVariants(imageId);
+				serverConfig.paths.images = fixture.previousImagesPath;
+				await rm(fixture.testRoot, { recursive: true, force: true });
+			}
+		});
+	}
 });

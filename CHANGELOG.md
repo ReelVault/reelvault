@@ -299,6 +299,7 @@
 
 ### Performance
 
+- **Parent image variants are found at the first probe** — a derived image request drops **16.7 → 2.8 µs** (8 → 1 file probes; 17.5 → 4.9 µs when two wider variants exist), with the same selected width, cache key and files in every case.
 - **Similar titles are ranked once per window, not per request** — a repeat similar-titles read drops **5.7 → 0.49 ms** (11×; the compat details card 5.65 → 0.39 ms) now that both callers share the per-title window; the first read pays ~0.7 ms more.
 - **Episode progress seeks the episode's files by the episode index** — a single-episode progress read in a large series drops **0.075 → 0.015 ms** (5.1×; 4.5× on a multi-file episode, still 1.4× on the smallest title) instead of walking every file of the title.
 - **Playlist pages compute their counts once** — at 5,000 items a default playlist page drops **6.3 → 3.2 ms** (−50%; kids policy **9.7 → 5.8 ms**, type-filtered **13.9 → 9.9 ms**) by sharing one visibility expression across rows and aggregates and reusing the totals aggregate when no filter narrows the list, with identical counts, rows and totals in every scenario.

@@ -125,7 +125,12 @@ class ImageOptimizationService {
 				},
 				request.sourceVersion,
 			);
-			if (await boundedFileExists(join(request.cacheDir, candidateKey))) availableWidths.push(width);
+			if (await boundedFileExists(join(request.cacheDir, candidateKey))) {
+				availableWidths.push(width);
+				// Ascending widths: the first existing width is the smallest
+				// covering one, so nothing wider can change the selection.
+				break;
+			}
 		}
 
 		const parentWidth = selectParentVariantWidth(request.options.width, availableWidths);
