@@ -451,6 +451,18 @@ export const playlistItemsRepository = {
 		return removed.map((row) => row.metadataId);
 	},
 
+	/** Whether any list of the profile removes watched titles automatically; the cheap gate before the wide progress read on completion. */
+	async hasAutoRemoveWatchedPlaylist(profileId: string): Promise<boolean> {
+		const [row] = await databaseFactory
+			.getClient()
+			.select({ one: sql`1` })
+			.from(playlists)
+			.where(and(eq(playlists.profileId, profileId), eq(playlists.autoRemoveWatched, true)))
+			.limit(1);
+
+		return row !== undefined;
+	},
+
 	/**
 	 * Takes the given titles off every list of the profile whose auto-remove toggle is on.
 	 * Used when a title is watched: the list itself decides, per list, whether watched titles leave it.

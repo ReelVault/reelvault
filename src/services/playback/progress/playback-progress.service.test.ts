@@ -218,6 +218,21 @@ async function seedWatchlist(metadataId: string): Promise<void> {
 	});
 }
 
+/** Counts the title-wide smart-play reads a completion performs, delegating to the real repository. */
+function countWideProgressReads(): { calls(): number } {
+	let calls = 0;
+	const realWideRead = playbackRepository.findPlaybackProgressAndSmartPlayData;
+	stubs.push(
+		stubMethod(playbackRepository, "findPlaybackProgressAndSmartPlayData", (metadataId: string, profileId: string) => {
+			calls++;
+
+			return realWideRead(metadataId, profileId);
+		}),
+	);
+
+	return { calls: () => calls };
+}
+
 /** The per-list toggle lives on the default list row itself. */
 async function setAutoRemoveWatched(enabled: boolean): Promise<void> {
 	await db.client().update(schema.playlists).set({ autoRemoveWatched: enabled }).where(eq(schema.playlists.id, "list-1"));
@@ -493,6 +508,37 @@ describe("playback progress service: auto-remove lists", () => {
 		await createService().setWatchStateBulk({ ids: [fileId], watched: true }, "profile-1");
 
 		expect(await storedWatchlist()).toHaveLength(1);
+	});
+});
+
+describe("playback progress service: auto-remove gate", () => {
+	test("completion skips the title-wide progress read when no list auto-removes watched titles", async () => {
+		const fileId = await seedMovie();
+		await seedWatchlist("meta-1");
+		const wideReads = countWideProgressReads();
+
+		await expect(createService().updatePlaybackProgress(fileId, { position: 1000 }, "profile-1")).resolves.toEqual({ success: true });
+
+		expect(wideReads.calls()).toBe(0);
+		expect(await storedWatchlist()).toEqual([expect.objectContaining({ playlistId: "list-1", metadataId: "meta-1" })]);
+		expect(await storedProgress()).toEqual([
+			expect.objectContaining({ mediaFileId: fileId, position: 1000, duration: 1000, completed: true }),
+		]);
+	});
+
+	test("completion reads the title-wide progress once and removes the watched title when a list auto-removes it", async () => {
+		const fileId = await seedMovie();
+		await seedWatchlist("meta-1");
+		await setAutoRemoveWatched(true);
+		const wideReads = countWideProgressReads();
+
+		await createService().updatePlaybackProgress(fileId, { position: 1000 }, "profile-1");
+
+		expect(wideReads.calls()).toBe(1);
+		expect(await storedWatchlist()).toEqual([]);
+		expect(await storedProgress()).toEqual([
+			expect.objectContaining({ mediaFileId: fileId, position: 1000, duration: 1000, completed: true }),
+		]);
 	});
 });
 

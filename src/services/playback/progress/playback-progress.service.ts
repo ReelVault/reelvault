@@ -166,6 +166,9 @@ async function loadProgressState(metadataId: string, profileId: string | undefin
 
 /** Takes a watched title off every list of the profile whose auto-remove toggle is on. */
 async function removeWatchedTitleFromAutoRemoveLists(profileId: string, metadataId: string): Promise<void> {
+	// No list auto-removes: the deletion below could only match nothing, so the wide progress read is spared.
+	if (!(await playlistItemsRepository.hasAutoRemoveWatchedPlaylist(profileId))) return;
+
 	// A write's own follow-up reads the row it just committed, not a ceiling-filtered view.
 	const progress = computePlaybackProgress(await loadProgressData(metadataId, profileId));
 	if (progress.status !== "watched") return;
