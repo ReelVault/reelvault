@@ -15,6 +15,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
+import { missingCursorRow } from "@/integrations/drizzle-orm/query/keyset/list-keyset.utils";
 import { applyFields, applyFieldsToPartialRow, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { combineFilters, filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
@@ -62,6 +63,8 @@ export type ScopedEpisodeOrderRow = EpisodeRow & {
 	metadataId: string;
 	numberingMode: string | null;
 };
+
+export type ScopedSeriesContext = Pick<ScopedEpisodeOrderRow, "metadataId" | "numberingMode">;
 
 type EpisodesReadClient = ReturnType<typeof databaseFactory.getClient>;
 
@@ -128,6 +131,13 @@ export interface EpisodeReadOptions {
 	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 }
 
+const scopedEpisodeColumns = {
+	...getTableColumns(schema.episodes),
+	seasonNumber: schema.seasons.seasonNumber,
+	metadataId: schema.seasons.metadataId,
+	numberingMode: schema.metadata.numberingMode,
+};
+
 /** An episode is visible only when its season's title passes the ceiling. */
 function episodeVisibilityFilter(policy: ContentRatingPolicyFilter): SQL {
 	return sql`${schema.episodes.seasonId} IN (SELECT ${schema.seasons.id} FROM ${schema.seasons} WHERE ${schema.seasons.metadataId} IN (SELECT ${schema.metadata.id} FROM ${schema.metadata} WHERE ${buildContentRatingPolicyFilter(policy)}))`;
@@ -156,6 +166,15 @@ const episodeQueryMap: QueryMap<EpisodeListFilters, EpisodeSorting> = {
 	},
 	defaults: { sortBy: "episodeNumber", sortOrder: "asc" },
 };
+
+const scopedEpisodeFilters = { ...episodeQueryMap.filters, metadataId: (value: string) => eq(schema.seasons.metadataId, value) }; // joins below already restrict to the title's seasons
+
+function scopedWhere(filters: EpisodeFilters, options?: EpisodeReadOptions): SQL | undefined {
+	const where = buildWhereConditions(filters, scopedEpisodeFilters);
+	if (!options?.contentRatingPolicy) return where;
+
+	return combineFilters([where, buildContentRatingPolicyFilterFor(schema.metadata.contentRating, options.contentRatingPolicy)]);
+}
 
 function loadEpisodeByPrimaryId<F extends string>(
 	params: ReadByIdParams<F> & { includeMediaFiles?: boolean | undefined },
@@ -196,34 +215,67 @@ const overrides = {
 		});
 	},
 
-	/**
-	 * Every episode matching a series-scoped filter, with the season number and
-	 * title numbering mode the profile ordering needs. Ordered by airing order
-	 * so unordered ties in the effective order stay deterministic.
-	 */
-	async findScopedForOrdering(
-		filters: EpisodeFilters,
-		options?: Pick<EpisodeReadOptions, "contentRatingPolicy">,
-	): Promise<ScopedEpisodeOrderRow[]> {
-		let ratingWhere: SQL | undefined;
-		if (options?.contentRatingPolicy) {
-			ratingWhere = buildContentRatingPolicyFilterFor(schema.metadata.contentRating, options.contentRatingPolicy);
-		}
-		const where = combineFilters([buildWhereConditions(filters, episodeQueryMap.filters), ratingWhere]);
-
+	/** Every scoped episode with its season number and numbering mode, in airing order so effective-order ties stay deterministic. */
+	async findScopedForOrdering(filters: EpisodeFilters, options?: EpisodeReadOptions): Promise<ScopedEpisodeOrderRow[]> {
 		return await databaseFactory
 			.getClient()
-			.select({
-				...getTableColumns(schema.episodes),
-				seasonNumber: schema.seasons.seasonNumber,
-				metadataId: schema.seasons.metadataId,
-				numberingMode: schema.metadata.numberingMode,
-			})
+			.select(scopedEpisodeColumns)
 			.from(schema.episodes)
 			.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
 			.innerJoin(schema.metadata, eq(schema.metadata.id, schema.seasons.metadataId))
-			.where(where)
+			.where(scopedWhere(filters, options))
 			.orderBy(asc(schema.seasons.seasonNumber), asc(schema.episodes.episodeNumber), asc(schema.episodes.id));
+	},
+
+	/** The series the scoped filters resolve to: one joined row, no ordering, stops at the first match. */
+	async findScopedSeriesContext(filters: EpisodeFilters, options?: EpisodeReadOptions): Promise<ScopedSeriesContext | undefined> {
+		const [row] = await databaseFactory
+			.getClient()
+			.select({ metadataId: schema.seasons.metadataId, numberingMode: schema.metadata.numberingMode })
+			.from(schema.episodes)
+			.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
+			.innerJoin(schema.metadata, eq(schema.metadata.id, schema.seasons.metadataId))
+			.where(scopedWhere(filters, options))
+			.limit(1);
+
+		return row;
+	},
+
+	/** One limited page of the scoped order (same filters, joins and order as the full read), counted and limited in SQL; a cursor rejects an anchor outside the filtered set. */
+	async findScopedPage(
+		filters: EpisodeFilters,
+		page: { limit: number; offset: number } | { limit: number; afterId: string },
+		options?: EpisodeReadOptions,
+	): Promise<{ rows: ScopedEpisodeOrderRow[]; total: number; hasMore?: boolean }> {
+		const client = databaseFactory.getClient();
+		const scopedPage = (extraWhere?: SQL) =>
+			client
+				.select(scopedEpisodeColumns)
+				.from(schema.episodes)
+				.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
+				.innerJoin(schema.metadata, eq(schema.metadata.id, schema.seasons.metadataId))
+				.where(extraWhere === undefined ? scopedWhere(filters, options) : combineFilters([scopedWhere(filters, options), extraWhere]))
+				.orderBy(asc(schema.seasons.seasonNumber), asc(schema.episodes.episodeNumber), asc(schema.episodes.id));
+		const countPage = () =>
+			client
+				.select({ total: sql<number>`count(*)`.mapWith(Number) })
+				.from(schema.episodes)
+				.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
+				.innerJoin(schema.metadata, eq(schema.metadata.id, schema.seasons.metadataId))
+				.where(scopedWhere(filters, options));
+
+		if ("afterId" in page) {
+			const [anchor] = await scopedPage(eq(schema.episodes.id, page.afterId)).limit(1);
+			if (!anchor) throw missingCursorRow();
+			const after = sql`(${schema.seasons.seasonNumber}, ${schema.episodes.episodeNumber}, ${schema.episodes.id}) > (${anchor.seasonNumber}, ${anchor.episodeNumber}, ${page.afterId})`; // row-value tuple; both numbers are NOT NULL
+			const [[countRow], fetched] = await Promise.all([countPage(), scopedPage(after).limit(page.limit + 1)]);
+
+			return { rows: fetched.slice(0, page.limit), total: countRow?.total ?? 0, hasMore: fetched.length > page.limit };
+		}
+
+		const [[countRow = { total: 0 }], rows] = await Promise.all([countPage(), scopedPage().limit(page.limit).offset(page.offset)]);
+
+		return { rows, total: countRow.total };
 	},
 
 	/** Projects and hydrates a page of series-scoped rows after the caller ordered and sliced them. */

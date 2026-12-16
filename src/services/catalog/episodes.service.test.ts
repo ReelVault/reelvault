@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { providerService } from "@/plugins/capabilities/provider.service";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -230,4 +231,126 @@ test("a by-id read naming the preferred media file loads its files without the i
 
 	expect(episode).toEqual({ id: "e-1", preferredMediaFileId: "mf-1" });
 	expect(mediaFileStatements(statements)).toHaveLength(1);
+});
+
+/** One show with three episodes in season 1 and two in season 2, so episode-number-only order would interleave them. */
+async function seedTwoSeasonShow(): Promise<void> {
+	const client = db.client();
+	await insertMetadata(client, { id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2020-01-01" });
+	await insertSeasons(client, [
+		{ id: "season-1", stableKey: "season-1", metadataId: "show-1", seasonNumber: 1 },
+		{ id: "season-2", stableKey: "season-2", metadataId: "show-1", seasonNumber: 2 },
+	]);
+	await insertEpisodes(client, [
+		{ id: "e-s1p1", stableKey: "e-s1p1", seasonId: "season-1", episodeNumber: 1, title: "S1E1" },
+		{ id: "e-s1p2", stableKey: "e-s1p2", seasonId: "season-1", episodeNumber: 2, title: "S1E2" },
+		{ id: "e-s1p3", stableKey: "e-s1p3", seasonId: "season-1", episodeNumber: 3, title: "S1E3" },
+		{ id: "e-s2p1", stableKey: "e-s2p1", seasonId: "season-2", episodeNumber: 1, title: "S2E1" },
+		{ id: "e-s2p2", stableKey: "e-s2p2", seasonId: "season-2", episodeNumber: 2, title: "S2E2" },
+	]);
+}
+
+test("a multi-season default list stays a limited page in season order across offset and cursor pages", async () => {
+	await seedTwoSeasonShow();
+
+	const { result: firstPage, statements } = await countStatements(() =>
+		episodesService.getAll({ metadataId: "show-1", limit: 2, page: 1, fields: "id" }, new Set()),
+	);
+
+	expect(firstPage.data.map((row) => row.id)).toEqual(["e-s1p1", "e-s1p2"]);
+	expect(firstPage.total).toBe(5);
+	expect(firstPage.totalPages).toBe(3);
+	// Only the series-context read and the page read are limited; the count is not, and nothing loads every row.
+	expect(statements.filter((statement) => statement.includes("limit"))).toHaveLength(2);
+
+	const secondPage = await episodesService.getAll({ metadataId: "show-1", limit: 2, page: 2, fields: "id" }, new Set());
+
+	expect(secondPage.data.map((row) => row.id)).toEqual(["e-s1p3", "e-s2p1"]);
+
+	const thirdPage = await episodesService.getAll({ metadataId: "show-1", limit: 2, page: 3, fields: "id" }, new Set());
+
+	expect(thirdPage.data.map((row) => row.id)).toEqual(["e-s2p2"]);
+	expect(thirdPage.hasMore).toBe(false);
+
+	const cursorPage = await episodesService.getAll(
+		{ metadataId: "show-1", limit: 2, fields: "title", cursor: "eyJ2IjoxLCJpZCI6ImUtczFwMiJ9" },
+		new Set(),
+	);
+
+	expect(cursorPage.data.map((row) => row.title)).toEqual(["S1E3", "S2E1"]);
+	// A cursor page restores the projected id the fields mask left out.
+	expect(Object.keys(cursorPage.data[0] ?? {}).toSorted()).toEqual(["id", "title"]);
+	expect(cursorPage.total).toBe(5);
+});
+
+test("a manual profile order keeps the full-load fallback in the manual order", async () => {
+	await seedTwoSeasonShow();
+	const client = db.client();
+	await insertUsers(client, { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+	await insertProfiles(client, { id: "profile-1", userId: "user-1", name: "Ann" });
+	await profilePreferencesRepository.setSeriesEpisodeOrder({
+		profileId: "profile-1",
+		metadataId: "show-1",
+		ordering: { mode: "manual", episodeIds: ["e-s2p2", "e-s1p1"] },
+	});
+	// Warm the profile caches so the counted statements are the list read's own.
+	await resolveProfilePolicy("profile-1");
+	await profilePreferencesRepository.getSmartPlayPreferences({ profileId: "profile-1" });
+
+	const { result: page, statements } = await countStatements(() =>
+		episodesService.getAll({ metadataId: "show-1", limit: 2, page: 1, fields: "id" }, new Set(), "profile-1"),
+	);
+
+	expect(page.data.map((row) => row.id)).toEqual(["e-s2p2", "e-s1p1"]);
+	expect(page.total).toBe(5);
+	// The fallback loads every scoped row: only the series-context read carries a LIMIT.
+	expect(statements.filter((statement) => statement.includes("limit"))).toHaveLength(1);
+});
+
+/** One show whose regular and special episodes share season and episode number, plus an episode of another show. */
+async function seedTiedShow(): Promise<void> {
+	const client = db.client();
+	await insertMetadata(client, [
+		{ id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2020-01-01" },
+		{ id: "show-2", stableKey: "show-2", title: "Other", type: "tv_show", releaseDate: "2020-01-01" },
+	]);
+	await insertSeasons(client, [
+		{ id: "season-1", stableKey: "season-1", metadataId: "show-1", seasonNumber: 1 },
+		{ id: "season-2", stableKey: "season-2", metadataId: "show-2", seasonNumber: 1 },
+	]);
+	await insertEpisodes(client, [
+		{ id: "e-regular", stableKey: "e-regular", seasonId: "season-1", episodeNumber: 1, episodeType: "regular", title: "Regular" },
+		{ id: "e-special", stableKey: "e-special", seasonId: "season-1", episodeNumber: 1, episodeType: "special", title: "Special" },
+		{ id: "e-next", stableKey: "e-next", seasonId: "season-1", episodeNumber: 2, episodeType: "regular", title: "Next" },
+		{ id: "e-outside", stableKey: "e-outside", seasonId: "season-2", episodeNumber: 1, episodeType: "regular", title: "Outside" },
+	]);
+}
+
+test("a cursor after the regular episode answers the special sharing its season and episode number", async () => {
+	await seedTiedShow();
+
+	const specialPage = await episodesService.getAll(
+		{ metadataId: "show-1", limit: 1, fields: "id", cursor: "eyJ2IjoxLCJpZCI6ImUtcmVndWxhciJ9" },
+		new Set(),
+	);
+
+	expect(specialPage.data.map((row) => row.id)).toEqual(["e-special"]);
+	expect(specialPage.total).toBe(3);
+	expect(specialPage.hasMore).toBe(true);
+
+	const nextPage = await episodesService.getAll(
+		{ metadataId: "show-1", limit: 1, fields: "id", cursor: "eyJ2IjoxLCJpZCI6ImUtc3BlY2lhbCJ9" },
+		new Set(),
+	);
+
+	expect(nextPage.data.map((row) => row.id)).toEqual(["e-next"]);
+	expect(nextPage.hasMore).toBe(false);
+});
+
+test("a cursor naming an episode of another series is refused in the limited default list", async () => {
+	await seedTiedShow();
+
+	await expect(
+		episodesService.getAll({ metadataId: "show-1", limit: 1, fields: "id", cursor: "eyJ2IjoxLCJpZCI6ImUtb3V0c2lkZSJ9" }, new Set()),
+	).rejects.toMatchObject({ category: "validation", code: "validation.invalid_cursor" });
 });

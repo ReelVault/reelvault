@@ -109,6 +109,18 @@ function orderProfileRows(rows: ScopedEpisodeOrderRow[], policy: SpecialsPolicy,
 	return orderEpisodes(listed, ordering);
 }
 
+/**
+ * The resolved order is the scoped SQL order itself only when no special is
+ * filtered out (separate keeps them all) and the ordering keeps the aired
+ * sequence (airing and DVD). Every other combination may reorder or drop
+ * rows, so it keeps the full-load path below.
+ */
+function isSqlOrderPreserved(policy: SpecialsPolicy, ordering: EpisodeOrdering): boolean {
+	if (policy !== "separate") return false;
+
+	return ordering.mode === "airing" || ordering.mode === "dvd";
+}
+
 interface OrderedPageContext {
 	pagination: ReturnType<typeof parsePagination>;
 	includeMediaFiles: boolean | undefined;
@@ -159,6 +171,51 @@ async function offsetOrderedPage<F extends string>(
 	return { ...response, nextCursor: encodeListCursor(lastId) };
 }
 
+/** A cursor page read straight from the scoped SQL order: the repository anchors and limits, this only shapes the page. */
+async function pagedCursorPage<F extends string>(
+	query: EpisodeListQuery<F>,
+	options: EpisodeReadOptions | undefined,
+	anchorId: string,
+	fields: FieldsConfig<F>,
+	context: OrderedPageContext,
+): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
+	const { pagination, includeMediaFiles } = context;
+	const { rows, total, hasMore } = await episodesRepository.findScopedPage(query, { limit: pagination.limit, afterId: anchorId }, options);
+	const lastId = rows.at(-1)?.id;
+	const nextCursor = hasMore && lastId !== undefined ? encodeListCursor(lastId) : undefined;
+	const data = await episodesRepository.projectEpisodePage(rows, {
+		fields: withCursorIdField(fields),
+		includeMediaFiles,
+	});
+
+	return {
+		page: 1,
+		limit: pagination.limit,
+		total,
+		totalPages: total > 0 ? Math.ceil(total / pagination.limit) : 0,
+		data,
+		hasMore: nextCursor !== undefined,
+		...(nextCursor === undefined ? {} : { nextCursor }),
+	};
+}
+
+/** An offset page read straight from the scoped SQL order, with the same cursor hand-off as the full-load slice. */
+async function pagedOffsetPage<F extends string>(
+	query: EpisodeListQuery<F>,
+	options: EpisodeReadOptions | undefined,
+	fields: FieldsConfig<F>,
+	context: OrderedPageContext,
+): Promise<Page<SelectFields<EpisodeWithRelations, F>>> {
+	const { pagination, includeMediaFiles } = context;
+	const { rows, total } = await episodesRepository.findScopedPage(query, { limit: pagination.limit, offset: pagination.offset }, options);
+	const lastId = rows.at(-1)?.id;
+	const data = await episodesRepository.projectEpisodePage(rows, { fields, includeMediaFiles });
+	const response = createPageResponse({ total, pagination, data });
+	if (!response.hasMore || lastId === undefined) return response;
+
+	return { ...response, nextCursor: encodeListCursor(lastId) };
+}
+
 async function resolveProfileOrderedPage<F extends string>(
 	query: EpisodeListQuery<F>,
 	profileId: string | undefined,
@@ -175,17 +232,25 @@ async function resolveProfileOrderedPage<F extends string>(
 
 	const preferencesPromise =
 		profileId === undefined ? Promise.resolve() : profilePreferencesRepository.getSmartPlayPreferences({ profileId });
-	const [preferences, rows] = await Promise.all([preferencesPromise, episodesRepository.findScopedForOrdering(query, options)]);
-	const first = rows[0];
-	if (first === undefined) {
+	// One joined row names the series the profile order resolves against; when
+	// that order is the SQL order itself the page below stays a limited read.
+	const [preferences, series] = await Promise.all([preferencesPromise, episodesRepository.findScopedSeriesContext(query, options)]);
+	if (series === undefined) {
 		if (anchorId !== undefined) throw missingCursorRow();
 		return createPageResponse({ total: 0, pagination, data: [] });
 	}
 
-	const policy = resolveSpecialsPolicy(preferences?.policies ?? NO_POLICIES, first.metadataId);
-	const ordering = resolveEpisodeOrdering(preferences?.episodeOrders ?? NO_ORDERS, first.metadataId, first.numberingMode);
-	const ordered = orderProfileRows(rows, policy, ordering);
+	const policy = resolveSpecialsPolicy(preferences?.policies ?? NO_POLICIES, series.metadataId);
+	const ordering = resolveEpisodeOrdering(preferences?.episodeOrders ?? NO_ORDERS, series.metadataId, series.numberingMode);
 	const context: OrderedPageContext = { pagination, includeMediaFiles: options?.includeMediaFiles };
+	if (isSqlOrderPreserved(policy, ordering)) {
+		if (anchorId !== undefined) return await pagedCursorPage(query, options, anchorId, fields, context);
+
+		return await pagedOffsetPage(query, options, fields, context);
+	}
+
+	const rows = await episodesRepository.findScopedForOrdering(query, options);
+	const ordered = orderProfileRows(rows, policy, ordering);
 	if (anchorId !== undefined) return await cursorOrderedPage(ordered, anchorId, fields, context);
 
 	return await offsetOrderedPage(ordered, fields, context);

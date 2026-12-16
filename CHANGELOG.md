@@ -299,6 +299,7 @@
 
 ### Performance
 
+- **Episode pages stay limited when the default order is already the SQL order** — a series list no longer loads every episode to slice one page: a 480-episode series page drops **0.533 → 0.132 ms** (4×), with identical pages, cursors and totals.
 - **Completing a title skips the progress read when no list auto-removes it** — a completion on a 480-episode series drops **1.88–1.92 → 0.32–0.36 ms** (−82%) by probing an indexed flag first, with identical deletes, events and responses; when a list does auto-remove, one extra probe (~0.1 ms) is paid.
 - **Season progress seeks each episode's files by the episode index** — `GET /v1/seasons?include=progress` no longer walks every media file of the title once per episode: a 480-episode season drops **27.05 → 0.81 ms** (33×) and a typical 24-episode season 0.161 → 0.034 ms (4.7×), with identical rows and order.
 - **Terminal notification updates are batched** — a 500-row outbox drain drops **30.17 → 1.56 ms** (~19×) by grouping terminal updates into one statement per error code instead of one per row, with byte-identical final rows; failed rows are now each logged and rescheduled with backoff.
