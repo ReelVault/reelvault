@@ -30161,6 +30161,43 @@
           }
         }
       },
+      "admin.updateUser": {
+        "$id": "AdminUpdateUser",
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "user"
+            ]
+          },
+          "banned": {
+            "type": "boolean"
+          },
+          "banReason": {
+            "maxLength": 500,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionLifetimeSeconds": {
+            "minimum": 60,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sessionIdleSeconds": {
+            "minimum": 60,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
       "admin.setUserPassword": {
         "$id": "AdminSetUserPassword",
         "type": "object",
@@ -81240,209 +81277,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "role": {
-                    "type": "string",
-                    "enum": [
-                      "admin",
-                      "user"
-                    ]
-                  },
-                  "banned": {
-                    "type": "boolean"
-                  },
-                  "banReason": {
-                    "nullable": true,
-                    "maxLength": 500,
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "sessionLifetimeSeconds": {
-                    "nullable": true,
-                    "anyOf": [
-                      {
-                        "minimum": 60,
-                        "anyOf": [
-                          {
-                            "format": "integer",
-                            "default": 0,
-                            "type": "string"
-                          },
-                          {
-                            "minimum": 60,
-                            "type": "integer"
-                          }
-                        ]
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "sessionIdleSeconds": {
-                    "nullable": true,
-                    "anyOf": [
-                      {
-                        "minimum": 60,
-                        "anyOf": [
-                          {
-                            "format": "integer",
-                            "default": 0,
-                            "type": "string"
-                          },
-                          {
-                            "minimum": 60,
-                            "type": "integer"
-                          }
-                        ]
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                }
+                "$ref": "#/components/schemas/admin.updateUser"
               }
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "role": {
-                    "type": "string",
-                    "enum": [
-                      "admin",
-                      "user"
-                    ]
-                  },
-                  "banned": {
-                    "type": "boolean"
-                  },
-                  "banReason": {
-                    "nullable": true,
-                    "maxLength": 500,
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "sessionLifetimeSeconds": {
-                    "nullable": true,
-                    "anyOf": [
-                      {
-                        "minimum": 60,
-                        "anyOf": [
-                          {
-                            "format": "integer",
-                            "default": 0,
-                            "type": "string"
-                          },
-                          {
-                            "minimum": 60,
-                            "type": "integer"
-                          }
-                        ]
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "sessionIdleSeconds": {
-                    "nullable": true,
-                    "anyOf": [
-                      {
-                        "minimum": 60,
-                        "anyOf": [
-                          {
-                            "format": "integer",
-                            "default": 0,
-                            "type": "string"
-                          },
-                          {
-                            "minimum": 60,
-                            "type": "integer"
-                          }
-                        ]
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                }
+                "$ref": "#/components/schemas/admin.updateUser"
               }
             },
             "multipart/form-data": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "role": {
-                    "type": "string",
-                    "enum": [
-                      "admin",
-                      "user"
-                    ]
-                  },
-                  "banned": {
-                    "type": "boolean"
-                  },
-                  "banReason": {
-                    "nullable": true,
-                    "maxLength": 500,
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "sessionLifetimeSeconds": {
-                    "nullable": true,
-                    "anyOf": [
-                      {
-                        "minimum": 60,
-                        "anyOf": [
-                          {
-                            "format": "integer",
-                            "default": 0,
-                            "type": "string"
-                          },
-                          {
-                            "minimum": 60,
-                            "type": "integer"
-                          }
-                        ]
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "sessionIdleSeconds": {
-                    "nullable": true,
-                    "anyOf": [
-                      {
-                        "minimum": 60,
-                        "anyOf": [
-                          {
-                            "format": "integer",
-                            "default": 0,
-                            "type": "string"
-                          },
-                          {
-                            "minimum": 60,
-                            "type": "integer"
-                          }
-                        ]
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                }
+                "$ref": "#/components/schemas/admin.updateUser"
               }
             }
           }

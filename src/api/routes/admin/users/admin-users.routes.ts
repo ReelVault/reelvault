@@ -3,6 +3,7 @@ import {
 	AdminCreateUserSchema,
 	AdminSetUserPasswordSchema,
 	AdminUpdateUserProfileSchema,
+	AdminUpdateUserSchema,
 	AdminUserProfileSchema,
 	AdminUserSchema,
 	AdminUserSessionsPageSchema,
@@ -61,6 +62,7 @@ export const adminUsersRoutes = adminShell()
 		"admin.usersPage": PageResponseSchema(projectedResponseSchema(AdminUserSchema)),
 		"admin.createUser": AdminCreateUserSchema,
 		"admin.createUserProfile": AdminCreateUserProfileSchema,
+		"admin.updateUser": AdminUpdateUserSchema,
 		"admin.setUserPassword": AdminSetUserPasswordSchema,
 		"admin.userProfilePreferences": ProfilePreferencesSchema,
 		"admin.userProfilePreferencesUpdate": UpdateProfilePreferencesSchema,
@@ -280,13 +282,7 @@ export const adminUsersRoutes = adminShell()
 	.patch("/users/:userId", async ({ params, body, actor }) => await adminUsersService.update(params.userId, body, actor), {
 		rateLimit: routeLimit("admin-users-update", 30),
 		params: UserIdParams,
-		body: t.Object({
-			role: t.Optional(t.Union([t.Literal("admin"), t.Literal("user")])),
-			banned: t.Optional(t.Boolean()),
-			banReason: t.Optional(t.Nullable(t.String({ maxLength: 500 }))),
-			sessionLifetimeSeconds: t.Optional(t.Nullable(t.Integer({ minimum: 60 }))),
-			sessionIdleSeconds: t.Optional(t.Nullable(t.Integer({ minimum: 60 }))),
-		}),
+		body: "admin.updateUser",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.user" },
 		detail: {
 			operationId: "updateAdminUser",
