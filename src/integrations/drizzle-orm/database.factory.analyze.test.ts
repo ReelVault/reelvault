@@ -20,8 +20,8 @@ function statRowCount(factory: DatabaseFactory): number {
 	return Number(row?.count);
 }
 
-function statForIndex(factory: DatabaseFactory, index: string): string {
-	const row = factory.sqlite.query("SELECT stat FROM sqlite_stat1 WHERE tbl = 'media_files' AND idx = ?").get(index) as Record<
+function statForIndex(factory: DatabaseFactory, table: string, index: string): string {
+	const row = factory.sqlite.query("SELECT stat FROM sqlite_stat1 WHERE tbl = ? AND idx = ?").get(table, index) as Record<
 		string,
 		unknown
 	> | null;
@@ -54,7 +54,7 @@ test("first boot analyzes with a 1000-row sample and leaves the limit reset", ()
 	}
 });
 
-test("analyzes media_files in full while other tables keep the 1000-row sample", async () => {
+test("analyzes media_files and metadata in full while other tables keep the 1000-row sample", async () => {
 	const root = mkdtempSync(join(tmpdir(), "rv-chunked-analyze-"));
 	const factory = new DatabaseFactory(join(root, "test.sqlite"));
 	try {
@@ -84,6 +84,15 @@ test("analyzes media_files in full while other tables keep the 1000-row sample",
 			for (let i = 0; i < 1500; i++) {
 				insertFile.run(`mf-${i}`, i < 1400 ? "lib-a" : "lib-b", `/media/${i}.mkv`, `${i}.mkv`, 1000 + i, insertedAt + i, insertedAt + i);
 			}
+			// 1,399 more movies then 100 tv_shows (1,500 titles with meta-1): the
+			// type-leading index is ordered by type, so a 1,000-entry sample stops
+			// inside the movies and understates the other type.
+			const insertMetadata = sqlite.query(
+				"INSERT INTO metadata (id, stable_key, title, type, release_date, created_at, updated_at) VALUES (?, ?, ?, ?, '2020-01-01', ?, ?)",
+			);
+			for (let i = 0; i < 1499; i++) {
+				insertMetadata.run(`meta-x-${i}`, `sk-${i}`, `Title ${i}`, i < 1399 ? "movie" : "tv_show", insertedAt + i, insertedAt + i);
+			}
 			sqlite.run("COMMIT");
 		} catch (error) {
 			sqlite.run("ROLLBACK");
@@ -103,12 +112,18 @@ test("analyzes media_files in full while other tables keep the 1000-row sample",
 		const mediaFilesAt = sql.indexOf('ANALYZE "media_files"');
 		expect(sql[mediaFilesAt - 1]).toBe("PRAGMA analysis_limit = 0");
 		expect(sql[mediaFilesAt + 1]).toBe("PRAGMA analysis_limit = 0");
+		const metadataAt = sql.indexOf('ANALYZE "metadata"');
+		expect(sql[metadataAt - 1]).toBe("PRAGMA analysis_limit = 0");
+		expect(sql[metadataAt + 1]).toBe("PRAGMA analysis_limit = 0");
 		const librariesAt = sql.indexOf('ANALYZE "libraries"');
 		expect(sql[librariesAt - 1]).toBe("PRAGMA analysis_limit = 1000");
 		// 1,500 rows over 2 libraries: the full walk reports the true average.
-		expect(statForIndex(factory, "media_files_library_id_idx")).toBe("1500 750 1");
-		expect(statForIndex(factory, "media_files_library_size_idx")).toBe("1500 750 1");
-		expect(statForIndex(factory, "media_files_library_created_idx")).toBe("1500 750 1");
+		expect(statForIndex(factory, "media_files", "media_files_library_id_idx")).toBe("1500 750 1");
+		expect(statForIndex(factory, "media_files", "media_files_library_size_idx")).toBe("1500 750 1");
+		expect(statForIndex(factory, "media_files", "media_files_library_created_idx")).toBe("1500 750 1");
+		// 1,500 titles over 2 types: the full walk reports the true per-type
+		// average (the 1,000-row sample stops inside the movies and reads 550).
+		expect(statForIndex(factory, "metadata", "metadata_type_original_title_idx")).toBe("1500 750 750");
 		expect(pragmaValue(factory, "analysis_limit")).toBe(0);
 	} finally {
 		factory.shutdown();

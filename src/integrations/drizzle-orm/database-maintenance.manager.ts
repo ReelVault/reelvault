@@ -19,17 +19,29 @@ import { FTS_OPTIMIZE_INDEXES, needsFtsOptimize } from "./fts-optimize.utils";
 const ANALYZE_SAMPLE_ROWS = 1_000;
 
 /**
- * The one table `analyzeChunked` analyzes in full (no sample limit). The
- * library-leading media_files indexes are sorted by library_id, so the
- * 1,000-entry sample sits inside the first library and extrapolates badly:
- * on the real catalog (19,052 files in 4 libraries) sqlite_stat1 read 1,001
- * rows per library against the true 4,763 average, understating library
- * selectivity ~4.7x when the planner weighs the library indexes against the
- * created_at ones. Measured on that catalog: the full walk is ~17 ms vs
- * ~5 ms sampled, yields on both sides via `analyzeChunked`, and every
- * library-page plan is unchanged.
+ * The tables `analyzeChunked` analyzes in full (no sample limit); every other
+ * table keeps the 1,000-row sample. The sampled walk extrapolates from a
+ * prefix of the index, which misleads whenever the leading column clusters
+ * the table:
+ *
+ * - media_files: the library-leading indexes are sorted by library_id, so the
+ *   sample sits inside the first library. On the real catalog (19,052 files in
+ *   4 libraries) sqlite_stat1 read 1,001 rows per library against the true
+ *   4,763 average, understating library selectivity ~4.7x when the planner
+ *   weighs the library indexes against the created_at ones. Measured on that
+ *   catalog: the full walk is ~17 ms vs ~5 ms sampled, and every library-page
+ *   plan is unchanged.
+ * - metadata: the type-leading indexes start every sample inside the first
+ *   type. On the real catalog (5,102 titles in 2 types) sqlite_stat1 read 656
+ *   rows per type against the true 2,551, so the type-filtered recentlyAdded
+ *   browse picked the type index + TEMP B-TREE instead of the covering
+ *   `metadata_latest_media_id_type_idx` (1.59 ms vs 0.39-0.51 ms after the
+ *   full walk, which costs ~10-11 ms vs ~6 ms sampled once a day).
+ *
+ * `analyzeChunked` yields between tables, so a full walk here bounds the
+ * single-statement stall to one table.
  */
-const FULL_ANALYZE_TABLE = "media_files";
+const FULL_ANALYZE_TABLES = new Set(["media_files", "metadata"]);
 
 /** Hard deadline for the out-of-process SQLite consistency check. */
 const DATABASE_CHECK_TIMEOUT_MS = 60_000;
@@ -101,8 +113,8 @@ export class DatabaseMaintenance {
 	 *
 	 * The sample limit bounds each index walk; callers that can yield use
 	 * `analyzeChunked()` instead of holding the loop for every table at once
-	 * (`media_files` is the one table analyzed in full there — see
-	 * `FULL_ANALYZE_TABLE`).
+	 * (`media_files` and `metadata` are analyzed in full there — see
+	 * `FULL_ANALYZE_TABLES`).
 	 */
 	analyze(): void {
 		this.analyzeConnection(this.connection.sqlite);
@@ -116,13 +128,13 @@ export class DatabaseMaintenance {
 	 * large catalog therefore blocks the loop for the longest single-table
 	 * statement on one connection, not for the whole schema. Statistics still
 	 * land on both connections so prepared statements re-plan. Every table
-	 * keeps the bounded sample except `media_files`, which is walked in full
-	 * (see `FULL_ANALYZE_TABLE`).
+	 * keeps the bounded sample except the `FULL_ANALYZE_TABLES` entries, which
+	 * are walked in full (see `FULL_ANALYZE_TABLES`).
 	 */
 	async analyzeChunked(): Promise<void> {
 		for (const table of this.listAnalyzableTables()) {
 			const analyzeOn = (connection: Database): void => {
-				const analysisLimit = table === FULL_ANALYZE_TABLE ? 0 : ANALYZE_SAMPLE_ROWS;
+				const analysisLimit = FULL_ANALYZE_TABLES.has(table) ? 0 : ANALYZE_SAMPLE_ROWS;
 				this.analyzeConnection(connection, quoteIdentifier(table), analysisLimit);
 			};
 
@@ -204,7 +216,7 @@ export class DatabaseMaintenance {
 
 		// Same bounded sample as the other analyze paths: a full ANALYZE of an
 		// existing large catalog blocked boot for hundreds of milliseconds.
-		// (The daily chunked pass later refreshes media_files in full.)
+		// (The daily chunked pass later refreshes the full-analyze tables.)
 		this.analyzeConnection(this.connection.sqlite);
 	}
 
