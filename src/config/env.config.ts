@@ -11,9 +11,14 @@ const DEFAULT_APP_PORT = 3030;
 const SECRETS_FILE_NAME = "secrets.env";
 const PERSISTED_SECRET_KEYS = ["SETUP_TOKEN", "BETTER_AUTH_SECRET"] as const;
 const PERSISTED_SECRET_KEY_SET: ReadonlySet<string> = new Set(PERSISTED_SECRET_KEYS);
+/** BETTER_AUTH_SECRET derives the DB encryption key and Better Auth state, so new values must be long. */
+const MIN_BETTER_AUTH_SECRET_LENGTH = 32;
 
 type PersistedSecretKey = (typeof PERSISTED_SECRET_KEYS)[number];
 type SecretValues = Partial<Record<PersistedSecretKey, string>>;
+/** Where this boot's value of a persisted secret came from. */
+type SecretSource = "environment" | "secrets-file" | "generated";
+const secretSources: Partial<Record<PersistedSecretKey, SecretSource>> = {};
 
 /** Keys this boot generated itself — surfaced in targeted first-run log messages. */
 export const generatedSecrets: Partial<Record<PersistedSecretKey, boolean>> = {};
@@ -125,12 +130,16 @@ function bootstrapPersistedSecrets(): void {
 
 	for (const key of managedKeys) {
 		const fromEnv = process.env[key]?.trim();
-		if (fromEnv) continue; // explicit env wins; never copied into the file
+		if (fromEnv) {
+			secretSources[key] = "environment";
+			continue; // explicit env wins; never copied into the file
+		}
 
 		const fromPreviousBoot = fromFile[key];
 		if (fromPreviousBoot) {
 			process.env[key] = fromPreviousBoot;
 			effective[key] = fromPreviousBoot;
+			secretSources[key] = "secrets-file";
 			continue;
 		}
 
@@ -139,6 +148,7 @@ function bootstrapPersistedSecrets(): void {
 		effective[key] = fresh;
 		generated[key] = fresh;
 		generatedSecrets[key] = true;
+		secretSources[key] = "generated";
 	}
 
 	if (Object.keys(generated).length > 0) {
@@ -153,7 +163,13 @@ if (process.env.NODE_ENV === "test") {
 	for (const key of PERSISTED_SECRET_KEYS) {
 		if (key === "SETUP_TOKEN" && process.env.SETUP_TOKEN_ENABLED !== "true") continue;
 
-		if (!process.env[key]?.trim()) process.env[key] = generateSecret();
+		if (process.env[key]?.trim()) {
+			secretSources[key] = "environment";
+			continue;
+		}
+
+		process.env[key] = generateSecret();
+		secretSources[key] = "generated";
 	}
 } else {
 	try {
@@ -265,6 +281,9 @@ const envSchema = Type.Object({
 	// Only meaningful when SETUP_TOKEN_ENABLED=true (bootstrap generates and
 	// persists it when absent). Explicit values must still be long enough.
 	SETUP_TOKEN: optional(Type.String({ minLength: 16 })),
+	// Hard floor only: 16 is the shortest value an older install may already have
+	// persisted. A value supplied or generated now must be 32+ (checked by
+	// betterAuthSecretStrengthIssue after the schema, which knows the provenance).
 	BETTER_AUTH_SECRET: Type.String({ minLength: 16 }),
 	// Optional machine credential for GET /metrics. Unset means only an admin
 	// session can scrape; a configured token is accepted as `Bearer <value>`.
@@ -279,11 +298,57 @@ export function describeEnvIssues(issues: ReadonlyArray<{ path: string; message:
 	return `Invalid server configuration:\n${lines.join("\n")}\nFix the values in your .env file or environment and start the server again.`;
 }
 
+export interface SecretStrengthIssue {
+	readonly severity: "warning" | "error";
+	readonly message: string;
+}
+
+/**
+ * BETTER_AUTH_SECRET derives the database encryption key, seals stored credentials
+ * and backs Better Auth state, so a value supplied or generated on this boot must be
+ * at least 32 characters. A shorter value already persisted in secrets.env keeps
+ * working with a warning: refusing to boot would take an existing install down, and
+ * replacing the value would silently invalidate every session and encrypted payload.
+ * `source` is what `bootstrapPersistedSecrets` recorded for this boot.
+ */
+export function betterAuthSecretStrengthIssue(secret: string, source: SecretSource): SecretStrengthIssue | undefined {
+	if (secret.length >= MIN_BETTER_AUTH_SECRET_LENGTH) return undefined;
+
+	if (source === "secrets-file") {
+		return {
+			severity: "warning",
+			message:
+				`BETTER_AUTH_SECRET in ${SECRETS_FILE_NAME} is only ${secret.length} characters long; ` +
+				`${MIN_BETTER_AUTH_SECRET_LENGTH}+ is required for new secrets. It keeps working, ` +
+				"but do not replace it unless you accept losing existing sessions and encrypted data.",
+		};
+	}
+
+	return {
+		severity: "error",
+		message:
+			`Expected at least ${MIN_BETTER_AUTH_SECRET_LENGTH} characters, got ${secret.length}. ` +
+			"Use a long random value (e.g. `openssl rand -hex 32`) or unset it to let the server generate and persist one.",
+	};
+}
+
 // Defaults and coercion run before the check: env values are always strings.
 const envInput = Value.Convert(envSchema, Value.Default(envSchema, { ...process.env }));
 if (!Value.Check(envSchema, envInput)) {
 	console.error(describeEnvIssues([...Value.Errors(envSchema, envInput)]));
 	process.exit(1);
+}
+
+// The schema keeps the legacy 16-character floor for a secret an older install
+// already persisted; the provenance-aware rule below requires 32 for anything
+// supplied or generated now, and only warns for an existing short value.
+const betterAuthSecretIssue = betterAuthSecretStrengthIssue(envInput.BETTER_AUTH_SECRET, secretSources.BETTER_AUTH_SECRET ?? "environment");
+if (betterAuthSecretIssue) {
+	if (betterAuthSecretIssue.severity === "error") {
+		console.error(describeEnvIssues([{ path: "/BETTER_AUTH_SECRET", message: betterAuthSecretIssue.message }]));
+		process.exit(1);
+	}
+	console.warn(betterAuthSecretIssue.message);
 }
 
 export const env = envInput;

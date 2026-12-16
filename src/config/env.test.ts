@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describeEnvIssues, writeSecretsFile } from "./env.config";
+import { betterAuthSecretStrengthIssue, describeEnvIssues, writeSecretsFile } from "./env.config";
 
 test("describeEnvIssues lists one line per invalid variable with a fix hint", () => {
 	const message = describeEnvIssues([
@@ -56,4 +56,60 @@ test("writeSecretsFile keeps the previous secrets untouched and cleans the temp 
 	expect(caught).toBeInstanceOf(Error);
 	expect(readFileSync(path, "utf8")).toBe("SETUP_TOKEN=old-setup-token\nBETTER_AUTH_SECRET=old-auth-secret\n");
 	expect(readdirSync(join(path, ".."))).toEqual(["secrets.env"]);
+});
+
+test("rejects a newly supplied BETTER_AUTH_SECRET shorter than 32 characters", () => {
+	const issue = betterAuthSecretStrengthIssue("x".repeat(31), "environment");
+
+	expect(issue?.severity).toBe("error");
+});
+
+test("accepts a 32-character BETTER_AUTH_SECRET from the environment", () => {
+	expect(betterAuthSecretStrengthIssue("x".repeat(32), "environment")).toBeUndefined();
+});
+
+test("keeps a short BETTER_AUTH_SECRET persisted by an older install working with a warning", () => {
+	const issue = betterAuthSecretStrengthIssue("x".repeat(20), "secrets-file");
+
+	expect(issue?.severity).toBe("warning");
+	expect(issue?.message).toContain("secrets.env");
+});
+
+const BOOT_SCRIPT = 'await import("./src/config/env.config.ts")';
+const repoRoot = join(import.meta.dir, "../..");
+
+/** The real boot environment: production mode, no inherited test secret, a throwaway data directory. */
+function bootEnv(rootDir: string, overrides: Record<string, string> = {}): Record<string, string> {
+	const inherited: Record<string, string> = {};
+	for (const [key, value] of Object.entries(Bun.env)) {
+		if (value !== undefined && key !== "BETTER_AUTH_SECRET" && key !== "ROOT_DIR") inherited[key] = value;
+	}
+
+	return { ...inherited, NODE_ENV: "production", SETUP_TOKEN_ENABLED: "false", ROOT_DIR: rootDir, ...overrides };
+}
+
+function boot(rootDir: string, overrides: Record<string, string> = {}) {
+	// --no-env-file: the checked-out .env must not shadow the environment under test.
+	return Bun.spawnSync([process.execPath, "--no-env-file", "-e", BOOT_SCRIPT], { cwd: repoRoot, env: bootEnv(rootDir, overrides) });
+}
+
+test("boots with a warning when secrets.env holds a short BETTER_AUTH_SECRET", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+	writeFileSync(join(root, "secrets.env"), `BETTER_AUTH_SECRET=${"x".repeat(20)}\n`, { mode: 0o600 });
+
+	const result = boot(root);
+
+	expect(result.exitCode).toBe(0);
+	expect(result.stderr.toString()).toContain("secrets.env");
+});
+
+test("refuses to boot when the environment supplies a short BETTER_AUTH_SECRET", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { BETTER_AUTH_SECRET: "x".repeat(20) });
+
+	expect(result.exitCode).toBe(1);
+	expect(result.stderr.toString()).toContain("BETTER_AUTH_SECRET");
 });
