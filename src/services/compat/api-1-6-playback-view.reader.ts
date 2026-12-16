@@ -3,6 +3,8 @@ import { serverConfig } from "@/config/server/server.config";
 import type { PublicMediaChapter } from "@/integrations/drizzle-orm/utils/media-chapter.mapper";
 import { decideSegments, type SegmentDecision, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
 import { type PublicSubtitle, toPublicSubtitle } from "@/modules/subtitles/core/subtitle.mapper";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import type { LocalMediaFileWithRelation } from "@/repositories/media/media-files.utils";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
@@ -67,6 +69,27 @@ async function loadSubtitleDelay(wanted: boolean, mediaFileId: string, profileId
 	return await subtitleDelayService.getForFile(mediaFileId, profileId);
 }
 
+/**
+ * The 1.6 nested library relation: the public core of the library (the same
+ * fields every signed-in 1.7 client may read), never its administrator
+ * configuration. The media relation already carries id, name, type and the
+ * timestamps; the listing fields come from one indexed library read.
+ */
+async function legacyLibrary(relation: LocalMediaFileWithRelation["library"]): Promise<Api16PlaybackViewResponse["mediaFile"]["library"]> {
+	const library = await librariesRepository.findById({ primaryId: relation.id, skipPaths: true, skipStats: true });
+
+	return {
+		id: relation.id,
+		name: relation.name,
+		type: relation.type,
+		sortOrder: library?.sortOrder ?? 0,
+		imageId: library?.imageId ?? null,
+		icon: library?.icon ?? null,
+		createdAt: relation.createdAt,
+		updatedAt: relation.updatedAt,
+	};
+}
+
 /** The computed values behind the opt-in sections, before the `include` filter is applied. */
 interface PlaybackViewSectionValues {
 	episode: NonNullable<Api16PlaybackViewResponse["episode"]> | null;
@@ -117,7 +140,7 @@ export async function getApi16PlaybackView(
 		const { mediaFile, metadata, episode, markers, chapters } = await mediaService.getPlaybackContext(mediaFileId);
 		assertFound(metadata, "Metadata", mediaFile.metadataId);
 
-		const [overview, preferences, delay] = await Promise.all([
+		const [overview, preferences, delay, library] = await Promise.all([
 			loadPlaybackOverview(
 				wantsSection(include, "progress") || wantsSection(include, "nextEpisode"),
 				mediaFile.metadataId,
@@ -126,6 +149,7 @@ export async function getApi16PlaybackView(
 			),
 			profilePreferencesRepository.getEffective({ profileId }),
 			loadSubtitleDelay(wantsSection(include, "subtitleDelayMs"), mediaFileId, profileId),
+			legacyLibrary(mediaFile.library),
 		]);
 
 		// The contract field means "the episode after this one"; the overview
@@ -150,7 +174,7 @@ export async function getApi16PlaybackView(
 
 		return withActions(
 			{
-				mediaFile,
+				mediaFile: { ...mediaFile, library },
 				metadata,
 				effectivePreferences: resolveEffectivePlaybackPreferences(preferences, serverConfig.stream.maxPerStreamBandwidthKbps),
 				...includedSections(include, {

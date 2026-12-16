@@ -23,13 +23,24 @@ const NullableInteger = Type.Union([Type.Integer(), Type.Null()]);
 
 const Api16LibraryTypeSchema = Type.Union([Type.Literal("movies"), Type.Literal("tv_shows"), Type.Literal("local_videos")]);
 
-const Api16MediaFileLibrarySchema = Type.Object({
-	id: Type.String(),
-	name: Type.String(),
-	type: Api16LibraryTypeSchema,
-	createdAt: WireTimestamp,
-	updatedAt: WireTimestamp,
-});
+/**
+ * The 1.6 nested library relation: the public core a viewer may read. The
+ * administrator configuration (scan, storage and provider policy) is not part
+ * of it, so `additionalProperties: false` makes a leak fail the schema check.
+ */
+const Api16MediaFileLibrarySchema = Type.Object(
+	{
+		id: Type.String(),
+		name: Type.String(),
+		type: Api16LibraryTypeSchema,
+		sortOrder: Type.Integer(),
+		imageId: NullableString,
+		icon: NullableString,
+		createdAt: WireTimestamp,
+		updatedAt: WireTimestamp,
+	},
+	{ additionalProperties: false },
+);
 
 const Api16MediaFileVideoStreamSchema = Type.Object({
 	mediaFileId: Type.String(),

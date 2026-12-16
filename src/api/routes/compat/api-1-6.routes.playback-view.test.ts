@@ -13,7 +13,7 @@ import { subtitleDelayService } from "@/services/playback/preferences/subtitle-d
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";
 import { PLAYBACK_VIEW_MOVIE_BODY, seedPlaybackViewMovie } from "../../../../tests/helpers/playback-view.fixture";
-import { insertMediaMarkers, insertProfilePolicies, updateMediaFileDuration } from "../../../../tests/helpers/rows.fixture";
+import { insertImages, insertMediaMarkers, insertProfilePolicies, updateMediaFileDuration } from "../../../../tests/helpers/rows.fixture";
 import { useStreamRouteFixtures } from "../../../../tests/helpers/stream-route.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createLegacyApiRoutes } from "./api-1-6.routes";
@@ -46,6 +46,55 @@ test("the 1.6 playback view keeps its frozen wire shape and is flagged as deprec
 	expect(body).toEqual(PLAYBACK_VIEW_MOVIE_BODY);
 	expect(Value.Check(Api16PlaybackViewResponseSchema, body)).toBe(true);
 	expect(Object.keys(body)).toEqual(["mediaFile", "metadata", "effectivePreferences"]);
+});
+
+test("the 1.6 playback view carries the library's public fields and none of its administrator configuration", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await seedPlaybackViewMovie(client());
+	await insertImages(client(), {
+		id: "lib-image",
+		stableKey: "library:lib-shape",
+		localPath: "/images/lib-shape.webp",
+		contentType: "image/webp",
+	});
+	await client()
+		.update(schema.libraries)
+		.set({
+			sortOrder: 7,
+			imageId: "lib-image",
+			icon: "lucide:film",
+			metadataStorageMode: "sidecar",
+			sidecarFlavor: "kodi",
+			trickplayStorageMode: "sidecar",
+			trickplayAutoOnRefresh: true,
+			subtitleStorageMode: "sidecar",
+			downloadsPolicy: "disabled",
+			metadataRefreshPolicy: "never",
+			recognitionStrategy: "name_only",
+			artworkPolicy: "none",
+			scanIgnorePatterns: "*.private",
+			scanMaxDepth: 3,
+			nfoLookupDepth: 2,
+			nfoCaseInsensitive: true,
+			metadataLanguage: "pl",
+			scanTimeoutMinutes: 15,
+		})
+		.where(eq(schema.libraries.id, "lib-shape"));
+
+	const response = await legacyView("shape-file");
+	const body = (await response.json()) as { mediaFile: { library: Record<string, unknown> } };
+
+	expect(response.status).toBe(200);
+	expect(body.mediaFile.library).toEqual({
+		id: "lib-shape",
+		name: "Shape",
+		type: "movies",
+		sortOrder: 7,
+		imageId: "lib-image",
+		icon: "lucide:film",
+		createdAt: "2025-01-02T03:04:05.000Z",
+		updatedAt: "2025-01-02T03:04:05.000Z",
+	});
 });
 
 test("the 1.7 router does not register the legacy playback view path", () => {

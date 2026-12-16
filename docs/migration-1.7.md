@@ -182,6 +182,8 @@ A coverage test compares the left column with the old route table and the right 
 
 Library filesystem paths are administrator-only: `include=paths` and `include=health` are omitted for other callers, and `siblings=true` leaves `paths` out of the library and every sibling. The 1.6 compatibility reads inherit this restriction; `GET /libraries/health` answers a non-administrator an empty `data` list instead of paths.
 
+A media file's nested `library` relation carries only the library's public core (`id`, `name`, `type`, `sortOrder`, `imageId`, `icon`, timestamps). The 1.6 playback view keeps exactly that set: its library object never carries the scan, storage or provider policy an administrator reads under `include=configuration`.
+
 ## Files, playback and subtitles
 
 | Old                                                                                                              | New                                                                                                           |

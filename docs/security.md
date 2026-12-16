@@ -4,14 +4,14 @@ This guide describes the controls **present in the current server tree** and the
 
 ## Threat model
 
-| Actor                          | What it can try                                                       | Primary control today                                                       | Status                              |
-| ------------------------------ | --------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------- |
-| Anonymous                      | reach setup, probe routes, exhaust budgets                            | setup token option, rate limits, public-route allowlist                     | Partial (setup token is opt-in)     |
-| User                           | read another profile's state, escalate role, reuse a banned cookie    | profile ownership checks, PIN unlock, ban check in cookie/API-key resolver  | Present                             |
-| Admin                          | destructive operations, plugin install, restore during active streams | permission guards, action reasons, restore preconditions                    | Present; audit is best-effort       |
-| API key holder                 | use a scoped key for writes or forbidden resources                    | sha256-hashed keys, expiry, rotation, `read_only` scope                     | Partial (no resource/action scopes) |
-| Plugin (in-process)            | call `host.*`, reach globals, read secrets, make network calls        | capability gate on `host.*`, SSRF-guarded plugin fetch, storage namespacing | Partial — admin-equivalent          |
-| Provider / webhook destination | SSRF, redirect abuse, oversized or forged payloads | `guardedFetch` with pinned public IP and per-hop checks; HMAC-SHA256 signing when a webhook secret is configured | Partial (unsigned without a secret; no nonce/replay protection) |
+| Actor                          | What it can try                                                       | Primary control today                                                                                            | Status                                                          |
+| ------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Anonymous                      | reach setup, probe routes, exhaust budgets                            | setup token option, rate limits, public-route allowlist                                                          | Partial (setup token is opt-in)                                 |
+| User                           | read another profile's state, escalate role, reuse a banned cookie    | profile ownership checks, PIN unlock, ban check in cookie/API-key resolver                                       | Present                                                         |
+| Admin                          | destructive operations, plugin install, restore during active streams | permission guards, action reasons, restore preconditions                                                         | Present; audit is best-effort                                   |
+| API key holder                 | use a scoped key for writes or forbidden resources                    | sha256-hashed keys, expiry, rotation, `read_only` scope                                                          | Partial (no resource/action scopes)                             |
+| Plugin (in-process)            | call `host.*`, reach globals, read secrets, make network calls        | capability gate on `host.*`, SSRF-guarded plugin fetch, storage namespacing                                      | Partial — admin-equivalent                                      |
+| Provider / webhook destination | SSRF, redirect abuse, oversized or forged payloads                    | `guardedFetch` with pinned public IP and per-hop checks; HMAC-SHA256 signing when a webhook secret is configured | Partial (unsigned without a secret; no nonce/replay protection) |
 
 ## Authentication, sessions and profiles
 
