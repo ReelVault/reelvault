@@ -3,8 +3,9 @@ import { eq } from "drizzle-orm";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
+import { explainQueryPlan } from "../../../tests/helpers/query-plan.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { downloadsRepository } from "./downloads.repository";
+import { downloadsRepository, profileStorageQuery } from "./downloads.repository";
 
 const db = useTestDatabase();
 let mediaFileId = "";
@@ -337,5 +338,21 @@ describe("downloadsRepository profile page rating ceiling", () => {
 		expect(excludingUnrated.total).toBe(1);
 		expect(includingUnrated.total).toBe(2);
 		expect(includingUnrated.data.map((row) => row.id).toSorted()).toEqual(["dl-g", "dl-unrated"]);
+	});
+});
+
+describe("downloads quota sum plan", () => {
+	/**
+	 * Pins the covering index under `storageUsedByProfile` (the quota SUM of the
+	 * insert lock) through its own query builder. Mutation: reverting
+	 * `downloads_profile_status_idx` to `(profile_id, status)` makes the SUM read
+	 * `size_bytes` from the table, so the plan loses COVERING and this test fails.
+	 * The covering plan holds only for the no-exclude path: `excludeDownloadId`
+	 * filters on `id`, a column the index does not carry.
+	 */
+	test("sums profile storage from the covering index, not the table", () => {
+		const query = profileStorageQuery(db.client(), "profile-1").toSQL();
+
+		expect(explainQueryPlan(db.sqlite(), query.sql, query.params)).toContain("USING COVERING INDEX downloads_profile_status_idx");
 	});
 });

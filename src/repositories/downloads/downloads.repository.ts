@@ -33,6 +33,22 @@ const downloads = defineTableAccess("downloads", {
 	primaryKeyColumn: "id",
 });
 
+/**
+ * The profile's committed bytes: the quota SUM read by `storageUsedByProfile` and
+ * by the insert lock. Shared with the plan test so it pins the SQL that actually runs.
+ * The covering-index plan holds only without `excludeDownloadId`: that filter reads
+ * `id`, a column the (profile_id, status, size_bytes) index does not carry.
+ */
+export function profileStorageQuery(client: DatabaseTransaction, profileId: string, excludeDownloadId?: string) {
+	const conditions = [eq(downloads.table.profileId, profileId), inArray(downloads.table.status, ["completed", "pending", "processing"])];
+	if (excludeDownloadId) conditions.push(ne(downloads.table.id, excludeDownloadId));
+
+	return client
+		.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)`.mapWith(Number) })
+		.from(downloads.table)
+		.where(and(...conditions));
+}
+
 export type DownloadJobFilters = Pick<AdminDownloadJobsQuery, "q" | "profileId" | "status" | "from" | "to">;
 export interface DownloadJobSorting {
 	sortBy: NonNullable<AdminDownloadJobsQuery["sortBy"]>;
@@ -349,14 +365,7 @@ const overrides = {
 	 * commits nothing, so leaving those statuses releases the reservation.
 	 */
 	async storageUsedByProfile(profileId: string, excludeDownloadId?: string): Promise<number> {
-		const conditions = [eq(downloads.table.profileId, profileId), inArray(downloads.table.status, ["completed", "pending", "processing"])];
-		if (excludeDownloadId) conditions.push(ne(downloads.table.id, excludeDownloadId));
-
-		const rows = await databaseFactory
-			.getClient()
-			.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)`.mapWith(Number) })
-			.from(downloads.table)
-			.where(and(...conditions));
+		const rows = await profileStorageQuery(databaseFactory.getClient(), profileId, excludeDownloadId);
 
 		return rows[0]?.used ?? 0;
 	},
@@ -387,12 +396,7 @@ const overrides = {
 			async (tx) => {
 				const reservedBytes = values.sizeBytes ?? 0;
 				const client = databaseFactory.getClient({ tx });
-				const [committed] = await client
-					.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)`.mapWith(Number) })
-					.from(downloads.table)
-					.where(
-						and(eq(downloads.table.profileId, values.profileId), inArray(downloads.table.status, ["completed", "pending", "processing"])),
-					);
+				const [committed] = await profileStorageQuery(client, values.profileId);
 				const usedBytes = committed?.used ?? 0;
 				if (limits.maxBytes > 0 && usedBytes + reservedBytes > limits.maxBytes) {
 					throw new DomainError("conflict", "Storage quota exceeded — delete older downloads first", {

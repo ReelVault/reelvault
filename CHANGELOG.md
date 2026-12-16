@@ -299,6 +299,7 @@
 
 ### Performance
 
+- **Download quota checks read a covering index** — the per-profile storage SUM drops **1.46 → 0.09 ms** (16×) at thousands of downloads because the profile-status index now carries the size, with the count/claim plans unchanged.
 - **Recently-added lists use the covering index after the daily maintenance** — the `recentlyAdded` page drops **1.64 → 0.49 ms** (−70%; library-filtered 3.57 → 2.57 ms, genre 0.68 → 0.52 ms) because the daily pass now fully analyzes `metadata` instead of sampling inside the first type (+4.4 ms once a day).
 - **Parent image variants are found at the first probe** — a derived image request drops **16.7 → 2.8 µs** (8 → 1 file probes; 17.5 → 4.9 µs when two wider variants exist), with the same selected width, cache key and files in every case.
 - **Similar titles are ranked once per window, not per request** — a repeat similar-titles read drops **5.7 → 0.49 ms** (11×; the compat details card 5.65 → 0.39 ms) now that both callers share the per-title window; the first read pays ~0.7 ms more.

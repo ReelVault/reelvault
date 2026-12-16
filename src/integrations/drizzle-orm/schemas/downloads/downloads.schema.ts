@@ -20,7 +20,10 @@ export const downloads = sqliteTable(
 		...timestampColumns,
 	},
 	(t) => [
-		index("downloads_profile_status_idx").on(t.profileId, t.status),
+		// size_bytes last makes the quota SUM (`storageUsedByProfile`, the insert
+		// lock) covering; the leftmost (profile_id, status) prefix still serves
+		// the pending/processing counts and the claim subquery.
+		index("downloads_profile_status_idx").on(t.profileId, t.status, t.sizeBytes),
 		// The profile page filters by profile, orders by created_at and appends id
 		// as the tiebreaker; without the id the second ORDER BY term sorts.
 		index("downloads_profile_created_id_idx").on(t.profileId, t.createdAt, t.id),
