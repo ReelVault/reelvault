@@ -295,7 +295,10 @@ export async function findSeasonsProgressData(seasonIds: readonly string[], prof
 				seasonId: schema.episodes.seasonId,
 				episodeId: schema.episodes.id,
 				episodeType: schema.episodes.episodeType,
-				mediaFileId: schema.mediaFiles.id,
+				// Schema-bound fragment, not the column: the INDEXED BY join below is
+				// a SQL fragment, which the builder does not register as a joined
+				// table for plain column fields (same rendering as the column).
+				mediaFileId: sql<string | null>`${schema.mediaFiles.id}`,
 				position: schema.playbackProgress.position,
 				duration: schema.playbackProgress.duration,
 				completed: schema.playbackProgress.completed,
@@ -303,8 +306,13 @@ export async function findSeasonsProgressData(seasonIds: readonly string[], prof
 			})
 			.from(schema.episodes)
 			.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
+			// INDEXED BY pins the per-episode seek: without it the planner rides
+			// media_files_metadata_created_idx and walks every file of the title
+			// per episode (measured 27 ms vs 0.8 ms on a 480-episode season).
+			// The index name is the one declared in media-files.schema.ts, so a
+			// rename fails loudly here (intake.repository.ts precedent).
 			.leftJoin(
-				schema.mediaFiles,
+				sql`${schema.mediaFiles} INDEXED BY ${sql.identifier("media_files_episode_idx")}`,
 				and(eq(schema.mediaFiles.episodeId, schema.episodes.id), eq(schema.mediaFiles.metadataId, schema.seasons.metadataId)),
 			)
 			.leftJoin(schema.playbackProgress, and(eq(schema.playbackProgress.mediaFileId, schema.mediaFiles.id), profileCondition))
