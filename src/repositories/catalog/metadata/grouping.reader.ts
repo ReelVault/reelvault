@@ -20,16 +20,13 @@ const primaryGenre = sql<string | null>`(select ${schema.metadataGenres.genreId}
 	where ${schema.metadataGenres.metadataId} = ${schema.metadata.id}
 	order by ${schema.metadataGenres.genreId} limit 1)`;
 
-// A title can be linked to several libraries; the first path keeps the folder
-// order stable and independent of the order files were inserted in.
-const folderPath = sql<string>`(select min(${schema.libraryPaths.path}) from ${schema.mediaFiles}
-	inner join ${schema.libraryPaths} on ${schema.libraryPaths.libraryId} = ${schema.mediaFiles.libraryId}
-	where ${schema.mediaFiles.metadataId} = ${schema.metadata.id})`;
-
+// A title can be linked to several libraries; the stored folder path keeps the
+// smallest one, so the folder order stays stable and independent of the order
+// files were inserted in (metadata.folderPath, maintained by the writers).
 // One probe per row: SQLite orders storage classes NULL < numeric < TEXT < BLOB,
 // so a blob sentinel sorts after every text path — titles without a library path
 // stay last, exactly as the former (is-null, path) term pair ordered them.
-const folderOrder = sql`coalesce(${folderPath}, zeroblob(1))`;
+const folderOrder = sql`coalesce(${schema.metadata.folderPath}, zeroblob(1))`;
 
 // Same single-probe shape for the genre key: every genre id is TEXT, so the blob
 // sentinel sorts after all of them — titles without a genre stay last, exactly

@@ -4,9 +4,12 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { keysetExpressionRowValueWhere, type SortValueCursor } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { metadataQueryMap } from "@/repositories/catalog/metadata-filters.utils";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { explainQueryPlan } from "../../../../tests/helpers/query-plan.helper";
 import { seededRandom } from "../../../../tests/helpers/random.helper";
 import { insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { backfillFolderPath } from "./folder-path.writer";
 import type { MetadataPage } from "./keyset-page.utils";
 import { findPage } from "./queries.reader";
 import { refreshSortKeys } from "./sort-key.writer";
@@ -499,6 +502,105 @@ describe("metadata keyset seek plans", () => {
 
 		expect(plan).toContain("SEARCH metadata USING COVERING INDEX metadata_sort_title_nocase_id_idx");
 		expect(plan).not.toContain("SCAN");
+		expect(plan).not.toContain("TEMP B-TREE");
+	});
+});
+
+describe("foldersFirst folder order", () => {
+	/** Four titles: one fileless, one in lib-z, one in lib-a only, one in both libraries. */
+	async function seedFolderTitles(): Promise<void> {
+		await db
+			.client()
+			.insert(schema.libraries)
+			.values([
+				{ id: "lib-a", name: "A", type: "movies" },
+				{ id: "lib-z", name: "Z", type: "movies" },
+			]);
+		await db
+			.client()
+			.insert(schema.libraryPaths)
+			.values([
+				{ id: "p-a", libraryId: "lib-a", stableKey: "p-a", path: "/media/a" },
+				{ id: "p-z", libraryId: "lib-z", stableKey: "p-z", path: "/media/z" },
+			]);
+		await insertMetadata(db.client(), [
+			{ id: "t-null", stableKey: "t-null", title: "Zulu", type: "movie", releaseDate: "2001-01-01" },
+			{ id: "t-z", stableKey: "t-z", title: "Beta", type: "movie", releaseDate: "2001-01-01" },
+			{ id: "t-a1", stableKey: "t-a1", title: "Alpha", type: "movie", releaseDate: "2001-01-01" },
+			{ id: "t-a2", stableKey: "t-a2", title: "Gamma", type: "movie", releaseDate: "2001-01-01" },
+		]);
+		await db
+			.client()
+			.insert(schema.movies)
+			.values([
+				{ id: "movie-null", stableKey: "movie-null", metadataId: "t-null" },
+				{ id: "movie-z", stableKey: "movie-z", metadataId: "t-z" },
+				{ id: "movie-a1", stableKey: "movie-a1", metadataId: "t-a1" },
+				{ id: "movie-a2", stableKey: "movie-a2", metadataId: "t-a2" },
+			]);
+		await db
+			.client()
+			.insert(schema.mediaFiles)
+			.values([
+				{ id: "f-z", libraryId: "lib-z", metadataId: "t-z", movieId: "movie-z", fileName: "z.mkv", filePath: "/media/z/z.mkv" },
+				{ id: "f-a1", libraryId: "lib-a", metadataId: "t-a1", movieId: "movie-a1", fileName: "a1.mkv", filePath: "/media/a/a1.mkv" },
+				{ id: "f-a2z", libraryId: "lib-z", metadataId: "t-a2", movieId: "movie-a2", fileName: "a2z.mkv", filePath: "/media/z/a2.mkv" },
+				{ id: "f-a2a", libraryId: "lib-a", metadataId: "t-a2", movieId: "movie-a2", fileName: "a2a.mkv", filePath: "/media/a/a2.mkv" },
+			]);
+		await backfillFolderPath();
+		await refreshSortKeys(["t-null", "t-z", "t-a1", "t-a2"]);
+	}
+
+	/** The order the correlated min(path) subquery produced before the stored column. */
+	function legacyFolderOrder(libraryIds?: string[]): string[] {
+		const libraryFilter =
+			libraryIds === undefined
+				? ""
+				: ` AND m.id IN (SELECT mf.metadata_id FROM media_files mf WHERE mf.library_id IN ('${libraryIds.join("','")}'))`;
+		const rows = db
+			.sqlite()
+			.query(
+				`SELECT m.id AS id FROM metadata m WHERE 1 = 1${libraryFilter} ORDER BY coalesce((SELECT min(lp.path) FROM media_files mf2 INNER JOIN library_paths lp ON lp.library_id = mf2.library_id WHERE mf2.metadata_id = m.id), zeroblob(1)), m.title_key, m.id`,
+			)
+			.all() as Array<{ id: string }>;
+
+		return rows.map((row) => row.id);
+	}
+
+	test("orders a page exactly as the correlated min(path) order did, filtered and unfiltered", async () => {
+		await seedFolderTitles();
+
+		const unfiltered = await findPage({ foldersFirst: true, limit: 10 });
+		const filtered = await findPage({ foldersFirst: true, limit: 10, libraryIds: "lib-a" });
+
+		expect(unfiltered.data.map((row) => row.id)).toEqual(["t-a1", "t-a2", "t-z", "t-null"]);
+		expect(unfiltered.data.map((row) => row.id)).toEqual(legacyFolderOrder());
+		expect(filtered.data.map((row) => row.id)).toEqual(["t-a1", "t-a2"]);
+		expect(filtered.data.map((row) => row.id)).toEqual(legacyFolderOrder(["lib-a"]));
+	});
+
+	test("serves the folder-first page from the expression index instead of a temp B-tree", async () => {
+		await seedFolderTitles();
+		const sqlite = db.sqlite();
+		const nativeQuery = sqlite.query.bind(sqlite);
+		const statements: string[] = [];
+		const stub = stubMethod(sqlite, "query", (sql: string) => {
+			statements.push(sql);
+
+			return nativeQuery(sql);
+		});
+		try {
+			await findPage({ foldersFirst: true, limit: 2 });
+		} finally {
+			stub.restore();
+		}
+
+		const pageSql = statements.find((sql) => sql.includes('from "metadata"') && sql.includes("order by") && sql.includes("coalesce"));
+		if (!pageSql) throw new Error(`The folder-first page query was not captured:\n${statements.join("\n")}`);
+
+		const plan = explainQueryPlan(sqlite, pageSql, [2]);
+
+		expect(plan).toContain("USING INDEX metadata_folders_first_expr_idx");
 		expect(plan).not.toContain("TEMP B-TREE");
 	});
 });

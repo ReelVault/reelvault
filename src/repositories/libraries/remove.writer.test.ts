@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { refreshFolderPath } from "@/repositories/catalog/metadata/folder-path.writer";
 import { rebuildMediaStats, resetCatalogMediaStatsCache } from "@/repositories/media/media-stats.repository";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -64,6 +65,14 @@ function storedRuntime(metadataId: string): number | null {
 	return row?.value ?? null;
 }
 
+function storedFolder(metadataId: string): string | null {
+	const row = db.sqlite().query("SELECT folder_path AS value FROM metadata WHERE id = ?").get(metadataId) as
+		| { value: string | null }
+		| undefined;
+
+	return row?.value ?? null;
+}
+
 /** A second library with one 500-byte file keeps the rebuilt catalog stats nonzero. */
 async function seedStatsBaseline(client: ReturnType<typeof db.client>): Promise<void> {
 	await client.insert(schema.libraries).values({ id: "other-lib", name: "Other Movies", type: "movies" });
@@ -119,6 +128,34 @@ describe("deleteWithDependents summaries", () => {
 		await deleteWithDependents(createLibraryStatsCaches(), libraryId);
 
 		expect(storedRuntime(file.metadataId)).toBe(1_200);
+	});
+
+	test("deleting a library moves the folder of a shared title to the remaining library's path", async () => {
+		const client = db.client();
+		const { mediaIds, libraryId } = await seedMedia(client, 1);
+		const [file] = await client
+			.select({ metadataId: schema.mediaFiles.metadataId, movieId: schema.mediaFiles.movieId })
+			.from(schema.mediaFiles)
+			.where(eq(schema.mediaFiles.id, mediaIds[0] ?? ""));
+		if (!file) throw new Error("Expected the seeded media file");
+
+		await client.insert(schema.libraryPaths).values({ libraryId, stableKey: "first-path", path: "/media/first" });
+		await client.insert(schema.libraries).values({ id: "second-lib", name: "Second", type: "movies" });
+		await client.insert(schema.libraryPaths).values({ libraryId: "second-lib", stableKey: "second-path", path: "/media/second" });
+		await client.insert(schema.mediaFiles).values({
+			id: "second-file",
+			libraryId: "second-lib",
+			metadataId: file.metadataId,
+			movieId: file.movieId,
+			filePath: "/media/second.mkv",
+			fileName: "second.mkv",
+		});
+		await refreshFolderPath([file.metadataId]);
+		expect(storedFolder(file.metadataId)).toBe("/media/first");
+
+		await deleteWithDependents(createLibraryStatsCaches(), libraryId);
+
+		expect(storedFolder(file.metadataId)).toBe("/media/second");
 	});
 });
 

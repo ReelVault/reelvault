@@ -61,7 +61,7 @@ async function seedBackup(
 	]);
 	await client
 		.insert(schema.metadata)
-		.values({ id: "meta-1", stableKey: "movie-heat", title: "Heat", type: "movie", releaseDate: "1995-12-15" });
+		.values({ id: "meta-1", stableKey: "movie-heat", title: "Heat", type: "movie", releaseDate: "1995-12-15", folderPath: "/old/movies" });
 	await client.insert(schema.movies).values({ id: "movie-1", stableKey: "movie-heat", metadataId: "meta-1" });
 	await client.insert(schema.mediaFiles).values({
 		id: "file-1",
@@ -132,7 +132,7 @@ async function restore(fileName: string, pathRemap?: typeof MAPPING): Promise<un
 	return await service().restore(fileName, restoreRoot, "reelvault.sqlite", process.cwd(), { pathRemap });
 }
 
-function stagedRows(): { roots: string[]; files: string[] } {
+function stagedRows(): { roots: string[]; files: string[]; folders: Array<string | null> } {
 	const staged = new Database(join(restoreRoot, "reelvault.sqlite.restore"), { readonly: true });
 	try {
 		return {
@@ -144,6 +144,10 @@ function stagedRows(): { roots: string[]; files: string[] } {
 				.query<{ file_path: string }, []>("SELECT file_path FROM media_files")
 				.all()
 				.map((row) => row.file_path),
+			folders: staged
+				.query<{ folder_path: string | null }, []>("SELECT folder_path FROM metadata ORDER BY id")
+				.all()
+				.map((row) => row.folder_path),
 		};
 	} finally {
 		staged.close();
@@ -392,7 +396,7 @@ describe("DatabaseRestoreService.preview migration directions", () => {
 });
 
 describe("DatabaseRestoreService.restore with a path remap", () => {
-	test("rewrites only staged rows and keeps the live library paths untouched", async () => {
+	test("rewrites only staged rows and re-derives their folder, keeping the live library paths untouched", async () => {
 		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
 		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
 		const fileName = await seedBackup();
@@ -400,7 +404,11 @@ describe("DatabaseRestoreService.restore with a path remap", () => {
 
 		await restore(fileName, MAPPING);
 
-		expect(stagedRows()).toEqual({ roots: ["/new/movies", "/other/root"], files: ["/new/movies/Heat.mkv"] });
+		expect(stagedRows()).toEqual({
+			roots: ["/new/movies", "/other/root"],
+			files: ["/new/movies/Heat.mkv"],
+			folders: ["/new/movies"],
+		});
 		expect(db.client().select().from(schema.libraryPaths).all()).toEqual(liveBefore);
 	});
 

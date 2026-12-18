@@ -2413,6 +2413,16 @@
 			"entityType": "columns"
 		},
 		{
+			"table": "metadata",
+			"name": "folder_path",
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
 			"table": "metadata_cast",
 			"name": "metadata_id",
 			"type": "text",
@@ -9197,6 +9207,28 @@
 				{
 					"value": "origin_country",
 					"isExpression": false
+				},
+				{
+					"value": "title_key",
+					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"entityType": "indexes"
+		},
+		{
+			"table": "metadata",
+			"name": "metadata_folders_first_expr_idx",
+			"columns": [
+				{
+					"value": "coalesce(\"folder_path\", zeroblob(1))",
+					"isExpression": true
 				},
 				{
 					"value": "title_key",

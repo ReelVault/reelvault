@@ -313,6 +313,7 @@
 
 ### Performance
 
+- **Folder-first browsing reads a stored column** — a catalog page drops **54.9 → 0.19 ms** (~290×; library-filtered 23.5 → 6.0 ms) because each title's folder is kept in a column with an index instead of a correlated subquery, backfilled in the migration (~114 ms once).
 - **Subtitle pages are served from an index** — the default subtitle page drops **2.0 → 0.008 ms** (offset 24,000: 9.5 → 0.36 ms) and common text filters 3.6 → 0.055 ms; one bounded trade: a text filter that matches nothing is ~0.8 ms slower.
 - **Notification delivery lists no longer sort in a temp B-tree** — the due list drops **0.52 → 0.37 ms** (−29%) and the digest group page **0.93 → 0.64 ms** (−31%) with the sort columns in the indexes.
 - **Plugin JSON bodies are parsed once** — a plugin dispatch of a 64 KiB JSON body drops **694 → 345 µs** (~half; 4 KiB 33 → 18 µs, 512 KiB 5.75 → 2.87 ms) because Elysia's already-parsed body is reused instead of decoding and parsing the raw bytes again, with identical values in every content-type case.

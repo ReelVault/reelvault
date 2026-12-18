@@ -2,6 +2,7 @@ import { SERVER_VERSION } from "@/config/version.constants";
 import { systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
 import { backfillDefaultVideoHeight } from "@/repositories/media/media-files/default-video-height.writer";
 import { backfillCastOrder } from "./cast-order.writer";
+import { backfillFolderPath } from "./folder-path.writer";
 import { backfillLatestMediaCreatedAt } from "./media-presence.writer";
 import { backfillHasPoster } from "./poster-presence.writer";
 import { backfillRatingValue } from "./rating-value.writer";
@@ -19,6 +20,7 @@ const DERIVED_COLUMNS_BACKFILLED_KEY = "system.derivedColumnsBackfilledAtVersion
 const DERIVED_COLUMN_BACKFILLS: ReadonlyArray<() => Promise<void>> = [
 	backfillLatestMediaCreatedAt,
 	backfillRuntimeSeconds,
+	backfillFolderPath,
 	backfillCastOrder,
 	backfillHasPoster,
 	backfillRatingValue,

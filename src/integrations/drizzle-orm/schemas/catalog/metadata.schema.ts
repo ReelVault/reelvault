@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, index, integer, primaryKey, real, type SQLiteColumn, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { images } from "@/integrations/drizzle-orm/schemas/images/images.schema";
 import {
@@ -12,6 +12,19 @@ import { companies } from "./companies.schema";
 import { genres } from "./genres.schema";
 import { keywords } from "./keywords.schema";
 import { people } from "./people.schema";
+
+/** Value checks on the title row, kept out of the table callback (line budget). */
+function metadataChecks(t: { type: SQLiteColumn; budget: SQLiteColumn; revenue: SQLiteColumn; popularity: SQLiteColumn }) {
+	return [
+		check("metadata_type_check", sql`${t.type} IN ('movie', 'tv_show')`),
+		check(
+			"metadata_numeric_values_check",
+			sql`(${t.budget} IS NULL OR ${t.budget} >= 0)
+					AND (${t.revenue} IS NULL OR ${t.revenue} >= 0)
+					AND ${t.popularity} >= 0`,
+		),
+	];
+}
 
 export const metadata = sqliteTable(
 	"metadata",
@@ -82,6 +95,15 @@ export const metadata = sqliteTable(
 		 * instead of a correlated MAX per title.
 		 */
 		runtimeSeconds: integer("runtime_seconds"),
+		/**
+		 * Smallest `library_paths.path` among the libraries holding this title's
+		 * media files, maintained by the media-summary and library-path writers.
+		 * NULL means no linked file's library has a path. `foldersFirst` orders on
+		 * this column (through the expression index below) instead of running the
+		 * correlated MIN per row, and a title in several libraries takes the min
+		 * path by design.
+		 */
+		folderPath: text("folder_path"),
 		/**
 		 * Cast prominence sentinel: `MIN(metadata_cast.sort_order)` with an
 		 * unranked (`-1`) minimum mapped to `9999`; `9999` when the title has no
@@ -187,13 +209,11 @@ export const metadata = sqliteTable(
 		// walks the index in page order instead of scanning the title index.
 		index("metadata_status_title_id_idx").on(t.status, t.titleKey, t.id),
 		index("metadata_origin_country_title_id_idx").on(t.originCountry, t.titleKey, t.id),
-		check("metadata_type_check", sql`${t.type} IN ('movie', 'tv_show')`),
-		check(
-			"metadata_numeric_values_check",
-			sql`(${t.budget} IS NULL OR ${t.budget} >= 0)
-					AND (${t.revenue} IS NULL OR ${t.revenue} >= 0)
-					AND ${t.popularity} >= 0`,
-		),
+		// foldersFirst orders by the stored folder path with unknown folders last
+		// (`coalesce(folder_path, zeroblob(1))`), then the requested sort (default
+		// title_key, id); the expression mirrors the reader's sentinel exactly.
+		index("metadata_folders_first_expr_idx").on(sql`coalesce(${t.folderPath}, zeroblob(1))`, t.titleKey, t.id),
+		...metadataChecks(t),
 	],
 );
 

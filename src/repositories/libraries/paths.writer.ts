@@ -6,6 +6,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { excludedColumn } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
+import { refreshFolderPathForLibrary } from "@/repositories/catalog/metadata/folder-path.writer";
 import { toMap } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { libraryPaths } from "./libraries-tables.utils";
@@ -20,6 +21,7 @@ export async function replacePaths(libraryId: string, paths: CreateLibraryPath[]
 	const stableKeys = normalizedPaths.map(([path]) => createLocalStableKey({ namespace: "library-path", value: path }));
 	if (stableKeys.length === 0) {
 		await libraryPaths.delete({ where: eq(schema.libraryPaths.libraryId, libraryId), tx });
+		await refreshFolderPathForLibrary(libraryId, tx);
 
 		return;
 	}
@@ -60,4 +62,5 @@ export async function replacePaths(libraryId: string, paths: CreateLibraryPath[]
 			updatedAt: new Date(),
 		},
 	});
+	await refreshFolderPathForLibrary(libraryId, tx);
 }

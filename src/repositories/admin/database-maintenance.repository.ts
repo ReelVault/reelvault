@@ -82,6 +82,32 @@ function rewritePathPrefix(db: Database, table: string, column: string, mapping:
 	return result.changes;
 }
 
+/** Whether a table carries a column; a backup may predate it. */
+function columnExists(db: Database, table: string, column: string): boolean {
+	return db.query<{ name: string }, [string]>(`SELECT name FROM pragma_table_info('${table}') WHERE name = ?`).get(column) !== null;
+}
+
+/**
+ * Re-derives the stored folder path after library roots were remapped: it is the
+ * min library path per title, so a remap that reorders roots would otherwise
+ * silently reorder every foldersFirst page. Skips backups from before the column
+ * existed (their migration backfills it) and rows that already agree.
+ */
+function recomputeStoredFolderPaths(db: Database): void {
+	const metadataTable = getTableName(schema.metadata);
+	const folderColumn = getTableColumns(schema.metadata).folderPath.name;
+	if (!(tableExists(db, metadataTable) && columnExists(db, metadataTable, folderColumn))) return;
+
+	const metadataId = getTableColumns(schema.metadata).id.name;
+	const fileMetadataId = getTableColumns(schema.mediaFiles).metadataId.name;
+	const fileLibraryId = getTableColumns(schema.mediaFiles).libraryId.name;
+	const pathLibraryId = getTableColumns(schema.libraryPaths).libraryId.name;
+	const derived = `(SELECT min(${libraryPathsTable}.${libraryPathColumn}) FROM ${mediaFilesTable}
+		INNER JOIN ${libraryPathsTable} ON ${libraryPathsTable}.${pathLibraryId} = ${mediaFilesTable}.${fileLibraryId}
+		WHERE ${mediaFilesTable}.${fileMetadataId} = ${metadataTable}.${metadataId})`;
+	db.run(`UPDATE ${metadataTable} SET ${folderColumn} = ${derived} WHERE ${folderColumn} IS NOT ${derived}`);
+}
+
 export const databaseMaintenanceRepository = {
 	shutdownIfConfiguredDatabasePath(path: string) {
 		if (resolve(path) === resolve(serverConstants.paths.sqlite)) databaseFactory.shutdown();
@@ -196,6 +222,7 @@ export const databaseMaintenanceRepository = {
 						mediaFiles += rewritePathPrefix(db, mediaFilesTable, mediaFilePathColumn, mapping);
 					}
 				}
+				if (ordered.length > 0) recomputeStoredFolderPaths(db);
 
 				return { libraryPaths, mediaFiles };
 			})();

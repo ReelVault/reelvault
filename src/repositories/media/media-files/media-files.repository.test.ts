@@ -288,6 +288,53 @@ describe("media file runtime summary", () => {
 	});
 });
 
+describe("media file folder summary", () => {
+	async function seedFolderPaths(paths: string[]): Promise<void> {
+		await db
+			.client()
+			.insert(schema.libraryPaths)
+			.values(paths.map((path, index) => ({ id: `lp-${index}`, libraryId: "lib-1", stableKey: `lib-1:${path}`, path })));
+	}
+
+	function storedFolder(metadataId: string): string | null {
+		const row = db.sqlite().query("SELECT folder_path AS value FROM metadata WHERE id = ?").get(metadataId) as
+			| { value: string | null }
+			| undefined;
+
+		return row?.value ?? null;
+	}
+
+	test("linking a file stores its library folder", async () => {
+		await seedTargets();
+		await seedFolderPaths(["/media"]);
+
+		await createMovieFile("/media/heat.mkv", 3_600);
+
+		expect(storedFolder("meta-movie-1")).toBe("/media");
+	});
+
+	test("deleting the last file clears the stored folder", async () => {
+		await seedTargets();
+		await seedFolderPaths(["/media"]);
+		const fileId = await createMovieFile("/media/heat.mkv", 3_600);
+
+		await mediaRepository.deleteByIds([fileId]);
+
+		expect(storedFolder("meta-movie-1")).toBeNull();
+	});
+
+	test("re-pointing a file moves the folder to the new title", async () => {
+		await seedTargets();
+		await seedFolderPaths(["/media"]);
+		const fileId = await createMovieFile("/media/moved.mkv", 3_600);
+
+		await mediaRepository.reassign({ mediaFileId: fileId, metadataId: "meta-movie-2", movieId: "movie-2", episodeId: null });
+
+		expect(storedFolder("meta-movie-1")).toBeNull();
+		expect(storedFolder("meta-movie-2")).toBe("/media");
+	});
+});
+
 describe("media file presence stamp", () => {
 	test("adds and removes the title from the recently-added list as its only file appears and disappears", async () => {
 		await seedTargets();

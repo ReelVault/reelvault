@@ -1,5 +1,6 @@
 ALTER TABLE `metadata` ADD `title_key` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `sort_title_key` text;--> statement-breakpoint
+ALTER TABLE `metadata` ADD `folder_path` text;--> statement-breakpoint
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
 CREATE TABLE `__new_people` (
 	`id` text PRIMARY KEY,
@@ -65,6 +66,7 @@ INSERT INTO `__new_media_files`(`id`, `library_id`, `metadata_id`, `movie_id`, `
 DROP TABLE `media_files`;--> statement-breakpoint
 ALTER TABLE `__new_media_files` RENAME TO `media_files`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
+UPDATE `metadata` SET `folder_path` = (SELECT min(`library_paths`.`path`) FROM `media_files` INNER JOIN `library_paths` ON `library_paths`.`library_id` = `media_files`.`library_id` WHERE `media_files`.`metadata_id` = `metadata`.`id`);--> statement-breakpoint
 DROP INDEX `person_providers_provider_idx`;--> statement-breakpoint
 DROP INDEX `downloads_profile_status_idx`;--> statement-breakpoint
 DROP INDEX `metadata_type_sort_title_nocase_id_idx`;--> statement-breakpoint
@@ -109,6 +111,7 @@ CREATE INDEX `metadata_has_poster_type_title_id_idx` ON `metadata` (`has_poster`
 CREATE INDEX `metadata_has_poster_title_id_idx` ON `metadata` (`has_poster`,`title_key`,`id`);--> statement-breakpoint
 CREATE INDEX `metadata_status_title_id_idx` ON `metadata` (`status`,`title_key`,`id`);--> statement-breakpoint
 CREATE INDEX `metadata_origin_country_title_id_idx` ON `metadata` (`origin_country`,`title_key`,`id`);--> statement-breakpoint
+CREATE INDEX `metadata_folders_first_expr_idx` ON `metadata` (coalesce("folder_path", zeroblob(1)),`title_key`,`id`);--> statement-breakpoint
 UPDATE `people` SET `provider_name` = `pr`.`name`, `provider_external_id` = `pr`.`external_id` FROM `person_providers` AS `pp` INNER JOIN `providers` AS `pr` ON `pr`.`id` = `pp`.`provider_id` WHERE `pp`.`personId` = `people`.`id`;--> statement-breakpoint
 DELETE FROM `providers` WHERE `entity_type` = 'person';--> statement-breakpoint
 DROP TABLE `person_providers`;--> statement-breakpoint

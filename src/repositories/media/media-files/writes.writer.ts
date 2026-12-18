@@ -6,6 +6,7 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
+import { refreshFolderPath } from "@/repositories/catalog/metadata/folder-path.writer";
 import { markLatestMediaCreatedAt } from "@/repositories/catalog/metadata/media-presence.writer";
 import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-summaries.writer";
 import { refreshRuntimeSeconds } from "@/repositories/catalog/metadata/runtime-seconds.writer";
@@ -305,6 +306,7 @@ export async function createWithStreams(data: MediaFileCreateData, tx?: Database
 		await markLatestMediaCreatedAt(createdMediaFile.metadataId, createdMediaFile.createdAt, runTx);
 		await refreshDefaultVideoHeight([createdMediaFile.id], runTx);
 		await refreshRuntimeSeconds([createdMediaFile.metadataId], runTx);
+		await refreshFolderPath([createdMediaFile.metadataId], runTx);
 		await applyMediaFileStats([createdMediaFile], 1, runTx);
 
 		return { mediaFile: createdMediaFile, created: true };
