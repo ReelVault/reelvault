@@ -8,6 +8,7 @@ import type { ClaimNextInput, WorkerItem } from "@/repositories/workers/worker-j
 import { detach } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { unprimeCancelledMetadataRefresh } from "@/workers/utils/metadata-refresh-cancel.utils";
+import { getWorkerClaimPacing } from "@/workers/worker.types";
 import { getWorkerRuntime } from "./worker.runtime";
 
 /**
@@ -327,6 +328,27 @@ export class WorkerPollingService {
 		}
 	}
 
+	/**
+	 * One postpone per paced worker at boot: the claim gate lives in memory, so a
+	 * fresh process re-arms the backlog once instead of rewriting it after every
+	 * finished job. Rows already scheduled later keep their time, and the pass
+	 * runs before the first claim, so the gate and the schedule start together.
+	 */
+	async applyBootClaimPacing(): Promise<void> {
+		const nowMs = Date.now();
+		for (const definition of getWorkerRuntime().registry.getAll()) {
+			const pacing = getWorkerClaimPacing(definition);
+			if (!pacing) continue;
+
+			const cooldownMs = pacing.cooldownMs();
+			if (cooldownMs <= 0) continue;
+
+			const pausedUntilMs = nowMs + cooldownMs;
+			pacing.pausedUntilMs = pausedUntilMs;
+			await workerJobRepository.postponePending(definition.id, new Date(pausedUntilMs));
+		}
+	}
+
 	/** Registered workers with a free per-worker slot, in pending order. */
 	private async buildClaimCandidates(
 		workerIds: string[],
@@ -344,6 +366,11 @@ export class WorkerPollingService {
 			}
 			// A worker that came back must get a fresh grace window if it disappears again.
 			this.unregisteredSeenAt.delete(workerId);
+
+			// A paced worker (trickplay) waits out its cooldown here: its pending
+			// backlog is left alone instead of being postponed after every finished job.
+			const claimPacing = getWorkerClaimPacing(definition);
+			if (claimPacing && claimPacing.pausedUntilMs > now.getTime()) continue;
 
 			const effectiveConcurrency = definition.concurrency ?? serverConfig.workers.scheduling.defaultConcurrency;
 			const freeSlots = effectiveConcurrency - runtime.pool.runningCountFor(workerId);

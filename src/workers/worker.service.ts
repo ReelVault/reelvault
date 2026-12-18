@@ -21,7 +21,7 @@ import { WorkerWatchdogService } from "./core/worker-watchdog.service";
 import { clearPrimedForCancelledPending } from "./utils/metadata-refresh-cancel.utils";
 import type { TerminalPurgeRequest } from "./utils/worker-purge.utils";
 import { toJobContract } from "./utils/worker-stats.mapper";
-import type { WorkerOperationJobsQuery } from "./worker.types";
+import { clearWorkerClaimPacing, type WorkerOperationJobsQuery } from "./worker.types";
 
 class WorkerService {
 	readonly serviceName = "WorkerService";
@@ -87,7 +87,9 @@ class WorkerService {
 			}
 		}
 
+		// awaits: sequential — recovered rows are pending again, so the one boot pacing pass must see them
 		await this.watchdog.recoverOrphaned();
+		await this.polling.applyBootClaimPacing();
 		this.polling.start();
 		this.watchdog.start();
 		await this.scheduler.init();
@@ -118,6 +120,8 @@ class WorkerService {
 
 	async unregisterWorker(workerId: string): Promise<boolean> {
 		const removed = this.registry.unregister(workerId);
+		// A re-registered id must not inherit the removed definition's pacing.
+		clearWorkerClaimPacing(workerId);
 		if (!removed) return false;
 
 		// Polling skips unregistered worker ids, so queued tasks would linger forever

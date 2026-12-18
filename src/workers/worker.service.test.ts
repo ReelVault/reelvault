@@ -1,10 +1,13 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
+import { trickplayGenerateWorker } from "@/workers/definitions/media/trickplay-generate.worker";
+import { getWorkerClaimPacing, type WorkerClaimPacing, withClaimPacing } from "@/workers/worker.types";
+import { stubMethod } from "../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { waitFor } from "../../tests/helpers/wait.helper";
 import { workerService } from "./worker.service";
@@ -182,5 +185,70 @@ describe("workerService.requeueBackgroundTasks", () => {
 
 		expect(await statusOf("rescue-unprotected-job")).toBe("pending");
 		expect(await statusOf("rescue-protected-job")).toBe("running");
+	});
+});
+
+describe("workerService.initialize claim pacing", () => {
+	test("postpones only due pending rows of a paced worker exactly once at boot and arms its claim gate", async () => {
+		setSystemTime(new Date(0));
+		await db
+			.client()
+			.insert(schema.workerJobs)
+			.values([
+				{ id: "boot-paced-job", workerId: trickplayGenerateWorker.id, data: "{}", status: "pending", runAt: new Date(-60_000) },
+				{ id: "boot-future-job", workerId: trickplayGenerateWorker.id, data: "{}", status: "pending", runAt: new Date(3_600_000) },
+				{
+					id: "boot-running-job",
+					workerId: trickplayGenerateWorker.id,
+					data: "{}",
+					status: "running",
+					runAt: new Date(-60_000),
+					startedAt: new Date(-1_000),
+					leaseUntil: new Date(600_000),
+				},
+			]);
+		const realPostpone = workerJobRepository.postponePending.bind(workerJobRepository);
+		const postpone = stubMethod(
+			workerJobRepository,
+			"postponePending",
+			async (...args: Parameters<typeof realPostpone>) => await realPostpone(...args),
+		);
+
+		try {
+			await workerService.initialize([trickplayGenerateWorker]);
+			// A second initialize is a no-op: the boot pass is once per process, not once per call.
+			await workerService.initialize([trickplayGenerateWorker]);
+
+			// The default 5 s cooldown: exactly one pass, targeting it.
+			expect(postpone.calls).toEqual([[trickplayGenerateWorker.id, new Date(5_000)]]);
+			const [row] = await db.client().select().from(schema.workerJobs).where(eq(schema.workerJobs.id, "boot-paced-job"));
+			expect(row?.runAt).toEqual(new Date(5_000));
+			// Only due pending rows move: a future job keeps its schedule, a running job is untouched.
+			const [future] = await db.client().select().from(schema.workerJobs).where(eq(schema.workerJobs.id, "boot-future-job"));
+			expect(future?.runAt).toEqual(new Date(3_600_000));
+			const [running] = await db.client().select().from(schema.workerJobs).where(eq(schema.workerJobs.id, "boot-running-job"));
+			expect(running).toMatchObject({ status: "running", runAt: new Date(-60_000) });
+			expect(getWorkerClaimPacing(trickplayGenerateWorker)?.pausedUntilMs).toBe(5_000);
+		} finally {
+			postpone.restore();
+			await workerService.shutdown();
+			workerService.registry.unregister(trickplayGenerateWorker.id);
+			setSystemTime();
+		}
+	});
+});
+
+describe("workerService.unregisterWorker claim pacing", () => {
+	test("drops the pacing so a re-registered id starts unpaced", async () => {
+		const workerId = "w-pacing-unregister";
+		const pacing: WorkerClaimPacing = { cooldownMs: () => 5_000, pausedUntilMs: 0 };
+		workerService.registerWorker(withClaimPacing(definition(workerId), pacing));
+		expect(getWorkerClaimPacing({ id: workerId, handler: async () => undefined })).toBe(pacing);
+
+		await workerService.unregisterWorker(workerId);
+		workerService.registerWorker(definition(workerId));
+
+		expect(getWorkerClaimPacing({ id: workerId, handler: async () => undefined })).toBeUndefined();
+		workerService.registry.unregister(workerId);
 	});
 });

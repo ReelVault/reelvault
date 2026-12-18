@@ -4,8 +4,10 @@ import type { Logger } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { trickplayService } from "@/modules/trickplay/trickplay.service";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { getWorkerRuntime, setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { WorkerQueueService } from "@/workers/core/worker-queue.service";
+import { getWorkerClaimPacing } from "@/workers/worker.types";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";
@@ -29,6 +31,9 @@ beforeEach(() => {
 		...createMockWorkerRuntime({ registry: { get: (id: string) => (id === definition.id ? definition : undefined) } }),
 		queue: new WorkerQueueService(),
 	});
+	// The pacing lives on the definition across tests; each test starts outside a cooldown.
+	const pacing = getWorkerClaimPacing(trickplayGenerateWorker);
+	if (pacing) pacing.pausedUntilMs = 0;
 });
 
 afterEach(() => {
@@ -76,12 +81,14 @@ async function runTrickplayHandler(mediaFileId: string) {
 
 describe("trickplayGenerateWorker handler cooldown", () => {
 	// The clock is pinned at the epoch and the cooldown at its 60 s maximum: if the handler slept
-	// the cooldown instead of scheduling it, this test would run past the test timeout. The
-	// postponed `runAt` is the outcome the pacing is supposed to produce.
-	test("finishing a file postpones the next pending job to the end of the cooldown without sleeping it", async () => {
+	// the cooldown instead of turning it into a claim gate, this test would run past the test
+	// timeout. The armed gate is the outcome the pacing is supposed to produce.
+	test("finishing a file arms the claim gate and leaves the pending backlog untouched", async () => {
 		setSystemTime(new Date(0));
 		systemSettingsStore.setRuntimeValues({ "trickplay.jobCooldownMs": 60_000 });
 		stubs.push(stubMethod(trickplayService, "generateForMediaFile", () => ({ mediaFileId: "mf-1", frames: 4, sprites: 1 })));
+		const postpone = stubMethod(workerJobRepository, "postponePending", async () => 0);
+		stubs.push(postpone);
 		await db
 			.client()
 			.insert(schema.workerJobs)
@@ -96,9 +103,11 @@ describe("trickplayGenerateWorker handler cooldown", () => {
 		const result = await runTrickplayHandler("mf-1");
 
 		expect(result).toEqual({ mediaFileId: "mf-1", frames: 4, sprites: 1 });
+		// Pacing is an in-memory gate now: no statement rewrites the backlog per file.
+		expect(postpone.calls).toEqual([]);
+		expect(getWorkerClaimPacing(trickplayGenerateWorker)?.pausedUntilMs).toBe(60_000);
 		const [next] = await jobRows();
-		if (!next) throw new Error("Expected the pending job row to survive the handler");
-		expect(next.runAt).toEqual(new Date(60_000));
+		expect(next?.runAt).toEqual(new Date(0));
 	});
 
 	test("a file enqueued during the cooldown is scheduled for the end of the cooldown", async () => {

@@ -8,6 +8,7 @@ import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-j
 import { metadataRefreshCoordinator } from "@/services/catalog/metadata/refresh/metadata-refresh.coordinator";
 // The service singleton installs the production runtime at import; the test restores it afterwards.
 import { workerService } from "@/workers/worker.service";
+import { type WorkerClaimPacing, withClaimPacing } from "@/workers/worker.types";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
@@ -27,6 +28,8 @@ const secondDefinition: WorkerDefinition = { ...definition, id: "w-poll-2" };
 const thirdDefinition: WorkerDefinition = { ...definition, id: "w-poll-3" };
 const protectedDefinition: WorkerDefinition = { ...definition, id: "stream-init" };
 const metadataDefinition: WorkerDefinition = { ...definition, id: "metadata-refresh" };
+const pacedPacing: WorkerClaimPacing = { cooldownMs: () => 5_000, pausedUntilMs: 0 };
+const pacedDefinition: WorkerDefinition = withClaimPacing({ ...definition, id: "w-paced", concurrency: 1 }, pacedPacing);
 
 const started: string[] = [];
 const runningCounts = new Map<string, number>();
@@ -45,12 +48,13 @@ beforeEach(() => {
 					if (id === thirdDefinition.id) return thirdDefinition;
 					if (id === protectedDefinition.id) return protectedDefinition;
 					if (id === metadataDefinition.id) return metadataDefinition;
+					if (id === pacedDefinition.id) return pacedDefinition;
 
 					return undefined;
 				},
 				// The flooding workers come before the protected one on purpose:
 				// claim order alone must never let them take every slot.
-				getAll: () => [definition, secondDefinition, thirdDefinition, protectedDefinition, metadataDefinition],
+				getAll: () => [definition, secondDefinition, thirdDefinition, protectedDefinition, metadataDefinition, pacedDefinition],
 			},
 			pool: {
 				get totalRunningCount() {
@@ -71,6 +75,7 @@ beforeEach(() => {
 	totalRunning = 0;
 	maxRunning = 0;
 	activeJobIds = [];
+	pacedPacing.pausedUntilMs = 0;
 });
 
 afterEach(() => {
@@ -149,6 +154,24 @@ describe("WorkerPollingService.poll", () => {
 		expect((await jobRow("job-3"))?.status).toBe("pending");
 		// The lease runs for the worker's timeout from the claim.
 		expect((await jobRow("job-1"))?.leaseUntil).toEqual(new Date("2026-01-01T00:01:00.000Z"));
+	});
+
+	test("skips a paced worker during its cooldown while other workers are claimed, then claims it once the cooldown ends", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+		pacedPacing.pausedUntilMs = Date.now() + 60_000;
+		await insertJob("job-paced", "w-paced");
+		await insertJob("job-free", "w-poll");
+
+		await pollOnce(new WorkerPollingService());
+
+		expect(started).toEqual(["job-free"]);
+		expect((await jobRow("job-paced"))?.status).toBe("pending");
+
+		// The cooldown is over: the next poll claims the paced job.
+		pacedPacing.pausedUntilMs = Date.now() - 1;
+		await pollOnce(new WorkerPollingService());
+
+		expect(started).toEqual(["job-free", "job-paced"]);
 	});
 
 	test("does not reclaim a job this process is still running, even when its lease has expired", async () => {

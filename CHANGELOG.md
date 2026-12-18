@@ -319,6 +319,7 @@
 
 ### Performance
 
+- **Trickplay generation no longer stalls the server per file** — the cooldown check is in memory instead of rewriting the whole backlog: per finished file **84.5 ms → ~0** of synchronous SQLite work (17.67 MiB WAL → 0), with one 87 ms postpone pass at boot.
 - **Folder-first browsing reads a stored column** — a catalog page drops **54.9 → 0.19 ms** (~290×; library-filtered 23.5 → 6.0 ms) because each title's folder is kept in a column with an index instead of a correlated subquery, backfilled in the migration (~114 ms once).
 - **Subtitle pages are served from an index** — the default subtitle page drops **2.0 → 0.008 ms** (offset 24,000: 9.5 → 0.36 ms) and common text filters 3.6 → 0.055 ms; one bounded trade: a text filter that matches nothing is ~0.8 ms slower.
 - **Notification delivery lists no longer sort in a temp B-tree** — the due list drops **0.52 → 0.37 ms** (−29%) and the digest group page **0.93 → 0.64 ms** (−31%) with the sort columns in the indexes.

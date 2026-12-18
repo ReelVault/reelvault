@@ -1,7 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { trickplayService } from "@/modules/trickplay/trickplay.service";
-import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
@@ -9,54 +8,56 @@ import { KeyedMutex } from "@/utils/async/concurrency.utils";
 import { withDomainError } from "@/utils/errors/domain.errors";
 import { anyAttachedToOperation, attachedToOperation, enqueueWithOperation } from "@/workers/core/worker-operation.service";
 import { workerService } from "@/workers/worker.service";
-import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
+import { createWorkerDefinition, type WorkerClaimPacing, type WorkerEnqueueOptions, withClaimPacing } from "@/workers/worker.types";
 
 // ─── Worker Definition ────────────────────────────────────────────────────────
 
 /**
- * Earliest time the next trickplay job may start. The handler sets it when a file
- * finishes; pending jobs are postponed to it in the queue and jobs enqueued during
- * the cooldown are delayed by what remains, so the pacing never has to sleep
- * inside the (single) worker slot. In-memory on purpose: a restart loses only the
- * enqueue-side delay, while already-postponed rows keep their scheduled time.
+ * Earliest time the next trickplay job may start. The handler arms it when a file
+ * finishes; the claim path skips the worker until it passes, and jobs enqueued
+ * during the cooldown are delayed by what remains, so the pacing never has to
+ * sleep inside the (single) worker slot. In-memory on purpose: a restart starts
+ * a fresh cooldown and re-arms the backlog once at boot.
  */
-let trickplayCooldownUntilMs = 0;
+const trickplayClaimPacing: WorkerClaimPacing = {
+	cooldownMs: () => serverConfig.trickplay.jobCooldownMs,
+	pausedUntilMs: 0,
+};
 
-export const trickplayGenerateWorker = createWorkerDefinition<{ mediaFileId: string }>(
-	"trickplay-generate",
-	() => serverConfig.workers.definitions.trickplayGenerate,
-	({ data, logger, signal, extendTimeout }) =>
-		withDomainError(
-			`Trickplay generation failed: ${data.mediaFileId}`,
-			async () => {
-				throwIfAborted(signal);
-				const result = await trickplayService.generateForMediaFile(data.mediaFileId, signal, {
-					// A healthy long file must not be killed by the fixed stall timeout;
-					// every completed frame or sprite proves the task is still moving.
-					onProgress: () => extendTimeout(10 * MINUTE),
-				});
-				if (result.skipped === "storage-degraded") {
-					logger.warn("Trickplay generation skipped: storage is degraded", { mediaFileId: data.mediaFileId });
-				} else if (result.skipped && result.skipped !== "storage-budget") {
-					logger.info("Trickplay generation skipped", { mediaFileId: data.mediaFileId, reason: result.skipped });
-				} else if (result.skipped === undefined) {
-					logger.info("Trickplay generation finished", { ...result });
-				}
-				// Storage-budget skips are reported once per window by the generator.
+export const trickplayGenerateWorker = withClaimPacing(
+	createWorkerDefinition<{ mediaFileId: string }>(
+		"trickplay-generate",
+		() => serverConfig.workers.definitions.trickplayGenerate,
+		({ data, logger, signal, extendTimeout }) =>
+			withDomainError(
+				`Trickplay generation failed: ${data.mediaFileId}`,
+				async () => {
+					throwIfAborted(signal);
+					const result = await trickplayService.generateForMediaFile(data.mediaFileId, signal, {
+						// A healthy long file must not be killed by the fixed stall timeout;
+						// every completed frame or sprite proves the task is still moving.
+						onProgress: () => extendTimeout(10 * MINUTE),
+					});
+					if (result.skipped === "storage-degraded") {
+						logger.warn("Trickplay generation skipped: storage is degraded", { mediaFileId: data.mediaFileId });
+					} else if (result.skipped && result.skipped !== "storage-budget") {
+						logger.info("Trickplay generation skipped", { mediaFileId: data.mediaFileId, reason: result.skipped });
+					} else if (result.skipped === undefined) {
+						logger.info("Trickplay generation finished", { ...result });
+					}
+					// Storage-budget skips are reported once per window by the generator.
 
-				// The cooldown is scheduled, not slept: the next pending jobs are postponed to
-				// the end of the cooldown and this handler returns at once, freeing the slot.
-				const cooldownMs = serverConfig.trickplay.jobCooldownMs;
-				if (cooldownMs > 0) {
-					const cooldownUntil = Date.now() + cooldownMs;
-					trickplayCooldownUntilMs = cooldownUntil;
-					await workerJobRepository.postponePending(trickplayGenerateWorker.id, new Date(cooldownUntil));
-				}
+					// The cooldown is a claim gate, not a backlog rewrite: the next claim of
+					// this worker waits until it ends, and this handler returns at once.
+					const cooldownMs = serverConfig.trickplay.jobCooldownMs;
+					if (cooldownMs > 0) trickplayClaimPacing.pausedUntilMs = Date.now() + cooldownMs;
 
-				return result;
-			},
-			"trickplay.generation_failed",
-		),
+					return result;
+				},
+				"trickplay.generation_failed",
+			),
+	),
+	trickplayClaimPacing,
 );
 
 // ─── Enqueue Functions ────────────────────────────────────────────────────────
@@ -84,7 +85,7 @@ function trickplayQueueOptions(mediaFileId: string) {
 		reference: { type: "media-file", id: mediaFileId },
 		// Enqueued inside a running cooldown: wait out what remains of it in the
 		// schedule instead of starting the moment the slot frees.
-		delayMs: Math.max(0, trickplayCooldownUntilMs - Date.now()),
+		delayMs: Math.max(0, trickplayClaimPacing.pausedUntilMs - Date.now()),
 	};
 }
 
