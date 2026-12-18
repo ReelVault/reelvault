@@ -224,6 +224,10 @@ describe("resolveClientIp proxy trust", () => {
 		expect(resolveClientIp({ remoteAddress: "192.168.1.10", forwardedFor: "203.0.113.9", trustedProxyCount: 1 })).toBe("203.0.113.9");
 	});
 
+	test("honours a forwarded chain from a shared-address-space (CGNAT/VPN) peer", () => {
+		expect(resolveClientIp({ remoteAddress: "100.64.0.9", forwardedFor: "203.0.113.9", trustedProxyCount: 1 })).toBe("203.0.113.9");
+	});
+
 	test("ignores a forwarded chain from a public peer", () => {
 		expect(resolveClientIp({ remoteAddress: "198.51.100.7", forwardedFor: "127.0.0.1", trustedProxyCount: 1 })).toBe("198.51.100.7");
 	});
@@ -345,7 +349,14 @@ describe("local client address", () => {
 		["172.32.0.1", false],
 		["192.169.0.1", false],
 		["8.8.8.8", false],
-		["100.64.0.1", false],
+		// Shared address space (RFC 6598) is the network a Tailscale or
+		// carrier-NAT client lives on, and IPv4 link-local is the twin of
+		// fe80::/10: both are local by the one shared definition.
+		["100.64.0.1", true],
+		["100.127.255.254", true],
+		["100.128.0.1", false],
+		["169.254.7.7", true],
+		["169.255.0.1", false],
 		["2001:4860:4860::8888", false],
 		["fec0::1", false],
 		["not-an-ip", false],

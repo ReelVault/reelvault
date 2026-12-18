@@ -1,4 +1,3 @@
-import { isIP } from "node:net";
 import { env, parseAppPublicUrl } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { revisionMemo } from "@/config/settings-revision.cache";
@@ -6,11 +5,10 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { unique } from "@/utils/array/array.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { isLoopbackAddress, normalizeIp } from "./client-ip.utils";
+import { isLocalClientAddress, isLoopbackAddress, normalizeIp } from "./client-ip.utils";
 import { isForwardedHttps } from "./cookie-scheme.utils";
 import { escapeRegex, normalizeHttpUrl, parseOriginUrl } from "./http.utils";
 import { isBareWildcardOrigin, isUsableOriginEntry } from "./origin-entry.utils";
-import { isPublicAddress } from "./url-guard.utils";
 
 /**
  * Which browser origins the server trusts: the local network, the configured public URL,
@@ -23,7 +21,6 @@ const HTTP_SCHEME_PREFIX = /^http:/;
 const IP_SHAPED_HOST_PATTERN = /^[0-9.:*]+$/;
 const HOST_BRACKETS_PATTERN = /^\[|\]$/g;
 const NEVER_MATCH_REGEX = /(?!)/;
-const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const LOCAL_DOMAIN_SUFFIXES = [".lan", ".local", ".home", ".home.arpa", ".internal"];
 
 /**
@@ -60,10 +57,9 @@ function computeLocalNetworkHost(hostname: string): boolean {
 	const lower = hostname.toLowerCase();
 	if (isLoopbackHost(lower)) return true;
 
-	// Every non-routable literal is local, IPv6 included: unique-local
-	// `fd00::/8`, link-local `fe80::/10` and the rest of the `url-guard` table.
-	const ip = normalizeIp(lower);
-	if (ip !== null && !isPublicAddress(ip)) return true;
+	// Every address on the local network, IPv6 included, by the one shared
+	// definition (proxy trust, discovery and quality profiles use it too).
+	if (isLocalClientAddress(lower)) return true;
 
 	return LOCAL_DOMAIN_SUFFIXES.some((suffix) => lower.endsWith(suffix) || lower === suffix.slice(1));
 }
@@ -255,18 +251,16 @@ export function getNormalizedAllowedHosts(): ReadonlySet<string> {
 
 /**
  * Whether the host a request arrived on may be trusted as the server's own host: loopback, a private or
- * local-network host, a non-public IP literal (unique-local/link-local IPv6, which `isLocalNetworkHost`
- * does not cover), the configured public URL's host, or a name in `network.allowedHosts`. A Host header
- * alone proves none of these, so an unconfigured public name that merely matches the Origin is not trusted
- * this way; explicit allowlist entries still decide through the rules in {@link isOriginAllowed}.
+ * local-network host (the shared LAN definition, IPv6 included), the configured public URL's host, or a
+ * name in `network.allowedHosts`. A Host header alone proves none of these, so an unconfigured public
+ * name that merely matches the Origin is not trusted this way; explicit allowlist entries still decide
+ * through the rules in {@link isOriginAllowed}.
  */
 function isTrustedSelfHost(hostname: string): boolean {
 	const normalized = normalizedHostName(hostname);
 	if (normalized.length === 0) return false;
 
 	if (isLocalNetworkHost(normalized)) return true;
-
-	if (isIP(normalized) !== 0 && !isPublicAddress(normalized)) return true;
 
 	const publicOrigin = getPublicUrlOrigin();
 	if (publicOrigin !== null && normalizedHostName(parseOriginUrl(publicOrigin)?.hostname ?? "") === normalized) return true;
@@ -475,9 +469,13 @@ const NATIVE_SHELL_ORIGIN_PATTERNS = [
 	"https://pl.reelvault.mobile",
 ] as const;
 
-/** Loopback IPv4/localhost hosts a browser can name in an origin. IPv6
- * loopback is listed separately below as `[::1]`. */
-const LOOPBACK_ORIGIN_HOSTS = [...LOOPBACK_HOSTNAMES].filter((host) => host === "localhost" || isIP(host) === 4);
+/**
+ * Loopback hosts as Better Auth wildcard patterns. `127.*` covers the whole of
+ * 127/8: Better Auth's matcher lets `*` cross dots and then requires an
+ * IP-shaped pattern's host to be a valid IPv4 literal, so `127.example.com`
+ * cannot match. `[::1]` is the IPv6 loopback spelling a browser sends.
+ */
+const LOOPBACK_ORIGIN_HOSTS = ["localhost", "127.*", "[::1]"] as const;
 
 /** RFC1918 ranges trusted by {@link isPrivateIpv4}. 172.16/12 is expanded into
  * its 16 /16 blocks because Better Auth's wildcard matcher accepts only one
@@ -495,7 +493,6 @@ function originPatterns(hosts: readonly string[], schemes: readonly string[]): s
 const STATIC_TRUSTED_ORIGIN_PATTERNS: readonly string[] = [
 	...NATIVE_SHELL_ORIGIN_PATTERNS,
 	...originPatterns(LOOPBACK_ORIGIN_HOSTS, BOTH_SCHEMES),
-	...originPatterns(["[::1]"], BOTH_SCHEMES),
 	...originPatterns(["10.*"], BOTH_SCHEMES),
 	...originPatterns(PRIVATE_IPV4_172_HOSTS, BOTH_SCHEMES),
 	...originPatterns(["192.168.*"], BOTH_SCHEMES),

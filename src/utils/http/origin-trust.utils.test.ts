@@ -71,8 +71,8 @@ describe("getTrustedOriginPatterns", () => {
 			"https://pl.reelvault.mobile",
 			"http://localhost:*",
 			"https://localhost:*",
-			"http://127.0.0.1:*",
-			"https://127.0.0.1:*",
+			"http://127.*:*",
+			"https://127.*:*",
 			"http://[::1]:*",
 			"https://[::1]:*",
 			"http://10.*:*",
@@ -233,6 +233,8 @@ describe("isOriginAllowed", () => {
 		expect(isOriginAllowed("http://server.local:3000")).toBe(true);
 		expect(isOriginAllowed("http://[fd00::1]:3000")).toBe(true);
 		expect(isOriginAllowed("http://[fe80::1]:3000")).toBe(true);
+		expect(isOriginAllowed("http://100.64.0.7:3000")).toBe(true);
+		expect(isOriginAllowed("http://169.254.7.7:3000")).toBe(true);
 	});
 
 	it("refuses IPv6 unique-local origins while the local network setting is off", () => {

@@ -309,7 +309,16 @@ const IPV6_LINK_LOCAL_PREFIX = 0xfe80;
 function isLocalIpv4(ip: string): boolean {
 	const [first = 0, second = 0] = ip.split(".").map((part) => Number.parseInt(part, 10));
 
-	return first === 127 || first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
+	return (
+		first === 127 ||
+		first === 10 ||
+		(first === 172 && second >= 16 && second <= 31) ||
+		(first === 192 && second === 168) ||
+		// Link-local (RFC 3927) is the IPv4 twin of fe80::/10.
+		(first === 169 && second === 254) ||
+		// Shared address space (RFC 6598): carrier NAT and Tailscale-style VPNs.
+		(first === 100 && second >= 64 && second <= 127)
+	);
 }
 
 /** Whether an already normalized address is loopback or private (see `isLocalClientAddress`). */
@@ -326,9 +335,11 @@ function isLocalAddress(ip: string): boolean {
 }
 
 /**
- * Whether a client address is loopback or private: 127/8, RFC 1918, `::1`,
- * unique-local `fc00::/7` or link-local `fe80::/10`. An address that does not
- * parse is not local.
+ * Whether a client address is on the local network: 127/8, RFC 1918, IPv4
+ * link-local 169.254/16, shared address space 100.64/10, `::1`, unique-local
+ * `fc00::/7` or link-local `fe80::/10`. This is the one LAN definition shared by
+ * proxy trust, discovery, origin trust and quality profiles. An address that
+ * does not parse is not local.
  */
 export function isLocalClientAddress(value: string | null | undefined): boolean {
 	const ip = normalizeIp(value);
@@ -424,9 +435,10 @@ function forwardedHop(forwardedFor: string, trustedProxyCount: number): string |
  * configured proxy count means the request bypassed a proxy, so the peer
  * address is returned instead of a client-chosen value.
  *
- * The chain is only read when the peer itself is loopback or private: from any
- * other peer the header is client-controlled (a direct internet client could
- * otherwise pick its own address), so the peer is returned unchanged.
+ * The chain is only read when the peer itself is on the local network (see
+ * `isLocalClientAddress`): from any other peer the header is client-controlled
+ * (a direct internet client could otherwise pick its own address), so the peer
+ * is returned unchanged.
  */
 export function resolveClientIp({ remoteAddress, forwardedFor, trustedProxyCount }: ResolveClientIpInput): string | null {
 	const peer = normalizeIp(remoteAddress);

@@ -290,7 +290,7 @@ describe("firstRunSetupService setup address", () => {
 		);
 	});
 
-	test.each(["192.168.1.20", "203.0.113.9", null])(
+	test.each(["192.168.1.20", "203.0.113.9", "100.64.0.9", null])(
 		"createAdmin refuses setup without a token when the TCP peer %p is not loopback, even with a loopback client address",
 		async (peerAddress) => {
 			await withFlag("false", async () => {

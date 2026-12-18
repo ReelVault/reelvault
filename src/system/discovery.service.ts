@@ -7,6 +7,7 @@ import { bootConfig } from "@/config/server/boot.config";
 import { serverConfig } from "@/config/server/server.config";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 import { fileExists } from "@/utils/filesystem/file.utils";
+import { isLocalClientAddress } from "@/utils/http/client-ip.utils";
 import { normalizeHttpUrl } from "@/utils/http/http.utils";
 import { isLoopbackHost } from "@/utils/http/origin-trust.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -26,14 +27,6 @@ const INSTANCE_ID_FILE = "server-instance.id";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const IPV4_OCTET_PATTERN = /^\d{1,3}$/;
 const WILDCARD_BIND_HOSTS: ReadonlySet<string> = new Set(["0.0.0.0", "::"]);
-/** Senders that get an answer: loopback, private and link-local IPv4. A probe from any other address is ignored. */
-const LAN_RANGES: ReadonlyArray<readonly [network: string, prefixLength: number]> = [
-	["10.0.0.0", 8],
-	["172.16.0.0", 12],
-	["192.168.0.0", 16],
-	["169.254.0.0", 16],
-	["127.0.0.0", 8],
-];
 const PROBE_BYTES = new TextEncoder().encode(SERVER_DISCOVERY_PROBE);
 const logger = createLogger("DiscoveryService");
 
@@ -95,24 +88,17 @@ export function ipv4ToNumber(address: string): number | undefined {
 	return value;
 }
 
-function prefixMask(prefixLength: number): number {
-	return prefixLength === 0 ? 0 : (0xffff_ffff << (32 - prefixLength)) >>> 0;
-}
-
 function sameNetwork(left: number, right: number, mask: number): boolean {
 	return (left & mask) >>> 0 === (right & mask) >>> 0;
 }
 
-/** Whether a probe came from loopback, a private range or link-local space: the only senders that get an answer. */
+/**
+ * Whether a probe came from the local network: the one shared LAN definition
+ * (loopback, private, link-local, shared address space). The discovery socket
+ * is IPv4-only - there is no IPv6 listener yet - so only IPv4 senders arrive.
+ */
 export function isLanSender(address: string): boolean {
-	const sender = ipv4ToNumber(address);
-	if (sender === undefined) return false;
-
-	return LAN_RANGES.some(([network, prefixLength]) => {
-		const range = ipv4ToNumber(network);
-
-		return range !== undefined && sameNetwork(sender, range, prefixMask(prefixLength));
-	});
+	return isLocalClientAddress(address);
 }
 
 /** The exact probe and nothing else: a packet of any other length or content gets no reply. */

@@ -15,10 +15,10 @@ const STATIC_PREFIX_TRUST_ON = [
 	"capacitor://localhost",
 	"https://pl.reelvault.mobile",
 	"http://localhost:*",
-	"http://127.0.0.1:*",
-	"https://localhost:*",
-	"https://127.0.0.1:*",
+	"http://127.*:*",
 	"http://[::1]:*",
+	"https://localhost:*",
+	"https://127.*:*",
 	"https://[::1]:*",
 	"http://10.*:*",
 	"https://10.*:*",
@@ -66,7 +66,7 @@ describe("Better Auth trusted origins", () => {
 
 		expect(LAN_PATTERNS.filter((pattern) => patterns.includes(pattern))).toEqual([]);
 		expect(patterns).toContain("http://localhost:*");
-		expect(patterns).toContain("http://127.0.0.1:*");
+		expect(patterns).toContain("http://127.*:*");
 	});
 
 	test("lists the LAN patterns once LAN trust is on", () => {
@@ -105,15 +105,17 @@ describe("Better Auth trusted origin lists", () => {
 	test("lists exactly the native-shell and loopback patterns in order while LAN trust is off", () => {
 		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", false);
 
-		expect(trustedOriginsFor(undefined).slice(0, 8)).toEqual([
+		expect(trustedOriginsFor(undefined).slice(0, 10)).toEqual([
 			"tauri://localhost",
 			"http://tauri.localhost",
 			"capacitor://localhost",
 			"https://pl.reelvault.mobile",
 			"http://localhost:*",
-			"http://127.0.0.1:*",
+			"http://127.*:*",
+			"http://[::1]:*",
 			"https://localhost:*",
-			"https://127.0.0.1:*",
+			"https://127.*:*",
+			"https://[::1]:*",
 		]);
 	});
 
@@ -133,10 +135,10 @@ describe("Better Auth trusted origin lists", () => {
 			"capacitor://localhost",
 			"https://pl.reelvault.mobile",
 			"http://localhost:*",
-			"http://127.0.0.1:*",
-			"https://localhost:*",
-			"https://127.0.0.1:*",
+			"http://127.*:*",
 			"http://[::1]:*",
+			"https://localhost:*",
+			"https://127.*:*",
 			"https://[::1]:*",
 			"http://*.lan:*",
 		]);
