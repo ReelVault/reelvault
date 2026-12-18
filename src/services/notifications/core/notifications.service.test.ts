@@ -226,6 +226,48 @@ describe("notificationsService read-state flips", () => {
 	});
 });
 
+describe("notificationsService.create link contract", () => {
+	test("refuses an absolute link instead of storing it", async () => {
+		await expect(
+			notificationsService.create({
+				userId: "user-1",
+				profileId: "profile-1",
+				type: "system",
+				title: "Off-site",
+				data: {},
+				link: "https://evil.example/details/1",
+			}),
+		).rejects.toMatchObject({ code: "validation.failed" });
+		expect(await storedNotifications()).toEqual([]);
+	});
+
+	test("refuses a protocol-relative link a client would resolve off-site", async () => {
+		await expect(
+			notificationsService.create({
+				userId: "user-1",
+				profileId: "profile-1",
+				type: "system",
+				title: "Off-site",
+				data: {},
+				link: "//evil.example",
+			}),
+		).rejects.toMatchObject({ code: "validation.failed" });
+	});
+
+	test("stores a root-relative in-app link", async () => {
+		await notificationsService.create({
+			userId: "user-1",
+			profileId: "profile-1",
+			type: "system",
+			title: "Details",
+			data: {},
+			link: "/details/1",
+		});
+
+		expect(await storedNotifications()).toMatchObject([{ userId: "user-1", link: "/details/1" }]);
+	});
+});
+
 describe("notificationsService new episode batch", () => {
 	test("flushes the cached notification list of every viewer the new episode is announced to", async () => {
 		await insertMetadata(db.client(), {

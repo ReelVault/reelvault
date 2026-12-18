@@ -127,6 +127,17 @@ export function setLogLevel(level: LevelWithSilentOrString): void {
 	if (cachedRootPino) cachedRootPino.level = level;
 }
 
+/**
+ * The boot line for a LOG_LEVEL the stored setting overrides: `system.logs.level`
+ * is what the admin UI shows and edits, so it wins at boot, but an operator who
+ * changed LOG_LEVEL must not be left guessing why nothing changed.
+ */
+export function logLevelOverrideMessage(envLevel: string | undefined, storedLevel: string): string | undefined {
+	if (envLevel === undefined || envLevel === "" || envLevel === storedLevel) return undefined;
+
+	return `LOG_LEVEL=${envLevel} is overridden by the stored system.logs.level setting (${storedLevel}); change the level in the admin UI to make it stick.`;
+}
+
 /** The level the root logger writes at now, including a change made at runtime from the settings. */
 export function currentLogLevel(): LevelWithSilentOrString {
 	return rootLoggerOptions.level ?? "info";

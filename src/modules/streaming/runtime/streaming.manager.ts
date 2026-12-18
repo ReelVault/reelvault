@@ -452,6 +452,21 @@ class StreamingManager {
 	}
 
 	/**
+	 * Ends every live session started under one of the user's auth (sign-in)
+	 * sessions, sparing the caller's own. Used when all the other sessions were
+	 * ended: a session created between reading the ids and ending them is already
+	 * gone from the table, so an id list misses it, while the user scope does not.
+	 * Streams started through an API key carry no auth session id and are not matched.
+	 */
+	async releaseAuthSessionsForUserExcept(userId: string, exceptAuthSessionId: string, reason: string): Promise<number> {
+		return await this.releaseSessionsMatching((sessionId) => {
+			const context = this.store.getContext(sessionId);
+
+			return context?.userId === userId && context.authSessionId !== undefined && context.authSessionId !== exceptAuthSessionId;
+		}, reason);
+	}
+
+	/**
 	 * Ends every live session started under one API key. Cookie streams carry
 	 * no key id and are not matched.
 	 */

@@ -38,10 +38,10 @@ import { detach, detachCatching, withTimeout } from "@/utils/async/promise.utils
 import { secureCookiesWarningNeeded } from "@/utils/http/cookie-scheme.utils";
 import { isUsableOriginEntry } from "@/utils/http/origin-entry.utils";
 import { closeBulkDownloadFetchSession } from "@/utils/http/url-guard.utils";
-import { flushLogs, logger, setLogLevel } from "@/utils/logging/logger.utils";
+import { flushLogs, logger, logLevelOverrideMessage, setLogLevel } from "@/utils/logging/logger.utils";
 import { acquireInstanceLock, INSTANCE_LOCK_FILE_NAME, releaseInstanceLock } from "@/utils/process/instance-lock.utils";
 import { createHttpApp } from "./api/http-app.factory";
-import { env } from "./config/env.config";
+import { env, explicitLogLevel } from "./config/env.config";
 import { freezeBootConfig } from "./config/server/boot.config";
 import { serverConfig } from "./config/server/server.config";
 import { MAX_REQUEST_BODY_BYTES, RECOMMENDED_FFMPEG_MAJOR } from "./config/server/server.constants";
@@ -246,6 +246,8 @@ async function loadRuntimeSettings(): Promise<void> {
 	freezeBootConfig();
 	// A stored override replaces the LOG_LEVEL this boot started with; the debug file still requires restart.
 	setLogLevel(serverConfig.logs.level);
+	const logLevelOverride = logLevelOverrideMessage(explicitLogLevel, serverConfig.logs.level);
+	if (logLevelOverride) logger.warn(logLevelOverride);
 
 	// A typo in an allowed-origin entry would otherwise fail silently at CORS time.
 	const unusableOrigins = serverConfig.network.allowedOrigins.filter((origin) => !isUsableOriginEntry(origin));

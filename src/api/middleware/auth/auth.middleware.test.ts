@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Elysia } from "elysia";
+import { Elysia, t } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.middleware";
 import { env } from "@/config/env.config";
@@ -150,6 +150,22 @@ test("a state-changing request carrying a session cookie is accepted from a trus
 
 		expect(await response.json()).toEqual({ userId: "user-1" });
 	}
+});
+
+test("a cross-origin cookie mutation is refused before its body is validated", async () => {
+	mockSession();
+	const app = probeApp().post("/with-body", () => ({ ok: true }), { body: t.Object({ name: t.String() }) });
+
+	const response = await app.handle(
+		new Request("http://localhost/with-body", {
+			method: "POST",
+			headers: { cookie: "better-auth.session_token=abc", origin: "http://evil.example", "content-type": "application/json" },
+			body: JSON.stringify({ name: 42 }),
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.origin_denied" });
 });
 
 test("a cookie-bearing form post without an Origin is refused as login CSRF", async () => {

@@ -207,31 +207,6 @@ function bootstrapPersistedSecrets(): void {
 	}
 }
 
-if (process.env.NODE_ENV === "test") {
-	// In-memory only — tests must not touch the filesystem for secrets.
-	for (const key of PERSISTED_SECRET_KEYS) {
-		if (key === "SETUP_TOKEN" && process.env.SETUP_TOKEN_ENABLED !== "true") continue;
-
-		if (process.env[key]?.trim()) {
-			secretSources[key] = "environment";
-			continue;
-		}
-
-		process.env[key] = generateSecret();
-		secretSources[key] = "generated";
-	}
-} else {
-	try {
-		bootstrapPersistedSecrets();
-	} catch (error) {
-		console.error(
-			`Cannot use the data directory (ROOT_DIR=${resolveRootDir()}): ${errorMessage(error)}\n` +
-				"Point ROOT_DIR at a writable directory or fix its permissions, then start the server again.",
-		);
-		process.exit(1);
-	}
-}
-
 /** A `.env` value limited to a fixed set of strings. */
 function choice<const T extends string>(values: readonly [T, ...T[]], options?: SchemaOptions) {
 	return Type.Union(
@@ -335,6 +310,63 @@ const envSchema = Type.Object({
 	// session can scrape; a configured token is accepted as `Bearer <value>`.
 	METRICS_TOKEN: optional(Type.String({ minLength: 16 })),
 });
+
+/**
+ * Validates an environment against the schema, exiting with the readable report
+ * when it is invalid. Defaults and coercion run before the check: env values are
+ * always strings.
+ */
+function parseEnvOrExit(source: Record<string, string>): typeof envSchema.static {
+	const input = Value.Convert(envSchema, Value.Default(envSchema, source));
+	if (!Value.Check(envSchema, input)) {
+		console.error(describeEnvIssues([...Value.Errors(envSchema, input)]));
+		process.exit(1);
+	}
+
+	return input;
+}
+
+/**
+ * Refuses an invalid environment before the secret bootstrap writes anything: a
+ * typo in `.env` must not leave a generated `secrets.env` (or a data directory)
+ * behind. The persisted secrets cannot supply these values yet, so the check
+ * runs on a copy whose secret slots hold a valid placeholder; the full check
+ * below runs again once the real values exist.
+ */
+function assertEnvValidBeforeSecretBootstrap(): void {
+	const input = withoutEmptyEnv({ ...process.env });
+	for (const key of PERSISTED_SECRET_KEYS) {
+		input[key] ??= "x".repeat(MIN_BETTER_AUTH_SECRET_LENGTH);
+	}
+	parseEnvOrExit(input);
+}
+
+assertEnvValidBeforeSecretBootstrap();
+
+if (process.env.NODE_ENV === "test") {
+	// In-memory only — tests must not touch the filesystem for secrets.
+	for (const key of PERSISTED_SECRET_KEYS) {
+		if (key === "SETUP_TOKEN" && process.env.SETUP_TOKEN_ENABLED !== "true") continue;
+
+		if (process.env[key]?.trim()) {
+			secretSources[key] = "environment";
+			continue;
+		}
+
+		process.env[key] = generateSecret();
+		secretSources[key] = "generated";
+	}
+} else {
+	try {
+		bootstrapPersistedSecrets();
+	} catch (error) {
+		console.error(
+			`Cannot use the data directory (ROOT_DIR=${resolveRootDir()}): ${errorMessage(error)}\n` +
+				"Point ROOT_DIR at a writable directory or fix its permissions, then start the server again.",
+		);
+		process.exit(1);
+	}
+}
 
 /** One line per invalid variable — a raw schema error dump is unreadable for someone editing a .env file. */
 export function describeEnvIssues(issues: ReadonlyArray<{ path: string; message: string }>): string {
@@ -442,11 +474,7 @@ export function appPublicUrlIssue(value: string | undefined) {
 }
 
 // Defaults and coercion run before the check: env values are always strings.
-const envInput = Value.Convert(envSchema, Value.Default(envSchema, withoutEmptyEnv({ ...process.env })));
-if (!Value.Check(envSchema, envInput)) {
-	console.error(describeEnvIssues([...Value.Errors(envSchema, envInput)]));
-	process.exit(1);
-}
+const envInput = parseEnvOrExit(withoutEmptyEnv({ ...process.env }));
 
 const publicUrlIssue = appPublicUrlIssue(envInput.APP_PUBLIC_URL);
 if (publicUrlIssue) {
@@ -467,3 +495,11 @@ if (betterAuthSecretIssue) {
 }
 
 export const env = envInput;
+
+/**
+ * LOG_LEVEL as the operator set it, or undefined when the value is only the
+ * schema default: a stored `system.logs.level` overrides it at boot, and the
+ * override is worth reporting only when someone actually set the variable.
+ */
+const rawLogLevel = process.env.LOG_LEVEL;
+export const explicitLogLevel: string | undefined = rawLogLevel === "" ? undefined : rawLogLevel;

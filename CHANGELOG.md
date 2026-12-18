@@ -365,6 +365,11 @@
 - **Library path matching follows the platform's case rules** — on Windows and macOS a library path saved with different letter case still matches its files, so per-library settings apply.
 - **A push token belongs to one account** — registering a phone's push token that another account already registered is refused with a conflict instead of silently moving that account's notifications to the caller.
 - **A failed first-run setup can be retried** — when creating the first administrator fails after the account was written, the account is removed again, so the setup screen stays available instead of a server with no administrator counting as set up.
+- **Health follows the configured resource thresholds** — the health check grades memory and disk with the same warning and critical percentages as the resource alerts, so a changed threshold is no longer ignored by the health endpoint.
+- **Notification links stay inside the app** — a notification link must be a root-relative path; an absolute or protocol-relative URL is refused when the notification is created.
+- **A cross-origin cookie request is refused before its body is read** — an untrusted-origin mutation carrying a session cookie answers the origin error even when its body is invalid or large.
+- **Crash-left subtitle uploads are cleaned up** — the daily subtitle sweep removes uploaded files and manifests that no subtitle row references anymore, and keeps the referenced ones.
+- **An invalid environment writes nothing** — startup refuses a bad `.env` before generating or persisting secrets, and an overridden `LOG_LEVEL` is reported instead of silently ignored.
 
 ### Performance
 

@@ -182,3 +182,74 @@ test("a temporary copy younger than the grace period is not a candidate", async 
 	expect(result.deletedCount).toBe(0);
 	for (const path of temporaries) expect(await Bun.file(path).exists()).toBe(true);
 });
+
+interface SeededUploads {
+	readonly kept: string[];
+	readonly orphans: string[];
+}
+
+/** A manifest as the upload path writes it; only the id and file name matter to the sweep. */
+function uploadManifest(subtitleId: string, fileName: string): string {
+	return `${JSON.stringify(
+		{
+			version: 1,
+			pathKey: "a".repeat(64),
+			filePath: "/media/upload-movie.mkv",
+			language: "en",
+			label: null,
+			format: "srt",
+			fileName,
+			contentHash: "b".repeat(64),
+			size: 38,
+			subtitleId,
+		},
+		null,
+		2,
+	)}\n`;
+}
+
+/**
+ * Two uploads with a live row (the stored file and its manifest), one stored file
+ * with no row and no manifest (a crash between the write and the insert), and a
+ * manifest whose row is gone together with the file it names.
+ */
+async function seedUploads(): Promise<SeededUploads> {
+	const mediaFileId = await insertMovieMediaFile(db.client(), "/media/upload-movie.mkv", "cache-upload-movie");
+	const keptDirectory = join(serverConfig.paths.subtitles, "by-upload", "ab", "a".repeat(64));
+	const orphanDirectory = join(serverConfig.paths.subtitles, "by-upload", "cd", "c".repeat(64));
+	const keptId = `${prefix}-upload-kept`;
+	const goneId = `${prefix}-upload-gone`;
+	const keptData = join(keptDirectory, "kept.srt");
+	const goneData = join(orphanDirectory, "gone.srt");
+	const kept = [keptData, join(keptDirectory, `upload-manifest-${keptId}.json`)];
+	const orphans = [join(orphanDirectory, "crashed.srt"), goneData, join(orphanDirectory, `upload-manifest-${goneId}.json`)];
+
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: keptId, mediaFileId, language: "en", format: "srt", type: "external", filePath: keptData });
+	for (const path of [keptData, ...orphans]) await writeCacheFile(path, "1\n00:00:01,000 --> 00:00:02,000\nHello\n");
+	await writeCacheFile(kept[1] ?? "", uploadManifest(keptId, "kept.srt"));
+	await writeCacheFile(orphans[2] ?? "", uploadManifest(goneId, "gone.srt"));
+
+	return { kept, orphans };
+}
+
+test("a sweep of the upload tree removes the files a crash left without a row and keeps the referenced ones", async () => {
+	const { kept, orphans } = await seedUploads();
+
+	const result = await cleanupOrphanSubtitleCaches({ minAgeMs: 0 });
+
+	expect(result.orphanCandidates.toSorted()).toEqual([...orphans].toSorted());
+	for (const path of kept) expect(await Bun.file(path).exists()).toBe(true);
+	for (const path of orphans) expect(await Bun.file(path).exists()).toBe(false);
+});
+
+test("an upload file younger than the grace period is not a candidate", async () => {
+	const { orphans } = await seedUploads();
+
+	const result = await cleanupOrphanSubtitleCaches({ minAgeMs: SUBTITLE_ORPHAN_MIN_AGE_MS });
+
+	expect(result.orphanCandidates).toEqual([]);
+	for (const path of orphans) expect(await Bun.file(path).exists()).toBe(true);
+});

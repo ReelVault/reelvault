@@ -48,10 +48,30 @@ const UNAVAILABLE_MESSAGES = {
 	memory: "Memory status is unavailable",
 } as const;
 
-function resourceStatusFromUsage(name: string, usedPercent: number, freeLabel: string): SubsystemStatus {
-	if (usedPercent >= 95) return { name, status: "unavailable", message: `Only ${freeLabel} (${usedPercent}% used)` };
+interface ResourceThresholds {
+	warningPercent: number;
+	criticalPercent: number;
+}
 
-	if (usedPercent >= 85) return { name, status: "degraded", message: `${freeLabel} (${usedPercent}% used)` };
+/**
+ * The same bands the resource alerts use, so health, alerts and rescue never
+ * disagree about a reading: memory has its own warning/critical settings, while
+ * disk warns at its own threshold and is critical once memory is (the alert
+ * severity rule in `thresholdAlerts`).
+ */
+function resourceThresholds(kind: "memory" | "disk"): ResourceThresholds {
+	const { memoryThresholdPercent, memoryCriticalPercent, diskThresholdPercent } = serverConfig.resources;
+
+	return kind === "memory"
+		? { warningPercent: memoryThresholdPercent, criticalPercent: memoryCriticalPercent }
+		: { warningPercent: diskThresholdPercent, criticalPercent: memoryCriticalPercent };
+}
+
+function resourceStatusFromUsage(name: string, usedPercent: number, freeLabel: string, thresholds: ResourceThresholds): SubsystemStatus {
+	if (usedPercent >= thresholds.criticalPercent)
+		return { name, status: "unavailable", message: `Only ${freeLabel} (${usedPercent}% used)` };
+
+	if (usedPercent >= thresholds.warningPercent) return { name, status: "degraded", message: `${freeLabel} (${usedPercent}% used)` };
 
 	return { name, status: "healthy", message: freeLabel };
 }
@@ -159,7 +179,7 @@ export class HealthService {
 		if (snapshot) {
 			const freeGb = Math.max(0, snapshot.disk.totalGb - snapshot.disk.usedGb);
 
-			return resourceStatusFromUsage("disk", snapshot.disk.percent, `${freeGb.toFixed(1)} GB free`);
+			return resourceStatusFromUsage("disk", snapshot.disk.percent, `${freeGb.toFixed(1)} GB free`, resourceThresholds("disk"));
 		}
 
 		try {
@@ -174,7 +194,7 @@ export class HealthService {
 			const freeGb = (stats.bavail * stats.bsize) / (1024 * MIB);
 			const usedPercent = Math.round(((totalGb - freeGb) / totalGb) * 100);
 
-			return resourceStatusFromUsage("disk", usedPercent, `${freeGb.toFixed(1)} GB free`);
+			return resourceStatusFromUsage("disk", usedPercent, `${freeGb.toFixed(1)} GB free`, resourceThresholds("disk"));
 		} catch (error) {
 			return this.unavailable("disk", error);
 		}
@@ -185,14 +205,14 @@ export class HealthService {
 		if (snapshot) {
 			const freeMb = Math.max(0, snapshot.memory.totalMb - snapshot.memory.usedMb);
 
-			return resourceStatusFromUsage("memory", snapshot.memory.percent, `${freeMb} MB free`);
+			return resourceStatusFromUsage("memory", snapshot.memory.percent, `${freeMb} MB free`, resourceThresholds("memory"));
 		}
 
 		try {
 			const mem = getMemoryInfo();
 			const freeMb = Math.max(0, mem.totalMb - mem.usedMb);
 
-			return resourceStatusFromUsage("memory", mem.percent, `${freeMb} MB free`);
+			return resourceStatusFromUsage("memory", mem.percent, `${freeMb} MB free`, resourceThresholds("memory"));
 		} catch (error) {
 			return this.unavailable("memory", error);
 		}

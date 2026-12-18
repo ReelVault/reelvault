@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import type { ResourceSnapshot } from "@/system/resource-allocator/resource-allocator.types";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { HealthService, healthService, READY_CACHE_TTL_MS } from "./health.service";
@@ -110,6 +112,42 @@ test("a disk reading that never settles is reported unavailable instead of hangi
 	} finally {
 		snapshot.restore();
 		ping.restore();
+	}
+});
+
+test("a resource reading is graded by the configured thresholds, not a fixed band", async () => {
+	const snapshot: ResourceSnapshot = {
+		timestamp: Date.now(),
+		cpu: { usedPercent: 0, loadAvg: [0, 0, 0] },
+		memory: { usedMb: 512, totalMb: 1024, percent: 50 },
+		disk: { usedGb: 50, totalGb: 100, percent: 50 },
+		pressure: "low",
+		activeStreams: 0,
+		workers: {},
+	};
+	const current = stubMethod(resourceAllocator, "getCurrentSnapshot", () => snapshot);
+	const ping = stubMethod(mediaRepository, "ping", () => Promise.resolve());
+	const originalGet = systemSettingsStore.get.bind(systemSettingsStore);
+	const configured: Record<string, number> = {
+		"system.resources.memoryThresholdPercent": 10,
+		"system.resources.memoryCriticalPercent": 95,
+		"system.resources.diskThresholdPercent": 10,
+	};
+	const settings = stubMethod(systemSettingsStore, "get", (key: string) => configured[key] ?? originalGet(key));
+
+	try {
+		// 50% is healthy under the shipped 85% band but over the lowered warning threshold.
+		const warned = await healthService.check({ fresh: true });
+		expect(warned.subsystems.find((subsystem) => subsystem.name === "memory")?.status).toBe("degraded");
+		expect(warned.subsystems.find((subsystem) => subsystem.name === "disk")?.status).toBe("degraded");
+
+		configured["system.resources.memoryCriticalPercent"] = 20;
+		const critical = await healthService.check({ fresh: true });
+		expect(critical.subsystems.find((subsystem) => subsystem.name === "memory")?.status).toBe("unavailable");
+	} finally {
+		settings.restore();
+		ping.restore();
+		current.restore();
 	}
 });
 

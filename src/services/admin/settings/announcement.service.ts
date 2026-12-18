@@ -15,6 +15,7 @@ import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
+import { hasControlCharacter } from "@/utils/text/text.utils";
 import { systemSettingsService } from "./system-settings.service";
 
 // The SDK wire-timestamp format, registered for raw `Value.Check` calls outside Elysia.
@@ -25,15 +26,6 @@ const SETTING_KEY = "system.announcement";
 const ANNOUNCEMENT_ID = "announcement";
 /** Mirrors the SDK create schema's link bound, checked here so every bad link gets the same code. */
 const MAX_LINK_LENGTH = 2048;
-
-function hasControlCharacter(value: string): boolean {
-	for (const character of value) {
-		const codePoint = character.codePointAt(0) ?? 0;
-		if (codePoint <= 0x1f || codePoint === 0x7f) return true;
-	}
-
-	return false;
-}
 
 /** The level arrives as a plain string so the service can report an invalid one with a stable code. */
 type AnnouncementInput = Omit<AdminUpdateAnnouncement, "level"> & { level?: string | undefined };

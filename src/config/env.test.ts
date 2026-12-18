@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { betterAuthSecretStrengthIssue, describeEnvIssues, withoutSecretEnv, writeSecretsFile } from "./env.config";
@@ -137,6 +137,18 @@ test("refuses to boot when the environment supplies a short BETTER_AUTH_SECRET",
 
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toContain("BETTER_AUTH_SECRET");
+});
+
+test("an invalid environment exits before generating or persisting secrets", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { APP_PORT: "not-a-port" });
+
+	expect(result.exitCode).toBe(1);
+	expect(result.stderr.toString()).toContain("APP_PORT");
+	expect(existsSync(join(root, "secrets.env"))).toBe(false);
+	expect(readdirSync(root)).toEqual([]);
 });
 
 test("refuses to boot with a clear variable line when APP_PUBLIC_URL is not an HTTP(S) URL", () => {

@@ -37,6 +37,7 @@ import { detach } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { hasControlCharacter } from "@/utils/text/text.utils";
 import { runBeforeNotificationCreate } from "./notification-create.hooks";
 import {
 	type BufferedNotification,
@@ -67,6 +68,33 @@ export type { NotificationEvent } from "./notification-event.utils";
 
 const DIGEST_NOTIFICATION_CODE = "notification.digest";
 const DIGEST_NOTIFICATION_TITLE = "notification.digest";
+
+/** Bounded like the announcement link: a notification link is navigated by clients, never rendered as a page. */
+const MAX_NOTIFICATION_LINK_LENGTH = 2048;
+
+/**
+ * Notification consumers navigate the link directly (web: internal path router,
+ * app: in-app route), so the server accepts only a root-relative path: an
+ * absolute URL or a protocol-relative `//host` would take the client off-site.
+ */
+function assertNotificationLink(link: string | null | undefined): void {
+	if (link === undefined || link === null) return;
+
+	const valid =
+		link.length > 0 &&
+		link.length <= MAX_NOTIFICATION_LINK_LENGTH &&
+		link.trim().length > 0 &&
+		link.startsWith("/") &&
+		!link.startsWith("//") &&
+		!link.includes("\\") &&
+		!hasControlCharacter(link);
+	if (!valid) {
+		throw new DomainError("validation", "Notification link must be a root-relative path", {
+			code: "validation.failed",
+			params: { field: "link" },
+		});
+	}
+}
 
 class NotificationsService {
 	readonly serviceName = "NotificationsService";
@@ -107,6 +135,7 @@ class NotificationsService {
 		options?: { skipOwnershipCheck?: boolean | undefined; sourcePluginId?: string | undefined },
 	): Promise<string | null> {
 		return await runSafely(this, "create", async () => {
+			assertNotificationLink(notification.link);
 			if (!options?.skipOwnershipCheck) {
 				await this.assertProfileBelongsToUser(notification.userId, notification.profileId);
 			}

@@ -1,14 +1,20 @@
-import { join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
+import {
+	parseSubtitleUploadManifest,
+	SUBTITLE_UPLOAD_ROOT,
+	type SubtitleUploadManifest,
+} from "@/services/subtitles/subtitle-upload-adoption.service";
 import { chunk } from "@/utils/array/array.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
+import { directoryExists, type ScannedFileEntry, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
 import { deleteFile } from "@/utils/filesystem/file.utils";
 import { getFileNameWithoutExt, isSubpath } from "@/utils/filesystem/path.utils";
 import { scanSubtitleTemporaryArtifacts, scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
@@ -83,6 +89,89 @@ export async function findSubtitleSidecarDirectories(signal?: AbortSignal): Prom
 	return [...directories];
 }
 
+const UPLOAD_MANIFEST_PREFIX = "upload-manifest-";
+const UPLOAD_MANIFEST_SUFFIX = ".json";
+/** Uploaded subtitle bytes are stored with the format as their extension. */
+const UPLOAD_DATA_EXTENSIONS = new Set([".srt", ".vtt", ".ass"]);
+/** `by-upload/<bucket>/<key>/<file>` — one level more than the rendition tree. */
+const UPLOAD_SCAN_DEPTH = 3;
+
+function isUploadManifestPath(filePath: string): boolean {
+	const name = basename(filePath);
+
+	return name.startsWith(UPLOAD_MANIFEST_PREFIX) && name.endsWith(UPLOAD_MANIFEST_SUFFIX);
+}
+
+/** Every file under the upload tree: stored subtitle bytes, their manifests and whatever a crash left. */
+async function scanSubtitleUploadArtifacts(subtitlesRoot: string, signal?: AbortSignal): Promise<ScannedFileEntry[]> {
+	const root = join(subtitlesRoot, SUBTITLE_UPLOAD_ROOT);
+	if (!(await directoryExists(root))) return [];
+
+	return await scanFilesWithStats(root, [...UPLOAD_DATA_EXTENSIONS, UPLOAD_MANIFEST_SUFFIX], UPLOAD_SCAN_DEPTH, signal);
+}
+
+/** The readable manifests of the scanned files, by manifest path; a malformed one is simply absent. */
+async function readUploadManifests(files: readonly ScannedFileEntry[], signal?: AbortSignal): Promise<Map<string, SubtitleUploadManifest>> {
+	const reads = await mapConcurrent(
+		files.filter((file) => isUploadManifestPath(file.filePath)),
+		systemResourcesService.getIoConcurrency(),
+		async (file) => {
+			const raw = await Bun.file(file.filePath)
+				.text()
+				.catch(() => "");
+
+			return { manifestPath: file.filePath, manifest: parseSubtitleUploadManifest(raw) };
+		},
+		signal,
+	);
+	const manifests = new Map<string, SubtitleUploadManifest>();
+	for (const { manifestPath, manifest } of reads) {
+		if (manifest) manifests.set(manifestPath, manifest);
+	}
+
+	return manifests;
+}
+
+/**
+ * Stored subtitle bytes and their manifests outlive their row when the process dies
+ * between the file write and the database change: the artifact scan skips the upload
+ * tree on purpose (those files are referenced by rows, not by file name), so this
+ * pairs the tree with the rows itself. A file is kept while a row references its
+ * path or an existing row's manifest names it; a manifest is kept while its row exists.
+ */
+async function findOrphanUploadArtifacts(
+	files: readonly ScannedFileEntry[],
+	now: number,
+	minAgeMs: number,
+	signal?: AbortSignal,
+): Promise<ScannedFileEntry[]> {
+	const aged = files.filter((file) => now - file.mtimeMs >= minAgeMs);
+	if (aged.length === 0) return [];
+
+	// Every manifest is read, aged or not: a young one still names a stored file that must survive.
+	const manifests = await readUploadManifests(files, signal);
+	const existingIds = await findReferencedSubtitleIds(
+		[...manifests.values()].map((manifest) => manifest.subtitleId),
+		signal,
+	);
+	const storedFiles = new Set<string>();
+	for (const [manifestPath, manifest] of manifests) {
+		if (existingIds.has(manifest.subtitleId)) storedFiles.add(join(dirname(manifestPath), manifest.fileName));
+	}
+	const referencedPaths = await subtitlesRepository.findFilePathsUnder(join(serverConfig.paths.subtitles, SUBTITLE_UPLOAD_ROOT));
+
+	return aged.filter((file) => {
+		if (isUploadManifestPath(file.filePath)) {
+			const manifest = manifests.get(file.filePath);
+
+			return !(manifest && existingIds.has(manifest.subtitleId));
+		}
+		if (!UPLOAD_DATA_EXTENSIONS.has(extname(file.filePath))) return false;
+
+		return !(referencedPaths.has(file.filePath) || storedFiles.has(file.filePath));
+	});
+}
+
 /**
  * Extracted `<subtitleId>.vtt` renditions are deleted together with their row;
  * a crash between the write and the database change (or a restored database)
@@ -91,19 +180,22 @@ export async function findSubtitleSidecarDirectories(signal?: AbortSignal): Prom
  * cleanup fails or the process dies between the copy and the rename — as does
  * an interrupted manifest write with its `manifest.json.<uuid>.tmp` sibling;
  * no rendition or manifest ever lives at those paths, so past the grace period
- * every such temp is an orphan whatever its subtitle id. The sweep covers the central and the
- * sidecar cache roots, and a dry run reports the same files without removing
- * them, so an administrator can review a cleanup before it runs.
+ * every such temp is an orphan whatever its subtitle id. Uploaded subtitle bytes
+ * and their manifests under `by-upload` are swept the same way: a file is kept
+ * while a subtitle row references it, a manifest while its row exists. The sweep
+ * covers the central and the sidecar cache roots, and a dry run reports the same
+ * files without removing them, so an administrator can review a cleanup before it runs.
  */
 export async function cleanupOrphanSubtitleCaches(options: SubtitleCacheCleanupOptions = {}): Promise<SubtitleCacheCleanupResult> {
 	const { dryRun = false, minAgeMs = SUBTITLE_ORPHAN_MIN_AGE_MS, signal } = options;
 	throwIfAborted(signal);
 	const sidecarDirectories = await findSubtitleSidecarDirectories(signal);
-	const [renditions, temporaryFiles] = await Promise.all([
+	const [renditions, temporaryFiles, uploadFiles] = await Promise.all([
 		scanSubtitleVttArtifacts(serverConfig.paths.subtitles, sidecarDirectories, signal),
 		scanSubtitleTemporaryArtifacts(serverConfig.paths.subtitles, sidecarDirectories, signal),
+		scanSubtitleUploadArtifacts(serverConfig.paths.subtitles, signal),
 	]);
-	const scannedCount = renditions.length + temporaryFiles.length;
+	const scannedCount = renditions.length + temporaryFiles.length + uploadFiles.length;
 	if (scannedCount === 0) return { scannedCount: 0, deletedCount: 0, freedBytes: 0, orphanCandidates: [] };
 
 	// Only a file old enough to be an orphan is looked up, and only by its own id: loading every
@@ -116,7 +208,8 @@ export async function cleanupOrphanSubtitleCaches(options: SubtitleCacheCleanupO
 	);
 	const orphanRenditions = agedRenditions.filter((file) => !referencedIds.has(getFileNameWithoutExt(file.filePath)));
 	const agedTemporaries = temporaryFiles.filter((file) => now - file.mtimeMs >= minAgeMs);
-	const orphanFiles = [...orphanRenditions, ...agedTemporaries];
+	const orphanUploads = await findOrphanUploadArtifacts(uploadFiles, now, minAgeMs, signal);
+	const orphanFiles = [...orphanRenditions, ...agedTemporaries, ...orphanUploads];
 	const orphanCandidates = orphanFiles.map((file) => file.filePath);
 	if (dryRun) return { scannedCount, deletedCount: 0, freedBytes: 0, orphanCandidates };
 

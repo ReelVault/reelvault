@@ -13,7 +13,7 @@ import { waitFor } from "../../../tests/helpers/wait.helper";
 import { CoalescingStream } from "./coalescing.stream";
 import { DailyRotatingStream } from "./daily-rotating.stream";
 import { runWithLogContext, updateLogContextIdentity } from "./log-context.utils";
-import { createLogger, currentLogLevel, formatAccessLine, logAccessRecord, setLogLevel } from "./logger.utils";
+import { createLogger, currentLogLevel, formatAccessLine, logAccessRecord, logLevelOverrideMessage, setLogLevel } from "./logger.utils";
 import { sanitizeLogValue } from "./sanitize.utils";
 
 const temporaryDirectories: string[] = [];
@@ -484,5 +484,21 @@ describe("access log fast path", () => {
 
 	it("reports the fast path unavailable while no access sink is installed", () => {
 		expect(logAccessRecord("GET / → 200", { path: "/", method: "GET" })).toBe(false);
+	});
+});
+
+describe("log level override message", () => {
+	it("names the ignored LOG_LEVEL and the stored setting that wins", () => {
+		const message = logLevelOverrideMessage("debug", "info");
+
+		expect(message).toContain("LOG_LEVEL=debug");
+		expect(message).toContain("system.logs.level");
+		expect(message).toContain("info");
+	});
+
+	it("stays quiet when LOG_LEVEL is unset or agrees with the stored setting", () => {
+		expect(logLevelOverrideMessage(undefined, "info")).toBeUndefined();
+		expect(logLevelOverrideMessage("", "info")).toBeUndefined();
+		expect(logLevelOverrideMessage("info", "info")).toBeUndefined();
 	});
 });

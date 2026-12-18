@@ -150,9 +150,10 @@ async function cleanUpEndedSessions({
 	// A stream outlives the cookie that started it: without this, a cast receiver of an
 	// ended session keeps pulling segments until the link expires. The caller's stream
 	// is spared like its socket above (after a password change it still carries the
-	// rotated-away auth session id); dropping this filter ends it too.
-	const streamSessionIds = endedSessionIds.filter((sessionId) => sessionId !== currentSessionId);
-	await Promise.all(streamSessionIds.map((sessionId) => streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked")));
+	// rotated-away auth session id); dropping this filter ends it too. The sweep is
+	// user-scoped, not the id list: a session created between reading the ids and
+	// Better Auth ending them is already gone from the table but can still own a stream.
+	await streamingManager.releaseAuthSessionsForUserExcept(userId, currentSessionId, "auth-session-revoked");
 }
 
 /**

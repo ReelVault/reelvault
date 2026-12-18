@@ -423,6 +423,22 @@ describe("ending the sessions of a password change", () => {
 		expect(stranger.closed).toBe(false);
 	});
 
+	test("ends the stream of a session that was created after the id list was read, sparing the caller's", async () => {
+		registerPlayback("race-playback", "user-1", "s-race");
+		registerPlayback("caller-playback", "user-1", "s-1");
+
+		try {
+			// `s-race` is missing from the ids: it was created between their read and Better Auth ending it.
+			await endSessionsAfterPasswordChange({ userId: "user-1", currentSessionId: "s-1", endedSessionIds: ["s-1"] });
+
+			expect(streamingManager.getSessionAccess("race-playback")).toBeUndefined();
+			expect(streamingManager.getSessionAccess("caller-playback")).toEqual({ mediaFileId: "media-1", profileId: "profile-user-1" });
+		} finally {
+			await streamingManager.discardSession("race-playback");
+			await streamingManager.discardSession("caller-playback");
+		}
+	});
+
 	test("still ends the cached sign-ins and sockets when the push devices cannot be removed", async () => {
 		await seedUsers();
 		await insertPushDevices(db.client(), pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"));

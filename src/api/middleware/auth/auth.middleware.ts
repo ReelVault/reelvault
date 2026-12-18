@@ -53,6 +53,19 @@ export function markCompatSessionReuse(source: Request, target: Request): void {
 // every poster/backdrop request paid full session verification + profile lookup
 // — a catalog grid loads dozens of images per view, each carrying the session cookie.
 export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
+	// The origin checks run before Elysia parses and validates the body (onRequest is the
+	// first hook): a cross-origin credential-bearing request must be refused for its origin,
+	// never answered with a body-validation error. The derive below resolves credentials for
+	// the routes; it no longer repeats these checks.
+	.onRequest(({ request }) => {
+		if (request.headers.get("x-api-key")?.startsWith("rv_")) {
+			assertPresentOriginAllowed(request);
+
+			return;
+		}
+
+		if (request.headers.has("cookie")) assertAuthRequestOrigin(request);
+	})
 	.derive(
 		{ as: "global" },
 		// The context is spelled as a mapped type: Elysia's `derive` needs an index
@@ -77,8 +90,6 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 			// its own credential and the principal is the admin who created it.
 			const apiKeyHeader = request.headers.get("x-api-key");
 			if (apiKeyHeader?.startsWith("rv_")) {
-				assertPresentOriginAllowed(request);
-
 				const cookies = extractAuthCookiesForRequest(request);
 				return rememberResolvedSession(
 					request,
@@ -90,11 +101,7 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 				return rememberResolvedSession(request, sessionResolver.anonymous());
 			}
 
-			// A browser attaches the session cookie to every same-site request, and SameSite does not
-			// separate sibling subdomains: a state-changing request from an untrusted origin is refused
-			// here, not only on the auth routes.
-			if (request.headers.has("cookie")) assertAuthRequestOrigin(request);
-
+			// The cookie origin check already ran in onRequest, before the body was parsed.
 			const cookies = extractAuthCookiesForRequest(request);
 			return rememberResolvedSession(
 				request,

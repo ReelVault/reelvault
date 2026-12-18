@@ -43,6 +43,21 @@ const preparedSubtitlesByMediaFile = createPreparedQuery((client: SubtitlesReadC
 /** The public subtitle filters plus the server-derived rating ceiling, which a client query can never set. */
 type SubtitleListFilters = SubtitleFilters & { contentRatingPolicy?: ContentRatingPolicyFilter | undefined };
 
+/**
+ * File-backed subtitle paths as a set, optionally only those under `prefix`.
+ * `substr` instead of LIKE: a path may contain `%` or `_`, which LIKE would
+ * read as wildcards.
+ */
+async function findFilePathSet(prefix?: string): Promise<Set<string>> {
+	let where: SQL | undefined = isNotNull(schema.subtitles.filePath);
+	if (prefix !== undefined) {
+		where = and(where, sql`substr(${schema.subtitles.filePath}, 1, ${prefix.length}) = ${prefix}`);
+	}
+	const rows = await databaseFactory.getClient().select({ filePath: schema.subtitles.filePath }).from(schema.subtitles).where(where);
+
+	return new Set(rows.flatMap((row) => (row.filePath === null ? [] : [row.filePath])));
+}
+
 const subtitleQueryMap: QueryMap<SubtitleListFilters, SubtitleSorting> = {
 	filters: {
 		// A subtitle is listed only when its media file's title passes the viewer's rating ceiling.
@@ -129,13 +144,17 @@ const overrides = {
 
 	/** File-backed subtitle paths, so a sidecar with a subtitle row is never reported as an orphan. */
 	async findAllFilePaths(): Promise<Set<string>> {
-		const rows = await databaseFactory
-			.getClient()
-			.select({ filePath: schema.subtitles.filePath })
-			.from(schema.subtitles)
-			.where(isNotNull(schema.subtitles.filePath));
+		return await findFilePathSet();
+	},
 
-		return new Set(rows.flatMap((row) => (row.filePath === null ? [] : [row.filePath])));
+	/**
+	 * File-backed subtitle paths under one root. A sweep of that root's artifacts must tell
+	 * its files from live rows, but loading every path of the table costs memory that grows
+	 * with the whole subtitle library. `substr` instead of LIKE: a path may contain `%` or
+	 * `_`, which LIKE would read as wildcards.
+	 */
+	async findFilePathsUnder(prefix: string): Promise<Set<string>> {
+		return await findFilePathSet(prefix);
 	},
 
 	async createAndRead(body: CreateSubtitleRequest, type: SubtitleType) {
