@@ -564,7 +564,10 @@ task("database: WAL autocheckpoint under a write burst", async () => {
 task("database: compiled-statement working set", async () => {
 	const { db } = await database();
 	const shapes = 48;
-	// The distinct SQL texts are the thing measured: the id is inlined from a generated constant list, never from input.
+	// Deliberately NOT a bound parameter: the measurement is the compiled-statement cache
+	// working set, and a parameter would compile to ONE SQL text, so no statement would ever
+	// be evicted. The ids are inlined from this generated constant list, never from request
+	// input, and the repeated-statement arm below is the control.
 	const shapeIds = Array.from({ length: shapes }, (_, i) => `'meta-${String(i).padStart(7, "0")}'`);
 	const sweepDistinct = (): void => {
 		for (const id of shapeIds) db.query(`SELECT id FROM metadata WHERE id = ${id}`).get();

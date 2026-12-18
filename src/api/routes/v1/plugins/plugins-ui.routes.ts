@@ -10,6 +10,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
+import { isValidPluginRouteId } from "@/plugins/runtime/plugin.routes";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats } from "@/utils/filesystem/file.utils";
@@ -270,6 +271,11 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 		async ({ params, set, request }) => {
 			const pluginId = params.pluginId;
 			const filePath = params["*"];
+
+			// The wildcard route cannot declare a params schema, so the id rule is applied here.
+			if (!isValidPluginRouteId(pluginId)) {
+				throw new DomainError("not_found", `Plugin not found: ${pluginId}`, { code: "plugin.not_found", params: { pluginId } });
+			}
 
 			// Resolve the directory via the loader's id→directory index — the manifest
 			// id is NOT the directory name ("org.reelvault.x" lives in "x/"). A missing

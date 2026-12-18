@@ -2,6 +2,7 @@ import {
 	matchPluginRouteSegments,
 	normalizePluginRouteRequestPath,
 	PLUGIN_HTTP_METHODS,
+	PLUGIN_ID_PATTERN,
 	PLUGIN_ROUTE_ACCESS_LEVEL_SET,
 	type PluginHttpMethod,
 	type PluginHttpRequest,
@@ -19,6 +20,17 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 
 const PLUGIN_HTTP_METHOD_SET: ReadonlySet<string> = new Set(PLUGIN_HTTP_METHODS);
+
+/** Upper bound for one plugin id in a URL; the `/ext/:pluginId` params schema uses the same cap. */
+const MAX_PLUGIN_ID_LENGTH = 128;
+
+/**
+ * The plugin id rule for URL segments. The `/ext/:pluginId` root route carries it as a params
+ * schema; the wildcard routes (plugin dispatch and UI assets) cannot declare one, so they check it here.
+ */
+export function isValidPluginRouteId(pluginId: string): boolean {
+	return pluginId.length <= MAX_PLUGIN_ID_LENGTH && PLUGIN_ID_PATTERN.test(pluginId);
+}
 
 /** Compiled (or fallback) schema check captured at registration; returns true when the value matches. */
 export type SchemaCheck = (value: unknown) => boolean;

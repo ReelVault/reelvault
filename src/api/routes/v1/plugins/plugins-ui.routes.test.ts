@@ -85,6 +85,16 @@ test("a disabled or missing plugin no longer serves its UI bundle", async () => 
 	expect(((await response.json()) as { code: string }).code).toBe("plugin.not_found");
 });
 
+test("refuses a plugin id outside the id rule before resolving a directory", async () => {
+	for (const pluginId of ["bad%20id", "a".repeat(129)]) {
+		const response = await testApp().handle(new Request(`http://localhost/plugins/ui/${pluginId}/app.js`));
+
+		expect(response.status).toBe(404);
+		expect(((await response.json()) as { code: string }).code).toBe("plugin.not_found");
+	}
+	expect(fileStatsCalls).toBe(0);
+});
+
 test("refuses to serve config.json from a plugin directory", async () => {
 	writeAsset("config.json", '{"apiKey":"top-secret"}');
 
