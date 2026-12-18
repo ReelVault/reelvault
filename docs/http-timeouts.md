@@ -1,34 +1,45 @@
-# HTTP timeouts: why the app keeps 255 s and what the proxy must bound
+# HTTP timeouts: the 30 s idle bound, the playlist extension and what the proxy must bound
 
-This document records the timeout policy for TODO 4.11. It is an operator guide:
-no application code changes with it. Paths are relative to the `reelvault/` repo root.
+This document records the server's timeout policy. It is an operator guide: paths are
+relative to the `reelvault/` repo root.
 
 ## Current application behavior
 
-`src/index.ts` starts Elysia with `app.listen({ ..., idleTimeout: 255 })` — 255 seconds
-is Bun's maximum. The comment at that call site gives the reason: the HLS playlist
-endpoint may block server-side for up to ~60 s on slow storage while ffmpeg produces
-the first manifest, and Bun's default 10 s idle timeout closed those sockets mid-request
-as empty failed responses.
-
-A short **global** app timeout is therefore unsafe today:
+`src/index.ts` starts Elysia with `app.listen({ ..., idleTimeout: 30 })` - a modest
+global idle timeout so idle keep-alive sockets are reclaimed promptly. The HLS
+playlist request is the one that may legitimately block server-side for ~60 s on slow
+storage while ffmpeg produces the first manifest, so it raises its own request to
+Bun's maximum of 255 s through `server.timeout(request, 255)`
+(`src/api/utils/session-stream.utils.ts`).
 
 - `GET /v1/playback-sessions/:sessionId/playlist` may legitimately wait on ffmpeg.
   `src/api/routes/v1/playback-sessions.routes.ts` hands `request.signal` to
-  `playlistService.get`; the wait is real work, not an idle connection.
+  `playlistService.get`; the wait is real work, not an idle connection. It is the
+  only request granted the 255 s bound.
 - `GET /v1/playback-sessions/:sessionId/segments/:segment` waits on `segmentService.get`
-  for the same first-segment work.
-- `GET /v1/events/ws` is a long-lived WebSocket. The realtime service sends a server
-  heartbeat every 30 s (`STALE_SWEEP_INTERVAL_MS` in `src/modules/realtime/realtime.constants.ts`),
-  so a socket can be open for hours with only tiny control frames.
-- Bun's server API in the current version exposes no per-request or per-route timeout.
-  `idleTimeout` is one process-wide setting on `app.listen`; there is no hook where a
-  route could shorten it for its own connection.
+  for the same first-segment work but keeps the global 30 s bound. Its configurable
+  waits (`stream.initialSegmentTimeoutMs`, `seekSegmentTimeoutMs`,
+  `recoverySegmentTimeoutMs`) can be raised to 120 s
+  (`src/config/definitions/streaming.definitions.ts`); whether Bun cuts such a
+  request at 30 s is unverified.
+- `GET /v1/events/ws` is a long-lived WebSocket; see the heartbeat note below.
 
-The 255 s value is the **last-resort bound**: it stops an upstream request from hanging
-forever if no proxy is involved, but it also lets a slowloris client hold a Bun socket
-for 255 s. The supported way to get a shorter bound is a reverse proxy, which terminates
-the client connection before it reaches Bun.
+The 30 s value is the **last-resort bound** for ordinary requests: it stops an
+upstream request from hanging forever if no proxy is involved, but it also lets a
+slowloris client hold a Bun socket for 30 s (255 s on the playlist path). The
+supported way to get a shorter bound is a reverse proxy, which terminates the client
+connection before it reaches Bun.
+
+### WebSocket idle vs heartbeat
+
+The realtime service sends a heartbeat frame on every stale-sweep tick - one per
+`STALE_SWEEP_INTERVAL_MS` (30 s, `src/modules/realtime/realtime.constants.ts`). A
+delivered heartbeat refreshes the connection's liveness, and a connection with no
+successful send for `CLIENT_STALE_TIMEOUT_MS` (60 s) is reaped. The heartbeat interval
+equals the global idle timeout exactly, so there is no margin for timer jitter, and
+whether Bun's idle timer applies to an upgraded WebSocket - or resets on the outbound
+heartbeat - has not been measured. A proxy keeps the long read timeout on
+`/v1/events/ws` either way (below).
 
 ## Recommended reverse-proxy policy
 
@@ -42,9 +53,9 @@ Two different waits need two different bounds:
 
 `3600s` is the value already in `nginx/reelvault.conf` for `/v1/`. It is kept unchanged
 on the long paths so the split cannot shorten a legitimate HLS wait. In practice the
-effective ceiling is still Bun's 255 s: a proxy timeout above 255 s never fires first.
-The point of the split is the **short** value on ordinary routes, not a longer one on
-HLS.
+upstream ceiling is Bun's own bound - 30 s for ordinary requests, 255 s for the
+playlist - so a proxy timeout above those never fires first. The point of the split is
+the **short** value on ordinary routes, not a longer one on HLS.
 
 These timeouts are between two successive reads/writes, not deadlines for the whole
 response. A segment stream that keeps producing bytes is unaffected by `3600s`.
@@ -190,14 +201,14 @@ trickles request headers, is closed after `client_header_timeout` (15 s with the
 recommended setting, nginx's 60 s default). A client that stalls mid-body is closed
 after `client_body_timeout` between reads. An upstream that accepts a request and
 never answers holds a proxy worker for 60 s on an ordinary route instead of Bun's
-255 s. Both client timeouts reset on every successful read: a client
+30 s. Both client timeouts reset on every successful read: a client
 sending one byte every 9 s still holds a slot with a 10 s body timeout, so pair them
 with per-IP connection limits where that matters. An idle keep-alive connection is
 bounded by `keepalive_timeout`.
 
 **Not bounded:** a client that connects **directly** to Bun's port (port 3030 or
 `APP_HOST` when it is not loopback-only) bypasses all proxy timeouts and still gets
-255 s from `idleTimeout`. Keep the app bound to loopback behind the proxy; the
+30 s from `idleTimeout` (255 s on the playlist path). Keep the app bound to loopback behind the proxy; the
 remote-access snippet sets `APP_HOST=127.0.0.1` for this reason. The long playback and
 WebSocket paths also keep a long upstream bound by design: an authenticated client
 that stalls on one of those paths can hold a proxy slot much longer than 60 s, which
@@ -219,7 +230,7 @@ send an incomplete request, then go silent:
 Expect the connection to close after roughly `client_header_timeout` (about 15 s with
 the recommended setting) and a `408` if any header bytes were sent. Sending no bytes
 at all (`nc -v tv.example.com 80` and waiting) closes silently at the same timeout.
-Repeat against the app port to observe the 255 s difference. `curl` can be used for
+Repeat against the app port to observe the 30 s difference. `curl` can be used for
 the same check with an artificially slow body, but it must actually stall —
 `curl --limit-rate 1` trickles continuously and will not trip a between-reads timeout.
 
@@ -237,18 +248,19 @@ location's `proxy_read_timeout` to `60s`, reload, and confirm the same request f
 restore it afterwards. The segment route can be checked the same way against a cold
 `.../segments/<name>` URL.
 
-**3. No app-level unit test.** An app test cannot provide this verification in Bun
-today: `idleTimeout` is passed once to `app.listen` in `src/index.ts`, Bun exposes no
-per-request timeout to override from a route or test, and asserting the literal `255`
-would prove nothing about socket behavior. The observable failure is a client socket
-closing at a deadline, which only a process-level or proxy-level test can see. Verify
-at the proxy boundary with the commands above.
+**3. No in-process app test.** `idleTimeout` is passed once to `app.listen` in
+`src/index.ts`, and the playlist's per-request extension goes through the Bun server
+object, which the in-process `app.handle()` path does not have. Asserting the literal
+constants would prove nothing about socket behavior: the observable failure is a
+client socket closing at a deadline, which only a process-level or proxy-level test
+can see. Verify at the proxy boundary with the commands above.
 
 ## Code-change policy
 
-There is no code change for TODO 4.11 in this task. Keep `idleTimeout: 255` and treat
-it as the last-resort bound. The reverse-proxy policy above is the supported mechanism
-for bounding slow clients and stalled upstream requests. If a later Bun version exposes
-a per-request timeout, then — and only then — set a short timeout globally and a long
-one on the playlist/segment routes (and the WebSocket route), add a real socket test,
-and revisit this document.
+The current split is intentional: a 30 s global `idleTimeout`, a 255 s per-request
+extension on the playlist only, and the global bound on the segment and WebSocket
+routes. Keep it that way. If a reproduction shows the 30 s bound cutting a legitimate
+segment or WebSocket wait, extend that request the same way the playlist does (with the
+measured reproduction in the change), not by raising the global bound. The
+reverse-proxy policy above remains the supported mechanism for bounding slow clients
+and stalled upstream requests.

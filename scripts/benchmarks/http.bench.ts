@@ -601,6 +601,80 @@ task("http: scenarios", async () => {
 	return { ok: true, data: taskData(results, setup.context, args, setup.managedServer) };
 });
 
+interface AcceptEncodingProbe {
+	status: number;
+	contentEncoding: string;
+	/** Bytes on the wire: the server's `content-length` (compressed size when encoded). */
+	wireBytes: number;
+	/** Bytes after fetch decoded the body. */
+	decodedBytes: number;
+}
+
+/**
+ * Accept-Encoding audit, not a throughput unit: the same large catalog page is
+ * fetched with an explicit `br, gzip` offer and with `identity`, and the wire
+ * size (`content-length`) is compared with the decoded size. Pins that the HTTP
+ * matrix really exercises the compression path and that `identity` turns it off.
+ */
+task("http: accept-encoding bytes (encoded vs identity)", async () => {
+	if (args.baseUrl) {
+		console.log("[http] accept-encoding audit needs managed identities; external --url run skips it");
+
+		return { ok: true, data: { skipped: "external server has no managed session" } };
+	}
+
+	const managed = await serverFixture();
+	const context = makeContext(managedSeed(managed), "", false);
+	const path = "/v1/metadata?limit=100";
+
+	async function probe(acceptEncoding: string): Promise<AcceptEncodingProbe> {
+		const headers = new Headers(authHeaders(context, 0, 0).headers);
+		headers.set("accept-encoding", acceptEncoding);
+		// Bypass the server body cache so both probes negotiate afresh.
+		headers.set("cache-control", "no-cache");
+		const response = await fetch(`${context.baseUrl}${path}`, { headers });
+		const body = await response.arrayBuffer();
+
+		return {
+			status: response.status,
+			contentEncoding: response.headers.get("content-encoding") ?? "identity",
+			wireBytes: Number(response.headers.get("content-length") ?? body.byteLength),
+			decodedBytes: body.byteLength,
+		};
+	}
+
+	const encoded = await probe("br, gzip");
+	const identity = await probe("identity");
+	printTable(
+		`Accept-Encoding on ${path} (single request, not throughput)`,
+		["accept-encoding", "content-encoding", "wire bytes", "decoded bytes", "ratio"],
+		[
+			[
+				"br, gzip",
+				encoded.contentEncoding,
+				String(encoded.wireBytes),
+				String(encoded.decodedBytes),
+				(encoded.wireBytes / Math.max(encoded.decodedBytes, 1)).toFixed(2),
+			],
+			["identity", identity.contentEncoding, String(identity.wireBytes), String(identity.decodedBytes), "1.00"],
+		],
+	);
+
+	if (encoded.status !== 200 || identity.status !== 200) {
+		throw new Error(`[http] accept-encoding probe failed: encoded HTTP ${encoded.status}, identity HTTP ${identity.status}`);
+	}
+	if (encoded.contentEncoding === "identity" || encoded.wireBytes >= encoded.decodedBytes) {
+		throw new Error(
+			`[http] the br/gzip offer was not compressed (${encoded.contentEncoding}, ${encoded.wireBytes}/${encoded.decodedBytes})`,
+		);
+	}
+	if (identity.contentEncoding !== "identity" || identity.wireBytes !== identity.decodedBytes) {
+		throw new Error(`[http] identity was compressed (${identity.contentEncoding}, ${identity.wireBytes}/${identity.decodedBytes})`);
+	}
+
+	return { ok: true, data: { encoded, identity } };
+});
+
 /**
  * Fail-fast audit, not a throughput unit: one request one row past the ceiling
  * must be refused with the stable code before any catalog read. Reported as a
