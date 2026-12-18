@@ -8,9 +8,10 @@ import { movies } from "@/integrations/drizzle-orm/schemas/catalog/movies.schema
 import { libraries } from "@/integrations/drizzle-orm/schemas/libraries/libraries.schema";
 import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
 import { notifications } from "@/integrations/drizzle-orm/schemas/notifications/notifications.schema";
+import { playlistItems } from "@/integrations/drizzle-orm/schemas/playlists/playlist-items.schema";
+import { playlists } from "@/integrations/drizzle-orm/schemas/playlists/playlists.schema";
 import { profiles } from "@/integrations/drizzle-orm/schemas/users/profiles.schema";
 import { watchedHistory } from "@/integrations/drizzle-orm/schemas/users/watched-history.schema";
-import { watchlist } from "@/integrations/drizzle-orm/schemas/users/watchlist.schema";
 import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { notificationsService } from "@/services/notifications/core/notifications.service";
@@ -19,7 +20,7 @@ import { installSessionStub, prepareSecuritySuite, send } from "./security.helpe
 
 /**
  * Two ordinary accounts, each with its own profiles, and the rows those profiles own:
- * notifications, watchlist entries, watch history and a second-factor record. A request
+ * notifications, default-list entries, watch history and a second-factor record. A request
  * runs as one account with one active profile. A profile of another account, or of
  * another profile on the same account, must never be read, changed or removed, and a
  * PIN-protected profile opens only with a token signed for its current PIN.
@@ -49,7 +50,7 @@ const MOVIE_ID = "iso-movie";
 const MEDIA_FILE_ID = "iso-media-file";
 
 // Routes that refuse a request without an active profile. Notifications answer without one, with account-wide rows only.
-const PROFILE_REQUIRED_ROUTES = ["/v1/me/watchlist", "/v1/me/watched-history", "/v1/me/ratings", "/v1/me/continue-watching"];
+const PROFILE_REQUIRED_ROUTES = ["/v1/me/playlists/default/items", "/v1/me/watched-history", "/v1/me/ratings", "/v1/me/continue-watching"];
 
 const UNLOCK_ATTEMPTS: Record<string, string> = {
 	"a forged token": "not-a-real-token",
@@ -124,7 +125,8 @@ beforeEach(async () => {
 	// A test that changes the PIN must not leak the new value into the next one.
 	await client.update(profiles).set({ pin: PINNED_PIN }).where(eq(profiles.id, PROFILE.pinned));
 	profilesRepository.invalidateCached(PROFILE.pinned);
-	await client.delete(watchlist);
+	await client.delete(playlistItems);
+	await client.delete(playlists);
 	await client.delete(watchedHistory);
 	await client.delete(notifications);
 });
@@ -185,12 +187,13 @@ describe("profile ownership", () => {
 		expect(refusals).toEqual(PROFILE_REQUIRED_ROUTES.map((path) => ({ path, status: 401, code: "auth.profile_required" })));
 	});
 
-	test("a foreign profile cannot add to a watchlist", async () => {
-		const response = await send("PUT", `/v1/me/watchlist/${METADATA_ID}`, {
+	test("a foreign profile cannot add to the default list", async () => {
+		const response = await send("POST", "/v1/me/playlists/default/items", {
 			role: "user",
 			headers: { "x-profile-id": PROFILE.foreign },
+			body: { metadataId: METADATA_ID },
 		});
-		const rows = await client.select().from(watchlist).where(eq(watchlist.profileId, PROFILE.foreign));
+		const rows = await client.select().from(playlistItems).where(eq(playlistItems.metadataId, METADATA_ID));
 
 		expect(response.status).toBe(401);
 		expect(rows).toHaveLength(0);
@@ -210,7 +213,7 @@ describe("profile ownership", () => {
 
 describe("PIN-protected profiles", () => {
 	test("a PIN-protected profile stays locked without an unlock token", async () => {
-		const response = await send("GET", "/v1/me/watchlist", { role: "user", headers: { "x-profile-id": PROFILE.pinned } });
+		const response = await send("GET", "/v1/me/playlists/default/items", { role: "user", headers: { "x-profile-id": PROFILE.pinned } });
 
 		expect(response.status).toBe(401);
 		expect(await response.json()).toMatchObject({ code: "auth.profile_required" });
@@ -219,7 +222,7 @@ describe("PIN-protected profiles", () => {
 	test("unlock tokens that are forged, bound to another profile, or signed for an old PIN do not open it", async () => {
 		const results: Array<{ attempt: string; status: number }> = [];
 		for (const [attempt, token] of Object.entries(UNLOCK_ATTEMPTS)) {
-			const response = await send("GET", "/v1/me/watchlist", {
+			const response = await send("GET", "/v1/me/playlists/default/items", {
 				headers: {
 					cookie: `better-auth.session_token=user-token; ${PROFILE_UNLOCK_COOKIE}=${token}`,
 					"x-profile-id": PROFILE.pinned,
@@ -232,26 +235,27 @@ describe("PIN-protected profiles", () => {
 	});
 
 	test("a cached private body is not served after the PIN changes", async () => {
-		await client.insert(watchlist).values({ profileId: PROFILE.pinned, metadataId: METADATA_ID });
+		// /me/ratings is a privately cached, profile-required read: the unlocked answer is
+		// stored under the profile and the changed PIN must stop it being reused.
 		const token = signProfileUnlock(PROFILE.pinned, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN));
 		const headers = {
 			cookie: `better-auth.session_token=user-token; ${PROFILE_UNLOCK_COOKIE}=${token}`,
 			"x-profile-id": PROFILE.pinned,
 		};
 
-		const unlocked = await send("GET", "/v1/me/watchlist", { headers });
+		const unlocked = await send("GET", "/v1/me/ratings", { headers });
 		expect(unlocked.status).toBe(200);
 
 		await client.update(profiles).set({ pin: "a-new-pin" }).where(eq(profiles.id, PROFILE.pinned));
 		profilesRepository.invalidateCached(PROFILE.pinned);
 
-		const locked = await send("GET", "/v1/me/watchlist", { headers });
+		const locked = await send("GET", "/v1/me/ratings", { headers });
 		expect(locked.status).toBe(401);
 	});
 
 	test("a token signed for the current PIN opens the profile", async () => {
 		const token = signProfileUnlock(PROFILE.pinned, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN));
-		const response = await send("GET", "/v1/me/watchlist", {
+		const response = await send("GET", "/v1/me/playlists/default/items", {
 			headers: {
 				cookie: `better-auth.session_token=user-token; ${PROFILE_UNLOCK_COOKIE}=${token}`,
 				"x-profile-id": PROFILE.pinned,
@@ -327,12 +331,13 @@ describe("notifications", () => {
 	});
 });
 
-describe("watchlist and watch history", () => {
-	test("watchlist entries belong to one profile", async () => {
-		await client.insert(watchlist).values({ profileId: PROFILE.mine, metadataId: METADATA_ID });
+describe("default list and watch history", () => {
+	test("default-list entries belong to one profile", async () => {
+		await client.insert(playlists).values({ id: "iso-default-mine", profileId: PROFILE.mine, kind: "watchlist" });
+		await client.insert(playlistItems).values({ playlistId: "iso-default-mine", metadataId: METADATA_ID, position: 0 });
 
-		const mine = await send("GET", "/v1/me/watchlist", { role: "user", headers: { "x-profile-id": PROFILE.mine } });
-		const second = await send("GET", "/v1/me/watchlist", { role: "user", headers: { "x-profile-id": PROFILE.second } });
+		const mine = await send("GET", "/v1/me/playlists/default/items", { role: "user", headers: { "x-profile-id": PROFILE.mine } });
+		const second = await send("GET", "/v1/me/playlists/default/items", { role: "user", headers: { "x-profile-id": PROFILE.second } });
 
 		expect(await mine.text()).toContain(METADATA_ID);
 		expect(await second.text()).not.toContain(METADATA_ID);

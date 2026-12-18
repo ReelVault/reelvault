@@ -3,6 +3,7 @@ import { Elysia } from "elysia";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
+import { backfillFolderPath } from "@/repositories/catalog/metadata/folder-path.writer";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertGenres,
@@ -77,6 +78,9 @@ async function seedCatalog(): Promise<void> {
 	await client()
 		.insert(schema.metadataGenres)
 		.values(TITLES.flatMap((title) => (title.genre ? [{ metadataId: title.id, genreId: title.genre }] : [])));
+	// The folder column is a denormalized value the writers maintain; raw fixture
+	// inserts bypass them, so run the same idempotent fill a boot runs.
+	await backfillFolderPath();
 }
 
 async function get(path: string): Promise<{ status: number; body: ListBody }> {
@@ -266,6 +270,7 @@ test("foldersFirst orders by library path, trailing-slash folder after its paren
 			fileName: "aaaa.mkv",
 		},
 	]);
+	await backfillFolderPath();
 
 	const { status, body } = await get("?limit=20&sortBy=title&sortOrder=asc&foldersFirst=true");
 

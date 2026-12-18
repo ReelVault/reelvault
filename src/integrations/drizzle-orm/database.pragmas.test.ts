@@ -102,10 +102,20 @@ describe("database connection pragmas", () => {
 		await factory.analyzeChunked();
 
 		// Every partial index and populated shadow table gets a row; non-partial
-		// indexes on the empty migrated tables are skipped by ANALYZE. The count is
-		// the schema's partial-index set plus the populated FTS shadow tables.
-		const stats = factory.sqlite.query("SELECT count(*) AS count FROM sqlite_stat1").get() as Record<string, unknown> | null;
-		expect(stats?.count).toBe(22);
+		// indexes on the empty migrated tables are skipped by ANALYZE. One row of
+		// each kind is pinned: a global count is schema churn, not behavior.
+		const stats = factory.sqlite
+			.query(
+				`SELECT tbl, idx, stat FROM sqlite_stat1
+				WHERE (tbl = 'metadata_fts_config' AND idx = 'metadata_fts_config')
+					OR (tbl = 'worker_jobs' AND idx = 'worker_jobs_active_dedupe_unique')
+				ORDER BY tbl, idx`,
+			)
+			.all();
+		expect(stats).toEqual([
+			{ tbl: "metadata_fts_config", idx: "metadata_fts_config", stat: "1 1" },
+			{ tbl: "worker_jobs", idx: "worker_jobs_active_dedupe_unique", stat: "0 0 0" },
+		]);
 		expect(pragmaValue(factory, "analysis_limit")).toBe(0);
 	});
 });

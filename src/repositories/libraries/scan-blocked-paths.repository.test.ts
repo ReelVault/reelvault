@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { sep } from "node:path";
 import { filterUnblockedPaths, isBlockedPath } from "./scan-blocked-paths.repository";
 
 describe("blocked scan paths", () => {
@@ -101,13 +102,14 @@ describe("blocked scan path matching edge cases", () => {
 		expect(filterUnblockedPaths(["/media/a.mkv", "/media/b/c.mkv", "/media"], ["/media"])).toEqual([]);
 	});
 
-	test("normalizes duplicate separators and backslashes in blocked and candidate paths", () => {
-		expect(
-			filterUnblockedPaths(
-				["/media/blocked/file.mkv", String.raw`/media\other\file.mkv`, "/media/other/file.mkv"],
-				["/media//blocked", String.raw`\media\other`],
-			),
-		).toEqual([]);
+	test("normalizes duplicate separators in blocked and candidate paths", () => {
+		expect(filterUnblockedPaths(["/media/blocked/file.mkv", "/media/other/file.mkv"], ["/media//blocked", "/media//other"])).toEqual([]);
+	});
+
+	test("matches a backslash path only where the host treats a backslash as a separator", () => {
+		const candidate = String.raw`/media\other\file.mkv`;
+
+		expect(filterUnblockedPaths([candidate], [String.raw`\media\other`])).toEqual(sep === "\\" ? [] : [candidate]);
 	});
 
 	test("blocks every path when the root is blocked", () => {

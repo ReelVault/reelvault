@@ -14,12 +14,6 @@ function pragmaValue(factory: DatabaseFactory, name: string): number {
 	return typeof value === "number" ? value : Number(value);
 }
 
-function statRowCount(factory: DatabaseFactory): number {
-	const row = factory.sqlite.query("SELECT count(*) AS count FROM sqlite_stat1").get() as Record<string, unknown> | null;
-
-	return Number(row?.count);
-}
-
 function statForIndex(factory: DatabaseFactory, table: string, index: string): string {
 	const row = factory.sqlite.query("SELECT stat FROM sqlite_stat1 WHERE tbl = ? AND idx = ?").get(table, index) as Record<
 		string,
@@ -47,7 +41,11 @@ test("first boot analyzes with a 1000-row sample and leaves the limit reset", ()
 		expect(sql.filter((statement) => statement === "ANALYZE")).toEqual(["ANALYZE"]);
 		expect(sql.filter((statement) => statement === "PRAGMA analysis_limit = 0")).toEqual(["PRAGMA analysis_limit = 0"]);
 		expect(pragmaValue(factory, "analysis_limit")).toBe(0);
-		expect(statRowCount(factory)).toBe(22);
+		// ANALYZE populated the planner rows for a partial index and an FTS
+		// shadow table. A global row count is schema churn: every new index adds
+		// one, so the two representative rows are pinned instead.
+		expect(statForIndex(factory, "metadata_fts_config", "metadata_fts_config")).toBe("1 1");
+		expect(statForIndex(factory, "worker_jobs", "worker_jobs_active_dedupe_unique")).toBe("0 0 0");
 	} finally {
 		factory.shutdown();
 		removeTreeSync(root);

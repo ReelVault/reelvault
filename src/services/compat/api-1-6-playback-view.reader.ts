@@ -48,6 +48,14 @@ function withoutPreferredMediaFile<T extends { preferredMediaFileId?: unknown }>
 	return legacy;
 }
 
+/** The frozen 1.6 metadata row predates the 1.7 folder-first ordering column; an internal column never reaches a 1.6 client. */
+function withoutFolderPath<T extends object>(row: T): T {
+	const legacy = { ...row };
+	Reflect.deleteProperty(legacy, "folderPath");
+
+	return legacy;
+}
+
 /** The progress overview, read only when `progress` or `nextEpisode` was asked for. */
 async function loadPlaybackOverview(
 	wanted: boolean,
@@ -175,7 +183,7 @@ export async function getApi16PlaybackView(
 		return withActions(
 			{
 				mediaFile: { ...mediaFile, library },
-				metadata,
+				metadata: withoutFolderPath(metadata),
 				effectivePreferences: resolveEffectivePlaybackPreferences(preferences, serverConfig.stream.maxPerStreamBandwidthKbps),
 				...includedSections(include, {
 					episode: episode ? withoutPreferredMediaFile(episode) : null,

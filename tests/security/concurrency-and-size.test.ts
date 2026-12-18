@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { installSessionStub, listApiRoutes, prepareSecuritySuite, send } from "./security.helper";
 
@@ -65,10 +65,18 @@ test("a deeply nested multi-megabyte array is refused without exhausting memory"
 });
 
 test("the liveness probe keeps answering under sustained parallel traffic", async () => {
-	const probes = Array.from({ length: 400 }, () => send("GET", "/v1/health/live"));
-	const statuses = (await Promise.all(probes)).map((response) => response.status);
+	// The limiter is a fixed-window counter keyed on the clock: a slow loaded
+	// runner could cross a window boundary mid-burst and admit the budget twice.
+	// Pinning the clock keeps the whole burst in one window.
+	setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+	try {
+		const probes = Array.from({ length: 400 }, () => send("GET", "/v1/health/live"));
+		const statuses = (await Promise.all(probes)).map((response) => response.status);
 
-	// The liveness route's own budget admits 120 of the 400 probes; the rest get 429.
-	expect(statuses.filter((status) => status === 200)).toHaveLength(120);
-	expect(statuses.every((status) => status === 200 || status === 429)).toBe(true);
+		// The liveness route's own budget admits 120 of the 400 probes; the rest get 429.
+		expect(statuses.filter((status) => status === 200)).toHaveLength(120);
+		expect(statuses.every((status) => status === 200 || status === 429)).toBe(true);
+	} finally {
+		setSystemTime();
+	}
 });

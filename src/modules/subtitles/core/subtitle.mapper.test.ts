@@ -62,6 +62,7 @@ describe("toPublicSubtitle", () => {
 		).toEqual({
 			id: "sub-1",
 			mediaFileId: "file-1",
+			contentUrl: "/v1/subtitles/sub-1/content",
 			language: "pl",
 			label: "Polski",
 			format: "vtt",

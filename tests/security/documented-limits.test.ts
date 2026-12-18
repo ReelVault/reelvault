@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { installSessionStub, prepareSecuritySuite, send } from "./security.helper";
 
 /**
- * Every bulk endpoint documents a maximum size (and most a minimum). Exceeding it must
+ * Every bulk endpoint that documents a maximum size (and most a minimum). Exceeding it must
  * be refused by validation with a 400 before any work starts, for every caller; the
  * limit itself must still be accepted. A route renamed or removed fails here first.
  */
@@ -66,7 +66,7 @@ const LIMIT_CASES: LimitCase[] = [
 		max: 100,
 	},
 	{ method: "POST", template: "/v1/episodes/bulk-refresh", body: (count) => ({ ids: ids(count) }), role: "admin", max: 50 },
-	{ method: "POST", template: "/v1/me/watchlist/bulk-create", body: (count) => ({ metadataIds: ids(count) }), role: "user", max: 500 },
+	// The default list's bulk add/remove is deliberately uncapped (the list itself has no item cap), so there is no limit case.
 	{
 		method: "POST",
 		template: "/v1/me/watched-history/bulk-create",

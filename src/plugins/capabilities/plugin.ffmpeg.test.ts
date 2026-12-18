@@ -122,9 +122,9 @@ function stubGatedRunToCompletion(gate: { promise: Promise<void> }): { readonly 
 	return state;
 }
 
-/** Lets queued calls finish their pre-semaphore work (validation, media lookup) and reach the semaphore. */
-async function letQueuedWorkReachSemaphore(): Promise<void> {
-	for (let turn = 0; turn < 30; turn++)
+/** Lets queued calls finish their pre-semaphore work (validation, media lookup) until `reached` holds, instead of guessing a fixed number of event-loop turns. */
+async function letQueuedWorkReachSemaphore(reached: () => boolean): Promise<void> {
+	for (let turn = 0; turn < 5_000 && !reached(); turn++)
 		await new Promise<void>((resolve) => {
 			setImmediate(resolve);
 		});
@@ -207,15 +207,13 @@ describe("pluginFfmpegService.runAnalyse", () => {
 		const input = await libraryInput();
 		const runs = [1, 2, 3].map(() => pluginFfmpegService.runAnalyse(["-i", input, "-f", "null", "-"]));
 
-		await firstEntered.promise;
-		// Let the queued analyses finish hardening and reach the semaphore.
-		for (let turn = 0; turn < 20; turn++)
-			await new Promise<void>((resolve) => {
-				setImmediate(resolve);
-			});
-		expect(peak).toBe(1);
-
-		gate.resolve();
+		try {
+			await firstEntered.promise;
+			expect(peak).toBe(1);
+		} finally {
+			gate.resolve();
+			await Promise.allSettled(runs);
+		}
 		const results = await Promise.all(runs);
 		expect(results.map((result) => result.exitCode)).toEqual([0, 0, 0]);
 		expect(peak).toBe(1);
@@ -246,11 +244,12 @@ describe("pluginFfmpegService.extractFrame", () => {
 		const runs = [1, 2, 3].map(() => pluginFfmpegService.extractFrame({ mediaFileId, timeMs: 1_000, width: 320 }));
 
 		try {
-			await letQueuedWorkReachSemaphore();
+			await letQueuedWorkReachSemaphore(() => state.entered >= 1);
 			expect(state.entered).toBe(1);
 			expect(state.peak).toBe(1);
 		} finally {
 			gate.resolve();
+			await Promise.allSettled(runs);
 		}
 		const frames = await Promise.all(runs);
 		expect(frames.map((frame) => frame.contentType)).toEqual(["image/webp", "image/webp", "image/webp"]);
@@ -271,11 +270,12 @@ describe("pluginFfmpegService.extractFrame", () => {
 		const frameRun = pluginFfmpegService.extractFrame({ mediaFileId, timeMs: 1_000, width: 320 });
 
 		try {
-			await letQueuedWorkReachSemaphore();
+			await letQueuedWorkReachSemaphore(() => state.entered >= 1);
 			expect(state.entered).toBe(1);
 			expect(state.peak).toBe(1);
 		} finally {
 			gate.resolve();
+			await Promise.allSettled([analyse, frameRun]);
 		}
 		const [analysis, frame] = await Promise.all([analyse, frameRun]);
 		expect(analysis.exitCode).toBe(0);
@@ -363,11 +363,14 @@ describe("pluginFfmpegService.extractSprite", () => {
 		const runs = [pluginFfmpegService.extractSprite(request), pluginFfmpegService.extractSprite(request)];
 
 		try {
-			await letQueuedWorkReachSemaphore();
+			await letQueuedWorkReachSemaphore(() => state.entered >= 1);
 			expect(state.entered).toBe(1);
 			expect(state.peak).toBe(1);
 		} finally {
 			gate.resolve();
+			// Drain the builds even when an assertion failed: work left running
+			// into the next test would hit its restored stubs.
+			await Promise.allSettled(runs);
 		}
 		const sprites = await Promise.all(runs);
 		expect(sprites.map((sprite) => sprite.columns)).toEqual([4, 4]);

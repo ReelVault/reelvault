@@ -292,7 +292,7 @@ async function loadRelatedSections(
 			toContentRatingPolicyFilter(policy),
 		);
 		const projection = parseFields({ fields });
-		related.similar = page.data.map((row) => applyFields(row, projection));
+		related.similar = page.data.map((row) => applyFields(withoutFolderPath(row), projection));
 	}
 	if (wants("collection") && metadata.collections[0]) {
 		related.collection = (await collectionRepository.findByIdForRead(metadata.collections[0].id)) ?? null;
@@ -312,12 +312,20 @@ interface AssembleDetailsInput {
 	wantFiles: boolean;
 }
 
+/** The frozen 1.6 metadata row predates the 1.7 folder-first ordering column; an internal column never reaches a 1.6 client. */
+function withoutFolderPath<T extends object>(row: T): T {
+	const legacy = { ...row };
+	Reflect.deleteProperty(legacy, "folderPath");
+
+	return legacy;
+}
+
 /** Assembles the response in the historical key order so the default body stays byte-identical. */
 function assembleDetailsView(input: AssembleDetailsInput): Api16DetailsViewRead {
 	const { metadata, reads, derived, related, actionContext, fields, wants, wantFiles } = input;
 
 	const view: Api16DetailsViewRead = {
-		metadata: applyFields(metadata, fields),
+		metadata: applyFields(withoutFolderPath(metadata), fields),
 		mediaFiles: reads.mediaFiles.map((file) => ({
 			...file,
 			createdAt: file.createdAt.toISOString(),

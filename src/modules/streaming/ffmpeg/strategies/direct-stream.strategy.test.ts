@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import type { TranscodeConfig } from "@reelvault/sdk/common";
 import { spawn } from "bun";
 import { FFmpegBuilder } from "@/integrations/ffmpeg/args/ffmpeg.builder";
@@ -98,6 +98,9 @@ describe("direct-stream strategy output paths", () => {
 
 		try {
 			const outputDir = String.raw`C:\Users\me\AppData\Local\ReelVault\data\transcodes\s1`;
+			// Only the host's own separators are normalized: a backslash is a
+			// POSIX file-name character, a separator only on Windows.
+			const expectedDir = sep === "\\" ? "C:/Users/me/AppData/Local/ReelVault/data/transcodes/s1" : outputDir;
 			const strategy = new DirectStreamStrategy(config);
 
 			await strategy.startSession({
@@ -108,8 +111,8 @@ describe("direct-stream strategy output paths", () => {
 				startTime: 0,
 			});
 
-			expect(playlistPath).toBe("C:/Users/me/AppData/Local/ReelVault/data/transcodes/s1/playlist.m3u8");
-			expect(valueAfter(outputArgs, "-hls_segment_filename")).toBe("C:/Users/me/AppData/Local/ReelVault/data/transcodes/s1/seg_%d.m4s");
+			expect(playlistPath).toBe(`${expectedDir}/playlist.m3u8`);
+			expect(valueAfter(outputArgs, "-hls_segment_filename")).toBe(`${expectedDir}/seg_%d.m4s`);
 		} finally {
 			await fakeProcess.exited;
 			removeTreeSync(root);

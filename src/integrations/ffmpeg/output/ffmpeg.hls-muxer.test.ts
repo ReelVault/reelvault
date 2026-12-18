@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { sep } from "node:path";
 import type { PlaybackDecision } from "@reelvault/sdk/common";
 import { buildDecisionStreamMapArgs, buildHlsOutputPath, buildStreamMapArgs } from "./ffmpeg.hls-muxer";
 
@@ -41,14 +42,15 @@ describe("buildStreamMapArgs", () => {
 });
 
 describe("buildHlsOutputPath", () => {
-	test("converts a Windows session directory to forward slashes", () => {
-		expect(buildHlsOutputPath(String.raw`C:\Users\me\AppData\Local\ReelVault\data\transcodes\s1`, "playlist.m3u8")).toBe(
-			"C:/Users/me/AppData/Local/ReelVault/data/transcodes/s1/playlist.m3u8",
-		);
+	test("turns the host's own separators into forward slashes and keeps a POSIX backslash as a file-name character", () => {
+		const outputDir = String.raw`C:\Users\me\AppData\Local\ReelVault\data\transcodes\s1`;
+		const expectedDir = sep === "\\" ? "C:/Users/me/AppData/Local/ReelVault/data/transcodes/s1" : outputDir;
+
+		expect(buildHlsOutputPath(outputDir, "playlist.m3u8")).toBe(`${expectedDir}/playlist.m3u8`);
 	});
 
 	test("keeps the segment number placeholder intact", () => {
-		expect(buildHlsOutputPath(String.raw`C:\transcodes\s1`, "seg_%d.m4s")).toBe("C:/transcodes/s1/seg_%d.m4s");
+		expect(buildHlsOutputPath("/transcodes/s1", "seg_%d.m4s")).toBe("/transcodes/s1/seg_%d.m4s");
 	});
 
 	test("leaves POSIX paths unchanged", () => {

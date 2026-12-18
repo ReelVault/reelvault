@@ -85,28 +85,31 @@ describe("entity relations reach API payloads", () => {
 		activeStubs.push(stubMethod(auth.api, "userHasPermission", async () => ({ success: true })));
 	});
 
-	test("media-files list items carry library + streams + subtitles relations", async () => {
-		const { status, body } = await getJson("/media-files?page=1&limit=10");
+	test("media-files list items carry the requested streams and keep the internal library relation out", async () => {
+		const { status, body } = await getJson("/media-files?page=1&limit=10&include=streams");
 		expect(status).toBe(200);
 
 		const libraryFile = (body.data as Array<Record<string, unknown>>).find((file) => file.id === "mf-library");
-		expect(libraryFile?.library).toMatchObject({ id: "lib-movies", name: "Filmy", type: "movies" });
+		// The library is addressed by its id in the core row; the joined relation is not part of the 1.7 payload.
+		expect(libraryFile?.libraryId).toBe("lib-movies");
+		expect(libraryFile).not.toHaveProperty("library");
 		expect(libraryFile?.videoStreams).toHaveLength(1);
 		expect(libraryFile?.audioStreams).toHaveLength(1);
 		expect(libraryFile?.subtitles).toHaveLength(1);
 	});
 
-	test("media-file detail carries the same relations", async () => {
-		const { status, body } = await getJson("/media-files/mf-library");
+	test("media-file detail carries the same requested streams", async () => {
+		const { status, body } = await getJson("/media-files/mf-library?include=streams");
 		expect(status).toBe(200);
-		expect(body.library).toMatchObject({ id: "lib-movies" });
+		expect(body.libraryId).toBe("lib-movies");
+		expect(body).not.toHaveProperty("library");
 		expect(body.videoStreams).toHaveLength(1);
 		expect(body.audioStreams).toHaveLength(1);
 		expect(body.subtitles).toHaveLength(1);
 	});
 
-	test("episode rows carry their mediaFiles relation", async () => {
-		const { status, body } = await getJson("/episodes?page=1&limit=10");
+	test("episode rows carry their mediaFiles relation when it is requested", async () => {
+		const { status, body } = await getJson("/episodes?page=1&limit=10&include=mediaFiles");
 		expect(status).toBe(200);
 
 		const episode = (body.data as Array<Record<string, unknown>>).find((row) => row.id === "ep-1");
@@ -114,8 +117,9 @@ describe("entity relations reach API payloads", () => {
 		expect(mediaFiles.map((file) => file.fileName)).toEqual(["episode.mkv"]);
 	});
 
-	test("library list carries its paths, and a field projection adds the requested mediaFiles", async () => {
-		const { status, body } = await getJson("/libraries?page=1&limit=10");
+	test("library list carries its paths for an administrator, and a field projection adds the requested mediaFiles", async () => {
+		activeStubs.push(stubSession("admin"));
+		const { status, body } = await getJson("/libraries?page=1&limit=10&include=paths");
 		expect(status).toBe(200);
 
 		const library = (body.data as Array<Record<string, unknown>>).find((row) => row.id === "lib-movies");
