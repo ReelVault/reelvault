@@ -24,6 +24,7 @@ import { WS_CLOSE_TRY_AGAIN_LATER } from "@/modules/realtime/realtime.constants"
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { quickConnectService } from "@/services/auth/quick-connect/quick-connect.service";
 import { endProfileStreams } from "@/services/auth/sessions/session-revocation.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { hashProfilePin, isProfilePinHashed, verifyProfilePin } from "@/utils/crypto/crypto.utils";
@@ -417,6 +418,7 @@ class ProfilesService {
 
 			await profilesRepository.deleteOwned({ profileId, userId });
 			await endProfileStreams(profileId);
+			quickConnectService.removeForProfile(profileId);
 			pluginEventBus.publish("profile.deleted", { profileId, userId: profile.userId });
 
 			return { success: true };

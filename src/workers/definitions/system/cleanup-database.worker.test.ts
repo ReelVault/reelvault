@@ -190,6 +190,24 @@ describe("database cleanup retention counts", () => {
 	});
 });
 
+describe("auth challenge cleanup", () => {
+	test("removes expired challenges and keeps live ones", async () => {
+		setSystemTime(new Date("2026-12-04T03:00:00.000Z"));
+		await db
+			.client()
+			.insert(schema.verifications)
+			.values([
+				{ id: "expired-challenge", identifier: "challenge-1", value: "user-1", expiresAt: new Date("2026-12-03T00:00:00.000Z") },
+				{ id: "live-challenge", identifier: "challenge-2", value: "user-1", expiresAt: new Date("2026-12-05T00:00:00.000Z") },
+			]);
+
+		expect(await runCleanup()).toMatchObject({ prunedVerificationsCount: 1 });
+
+		const remaining = await db.client().select().from(schema.verifications);
+		expect(remaining.map((row) => row.id)).toEqual(["live-challenge"]);
+	});
+});
+
 describe("database cleanup audit retention", () => {
 	test("keeps audit rows younger than thirty days even when retention is set to one day", async () => {
 		const now = new Date("2026-06-01T00:00:00.000Z");

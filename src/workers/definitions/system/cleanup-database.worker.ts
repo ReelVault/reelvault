@@ -3,6 +3,7 @@ import { daysAgo, MINUTE, PUSH_DEVICE_STALE_DAYS } from "@/config/server/server.
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { adminAuditRepository } from "@/repositories/admin/admin-audit.repository";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { verificationsRepository } from "@/repositories/auth/verifications.repository";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
 import { interruptedPlaybackSessionRepository } from "@/repositories/playback/interrupted-playback-session.repository";
@@ -23,14 +24,17 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 	run: async () => {
 		// Better Auth only deletes an expired session when its token is presented
 		// again; sessions abandoned by users would otherwise accumulate forever.
-		const [deletedCount, expiredSessionsCount, prunedPlaybackEventsCount, prunedPushDevicesCount] = await Promise.all([
-			workerOperationsService.cleanupExpired(serverConfig.database.operationRetentionDays),
-			sessionsRepository.deleteExpired(),
-			// Playback events are opt-in analytics: 0 keeps every event.
-			playbackEventsService.applyRetention(serverConfig.database.playbackEventsRetentionDays),
-			// A device stays a push target only while its account has a live session and the phone registered recently.
-			pushDevicesRepository.deleteStale({ seenBefore: daysAgo(PUSH_DEVICE_STALE_DAYS) }),
-		]);
+		const [deletedCount, expiredSessionsCount, prunedPlaybackEventsCount, prunedPushDevicesCount, prunedVerificationsCount] =
+			await Promise.all([
+				workerOperationsService.cleanupExpired(serverConfig.database.operationRetentionDays),
+				sessionsRepository.deleteExpired(),
+				// Playback events are opt-in analytics: 0 keeps every event.
+				playbackEventsService.applyRetention(serverConfig.database.playbackEventsRetentionDays),
+				// A device stays a push target only while its account has a live session and the phone registered recently.
+				pushDevicesRepository.deleteStale({ seenBefore: daysAgo(PUSH_DEVICE_STALE_DAYS) }),
+				// Abandoned two-factor challenges and trust cookies are never consumed again.
+				verificationsRepository.deleteExpired(),
+			]);
 
 		// 0 keeps the full play history — pruning is opt-in via the retention setting.
 		let prunedHistoryCount = 0;
@@ -81,6 +85,7 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 			prunedAuditCount,
 			prunedPlaybackEventsCount,
 			prunedPushDevicesCount,
+			prunedVerificationsCount,
 			prunedNotificationsCount,
 			prunedUpdateHistoryCount,
 		};

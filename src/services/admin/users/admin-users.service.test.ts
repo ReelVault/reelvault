@@ -5,11 +5,15 @@ import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-a
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+import { sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
 import {
 	insertProfilePolicies,
+	insertProfilePreferenceOverrides,
 	insertProfiles,
 	insertSessions,
 	insertUsers,
@@ -350,6 +354,47 @@ describe("admin user deletion cleanup", () => {
 			await streamingManager.discardSession("delete-account-playback-other");
 		}
 	});
+
+	test("a failed session revocation leaves the account in place and is reported", async () => {
+		const removed: string[] = [];
+		stubs.push(
+			stubMethod(betterAuthApi, "removeUser", ({ userId }: { userId: string }) => {
+				removed.push(userId);
+			}),
+		);
+		stubs.push(
+			stubMethod(sessionsRepository, "deleteForUsers", () => {
+				throw new Error("database is locked");
+			}),
+		);
+
+		const error = await adminUsersService
+			.delete("blocked-1", { actorUserId: "admin-1", headers: new Headers() })
+			.catch((caughtError: unknown) => caughtError);
+
+		expect(error).toBeInstanceOf(Error);
+		expect(removed).toEqual([]);
+		expect((await selectUsers(client())).map((user) => user.id)).toContain("blocked-1");
+	});
+
+	test("deleting an account drops the cached rows of the profiles its cascade removes", async () => {
+		profilesRepository.invalidateAllCached();
+		profilePreferencesRepository.invalidateAll();
+		await insertProfiles(client(), { id: "profile-1", userId: "blocked-1", name: "Main" });
+		await insertProfilePreferenceOverrides(client(), { profileId: "profile-1", key: "language", value: "pl" });
+		expect((await profilesRepository.findByPrimaryIdCached("profile-1"))?.id).toBe("profile-1");
+		expect(await profilePreferencesRepository.listByProfileId({ profileId: "profile-1" })).toEqual({ language: "pl" });
+		stubs.push(
+			stubMethod(betterAuthApi, "removeUser", async ({ userId }: { userId: string }) => {
+				await client().delete(schema.users).where(eq(schema.users.id, userId));
+			}),
+		);
+
+		await adminUsersService.delete("blocked-1", { actorUserId: "admin-1", headers: new Headers() });
+
+		expect(await profilesRepository.findByPrimaryIdCached("profile-1")).toBeUndefined();
+		expect(await profilePreferencesRepository.listByProfileId({ profileId: "profile-1" })).toEqual({});
+	});
 });
 
 describe("admin user security mutations", () => {
@@ -421,6 +466,72 @@ describe("admin user security mutations", () => {
 
 		expect(updated.banned).toBe(false);
 		expect(await selectSessions(client())).toEqual([]);
+	});
+
+	test("refuses a block reason when the account is not blocked", async () => {
+		await expect(
+			adminUsersService.update("user-1", { banReason: "spam" }, { actorUserId: "admin-1", headers: new Headers() }),
+		).rejects.toMatchObject({ category: "validation", code: "validation" });
+	});
+
+	test("a refused block reason changes nothing: no role write and no session revocation", async () => {
+		await insertSessions(client(), {
+			id: "session-1",
+			userId: "user-1",
+			token: "token-1",
+			expiresAt: new Date("2027-01-01T00:00:00Z"),
+		});
+		const roleWrites: string[] = [];
+		stubs.push(
+			stubMethod(betterAuthApi, "setRole", () => {
+				roleWrites.push("setRole");
+			}),
+		);
+
+		await expect(
+			adminUsersService.update("user-1", { role: "admin", banReason: "spam" }, { actorUserId: "admin-1", headers: new Headers() }),
+		).rejects.toMatchObject({ category: "validation" });
+
+		expect(roleWrites).toEqual([]);
+		expect((await selectUsers(client())).find((user) => user.id === "user-1")?.role).toBe("user");
+		expect(await selectSessions(client())).toHaveLength(1);
+	});
+
+	test("edits the reason of an already blocked account without re-banning it", async () => {
+		await adminUsersService.update("blocked-1", { banReason: "updated reason" }, { actorUserId: "admin-1", headers: new Headers() });
+
+		const blocked = (await selectUsers(client())).find((user) => user.id === "blocked-1");
+		expect(blocked?.banReason).toBe("updated reason");
+		expect(blocked?.banned).toBe(true);
+	});
+});
+
+describe("admin user block filter", () => {
+	test("treats an elapsed block as active, as sign-in does", async () => {
+		await insertUsers(client(), [
+			{
+				id: "expired-block",
+				name: "Expired",
+				email: "expired@example.com",
+				emailVerified: true,
+				banned: true,
+				banExpires: new Date("2020-01-01T00:00:00Z"),
+			},
+			{
+				id: "current-block",
+				name: "Current",
+				email: "current@example.com",
+				emailVerified: true,
+				banned: true,
+				banExpires: new Date("2099-01-01T00:00:00Z"),
+			},
+		]);
+
+		const blocked = await adminUsersService.getAll({ status: "blocked" });
+		const active = await adminUsersService.getAll({ status: "active" });
+
+		expect(blocked.data.map((user) => user.id).toSorted()).toEqual(["blocked-1", "current-block"]);
+		expect(active.data.map((user) => user.id).toSorted()).toEqual(["admin-1", "expired-block", "user-1"]);
 	});
 });
 
@@ -879,6 +990,30 @@ describe("last administrator boundary", () => {
 		const updated = await adminUsersService.update("admin-1", { role: "admin" }, { actorUserId: "user-1", headers: new Headers() });
 
 		expect(updated.role).toBe("admin");
+	});
+
+	test("refuses to block the last active administrator", async () => {
+		await expect(
+			adminUsersService.update("admin-1", { banned: true }, { actorUserId: "user-1", headers: new Headers() }),
+		).rejects.toMatchObject({ category: "conflict", code: "admin.last_admin_protected" });
+
+		const admin = (await selectUsers(client())).find((user) => user.id === "admin-1");
+		expect(admin?.banned).toBe(false);
+	});
+
+	test("does not count a blocked administrator as the one that remains", async () => {
+		await insertUsers(client(), {
+			id: "admin-2",
+			name: "Blocked Admin",
+			email: "admin-2@example.com",
+			emailVerified: true,
+			role: "admin",
+			banned: true,
+		});
+
+		await expect(
+			adminUsersService.update("admin-1", { role: "user" }, { actorUserId: "admin-2", headers: new Headers() }),
+		).rejects.toMatchObject({ code: "admin.last_admin_protected" });
 	});
 });
 

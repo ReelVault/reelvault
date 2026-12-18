@@ -227,11 +227,13 @@ A media file's nested `library` relation carries only the library's public core 
 
 | Old                                                                                                | New                                                                                              |
 | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `GET/POST /admin/users`, `GET/PATCH/DELETE /admin/users/:id`                                       | =                                                                                                |
+| `GET/POST /admin/users`, `GET/PATCH /admin/users/:id`                                              | =                                                                                                |
+| `DELETE /admin/users/:id`                                                                          | same route, answers `204` instead of 1.6's `200 { success }` (read the status, not a body)       |
 | `GET /admin/users/:id/full`                                                                        | ✗ (`GET /admin/users/:id?include=profiles`)                                                      |
 | `GET /admin/users/:id/sessions`, `DELETE .../sessions/:sid`                                        | `GET /admin/sessions?userId=`, `DELETE /admin/sessions/:id`                                      |
 | `POST /admin/users/sessions/revoke`                                                                | `POST /admin/sessions/bulk-revoke` (`dryRun`, at most 100 users)                                 |
-| `GET/POST /admin/users/:uid/profiles`, `PATCH/DELETE .../profiles/:pid`                            | =                                                                                                |
+| `GET/POST /admin/users/:uid/profiles`, `PATCH .../profiles/:pid`                                   | =                                                                                                |
+| `DELETE .../profiles/:pid`                                                                         | same route, answers `204` instead of 1.6's `200 { success }` (read the status, not a body)       |
 | `GET/PATCH/DELETE /admin/users/:uid/profiles/:pid/preferences`                                     | =                                                                                                |
 | `POST .../profiles/progress-transfer/preview`, `.../progress-transfer`                             | `POST /admin/users/:uid/profiles/progress-transfer` `{ dryRun }`                                 |
 | `POST /admin/users/:id/password`                                                                   | `PUT /admin/users/:id/password`                                                                  |

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { User } from "@reelvault/sdk/common";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
@@ -348,6 +349,7 @@ describe("quickConnectService pending entries and PIN", () => {
 			return Promise.resolve({ signedToken: "token.sig", cookies: [] as string[] });
 		};
 		const pinProfile: QuickConnectProfile = { ...mockProfile, pin: "hashed-pin" };
+		await insertProfiles(client(), { id: pinProfile.id, userId: mockUser.id, name: "PIN profile" });
 		const service = new QuickConnectService(issuer);
 
 		const pair = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
@@ -359,6 +361,44 @@ describe("quickConnectService pending entries and PIN", () => {
 			[mockUser.id, pinProfile.id, "hashed-pin"],
 			[mockUser.id, pinProfile.id, "hashed-pin"],
 		]);
+	});
+
+	test("redeem signs in without a profile when the voucher's profile was deleted", async () => {
+		const issued: Array<[string, string | null | undefined]> = [];
+		const service = new QuickConnectService((userId, profileId) => {
+			issued.push([userId, profileId]);
+
+			return Promise.resolve({ signedToken: "token.sig", cookies: [] as string[] });
+		});
+		await insertProfiles(client(), { id: mockProfile.id, userId: mockUser.id, name: "Short-lived" });
+		const voucher = await service.generate(mockUser, mockProfile);
+		await profilesRepository.deleteOwned({ profileId: mockProfile.id, userId: mockUser.id });
+
+		await service.redeem(voucher.code, requestFrom(TV_ADDRESS));
+
+		expect(issued).toEqual([[mockUser.id, undefined]]);
+	});
+
+	test("removing a profile drops its pending voucher, which then cannot be redeemed", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const voucher = await service.generate(mockUser, mockProfile);
+
+		service.removeForProfile(mockProfile.id);
+
+		await expect(service.redeem(voucher.code, requestFrom(TV_ADDRESS))).rejects.toMatchObject({
+			code: "quick_connect.voucher_invalid",
+		});
+	});
+
+	test("removing an account drops its pending voucher, which then cannot be redeemed", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const voucher = await service.generate(mockUser, null);
+
+		service.removeForUser(mockUser.id);
+
+		await expect(service.redeem(voucher.code, requestFrom(TV_ADDRESS))).rejects.toMatchObject({
+			code: "quick_connect.voucher_invalid",
+		});
 	});
 });
 

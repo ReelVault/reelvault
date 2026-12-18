@@ -114,7 +114,8 @@ export const ADMIN_REWRITES: ReadonlyArray<Rewrite | Composed> = [
 		}),
 		reply: revokeSessionsReply,
 	}),
-	moved("POST", "/admin/users/:userId/password", "/admin/users/:userId/password", { as: "PUT" }),
+	// 1.6 answered `{ success: true }`; 1.7's PUT answers 204.
+	moved("POST", "/admin/users/:userId/password", "/admin/users/:userId/password", { as: "PUT", reply: successReply }),
 	moved("POST", "/admin/users/:userId/profiles/progress-transfer/preview", "/admin/users/:userId/profiles/progress-transfer", {
 		body: DRY_RUN,
 	}),

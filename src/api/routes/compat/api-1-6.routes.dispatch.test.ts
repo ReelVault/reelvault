@@ -113,6 +113,21 @@ test("a 1.6 status route answers a compressed 1.7 response as it answers a plain
 	expect(await plain.json()).toEqual({ statuses: [{ metadataId: "m1", status: "watched", progressPercent: 50 }] });
 });
 
+test("a 1.6 admin password change answers the 1.6 { success } shape of the 1.7 204", async () => {
+	const response = await app.handle(
+		new Request("http://localhost/v1/admin/users/user-1/password", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ newPassword: "new-password-123" }),
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ success: true });
+	expect(firstInner().method).toBe("PUT");
+	expect(new URL(firstInner().url).pathname).toBe("/v1/admin/users/user-1/password");
+});
+
 test("a 1.6 route that re-serializes its answer never asks its 1.7 route for compressed bytes", async () => {
 	const response = await app.handle(new Request("http://localhost/v1/me/watch-statuses?ids=m1", { headers: GZIP }));
 

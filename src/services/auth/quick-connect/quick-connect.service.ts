@@ -9,6 +9,7 @@ import {
 } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { toPublicUser } from "@/services/auth/auth.service";
@@ -130,6 +131,20 @@ export class QuickConnectService {
 		if (entry) {
 			const indexed = this.entriesByCode.get(entry.normalizedCode);
 			if (indexed === entry) this.entriesByCode.delete(entry.normalizedCode);
+		}
+	}
+
+	/** Drops the pending codes of a deleted account: a voucher must not sign in a user that no longer exists. */
+	removeForUser(userId: string): void {
+		for (const [key, entry] of this.entries) {
+			if (entry.userId === userId) this.removeEntry(key);
+		}
+	}
+
+	/** Drops the pending codes of a deleted profile: redeeming one would set a cookie for a profile that is gone. */
+	removeForProfile(profileId: string): void {
+		for (const [key, entry] of this.entries) {
+			if (entry.profileId === profileId) this.removeEntry(key);
 		}
 	}
 
@@ -419,14 +434,19 @@ export class QuickConnectService {
 			// Invalidate voucher immediately so it's one-time use
 			this.removeEntry(entry.secret);
 
+			// The profile may have been deleted after the voucher was minted; signing in with its id
+			// would set a cookie pointing at a profile that no longer exists.
+			const profileId =
+				entry.profileId && (await profilesRepository.findByUserAndId(entry.userId, entry.profileId)) ? entry.profileId : undefined;
+
 			// awaits: sequential — the login hook must refuse before the session is issued.
 			await this.runLoginHook(entry.userId, request);
 			const { signedToken, cookies, user } = await this.createSessionAndCookies(
 				entry.userId,
-				entry.profileId,
+				profileId,
 				request,
 				undefined,
-				entry.profilePin,
+				profileId ? entry.profilePin : undefined,
 			);
 			pluginEventBus.publish("user.logged-in", { userId: user.id, method: "quick-connect" });
 

@@ -337,6 +337,13 @@
 - **Generated reverse-proxy snippets are complete** — the nginx snippet forwards WebSocket upgrades, pins modern TLS and sends HSTS, and the Caddy snippet sends HSTS, so realtime keeps working and HTTPS deployments are not silently downgraded.
 - **An existing secrets file is made owner-only at boot** — a copied or unzipped `secrets.env` that was readable by other local users is tightened to `0600` with a warning instead of keeping its loose mode forever.
 - **Profile unlock tokens use their own derived signing key** — the proof that a PIN-protected profile was unlocked is now signed with an HKDF-derived key instead of the raw server secret; existing `profile_unlock` cookies are invalidated once, so the profile asks for its PIN again after the upgrade.
+- **Deleting an account ends its sessions before it disappears** — the session, stream, socket and cached-principal teardown now runs before the irreversible delete, so a failed teardown leaves the account in place and retryable, and the deleted account's profile caches are dropped right away.
+- **Blocking the last active administrator is refused** — the same protection as demotion and deletion now covers a block, and a currently blocked administrator no longer counts as one that remains.
+- **Block reason edits are no longer dropped** — a reason sent for an already blocked account updates it, and a reason with no block at all is refused instead of answered with a silent success.
+- **The blocked account filter follows sign-in** — an account whose timed block has expired is listed as active again instead of staying "Blocked".
+- **Expired auth challenges are pruned** — the daily database cleanup removes expired two-factor challenges and trust cookies instead of keeping them forever.
+- **Quick-connect codes die with their account or profile** — pending codes of a deleted account or profile are dropped, and redeeming a voucher whose profile was deleted signs in without that profile instead of setting a cookie for one that no longer exists.
+- **A 1.6 password reset gets the 1.6 answer** — `POST /admin/users/:id/password` answers `{ success: true }` again, matching the released client's contract instead of an empty 204.
 
 ### Performance
 

@@ -1,5 +1,5 @@
 import type { AdminUsersQuery, SelectFields } from "@reelvault/sdk/common";
-import { and, eq, gte, inArray, isNotNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { anyOf, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
@@ -55,7 +55,15 @@ export const adminUsersQueryMap: QueryMap<AdminUsersFilters, AdminUsersSorting> 
 			return term ? anyOf(filterLike(users.table.name, term), filterLike(users.table.email, term)) : sql`1 = 0`;
 		},
 		role: (value) => eq(users.table.role, value),
-		status: (value) => eq(users.table.banned, value === "blocked"),
+		// Same verdict as the auth resolver: a timed block that has elapsed no longer blocks.
+		status: (value) => {
+			const now = new Date();
+			if (value === "blocked") {
+				return and(eq(users.table.banned, true), or(isNull(users.table.banExpires), gt(users.table.banExpires, now)));
+			}
+
+			return or(eq(users.table.banned, false), and(isNotNull(users.table.banExpires), lte(users.table.banExpires, now)));
+		},
 		createdFrom: (value) => gte(users.table.createdAt, parseDateBound(value, "createdFrom")),
 		createdTo: (value) => lte(users.table.createdAt, parseDateBound(value, "createdTo")),
 		lastActiveFrom: (value) => lastActiveBound(value, "from"),
@@ -141,6 +149,11 @@ const overrides = {
 
 	async promoteToAdmin(userId: string): Promise<void> {
 		await getUsersRepository().update({ where: eq(users.table.id, userId), values: { role: "admin" } });
+	},
+
+	/** Edits the stored block reason without re-banning: the account keeps its sessions' end state and ban expiry. */
+	async updateBanReason(userId: string, banReason: string | null): Promise<void> {
+		await getUsersRepository().update({ where: eq(users.table.id, userId), values: { banReason } });
 	},
 
 	async updateSessionPolicy(
