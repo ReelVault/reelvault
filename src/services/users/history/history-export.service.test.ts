@@ -4,6 +4,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { HistoryExportRow } from "@/repositories/users/watched-history/history-export.reader";
 import { clearPolicyState, insertPolicyProfiles } from "../../../../tests/helpers/kids-policy.fixture";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertWatchedHistory } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createExportStream, historyExportService } from "./history-export.service";
@@ -133,6 +134,26 @@ test("stops pulling rows when the request is aborted", async () => {
 	controller.abort();
 
 	await expect(reader.read()).rejects.toMatchObject({ name: "CancellationError" });
+});
+
+test("logs a history read failure while erroring the stream instead of ending quietly", async () => {
+	const errors = stubMethod(historyExportService.logger, "error", () => undefined);
+	const rows = (async function* () {
+		await Promise.resolve();
+		yield MOVIE;
+		throw new Error("db read failed");
+	})();
+	try {
+		const reader = createExportStream(rows, "csv").getReader();
+		const header = await reader.read();
+		expect(new TextDecoder().decode(header.value)).toBe(`${HEADER}\n`);
+		await expect(reader.read()).rejects.toMatchObject({ category: "internal", code: "history.export.failed" });
+		expect(errors.calls).toHaveLength(1);
+		expect(errors.calls[0]?.[0]).toBe("History export stream failed");
+		expect(errors.calls[0]?.[2]).toEqual({ format: "csv" });
+	} finally {
+		errors.restore();
+	}
 });
 
 test("refuses an unsupported format with a stable code", async () => {

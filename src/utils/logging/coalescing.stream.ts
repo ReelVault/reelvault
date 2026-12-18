@@ -23,6 +23,9 @@ type LogTarget = Writable & { flush?: (() => Promise<void>) | boolean };
  * buffer in arrival order; in the normal path the pending buffer is bounded by
  * the flush cadence, and during a target stall by `MAX_PENDING_BYTES`, beyond
  * which lines drop rather than grow without bound.
+ *
+ * A failed target disables this sink instead of erroring the process: logging
+ * must never take the server down when the disk is full or the console pipe closes.
  */
 export class CoalescingStream extends Writable {
 	private readonly target: LogTarget;
@@ -30,12 +33,20 @@ export class CoalescingStream extends Writable {
 	private pendingBytes = 0;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private flushing = false;
+	private failed = false;
 	private finalCallback: ((error?: Error | null) => void) | undefined;
 	private drainWaiters: Array<() => void> = [];
+	private readonly onTargetError = (error: unknown): void => {
+		this.fail(error);
+	};
 
 	constructor(target: LogTarget) {
 		super();
 		this.target = target;
+		this.target.on("error", this.onTargetError);
+		this.on("error", () => {
+			this.failed = true;
+		});
 	}
 
 	/** Hands every line accepted so far to the target. Process exit cannot wait for the flush timer, so shutdown awaits this first. */
@@ -45,16 +56,18 @@ export class CoalescingStream extends Writable {
 			this.flush();
 			this.settleDrain();
 		}).then(async () => {
-			if (typeof this.target.flush === "function") await this.target.flush();
+			if (!this.failed && typeof this.target.flush === "function") await this.target.flush();
 		});
 	}
 
 	override _write(chunk: Buffer | string, encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
-		const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding);
-		if (this.pendingBytes + buffer.length <= MAX_PENDING_BYTES) {
-			this.pending.push(buffer);
-			this.pendingBytes += buffer.length;
-			this.scheduleFlush();
+		if (!this.failed) {
+			const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding);
+			if (this.pendingBytes + buffer.length <= MAX_PENDING_BYTES) {
+				this.pending.push(buffer);
+				this.pendingBytes += buffer.length;
+				this.scheduleFlush();
+			}
 		}
 
 		callback();
@@ -67,7 +80,7 @@ export class CoalescingStream extends Writable {
 	 * overhead. Ordering and the flush window are identical to `_write`.
 	 */
 	writeLine(line: Buffer): void {
-		if (this.destroyed || this.writableEnded || this.finalCallback) return;
+		if (this.failed || this.destroyed || this.writableEnded || this.finalCallback) return;
 		if (this.pendingBytes + line.length > MAX_PENDING_BYTES) return;
 
 		this.pending.push(line);
@@ -76,6 +89,12 @@ export class CoalescingStream extends Writable {
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
+		if (this.failed) {
+			callback();
+
+			return;
+		}
+
 		this.finalCallback = callback;
 		if (this.timer) {
 			clearTimeout(this.timer);
@@ -85,8 +104,17 @@ export class CoalescingStream extends Writable {
 		this.flush();
 	}
 
+	override _destroy(error: Error | null, callback: (error?: Error | null) => void): void {
+		if (this.timer) {
+			clearTimeout(this.timer);
+			this.timer = undefined;
+		}
+		this.target.off("error", this.onTargetError);
+		callback(error);
+	}
+
 	private scheduleFlush(): void {
-		if (this.timer || this.flushing || this.finalCallback) return;
+		if (this.failed || this.timer || this.flushing || this.finalCallback) return;
 
 		this.timer = setTimeout(() => {
 			this.timer = undefined;
@@ -96,7 +124,7 @@ export class CoalescingStream extends Writable {
 	}
 
 	private flush(): void {
-		if (this.flushing) return;
+		if (this.failed || this.flushing) return;
 
 		if (this.pending.length === 0) {
 			this.finishTarget();
@@ -111,13 +139,10 @@ export class CoalescingStream extends Writable {
 		this.flushing = true;
 
 		this.target.write(batch, (error) => {
+			if (this.failed) return;
 			this.flushing = false;
 			if (error) {
-				// Nothing can be written after the destroy, so the lines still pending are dropped with it.
-				this.pending = [];
-				this.pendingBytes = 0;
-				this.settleDrain();
-				this.destroy(error);
+				this.fail(error);
 
 				return;
 			}
@@ -128,9 +153,23 @@ export class CoalescingStream extends Writable {
 		});
 	}
 
+	private fail(error: unknown): void {
+		if (this.failed) return;
+
+		this.failed = true;
+		this.pending = [];
+		this.pendingBytes = 0;
+		this.flushing = false;
+		console.error("[logger] log target failed; disabling sink:", error);
+		const final = this.finalCallback;
+		this.finalCallback = undefined;
+		final?.();
+		this.settleDrain();
+	}
+
 	/** Resolves drain waiters once nothing is pending and no write is in flight. */
 	private settleDrain(): void {
-		if (this.flushing || this.pending.length > 0) return;
+		if (!this.failed && (this.flushing || this.pending.length > 0)) return;
 
 		const waiters = this.drainWaiters;
 		this.drainWaiters = [];
@@ -139,7 +178,7 @@ export class CoalescingStream extends Writable {
 
 	/** Ends the target once nothing is pending and no write is in flight. */
 	private finishTarget(): void {
-		if (!this.finalCallback || this.flushing) return;
+		if (!this.finalCallback || this.flushing || this.failed) return;
 
 		const callback = this.finalCallback;
 		this.finalCallback = undefined;

@@ -269,7 +269,6 @@ export class FFProbeBuilder {
 				throw new DomainError("internal", `FFprobe execution failed: ${message}`, {
 					cause: error,
 					code: "ffprobe_execution_failed",
-					details: error instanceof Error ? error : new Error(message),
 				});
 			}
 		};

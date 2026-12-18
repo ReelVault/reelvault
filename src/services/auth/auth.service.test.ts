@@ -13,7 +13,14 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../tests/helpers/realtime-socket.helper";
-import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../tests/helpers/rows.fixture";
+import {
+	insertPushDevices,
+	insertSessions,
+	insertUsers,
+	selectAdminAuditLogs,
+	selectPushDevices,
+	selectSessions,
+} from "../../../tests/helpers/rows.fixture";
 import { createMockPlaybackDecision } from "../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
@@ -404,6 +411,40 @@ describe("authService.login attempt throttle", () => {
 
 		systemSettingsStore.clearRuntimeValues();
 		expect(serverConfig.auth.loginAccountMaxAttempts).toBe(limit);
+	});
+});
+
+describe("authService.login security audit", () => {
+	test("records a failed password login with client metadata and without the password", async () => {
+		setEnforceTwoFactor(false);
+		stubs.push(stubMethod(betterAuthApi, "signInEmail", () => Response.json({ code: "INVALID_EMAIL_OR_PASSWORD" }, { status: 401 })));
+		const request = new Request("http://localhost:3030/v1/auth/login", {
+			method: "POST",
+			headers: {
+				"x-reelvault-client-ip": "203.0.113.9",
+				"x-request-id": "req-login-fail",
+				"user-agent": "audit-test",
+			},
+		});
+
+		await expect(authService.login({ email: "Victim@Example.com", password: "TOP-SECRET-PASSWORD" }, request)).rejects.toMatchObject({
+			category: "unauthorized",
+			code: "auth.invalid_credentials",
+		});
+		await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+
+		const rows = await selectAdminAuditLogs(db.client());
+		expect(rows).toMatchObject([
+			{
+				resourceType: "auth.login",
+				resourceId: "victim@example.com",
+				requestId: "req-login-fail",
+				ipAddress: "203.0.113.9",
+				userAgent: "audit-test",
+			},
+		]);
+		expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({ outcome: "failure", code: "auth.invalid_credentials" });
+		expect(JSON.stringify(rows)).not.toContain("TOP-SECRET-PASSWORD");
 	});
 });
 

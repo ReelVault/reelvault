@@ -8,6 +8,10 @@ import { currentLogDate } from "@/utils/logging/file-archive.utils";
 const UNSAFE_ID_REGEX = /[^a-zA-Z0-9_-]/g;
 /** Backlog bytes the diagnostic log may hold in memory before stderr lines are dropped instead. */
 const MAX_BACKLOG_BYTES = 1024 * 1024;
+/** Cap one ffmpeg operation log on disk; stderr lines past it are dropped. */
+const MAX_OPERATION_LOG_BYTES = 10 * 1024 * 1024;
+const LOG_DIRECTORY_MODE = 0o700;
+const LOG_FILE_MODE = 0o600;
 /**
  * How long stderr monitoring waits for this log to drain before resuming and
  * dropping lines until it does. Awaiting drain forever would let a stalled
@@ -27,7 +31,12 @@ function ensureLogDirectory(directory: string): void {
 	if (createdDirectories.has(directory)) return;
 
 	try {
-		fs.mkdirSync(directory, { recursive: true });
+		fs.mkdirSync(directory, { recursive: true, mode: LOG_DIRECTORY_MODE });
+		try {
+			fs.chmodSync(directory, LOG_DIRECTORY_MODE);
+		} catch {
+			// Best effort on filesystems without POSIX modes.
+		}
 		createdDirectories.add(directory);
 	} catch {
 		// Best-effort; the stream's error handler still swallows write failures.
@@ -57,6 +66,8 @@ export class FfmpegOperationLog {
 	private readonly startedAt = Date.now();
 	private finished = false;
 	private streamFailed = false;
+	private writtenBytes = 0;
+	private capped = false;
 	private drainPromise: Promise<void> | undefined;
 	private resolveDrain: (() => void) | undefined;
 
@@ -68,7 +79,7 @@ export class FfmpegOperationLog {
 		const dateStr = new Date(this.startedAt).toISOString().replace("T", "_").replaceAll(":", "-").slice(0, 19);
 		const safeOperationId = operationLogSegment(options.operationId);
 		this.filePath = join(dateDirectory, `${modePrefix}-${dateStr}_${safeOperationId}.log`);
-		this.stream = options.stream ?? fs.createWriteStream(this.filePath, { flags: "a" });
+		this.stream = options.stream ?? fs.createWriteStream(this.filePath, { flags: "a", mode: LOG_FILE_MODE });
 		this.stream.on("error", () => {
 			this.streamFailed = true;
 			this.settleDrain();
@@ -95,7 +106,7 @@ export class FfmpegOperationLog {
 	 * resumes — a diagnostic log must not stall ffmpeg indefinitely.
 	 */
 	async writeStderr(text: string): Promise<void> {
-		if (this.finished || this.streamFailed) return;
+		if (this.finished || this.streamFailed || this.capped) return;
 		if (this.drainPromise || this.stream.writableLength >= MAX_BACKLOG_BYTES) return;
 		if (this.enqueueLine(`[stderr] ${text.trimEnd()}`)) return;
 
@@ -129,6 +140,21 @@ export class FfmpegOperationLog {
 	}
 
 	private enqueueLine(line: string): boolean {
+		const bytes = Buffer.byteLength(line) + 1;
+		if (this.writtenBytes + bytes > MAX_OPERATION_LOG_BYTES) {
+			if (!this.capped) {
+				this.capped = true;
+				this.writtenBytes += bytes;
+				const marker = `[stderr][truncated after ${MAX_OPERATION_LOG_BYTES} bytes]\n`;
+
+				return this.stream.write(marker);
+			}
+
+			return true;
+		}
+
+		this.writtenBytes += bytes;
+
 		return this.stream.write(`${line}\n`);
 	}
 

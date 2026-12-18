@@ -1,7 +1,10 @@
 import { Elysia } from "elysia";
 import { unwrapRouteResponse } from "@/api/utils/http-response.utils";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
+import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
+import { resolveRequestId } from "@/utils/http/request-id.utils";
+import { currentLogContext } from "@/utils/logging/log-context.utils";
 import { createLogger, isInfoLevelEnabled, logAccessRecord } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("RequestLogger");
@@ -33,6 +36,8 @@ function extractLogMeta(context: LogContext & Partial<AuthContext>, extra?: Reco
 	const path = requestPath ?? getNormalizedPathname(request);
 	const durationMs = Math.round(performance.now() - (requestStartedAt ?? performance.now()));
 	const meta: Record<string, unknown> = { requestId, path, method, durationMs, ...extra };
+	const clientIp = getStampedClientIp(request.headers);
+	if (clientIp) meta.clientIp = clientIp;
 	if (user?.id) meta.userId = user.id;
 
 	if (profile?.id) meta.profileId = profile.id;
@@ -68,7 +73,9 @@ export function logRequestFailure(
  */
 export const requestLoggerMiddleware = new Elysia({ name: "RequestLogger" })
 	.derive({ as: "global" }, ({ request, set }) => {
-		const requestId = request.headers.get("x-request-id") ?? crypto.randomUUID();
+		const logContext = currentLogContext();
+		const requestId = logContext?.requestId ?? resolveRequestId(request.headers.get("x-request-id"));
+		if (logContext) logContext.requestId = requestId;
 		set.headers["x-request-id"] = requestId;
 
 		return {

@@ -6,6 +6,7 @@ import { hasEntry } from "@/utils/array/array.utils";
 import { isNullish, isRecord } from "@/utils/types/type.utils";
 import { CoalescingStream } from "./coalescing.stream";
 import { DailyRotatingStream } from "./daily-rotating.stream";
+import { currentLogContextMeta } from "./log-context.utils";
 import { sanitizeLogValue } from "./sanitize.utils";
 
 function formatDuration(ms: number): string {
@@ -54,7 +55,7 @@ function buildStreams(): pino.StreamEntry[] {
 			if (debugFileEnabled) {
 				const debugStream = new CoalescingStream(new DailyRotatingStream(serverConstants.paths.debugLogFile));
 				streams.push({
-					level: "debug",
+					level: env.LOG_LEVEL === "trace" ? "trace" : "debug",
 					stream: debugStream,
 				});
 				jsonSinks.push(debugStream);
@@ -67,7 +68,7 @@ function buildStreams(): pino.StreamEntry[] {
 
 		if (isDev) {
 			cachedPrettyStream ??= {
-				level: "debug",
+				level: env.LOG_LEVEL === "trace" ? "trace" : "debug",
 				stream: pino.transport({
 					target: "pino-pretty",
 					options: {
@@ -209,7 +210,9 @@ class AppLogger implements Logger {
 		const logger = this.resolve();
 		if (!logger.isLevelEnabled(level)) return;
 
-		const safeMeta = meta ? sanitizeLogValue(meta) : undefined;
+		const contextMeta = currentLogContextMeta();
+		const mergedMeta = contextMeta ? { ...contextMeta, ...meta } : meta;
+		const safeMeta = mergedMeta ? sanitizeLogValue(mergedMeta) : undefined;
 
 		const hasKeys = hasEntry(safeMeta);
 		if (hasKeys) {
@@ -238,7 +241,8 @@ class AppLogger implements Logger {
 			}
 		}
 
-		const payload: Record<string, unknown> = { ...(metaObj ? sanitizeLogValue(metaObj) : undefined) };
+		const payload: Record<string, unknown> = { ...currentLogContextMeta() };
+		if (metaObj) Object.assign(payload, sanitizeLogValue(metaObj));
 
 		if (errObj instanceof Error) {
 			payload.err = sanitizeLogValue(errObj);

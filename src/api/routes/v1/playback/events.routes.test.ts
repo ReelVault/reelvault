@@ -4,11 +4,12 @@ import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.mi
 import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { env } from "@/config/env.config";
+import { wsProtocol } from "@/modules/realtime/ws-protocol.service";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto/crypto.utils";
 import { profilePinFingerprint, signProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
-import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
+import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { eventsRoutes, isAdminRealtimeSocket } from "./events.routes";
@@ -143,4 +144,60 @@ test("a handshake naming an unlocked profile without an unlock cookie is not ref
 
 	expect(response.status).toBe(400);
 	expect(await response.text()).toBe("Expected a websocket connection");
+});
+
+interface SocketHandlers {
+	open?: (ws: unknown) => unknown;
+	message?: (ws: unknown, message: unknown) => unknown;
+}
+
+function socketHandlers(): Required<SocketHandlers> {
+	const route = eventsRoutes.routes.find((candidate) => candidate.method === "WS");
+	const hooks = (route as { hooks?: SocketHandlers } | undefined)?.hooks;
+	if (!(hooks?.open && hooks.message)) throw new Error("expected the realtime socket route handlers");
+
+	return { open: hooks.open, message: hooks.message };
+}
+
+function fakeRealtimeSocket(): { ws: unknown; closes: Array<[number, string]> } {
+	const closes: Array<[number, string]> = [];
+	const ws = {
+		raw: { readyState: 1, send: () => 1, close: () => undefined },
+		data: {
+			user: { id: "user-1", role: "user" },
+			profile: null,
+			profileLocked: false,
+			session: null,
+			apiKey: null,
+			query: {},
+		},
+		send: () => 1,
+		close: (code: number, reason: string) => {
+			closes.push([code, reason]);
+		},
+	};
+
+	return { ws, closes };
+}
+
+test("an async open failure is handled and closes the socket instead of rejecting unhandled", async () => {
+	const handlers = socketHandlers();
+	const { ws, closes } = fakeRealtimeSocket();
+	stubs.push(
+		stubMethod(wsProtocol, "onOpen", () => {
+			throw new Error("policy lookup failed");
+		}),
+	);
+
+	await expect(handlers.open(ws)).resolves.toBeUndefined();
+	expect(closes).toEqual([[1011, "Internal error"]]);
+});
+
+test("an async message failure is handled and closes the socket instead of rejecting unhandled", async () => {
+	const handlers = socketHandlers();
+	const { ws, closes } = fakeRealtimeSocket();
+	stubs.push(stubMethod(wsProtocol, "onMessage", () => Promise.reject(new Error("database unavailable"))));
+
+	await expect(handlers.message(ws, '{"type":"ping"}')).resolves.toBeUndefined();
+	expect(closes).toEqual([[1011, "Internal error"]]);
 });

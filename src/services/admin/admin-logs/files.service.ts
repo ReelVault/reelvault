@@ -128,11 +128,14 @@ export async function getLogFileDownloadContent(fileId?: string): Promise<{ file
 	const { filePath, filename } = resolveLogFilePath(fileId);
 	const realFilePath = await confinedLogRealPath(filePath, fileId);
 	try {
-		if (!(await isRegularFile(realFilePath)))
-			throw new DomainError("not_found", "Log file does not exist", { code: "admin.log_not_found" });
+		if (!(await isRegularFile(realFilePath))) {
+			throw new DomainError("not_found", `Log file not found: ${fileId ?? filename}`, { code: "logs.file_not_found" });
+		}
 
 		return { file: bunFile(realFilePath), filename };
 	} catch (error) {
+		if (error instanceof DomainError) throw error;
+
 		throw new DomainError("not_found", `Log file not found: ${fileId ?? filename}`, { cause: error, code: "logs.file_not_found" });
 	}
 }

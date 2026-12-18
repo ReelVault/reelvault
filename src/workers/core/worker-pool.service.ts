@@ -294,15 +294,14 @@ export class WorkerExecutionPoolService {
 				attempt: item.attempts,
 				maxAttempts: item.maxAttempts,
 				retryAt: runAt.toISOString(),
-				error: errorMsg,
+				error,
 			});
 			await workerJobRepository.retry(item.id, this.runnerId, runAt, errorMsg, item.claimToken ?? undefined);
 		} else {
-			this.logger.error("Worker task permanently failed", {
+			this.logger.error("Worker task permanently failed", error, {
 				workerId: item.workerId,
 				taskId: item.id,
 				attempt: item.attempts,
-				error: errorMsg,
 			});
 			const schedule: ScheduleFold = {
 				workerId: item.workerId,

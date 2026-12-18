@@ -6,6 +6,9 @@ import { env } from "@/config/env.config";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
 import { getNormalizedPathname, normalizeHttpUrl } from "@/utils/http/http.utils";
 import { getNormalizedAllowedHosts, hasAllowedHosts } from "@/utils/http/origin-trust.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+
+const logger = createLogger("HostAllowList");
 
 const BRACKETS_PATTERN = /^\[|\]$/g;
 const MISDIRECTED_STATUS = 421;
@@ -152,6 +155,18 @@ function isRequestHostAccepted(request: Request): boolean {
 	return hostName !== undefined && isHostListed(hostName);
 }
 
-export const hostAllowListMiddleware = new Elysia({ name: "HostAllowList" }).onRequest(({ request }) =>
-	isRequestHostAccepted(request) ? undefined : misdirectedResponse(request),
-);
+export const hostAllowListMiddleware = new Elysia({ name: "HostAllowList" }).onRequest(({ request }) => {
+	if (isRequestHostAccepted(request)) return;
+
+	// The request stops at onRequest, before the request logger middleware can
+	// derive its access line, so the refusal is logged here with the Host value.
+	logger.warn("Request host is not allowed", {
+		host: request.headers.get("host")?.slice(0, 255),
+		path: redactCastLinkPath(getNormalizedPathname(request)),
+		method: request.method,
+		status: MISDIRECTED_STATUS,
+		code: HOST_NOT_ALLOWED_CODE,
+	});
+
+	return misdirectedResponse(request);
+});

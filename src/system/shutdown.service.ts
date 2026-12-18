@@ -149,12 +149,12 @@ export class Shutdown {
 		process.on("SIGINT", () => onSignal("SIGINT"));
 
 		process.on("uncaughtException", (error) => {
-			logger.error("Uncaught exception", error);
+			logger.fatal("Uncaught exception", error);
 			onSignal("uncaughtException");
 		});
 
 		process.on("unhandledRejection", (reason, promise) => {
-			logger.error("Unhandled rejection", reason, { hasPromise: Boolean(promise) });
+			logger.fatal("Unhandled rejection", reason, { hasPromise: Boolean(promise) });
 		});
 	}
 
@@ -262,6 +262,9 @@ export class Shutdown {
 		// Flush before clearing the timeout: if the disk stalls, the timeout still forces the exit.
 		await flushLogs();
 		clearTimeout(this.shutdownTimeout);
-		process.exit(failedSteps === 0 ? 0 : 1);
+		// A crash is a failure even when every graceful stop step succeeds:
+		// Restart=on-failure units only restart a non-zero exit.
+		const exitCode = failedSteps === 0 && signal !== "uncaughtException" ? 0 : 1;
+		process.exit(exitCode);
 	}
 }

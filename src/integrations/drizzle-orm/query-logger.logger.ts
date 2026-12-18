@@ -12,8 +12,21 @@ const log = createLogger("QueryLogger");
 export interface QueryTraceRecord {
 	scope: QueryScope;
 	query: string;
-	params: unknown[];
+	/** Safe descriptors of the bound values (type and length only), never raw parameters. */
+	params: string[];
 	durationMs: number;
+}
+
+/** Bound values can be session tokens, password hashes or invite links; logs only ever see type + length. */
+function summarizeQueryParams(params: unknown[]): string[] {
+	return params.map((param) => {
+		if (param === null) return "null";
+		if (param === undefined) return "undefined";
+		if (typeof param === "string") return `string(${param.length})`;
+		if (param instanceof Uint8Array) return `bytes(${param.byteLength})`;
+
+		return typeof param;
+	});
 }
 
 /** Bound the in-process trace: one request can execute thousands of statements. */
@@ -83,14 +96,17 @@ export class DatabaseQueryLogger implements Logger {
 
 		if (this.traceThresholdMs !== undefined && durationMs >= this.traceThresholdMs) {
 			const scope = currentQueryScope();
-			if (traceRecords.length < TRACE_BUFFER_LIMIT) traceRecords.push({ scope, query, params, durationMs });
+			const paramSummary = summarizeQueryParams(params);
+			if (traceRecords.length < TRACE_BUFFER_LIMIT) traceRecords.push({ scope, query, params: paramSummary, durationMs });
 			if (traceFile) {
-				appendFileSync(traceFile, `${JSON.stringify({ time: Date.now(), scope, query, params, durationMs })}\n`);
+				// The benchmark trace file is raw JSON written synchronously, outside the sanitizer;
+				// only the safe parameter summary is allowed in it.
+				appendFileSync(traceFile, `${JSON.stringify({ time: Date.now(), scope, query, paramSummary, durationMs })}\n`);
 			} else {
 				log.info("SQL statement", {
 					scope,
 					query: query.slice(0, 2000),
-					params: params.length > 0 ? params : undefined,
+					paramSummary,
 					durationMs,
 				});
 			}
@@ -99,8 +115,9 @@ export class DatabaseQueryLogger implements Logger {
 		if (durationMs >= this.slowThresholdMs) {
 			this.slowQueryCount++;
 			log.warn("Slow query detected", {
+				scope: currentQueryScope(),
 				query: query.slice(0, 500),
-				params: params.length > 0 ? params : undefined,
+				paramSummary: summarizeQueryParams(params),
 				durationMs,
 				slowThresholdMs: this.slowThresholdMs,
 			});

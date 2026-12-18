@@ -11,6 +11,7 @@ import { parseDateRangeBound } from "@/utils/time/time.utils";
 export const HISTORY_EXPORT_CSV_HEADER = "title,type,year,season,episode,watchedAt,position,duration,completed,source";
 
 const CONTENT_TYPES = { csv: "text/csv; charset=utf-8", json: "application/json" } as const;
+const logger = createLogger("HistoryExportService");
 
 export interface HistoryExportOptions {
 	profileId: string;
@@ -103,13 +104,18 @@ export function createExportStream(
 
 	return new ReadableStream<Uint8Array>({
 		async pull(controller) {
-			throwIfAborted(signal);
-			if (!headerWritten) {
-				headerWritten = true;
-				if (format === "csv") controller.enqueue(encoder.encode(`${HISTORY_EXPORT_CSV_HEADER}\n`));
-				if (format === "json") controller.enqueue(encoder.encode("["));
+			try {
+				throwIfAborted(signal);
+				if (!headerWritten) {
+					headerWritten = true;
+					if (format === "csv") controller.enqueue(encoder.encode(`${HISTORY_EXPORT_CSV_HEADER}\n`));
+					if (format === "json") controller.enqueue(encoder.encode("["));
+				}
+				await nextBatch(controller);
+			} catch (error) {
+				if (!signal?.aborted) logger.error("History export stream failed", error, { format });
+				throw error;
 			}
-			await nextBatch(controller);
 		},
 		async cancel() {
 			await iterator.return?.();
@@ -141,7 +147,7 @@ export function createExportStream(
 
 export const historyExportService: SafeExecuteContext & { createExport: (options: HistoryExportOptions) => Promise<HistoryExport> } = {
 	serviceName: "HistoryExportService",
-	logger: createLogger("HistoryExportService"),
+	logger,
 
 	async createExport(options) {
 		return await runSafely(historyExportService, "createExport", async () => {

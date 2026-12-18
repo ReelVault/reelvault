@@ -17,8 +17,8 @@ const ALLOWANCES: Record<string, { count: number; reason: string }> = {
 	"api/middleware/http/request-dedup.middleware.ts": { count: 2, reason: "caught dedup-sweep and wait-timeout signals" },
 	// Import-time invariant on statically authored setting definitions; not a runtime operation.
 	"config/system-settings.utils.ts": { count: 1, reason: "import-time settings-definition invariant" },
-	// Abort fallbacks and the `details` of an already-coded ffprobe DomainError.
-	"integrations/ffprobe/ffprobe.builder.ts": { count: 2, reason: "abort fallback and log-only details" },
+	// Abort fallback when the caller's signal carries no reason.
+	"integrations/ffprobe/ffprobe.builder.ts": { count: 1, reason: "abort fallback when the signal carries no reason" },
 	// Log arguments: extraction returns null and the caller serves no subtitle.
 	"modules/subtitles/extract/subtitle-extractor.service.ts": { count: 1, reason: "logger argument, not thrown" },
 	// Abort fallback when the linked signal carries no reason.

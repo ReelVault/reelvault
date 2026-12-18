@@ -62,6 +62,17 @@ test("records statements with their async scope when tracing is enabled", () => 
 	]);
 });
 
+test("trace records carry only parameter type and length, never the bound value", () => {
+	const traced = new DatabaseQueryLogger({ enabled: false, traceThresholdMs: 0 });
+	drainQueryTrace();
+
+	traced.recordQuery("SELECT * FROM sessions WHERE token = ?", ["secret-token"], 2);
+
+	const [record] = drainQueryTrace();
+	expect(record?.params).toEqual(["string(12)"]);
+	expect(JSON.stringify(record)).not.toContain("secret-token");
+});
+
 test("resetStats clears counters", () => {
 	logger.logQuery("SELECT 1", []);
 	logger.logQuery("SELECT 2", []);

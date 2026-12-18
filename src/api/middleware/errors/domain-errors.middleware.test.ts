@@ -358,6 +358,26 @@ test("a problem document never carries the diagnostic message, a path or a query
 	expect(body).toContain('"instance":"/leak"');
 });
 
+test("an error while handling an error still answers the problem envelope", async () => {
+	const hostile = new Error("hostile error");
+	Object.defineProperty(hostile, "code", { value: "UNKNOWN", enumerable: true });
+	Object.defineProperty(hostile, "cause", {
+		enumerable: true,
+		get(): never {
+			throw new Error("getter exploded");
+		},
+	});
+	const app = new Elysia().use(domainErrorsMiddleware).get("/hostile", () => {
+		throw hostile;
+	});
+
+	const res = await app.handle(new Request("http://localhost/hostile"));
+
+	expect(res.status).toBe(500);
+	expect(res.headers.get("content-type")).toBe("application/problem+json");
+	expect(await res.json()).toMatchObject({ statusCode: 500, code: "internal" });
+});
+
 test("the problem document carries the propagated request id", async () => {
 	const app = new Elysia()
 		.use(requestLoggerMiddleware)

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFile, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rename, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
@@ -71,6 +71,21 @@ describe("AdminService getLogs tail cache", () => {
 		const afterRotation = await adminLogsService.getLogs({ fileId: "reelvault.log", limit: 5 });
 		expect(afterRotation.data).toHaveLength(1);
 		expect(afterRotation.data[0]).toMatchObject({ msg: "fresh-after-rotation" });
+	});
+
+	test("shows only the new file after a rename rotation replaces a larger file", async () => {
+		await adminLogsService.getLogs({ fileId: "reelvault.log", limit: 5 });
+
+		const archiveDir = join(testLogsDir, "2026-12-18");
+		await createDirectory(archiveDir);
+		await rename(logPath, join(archiveDir, "reelvault.log"));
+		// The replacement is larger than the old file, so a size-only check would read from the old offset.
+		await writeFile(logPath, Array.from({ length: 40 }, (_, index) => jsonLine(`rotated-${index}`)).join(""));
+
+		const afterRotation = await adminLogsService.getLogs({ fileId: "reelvault.log", limit: 40 });
+		expect(afterRotation.data).toHaveLength(40);
+		expect(afterRotation.data[0]).toMatchObject({ msg: "rotated-39" });
+		expect(afterRotation.data.at(-1)).toMatchObject({ msg: "rotated-0" });
 	});
 
 	test("filters by level and search", async () => {
@@ -211,7 +226,7 @@ describe("AdminService getLogs lines parsed per query", () => {
 	test("the cached tail retains raw lines only", async () => {
 		const tail = await readLogTailLines("reelvault.log");
 
-		expect(Object.keys(tail).toSorted()).toEqual(["carry", "lines", "readOffset"]);
+		expect(Object.keys(tail).toSorted()).toEqual(["carry", "fileId", "lines", "readOffset"]);
 		expect(tail.lines).toEqual([
 			'{"level":30,"time":"2026-10-01T10:00:00.000Z","module":"Test","msg":"alpha info"}',
 			'{"level":50,"time":"2026-10-01T10:01:00.000Z","module":"Test","msg":"ERROR Ünïcödé boom"}',
@@ -312,8 +327,8 @@ describe("AdminService getLogs newest-lines walk", () => {
 
 describe("log tail cache weight and budget", () => {
 	test("weighs a tail window by its retained lines plus carry", () => {
-		expect(weighLogTailEntry({ lines: ["abc", "de"], readOffset: 9, carry: "x" })).toBe(364);
-		expect(weighLogTailEntry({ lines: [], readOffset: 0, carry: "" })).toBe(256);
+		expect(weighLogTailEntry({ lines: ["abc", "de"], readOffset: 9, fileId: "1:2:3", carry: "x" })).toBe(364);
+		expect(weighLogTailEntry({ lines: [], readOffset: 0, fileId: "", carry: "" })).toBe(256);
 	});
 
 	test("sizes the log-tail byte budget from installed RAM", () => {

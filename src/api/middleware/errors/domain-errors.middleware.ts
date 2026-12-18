@@ -7,7 +7,11 @@ import { problemDetails } from "@/api/utils/problem-details.utils";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
 import { DomainError, type DomainErrorCategory, definedParams } from "@/utils/errors/domain.errors";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
+import { currentLogContext } from "@/utils/logging/log-context.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
+
+const logger = createLogger("DomainErrors");
 
 const statusByCategory: Record<DomainErrorCategory, number> = {
 	validation: 400,
@@ -169,67 +173,108 @@ function errorResponse(options: ErrorResponseOptions): ApiErrorResponse {
 	return response;
 }
 
-export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onError({ as: "global" }, ({ error, set, request, ...ctx }) => {
-	const requestId = "requestId" in ctx && typeof ctx.requestId === "string" ? ctx.requestId : undefined;
-	// The problem `instance` is echoed back to the client and kept in logs, so a cast link in the path is redacted here too.
-	const instance = redactCastLinkPath(getNormalizedPathname(request));
-	const logContext = { ...ctx, request, set };
+/**
+ * Elysia runs every global `mapResponse` hook over an error response returned
+ * from `onError`; returning `undefined` from those hooks drops a plain-object
+ * body. A `Response` carries its body through the hook chain intact, so the
+ * problem envelope is always serialized into one here.
+ */
+function problemResponse(body: ApiErrorResponse): Response {
+	return new Response(JSON.stringify(body), {
+		status: body.statusCode ?? 500,
+		headers: { "content-type": "application/problem+json" },
+	});
+}
 
-	// The body stays JSON-serialisable for existing clients; only the media type
-	// declares the RFC 9457 semantics of the added members.
-	set.headers["content-type"] = "application/problem+json";
+function fallbackProblemResponse(): Response {
+	const body: ApiErrorResponse = {
+		type: "about:blank",
+		title: "Internal Server Error",
+		status: 500,
+		detail: "An unexpected error occurred.",
+		instance: "",
+		statusCode: 500,
+		code: "internal",
+	};
 
-	// A disconnected client gets an answer, not a server-failure log: the route
-	// was cancelled, so whatever error surfaced is not evidence of a bug.
-	if (request.signal.aborted) {
-		set.status = 499;
+	return problemResponse(body);
+}
 
-		return errorResponse({ status: 499, code: "client.closed_request", requestId, instance, request, set });
+export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onError({ as: "global" }, (context) => {
+	const { set, request } = context;
+	const requestError = context.error;
+	try {
+		const requestId = "requestId" in context && typeof context.requestId === "string" ? context.requestId : currentLogContext()?.requestId;
+		// The problem `instance` is echoed back to the client and kept in logs, so a cast link in the path is redacted here too.
+		const instance = redactCastLinkPath(getNormalizedPathname(request));
+		const logContext = context;
+		if (requestId && !set.headers["x-request-id"]) set.headers["x-request-id"] = requestId;
+
+		// The body stays JSON-serialisable for existing clients; only the media type
+		// declares the RFC 9457 semantics of the added members.
+		set.headers["content-type"] = "application/problem+json";
+
+		// A disconnected client gets an answer, not a server-failure log: the route
+		// was cancelled, so whatever error surfaced is not evidence of a bug.
+		if (request.signal.aborted) {
+			set.status = 499;
+
+			return problemResponse(errorResponse({ status: 499, code: "client.closed_request", requestId, instance, request, set }));
+		}
+
+		if (requestError instanceof DomainError) {
+			const status = statusByCategory[requestError.category];
+			set.status = status;
+
+			const params = definedParams(requestError.params);
+
+			// Standard back-off hint: HTTP clients (and proxies) honour the header, not the JSON params.
+			const retryAfter = params?.retryAfterSeconds;
+			if (status === 429 && typeof retryAfter === "number" && retryAfter > 0) set.headers["retry-after"] = String(Math.ceil(retryAfter));
+
+			// DomainError guarantees a catalogued code (constructor guard), so nothing
+			// is rewritten here: the category is only the default when no code was given.
+			const code = requestError.code;
+
+			logRequestFailure(logContext, { status, code, error: requestError });
+
+			return problemResponse(errorResponse({ status, code, requestId, instance, params, details: requestError.details, request, set }));
+		}
+
+		const mapped = mapElysiaError(requestError);
+		if (mapped) {
+			set.status = mapped.status;
+
+			logRequestFailure(logContext, { status: mapped.status, code: mapped.code, error: requestError });
+
+			return problemResponse(
+				errorResponse({
+					status: mapped.status,
+					code: mapped.code,
+					requestId,
+					instance,
+					details: mapped.details,
+					errors: mapped.errors,
+					request,
+					set,
+				}),
+			);
+		}
+
+		// Last resort: a non-domain, non-Elysia error (typically a bug inside a
+		// plugin route handler) still gets the standard envelope instead of Elysia's
+		// plain-text 500.
+		set.status = 500;
+
+		logRequestFailure(logContext, { status: 500, code: "internal", error: requestError });
+
+		return problemResponse(errorResponse({ status: 500, code: "internal", requestId, instance, request, set }));
+	} catch (error) {
+		// A throwing error handler must still answer the standard envelope rather
+		// than letting Elysia fall back to a plain-text 500.
+		logger.error("Error handler failed", error);
+		set.status = 500;
+
+		return fallbackProblemResponse();
 	}
-
-	if (error instanceof DomainError) {
-		const status = statusByCategory[error.category];
-		set.status = status;
-
-		const params = definedParams(error.params);
-
-		// Standard back-off hint: HTTP clients (and proxies) honour the header, not the JSON params.
-		const retryAfter = params?.retryAfterSeconds;
-		if (status === 429 && typeof retryAfter === "number" && retryAfter > 0) set.headers["retry-after"] = String(Math.ceil(retryAfter));
-
-		// DomainError guarantees a catalogued code (constructor guard), so nothing
-		// is rewritten here: the category is only the default when no code was given.
-		const code = error.code;
-
-		logRequestFailure(logContext, { status, code, error });
-
-		return errorResponse({ status, code, requestId, instance, params, details: error.details, request, set });
-	}
-
-	const mapped = mapElysiaError(error);
-	if (mapped) {
-		set.status = mapped.status;
-
-		logRequestFailure(logContext, { status: mapped.status, code: mapped.code, error });
-
-		return errorResponse({
-			status: mapped.status,
-			code: mapped.code,
-			requestId,
-			instance,
-			details: mapped.details,
-			errors: mapped.errors,
-			request,
-			set,
-		});
-	}
-
-	// Last resort: a non-domain, non-Elysia error (typically a bug inside a
-	// plugin route handler) still gets the standard envelope instead of Elysia's
-	// plain-text 500.
-	set.status = 500;
-
-	logRequestFailure(logContext, { status: 500, code: "internal", error });
-
-	return errorResponse({ status: 500, code: "internal", requestId, instance, request, set });
 });

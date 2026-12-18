@@ -17,6 +17,8 @@ import { isCastStreamPath } from "@/api/utils/route-classification.utils";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
+import { resolveRequestId } from "@/utils/http/request-id.utils";
+import { runWithLogContext } from "@/utils/logging/log-context.utils";
 import { apiRouter } from "./routes/api.routes";
 import { createLegacyApiRoutes } from "./routes/compat/api-1-6.routes";
 import { metricsRoutes } from "./routes/metrics.routes";
@@ -32,6 +34,63 @@ interface HttpListenOptions {
 
 /** A Bun route handler that may defer to the Elysia fetch handler (a maybe-promise). */
 type FallbackRouteHandler = (request: Request) => Response | Promise<Response> | undefined;
+
+const LOG_CONTEXT_FETCH = Symbol("reelvault.logContextFetch");
+
+type FetchHandler = (request: Request) => Response | Promise<Response>;
+interface FetchHost {
+	fetch: FetchHandler;
+}
+interface CompilableFetchHost extends FetchHost {
+	compile: () => unknown;
+}
+
+/** Wraps Elysia's fetch handler so every request carries a validated request id through async work. */
+function installLogContextFetch(app: FetchHost): void {
+	const current = app.fetch;
+	if (Reflect.get(current, LOG_CONTEXT_FETCH) === true) return;
+
+	const wrapped: FetchHandler = (request) =>
+		runWithLogContext({ requestId: resolveRequestId(request.headers.get("x-request-id")) }, () => current(request));
+	Object.defineProperty(wrapped, LOG_CONTEXT_FETCH, { value: true });
+	Object.defineProperty(app, "fetch", { value: wrapped, configurable: true, writable: true });
+}
+
+/** Elysia recompiles its fetch handler in `compile()` (called by `listen`); rewrap it after every compile. */
+function keepLogContextAcrossCompile(app: CompilableFetchHost): void {
+	const compile = app.compile.bind(app);
+	Object.defineProperty(app, "compile", {
+		value: () => {
+			const compiled = compile();
+			installLogContextFetch(app);
+
+			return compiled;
+		},
+		configurable: true,
+		writable: true,
+	});
+	installLogContextFetch(app);
+}
+
+/** Boot-enumerated Bun static routes for the web dist, falling back to Elysia when the root changes. */
+function webStaticServerRoutes(
+	fallbackFetch: FetchHandler,
+): Record<string, { GET: FallbackRouteHandler; HEAD: FallbackRouteHandler }> | undefined {
+	const webDistRoot = resolveWebDistRoot();
+	if (!webDistRoot) return undefined;
+
+	const enumerated = buildWebStaticRoutes(webDistRoot);
+	const wrapped: Record<string, { GET: FallbackRouteHandler; HEAD: FallbackRouteHandler }> = {};
+	for (const [routePath, route] of Object.entries(enumerated)) {
+		const withFallback =
+			(handler: WebStaticRouteHandler): FallbackRouteHandler =>
+			(request) =>
+				handler(request) ?? fallbackFetch(request);
+		wrapped[routePath] = { GET: withFallback(route.GET), HEAD: withFallback(route.HEAD) };
+	}
+
+	return Object.keys(wrapped).length > 0 ? wrapped : undefined;
+}
 
 /** What the composition root does with the server: start it and stop it, and tests send it requests. */
 export interface HttpApp {
@@ -81,11 +140,13 @@ export function createHttpApp(): HttpApp {
 					"x-registration-invite",
 					"x-api-key",
 					"x-client-shell",
+					"x-request-id",
 				],
 				// Browser clients need explicit access to these non-simple response headers.
 				exposeHeaders: [
 					"ETag",
 					"Retry-After",
+					"X-Request-Id",
 					"X-RateLimit-Limit",
 					"X-RateLimit-Remaining",
 					"X-RateLimit-Reset",
@@ -114,26 +175,17 @@ export function createHttpApp(): HttpApp {
 		// shadowing /v1 or /openapi (API paths yield to keep the JSON 404 envelope).
 		.use(webStaticPlugin);
 
+	// Carry the validated request id (and, after auth, the caller ids) through the
+	// whole async request so service and query logs correlate with the access line.
+	keepLogContextAcrossCompile(app);
+
 	return {
 		listen: (options, callback) => {
-			// Boot-enumerated Bun static routes for the web dist: Elysia merges
-			// `serve.routes` into its Bun.serve call ahead of the fetch handler, so
-			// enumerated assets skip the middleware stack and the wildcard's
-			// per-request stats. A handler that yields (web root changed since
-			// enumeration) is wrapped back to app.fetch, which re-stats.
-			const webDistRoot = resolveWebDistRoot();
-			if (webDistRoot) {
-				const enumerated = buildWebStaticRoutes(webDistRoot);
-				const wrapped: Record<string, { GET: FallbackRouteHandler; HEAD: FallbackRouteHandler }> = {};
-				for (const [routePath, route] of Object.entries(enumerated)) {
-					const withFallback =
-						(handler: WebStaticRouteHandler): FallbackRouteHandler =>
-						(request) =>
-							handler(request) ?? app.fetch(request);
-					wrapped[routePath] = { GET: withFallback(route.GET), HEAD: withFallback(route.HEAD) };
-				}
-				if (Object.keys(wrapped).length > 0) app.config.serve = { routes: wrapped };
-			}
+			// Elysia merges `serve.routes` into Bun.serve ahead of the fetch handler,
+			// so boot-enumerated assets skip the middleware stack; a changed web root
+			// falls back to app.fetch, which re-stats.
+			const routes = webStaticServerRoutes((request) => app.fetch(request));
+			if (routes) app.config.serve = { routes };
 
 			// Prime the spec synchronously at boot (direct handler call, no
 			// synthetic request); failure is logged by the primer and the

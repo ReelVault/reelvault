@@ -37,3 +37,10 @@ exit /b %ERRORLEVEL%
 rem Optional Bun runtime flags — set APP_BUN_FLAGS=--smol in settings.cmd on
 rem small-RAM Windows hosts to shrink the JavaScript heap.
 "%HERE%\bun\bun.exe" %APP_BUN_FLAGS% run "%HERE%\server\src\index.ts"
+set "REELVAULT_EXIT=%ERRORLEVEL%"
+if not "%REELVAULT_EXIT%"=="0" (
+  echo.
+  echo ReelVault exited with code %REELVAULT_EXIT%. Check the logs under "%ROOT_DIR%\logs".
+  pause
+)
+exit /b %REELVAULT_EXIT%

@@ -1,15 +1,17 @@
-import { afterEach, describe, expect, it, test } from "bun:test";
+import { afterEach, describe, expect, it, spyOn, test } from "bun:test";
 import { once } from "node:events";
-import { mkdtemp, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { readFile } from "@/utils/filesystem/file.utils";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { CoalescingStream } from "./coalescing.stream";
 import { DailyRotatingStream } from "./daily-rotating.stream";
-import { formatAccessLine, logAccessRecord } from "./logger.utils";
+import { runWithLogContext, updateLogContextIdentity } from "./log-context.utils";
+import { createLogger, currentLogLevel, formatAccessLine, logAccessRecord, setLogLevel } from "./logger.utils";
 import { sanitizeLogValue } from "./sanitize.utils";
 
 const temporaryDirectories: string[] = [];
@@ -103,6 +105,23 @@ describe("DailyRotatingStream", () => {
 		await once(stream, "finish");
 
 		expect(await readFile(activePath, "utf8")).toBe(lines.join(""));
+	});
+
+	it("rotates an oversized active file into the archive folder and keeps restrictive permissions", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-log-"));
+		temporaryDirectories.push(directory);
+		const activePath = join(directory, "reelvault.log");
+		const stream = new DailyRotatingStream(activePath, () => "2030-01-01", 16);
+
+		await write(stream, "12345678\n");
+		await write(stream, "abcdefgh\n");
+		stream.end();
+		await once(stream, "finish");
+
+		expect(await readFile(join(directory, "2030-01-01", "reelvault.log"), "utf8")).toBe("12345678\n");
+		expect(await readFile(activePath, "utf8")).toBe("abcdefgh\n");
+		expect((await stat(activePath)).mode & 0o777).toBe(0o600);
+		expect((await stat(directory)).mode & 0o777).toBe(0o700);
 	});
 });
 
@@ -259,6 +278,64 @@ test("sanitizeLogValue redacts an Error cause chain", () => {
 		},
 	});
 	expect(safe.stack).toBe(outer.stack);
+});
+
+test("sanitizeLogValue strips bound parameter values from a Drizzle query error", () => {
+	const error = new Error("Failed query: select * from sessions where token = ?\nparams: super-secret-session-token");
+	error.name = "DrizzleQueryError";
+
+	const safe = sanitizeLogValue(error) as { message?: string };
+	const serialized = JSON.stringify(safe);
+
+	expect(serialized).not.toContain("super-secret-session-token");
+	expect(safe.message).toBe("Failed query: select * from sessions where token = ? (params redacted)");
+});
+
+test("sanitizeLogValue keeps a DomainError code and sanitized params", () => {
+	const error = new DomainError("validation", "Invalid input", {
+		code: "validation.invalid_request",
+		params: { field: "email", token: "secret-token-value" },
+	});
+
+	expect(sanitizeLogValue(error)).toMatchObject({
+		code: "validation.invalid_request",
+		category: "validation",
+		params: { field: "email", token: "[REDACTED]" },
+	});
+});
+
+test("a service log inside a request context carries requestId, userId and profileId", () => {
+	const previousLevel = currentLogLevel();
+	setLogLevel("info");
+	const chunks: string[] = [];
+	const stdout = spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+		chunks.push(chunk.toString());
+
+		return true;
+	});
+	try {
+		runWithLogContext({ requestId: "req-context-1" }, () => {
+			updateLogContextIdentity({ userId: "user-1", profileId: "profile-1" });
+			createLogger("Probe").info("context probe", { extra: 1 });
+		});
+	} finally {
+		stdout.mockRestore();
+		setLogLevel(previousLevel);
+	}
+
+	const line = chunks
+		.join("")
+		.split("\n")
+		.find((candidate) => candidate.includes('"msg":"context probe"'));
+	expect(line).toBeDefined();
+	expect(JSON.parse(line ?? "{}")).toMatchObject({
+		module: "Probe",
+		msg: "context probe",
+		requestId: "req-context-1",
+		userId: "user-1",
+		profileId: "profile-1",
+		extra: 1,
+	});
 });
 
 test("sanitizeLogValue marks cycles when redacting", () => {

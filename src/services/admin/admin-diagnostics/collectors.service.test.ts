@@ -15,6 +15,7 @@ function mockSources(): { readCount: () => number } {
 	const tail: LogTailEntry = {
 		lines,
 		readOffset: 100,
+		fileId: "1:2:3",
 		carry: "",
 	};
 	let reads = 0;

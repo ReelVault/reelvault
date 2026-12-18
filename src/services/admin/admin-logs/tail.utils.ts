@@ -63,6 +63,10 @@ const logTailReadsInFlight = new Map<string, Promise<LogTailEntry>>();
  * Serves the log tail from the cache when only bytes were appended since the last read: only the new bytes are
  * split into lines. A rotated, truncated or over-cap entry is rebuilt from the tail window.
  */
+function logFileIdentity(stats: { dev: number; ino: number; birthtimeMs: number }): string {
+	return `${stats.dev}:${stats.ino}:${stats.birthtimeMs}`;
+}
+
 export async function readLogTailLines(fileId?: string): Promise<LogTailEntry> {
 	const { filePath } = resolveLogFilePath(fileId);
 	const inFlight = logTailReadsInFlight.get(filePath);
@@ -80,9 +84,10 @@ export async function readLogTailLines(fileId?: string): Promise<LogTailEntry> {
 async function readLogTailLinesUncoalesced(fileId: string | undefined, filePath: string): Promise<LogTailEntry> {
 	try {
 		const stats = await statWithTimeout(filePath);
+		const identity = logFileIdentity(stats);
 		const cached = logTailCache.get(filePath);
 
-		if (cached && stats.size >= cached.readOffset && cached.lines.length < LOG_TAIL_LINE_CAP) {
+		if (cached?.fileId === identity && stats.size >= cached.readOffset && cached.lines.length < LOG_TAIL_LINE_CAP) {
 			if (stats.size > cached.readOffset) {
 				const appended = await bunFile(filePath).slice(cached.readOffset, stats.size).text();
 				appendTailLines(cached, appended);
@@ -102,7 +107,7 @@ async function readLogTailLinesUncoalesced(fileId: string | undefined, filePath:
 	} catch (error) {
 		// A log file that does not exist yet (fresh install, after a purge) is an empty log,
 		// not a failure: the dashboard reads logs alongside everything else.
-		if (isMissingFile(error)) return { lines: [], readOffset: 0, carry: "" };
+		if (isMissingFile(error)) return { lines: [], readOffset: 0, fileId: "", carry: "" };
 		if (error instanceof DomainError && error.category === "not_found") throw error;
 
 		adminLogsLog.logger.error("Failed to read log file tail", error, { fileId, filePath });
@@ -141,11 +146,13 @@ async function readLogTailWindow(fileId?: string): Promise<LogTailEntry> {
 	// When reading a byte-slice tail, the first line may be cut mid-write — skip it.
 	if (truncated && lines.length > 0) lines.shift();
 
+	const stats = await statWithTimeout(filePath);
 	const entry: LogTailEntry = {
 		lines: [],
 		// The window ends at the CURRENT size — otherwise the next read would
 		// treat the whole pre-window file as "appended" and re-read it.
-		readOffset: (await statWithTimeout(filePath)).size,
+		readOffset: stats.size,
+		fileId: logFileIdentity(stats),
 		carry: "",
 	};
 	appendTailLines(entry, lines.join("\n"));

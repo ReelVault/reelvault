@@ -1,10 +1,12 @@
 import type { User } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { isPublicGetRequest } from "@/api/utils/route-classification.utils";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { type ResolvedSession, sessionResolver } from "@/services/auth/sessions/session-resolver.service";
 import { resolvePolicyById } from "@/services/users/profiles/profile-policy.service";
 import { assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
+import { updateLogContextIdentity } from "@/utils/logging/log-context.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { extractAuthCookiesForRequest } from "./auth-cookies.utils";
 import { assertAuthRequestOrigin, assertPresentOriginAllowed } from "./auth-origin.guard";
@@ -23,6 +25,7 @@ const compatDispatchSessions = new WeakMap<Request, ResolvedSession>();
 
 function rememberResolvedSession(request: Request, resolved: ResolvedSession): ResolvedSession {
 	resolvedSessions.set(request, resolved);
+	updateLogContextIdentity({ userId: resolved.user?.id, profileId: resolved.profile?.id });
 
 	return resolved;
 }
@@ -107,11 +110,29 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 			},
 		}),
 		adminOnly: (required: boolean) => ({
-			async beforeHandle({ user, profile, profileLocked, apiKey }) {
+			async beforeHandle({ user, profile, profileLocked, apiKey, request }) {
 				if (!required) return;
 
-				requireAdmin(user, apiKey);
-				await requireUnlockedAdminProfile(profile, profileLocked);
+				try {
+					requireAdmin(user, apiKey);
+					await requireUnlockedAdminProfile(profile, profileLocked);
+				} catch (error) {
+					// An authenticated caller refused admin access leaves a security trail;
+					// an anonymous 401 probe does not (it would let anyone flood the audit log).
+					if (user && error instanceof DomainError) {
+						recordAuditSafe(
+							{
+								action: "create",
+								resourceType: "auth.admin_access",
+								resourceId: user.id,
+								after: { outcome: "denied", code: error.code },
+								context: { actorUserId: user.id, headers: request.headers },
+							},
+							logger,
+						);
+					}
+					throw error;
+				}
 			},
 		}),
 		/** A profile is required unless every profile of the account is open, so a restricted profile cannot be skipped by omitting it. */

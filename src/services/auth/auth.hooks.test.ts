@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { insertSessions, insertUsers, selectSessions } from "../../../tests/helpers/rows.fixture";
+import { insertSessions, insertUsers, selectAdminAuditLogs, selectSessions } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { afterSessionLogin, beforeSessionLogin } from "./auth.hooks";
 
 const db = useTestDatabase();
@@ -31,6 +32,29 @@ test("a session created without client metadata is backfilled from the request h
 	const row = (await selectSessions(db.client())).find((session) => session.id === "session-1");
 	expect(row?.ipAddress).toBe("203.0.113.9");
 	expect(row?.userAgent).toBe("ReelVault TV");
+});
+
+test("records a successful password login in the audit log", async () => {
+	await insertUsers(db.client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+
+	await afterSessionLogin({
+		userId: "user-1",
+		path: "/sign-in/email",
+		headers: new Headers({ "x-reelvault-client-ip": "203.0.113.8", "x-request-id": "req-login" }),
+	});
+
+	await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+	const rows = await selectAdminAuditLogs(db.client());
+	expect(rows).toMatchObject([
+		{
+			resourceType: "auth.login",
+			resourceId: "user-1",
+			actorUserId: "user-1",
+			requestId: "req-login",
+			ipAddress: "203.0.113.8",
+		},
+	]);
+	expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({ outcome: "success", method: "password" });
 });
 
 test("refuses a session for an account without TOTP while two-factor enforcement covers it", async () => {

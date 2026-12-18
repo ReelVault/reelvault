@@ -6,6 +6,7 @@ import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { normalizeAcceptEncoding } from "@/utils/http/compression.utils";
 import { requestIdentityKey } from "@/utils/http/http.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { responseStatus } from "./request-logger.middleware";
 
 // Benchmark honesty escape hatch: with dedup disabled every request does its
@@ -87,8 +88,35 @@ function sweepStaleEntries(): void {
 	}
 }
 
+/**
+ * A shared error response keeps the leader's request id in its body. The
+ * follower's own id must appear there instead, or support has an id that does
+ * not match the follower's access/error log line.
+ */
+async function withFollowerRequestId(response: Response, requestId: string | undefined): Promise<Response> {
+	if (!requestId || response.status < 400) return response;
+	if (!(response.headers.get("content-type") ?? "").toLowerCase().includes("json")) return response;
+
+	let payload: unknown;
+	try {
+		payload = JSON.parse(await response.clone().text());
+	} catch {
+		return response;
+	}
+	if (!isRecord(payload) || typeof payload.requestId !== "string" || payload.requestId === requestId) return response;
+
+	const headers = new Headers(response.headers);
+	headers.delete("content-length");
+
+	return new Response(JSON.stringify({ ...payload, requestId }), {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+	});
+}
+
 /** Undefined means the leader disappeared: the caller must run its own handler. */
-async function waitForLeader(entry: InflightEntry): Promise<Response | undefined> {
+async function waitForLeader(entry: InflightEntry, requestId: string | undefined): Promise<Response | undefined> {
 	try {
 		const response = await new Promise<Response>((resolve, reject) => {
 			const timer = setTimeout(() => reject(new Error("Dedup wait timeout")), serverConfig.requestDedup.waitTimeoutMs);
@@ -116,7 +144,7 @@ async function waitForLeader(entry: InflightEntry): Promise<Response | undefined
 			});
 		});
 
-		return response;
+		return await withFollowerRequestId(response, requestId);
 	} catch {
 		return undefined;
 	}
@@ -215,7 +243,7 @@ function settleEntry(entry: InflightEntry): void {
 export const requestDedupMiddleware = new Elysia({ name: "RequestDedup" })
 	.macro({
 		deduplicate: () => ({
-			beforeHandle(context: { request: Request }): Promise<Response | undefined> | undefined {
+			beforeHandle(context: { request: Request; requestId?: string | undefined }): Promise<Response | undefined> | undefined {
 				if (dedupDisabledByEnv || !serverConfig.requestDedup.enabled) return undefined;
 
 				if (!(context.request.method === "GET" || context.request.method === "HEAD")) return undefined;
@@ -235,7 +263,7 @@ export const requestDedupMiddleware = new Elysia({ name: "RequestDedup" })
 				const existing = inflight.get(key);
 				// Followers must not depend on the leader's cleanup running: cap the
 				// wait and execute normally when the leader disappears (or is stuck).
-				if (existing && !isStale(existing, Date.now())) return waitForLeader(existing);
+				if (existing && !isStale(existing, Date.now())) return waitForLeader(existing, context.requestId);
 
 				if (existing) evictEntry(existing);
 				const entry: InflightEntry = { key, settled: false, createdAt: Date.now(), status: 200, waiters: [] };

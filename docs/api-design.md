@@ -52,7 +52,7 @@ Sources: Zalando RESTful API Guidelines, Google API Improvement Proposals (AIP-1
 
 ## Errors and status codes
 
-RFC 9457 `application/problem+json` everywhere. `400` validation, `401` no session, `403` not allowed (or `404` when `403` would reveal that the resource exists), `404`, `409` state conflict, `412` for `If-Match`, `429` with `Retry-After`. `422` is not used. Creation answers `201` with `Location`. No content answers `204`. **A missing resource is `404`, never `200` with `null`.**
+RFC 9457 `application/problem+json` everywhere. `400` validation, `401` no session, `403` not allowed (or `404` when `403` would reveal that the resource exists), `404` (also for an unsupported method; `405` is not used), `409` state conflict, `429` with `Retry-After`. Elysia validation errors are mapped to `400`, so `422` is never emitted. Creation answers `201` with `Location`. No content answers `204`. **A missing resource is `404`, never `200` with `null`.**
 
 ## Versioning
 

@@ -50,7 +50,7 @@ function stubExit() {
  * until afterEach releases it behind a fast flush, so the global deadline timer
  * always clears before the exit stub is restored.
  */
-function startCapturedSignalShutdown(events: string[], flush: () => Promise<void>) {
+function startCapturedSignalShutdown(events: string[], flush: () => Promise<void>, expectedExitCode = 0) {
 	flushBehavior = flush;
 	let stepEntered = false;
 	let releaseStep: () => void = () => undefined;
@@ -73,9 +73,9 @@ function startCapturedSignalShutdown(events: string[], flush: () => Promise<void
 		events.push(`exit:${code ?? 0}`);
 	});
 	activeStubs.push(exit);
-	const handlers = new Map<string, () => void>();
+	const handlers = new Map<string, (...args: unknown[]) => void>();
 	activeStubs.push(
-		stubMethod(process, "on", (event: string, handler: () => void) => {
+		stubMethod(process, "on", (event: string, handler: (...args: unknown[]) => void) => {
 			handlers.set(event, handler);
 
 			return process;
@@ -85,12 +85,17 @@ function startCapturedSignalShutdown(events: string[], flush: () => Promise<void
 	activeCleanups.push(async () => {
 		flushBehavior = async () => undefined;
 		releaseStep();
-		await waitUntil(() => events.includes("exit:0"));
+		await waitUntil(
+			() => events.includes(`exit:${expectedExitCode}`) || !(shutdown.inProgress || events.some((event) => event.startsWith("exit:"))),
+		);
 	});
 
 	return {
 		exit,
 		signal: (name: "SIGTERM" | "SIGINT") => handlers.get(name)?.(),
+		uncaughtException: (error: Error) => handlers.get("uncaughtException")?.(error),
+		unhandledRejection: (reason: unknown, promise: Promise<unknown>) => handlers.get("unhandledRejection")?.(reason, promise),
+		release: () => releaseStep(),
 		stepEntered: () => stepEntered,
 	};
 }
@@ -466,5 +471,34 @@ describe("Shutdown repeated signal log flush", () => {
 
 		expect(events).toEqual(["flush:start", "exit:1", "flush:start", "exit:1"]);
 		expect(run.exit.calls).toEqual([[1], [1]]);
+	});
+});
+
+describe("Shutdown fatal errors", () => {
+	test("uncaughtException exits non-zero even when every shutdown step succeeds", async () => {
+		const events: string[] = [];
+		const fatal = stubMethod(logger, "fatal", () => undefined);
+		activeStubs.push(fatal);
+		const run = startCapturedSignalShutdown(events, async () => undefined, 1);
+
+		run.uncaughtException(new Error("top-level crash"));
+		await waitUntil(() => run.stepEntered());
+		run.release();
+		await waitUntil(() => run.exit.calls.length > 0);
+
+		expect(events).toEqual(["exit:1"]);
+		expect(run.exit.calls).toEqual([[1]]);
+		expect(fatal.calls.map((call) => call[0])).toEqual(["Uncaught exception"]);
+	});
+
+	test("unhandledRejection is logged at fatal level so LOG_LEVEL=fatal keeps it", () => {
+		const events: string[] = [];
+		const fatal = stubMethod(logger, "fatal", () => undefined);
+		activeStubs.push(fatal);
+		const run = startCapturedSignalShutdown(events, async () => undefined);
+
+		run.unhandledRejection(new Error("detached failure"), Promise.resolve());
+
+		expect(fatal.calls.map((call) => call[0])).toEqual(["Unhandled rejection"]);
 	});
 });

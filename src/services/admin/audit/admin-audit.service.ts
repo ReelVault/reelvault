@@ -11,6 +11,7 @@ import {
 import { detachCatching } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp } from "@/utils/http/client-ip.utils";
+import { acceptedRequestId } from "@/utils/http/request-id.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { buildCsvExport, toCsvLine } from "@/utils/text/csv.utils";
@@ -48,7 +49,7 @@ function toAuditInsert(record: AdminAuditRecord): AdminAuditInsert {
 		before: record.before,
 		after: record.after,
 		actorUserId: context?.actorUserId,
-		requestId: context?.requestId ?? context?.headers?.get("x-request-id") ?? undefined,
+		requestId: context?.requestId ?? acceptedRequestId(context?.headers?.get("x-request-id")) ?? undefined,
 		ipAddress: getStampedClientIp(context?.headers) ?? undefined,
 		userAgent: context?.headers?.get("user-agent") ?? undefined,
 	};

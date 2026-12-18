@@ -8,6 +8,7 @@ import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { isTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
 import { profileSessionLockService } from "@/services/users/profiles/profile-session-lock.service";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isProfileLocked } from "@/utils/profiles/profile-unlock.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
@@ -151,7 +152,7 @@ function hasAuthCredentials(headers: Headers): boolean {
 
 export const sessionResolver = {
 	serviceName: "SessionResolver",
-	logger: createLogger("SessionResolver"),
+	logger,
 
 	/** The principal of a request that carries no usable credential. */
 	anonymous(): ResolvedSession {
@@ -217,7 +218,7 @@ export const sessionResolver = {
 		if (!session) {
 			logger.debug("Missing session", {
 				method: request.method,
-				url: request.url,
+				path: getNormalizedPathname(request),
 			});
 
 			return sessionResolver.anonymous();

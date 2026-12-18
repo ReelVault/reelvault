@@ -18,6 +18,7 @@ import { playlistsRepository } from "@/repositories/playlists/playlists.reposito
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { afterSessionLogin, beforeSessionLogin, runBeforeUserRegister } from "@/services/auth/auth.hooks";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { endSessionsAfterPasswordChange, endSignedOutSession } from "@/services/auth/sessions/session-revocation.service";
@@ -172,33 +173,50 @@ export const authService = {
 			const addressKey = `login:${account}:${toRateLimitKey(getStampedClientIp(request.headers) ?? UNKNOWN_CLIENT_ADDRESS)}`;
 			const accountCeilingKey = `login-account:${account}`;
 
-			// Instance-wide policy: an account without configured TOTP cannot sign
-			// in while enforcement is on. Checked before credential verification so
-			// the rejection never depends on the password being right.
-			if (twoFactorEnforcementEnabled()) {
-				const user = await usersRepository.findByEmail(body.email.trim());
-				if (user) assertTwoFactorLoginAllowed(user);
+			try {
+				// Instance-wide policy: an account without configured TOTP cannot sign
+				// in while enforcement is on. Checked before credential verification so
+				// the rejection never depends on the password being right.
+				if (twoFactorEnforcementEnabled()) {
+					const user = await usersRepository.findByEmail(body.email.trim());
+					if (user) assertTwoFactorLoginAllowed(user);
+				}
+
+				consumeLoginAttempt(addressKey, accountCeilingKey);
+
+				// The session hook (beforeUserLogin) reads the client address from these headers.
+				const response = await betterAuthApi.signInEmail({
+					email: body.email,
+					password: body.password,
+					headers: request.headers,
+				});
+
+				// better-auth answers with English prose; translate every failure (wrong credentials,
+				// blocked account, ...) into a stable code the frontend can show.
+				if (!response.ok) throw await toAuthFailure(response);
+
+				// Typos before a correct password must not eat into the next sign-in's attempts,
+				// from this address or against the account ceiling.
+				loginAttemptLimiter.reset(addressKey);
+				loginAttemptLimiter.reset(accountCeilingKey);
+
+				return rewriteCookieDomain(response, request.headers.get("origin"));
+			} catch (error) {
+				// Failed password logins, account blocks and throttle refusals belong in the
+				// audit trail with the caller IP/User-Agent; never record the submitted password.
+				const code = error instanceof DomainError ? error.code : "auth.login_failed";
+				recordAuditSafe(
+					{
+						action: "create",
+						resourceType: "auth.login",
+						resourceId: account,
+						after: { outcome: "failure", code },
+						context: { headers: request.headers },
+					},
+					authService.logger,
+				);
+				throw error;
 			}
-
-			consumeLoginAttempt(addressKey, accountCeilingKey);
-
-			// The session hook (beforeUserLogin) reads the client address from these headers.
-			const response = await betterAuthApi.signInEmail({
-				email: body.email,
-				password: body.password,
-				headers: request.headers,
-			});
-
-			// better-auth answers with English prose; translate every failure (wrong credentials,
-			// blocked account, ...) into a stable code the frontend can show.
-			if (!response.ok) throw await toAuthFailure(response);
-
-			// Typos before a correct password must not eat into the next sign-in's attempts,
-			// from this address or against the account ceiling.
-			loginAttemptLimiter.reset(addressKey);
-			loginAttemptLimiter.reset(accountCeilingKey);
-
-			return rewriteCookieDomain(response, request.headers.get("origin"));
 		});
 	},
 

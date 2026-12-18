@@ -129,6 +129,24 @@ test("a session beyond its per-user lifetime stops resolving", async () => {
 	});
 });
 
+test("the missing-session debug log omits the request query string", async () => {
+	getSessionStub = stubMethod(betterAuthApi, "getSession", async () => null);
+	const debug = stubMethod(sessionResolver.logger, "debug", () => undefined);
+	try {
+		await sessionResolver.fromSessionCookie(
+			new Request("http://localhost/v1/me?token=query-secret", { headers: { cookie: "better-auth.session_token=missing" } }),
+			undefined,
+			undefined,
+			"missing",
+		);
+
+		expect(debug.calls).toEqual([["Missing session", { method: "GET", path: "/v1/me" }]]);
+		expect(JSON.stringify(debug.calls)).not.toContain("query-secret");
+	} finally {
+		debug.restore();
+	}
+});
+
 describe("API-key account status", () => {
 	function apiKeyRequest(): Request {
 		return new Request("http://localhost/v1/me", { headers: { "x-api-key": "rv_owned-key" } });

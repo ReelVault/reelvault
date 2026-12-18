@@ -45,7 +45,7 @@ export function archiveExistingFile(activePath: string, date: string, callback: 
 		}
 
 		archivePath(activePath, date, (target) => {
-			fs.mkdir(dirname(target), { recursive: true }, (mkdirError) => {
+			fs.mkdir(dirname(target), { recursive: true, mode: 0o700 }, (mkdirError) => {
 				if (mkdirError) {
 					callback(mkdirError);
 

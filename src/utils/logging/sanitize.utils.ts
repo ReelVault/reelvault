@@ -97,6 +97,28 @@ function recordNeedsSanitization(value: Record<string, unknown>, seen: WeakSet<o
 	return false;
 }
 
+function sanitizeError(error: Error, seen: WeakSet<object>, depth: number): Record<string, unknown> {
+	// The cause chain carries the actionable detail (e.g. the raw SQLite
+	// message behind a wrapped DrizzleQueryError) — without it, logged
+	// failures stop at "Failed query" and are undiagnosable.
+	const cause = "cause" in error ? (error as { cause?: unknown }).cause : undefined;
+	const code: unknown = Reflect.get(error, "code");
+	const category: unknown = Reflect.get(error, "category");
+	const params: unknown = Reflect.get(error, "params");
+	const details: unknown = Reflect.get(error, "details");
+
+	return {
+		name: error.name,
+		message: redactSensitiveText(sanitizeErrorMessage(error)),
+		stack: error.stack ? redactSensitiveText(sanitizeErrorStack(error)) : undefined,
+		...(typeof code === "string" && { code: redactSensitiveText(code) }),
+		...(typeof category === "string" && { category: redactSensitiveText(category) }),
+		...(params !== undefined && { params: sanitizeLogValueInner(params, "params", seen, depth + 1) }),
+		...(details !== undefined && { details: sanitizeLogValueInner(details, "details", seen, depth + 1) }),
+		...(cause !== undefined && { cause: sanitizeLogValueInner(cause, "cause", seen, depth + 1) }),
+	};
+}
+
 function sanitizeLogValueInner(value: unknown, key: string | undefined, seen: WeakSet<object>, depth: number): unknown {
 	if (isSensitiveKey(key)) return "[REDACTED]";
 
@@ -104,19 +126,7 @@ function sanitizeLogValueInner(value: unknown, key: string | undefined, seen: We
 
 	if (typeof value === "number" || typeof value === "boolean" || typeof value === "symbol" || typeof value === "bigint") return value;
 
-	if (value instanceof Error) {
-		// The cause chain carries the actionable detail (e.g. the raw SQLite
-		// message behind a wrapped DrizzleQueryError) — without it, logged
-		// failures stop at "Failed query" and are undiagnosable.
-		const cause = "cause" in value ? (value as { cause?: unknown }).cause : undefined;
-
-		return {
-			name: value.name,
-			message: redactSensitiveText(value.message),
-			stack: value.stack ? redactSensitiveText(value.stack) : undefined,
-			...(cause !== undefined && { cause: sanitizeLogValueInner(cause, "cause", seen, depth + 1) }),
-		};
-	}
+	if (value instanceof Error) return sanitizeError(value, seen, depth);
 
 	if (typeof value === "string") {
 		return redactSensitiveText(value);
@@ -150,6 +160,30 @@ function sanitizeLogValueInner(value: unknown, key: string | undefined, seen: We
 	}
 
 	return value;
+}
+
+/** Drizzle embeds every bound SQL parameter in the error message; strip that block before logging. */
+function sanitizeErrorMessage(error: Error): string {
+	if (error.name !== "DrizzleQueryError") return error.message;
+
+	const paramsAt = error.message.indexOf("\nparams:");
+	if (paramsAt === -1) return error.message;
+
+	return `${error.message.slice(0, paramsAt)} (params redacted)`;
+}
+
+/** The stack begins with the same error message, so a Drizzle params line must be stripped there too. */
+function sanitizeErrorStack(error: Error): string {
+	const stack = error.stack ?? "";
+	if (error.name !== "DrizzleQueryError") return stack;
+
+	const paramsAt = stack.indexOf("\nparams:");
+	if (paramsAt === -1) return stack;
+	const nextLine = stack.indexOf("\n", paramsAt + 1);
+
+	return nextLine === -1
+		? `${stack.slice(0, paramsAt)} (params redacted)`
+		: `${stack.slice(0, paramsAt)} (params redacted)${stack.slice(nextLine)}`;
 }
 
 function redactSensitiveText(value: string): string {

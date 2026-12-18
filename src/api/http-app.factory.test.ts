@@ -145,6 +145,51 @@ describe("response cache registration ahead of dedup", () => {
 	});
 });
 
+describe("error envelopes through the full middleware stack", () => {
+	test("an oversized declared body still carries the problem envelope", async () => {
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/auth/login", {
+				method: "POST",
+				headers: { "content-type": "application/json", "content-length": String(10 * 1024 * 1024) },
+				body: "{}",
+			}),
+		);
+
+		expect(response.status).toBe(413);
+		expect(response.headers.get("content-type")).toBe("application/problem+json");
+		expect(await response.json()).toMatchObject({
+			statusCode: 413,
+			code: "validation.payload_too_large",
+			params: { limitBytes: 2 * 1024 * 1024 },
+		});
+	});
+
+	test("a method mismatch still carries the 404 problem envelope", async () => {
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/server", { method: "POST", headers: { "x-request-id": "req-404" } }),
+		);
+
+		expect(response.status).toBe(404);
+		expect(response.headers.get("content-type")).toBe("application/problem+json");
+		expect(response.headers.get("x-request-id")).toBe("req-404");
+		expect(await response.json()).toMatchObject({ statusCode: 404, code: "not_found", requestId: "req-404" });
+	});
+});
+
+describe("cross-origin request id headers", () => {
+	test("allows a client request id header on preflight and exposes it on responses", async () => {
+		const preflightResponse = await preflight("content-type, x-request-id");
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/server", {
+				headers: { origin: "http://localhost:5173", "x-request-id": "client-req-1" },
+			}),
+		);
+
+		expect(preflightResponse.headers.get("access-control-allow-headers")).toContain("x-request-id");
+		expect(response.headers.get("access-control-expose-headers")).toContain("X-Request-Id");
+	});
+});
+
 describe("host allow-list in the full stack", () => {
 	test("refuses a foreign Host header with 421 before the router answers", async () => {
 		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["nas.lan"]);

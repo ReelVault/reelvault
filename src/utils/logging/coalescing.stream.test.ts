@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Writable } from "node:stream";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { CoalescingStream } from "./coalescing.stream";
@@ -61,6 +61,28 @@ test("drops lines beyond the pending bound while the target is stalled", async (
 	await stream.drain();
 
 	expect(written.join("")).toBe(["first\n", ...chunks.slice(0, 16)].join(""));
+});
+
+test("a failing target disables the sink instead of crashing the process", async () => {
+	const consoleError = spyOn(console, "error").mockImplementation(() => undefined);
+	const target = new Writable({
+		write(_chunk: Buffer, _encoding, callback) {
+			callback(new Error("ENOSPC: no space left on device"));
+		},
+	});
+	const stream = new CoalescingStream(target);
+
+	try {
+		stream.write("line-before-failure\n");
+		await Bun.sleep(20);
+		stream.write("line-after-failure\n");
+		await stream.drain();
+
+		expect(stream.destroyed).toBe(false);
+		expect(consoleError).toHaveBeenCalledTimes(1);
+	} finally {
+		consoleError.mockRestore();
+	}
 });
 
 test("drains and then flushes a file target that offers flush", async () => {

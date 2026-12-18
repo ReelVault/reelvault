@@ -14,5 +14,7 @@ export interface LogTailEntry {
 	lines: string[];
 	/** File size the cache has consumed so far — appends past it are read incrementally. */
 	readOffset: number;
+	/** Filesystem identity (dev, inode, birth time) so a rename rotation invalidates the cache even when the new file is larger. */
+	fileId: string;
 	carry: string;
 }

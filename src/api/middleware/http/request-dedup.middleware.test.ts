@@ -8,6 +8,7 @@ import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { representationKey, requestDedupMiddleware } from "./request-dedup.middleware";
+import { requestLoggerMiddleware } from "./request-logger.middleware";
 
 // Concurrency is driven by gates instead of sleeps: a handler parks on `release`
 // until the test has issued the competing request and let pending microtasks run.
@@ -246,6 +247,33 @@ test("a failing leader hands its error response to concurrent followers without 
 	expect(await leaderRes.json()).toMatchObject({ statusCode: 500, code: "internal" });
 	expect(await followerRes.json()).toMatchObject({ statusCode: 500, code: "internal" });
 	expect(calls).toBe(1);
+});
+
+test("a follower of a failing leader receives its own request id in the error body", async () => {
+	const release = gate();
+	const app = new Elysia()
+		.use(domainErrorsMiddleware)
+		.use(requestLoggerMiddleware)
+		.use(requestDedupMiddleware)
+		.get(
+			"/shared-error-id",
+			async () => {
+				await release.promise;
+				throw new DomainError("internal", "Simulated failure");
+			},
+			{ deduplicate: {} },
+		);
+
+	const leader = app.handle(new Request("http://localhost/shared-error-id", { headers: { "x-request-id": "leader-id" } }));
+	const follower = app.handle(new Request("http://localhost/shared-error-id", { headers: { "x-request-id": "follower-id" } }));
+	await settle();
+	release.open();
+
+	const [leaderRes, followerRes] = await Promise.all([leader, follower]);
+	expect(leaderRes.headers.get("x-request-id")).toBe("leader-id");
+	expect(followerRes.headers.get("x-request-id")).toBe("follower-id");
+	expect(await leaderRes.json()).toMatchObject({ statusCode: 500, code: "internal", requestId: "leader-id" });
+	expect(await followerRes.json()).toMatchObject({ statusCode: 500, code: "internal", requestId: "follower-id" });
 });
 
 test("a request issued after a failing leader runs the handler again", async () => {

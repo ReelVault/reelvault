@@ -5,11 +5,15 @@ import { registerTypeboxFormats } from "@/config/typebox-formats.config";
 import type { AuthSessionCreation } from "@/integrations/better-auth/better-auth.ports";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { assertTwoFactorLoginAllowed, twoFactorEnforcementEnabled } from "@/services/auth/two-factor/two-factor.policy";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { getStampedClientIp } from "@/utils/http/client-ip.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
+
+const logger = createLogger("AuthHooks");
 
 registerTypeboxFormats();
 
@@ -119,7 +123,19 @@ export async function beforeSessionLogin(session: AuthSessionCreation): Promise<
 /** Better Auth's session-created hook: announces a login and backfills missing client metadata. */
 export async function afterSessionLogin(session: AuthSessionCreation): Promise<void> {
 	const method = sessionLoginMethod(session.path);
-	if (method !== undefined) pluginEventBus.publish("user.logged-in", { userId: session.userId, method });
+	if (method !== undefined) {
+		recordAuditSafe(
+			{
+				action: "create",
+				resourceType: "auth.login",
+				resourceId: session.userId,
+				after: { outcome: "success", method },
+				context: { actorUserId: session.userId, headers: session.headers },
+			},
+			logger,
+		);
+		pluginEventBus.publish("user.logged-in", { userId: session.userId, method });
+	}
 
 	if (!(session.sessionId && session.headers)) return;
 	const missingIp = !isNonEmptyString(session.ipAddress);

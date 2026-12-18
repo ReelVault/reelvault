@@ -102,11 +102,10 @@ describe("getLogFileDownloadContent", () => {
 		expect(await download.file.text()).toBe("archived log");
 	});
 
-	test("reports a missing log as not found and keeps the inner reason", async () => {
+	test("reports a missing log as not found with the unified logs code", async () => {
 		await expect(getLogFileDownloadContent("missing.log")).rejects.toMatchObject({
 			category: "not_found",
 			code: "logs.file_not_found",
-			cause: { category: "not_found", code: "admin.log_not_found" },
 		});
 	});
 

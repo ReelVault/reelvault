@@ -17,7 +17,10 @@ import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { raceWithAbort } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getNormalizedPathname, getSearchParams } from "@/utils/http/http.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
+
+const logger = createLogger("PluginRoutes");
 
 /** Hop-by-hop / security-sensitive headers a plugin must not set on the host response. */
 const FORBIDDEN_PLUGIN_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
@@ -169,7 +172,7 @@ async function handlePluginRouteDispatch({ params, request, set, body, user, pro
 	const headers = safePluginHeaders(result.headers);
 
 	if (result.stream) {
-		return streamResponse(result.status, headers, result.stream, request);
+		return streamResponse(result.status, headers, result.stream, request, params.pluginId);
 	}
 
 	for (const [key, value] of Object.entries(headers)) set.headers[key] = value;
@@ -205,26 +208,44 @@ function safePluginHeaders(headers: Record<string, string> | undefined): Record<
 }
 
 /** Streams are bounded by the same route deadline plus a longer total stream deadline. */
-function streamResponse(status: number, headers: Record<string, string>, stream: PluginHttpStream, request: Request): Response {
+function streamResponse(
+	status: number,
+	headers: Record<string, string>,
+	stream: PluginHttpStream,
+	request: Request,
+	pluginId: string,
+): Response {
 	const signal = timeoutSignal(serverConfig.plugins.runtime.streamTimeoutMs, request.signal);
+	const context = { pluginId, path: getNormalizedPathname(request) };
 
-	return new Response(toStream(boundedChunks(stream, signal)), { status, headers });
+	return new Response(toStream(boundedChunks(stream, signal), context), { status, headers });
 }
 
-function toStream(chunks: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+function toStream(chunks: AsyncIterable<Uint8Array>, context: Record<string, unknown>): ReadableStream<Uint8Array> {
 	const iterator = chunks[Symbol.asyncIterator]();
 	return new ReadableStream<Uint8Array>({
 		async pull(controller) {
-			const next = await iterator.next();
-			if (next.done) {
-				await iterator.return?.();
-				controller.close();
-				return;
+			try {
+				const next = await iterator.next();
+				if (next.done) {
+					await iterator.return?.();
+					controller.close();
+					return;
+				}
+				controller.enqueue(next.value);
+			} catch (error) {
+				// Headers are already sent, so the client can only see the connection end;
+				// the log is the one place the plugin failure is recorded.
+				logger.error("Plugin response stream failed", error, context);
+				throw error;
 			}
-			controller.enqueue(next.value);
 		},
 		async cancel() {
-			await iterator.return?.();
+			try {
+				await iterator.return?.();
+			} catch (error) {
+				logger.error("Plugin response stream cleanup failed", error, context);
+			}
 		},
 	});
 }

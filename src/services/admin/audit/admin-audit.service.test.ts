@@ -74,6 +74,20 @@ describe("AdminAuditService.record", () => {
 		});
 	});
 
+	test("drops an invalid client request id instead of storing it", async () => {
+		await seedAudit();
+
+		await adminAuditService.record({
+			action: "update",
+			resourceType: "library",
+			resourceId: "lib-invalid-id",
+			context: { headers: new Headers({ "x-request-id": "bad id with spaces" }) },
+		});
+
+		const { data } = await adminAuditRepository.findMany({ page: 1, limit: 20, resourceType: "library" });
+		expect(data.find((entry) => entry.resourceId === "lib-invalid-id")?.requestId).toBeNull();
+	});
+
 	test("keeps an explicit request id over the one the request carried", async () => {
 		await seedAudit();
 
