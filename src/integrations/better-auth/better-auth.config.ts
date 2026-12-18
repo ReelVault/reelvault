@@ -104,9 +104,8 @@ export const auth = betterAuth({
 		database: {
 			joins: true,
 		},
-		// Better Auth's own limiter (sign-in 5/min etc.) defaults to the first
-		// X-Forwarded-For hop, which the client controls — read only the IP that
-		// clientIpMiddleware resolved through the configured proxy trust.
+		// Session rows store the IP from the header that clientIpMiddleware resolved
+		// through the configured proxy trust, not the client-controlled X-Forwarded-For.
 		ipAddress: {
 			ipAddressHeaders: [CLIENT_IP_HEADER],
 		},
@@ -119,21 +118,8 @@ export const auth = betterAuth({
 			sameSite: "lax",
 		},
 	},
-	rateLimit: {
-		enabled: serverConfig.auth.rateLimit.enabled,
-		window: serverConfig.auth.rateLimit.windowSeconds,
-		max: serverConfig.auth.rateLimit.max,
-		customRules: {
-			"/sign-in/email": {
-				window: serverConfig.auth.rateLimit.emailSignIn.windowSeconds,
-				max: serverConfig.auth.rateLimit.emailSignIn.max,
-			},
-			"/sign-up/email": {
-				window: serverConfig.auth.rateLimit.emailSignUp.windowSeconds,
-				max: serverConfig.auth.rateLimit.emailSignUp.max,
-			},
-		},
-	},
+	// Better Auth's HTTP rate limiter never runs: auth.api.* bypasses its router.
+	// Every exposed auth route has its own Elysia routeLimit and service budget.
 	database: drizzleAdapter(databaseFactory.getClient(), {
 		provider: "sqlite",
 		schema: {
@@ -144,6 +130,14 @@ export const auth = betterAuth({
 			twoFactor: schema.twoFactors,
 		},
 	}),
+	user: {
+		// Per-user session policy columns: Better Auth strips custom columns from
+		// its responses unless declared, and the session resolver reads them there.
+		additionalFields: {
+			sessionLifetimeSeconds: { type: "number", required: false, input: false },
+			sessionIdleSeconds: { type: "number", required: false, input: false },
+		},
+	},
 	emailAndPassword: {
 		enabled: serverConfig.auth.emailAndPasswordEnabled,
 	},
@@ -183,6 +177,9 @@ export const auth = betterAuth({
 						userId: session.userId,
 						path: context?.path,
 						headers: context?.headers ?? context?.request?.headers,
+						sessionId: session.id,
+						ipAddress: session.ipAddress,
+						userAgent: session.userAgent,
 					});
 				},
 			},

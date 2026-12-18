@@ -6,10 +6,11 @@ export const PIN_ATTEMPT_LIMIT = 10;
 export const PIN_ATTEMPT_WINDOW_MS = 15 * MINUTE;
 
 const limiter = new InMemoryRateLimiter();
+const PIN_OVERFLOW_SCOPE = "profile-pin";
 
 /** Wrong PINs still allowed for a key, and the seconds until its window ends. */
 export function pinAttemptStatus(key: string, now = Date.now()): { attemptsRemaining: number; retryAfterSeconds: number } {
-	const state = limiter.peek(key, PIN_ATTEMPT_LIMIT, now, PIN_ATTEMPT_WINDOW_MS);
+	const state = limiter.peek(key, PIN_ATTEMPT_LIMIT, now, PIN_ATTEMPT_WINDOW_MS, PIN_OVERFLOW_SCOPE);
 	if (!state) return { attemptsRemaining: PIN_ATTEMPT_LIMIT, retryAfterSeconds: 0 };
 
 	return {
@@ -19,7 +20,7 @@ export function pinAttemptStatus(key: string, now = Date.now()): { attemptsRemai
 }
 
 export function recordWrongPin(key: string, now = Date.now()): void {
-	limiter.consume(key, PIN_ATTEMPT_LIMIT, PIN_ATTEMPT_WINDOW_MS, now);
+	limiter.consume(key, PIN_ATTEMPT_LIMIT, PIN_ATTEMPT_WINDOW_MS, now, PIN_OVERFLOW_SCOPE);
 }
 
 export function clearWrongPins(key: string): void {

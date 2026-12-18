@@ -1,24 +1,30 @@
 import type { ApiKeyScope, Session, User } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
-import { getOrSetSession } from "@/integrations/better-auth/better-auth.session-cache";
+import { getOrSetSession, touchCachedSession } from "@/integrations/better-auth/better-auth.session-cache";
+import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
+import { isTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
 import { profileSessionLockService } from "@/services/users/profiles/profile-session-lock.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isProfileLocked } from "@/utils/profiles/profile-unlock.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
-import { isSessionWithinPolicy } from "./session-policy.service";
+import { isSessionWithinPolicy, resolveSessionLimits } from "./session-policy.service";
 
 const logger = createLogger("SessionResolver");
 const AUTH_CREDENTIALS_REGEX = /(?:^|;\s*)(?:__Secure-|__Host-)?(?:better-auth\.|session_token=)/;
+/** How stale `updatedAt` may be before an accepted session records activity; well under the 60 s minimum idle. */
+const SESSION_ACTIVITY_TOUCH_MS = 5_000;
 
 /** The principal behind a request: the account, its session and the selected profile. */
 export interface ResolvedSession {
 	user: User | null;
 	session: Session | null;
 	profile: ProfileRow | null;
+	/** True when the client named a PIN-protected profile it did not unlock: fail closed, never "no profile". */
+	profileLocked?: boolean | undefined;
 	/** The integration key the request presented, when it came in through one; null for a cookie session. */
 	apiKey?: { id: string; scope: ApiKeyScope } | null | undefined;
 }
@@ -28,36 +34,35 @@ function isBlockedAccount(user: { banned: boolean; banExpires?: string | null | 
 	return user.banned && (!user.banExpires || new Date(user.banExpires).getTime() > now.getTime());
 }
 
-/**
- * Applies the profile-PIN lock uniformly across credential types: a
- * PIN-protected profile resolves to null unless the request carries a valid
- * signed unlock token. API keys are account-level credentials and can never
- * present a PIN, so they must not select a locked profile either.
- */
-function resolveUnlockedProfile(ownedProfile: ProfileRow | null, unlockToken: string | undefined): ProfileRow | null {
-	if (isProfileLocked(ownedProfile, unlockToken, env.BETTER_AUTH_SECRET)) return null;
-
-	return ownedProfile;
+interface ResolvedProfile {
+	profile: ProfileRow | null;
+	locked: boolean;
 }
 
 /**
- * The profile the request selects by cookie or header, if the account owns it. A PIN-protected
- * profile is locked within the account: selecting it without a signed unlock token yields no profile.
+ * Applies the profile-PIN lock uniformly across credential types: a
+ * PIN-protected profile resolves to no profile unless the request carries a
+ * valid signed unlock token, and is reported as locked so guards fail closed
+ * instead of treating the request as an unrestricted account with no profile.
  */
 async function resolveCurrentProfile(
 	request: Request,
 	selectedProfileId: unknown,
 	unlockValue: unknown,
 	userId: string,
-): Promise<ProfileRow | null> {
+): Promise<ResolvedProfile> {
 	const profileId = selectedProfileId ?? request.headers.get("x-profile-id");
 	let rawProfile: ProfileRow | null = null;
 	if (typeof profileId === "string") {
 		rawProfile = (await profilesRepository.findByPrimaryIdCached(profileId)) ?? null;
 	}
 	const ownedProfile: ProfileRow | null = rawProfile?.userId === userId ? rawProfile : null;
+	if (!ownedProfile) return { profile: null, locked: false };
 
-	return resolveUnlockedProfile(ownedProfile, typeof unlockValue === "string" ? unlockValue : undefined);
+	const unlockToken = typeof unlockValue === "string" ? unlockValue : undefined;
+	if (isProfileLocked(ownedProfile, unlockToken, env.BETTER_AUTH_SECRET)) return { profile: null, locked: true };
+
+	return { profile: ownedProfile, locked: false };
 }
 
 function toUser(value: Record<string, unknown>): User {
@@ -116,6 +121,23 @@ function readPolicySeconds(user: object, key: string): number | null {
 	return typeof value === "number" ? value : null;
 }
 
+/**
+ * Records activity for an accepted session when it carries an idle timeout; the
+ * 5 s session cache already bounds writes to at most one per cache miss. Sessions
+ * without an idle limit need no timestamp for authorization.
+ */
+async function touchSessionActivity(sessionToken: string | undefined, session: Session, user: User, now: Date): Promise<void> {
+	const { idleSeconds } = resolveSessionLimits(user);
+	if (idleSeconds === null) return;
+
+	const lastActivityMs = new Date(session.updatedAt).getTime();
+	if (Number.isFinite(lastActivityMs) && now.getTime() - lastActivityMs < SESSION_ACTIVITY_TOUCH_MS) return;
+
+	await sessionsRepository.touchActivity({ userId: user.id, sessionId: session.id, at: now });
+	session.updatedAt = now.toISOString();
+	touchCachedSession(sessionToken, now);
+}
+
 /** Whether the request carries a credential the session resolver could act on. */
 function hasAuthCredentials(headers: Headers): boolean {
 	if (headers.get("authorization") || headers.get("x-api-key")) return true;
@@ -155,11 +177,17 @@ export const sessionResolver = {
 		// so a blocked owner still loses the key at once, the same way a blocked account loses
 		// its sessions.
 		const user = principal.user;
-		if (isBlockedAccount(user, new Date())) return sessionResolver.anonymous();
+		if (isBlockedAccount(user, new Date()) || !isTwoFactorLoginAllowed(user)) return sessionResolver.anonymous();
 
-		const profile = await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id);
+		const resolvedProfile = await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id);
 
-		return { user, session: null, profile, apiKey: { id: principal.id, scope: principal.scope } };
+		return {
+			user,
+			session: null,
+			profile: resolvedProfile.profile,
+			...(resolvedProfile.locked ? { profileLocked: true } : {}),
+			apiKey: { id: principal.id, scope: principal.scope },
+		};
 	},
 
 	/** The principal behind a better-auth session cookie. */
@@ -176,7 +204,10 @@ export const sessionResolver = {
 		// HLS segment.
 		// `sessionToken` arrives pre-extracted by the auth derive; better-auth still
 		// reads the header itself, so the token only keys the 5 s memo below.
-		const readSession = () => betterAuthApi.getSession({ headers: request.headers, query: { disableCookieCache: true } });
+		// `disableRefresh` keeps better-auth from writing `updatedAt` before the
+		// policy check below saw the previous activity timestamp.
+		const readSession = () =>
+			betterAuthApi.getSession({ headers: request.headers, query: { disableCookieCache: true, disableRefresh: true } });
 		let session: Awaited<ReturnType<typeof readSession>>;
 		if (sessionToken) {
 			session = await getOrSetSession(sessionToken, readSession);
@@ -196,18 +227,30 @@ export const sessionResolver = {
 		const viewerSession = toSession(session.session);
 		const now = new Date();
 		// A ban must end every credential at once, including a still-valid cookie.
-		// The lifetime and idle checks run here as well, so the 5 s session cache
-		// cannot extend an expired or abandoned session by a few seconds.
-		// `toUser` already read the two policy fields off the raw user record.
-		if (isBlockedAccount(user, now) || !isSessionWithinPolicy(viewerSession, user, now)) return sessionResolver.anonymous();
+		// The lifetime/idle and 2FA checks run here as well, so the 5 s session
+		// cache cannot extend an expired or abandoned session by a few seconds.
+		// A rejected session is removed instead of left usable again later.
+		if (isBlockedAccount(user, now) || !isSessionWithinPolicy(viewerSession, user, now) || !isTwoFactorLoginAllowed(user)) {
+			if (viewerSession.id) await sessionsRepository.deleteForUser({ userId: user.id, sessionId: viewerSession.id });
+
+			return sessionResolver.anonymous();
+		}
+		if (viewerSession.id) await touchSessionActivity(sessionToken, viewerSession, user, now);
 
 		// A session held in a switch-locked profile stays there whatever profile the cookie names.
 		const lockedProfile = await profileSessionLockService.lockedProfile(viewerSession.id, user.id);
+		let resolvedProfile: ResolvedProfile;
+		if (lockedProfile) {
+			resolvedProfile = { profile: lockedProfile, locked: false };
+		} else {
+			resolvedProfile = await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id);
+		}
 
 		return {
 			user,
 			session: viewerSession,
-			profile: lockedProfile ?? (await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id)),
+			profile: resolvedProfile.profile,
+			...(resolvedProfile.locked ? { profileLocked: true } : {}),
 		};
 	},
 };

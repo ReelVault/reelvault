@@ -37,7 +37,14 @@ export type SettingEffectClass = "none" | "cache" | "service" | "restart";
 export type SettingCacheDomain = "responseBodies" | "facets" | "filterOptions" | "providerDetails";
 
 /** Runtime services a `service`-class write must re-arm or reload. */
-export type SettingServiceAction = "watcherSync" | "ffmpegReload" | "logLevel" | "monitoring" | "rescue" | "cpuMetrics";
+export type SettingServiceAction =
+	| "watcherSync"
+	| "ffmpegReload"
+	| "logLevel"
+	| "monitoring"
+	| "rescue"
+	| "cpuMetrics"
+	| "twoFactorEnforcement";
 
 export interface SettingOnChange {
 	class: SettingEffectClass;

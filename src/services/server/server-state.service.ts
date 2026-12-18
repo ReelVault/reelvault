@@ -40,8 +40,19 @@ async function getSetupState(user: User | null, profile: ProfileRow | null): Pro
 	return { ...setup, next: nextStep(setup.required, user, profile) };
 }
 
+/** A selected profile whose PIN proof is missing keeps no admin powers, like a switch-locked one. */
+const LOCKED_PROFILE_POLICY = { lockSwitching: true } as const;
+const LOCKED_NAVIGATION_POLICY = { blockPlayback: false, blockDownloads: false, blockProfileCreation: false } as const;
+
 /** The permission and capability decisions for the caller's active profile. */
-async function getMePermissions(user: User, profile: ProfileRow | null): Promise<MePermissions> {
+async function getMePermissions(user: User, profile: ProfileRow | null, profileLocked?: boolean): Promise<MePermissions> {
+	if (profileLocked === true) {
+		return {
+			permissions: getProfilePermissions(user, LOCKED_PROFILE_POLICY),
+			capabilities: { ...serverCapabilitiesService.get() },
+			profileSelectionRequired: true,
+		};
+	}
 	const policy = await resolveProfilePolicy(profile?.id);
 
 	return {
@@ -52,7 +63,10 @@ async function getMePermissions(user: User, profile: ProfileRow | null): Promise
 }
 
 /** The page ids the caller's active profile may open. */
-async function getMeNavigation(user: User, profile: ProfileRow | null): Promise<MeNavigation> {
+async function getMeNavigation(user: User, profile: ProfileRow | null, profileLocked?: boolean): Promise<MeNavigation> {
+	if (profileLocked === true) {
+		return getNavigation(getProfilePermissions(user, LOCKED_PROFILE_POLICY), LOCKED_NAVIGATION_POLICY);
+	}
 	const policy = await resolveProfilePolicy(profile?.id);
 
 	return getNavigation(getProfilePermissions(user, policy), policy);

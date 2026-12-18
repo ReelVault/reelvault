@@ -92,6 +92,17 @@ test("an admin account acting as a switch-locked profile is offered no admin per
 	expect(navigation.hidden).toContain("admin.settings");
 });
 
+test("a locked selected profile offers an admin only user permissions and pages", async () => {
+	const admin: User = { ...user, role: "admin" };
+
+	const permissions = await serverStateService.getMePermissions(admin, null, true);
+	const navigation = await serverStateService.getMeNavigation(admin, null, true);
+
+	expect(permissions.permissions).toEqual(["playback.play", "playlists.manage.own"]);
+	expect(permissions.profileSelectionRequired).toBe(true);
+	expect(navigation.admin).toEqual([]);
+});
+
 test("a caller without a profile must pick one", async () => {
 	const permissions = await serverStateService.getMePermissions(user, null);
 

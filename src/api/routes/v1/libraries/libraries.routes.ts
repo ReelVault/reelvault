@@ -13,7 +13,7 @@ import {
 	UpdateLibrarySchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { authMiddleware, isAdminFragmentCaller } from "@/api/middleware/auth/auth.middleware";
 import { cacheControlFor, cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import {
@@ -99,10 +99,10 @@ export const librariesRoutes = new Elysia({
 	.guard({ auth: true })
 	.get(
 		"/",
-		async ({ query, user, profile }) => {
+		async ({ query, user, profile, profileLocked, apiKey }) => {
 			const included = parseMetadataIncludes(query.include, LIBRARY_INCLUDE_NAMES);
 			const requested = requestedFields(query.fields);
-			const isAdmin = user?.role === "admin";
+			const isAdmin = await isAdminFragmentCaller(user, profile, profileLocked, apiKey);
 			const keepPaths = included.has("paths") && isAdmin;
 			const keepStats = LIBRARY_STAT_KEYS.some((key) => requested.has(key));
 			const [page, { scanByLibraryId, healthByLibraryId }] = await Promise.all([
@@ -178,10 +178,10 @@ export const librariesRoutes = new Elysia({
 	)
 	.get(
 		"/:libraryId",
-		async ({ params, query, user, profile }) => {
+		async ({ params, query, user, profile, profileLocked, apiKey }) => {
 			const included = parseMetadataIncludes(query.include, LIBRARY_INCLUDE_NAMES);
 			const requested = requestedFields(query.fields);
-			const isAdmin = user?.role === "admin";
+			const isAdmin = await isAdminFragmentCaller(user, profile, profileLocked, apiKey);
 			const withSiblings = query.siblings === true;
 			// The scan and health fragments need only the library id, so they start beside the core
 			// read instead of after it; their outcomes are inspected only once the core read has

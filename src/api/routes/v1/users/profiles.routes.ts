@@ -83,10 +83,10 @@ export const profilesRoutes = new Elysia({
 	})
 	.post(
 		"/",
-		async ({ body, query, user, profile, set }) => {
+		async ({ body, query, user, profile, profileLocked, set }) => {
 			set.status = 201;
 
-			return await profilesService.create(body, query, user?.id, { activeProfileId: profile?.id });
+			return await profilesService.create(body, query, user?.id, { activeProfileId: profile?.id, profileLocked });
 		},
 		{
 			rateLimit: routeLimit("profile-create", 10),
@@ -126,8 +126,8 @@ export const profilesRoutes = new Elysia({
 	)
 	.patch(
 		"/:id",
-		async ({ params, body, query, user, profile }) =>
-			await profilesService.update(params.id, body, query, user?.id, { activeProfileId: profile?.id }),
+		async ({ params, body, query, user, profile, profileLocked }) =>
+			await profilesService.update(params.id, body, query, user?.id, { activeProfileId: profile?.id, profileLocked }),
 		{
 			rateLimit: routeLimit("profile-update", 30),
 			params: IdParams,
@@ -143,13 +143,15 @@ export const profilesRoutes = new Elysia({
 	)
 	.delete(
 		"/:id",
-		async ({ params, user, profile, set, cookie: { current_profile_id, profile_unlock } }) => {
-			await profilesService.delete(params.id, user?.id, { activeProfileId: profile?.id });
+		async ({ params, request, user, profile, profileLocked, set, cookie: { current_profile_id, profile_unlock } }) => {
+			await profilesService.delete(params.id, user?.id, { activeProfileId: profile?.id, profileLocked });
 			// Deleting the profile this client is acting as must not leave its id (and PIN unlock proof)
 			// in cookies — every later request would otherwise resolve a profile that no longer exists.
 			if (profile?.id === params.id) {
-				current_profile_id?.remove();
-				profile_unlock?.remove();
+				const cookieDomain = getCookieDomainFromOrigin(request.headers.get("origin"));
+				const clearOptions = profileCookieOptions(isSecureRequest(request), cookieDomain, 0);
+				current_profile_id?.set({ value: "", ...clearOptions });
+				profile_unlock?.set({ value: "", ...clearOptions });
 			}
 
 			set.status = 204;
@@ -169,8 +171,8 @@ export const profilesRoutes = new Elysia({
 	)
 	.put(
 		"/:id/avatar",
-		async ({ params, body, user, profile }) =>
-			await profilesService.uploadAvatar(params.id, body.file, user?.id, { activeProfileId: profile?.id }),
+		async ({ params, body, user, profile, profileLocked }) =>
+			await profilesService.uploadAvatar(params.id, body.file, user?.id, { activeProfileId: profile?.id, profileLocked }),
 		{
 			rateLimit: routeLimit("profile-avatar-upload", 10),
 			params: IdParams,
@@ -197,8 +199,8 @@ export const profilesRoutes = new Elysia({
 	})
 	.patch(
 		"/:id/preferences",
-		async ({ params, body, user, profile }) =>
-			await profilesService.updatePreferences(params.id, body, user?.id, { activeProfileId: profile?.id }),
+		async ({ params, body, user, profile, profileLocked }) =>
+			await profilesService.updatePreferences(params.id, body, user?.id, { activeProfileId: profile?.id, profileLocked }),
 		{
 			rateLimit: routeLimit("profile-preferences-update", 30),
 			params: IdParams,
@@ -213,8 +215,8 @@ export const profilesRoutes = new Elysia({
 	)
 	.post(
 		"/:id/preferences/copy",
-		async ({ params, body, user, profile }) =>
-			await profilesService.copyPreferences(params.id, body.sourceProfileId, user?.id, { activeProfileId: profile?.id }),
+		async ({ params, body, user, profile, profileLocked }) =>
+			await profilesService.copyPreferences(params.id, body.sourceProfileId, user?.id, { activeProfileId: profile?.id, profileLocked }),
 		{
 			rateLimit: routeLimit("profile-preferences-copy", 10),
 			body: CopyProfilePreferencesSchema,
@@ -228,7 +230,8 @@ export const profilesRoutes = new Elysia({
 	)
 	.delete(
 		"/:id/preferences",
-		async ({ params, user, profile }) => await profilesService.resetPreferences(params.id, user?.id, { activeProfileId: profile?.id }),
+		async ({ params, user, profile, profileLocked }) =>
+			await profilesService.resetPreferences(params.id, user?.id, { activeProfileId: profile?.id, profileLocked }),
 		{
 			rateLimit: routeLimit("profile-preferences-reset", 10),
 			params: IdParams,
@@ -263,7 +266,7 @@ export const meSessionRoutes = new Elysia({ prefix: "/me/sessions", tags: ["Prof
 			if (results.unlockToken) {
 				profile_unlock?.set({ value: results.unlockToken, ...profileCookieOptions(secure, cookieDomain, 12 * 60 * 60) });
 			} else {
-				profile_unlock?.remove();
+				profile_unlock?.set({ value: "", ...profileCookieOptions(secure, cookieDomain, 0) });
 			}
 
 			const isNativeShell = request.headers.get("x-client-shell") === "native";

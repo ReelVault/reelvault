@@ -20,11 +20,13 @@ import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsi
 import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
+import { WS_CLOSE_TRY_AGAIN_LATER } from "@/modules/realtime/realtime.constants";
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { endProfileStreams } from "@/services/auth/sessions/session-revocation.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { verifyProfilePin } from "@/utils/crypto/crypto.utils";
+import { hashProfilePin, isProfilePinHashed, verifyProfilePin } from "@/utils/crypto/crypto.utils";
 import { assertFound, assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
@@ -60,6 +62,8 @@ export interface ProfileSwitchContext {
 /** The request's active profile, which decides what this client may manage. */
 export interface ProfileActorContext {
 	activeProfileId?: string | undefined;
+	/** The client named a PIN-protected profile without a valid unlock token. */
+	profileLocked?: boolean | undefined;
 }
 
 /**
@@ -67,17 +71,7 @@ export interface ProfileActorContext {
  * was unlocked, unless the target runs under the same policy (one kid's profile
  * to a sibling's). Returns whether an unlock token supplied the proof.
  */
-async function assertSwitchAllowed(
-	active: ProfileRow | undefined,
-	target: ProfileRow,
-	userId: string | undefined,
-	body: SwitchProfile,
-	context: ProfileSwitchContext,
-): Promise<boolean> {
-	if (!active || active.userId !== userId || active.id === target.id) return false;
-	const activePolicy = await resolvePolicyById(active.policyId);
-	if (!activePolicy.lockSwitching || target.policyId === active.policyId) return false;
-
+function unlockTargetForSwitch(target: ProfileRow, body: SwitchProfile, context: ProfileSwitchContext): boolean {
 	// With no PIN on the target there is no proof an adult could supply here.
 	if (!target.pin) {
 		throw new DomainError("forbidden", "The target profile needs a PIN before leaving a locked profile", {
@@ -95,19 +89,94 @@ async function assertSwitchAllowed(
 	return unlocked;
 }
 
-/** The profile a switch leaves: a session-held lock outranks the profile the cookie names. */
-async function findSwitchOrigin(userId: string | undefined, context: ProfileSwitchContext): Promise<ProfileRow | undefined> {
+async function assertSwitchAllowed(
+	active: ProfileRow | null | undefined,
+	target: ProfileRow,
+	userId: string | undefined,
+	body: SwitchProfile,
+	context: ProfileSwitchContext,
+): Promise<boolean> {
+	// No active profile id means no proof of leaving a lock; an id that is not an
+	// owned profile is treated the same way (fail closed), not as "no profile".
+	if (active === undefined) return false;
+	if (active === null) return unlockTargetForSwitch(target, body, context);
+	if (active.userId !== userId || active.id === target.id) return false;
+	const activePolicy = await resolvePolicyById(active.policyId);
+	if (!activePolicy.lockSwitching || target.policyId === active.policyId) return false;
+
+	return unlockTargetForSwitch(target, body, context);
+}
+
+/** The profile a switch leaves: a session-held lock outranks the profile the cookie names; `null` means an unknown/foreign id. */
+async function findSwitchOrigin(userId: string | undefined, context: ProfileSwitchContext): Promise<ProfileRow | null | undefined> {
 	if (userId) {
 		const locked = await profileSessionLockService.lockedProfile(context.sessionId, userId);
 		if (locked) return locked;
 	}
 	if (!context.activeProfileId) return undefined;
 
-	return await profilesRepository.findByPrimaryId({ primaryId: context.activeProfileId });
+	const profile = await profilesRepository.findByPrimaryId({ primaryId: context.activeProfileId });
+	if (!profile || profile.userId !== userId) return null;
+
+	return profile;
 }
 
 function managementRefused(message: string, code: ErrorCode): DomainError {
 	return new DomainError("forbidden", message, { code });
+}
+
+async function assertCanCreateProfile(actor: ProfileActorContext, userId: string): Promise<void> {
+	if (actor.profileLocked === true) throw managementRefused("A locked profile cannot manage profiles", "profile.management_restricted");
+	if (!(actor.activeProfileId || (await profilesRepository.isOpenAccountCached(userId))))
+		throw managementRefused("An active profile is required to manage profiles", "profile.management_restricted");
+}
+
+async function resolveNewProfileName(actor: ProfileActorContext, userId: string, name: string): Promise<string> {
+	// awaits: sequential — the actor check must refuse before the profile-creation hook runs.
+	await assertCanCreateProfile(actor, userId);
+	const resolved = await runBeforeProfileCreate({ userId, name });
+
+	return resolved;
+}
+
+/** Verifies a switch PIN, reserving the attempt before the async hash check, and upgrades a legacy plaintext PIN. */
+async function verifyPinForSwitch(
+	profileId: string,
+	storedPin: string,
+	userId: string | undefined,
+	providedPin: string | undefined,
+): Promise<string> {
+	const attemptKey = `${userId ?? "anonymous"}:${profileId}`;
+	const status = pinAttemptStatus(attemptKey);
+	if (status.attemptsRemaining === 0) {
+		throw new DomainError("too_many_requests", "Too many wrong PIN attempts", {
+			code: "profile.pin_locked",
+			params: { retryAfterSeconds: status.retryAfterSeconds },
+		});
+	}
+	// Granular code — the client translates by code instead of matching the
+	// (developer-facing) message string. A missing PIN answers with the same code
+	// so the client opens the PIN modal instead of a generic error.
+	if (!providedPin) {
+		throw new DomainError("forbidden", "Invalid PIN", {
+			code: "profile.pin_invalid",
+			params: { attemptsRemaining: status.attemptsRemaining },
+		});
+	}
+	recordWrongPin(attemptKey);
+	if (!(await verifyProfilePin(storedPin, providedPin))) {
+		throw new DomainError("forbidden", "Invalid PIN", {
+			code: "profile.pin_invalid",
+			params: { attemptsRemaining: pinAttemptStatus(attemptKey).attemptsRemaining },
+		});
+	}
+	clearWrongPins(attemptKey);
+	if (isProfilePinHashed(storedPin)) return storedPin;
+	const hashed = await hashProfilePin(providedPin);
+	if (!hashed) return storedPin;
+	await profilesRepository.updateAndRead(profileId, { pin: hashed });
+
+	return hashed;
 }
 
 /** Fields a restricted profile may still change on itself. */
@@ -126,6 +195,8 @@ async function assertCanManage(
 	target: ProfileRow | undefined,
 	change: { fields?: readonly string[]; policyChange?: boolean; deletion?: boolean; selfService?: boolean },
 ): Promise<void> {
+	if (actor.profileLocked === true) throw managementRefused("A locked profile cannot manage profiles", "profile.management_restricted");
+
 	const activePolicy: ResolvedProfilePolicy = await resolveProfilePolicy(actor.activeProfileId);
 	if (activePolicy.id !== null) {
 		const editsSelf = target?.id === actor.activeProfileId;
@@ -138,6 +209,11 @@ async function assertCanManage(
 	const touchesPolicy = change.policyChange === true || (change.deletion === true && target?.policyId);
 	if (touchesPolicy && !actor.activeProfileId)
 		throw managementRefused("Changing a profile policy needs an active unrestricted profile", "profile.policy_change_needs_profile");
+
+	// On an account with any PIN or policy, omitting the active profile is not an
+	// unrestricted actor: management writes need a selected profile.
+	if (!actor.activeProfileId && target && !(await profilesRepository.isOpenAccountCached(target.userId)))
+		throw managementRefused("An active profile is required to manage profiles", "profile.management_restricted");
 }
 
 class ProfilesService {
@@ -232,7 +308,7 @@ class ProfilesService {
 			assertProfileFields(body);
 			// Before any check or write: the hook may rename the profile, and the checks below then see the new name.
 			// awaits: sequential — the hook may rename the profile, and the policy and name checks must see the renamed one.
-			const name = await runBeforeProfileCreate({ userId, name: body.name });
+			const name = await resolveNewProfileName(actor, userId, body.name);
 			// The block belongs to the active profile's policy: a parent keeps
 			// creating profiles while a kid's profile, when active, cannot.
 			const activePolicy = await resolveProfilePolicy(actor.activeProfileId);
@@ -358,43 +434,21 @@ class ProfilesService {
 			const [profile, active] = await Promise.all([this.findOwnedProfile(body.profileId, userId), findSwitchOrigin(userId, context)]);
 
 			const hasUnlockProof = await assertSwitchAllowed(active, profile, userId, body, context);
-
-			if (profile.pin && !hasUnlockProof) {
-				// Wrong PINs are counted per user and profile; the reply tells the client how many remain.
-				// A missing PIN is not counted, so probing for the PIN prompt costs nothing.
-				const attemptKey = `${userId ?? "anonymous"}:${profile.id}`;
-				const status = pinAttemptStatus(attemptKey);
-				if (status.attemptsRemaining === 0) {
-					throw new DomainError("too_many_requests", "Too many wrong PIN attempts", {
-						code: "profile.pin_locked",
-						params: { retryAfterSeconds: status.retryAfterSeconds },
-					});
-				}
-
-				// Granular code — the client translates by code instead of matching
-				// the (developer-facing) message string. A missing PIN answers with the
-				// same code so the client opens the PIN modal instead of a generic error.
-				if (!(body.pin && (await verifyProfilePin(profile.pin, body.pin)))) {
-					if (body.pin) recordWrongPin(attemptKey);
-
-					throw new DomainError("forbidden", "Invalid PIN", {
-						code: "profile.pin_invalid",
-						params: { attemptsRemaining: pinAttemptStatus(attemptKey).attemptsRemaining },
-					});
-				}
-
-				clearWrongPins(attemptKey);
-			}
+			let storedPin = profile.pin;
+			if (storedPin && !hasUnlockProof) storedPin = await verifyPinForSwitch(profile.id, storedPin, userId, body.pin);
 
 			// Proof (signed, HttpOnly) that this client passed the profile PIN, bound to
 			// the current PIN hash. Only meaningful for PIN-protected profiles — a token
 			// issued for an unprotected profile must not unlock it after a PIN is added.
 			let unlockToken: string | null = null;
-			if (profile.pin) {
-				unlockToken = signProfileUnlock(profile.id, env.BETTER_AUTH_SECRET, profilePinFingerprint(profile.pin));
-			}
+			if (storedPin) unlockToken = signProfileUnlock(profile.id, env.BETTER_AUTH_SECRET, profilePinFingerprint(storedPin));
 
 			await profileSessionLockService.recordSwitch(context.sessionId, profile);
+			// The socket cached the old role/profile at handshake; close it with a retryable
+			// code so clients reconnect under the newly selected profile and policy.
+			if (context.sessionId) {
+				realtimeService.disconnectAuthSession(context.sessionId, "Profile changed", WS_CLOSE_TRY_AGAIN_LATER);
+			}
 			pluginEventBus.publish("profile.switched", { profileId: profile.id, userId: profile.userId });
 
 			return { success: true, profileId: profile.id, unlockToken };

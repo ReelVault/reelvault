@@ -90,10 +90,14 @@ export interface SecureCookiesWarningInput {
  * it warns even behind a trusted proxy.
  */
 export function secureCookiesWarningNeeded(input: SecureCookiesWarningInput): boolean {
+	if (input.appSecure === "true") return false;
+	// An explicit false disables Secure even behind a trusted TLS proxy, with or
+	// without a configured public URL.
+	if (input.appSecure === "false")
+		return input.trustedProxyCount > 0 || (input.publicUrl !== undefined && parseOriginUrl(input.publicUrl)?.protocol === "https:");
 	if (!input.publicUrl) return false;
 	if (parseOriginUrl(input.publicUrl)?.protocol !== "https:") return false;
-	if (input.appSecure === "true") return false;
-	if (input.appSecure === undefined && input.trustedProxyCount > 0) return false;
+	if (input.trustedProxyCount > 0) return false;
 
 	return true;
 }

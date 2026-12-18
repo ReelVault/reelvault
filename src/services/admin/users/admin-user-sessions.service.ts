@@ -54,9 +54,16 @@ async function resolveRevokeTargets(body: RevokeSessionsRequest): Promise<string
 
 interface TargetScope {
 	excludeSelf: boolean;
-	isLastAdmin: boolean;
+	/** Active administrators not yet revoked by this batch. */
+	remainingAdmins: number;
 	actorUserId: string | undefined;
 	dryRun: boolean;
+}
+
+function isActiveAdmin(user: { role: string; banned: boolean; banExpires: Date | null }): boolean {
+	if (user.role !== "admin") return false;
+
+	return !user.banned || (user.banExpires !== null && user.banExpires.getTime() <= Date.now());
 }
 
 /** Applies the safety guards to one target, then previews or performs the revocation. */
@@ -67,17 +74,24 @@ async function settleTarget(id: string, scope: TargetScope): Promise<RevokeSessi
 
 	const user = await usersRepository.findById(id);
 	if (!user) return { id, status: "skipped", code: "admin.session_revoke.user_not_found" };
-	if (user.role === "admin" && scope.isLastAdmin) {
+	const activeAdmin = isActiveAdmin(user);
+	if (activeAdmin && scope.remainingAdmins <= 1) {
 		return { id, status: "skipped", code: "admin.last_admin_protected" };
 	}
-	if (scope.dryRun) return { id, status: "wouldApply" };
+	if (scope.dryRun) {
+		if (activeAdmin) scope.remainingAdmins -= 1;
+
+		return { id, status: "wouldApply" };
+	}
 
 	try {
 		await revokeUserSessions([id]);
+		if (activeAdmin) scope.remainingAdmins -= 1;
+
 		return { id, status: "ok" };
 	} catch (error) {
 		logger.error("Failed to revoke a user's sessions", error, { userId: id });
-		return { id, status: "skipped", code: "admin.session_revoke.failed" };
+		return { id, status: "error", code: "admin.session_revoke.failed" };
 	}
 }
 
@@ -94,7 +108,7 @@ export async function revokeSessionsForAdministration(
 		const targets = await resolveRevokeTargets(body);
 		const scope: TargetScope = {
 			excludeSelf: body.excludeSelf !== false,
-			isLastAdmin: (await usersRepository.countAdministrators()) <= 1,
+			remainingAdmins: await usersRepository.countActiveAdministrators(),
 			actorUserId: context?.actorUserId,
 			dryRun: body.dryRun === true,
 		};

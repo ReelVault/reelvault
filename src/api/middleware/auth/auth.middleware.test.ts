@@ -440,6 +440,20 @@ test("adminOnly macro refuses an admin account acting as a switch-locked profile
 	expect(await (await asProfile()).json()).toEqual({ ok: true });
 });
 
+test("adminOnly macro refuses an admin account whose selected PIN-protected profile has no valid unlock", async () => {
+	mockSession({ ...SESSION_USER, role: "admin" });
+	stubs.push(spyOnFindCached(createMockProfile({ id: "profile-1", userId: "user-1", pin: "hashed-pin" })));
+
+	const response = await probeApp().handle(
+		new Request("http://localhost/admin", {
+			headers: { cookie: "session_token=abc; current_profile_id=profile-1; profile_unlock=expired" },
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.profile_locked" });
+});
+
 test("profileRequired macro rejects signed-in users without an active profile", async () => {
 	mockSession();
 	stubs.push(spyOnFindCached(null));

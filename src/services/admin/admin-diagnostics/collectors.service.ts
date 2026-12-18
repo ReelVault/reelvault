@@ -21,7 +21,6 @@ const VISIBLE_ENV_KEYS = [
 	"APP_SLOW_QUERY_LOG",
 	"LOG_LEVEL",
 	"OPENAPI_DOCS_ENABLED",
-	"REELVAULT_AUTH_RATE_LIMIT_ENABLED",
 ] as const;
 
 function buildEnvironmentView(): Record<string, string> {

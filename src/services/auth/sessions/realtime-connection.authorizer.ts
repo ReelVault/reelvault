@@ -1,6 +1,8 @@
 import { apiKeysRepository } from "@/repositories/auth/api-keys.repository";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
+import { isTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
+import { isSessionWithinPolicy } from "./session-policy.service";
 
 export type RealtimeConnectionVerdict = "ok" | "reauthenticate" | "revoked";
 
@@ -15,18 +17,21 @@ export async function authorizeRealtimeConnection(connection: {
 	sessionId: string | null;
 	apiKeyId: string | null;
 }): Promise<RealtimeConnectionVerdict> {
+	const now = new Date();
 	const user = await usersRepository.findById(connection.userId);
 	if (!user) return "revoked";
-	if (user.banned && (!user.banExpires || new Date(user.banExpires).getTime() > Date.now())) return "revoked";
+	if (user.banned && (!user.banExpires || new Date(user.banExpires).getTime() > now.getTime())) return "revoked";
+	if (!isTwoFactorLoginAllowed(user)) return "reauthenticate";
 
 	if (connection.apiKeyId) {
 		const key = await apiKeysRepository.findById(connection.apiKeyId);
-		if (!key || (key.expiresAt && key.expiresAt.getTime() <= Date.now())) return "reauthenticate";
+		if (!key || (key.expiresAt && key.expiresAt.getTime() <= now.getTime())) return "reauthenticate";
 
 		return "ok";
 	}
 	if (connection.sessionId) {
-		const active = await sessionsRepository.isActive({ userId: connection.userId, sessionId: connection.sessionId });
+		const session = await sessionsRepository.findForUser({ userId: connection.userId, sessionId: connection.sessionId });
+		const active = session !== undefined && session.expiresAt.getTime() > now.getTime() && isSessionWithinPolicy(session, user, now);
 
 		return active ? "ok" : "reauthenticate";
 	}

@@ -24,6 +24,7 @@ export interface PluginRouteDispatchInput {
 		name?: string | undefined;
 		profileId?: string | undefined;
 		profileName?: string | undefined;
+		profileLocked?: boolean | undefined;
 		apiKeyScope?: ApiKeyScope | undefined;
 	};
 }
@@ -63,6 +64,9 @@ async function authorize(userContext: PluginRouteDispatchUser, routeAccess: Plug
 		if (userContext.role !== "admin") {
 			const user = await pluginUserData.findById(userContext.id);
 			if (user?.role !== "admin") return denial("Admin role required for this plugin route");
+		}
+		if (userContext.profileLocked === true) {
+			return denial("Profile is locked", "auth.profile_locked");
 		}
 		if (await isAdminProfileRestricted(userContext.profileId)) {
 			return denial("This profile's policy does not allow admin access", "auth.admin_profile_restricted");

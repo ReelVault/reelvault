@@ -1,9 +1,10 @@
 import type { ActionDecision, ErrorCode, Permission, ResourceActions, ServerCapabilities, User } from "@reelvault/sdk/common";
 import type { ResolvedProfilePolicy } from "@/services/users/profiles/profile-policy.service";
-import { getPermissions } from "./permission.service";
+import { getPermissions, getProfilePermissions } from "./permission.service";
 
-/** The two resolved profile-policy flags an action map may depend on. */
-export type ActionPolicyBlocks = Pick<ResolvedProfilePolicy, "blockPlayback" | "blockDownloads">;
+/** The resolved profile-policy flags an action map may depend on. */
+export type ActionPolicyBlocks = Pick<ResolvedProfilePolicy, "blockPlayback" | "blockDownloads"> &
+	Partial<Pick<ResolvedProfilePolicy, "lockSwitching">>;
 
 /** The session facts an action map may depend on. No request, database or clock is read here. */
 export interface ResourceActionContext {
@@ -46,7 +47,7 @@ export function toResourceActionContext(
 	policy?: ActionPolicyBlocks,
 ): ResourceActionContext {
 	return {
-		permissions: getPermissions(user),
+		permissions: policy ? getProfilePermissions(user, { lockSwitching: policy.lockSwitching === true }) : getPermissions(user),
 		capabilities,
 		hasProfile: Boolean(profile?.id),
 		blockPlayback: policy?.blockPlayback === true,

@@ -218,6 +218,11 @@ describe("secureCookiesWarningNeeded", () => {
 		],
 		["does not warn for a plain http public URL", { publicUrl: "http://rv.lan:3030", appSecure: undefined, trustedProxyCount: 0 }, false],
 		["does not warn without a public URL", { publicUrl: undefined, appSecure: undefined, trustedProxyCount: 0 }, false],
+		[
+			"warns when APP_SECURE is false behind a trusted proxy even without a public URL",
+			{ publicUrl: undefined, appSecure: "false" as const, trustedProxyCount: 1 },
+			true,
+		],
 		["does not warn for a malformed public URL", { publicUrl: "not a url", appSecure: undefined, trustedProxyCount: 0 }, false],
 	])("%s", (_name, input, expected) => {
 		expect(secureCookiesWarningNeeded(input)).toBe(expected);

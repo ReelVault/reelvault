@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
-import { insertAdminAuditLogs, insertUsers, selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
+import {
+	insertAdminAuditLogs,
+	insertSessions,
+	insertUsers,
+	selectAdminAuditLogs,
+	selectSessions,
+} from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { revokeSessionsForAdministration } from "./admin-user-sessions.service";
 
@@ -35,6 +41,26 @@ test("the banned scope previews only blocked accounts", async () => {
 		affected: 1,
 		results: [{ id: "blocked-1", status: "wouldApply" }],
 	});
+});
+
+test("revoking every administrator's sessions keeps the last active administrator", async () => {
+	await insertUsers(client(), [
+		{ id: "admin-a", name: "A", email: "admin-a@example.com", emailVerified: true, role: "admin" },
+		{ id: "admin-b", name: "B", email: "admin-b@example.com", emailVerified: true, role: "admin" },
+	]);
+	const expiresAt = new Date("2027-01-01T00:00:00Z");
+	await insertSessions(client(), [
+		{ id: "session-a", userId: "admin-a", token: "token-a", expiresAt },
+		{ id: "session-b", userId: "admin-b", token: "token-b", expiresAt },
+	]);
+
+	const result = await revokeSessionsForAdministration({ ids: ["admin-a", "admin-b"], excludeSelf: false }, context);
+
+	expect(result.results).toEqual([
+		{ id: "admin-a", status: "ok" },
+		{ id: "admin-b", status: "skipped", code: "admin.last_admin_protected" },
+	]);
+	expect((await selectSessions(client())).map((session) => session.id)).toEqual(["session-b"]);
 });
 
 test("a dry run writes no audit entry while a real revocation does", async () => {

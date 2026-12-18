@@ -24,6 +24,10 @@ export interface AuthSessionCreation {
 	userId: string;
 	path: string | undefined;
 	headers: Headers | undefined;
+	/** Set on the after-create hook: the stored row's id and whether it already carries client metadata. */
+	sessionId?: string | undefined;
+	ipAddress?: string | null | undefined;
+	userAgent?: string | null | undefined;
 }
 
 /** Runs around every session Better Auth creates. The app registers the implementation at startup. */

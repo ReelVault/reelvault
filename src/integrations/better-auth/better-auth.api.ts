@@ -8,6 +8,7 @@ interface SignUpInput {
 	name: string;
 	email: string;
 	password: string;
+	headers?: Headers | undefined;
 }
 
 interface CreateUserInput {
@@ -32,7 +33,7 @@ async function mutateAuth<T>(operation: () => Promise<T>): Promise<T> {
  * infrastructure layer.
  */
 export const betterAuthApi = {
-	async getSession(input: { headers: Headers; query: { disableCookieCache: boolean } }) {
+	async getSession(input: { headers: Headers; query: { disableCookieCache: boolean; disableRefresh?: boolean | undefined } }) {
 		return await auth.api.getSession(input);
 	},
 
@@ -52,7 +53,9 @@ export const betterAuthApi = {
 	},
 
 	async signUpEmail(input: SignUpInput): Promise<Response> {
-		return await auth.api.signUpEmail({ body: input, asResponse: true });
+		const { headers, ...body } = input;
+
+		return await auth.api.signUpEmail({ body, headers, asResponse: true });
 	},
 
 	async signInEmail(input: { email: string; password: string; headers?: Headers | undefined }): Promise<Response> {
@@ -194,7 +197,7 @@ export const betterAuthApi = {
  * refuses it — the cache must not extend an expired session.
  */
 async function readSessionIdentity(headers: Headers): Promise<{ userId: string; sessionId: string } | null> {
-	const readSession = () => betterAuthApi.getSession({ headers, query: { disableCookieCache: true } });
+	const readSession = () => betterAuthApi.getSession({ headers, query: { disableCookieCache: true, disableRefresh: true } });
 	const ctx = await auth.$context;
 	const token = readCookieValue(headers, ctx.authCookies.sessionToken.name);
 	let session: Awaited<ReturnType<typeof betterAuthApi.getSession>>;

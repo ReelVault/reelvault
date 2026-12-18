@@ -1,6 +1,6 @@
 import { Elysia } from "elysia";
 import { isHealthPath, isImageAssetPath, isPlaybackSegmentPath, isPluginUiPath, isV1Path } from "@/api/utils/route-classification.utils";
-import { tunedRouteMax } from "@/config/rate-limit-overrides.utils";
+import { effectiveRouteMax } from "@/config/rate-limit-overrides.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
@@ -133,7 +133,7 @@ export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 				const { userId, profileId, params } = readRequestSubject(context);
 				const { request, server, set } = context;
 
-				const routeMax = tunedRouteMax(options.name, options.max) ?? Math.round(options.max * serverConfig.api.rateLimit.routeMultiplier);
+				const routeMax = effectiveRouteMax(options.name, options.max, serverConfig.api.rateLimit.routeMultiplier);
 				// Anonymous callers share one identity bucket per IP (never a global
 				// "anonymous" bucket — five bad logins must not lock out the world).
 				const identity = profileId ?? userId ?? `ip:${getClientIp(request, server)}`;
@@ -142,7 +142,7 @@ export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 				// the bounded safe-id shape share one bucket instead of minting a new one.
 				const scoped = options.perParam ? perParamBucketSegment(params?.[options.perParam]) : "";
 				const key = `${options.name}${scoped ? `:${scoped}` : ""}:${identity}`;
-				const result = rateLimiter.consume(key, routeMax, options.windowMs);
+				const result = rateLimiter.consume(key, routeMax, options.windowMs, Date.now(), options.name);
 				// The route's budget is reported on every answer, so clients can pace themselves before a 429.
 				setRateLimitHeaders(set.headers, routeMax, result.remaining, result.resetMs);
 				if (!result.allowed) throwRateLimitExceeded(result.resetMs);
@@ -164,7 +164,7 @@ export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 
 		const ip = getClientIp(request, server);
 		const key = `global:${ip}`;
-		const result = rateLimiter.consume(key, globalMax, globalWindowMs);
+		const result = rateLimiter.consume(key, globalMax, globalWindowMs, Date.now(), "global");
 		globalConsumedRequests.add(request);
 
 		if (!result.allowed) {

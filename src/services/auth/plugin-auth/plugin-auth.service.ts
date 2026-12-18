@@ -14,7 +14,8 @@ import { pluginAuthRepository } from "@/repositories/plugins/plugin-auth.reposit
 import { type UserRow, usersRepository } from "@/repositories/users/users.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
-import { assertTwoFactorLoginAllowed, toPublicUser } from "@/services/auth/auth.service";
+import { toPublicUser } from "@/services/auth/auth.service";
+import { assertTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
@@ -405,7 +406,10 @@ export class AuthPluginService {
 		const currentUser = currentRow ? toSdkUser(currentRow) : user;
 
 		// awaits: sequential — the session is issued before the identity mapping so a failed link does not fail the login; the mapping is stored before the reply so later logins resolve it even if the email changes.
-		const { signedToken, cookies } = await this.sessionIssuer(currentUser.id);
+		const { signedToken, cookies } = await this.sessionIssuer(currentUser.id, undefined, undefined, {
+			ipAddress: getStampedClientIp(request.headers),
+			userAgent: request.headers.get("user-agent"),
+		});
 		await pluginAuthRepository.link(providerId, identity.externalId, user.id).catch((error: unknown) => {
 			this.logger.warn("Could not store plugin identity mapping", { pluginId, providerId, error });
 		});

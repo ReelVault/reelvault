@@ -107,19 +107,24 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 			},
 		}),
 		adminOnly: (required: boolean) => ({
-			async beforeHandle({ user, profile, apiKey }) {
+			async beforeHandle({ user, profile, profileLocked, apiKey }) {
 				if (!required) return;
 
 				requireAdmin(user, apiKey);
-				await requireUnlockedAdminProfile(profile);
+				await requireUnlockedAdminProfile(profile, profileLocked);
 			},
 		}),
 		/** A profile is required unless every profile of the account is open, so a restricted profile cannot be skipped by omitting it. */
 		profileUnlessOpenAccount: (enabled: boolean) => ({
-			async beforeHandle({ user, profile }) {
+			async beforeHandle({ user, profile, profileLocked }) {
 				if (!enabled) return;
 
 				requireUser(user);
+				// 1.6 and 1.7 both answer a locked selected profile on a profile-scoped
+				// route as profile required (401); only admin routes use profile_locked.
+				if (profileLocked === true) {
+					throw new DomainError("unauthorized", "Active profile required", { code: "auth.profile_required" });
+				}
 				await assertViewerProfileKnown(user.id, profile?.id);
 			},
 		}),
@@ -143,9 +148,11 @@ export function requireUser(user: User | null): asserts user is User {
 /**
  * Whether the profile's policy allows admin powers. The non-throwing twin of
  * `requireUnlockedAdminProfile`, for surfaces that downgrade a locked profile
- * to the public result instead of refusing it.
+ * to the public result instead of refusing it. A selected profile whose PIN
+ * proof is missing is locked too, never "no profile".
  */
-export async function isUnlockedAdminProfile(profile: { policyId: string | null } | null): Promise<boolean> {
+export async function isUnlockedAdminProfile(profile: { policyId: string | null } | null, profileLocked?: boolean): Promise<boolean> {
+	if (profileLocked === true) return false;
 	if (!profile?.policyId) return true;
 
 	return !(await resolvePolicyById(profile.policyId)).lockSwitching;
@@ -155,10 +162,34 @@ export async function isUnlockedAdminProfile(profile: { policyId: string | null 
  * A profile held by a switch-locking policy keeps no admin powers on an admin
  * account: otherwise it could open the admin panel and lift its own policy.
  */
-export async function requireUnlockedAdminProfile(profile: { policyId: string | null } | null): Promise<void> {
+export async function requireUnlockedAdminProfile(profile: { policyId: string | null } | null, profileLocked?: boolean): Promise<void> {
+	if (profileLocked === true) {
+		throw new DomainError("forbidden", "Profile is locked", { code: "auth.profile_locked" });
+	}
 	if (await isUnlockedAdminProfile(profile)) return;
 
 	throw new DomainError("forbidden", "This profile's policy does not allow admin access", { code: "auth.admin_profile_restricted" });
+}
+
+/** Whether a caller whose profile policy is already resolved may receive admin-only data fragments. */
+export function adminFragments(
+	user: { role: string } | null | undefined,
+	apiKey: { scope: string } | null | undefined,
+	policy: { lockSwitching: boolean },
+): boolean {
+	return user?.role === "admin" && apiKey?.scope !== "read_only" && !policy.lockSwitching;
+}
+
+/** Whether the caller may receive admin-only data fragments: admin role, writable key, unlocked profile. */
+export async function isAdminFragmentCaller(
+	user: { role: string } | null | undefined,
+	profile: { policyId: string | null } | null | undefined,
+	profileLocked: boolean | undefined,
+	apiKey?: ResolvedSession["apiKey"],
+): Promise<boolean> {
+	if (user?.role !== "admin" || apiKey?.scope === "read_only") return false;
+
+	return await isUnlockedAdminProfile(profile ?? null, profileLocked);
 }
 
 /**
@@ -188,7 +219,7 @@ export async function peekAllowsAdminAccess(request: Request): Promise<boolean> 
 	if (!resolved) return false;
 	try {
 		requireAdmin(resolved.user, resolved.apiKey);
-		return await isUnlockedAdminProfile(resolved.profile);
+		return await isUnlockedAdminProfile(resolved.profile, resolved.profileLocked);
 	} catch {
 		return false;
 	}

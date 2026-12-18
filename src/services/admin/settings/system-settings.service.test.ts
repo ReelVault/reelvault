@@ -8,7 +8,7 @@ import { libraryWatcherService } from "@/services/libraries/watching/library-wat
 import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/cache/response-body.cache";
 import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { insertUsers, selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
+import { insertSessions, insertUsers, selectAdminAuditLogs, selectSessions } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { requiredSideEffects, systemSettingsService } from "./system-settings.service";
 
@@ -70,6 +70,41 @@ describe("systemSettingsService two-factor mode validation", () => {
 
 		expect(await systemSettingsRepository.list()).toEqual([expect.objectContaining({ key: "auth.twoFactorMode", value: "admins" })]);
 		expect(systemSettingsStore.get("auth.twoFactorMode")).toBe("admins");
+	});
+
+	test("enabling enforcement revokes sessions of accounts that no longer meet the policy", async () => {
+		await insertUsers(db.client(), [
+			{
+				id: "admin-enrolled",
+				name: "Enrolled",
+				email: "enrolled@example.com",
+				emailVerified: true,
+				role: "admin",
+				twoFactorEnabled: true,
+			},
+			{
+				id: "admin-plain",
+				name: "Plain admin",
+				email: "plain-admin@example.com",
+				emailVerified: true,
+				role: "admin",
+				twoFactorEnabled: false,
+			},
+			{ id: "member-plain", name: "Plain member", email: "plain-member@example.com", emailVerified: true, twoFactorEnabled: false },
+		]);
+		const expiresAt = new Date("2027-01-01T00:00:00Z");
+		await insertSessions(db.client(), [
+			{ id: "session-admin-enrolled", userId: "admin-enrolled", token: "token-enrolled", expiresAt },
+			{ id: "session-admin-plain", userId: "admin-plain", token: "token-admin-plain", expiresAt },
+			{ id: "session-member-plain", userId: "member-plain", token: "token-member-plain", expiresAt },
+		]);
+
+		await systemSettingsService.updateSettings({ "auth.twoFactorMode": "admins" });
+
+		expect((await selectSessions(db.client())).map((session) => session.id).toSorted()).toEqual([
+			"session-admin-enrolled",
+			"session-member-plain",
+		]);
 	});
 });
 

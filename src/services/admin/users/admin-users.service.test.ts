@@ -128,6 +128,21 @@ describe("admin users", () => {
 		});
 	});
 
+	test("a blocked administrator does not shield the last active administrator from demotion", async () => {
+		await insertUsers(client(), {
+			id: "banned-admin",
+			name: "Banned Admin",
+			email: "banned-admin@example.com",
+			emailVerified: true,
+			role: "admin",
+			banned: true,
+		});
+
+		await expect(
+			adminUsersService.update("admin-1", { role: "user" }, { actorUserId: "user-1", headers: new Headers() }),
+		).rejects.toMatchObject({ category: "conflict", code: "admin.last_admin_protected" });
+	});
+
 	test("refuses a new user whose email already exists", async () => {
 		await expect(
 			adminUsersService.create(

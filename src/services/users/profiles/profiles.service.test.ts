@@ -4,9 +4,10 @@ import { imageProcessingService } from "@/modules/images/image-processing.servic
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { hashProfilePin } from "@/utils/crypto/crypto.utils";
-import { verifyProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
+import { hashProfilePin, verifyProfilePin } from "@/utils/crypto/crypto.utils";
+import { isProfileUnlocked, verifyProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
 import {
 	insertProfilePolicies,
 	insertProfilePreferenceOverrides,
@@ -113,6 +114,7 @@ beforeEach(async () => {
 afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 	for (const key of ATTEMPT_KEYS) clearWrongPins(key);
+	unregisterSocketDoubles();
 });
 
 describe("profilesService.getById", () => {
@@ -217,6 +219,36 @@ describe("profilesService.switch", () => {
 		expect(verifyProfileUnlock(opened.unlockToken ?? undefined, env.BETTER_AUTH_SECRET)).toMatchObject({ profileId: "profile-kids" });
 	});
 
+	test("parallel wrong PIN attempts spend the budget before verifying so no more than ten reach the hash check", async () => {
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", pin: await kidsPinHash() });
+
+		const results = await Promise.all(
+			Array.from({ length: 12 }, async () => {
+				try {
+					await profilesService.switch({ profileId: "profile-kids", pin: "0000" }, "user-1");
+
+					return "opened";
+				} catch (error) {
+					return (error as { code?: string }).code ?? "unexpected";
+				}
+			}),
+		);
+
+		expect(results.filter((code) => code === "profile.pin_invalid")).toHaveLength(10);
+		expect(results.filter((code) => code === "profile.pin_locked")).toHaveLength(2);
+	});
+
+	test("a successful switch upgrades a legacy plaintext PIN to a hash and binds the unlock token to it", async () => {
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", pin: "1234" });
+
+		const opened = await profilesService.switch({ profileId: "profile-kids", pin: "1234" }, "user-1");
+		const stored = await storedProfile("profile-kids");
+
+		expect(stored?.pin?.startsWith("$argon2id$")).toBe(true);
+		expect(await verifyProfilePin(stored?.pin ?? "", "1234")).toBe(true);
+		expect(isProfileUnlocked({ id: "profile-kids", pin: stored?.pin }, opened.unlockToken ?? undefined, env.BETTER_AUTH_SECRET)).toBe(true);
+	});
+
 	test("refuses a profile that belongs to another account", async () => {
 		await seedProfile({ id: "profile-other", userId: "user-2", name: "NotMine" });
 
@@ -228,6 +260,24 @@ describe("profilesService.switch", () => {
 });
 
 describe("profilesService.switch locked-profile guard", () => {
+	test("switching profiles closes the session's realtime sockets so they reconnect with the new identity", async () => {
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", pin: await kidsPinHash() });
+		const socket = connectSocketDouble("conn-profile-switch", "user-1", "session-switch");
+
+		await profilesService.switch({ profileId: "profile-kids", pin: "2468" }, "user-1", { sessionId: "session-switch" });
+
+		expect(socket.closed).toBe(true);
+	});
+
+	test("a foreign or missing active profile id fails closed instead of acting like no profile", async () => {
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
+		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult" });
+
+		await expect(
+			profilesService.switch({ profileId: "profile-adult" }, "user-1", { activeProfileId: "profile-other" }),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.pin_required" });
+	});
+
 	test("refuses to leave a kids profile without the target PIN", async () => {
 		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
 		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult", pin: await hashProfilePin("1234") });
@@ -572,9 +622,20 @@ describe("profilesService.update", () => {
 	test("removes the PIN and the avatar when they are sent as null", async () => {
 		await seedProfile({ id: "profile-1", userId: "user-1", name: "Alex", pin: await kidsPinHash(), avatarUrl: "/v1/images/old.png" });
 
-		await profilesService.update("profile-1", { pin: null, avatarUrl: null }, undefined, "user-1");
+		await profilesService.update("profile-1", { pin: null, avatarUrl: null }, undefined, "user-1", { activeProfileId: "profile-1" });
 
 		expect(await storedProfile("profile-1")).toMatchObject({ pin: null, avatarUrl: null });
+	});
+
+	test("refuses removing a PIN without an active profile on a PIN-protected account", async () => {
+		const pin = await kidsPinHash();
+		await seedProfile({ id: "profile-1", userId: "user-1", name: "Alex", pin });
+
+		await expect(profilesService.update("profile-1", { pin: null }, undefined, "user-1")).rejects.toMatchObject({
+			category: "forbidden",
+			code: "profile.management_restricted",
+		});
+		expect((await storedProfile("profile-1"))?.pin).toBe(pin);
 	});
 
 	test("refuses a rename longer than 100 characters and keeps the stored name", async () => {
@@ -650,13 +711,39 @@ describe("profilesService.update", () => {
 		const pin = await kidsPinHash();
 		await seedProfile({ id: "profile-1", userId: "user-1", name: "Alex", pin, avatarUrl: "/v1/images/old.png" });
 
-		await profilesService.update("profile-1", { name: "Renamed" }, undefined, "user-1");
+		await profilesService.update("profile-1", { name: "Renamed" }, undefined, "user-1", { activeProfileId: "profile-1" });
 
 		expect(await storedProfile("profile-1")).toMatchObject({ name: "Renamed", pin, avatarUrl: "/v1/images/old.png" });
 	});
 });
 
 describe("profilesService.delete", () => {
+	test("refuses deleting a profile without an active profile on a PIN-protected account", async () => {
+		await seedProfile({ id: "profile-1", userId: "user-1", name: "Alex", pin: await kidsPinHash() });
+		await seedProfile({ id: "profile-open", userId: "user-1", name: "Open" });
+
+		await expect(profilesService.delete("profile-open", "user-1")).rejects.toMatchObject({
+			category: "forbidden",
+			code: "profile.management_restricted",
+		});
+		expect((await storedProfile("profile-open"))?.name).toBe("Open");
+	});
+
+	test("a locked selected profile cannot create or manage profiles", async () => {
+		await seedProfile({ id: "profile-1", userId: "user-1", name: "Alex", pin: await kidsPinHash() });
+
+		await expect(
+			profilesService.create({ name: "Escape" }, undefined, "user-1", { activeProfileId: "profile-1", profileLocked: true }),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.management_restricted" });
+		await expect(
+			profilesService.update("profile-1", { pin: null }, undefined, "user-1", {
+				activeProfileId: "profile-1",
+				profileLocked: true,
+			}),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.management_restricted" });
+		expect((await selectProfiles(db.client())).map((row) => row.name)).toEqual(["Alex"]);
+	});
+
 	test("deleting a profile ends its streams and leaves the sibling profile's streams playing", async () => {
 		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids" });
 		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult" });

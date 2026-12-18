@@ -2,11 +2,14 @@ import type { ErrorCode } from "@reelvault/sdk/common";
 import { countEncryptedBackupCodes } from "@/integrations/better-auth/backup-codes.reader";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp, toRateLimitKey } from "@/utils/http/client-ip.utils";
+import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
+import { isTwoFactorRequiredForAccount } from "./two-factor.policy";
 
 /** One TOTP step is 30 seconds and the verifier accepts one step either side; the record outlives that. */
 const USED_TOTP_CODE_TTL_MS = 120_000;
@@ -25,6 +28,8 @@ const TWO_FACTOR_ACCOUNT_CEILING_ATTEMPTS = 50;
  * attempts against one account can sidestep. The ceiling is counted per account. */
 const TWO_FACTOR_ADDRESS_MAX_ATTEMPTS = 10;
 const UNKNOWN_CLIENT_ADDRESS = "unknown";
+const TWO_FACTOR_ADDRESS_OVERFLOW_SCOPE = "two-factor-address";
+const TWO_FACTOR_ACCOUNT_OVERFLOW_SCOPE = "two-factor-account";
 const twoFactorAttemptLimiter = new InMemoryRateLimiter();
 
 /**
@@ -50,15 +55,25 @@ export const twoFactorService = {
 		const response = await withErrorMapping(betterAuthApi.enableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
 		await publishTwoFactorChanged(headers, true);
 
-		return response;
+		return rewriteCookieDomain(response, headers.get("origin"));
 	},
 
 	async disable(headers: Headers, password: string): Promise<Response> {
+		const userId = await betterAuthApi.getSessionUserId(headers);
+		if (userId !== null) {
+			const user = await usersRepository.findById(userId);
+			// Disabling under enforcement would lock the account out on its next sign-in.
+			if (user && isTwoFactorRequiredForAccount(user)) {
+				throw new DomainError("forbidden", "Two-factor authentication is required for this account", {
+					code: "auth.two_factor_required",
+				});
+			}
+		}
 		// awaits: sequential — the change must be stored before the event reads the caller's session.
 		const response = await withErrorMapping(betterAuthApi.disableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
 		await publishTwoFactorChanged(headers, false);
 
-		return response;
+		return rewriteCookieDomain(response, headers.get("origin"));
 	},
 
 	async verifyTotp(headers: Headers, code: string): Promise<Response> {
@@ -67,7 +82,7 @@ export const twoFactorService = {
 			return await withErrorMapping(betterAuthApi.verifyTotp({ code, headers }), "auth.two_factor.invalid_code");
 		}
 
-		const addressKey = consumeTwoFactorAttempt(userId, headers);
+		const { addressKey, ceilingKey } = consumeTwoFactorAttempt(userId, headers);
 		// A TOTP code is valid for about 90 seconds and Better Auth keeps no record of used ones, so a code seen once
 		// (shoulder-surfed, or typed into a phishing page) would sign in again. Each code is accepted a single time
 		// per account: the same digits are a different code for every other account.
@@ -80,8 +95,9 @@ export const twoFactorService = {
 			const response = await withErrorMapping(betterAuthApi.verifyTotp({ code, headers }), "auth.two_factor.invalid_code");
 			// Typos before a correct code must not eat into the next sign-in's attempts.
 			twoFactorAttemptLimiter.reset(addressKey);
+			twoFactorAttemptLimiter.reset(ceilingKey);
 
-			return response;
+			return rewriteCookieDomain(response, headers.get("origin"));
 		} catch (error) {
 			// A rejected code never signed anyone in, so it is not burned.
 			usedTotpCodes.delete(replayKey);
@@ -98,28 +114,65 @@ export const twoFactorService = {
 
 		// Better Auth spends a backup code on success, so it needs no replay cache; the per-account
 		// counter is what bounds guessing these longer-lived secrets from rotating addresses.
-		const addressKey = consumeTwoFactorAttempt(userId, headers);
+		const { addressKey, ceilingKey } = consumeTwoFactorAttempt(userId, headers);
 		const response = await withErrorMapping(betterAuthApi.verifyBackupCode({ code, headers }), "auth.two_factor.invalid_backup_code");
 		twoFactorAttemptLimiter.reset(addressKey);
+		twoFactorAttemptLimiter.reset(ceilingKey);
 
-		return response;
+		return rewriteCookieDomain(response, headers.get("origin"));
 	},
 
-	generateBackupCodes(headers: Headers, password: string): Promise<Response> {
-		return withErrorMapping(betterAuthApi.generateBackupCodes({ password, headers }), "auth.two_factor.invalid_password");
+	async generateBackupCodes(headers: Headers, password: string): Promise<Response> {
+		const response = await withErrorMapping(betterAuthApi.generateBackupCodes({ password, headers }), "auth.two_factor.invalid_password");
+
+		return rewriteCookieDomain(response, headers.get("origin"));
 	},
 };
 
 /**
  * Counts one verification attempt against the pending account, per address and across every address.
- * Returns the per-address key so a success can clear just that address's failures. Throws the same
- * `rate_limit.exceeded` as sign-in when either budget is spent.
+ * Returns both keys so a success can clear its failures. Throws the same `rate_limit.exceeded` as
+ * sign-in when either budget is spent.
  */
-function consumeTwoFactorAttempt(userId: string, headers: Headers): string {
+function consumeTwoFactorAttempt(userId: string, headers: Headers): { addressKey: string; ceilingKey: string } {
 	const addressKey = `two-factor:${userId}:${toRateLimitKey(getStampedClientIp(headers) ?? UNKNOWN_CLIENT_ADDRESS)}`;
 	const ceilingKey = `two-factor-account:${userId}`;
-	const addressResult = twoFactorAttemptLimiter.consume(addressKey, TWO_FACTOR_ADDRESS_MAX_ATTEMPTS, TWO_FACTOR_ACCOUNT_WINDOW_MS);
-	const ceilingResult = twoFactorAttemptLimiter.consume(ceilingKey, TWO_FACTOR_ACCOUNT_CEILING_ATTEMPTS, TWO_FACTOR_ACCOUNT_WINDOW_MS);
+	const now = Date.now();
+	const addressStatus = twoFactorAttemptLimiter.peek(
+		addressKey,
+		TWO_FACTOR_ADDRESS_MAX_ATTEMPTS,
+		now,
+		TWO_FACTOR_ACCOUNT_WINDOW_MS,
+		TWO_FACTOR_ADDRESS_OVERFLOW_SCOPE,
+	);
+	const ceilingStatus = twoFactorAttemptLimiter.peek(
+		ceilingKey,
+		TWO_FACTOR_ACCOUNT_CEILING_ATTEMPTS,
+		now,
+		TWO_FACTOR_ACCOUNT_WINDOW_MS,
+		TWO_FACTOR_ACCOUNT_OVERFLOW_SCOPE,
+	);
+	if (addressStatus?.remaining === 0 || ceilingStatus?.remaining === 0) {
+		const resetMs = addressStatus?.remaining === 0 ? addressStatus.resetMs : (ceilingStatus?.resetMs ?? TWO_FACTOR_ACCOUNT_WINDOW_MS);
+		throw new DomainError("too_many_requests", "Too many two-factor attempts for this account.", {
+			code: "rate_limit.exceeded",
+			params: { retryAfterSeconds: Math.ceil(resetMs / 1000) },
+		});
+	}
+	const addressResult = twoFactorAttemptLimiter.consume(
+		addressKey,
+		TWO_FACTOR_ADDRESS_MAX_ATTEMPTS,
+		TWO_FACTOR_ACCOUNT_WINDOW_MS,
+		now,
+		TWO_FACTOR_ADDRESS_OVERFLOW_SCOPE,
+	);
+	const ceilingResult = twoFactorAttemptLimiter.consume(
+		ceilingKey,
+		TWO_FACTOR_ACCOUNT_CEILING_ATTEMPTS,
+		TWO_FACTOR_ACCOUNT_WINDOW_MS,
+		now,
+		TWO_FACTOR_ACCOUNT_OVERFLOW_SCOPE,
+	);
 	if (!(addressResult.allowed && ceilingResult.allowed)) {
 		const resetMs = addressResult.allowed ? ceilingResult.resetMs : addressResult.resetMs;
 		throw new DomainError("too_many_requests", "Too many two-factor attempts for this account.", {
@@ -128,7 +181,7 @@ function consumeTwoFactorAttempt(userId: string, headers: Headers): string {
 		});
 	}
 
-	return addressKey;
+	return { addressKey, ceilingKey };
 }
 
 /** Announces a two-factor change once Better Auth stored it; the account is the one the caller's session belongs to. */

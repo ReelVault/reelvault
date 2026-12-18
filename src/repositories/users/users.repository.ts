@@ -1,5 +1,5 @@
 import type { AdminUsersQuery, SelectFields } from "@reelvault/sdk/common";
-import { and, eq, gte, inArray, lte, type SQL, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, lte, or, type SQL, sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { anyOf, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
@@ -108,8 +108,14 @@ const overrides = {
 		return await getUsersRepository().count({ where: and(eq(users.table.role, "admin"), eq(users.table.twoFactorEnabled, true)) });
 	},
 
-	async countAdministrators(): Promise<number> {
-		return await getUsersRepository().count({ where: eq(users.table.role, "admin") });
+	/** Administrators who are not currently blocked; a timed ban that has elapsed counts as active again. */
+	async countActiveAdministrators(now: Date = new Date()): Promise<number> {
+		return await getUsersRepository().count({
+			where: and(
+				eq(users.table.role, "admin"),
+				or(eq(users.table.banned, false), and(isNotNull(users.table.banExpires), lte(users.table.banExpires, now))),
+			),
+		});
 	},
 
 	async findAllAdministrators(): Promise<UserRow[]> {

@@ -239,9 +239,6 @@ const envSchema = Type.Object({
 	REELVAULT_RATE_LIMIT_GLOBAL_MAX: optional(Type.Integer({ exclusiveMinimum: 0 })),
 	// Multiplier applied to every per-route rate limit (unset keeps the stored setting).
 	REELVAULT_RATE_LIMIT_ROUTE_MULTIPLIER: optional(Type.Integer({ exclusiveMinimum: 0 })),
-	// Disables better-auth's internal limiter entirely (it keys on the socket IP,
-	// which a load test cannot spread across identities).
-	REELVAULT_AUTH_RATE_LIMIT_ENABLED: choice(["true", "false"], { default: "true" }),
 	// Per-account login throttle (attempts per 5 minutes; unset keeps the stored setting).
 	REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS: optional(Type.Integer({ exclusiveMinimum: 0 })),
 	// Benchmark honesty: every MemoryCache reports a miss and drops writes, so

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto/crypto.utils";
@@ -11,6 +12,7 @@ import { insertProfilePolicies, insertSessions } from "../../../../../tests/help
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 
 const UNLOCK_TOKEN_FORMAT = /^profile-3\.\d+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+$/;
+const CLEARED_UNLOCK_COOKIE = /^profile_unlock=;.*Max-Age=0/;
 
 const { profilesRoutes, meSessionRoutes, profileReferenceRoutes } = await import("./profiles.routes");
 const { profilePoliciesRoutes } = await import("./profile-policies.routes");
@@ -40,6 +42,7 @@ beforeEach(async () => {
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	for (const id of PROFILE_IDS) profilesRepository.invalidateCached(id);
+	systemSettingsStore.clearRuntimeValues();
 });
 
 /** Signed in as user-1; the profile rows are real and seeded in beforeEach. */
@@ -309,6 +312,61 @@ test("a restricted profile selection updating a sibling profile's preferences an
 
 	expect(response.status).toBe(403);
 	expect(await response.json()).toMatchObject({ code: "profile.management_restricted" });
+});
+
+test("a locked selected profile cannot change profiles even when it comes from an admin account", async () => {
+	stubs.push(stubSignedInSession("user-1", "admin"));
+	await client()
+		.update(schema.profiles)
+		.set({ pin: (await hashProfilePin("1234")) ?? null })
+		.where(eq(schema.profiles.id, "profile-1"));
+	profilesRepository.invalidateCached("profile-1");
+	await insertSessions(client(), {
+		id: "user-1-session",
+		userId: "user-1",
+		token: "token-lock",
+		expiresAt: new Date("2099-01-01T00:00:00.000Z"),
+	});
+
+	const response = await app.handle(
+		new Request("http://localhost/me/profiles/profile-2", {
+			method: "PATCH",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer test",
+				cookie: "current_profile_id=profile-1; profile_unlock=expired",
+			},
+			body: JSON.stringify({ pin: null }),
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "profile.management_restricted" });
+	expect((await client().select().from(schema.profiles).all()).find((row) => row.id === "profile-2")?.pin).toBeNull();
+});
+
+test("switching to an unprotected profile clears the unlock cookie with the shared cookie domain", async () => {
+	signInAsUser1();
+	systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", true);
+	systemSettingsStore.setRuntimeValue("network.shareCookiesAcrossSubdomains", true);
+
+	const response = await app.handle(
+		new Request("http://localhost/me/sessions/current", {
+			method: "PATCH",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer test",
+				origin: "https://rv.lan",
+				cookie: "current_profile_id=profile-1; profile_unlock=old",
+			},
+			body: JSON.stringify({ profileId: "profile-2" }),
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const cleared = response.headers.getSetCookie().find((cookie) => cookie.startsWith("profile_unlock="));
+	expect(cleared).toMatch(CLEARED_UNLOCK_COOKIE);
+	expect(cleared).toContain("Domain=.rv.lan");
 });
 
 test("a restricted profile selection updating its own preferences answers 200", async () => {

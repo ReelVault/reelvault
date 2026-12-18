@@ -1,6 +1,6 @@
 import { HealthLiveResponseSchema, HealthResponseSchema, type HealthStatus } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { authMiddleware, isUnlockedAdminProfile } from "@/api/middleware/auth/auth.middleware";
+import { authMiddleware, isAdminFragmentCaller } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { healthService } from "@/services/server/health.service";
 import { coerceBoolean } from "@/utils/types/type.utils";
@@ -26,9 +26,10 @@ function withoutHostDetails(result: HealthStatus): HealthStatus {
 async function isAdminHealthCaller(
 	user: { role: string } | null | undefined,
 	profile: { policyId: string | null } | null | undefined,
-	apiKey: { scope: string } | null | undefined,
+	profileLocked: boolean | undefined,
+	apiKey: { id: string; scope: "read_only" | "full" } | null | undefined,
 ): Promise<boolean> {
-	return user?.role === "admin" && apiKey?.scope !== "read_only" && (await isUnlockedAdminProfile(profile ?? null));
+	return await isAdminFragmentCaller(user, profile, profileLocked, apiKey);
 }
 
 export const healthRoutes = new Elysia({
@@ -42,8 +43,8 @@ export const healthRoutes = new Elysia({
 	})
 	.get(
 		"/live",
-		async ({ user, profile, apiKey }) => {
-			const isAdmin = await isAdminHealthCaller(user, profile, apiKey);
+		async ({ user, profile, profileLocked, apiKey }) => {
+			const isAdmin = await isAdminHealthCaller(user, profile, profileLocked, apiKey);
 
 			return { status: "ok" as const, uptime: isAdmin ? process.uptime() : 0 };
 		},
@@ -61,8 +62,8 @@ export const healthRoutes = new Elysia({
 	)
 	.get(
 		"/ready",
-		async ({ status, user, profile, apiKey }) => {
-			const [isAdmin, checked] = await Promise.all([isAdminHealthCaller(user, profile, apiKey), healthService.checkReady()]);
+		async ({ status, user, profile, profileLocked, apiKey }) => {
+			const [isAdmin, checked] = await Promise.all([isAdminHealthCaller(user, profile, profileLocked, apiKey), healthService.checkReady()]);
 			const result = isAdmin ? checked : withoutHostDetails(checked);
 
 			return result.status === "ok" ? result : status(503, result);
@@ -81,7 +82,7 @@ export const healthRoutes = new Elysia({
 	)
 	.get(
 		"/",
-		async ({ query, status, user, profile, apiKey }) => {
+		async ({ query, status, user, profile, profileLocked, apiKey }) => {
 			// `?fresh=true` bypasses the cache and runs synchronous DB/IO probes, so
 			// it is admin-only. Anonymous liveness probes get the cached result;
 			// the dedicated route limit still bounds request volume (the global
@@ -89,7 +90,7 @@ export const healthRoutes = new Elysia({
 			// and so does an administrator under a switch-locked profile: the same
 			// profile lock every other admin surface applies, downgraded here to
 			// the public result this route already serves everyone else.
-			const isAdmin = await isAdminHealthCaller(user, profile, apiKey);
+			const isAdmin = await isAdminHealthCaller(user, profile, profileLocked, apiKey);
 			const fresh = coerceBoolean(query.fresh) && isAdmin;
 			const checked = await healthService.check({ fresh });
 			const result = isAdmin ? checked : withoutHostDetails(checked);

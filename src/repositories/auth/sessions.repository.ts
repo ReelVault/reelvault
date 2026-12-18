@@ -61,22 +61,30 @@ export const sessionsRepository = {
 		return rows.map((row) => row.id);
 	},
 
-	/** Whether the user still holds this session and it has not expired. */
-	async isActive({ userId, sessionId }: { userId: string; sessionId: string }): Promise<boolean> {
+	/** The user's session row for policy checks, or undefined when the user has no such session. */
+	async findForUser({ userId, sessionId }: { userId: string; sessionId: string }) {
 		const [row] = await databaseFactory
 			.getClient()
-			.select({ id: sessionsRepository.table.id })
+			.select({
+				id: sessionsRepository.table.id,
+				createdAt: sessionsRepository.table.createdAt,
+				updatedAt: sessionsRepository.table.updatedAt,
+				expiresAt: sessionsRepository.table.expiresAt,
+			})
 			.from(sessionsRepository.table)
-			.where(
-				and(
-					eq(sessionsRepository.table.id, sessionId),
-					eq(sessionsRepository.table.userId, userId),
-					gt(sessionsRepository.table.expiresAt, new Date()),
-				),
-			)
+			.where(and(eq(sessionsRepository.table.id, sessionId), eq(sessionsRepository.table.userId, userId)))
 			.limit(1);
 
-		return row !== undefined;
+		return row;
+	},
+
+	/** Marks one session as used now; the idle timeout measures from this timestamp. */
+	async touchActivity({ userId, sessionId, at }: { userId: string; sessionId: string; at: Date }): Promise<void> {
+		await databaseFactory
+			.getClient()
+			.update(sessionsRepository.table)
+			.set({ updatedAt: at })
+			.where(and(eq(sessionsRepository.table.id, sessionId), eq(sessionsRepository.table.userId, userId)));
 	},
 
 	async countActiveByUserId(userId: string): Promise<number> {
@@ -98,6 +106,25 @@ export const sessionsRepository = {
 			.limit(1);
 
 		return session?.userId;
+	},
+
+	/** Backfills client metadata a Better Auth-created session row left empty. */
+	async updateClientMetadata(input: {
+		sessionId: string;
+		userId: string;
+		ipAddress?: string | undefined;
+		userAgent?: string | undefined;
+	}): Promise<void> {
+		const values: { ipAddress?: string; userAgent?: string } = {};
+		if (input.ipAddress !== undefined) values.ipAddress = input.ipAddress;
+		if (input.userAgent !== undefined) values.userAgent = input.userAgent;
+		if (Object.keys(values).length === 0) return;
+
+		await databaseFactory
+			.getClient()
+			.update(sessionsRepository.table)
+			.set(values)
+			.where(and(eq(sessionsRepository.table.id, input.sessionId), eq(sessionsRepository.table.userId, input.userId)));
 	},
 
 	async findTokenByIdAndUserId({ sessionId, userId }: { sessionId: string; userId: string }): Promise<string | undefined> {

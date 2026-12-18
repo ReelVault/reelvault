@@ -4,7 +4,12 @@ import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.s
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { stubNoProfileSessionLocks } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { insertSessions, insertUsers, selectSessions } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { sessionResolver } from "./session-resolver.service";
+
+// The resolver deletes sessions rejected by policy and records activity for idle-limited ones.
+const db = useTestDatabase();
 
 const NOW = new Date("2026-06-01T12:00:00.000Z");
 const SIGNED_IN_AT = new Date("2026-06-01T11:59:00.000Z");
@@ -232,6 +237,7 @@ test("non-numeric session policy fields read as no per-user policy", async () =>
 });
 
 test("an active session within its policy still resolves", async () => {
+	await insertUsers(db.client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
 	stubPolicySession("active-token", new Date("2026-06-01T11:58:00.000Z"), new Date("2026-06-01T11:59:30.000Z"), {
 		sessionIdleSeconds: 600,
 		sessionLifetimeSeconds: 3_600,
@@ -240,4 +246,53 @@ test("an active session within its policy still resolves", async () => {
 	const resolved = await sessionResolver.fromSessionCookie(cookieRequest("active-token"), undefined, undefined, "active-token");
 
 	expect(resolved.session).toMatchObject({ id: "session-1", userId: "user-1" });
+});
+
+test("session checks read the row without refresh and record activity after accepting it", async () => {
+	await insertUsers(db.client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+	await insertSessions(db.client(), {
+		id: "session-1",
+		userId: "user-1",
+		token: "active-token",
+		createdAt: new Date("2026-06-01T11:00:00.000Z"),
+		updatedAt: new Date("2026-06-01T11:59:00.000Z"),
+		expiresAt: FAR_FUTURE,
+	});
+	let captured: { query?: { disableRefresh?: boolean } } | undefined;
+	getSessionStub = stubMethod(betterAuthApi, "getSession", (input: { query?: { disableRefresh?: boolean } }) => {
+		captured = input;
+		const payload = sessionPayload("active-token", false, null);
+
+		return {
+			...payload,
+			user: { ...payload.user, sessionIdleSeconds: 600, sessionLifetimeSeconds: 3_600 },
+		};
+	});
+
+	const resolved = await sessionResolver.fromSessionCookie(cookieRequest("active-token"), undefined, undefined, "active-token");
+
+	expect(captured?.query?.disableRefresh).toBe(true);
+	expect(resolved.session?.updatedAt).toBe(NOW.toISOString());
+	expect((await selectSessions(db.client()))[0]?.updatedAt.toISOString()).toBe(NOW.toISOString());
+});
+
+test("a session rejected by its idle policy is deleted and stays invalid", async () => {
+	await insertUsers(db.client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+	await insertSessions(db.client(), {
+		id: "session-1",
+		userId: "user-1",
+		token: "idle-token",
+		createdAt: new Date("2026-06-01T09:00:00.000Z"),
+		updatedAt: new Date("2026-06-01T11:00:00.000Z"),
+		expiresAt: FAR_FUTURE,
+	});
+	stubPolicySession("idle-token", new Date("2026-06-01T09:00:00.000Z"), new Date("2026-06-01T11:00:00.000Z"), {
+		sessionIdleSeconds: 600,
+		sessionLifetimeSeconds: 86_400,
+	});
+
+	const resolved = await sessionResolver.fromSessionCookie(cookieRequest("idle-token"), undefined, undefined, "idle-token");
+
+	expect(resolved).toEqual({ user: null, session: null, profile: null });
+	expect(await selectSessions(db.client())).toEqual([]);
 });

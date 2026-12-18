@@ -37,7 +37,7 @@ import {
 	type User,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { authMiddleware, isAdminFragmentCaller } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import {
@@ -266,9 +266,10 @@ export const metadataRoutes = new Elysia({
 	)
 	.get(
 		"/:metadataId",
-		async ({ params, query, profile, user }) => {
+		async ({ params, query, profile, user, profileLocked, apiKey }) => {
 			const includes = parseMetadataIncludes(query.include, TITLE_INCLUDE_NAMES);
 			const profileId: string | undefined = profile?.id;
+			const isAdmin = await isAdminFragmentCaller(user, profile, profileLocked, apiKey);
 			// Only the opt-in similar read shares this title verdict with the detail read.
 			const titleVerdicts = includes.has("similar") ? new Map<string, boolean>() : undefined;
 			const row = await metadataService.getById(
@@ -284,7 +285,7 @@ export const metadataRoutes = new Elysia({
 			const firstCollectionId = includes.has("collection") ? row.collections[0]?.id : undefined;
 			const externalIds = includes.has("externalIds") ? row.providers : undefined;
 			const base = pruneMetadataRow(row, includes);
-			const configuration = includes.has("configuration") && user?.role === "admin" ? metadataConfigurationFragment(row) : undefined;
+			const configuration = includes.has("configuration") && isAdmin ? metadataConfigurationFragment(row) : undefined;
 
 			const loadCollection = async () => {
 				if (firstCollectionId === undefined) return;

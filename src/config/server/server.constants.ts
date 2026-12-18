@@ -397,14 +397,5 @@ export const serverConstants = {
 		 */
 		profileCacheTtlMs: 10_000,
 		profileCacheMaxEntries: 1_000,
-		rateLimit: {
-			// Load-test escape hatch: better-auth's limiter keys on the socket IP,
-			// which a load test cannot spread across identities. Defaults to enabled.
-			enabled: env.REELVAULT_AUTH_RATE_LIMIT_ENABLED !== "false",
-			windowSeconds: 60,
-			max: 100,
-			emailSignIn: { windowSeconds: 60, max: 5 },
-			emailSignUp: { windowSeconds: 15 * 60, max: 5 },
-		},
 	},
 };

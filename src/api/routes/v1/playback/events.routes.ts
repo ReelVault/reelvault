@@ -14,7 +14,10 @@ export async function isAdminRealtimeSocket(
 	role: string | undefined,
 	profileId: string | undefined,
 	apiKeyScope?: ApiKeyScope,
+	profileLocked?: boolean,
 ): Promise<boolean> {
+	if (profileLocked === true) return false;
+
 	return role === "admin" && apiKeyScope !== "read_only" && !(await isAdminProfileRestricted(profileId));
 }
 
@@ -51,7 +54,7 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 			await wsProtocol.assertHandshakeProfile(user.id, query.profileId, unlockToken);
 		},
 		async open(ws) {
-			const { user, profile, session, apiKey, query } = ws.data;
+			const { user, profile, profileLocked, session, apiKey, query } = ws.data;
 			if (!user) {
 				ws.close(4001, "Unauthorized");
 
@@ -59,7 +62,7 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 			}
 
 			const profileId = profile?.id ?? query.profileId;
-			const isAdmin = await isAdminRealtimeSocket(user.role, profileId, apiKey?.scope);
+			const isAdmin = await isAdminRealtimeSocket(user.role, profileId, apiKey?.scope, profileLocked);
 			// The peer may have closed while the policy was read; registering it now would leak the connection.
 			if (ws.raw.readyState > 1) return;
 

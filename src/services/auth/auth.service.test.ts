@@ -441,6 +441,39 @@ describe("authService.login lockout by client address", () => {
 		expect(await loginFrom(email, "198.51.100.20")).toBe(200);
 	});
 
+	test("successful sign-ins neither spend nor leave failures on the account ceiling", async () => {
+		setEnforceTwoFactor(false);
+		stubs.push(stubMethod(betterAuthApi, "signInEmail", () => new Response("{}", { status: 200 })));
+		const email = "ceiling-success@example.com";
+		const results: Array<number | string | undefined> = [];
+
+		for (let index = 0; index < 51; index += 1) {
+			const request = new Request("http://localhost:3030/v1/auth/login", {
+				method: "POST",
+				headers: { "x-reelvault-client-ip": `203.0.114.${index}` },
+			});
+			results.push((await authService.login({ email, password: "pw" }, request)).status);
+		}
+
+		expect(new Set(results)).toEqual(new Set([200]));
+	});
+
+	test("attempts refused by a spent address bucket do not fill the account ceiling", async () => {
+		systemSettingsStore.setRuntimeValue("auth.rateLimit.loginAccountMaxAttempts", 3);
+		setEnforceTwoFactor(false);
+		stubs.push(stubMethod(betterAuthApi, "signInEmail", () => Response.json({ code: "INVALID_EMAIL_OR_PASSWORD" }, { status: 401 })));
+		const email = "ceiling-blocked-address@example.com";
+
+		for (let index = 0; index < 3; index += 1) {
+			expect(await loginFrom(email, "203.0.113.5")).toBe("auth.invalid_credentials");
+		}
+		for (let index = 0; index < 50; index += 1) {
+			expect(await loginFrom(email, "203.0.113.5")).toBe("rate_limit.exceeded");
+		}
+
+		expect(await loginFrom(email, "198.51.100.77")).toBe("auth.invalid_credentials");
+	});
+
 	test("the per-account ceiling locks the account for every address once fifty attempts are used", async () => {
 		systemSettingsStore.setRuntimeValue("auth.rateLimit.loginAccountMaxAttempts", 3);
 		setEnforceTwoFactor(false);

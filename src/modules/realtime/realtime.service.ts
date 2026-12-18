@@ -257,8 +257,8 @@ export class RealtimeService {
 	 * logout). Without this, a revoked session keeps receiving realtime events and
 	 * sending playback commands until the 60 s stale sweep.
 	 */
-	disconnectAuthSession(sessionId: string, reason = "Session revoked"): number {
-		return this.disconnectWhere(this.registry.findConnectionsByAuthSession(sessionId), reason);
+	disconnectAuthSession(sessionId: string, reason = "Session revoked", code = 4001): number {
+		return this.disconnectWhere(this.registry.findConnectionsByAuthSession(sessionId), reason, code);
 	}
 
 	/** Closes every socket that authenticated with the key, once the key is revoked, rotated or edited. */

@@ -19,7 +19,7 @@ import {
 	UpdateMediaFileSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { adminFragments, authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import {
@@ -207,14 +207,12 @@ export const mediaFilesRoutes = new Elysia({
 	.guard({ auth: true, profileUnlessOpenAccount: true })
 	.get(
 		"/",
-		async ({ query, profile, user }) => {
+		async ({ query, profile, user, apiKey }) => {
 			const included = parseMetadataIncludes(query.include, MEDIA_FILE_INCLUDE_NAMES);
 			const [page, policy] = await Promise.all([mediaService.getAll(query, profile?.id, included), resolveProfilePolicy(profile?.id)]);
-			const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy);
-
-			const fragments = await mediaFileListFragments(page.data, included, profile?.id);
-			const data = page.data.map((entity) => mediaFileListRow(entity, included, actionContext, fragments, user?.role === "admin"));
-
+			const context = toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy);
+			const extra = await mediaFileListFragments(page.data, included, profile?.id);
+			const data = page.data.map((row) => mediaFileListRow(row, included, context, extra, adminFragments(user, apiKey, policy)));
 			return { ...page, data };
 		},
 		{
@@ -433,33 +431,29 @@ export const mediaFilesRoutes = new Elysia({
 	)
 	.get(
 		"/:mediaFileId",
-		async ({ params, query, user, profile }) => {
+		async ({ params, query, user, profile, apiKey }) => {
 			const included = parseMetadataIncludes(query.include, MEDIA_FILE_INCLUDE_NAMES);
-
-			// awaits: sequential — visibility is checked before the file and its fragments are read
-			await assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId);
+			const [policy] = await Promise.all([
+				resolveProfilePolicy(profile?.id),
+				assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId),
+			]);
 			const entity = await mediaService.getById(
 				params.mediaFileId,
 				query,
-				toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id)),
+				toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy),
 				included,
 			);
 
 			if (!isRecord(entity)) return entity;
 
-			// The service read keeps its full relation shape for every other caller; this
-			// route alone answers the core row, restoring each fragment only on request.
+			// Keep the full relation shape for other callers; this route answers the core row plus requested fragments.
 			const result = { ...entity };
-
-			Reflect.deleteProperty(result, "library");
-			Reflect.deleteProperty(result, "defaultVideoHeight");
-			Reflect.deleteProperty(result, "filePath");
+			for (const key of ["library", "defaultVideoHeight", "filePath"]) Reflect.deleteProperty(result, key);
 			if (!included.has("streams")) {
 				for (const key of STREAM_KEYS) Reflect.deleteProperty(result, key);
 			}
 			if (!included.has("actions")) Reflect.deleteProperty(result, "actions");
-
-			const fragments = await mediaFileFragments(params.mediaFileId, entity, included, profile?.id, user?.role === "admin");
+			const fragments = await mediaFileFragments(params.mediaFileId, entity, included, profile?.id, adminFragments(user, apiKey, policy));
 
 			return { ...result, ...fragments };
 		},

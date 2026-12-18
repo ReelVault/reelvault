@@ -2,6 +2,7 @@ import { beforeEach, expect, setSystemTime, test } from "bun:test";
 import Elysia from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { serverConfig } from "@/config/server/server.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
 import { clearRateLimitBuckets, isExemptFromGlobalLimit, rateLimitMiddleware } from "./rate-limit.middleware";
 
@@ -23,6 +24,29 @@ test("rate limit middleware limits a route within a fixed window", async () => {
 	expect(first.status).toBe(200);
 	expect(second.status).toBe(200);
 	expect(third.status).toBe(429);
+});
+
+test("the route multiplier scales non-auth buckets but leaves the login bucket fixed", async () => {
+	systemSettingsStore.setRuntimeValue("network.rateLimit.routeMultiplier", 10);
+	try {
+		const app = new Elysia()
+			.use(domainErrorsMiddleware)
+			.use(rateLimitMiddleware)
+			.get("/fixed", () => "ok", { rateLimit: { name: "auth-login", max: 2, windowMs: 60_000 } })
+			.get("/scaled", () => "ok", { rateLimit: { name: "scaled-route", max: 2, windowMs: 60_000 } });
+
+		const fixedHeaders = { [CLIENT_IP_HEADER]: "203.0.113.60" };
+		expect((await app.handle(new Request("http://localhost/fixed", { headers: fixedHeaders }))).status).toBe(200);
+		expect((await app.handle(new Request("http://localhost/fixed", { headers: fixedHeaders }))).status).toBe(200);
+		expect((await app.handle(new Request("http://localhost/fixed", { headers: fixedHeaders }))).status).toBe(429);
+
+		const scaledHeaders = { [CLIENT_IP_HEADER]: "203.0.113.61" };
+		for (let index = 0; index < 3; index += 1) {
+			expect((await app.handle(new Request("http://localhost/scaled", { headers: scaledHeaders }))).status).toBe(200);
+		}
+	} finally {
+		systemSettingsStore.clearRuntimeValues();
+	}
 });
 
 test("per-route rate limit is keyed by identity — different users get separate buckets", async () => {

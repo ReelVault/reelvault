@@ -30,7 +30,7 @@ export const metricsRoutes = new Elysia({ tags: ["Operations"] })
 	.use(rateLimitMiddleware)
 	.get(
 		"/metrics",
-		async ({ request, user, profile, apiKey }) => {
+		async ({ request, user, profile, profileLocked, apiKey }) => {
 			if (!hasMetricsToken(request)) {
 				// A read-only key never scrapes as an administrator, GET included.
 				if (apiKey?.scope === "read_only") {
@@ -42,7 +42,7 @@ export const metricsRoutes = new Elysia({ tags: ["Operations"] })
 					});
 				}
 				// The same rule as every admin route: a profile locked by its policy does not act as an administrator.
-				await requireUnlockedAdminProfile(profile);
+				await requireUnlockedAdminProfile(profile, profileLocked);
 			}
 
 			const body = await metricsService.render();

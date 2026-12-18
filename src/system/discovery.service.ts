@@ -319,7 +319,7 @@ export class DiscoveryService {
 			const address = this.options.advertisedAddress(sender);
 			if (!address) return;
 			const now = this.options.now();
-			if (!this.replies.consume(sender, REPLIES_PER_SOURCE, REPLY_WINDOW_MS, now).allowed) return;
+			if (!this.replies.consume(sender, REPLIES_PER_SOURCE, REPLY_WINDOW_MS, now, "mdns-replies").allowed) return;
 			if (!this.globalReplies.take(now)) return;
 
 			const reply: ServerDiscoveryReply = { id: this.identity.id, address };

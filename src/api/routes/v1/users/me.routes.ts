@@ -94,24 +94,32 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			description: "Returns information about current user, session, and active profile (null before a profile is selected).",
 		},
 	})
-	.get("/permissions", async ({ user, profile }) => await serverStateService.getMePermissions(requireUser(user), profile), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: MePermissionsSchema },
-		detail: {
-			operationId: "getMePermissions",
-			summary: "Read the caller's permissions",
-			description:
-				"Requires a session, not a profile. Returns the permission ids the server enforces for the active profile (a switch-locked or restricted profile gets fewer), the server capability flags and `profileSelectionRequired`.",
+	.get(
+		"/permissions",
+		async ({ user, profile, profileLocked }) => await serverStateService.getMePermissions(requireUser(user), profile, profileLocked),
+		{
+			response: { ...ROUTE_ERRORS.AUTH, 200: MePermissionsSchema },
+			detail: {
+				operationId: "getMePermissions",
+				summary: "Read the caller's permissions",
+				description:
+					"Requires a session, not a profile. Returns the permission ids the server enforces for the active profile (a switch-locked or restricted profile gets fewer), the server capability flags and `profileSelectionRequired`.",
+			},
 		},
-	})
-	.get("/navigation", async ({ user, profile }) => await serverStateService.getMeNavigation(requireUser(user), profile), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: MeNavigationSchema },
-		detail: {
-			operationId: "getMeNavigation",
-			summary: "Read the pages the caller may open",
-			description:
-				"Requires a session, not a profile. Returns the admin and user page ids, the pages hidden by the profile policy and the plugin pages.",
+	)
+	.get(
+		"/navigation",
+		async ({ user, profile, profileLocked }) => await serverStateService.getMeNavigation(requireUser(user), profile, profileLocked),
+		{
+			response: { ...ROUTE_ERRORS.AUTH, 200: MeNavigationSchema },
+			detail: {
+				operationId: "getMeNavigation",
+				summary: "Read the pages the caller may open",
+				description:
+					"Requires a session, not a profile. Returns the admin and user page ids, the pages hidden by the profile policy and the plugin pages.",
+			},
 		},
-	})
+	)
 	.guard({ auth: true, profileRequired: true })
 
 	// --- PLAYBACK & CONTINUE WATCHING ---

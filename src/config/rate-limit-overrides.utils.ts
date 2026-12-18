@@ -5,6 +5,46 @@ import { splitCommaList } from "@/utils/array/array.utils";
 const WHOLE_NUMBER_PATTERN = /^[1-9][0-9]*$/;
 
 /**
+ * Auth and credential routes whose budgets stay fixed regardless of the route multiplier setting: login,
+ * two-factor, quick connect, sessions, setup, API keys, passwords, restore and install buckets.
+ */
+const FIXED_RATE_LIMIT_BUCKETS: ReadonlySet<string> = new Set([
+	"admin-api-keys-create",
+	"admin-api-keys-revoke",
+	"admin-api-keys-rotate",
+	"admin-db-restore",
+	"admin-plugin-install",
+	"admin-plugin-install-upload",
+	"admin-update-install",
+	"admin-user-session-revoke",
+	"admin-user-sessions-revoke",
+	"admin-users-set-password",
+	"auth-login",
+	"auth-logout",
+	"auth-plugin-begin",
+	"auth-plugin-complete",
+	"auth-plugin-login",
+	"auth-register",
+	"me-password",
+	"me-session-revoke",
+	"me-sessions-revoke-others",
+	"me-two-factor",
+	"profile-switch",
+	"qc-authorize",
+	"qc-check",
+	"qc-generate",
+	"qc-initiate",
+	"qc-redeem",
+	"qc-request",
+	"setup:create-admin",
+	"two-factor:backup-codes",
+	"two-factor:confirm",
+	"two-factor:disable",
+	"two-factor:enable",
+	"two-factor:verify",
+]);
+
+/**
  * Route budgets an administrator may retune. Only read-only routes whose budget guards their own cost are listed:
  * login, two-factor, quick connect, sessions, setup, API keys, password, restore, install and plugin install buckets
  * stay fixed, so no setting can weaken them.
@@ -86,4 +126,13 @@ export function tunedRouteMax(name: string, defaultMax: number): number | undefi
 	if (value === undefined) return undefined;
 
 	return Math.min(value, defaultMax * RATE_LIMIT_OVERRIDE_CAP_MULTIPLIER);
+}
+
+/** Applies a saved override, the route multiplier (non-auth buckets only), or the built-in default. */
+export function effectiveRouteMax(name: string, defaultMax: number, multiplier: number): number {
+	const tuned = tunedRouteMax(name, defaultMax);
+	if (tuned !== undefined) return tuned;
+	if (FIXED_RATE_LIMIT_BUCKETS.has(name)) return defaultMax;
+
+	return Math.round(defaultMax * multiplier);
 }

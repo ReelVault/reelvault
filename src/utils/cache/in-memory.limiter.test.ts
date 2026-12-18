@@ -107,6 +107,24 @@ test("a full limiter keeps live buckets and counts new keys in one overflow buck
 	});
 });
 
+test("pooled keys of different routes use separate overflow buckets", () => {
+	withMaxBuckets(3, () => {
+		const limiter = new InMemoryRateLimiter();
+		const windowMs = 60_000;
+
+		limiter.consume("victim", 10, windowMs, 1000);
+		limiter.consume("other", 10, windowMs, 1000);
+
+		expect(limiter.consume("route-a-key-1", 2, windowMs, 1000, "route-a")).toEqual({ allowed: true, remaining: 1, resetMs: windowMs });
+		expect(limiter.consume("route-a-key-2", 2, windowMs, 1000, "route-a").allowed).toBe(true);
+		expect(limiter.consume("route-a-key-3", 2, windowMs, 1000, "route-a").allowed).toBe(false);
+
+		expect(limiter.consume("route-b-key", 2, windowMs, 1000, "route-b")).toEqual({ allowed: true, remaining: 1, resetMs: windowMs });
+		expect(limiter.peek("route-a-key-2", 2, 1000, windowMs, "route-a")).toEqual({ count: 2, remaining: 0, resetMs: windowMs });
+		expect(limiter.peek("route-b-key", 2, 1000, windowMs, "route-b")).toEqual({ count: 1, remaining: 1, resetMs: windowMs });
+	});
+});
+
 test("pooled keys keep their own window instead of inheriting the first overflow route's window", () => {
 	withMaxBuckets(3, () => {
 		const limiter = new InMemoryRateLimiter();
@@ -199,7 +217,7 @@ function createReferenceModel(): ReferenceModel {
 }
 
 function modelOverflowKey(windowMs: number): string {
-	return `\u0000overflow:${windowMs}`;
+	return `\u0000overflow:default:${windowMs}`;
 }
 
 function sweepModel(model: ReferenceModel, now: number): void {

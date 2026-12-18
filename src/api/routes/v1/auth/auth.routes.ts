@@ -20,6 +20,8 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limi
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { authService } from "@/services/auth/auth.service";
 import { authPluginService } from "@/services/auth/plugin-auth/plugin-auth.service";
+import { getCookieDomainFromOrigin } from "@/utils/http/cookie-domain.utils";
+import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
 import { quickConnectRoutes } from "./quick-connect.routes";
 
 export const authRoutes = new Elysia({
@@ -156,8 +158,18 @@ export const authRoutes = new Elysia({
 		async ({ request, cookie: { profile_unlock, current_profile_id } }) => {
 			// A persisted unlock token must not survive logout — otherwise a later
 			// login on the same browser could enter the PIN profile without the PIN.
-			profile_unlock?.remove();
-			current_profile_id?.remove();
+			// Clear with the same Domain the cookies were set with, not host-only removal.
+			const clearOptions = {
+				value: "",
+				path: "/",
+				httpOnly: true,
+				secure: isSecureRequest(request),
+				sameSite: "lax" as const,
+				maxAge: 0,
+				domain: getCookieDomainFromOrigin(request.headers.get("origin")),
+			};
+			profile_unlock?.set(clearOptions);
+			current_profile_id?.set(clearOptions);
 
 			return await authService.logout(request);
 		},

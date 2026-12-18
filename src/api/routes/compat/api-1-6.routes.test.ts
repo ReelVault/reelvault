@@ -1321,7 +1321,7 @@ test("the 1.6 refresh-images route answers an administrator with no selected pro
 	expect(await response.json()).toEqual({ success: true });
 });
 
-test("the 1.6 refresh-images route answers an administrator whose PIN profile resolves to no profile without reading admin stats", async () => {
+test("the 1.6 refresh-images route refuses an administrator whose PIN profile resolves to no profile without reading admin stats", async () => {
 	await insertUsers(client(), {
 		id: "admin-pin-peek",
 		name: "Admin",
@@ -1341,8 +1341,17 @@ test("the 1.6 refresh-images route answers an administrator whose PIN profile re
 		"better-auth.session_token=admin-pin-peek-test; current_profile_id=profile-admin-pin-peek",
 	);
 
-	expect(response.status).toBe(200);
-	expect(await response.json()).toEqual({ success: true });
+	expect(response.status).toBe(403);
+	expect(response.headers.get("deprecation")).toBe("true");
+	expect(await response.json()).toEqual({
+		type: "https://reelvault.org/problems/auth.profile_locked",
+		title: "Forbidden",
+		status: 403,
+		detail: "You do not have permission to perform this request.",
+		instance: "/v1/admin/system",
+		statusCode: 403,
+		code: "auth.profile_locked",
+	});
 });
 
 test("the 1.6 refresh-images route refuses a viewer with the admin system refusal envelope", async () => {

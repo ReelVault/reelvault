@@ -110,7 +110,7 @@ function viewerFromContext(context: AdminAuditContext | undefined): ActionViewer
 async function isLastAdminFor(viewer: ActionViewer | undefined): Promise<boolean> {
 	if (!viewer) return false;
 
-	return (await usersRepository.countAdministrators()) <= 1;
+	return (await usersRepository.countActiveAdministrators()) <= 1;
 }
 
 function toAdminUserWithActions(user: AdminUserRow, activity: SessionActivity | undefined, context: AdminUserActionContext): AdminUser {
@@ -560,7 +560,7 @@ class AdminUsersService {
 	private async assertNotLastAdmin(user: { role: string }): Promise<void> {
 		if (user.role !== "admin") return;
 
-		const admins = await usersRepository.countAdministrators();
+		const admins = await usersRepository.countActiveAdministrators();
 		if (admins <= 1) throw new DomainError("conflict", "At least one administrator must remain", { code: "admin.last_admin_protected" });
 	}
 }

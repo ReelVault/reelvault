@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { sleep } from "bun";
 import { env } from "@/config/env.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { isRecord } from "@/utils/types/type.utils";
@@ -18,6 +19,7 @@ const stubs: Array<{ restore(): void }> = [];
 
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
+	systemSettingsStore.clearRuntimeValues();
 });
 
 test("a TOTP code that signed someone in is refused the second time, while a rejected code can be retried", async () => {
@@ -227,6 +229,28 @@ test("disabling two-factor announces the account whose session the caller used",
 	}
 
 	expect(announced).toEqual([{ userId: "user-1", enabled: false }]);
+});
+
+test("refuses disabling two-factor while the enforcement policy covers the account", async () => {
+	systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "all");
+	await insertUsers(db.client(), {
+		id: "user-1",
+		name: "Ann",
+		email: "ann@example.com",
+		emailVerified: true,
+		twoFactorEnabled: true,
+	});
+	const disable = stubMethod(betterAuthApi, "disableTwoFactor", () => new Response("{}", { status: 200 }));
+	stubs.push(
+		disable,
+		stubMethod(betterAuthApi, "getSessionUserId", () => "user-1"),
+	);
+
+	await expect(twoFactorService.disable(new Headers(), "pw")).rejects.toMatchObject({
+		category: "forbidden",
+		code: "auth.two_factor_required",
+	});
+	expect(disable.calls).toEqual([]);
 });
 
 test("a two-factor change made with no session announces no account", async () => {

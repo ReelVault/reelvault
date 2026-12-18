@@ -2,16 +2,18 @@ import { serverConfig } from "@/config/server/server.config";
 
 /**
  * Every key that arrives after the map is full shares an overflow bucket — one
- * per window length, so a pooled key inherits the window of its own route, never
- * another route's. The NUL prefix cannot collide with a normal key (those never
- * contain NUL), and the reserved slot keeps a live client's login/2FA counter
- * from being evicted to make room. The number of distinct windows behind one
- * limiter is small and fixed by its callers, so the variant count stays bounded.
+ * per caller scope and window length, so a pooled key inherits the window and
+ * budget of its own route/limiter, never another route's. The NUL prefix cannot
+ * collide with a normal key (those never contain NUL), and the reserved slot
+ * keeps a live client's login/2FA counter from being evicted to make room. The
+ * number of distinct scopes and windows behind one limiter is small and fixed
+ * by its callers, so the variant count stays bounded.
  */
 const OVERFLOW_BUCKET_PREFIX = "\u0000overflow:";
+const DEFAULT_OVERFLOW_SCOPE = "default";
 
-function overflowBucketKey(windowMs: number): string {
-	return `${OVERFLOW_BUCKET_PREFIX}${windowMs}`;
+function overflowBucketKey(windowMs: number, overflowScope: string): string {
+	return `${OVERFLOW_BUCKET_PREFIX}${overflowScope}:${windowMs}`;
 }
 
 interface Bucket {
@@ -36,7 +38,7 @@ export class InMemoryRateLimiter {
 	/** The at-cap sweep is throttled too: a flood of new keys must not rescan the full map per request. */
 	private lastCapacitySweepAt = Number.NEGATIVE_INFINITY;
 
-	consume(key: string, max: number, windowMs: number, now = Date.now()): RateLimitResult {
+	consume(key: string, max: number, windowMs: number, now = Date.now(), overflowScope = DEFAULT_OVERFLOW_SCOPE): RateLimitResult {
 		// A budget below one request can never allow a hit; refuse without
 		// spending a bucket (or letting a first hit slip through with a
 		// negative remaining count).
@@ -51,7 +53,7 @@ export class InMemoryRateLimiter {
 		if (!current || now - current.startedAt >= current.windowMs) {
 			if (current) this.buckets.delete(key);
 
-			const targetKey = this.bucketKeyForNewEntry(key, windowMs, now);
+			const targetKey = this.bucketKeyForNewEntry(key, windowMs, now, overflowScope);
 			const target = this.buckets.get(targetKey);
 			// The overflow bucket may already hold other clients' requests; add to
 			// its counter instead of replacing it — unless its own window elapsed.
@@ -66,9 +68,10 @@ export class InMemoryRateLimiter {
 	/**
 	 * A new key gets its own bucket while room remains. At the cap, expired
 	 * buckets are dropped first; if every bucket is still live the request goes
-	 * to the shared overflow bucket instead of evicting another client's counter.
+	 * to the overflow bucket of its own scope instead of evicting another
+	 * client's counter or sharing another route's budget.
 	 */
-	private bucketKeyForNewEntry(key: string, windowMs: number, now: number): string {
+	private bucketKeyForNewEntry(key: string, windowMs: number, now: number, overflowScope: string): string {
 		// One slot stays reserved for the overflow buckets.
 		const normalCapacity = Math.max(0, serverConfig.api.rateLimit.maxBuckets - 1);
 		if (this.buckets.size < normalCapacity) return key;
@@ -78,7 +81,7 @@ export class InMemoryRateLimiter {
 			this.sweep(now);
 		}
 
-		return this.buckets.size < normalCapacity ? key : overflowBucketKey(windowMs);
+		return this.buckets.size < normalCapacity ? key : overflowBucketKey(windowMs, overflowScope);
 	}
 
 	private startBucket(key: string, max: number, windowMs: number, now: number): RateLimitResult {
@@ -103,11 +106,18 @@ export class InMemoryRateLimiter {
 	/**
 	 * The state of a key without consuming from it: how many hits it already
 	 * took, how many are left, and when its window ends. Undefined when the key
-	 * was never used or its window has passed. `windowMs` names the caller's
-	 * window so a pooled key reads its own window's overflow bucket; without
-	 * it the fullest live overflow bucket answers (fail-closed for lockouts).
+	 * was never used or its window has passed. `windowMs` and `overflowScope`
+	 * name the caller's window and scope so a pooled key reads its own overflow
+	 * bucket; without `windowMs` the fullest live overflow bucket answers
+	 * (fail-closed for lockouts).
 	 */
-	peek(key: string, max: number, now = Date.now(), windowMs?: number): { count: number; remaining: number; resetMs: number } | undefined {
+	peek(
+		key: string,
+		max: number,
+		now = Date.now(),
+		windowMs?: number,
+		overflowScope = DEFAULT_OVERFLOW_SCOPE,
+	): { count: number; remaining: number; resetMs: number } | undefined {
 		// A key that has no bucket of its own was pooled into an overflow bucket once the limiter filled up, so its
 		// real state is that bucket's: reading "never used" there would let a lockout built on peek never fire.
 		const own = this.buckets.get(key);
@@ -117,7 +127,8 @@ export class InMemoryRateLimiter {
 			return this.peekResult(own, max, now);
 		}
 
-		const pooled = windowMs === undefined ? this.fullestLiveOverflowBucket(now) : this.buckets.get(overflowBucketKey(windowMs));
+		const pooled =
+			windowMs === undefined ? this.fullestLiveOverflowBucket(now) : this.buckets.get(overflowBucketKey(windowMs, overflowScope));
 		if (!pooled || now - pooled.startedAt >= pooled.windowMs) return undefined;
 
 		return this.peekResult(pooled, max, now);

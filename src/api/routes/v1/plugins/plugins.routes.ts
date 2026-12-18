@@ -45,6 +45,7 @@ interface PluginRouteContext {
 	body: unknown;
 	user: { id?: string; role?: string; name?: string | undefined } | null | undefined;
 	profile?: { id: string; name?: string | undefined } | null | undefined;
+	profileLocked?: boolean | undefined;
 	apiKey?: { scope: ApiKeyScope } | null | undefined;
 }
 
@@ -138,7 +139,7 @@ export const pluginsRoutes = new Elysia({ prefix: "/plugins", tags: ["Plugins"] 
 
 type SuccessfulPluginRouteResult = Extract<PluginRouteDispatchResult, { type: "success" }>;
 
-async function handlePluginRouteDispatch({ params, request, set, body, user, profile, apiKey }: PluginRouteContext) {
+async function handlePluginRouteDispatch({ params, request, set, body, user, profile, profileLocked, apiKey }: PluginRouteContext) {
 	// Bytes were read once in onRequest, before Elysia's JSON parser saw the body.
 	const rawBody = rawBodies.get(request);
 	const headersObj: Record<string, string> = {};
@@ -159,6 +160,7 @@ async function handlePluginRouteDispatch({ params, request, set, body, user, pro
 			...(user?.name ? { name: user.name } : {}),
 			...(profile ? { profileId: profile.id } : {}),
 			...(profile?.name ? { profileName: profile.name } : {}),
+			...(profileLocked === true ? { profileLocked: true } : {}),
 			...(apiKey ? { apiKeyScope: apiKey.scope } : {}),
 		},
 	};

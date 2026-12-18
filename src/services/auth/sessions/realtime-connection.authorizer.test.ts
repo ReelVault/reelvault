@@ -45,6 +45,27 @@ describe("authorizeRealtimeConnection", () => {
 
 		expect(await authorizeRealtimeConnection(socket)).toBe("ok");
 	});
+
+	test("asks a socket to reauthenticate once its session is idle past the account timeout", async () => {
+		await insertUsers(db.client(), {
+			id: "user-idle",
+			name: "Idle",
+			email: "idle@example.com",
+			emailVerified: true,
+			sessionIdleSeconds: 600,
+			sessionLifetimeSeconds: 3_600,
+		});
+		await insertSessions(db.client(), {
+			id: "session-idle",
+			userId: "user-idle",
+			token: "token-idle",
+			createdAt: new Date(Date.now() - 1_200_000),
+			updatedAt: new Date(Date.now() - 1_200_000),
+			expiresAt: new Date(Date.now() + DAY),
+		});
+
+		expect(await authorizeRealtimeConnection({ userId: "user-idle", sessionId: "session-idle", apiKeyId: null })).toBe("reauthenticate");
+	});
 });
 
 test("the socket verdict is exactly: active ban revokes, else the session decides", async () => {

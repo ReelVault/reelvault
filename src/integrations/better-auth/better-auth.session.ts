@@ -14,6 +14,14 @@ export interface IssuedSession {
 	signedToken: string;
 	/** `Set-Cookie` header values (session cookie + optional current profile). */
 	cookies: string[];
+	/** The stored session id, so callers can attach session-scoped state such as a profile lock. */
+	sessionId?: string | undefined;
+}
+
+/** Request metadata stored on the session row so Devices can identify the client. */
+export interface SessionMetadata {
+	ipAddress?: string | null | undefined;
+	userAgent?: string | null | undefined;
 }
 
 interface CookieOptions {
@@ -42,9 +50,20 @@ function serializeCookie(name: string, value: string, options: CookieOptions): s
  * Issues a better-auth session and materializes its cookies. Kept in the
  * integration layer so application use cases never touch better-auth internals.
  */
-export async function issueSession(userId: string, profileId?: string | null, profilePin?: string | null): Promise<IssuedSession> {
+export async function issueSession(
+	userId: string,
+	profileId?: string | null,
+	profilePin?: string | null,
+	metadata?: SessionMetadata,
+): Promise<IssuedSession> {
 	const ctx = await auth.$context;
-	const session = await ctx.internalAdapter.createSession(userId);
+	const override = metadata
+		? {
+				ipAddress: metadata.ipAddress ?? "",
+				userAgent: metadata.userAgent ?? "",
+			}
+		: undefined;
+	const session = await ctx.internalAdapter.createSession(userId, undefined, override);
 	const signature = await makeSignature(session.token, ctx.secret);
 	const signedToken = `${session.token}.${signature}`;
 
@@ -68,5 +87,5 @@ export async function issueSession(userId: string, profileId?: string | null, pr
 		cookies.push(serializeCookie(PROFILE_UNLOCK_COOKIE, unlock, { ...cookieAttrs, maxAge: PROFILE_UNLOCK_TTL_SECONDS }));
 	}
 
-	return { signedToken, cookies };
+	return { signedToken, cookies, sessionId: session.id };
 }

@@ -10,6 +10,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { type RegistrationInviteReservation, registrationInvitesRepository } from "@/repositories/auth/registration-invites.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
+import { assertTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
 import { currentLanAccess, type LanAccessStatus } from "@/system/discovery.service";
 import { constantTimeEquals, createHash } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -27,6 +28,7 @@ interface CreateAdminInput {
 	name: string;
 	email: string;
 	password: string;
+	headers?: Headers | undefined;
 }
 
 interface CreateUserInput {
@@ -35,6 +37,7 @@ interface CreateUserInput {
 	password: string;
 	/** Invite proof for `invite` mode; supplied by the authenticated route, never by a query string. */
 	inviteToken?: string | undefined;
+	headers?: Headers | undefined;
 }
 
 const LEADING_AT_PATTERN = /^@/;
@@ -167,10 +170,14 @@ class FirstRunSetupService {
 			}
 			if (mode === "domain_allowlist") assertAllowedEmailDomain(input.email);
 
+			// Refuse before Better Auth creates the user: a session hook refusal
+			// would otherwise leave an account row behind.
+			assertTwoFactorLoginAllowed({ role: "user", twoFactorEnabled: false, createdAt: new Date() });
+
 			const { name, email, password } = input;
 			let response: Response;
 			try {
-				response = await betterAuthApi.signUpEmail({ name, email, password });
+				response = await betterAuthApi.signUpEmail({ name, email, password, headers: input.headers });
 			} catch (error) {
 				// A failed sign-up must not burn a shared invite.
 				await this.releaseInvite(reservedInvite?.id);
@@ -191,7 +198,8 @@ class FirstRunSetupService {
 	async createAdmin(input: CreateAdminInput): Promise<Response> {
 		// Opt-in hardening for exposed instances (SETUP_TOKEN_ENABLED=true). A
 		// default home install completes setup straight from the wizard on this machine.
-		if (this.tokenRequired && !constantTimeEquals(input.token ?? "", env.SETUP_TOKEN ?? "")) {
+		const configuredToken = env.SETUP_TOKEN ?? "";
+		if (this.tokenRequired && (configuredToken.length === 0 || !constantTimeEquals(input.token ?? "", configuredToken))) {
 			throw new DomainError("forbidden", "Invalid first-run setup token", { code: "auth.setup_token_invalid" });
 		}
 		if (!(this.tokenRequired || isLoopbackClientAddress(input.clientAddress))) {
@@ -204,10 +212,13 @@ class FirstRunSetupService {
 			if (!(await this.isRequired()))
 				throw new DomainError("conflict", "First-run setup has already been completed", { code: "auth.setup_completed" });
 
+			assertTwoFactorLoginAllowed({ role: "admin", twoFactorEnabled: false, createdAt: new Date() });
+
 			const response = await betterAuthApi.signUpEmail({
 				name: input.name,
 				email: input.email,
 				password: input.password,
+				headers: input.headers,
 			});
 
 			if (!response.ok) throw await toAuthFailure(response);
@@ -230,6 +241,7 @@ class FirstRunSetupService {
 				name: body.name,
 				email: body.email,
 				password: body.password,
+				headers,
 			}),
 		);
 	}

@@ -101,7 +101,6 @@ export function serverEnv(port: number, rootDir: string, webDist?: string): Reco
 		// The whole matrix sends well over a million requests from one socket IP;
 		// a 1e6/minute global bucket trips 429s halfway through a long run.
 		REELVAULT_RATE_LIMIT_GLOBAL_MAX: "1000000000",
-		REELVAULT_AUTH_RATE_LIMIT_ENABLED: "false",
 		REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS: "10000000",
 		REELVAULT_RATE_LIMIT_ROUTE_MULTIPLIER: "100000",
 		// Measure what ships: production defaults (no tracing, no query-logger

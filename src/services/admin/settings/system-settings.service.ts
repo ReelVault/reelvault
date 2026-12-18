@@ -27,6 +27,7 @@ import {
 	redactSettingValue,
 	sealBackupTargetSecrets,
 } from "@/services/admin/database/backup-targets/backup-targets.validator";
+import { enforceTwoFactorOnExistingSessions } from "@/services/auth/two-factor/two-factor-enforcement.service";
 import { markCatalogFilterValuesStale } from "@/services/catalog/catalog-filter-options.cache";
 import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
@@ -400,6 +401,8 @@ class SystemSettingsService {
 		if (services.has("watcherSync")) await libraryWatcherService.syncWatchers();
 
 		if (services.has("ffmpegReload")) await this.reloadFfmpeg();
+
+		if (services.has("twoFactorEnforcement")) await enforceTwoFactorOnExistingSessions();
 	}
 
 	private async reloadFfmpeg(): Promise<void> {

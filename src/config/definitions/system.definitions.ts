@@ -47,8 +47,12 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 	}),
 
 	// Legacy switch kept for compatibility; the mode below is the preferred control.
-	creator.boolean("auth.enforceTwoFactor", false),
-	creator.enum("auth.twoFactorMode", ["off", "admins", "all"], "off"),
+	creator.boolean("auth.enforceTwoFactor", false, {
+		onChange: { class: "service", services: ["twoFactorEnforcement"] },
+	}),
+	creator.enum("auth.twoFactorMode", ["off", "admins", "all"], "off", {
+		onChange: { class: "service", services: ["twoFactorEnforcement"] },
+	}),
 	creator.number("auth.twoFactorEnrollmentGraceDays", 0, 30, 0, { unit: "days" }),
 	// Creates the Kids and Teens profile policies at startup while no policy exists; off keeps the list empty.
 	creator.boolean("profiles.policies.seedDefaults", true),

@@ -12,6 +12,8 @@ import { issueSession } from "@/integrations/better-auth/better-auth.session";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { toPublicUser } from "@/services/auth/auth.service";
+import { assertTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
+import { profileSessionLockService } from "@/services/users/profiles/profile-session-lock.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { secureRandomInt } from "@/utils/crypto/crypto.utils";
@@ -149,7 +151,8 @@ export class QuickConnectService {
 
 	private async createSessionAndCookies(
 		userId: string,
-		profileId?: string | null,
+		profileId: string | null | undefined,
+		request: Request,
 		knownUser?: User,
 		profilePin?: string | null,
 	): Promise<{ signedToken: string; cookies: string[]; user: User }> {
@@ -170,11 +173,17 @@ export class QuickConnectService {
 			};
 		}
 
+		assertTwoFactorLoginAllowed(user);
+
 		// The active profile reached this point only through the PIN-checked auth
 		// middleware, so its stored PIN hash can safely seed the unlock cookie —
 		// without it the paired device would receive a token that never matches
 		// and silently fall back to "no profile".
-		const { signedToken, cookies } = await this.sessionIssuer(userId, profileId, profilePin);
+		const { signedToken, cookies, sessionId } = await this.sessionIssuer(userId, profileId, profilePin, {
+			ipAddress: getStampedClientIp(request.headers),
+			userAgent: request.headers.get("user-agent"),
+		});
+		if (profileId) await profileSessionLockService.recordForProfile(sessionId, profileId);
 
 		return { signedToken, cookies, user };
 	}
@@ -313,7 +322,7 @@ export class QuickConnectService {
 					});
 				}
 				// The caller already holds the user row — skip the second read.
-				const { signedToken, cookies } = await this.createSessionAndCookies(user.id, profile?.id, user, profile?.pin);
+				const { signedToken, cookies } = await this.createSessionAndCookies(user.id, profile?.id, request, user, profile?.pin);
 
 				entry.status = "authenticated";
 				entry.userId = user.id;
@@ -409,7 +418,13 @@ export class QuickConnectService {
 
 			// awaits: sequential — the login hook must refuse before the session is issued.
 			await this.runLoginHook(entry.userId, request);
-			const { signedToken, cookies, user } = await this.createSessionAndCookies(entry.userId, entry.profileId, undefined, entry.profilePin);
+			const { signedToken, cookies, user } = await this.createSessionAndCookies(
+				entry.userId,
+				entry.profileId,
+				request,
+				undefined,
+				entry.profilePin,
+			);
 			pluginEventBus.publish("user.logged-in", { userId: user.id, method: "quick-connect" });
 
 			const responseData: LoginResponse = {

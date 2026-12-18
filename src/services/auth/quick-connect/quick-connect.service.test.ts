@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { User } from "@reelvault/sdk/common";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { insertUsers } from "../../../../tests/helpers/rows.fixture";
+import {
+	insertProfilePolicies,
+	insertProfiles,
+	insertSessions,
+	insertUsers,
+	selectProfileSessionLocks,
+} from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { type QuickConnectProfile, QuickConnectService } from "./quick-connect.service";
 
@@ -21,6 +28,7 @@ const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
 	for (const unsubscribe of hookUnsubscribers.splice(0)) unsubscribe();
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+	systemSettingsStore.clearRuntimeValues();
 });
 
 /** Delegates to the real repository while recording lookups, so a skipped lookup is directly observable. */
@@ -351,6 +359,47 @@ describe("quickConnectService pending entries and PIN", () => {
 			[mockUser.id, pinProfile.id, "hashed-pin"],
 			[mockUser.id, pinProfile.id, "hashed-pin"],
 		]);
+	});
+});
+
+describe("quickConnectService session policy", () => {
+	test("a pairing issued inside a switch-locked profile records the session lock", async () => {
+		await insertSessions(client(), {
+			id: "qc-session-lock",
+			userId: mockUser.id,
+			token: "qc-session-lock-token",
+			expiresAt: new Date(Date.now() + 86_400_000),
+		});
+		await insertProfilePolicies(client(), {
+			id: "policy-lock",
+			name: "Locked",
+			rules: { "profiles.lockSwitching": true },
+		});
+		await insertProfiles(client(), { id: "profile-lock", userId: mockUser.id, name: "Locked", policyId: "policy-lock" });
+		const service = new QuickConnectService(() => Promise.resolve({ signedToken: "token.sig", cookies: [], sessionId: "qc-session-lock" }));
+		const pair = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
+
+		await service.authorize(pair.code, mockUser, requestFrom(TV_ADDRESS), { id: "profile-lock", pin: null });
+
+		expect(await selectProfileSessionLocks(client())).toMatchObject([{ sessionId: "qc-session-lock", profileId: "profile-lock" }]);
+	});
+
+	test("refuses issuing a session for an account that two-factor enforcement requires to enroll", async () => {
+		systemSettingsStore.setRuntimeValue("auth.enforceTwoFactor", false);
+		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "all");
+		const issued: string[] = [];
+		const service = new QuickConnectService((userId) => {
+			issued.push(userId);
+
+			return Promise.resolve({ signedToken: "token.sig", cookies: [] });
+		});
+		const pair = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
+
+		await expect(service.authorize(pair.code, mockUser, requestFrom(TV_ADDRESS), mockProfile)).rejects.toMatchObject({
+			category: "forbidden",
+			code: "auth.two_factor_required",
+		});
+		expect(issued).toEqual([]);
 	});
 });
 

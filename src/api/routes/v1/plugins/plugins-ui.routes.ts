@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { file } from "bun";
 import Elysia, { t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { authMiddleware, isUnlockedAdminProfile } from "@/api/middleware/auth/auth.middleware";
 import { BinaryResponseSchema } from "@/api/schemas/common/common.schema";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
@@ -240,10 +240,11 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 	.use(authMiddleware)
 	.get(
 		"/manifest",
-		async ({ user }) => {
-			// Admin-only surfaces are removed for regular users before the manifest
-			// ever reaches the browser — the host never has to gate visibility.
-			const manifests = pluginRegistry.getUiManifestsForRole(user?.role === "admin", await pluginUiSettingsService.getHiddenByPlugin());
+		async ({ user, profile, profileLocked }) => {
+			// Admin-only surfaces are removed for regular users and locked profiles
+			// before the manifest ever reaches the browser — the host never has to gate visibility.
+			const isAdmin = user?.role === "admin" && (await isUnlockedAdminProfile(profile ?? null, profileLocked));
+			const manifests = pluginRegistry.getUiManifestsForRole(isAdmin, await pluginUiSettingsService.getHiddenByPlugin());
 
 			return { plugins: manifests };
 		},

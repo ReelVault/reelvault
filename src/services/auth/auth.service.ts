@@ -10,7 +10,6 @@ import type {
 	User,
 } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import { DAY } from "@/config/server/server.constants";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { wireAuthSession, wireAuthUserCreated } from "@/integrations/better-auth/better-auth.ports";
@@ -18,9 +17,11 @@ import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { afterSessionLogin, beforeSessionLogin, runBeforeUserRegister } from "@/services/auth/auth.hooks";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { endSessionsAfterPasswordChange, endSignedOutSession } from "@/services/auth/sessions/session-revocation.service";
+import { assertTwoFactorLoginAllowed, twoFactorEnforcementEnabled } from "@/services/auth/two-factor/two-factor.policy";
 import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
 import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -38,34 +39,11 @@ const LOGIN_ACCOUNT_WINDOW_MS = 5 * 60_000;
  * cannot lock the owner out of an account, yet distributed guessing still runs into a bound. */
 const LOGIN_ACCOUNT_CEILING_ATTEMPTS = 50;
 const UNKNOWN_CLIENT_ADDRESS = "unknown";
+const LOGIN_ADDRESS_OVERFLOW_SCOPE = "login-address";
+const LOGIN_ACCOUNT_OVERFLOW_SCOPE = "login-account";
 /** Per (account, client address) throttle: the route-level limiter is per-IP, which distributed attempts against one account can
  * sidestep. The threshold is REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS (see env.ts); the ceiling is counted per account. */
 const loginAttemptLimiter = new InMemoryRateLimiter();
-
-/** Whether any account could need TOTP; lets the common path skip a user lookup. */
-export function twoFactorEnforcementEnabled(): boolean {
-	return serverConfig.auth.twoFactorMode !== "off" || serverConfig.auth.enforceTwoFactor;
-}
-
-/**
- * The one 2FA decision for every login path. New accounts get a bounded grace
- * window to enroll; after it, the account needs a configured second factor.
- * Nothing in the request can grant a per-user exemption.
- */
-export function assertTwoFactorLoginAllowed(user: Pick<User, "role" | "twoFactorEnabled"> & { createdAt: Date | string }): void {
-	const mode = serverConfig.auth.twoFactorMode;
-	const required = mode === "all" || (mode === "admins" && user.role === "admin") || serverConfig.auth.enforceTwoFactor;
-	if (!required || user.twoFactorEnabled) return;
-
-	const graceDays = serverConfig.auth.twoFactorEnrollmentGraceDays;
-	const createdAt = new Date(user.createdAt).getTime();
-	const ageMs = Date.now() - createdAt;
-	if (graceDays > 0 && Number.isFinite(ageMs) && ageMs >= 0 && ageMs < graceDays * DAY) return;
-
-	throw new DomainError("forbidden", "Two-factor authentication is required for this account", {
-		code: "auth.two_factor_required",
-	});
-}
 
 /**
  * Hands Better Auth its application reactions. Every user Better Auth creates
@@ -87,6 +65,58 @@ export function registerAuthListeners(): void {
 	});
 }
 
+/** Reserves one sign-in attempt against the address and account budgets or throws rate_limit.exceeded. */
+function consumeLoginAttempt(addressKey: string, accountCeilingKey: string): void {
+	const maxAddressAttempts = serverConfig.auth.loginAccountMaxAttempts;
+	const now = Date.now();
+	const addressStatus = loginAttemptLimiter.peek(
+		addressKey,
+		maxAddressAttempts,
+		now,
+		LOGIN_ACCOUNT_WINDOW_MS,
+		LOGIN_ADDRESS_OVERFLOW_SCOPE,
+	);
+	const ceilingStatus = loginAttemptLimiter.peek(
+		accountCeilingKey,
+		LOGIN_ACCOUNT_CEILING_ATTEMPTS,
+		now,
+		LOGIN_ACCOUNT_WINDOW_MS,
+		LOGIN_ACCOUNT_OVERFLOW_SCOPE,
+	);
+	// Already-rejected requests must not spend the other budget (an exhausted
+	// address bucket used to keep filling the account ceiling).
+	if (addressStatus?.remaining === 0 || ceilingStatus?.remaining === 0) {
+		const resetMs = addressStatus?.remaining === 0 ? addressStatus.resetMs : (ceilingStatus?.resetMs ?? LOGIN_ACCOUNT_WINDOW_MS);
+		throw new DomainError("too_many_requests", "Too many login attempts for this account.", {
+			code: "rate_limit.exceeded",
+			params: { retryAfterSeconds: Math.ceil(resetMs / 1000) },
+		});
+	}
+	// Reserve the attempt before the async password check so parallel guesses
+	// cannot slip past the limit; a success clears both budgets below.
+	const addressResult = loginAttemptLimiter.consume(
+		addressKey,
+		maxAddressAttempts,
+		LOGIN_ACCOUNT_WINDOW_MS,
+		now,
+		LOGIN_ADDRESS_OVERFLOW_SCOPE,
+	);
+	const ceilingResult = loginAttemptLimiter.consume(
+		accountCeilingKey,
+		LOGIN_ACCOUNT_CEILING_ATTEMPTS,
+		LOGIN_ACCOUNT_WINDOW_MS,
+		now,
+		LOGIN_ACCOUNT_OVERFLOW_SCOPE,
+	);
+	if (!(addressResult.allowed && ceilingResult.allowed)) {
+		const resetMs = addressResult.allowed ? ceilingResult.resetMs : addressResult.resetMs;
+		throw new DomainError("too_many_requests", "Too many login attempts for this account.", {
+			code: "rate_limit.exceeded",
+			params: { retryAfterSeconds: Math.ceil(resetMs / 1000) },
+		});
+	}
+}
+
 export const authService = {
 	serviceName: "AuthService",
 	logger: createLogger("AuthService"),
@@ -100,6 +130,7 @@ export const authService = {
 				password: body.password,
 				name: account.name,
 				inviteToken: request.headers.get("x-registration-invite") ?? undefined,
+				headers: request.headers,
 			});
 
 			if (!response.ok) throw await toAuthFailure(response);
@@ -124,7 +155,11 @@ export const authService = {
 			});
 			if (!response.ok) throw await toAuthFailure(response, "auth.invalid_current_password");
 			// Better Auth has ended every session of the account and opened the caller's new one; the cleanup covers the rest.
-			await endSessionsAfterPasswordChange({ userId, currentSessionId, endedSessionIds });
+			// A stolen integration key must not survive a password change either.
+			await Promise.all([
+				endSessionsAfterPasswordChange({ userId, currentSessionId, endedSessionIds }),
+				apiKeysService.revokeAllForUser(userId),
+			]);
 			pluginEventBus.publish("user.password-changed", { userId });
 
 			return rewriteCookieDomain(response, request.headers.get("origin"));
@@ -136,15 +171,6 @@ export const authService = {
 			const account = normalizeLower(body.email.trim());
 			const addressKey = `login:${account}:${toRateLimitKey(getStampedClientIp(request.headers) ?? UNKNOWN_CLIENT_ADDRESS)}`;
 			const accountCeilingKey = `login-account:${account}`;
-			const addressResult = loginAttemptLimiter.consume(addressKey, serverConfig.auth.loginAccountMaxAttempts, LOGIN_ACCOUNT_WINDOW_MS);
-			const ceilingResult = loginAttemptLimiter.consume(accountCeilingKey, LOGIN_ACCOUNT_CEILING_ATTEMPTS, LOGIN_ACCOUNT_WINDOW_MS);
-			if (!(addressResult.allowed && ceilingResult.allowed)) {
-				const resetMs = addressResult.allowed ? ceilingResult.resetMs : addressResult.resetMs;
-				throw new DomainError("too_many_requests", "Too many login attempts for this account.", {
-					code: "rate_limit.exceeded",
-					params: { retryAfterSeconds: Math.ceil(resetMs / 1000) },
-				});
-			}
 
 			// Instance-wide policy: an account without configured TOTP cannot sign
 			// in while enforcement is on. Checked before credential verification so
@@ -153,6 +179,8 @@ export const authService = {
 				const user = await usersRepository.findByEmail(body.email.trim());
 				if (user) assertTwoFactorLoginAllowed(user);
 			}
+
+			consumeLoginAttempt(addressKey, accountCeilingKey);
 
 			// The session hook (beforeUserLogin) reads the client address from these headers.
 			const response = await betterAuthApi.signInEmail({
@@ -165,8 +193,10 @@ export const authService = {
 			// blocked account, ...) into a stable code the frontend can show.
 			if (!response.ok) throw await toAuthFailure(response);
 
-			// Typos before a correct password must not eat into the next sign-in's attempts.
+			// Typos before a correct password must not eat into the next sign-in's attempts,
+			// from this address or against the account ceiling.
 			loginAttemptLimiter.reset(addressKey);
+			loginAttemptLimiter.reset(accountCeilingKey);
 
 			return rewriteCookieDomain(response, request.headers.get("origin"));
 		});

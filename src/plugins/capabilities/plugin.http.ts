@@ -19,6 +19,7 @@ const DEFAULT_PROTOCOL_PORTS: Readonly<Record<string, string>> = { "http:": "80"
 const EXPLICIT_PORT = /:\d+$/;
 /** The manifest's `httpRequestsPerMinute` is a fixed one-minute window per plugin. */
 const PLUGIN_HTTP_QUOTA_WINDOW_MS = 60_000;
+const PLUGIN_HTTP_OVERFLOW_SCOPE = "plugin-http";
 const pluginHttpLimiter = new InMemoryRateLimiter();
 
 /** The limiter key of one plugin's request budget; the quota check and the usage read share it. */
@@ -30,7 +31,13 @@ function pluginHttpQuotaKey(pluginId: string): string {
 export function assertPluginHttpQuota(pluginId: string, requestsPerMinute: number | undefined): void {
 	if (requestsPerMinute === undefined) return;
 
-	const quota = pluginHttpLimiter.consume(pluginHttpQuotaKey(pluginId), requestsPerMinute, PLUGIN_HTTP_QUOTA_WINDOW_MS);
+	const quota = pluginHttpLimiter.consume(
+		pluginHttpQuotaKey(pluginId),
+		requestsPerMinute,
+		PLUGIN_HTTP_QUOTA_WINDOW_MS,
+		Date.now(),
+		PLUGIN_HTTP_OVERFLOW_SCOPE,
+	);
 	if (quota.allowed) return;
 
 	throw new DomainError("too_many_requests", `Plugin ${pluginId} exceeded its HTTP request quota`, {
@@ -57,7 +64,13 @@ export interface PluginHttpQuotaUsage {
 export function getPluginHttpQuotaUsage(pluginId: string, requestsPerMinute: number | undefined): PluginHttpQuotaUsage {
 	if (requestsPerMinute === undefined) return { requests: 0 };
 
-	const usage = pluginHttpLimiter.peek(pluginHttpQuotaKey(pluginId), requestsPerMinute, Date.now(), PLUGIN_HTTP_QUOTA_WINDOW_MS);
+	const usage = pluginHttpLimiter.peek(
+		pluginHttpQuotaKey(pluginId),
+		requestsPerMinute,
+		Date.now(),
+		PLUGIN_HTTP_QUOTA_WINDOW_MS,
+		PLUGIN_HTTP_OVERFLOW_SCOPE,
+	);
 	if (usage === undefined) return { requests: 0 };
 
 	return { requests: usage.count, resetSeconds: Math.ceil(usage.resetMs / 1000) };

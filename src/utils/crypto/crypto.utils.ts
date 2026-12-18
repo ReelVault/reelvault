@@ -106,6 +106,11 @@ export function secureRandomInt(min: number, max: number): number {
 /** Modular-crypt prefixes Bun.password emits (argon2id default, bcrypt/scrypt supported). */
 const HASH_PREFIX_REGEX = /^\$[a-z0-9]/i;
 
+/** Whether the stored PIN is already a modular-crypt hash rather than a legacy plaintext value. */
+export function isProfilePinHashed(storedPin: string): boolean {
+	return HASH_PREFIX_REGEX.test(storedPin);
+}
+
 /**
  * Profile PINs are hashed at rest with Bun.password (argon2id). Returns
  * `undefined` for an absent PIN so callers can spread it into a partial update
@@ -119,11 +124,11 @@ export async function hashProfilePin(pin: string | undefined | null): Promise<st
 
 /**
  * Verifies a PIN against its stored value. Legacy plaintext PINs (stored before
- * hashing was introduced) are compared directly; anything hash-shaped that
- * fails to verify is rejected — never silently downgraded to a plaintext match.
+ * hashing was introduced) are compared in constant time; anything hash-shaped
+ * that fails to verify is rejected — never silently downgraded to a plaintext match.
  */
 export async function verifyProfilePin(storedPin: string, providedPin: string): Promise<boolean> {
-	if (HASH_PREFIX_REGEX.test(storedPin)) {
+	if (isProfilePinHashed(storedPin)) {
 		try {
 			return await password.verify(providedPin, storedPin);
 		} catch {
@@ -131,5 +136,5 @@ export async function verifyProfilePin(storedPin: string, providedPin: string): 
 		}
 	}
 
-	return storedPin === providedPin;
+	return constantTimeEquals(storedPin, providedPin);
 }

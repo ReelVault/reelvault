@@ -29,3 +29,10 @@ export function getOrSetSession(token: string, loader: () => Promise<SessionResu
 export function invalidateSessionCache(): void {
 	sessionCache.clear();
 }
+
+/** Keeps a cached verification aligned after the session's activity timestamp was touched. */
+export function touchCachedSession(token: string | undefined, updatedAt: Date): void {
+	if (!token) return;
+	const cached = sessionCache.peek(token);
+	if (cached?.session) cached.session.updatedAt = updatedAt;
+}
