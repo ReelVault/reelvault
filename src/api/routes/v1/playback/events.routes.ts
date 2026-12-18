@@ -24,6 +24,26 @@ export async function isAdminRealtimeSocket(
 	return role === "admin" && apiKeyScope !== "read_only" && !(await isAdminProfileRestricted(profileId));
 }
 
+/**
+ * A request to the socket path without a complete WebSocket handshake must not
+ * reach Elysia's Bun adapter, which answers it with a text 400 outside the API
+ * envelope. Refusing it here keeps the error JSON; a complete handshake in a
+ * process without a real server still ends in the adapter's 400.
+ */
+function assertWebSocketHandshake(request: Request): void {
+	const headers = request.headers;
+	const upgrade = headers.get("upgrade")?.toLowerCase();
+	const connection = headers.get("connection")?.toLowerCase();
+	const complete =
+		upgrade === "websocket" &&
+		connection?.includes("upgrade") === true &&
+		(headers.get("sec-websocket-key")?.length ?? 0) > 0 &&
+		headers.get("sec-websocket-version") === "13";
+	if (complete) return;
+
+	throw new DomainError("validation", "A websocket upgrade is required", { code: "validation.invalid_request" });
+}
+
 export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] })
 	.use(commonModel)
 	.use(authMiddleware)
@@ -48,7 +68,9 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 			compact: t.Optional(t.Literal("1")),
 		}),
 		async beforeHandle({ request, query, profile, user }) {
+			// Origin first: a cross-site socket is refused before anything else.
 			assertWebSocketRequestOrigin(request);
+			assertWebSocketHandshake(request);
 			if (!user) throw new DomainError("unauthorized", "Authentication required to connect to websocket", { code: "auth.required" });
 			if (profile || !query.profileId) return;
 

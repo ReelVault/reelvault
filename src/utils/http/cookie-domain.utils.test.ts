@@ -57,6 +57,30 @@ describe("getCookieDomainFromOrigin", () => {
 		expect(getCookieDomainFromOrigin("https://api.rv.lan:8443")).toBe(".api.rv.lan");
 	});
 
+	test("scopes to the shared suffix when the UI runs on a sibling subdomain of the API", () => {
+		enableSharing();
+
+		expect(getCookieDomainFromOrigin("https://app.rv.lan", "api.rv.lan:3030")).toBe(".rv.lan");
+	});
+
+	test("scopes to the API host when the UI runs below it", () => {
+		enableSharing();
+
+		expect(getCookieDomainFromOrigin("https://app.rv.lan", "rv.lan")).toBe(".rv.lan");
+	});
+
+	test("refuses a domain when origin and request host share only a top-level label", () => {
+		enableSharing();
+
+		expect(getCookieDomainFromOrigin("https://app.rv.lan", "api.other.lan")).toBeUndefined();
+	});
+
+	test("refuses a domain when the request host is a raw IP address", () => {
+		enableSharing();
+
+		expect(getCookieDomainFromOrigin("https://rv.lan", "192.168.0.42:3030")).toBeUndefined();
+	});
+
 	test("does not treat a hostname that merely starts with an IPv4 address as a raw IP", () => {
 		enableSharing();
 
@@ -109,6 +133,15 @@ describe("rewriteCookieDomain", () => {
 			"session=abc; Path=/; HttpOnly; Domain=.rv.lan",
 			"refresh=def; Path=/; HttpOnly; Domain=.rv.lan",
 		]);
+	});
+
+	test("adds the shared domain derived from the Origin and the request host", () => {
+		enableSharing();
+		const response = responseWithCookies(["session=abc; Path=/"]);
+
+		const rewritten = rewriteCookieDomain(response, "https://app.rv.lan", "api.rv.lan");
+
+		expect(cookiesOf(rewritten)).toEqual(["session=abc; Path=/; Domain=.rv.lan"]);
 	});
 
 	test("keeps a cookie that already has a domain attribute when sharing is on", () => {

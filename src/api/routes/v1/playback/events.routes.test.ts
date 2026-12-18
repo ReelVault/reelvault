@@ -55,12 +55,33 @@ const SESSION_COOKIE = "better-auth.session_token=events-handshake-token";
 const PIN_QUERY = "/events/ws?profileId=profile-pin";
 const OPEN_QUERY = "/events/ws?profileId=profile-open";
 
-/** A handshake through the real router and guards, signed in as the seeded administrator. Past the guard, `handle` has no server to upgrade to, so Elysia answers 400 — the marker that the handshake was not refused. */
+/** A handshake through the real router and guards, signed in as the seeded administrator. Past the guard, `handle` has no server to upgrade to, so Elysia answers 400 with text — the marker that the handshake was not refused. */
 async function handshake(path: string, cookie: string): Promise<Response> {
 	stubs.push(stubSignedInSession("user-admin"));
 	clearRateLimitBuckets();
-	return await handshakeApp.handle(new Request(`http://localhost${path}`, { headers: { upgrade: "websocket", cookie } }));
+	return await handshakeApp.handle(
+		new Request(`http://localhost${path}`, {
+			headers: {
+				upgrade: "websocket",
+				connection: "upgrade",
+				"sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+				"sec-websocket-version": "13",
+				cookie,
+			},
+		}),
+	);
 }
+
+test("an incomplete websocket handshake keeps the JSON error envelope", async () => {
+	stubs.push(stubSignedInSession("user-admin"));
+	clearRateLimitBuckets();
+	const response = await handshakeApp.handle(
+		new Request("http://localhost/events/ws", { headers: { upgrade: "websocket", cookie: SESSION_COOKIE } }),
+	);
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
+});
 
 test("a handshake naming a PIN-locked profile without an unlock cookie is refused as locked", async () => {
 	const response = await handshake(PIN_QUERY, SESSION_COOKIE);

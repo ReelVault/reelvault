@@ -355,6 +355,13 @@
 - **CSV exports are text, not formulas** — an exported audit or history cell that starts with `=`, `+`, `-`, `@` or a tab is prefixed with an apostrophe, so a spreadsheet shows it instead of running it.
 - **String settings accept only text** — a setting defined as a string refuses an object or number instead of storing its coercion such as `[object Object]`.
 - **Path parameters are length-bounded** — every path segment is capped (128 characters for ids and file names, the cast token's own 1024 for cast links) and an over-long one is refused with a validation error before any lookup.
+- **Shared cookies use the domain common to the UI and the API** — with subdomain sharing enabled, the cookie domain is the deepest domain both the Origin and the addressed host share, so a UI on a sibling subdomain of the API keeps its session instead of the browser dropping the cookie.
+- **The last administrator's session cannot be revoked one at a time** — single-session revocation refuses the same case as the bulk revoke, so the remaining administrator is not signed out by accident.
+- **An incomplete WebSocket handshake keeps the JSON error envelope** — a request to the socket path without a complete upgrade gets the standard problem details instead of a plain-text 400.
+- **Access logs keep meaningful traffic** — successful health checks and metric scrapes are no longer logged, and client errors (4xx) log at info instead of warn so the errors view keeps server faults.
+- **A restore marker reports what actually happened** — when the database swap succeeded and a later step failed, the marker reports the restore as completed instead of failed.
+- **NFO artwork must resolve inside its own folder** — a sidecar artwork reference that leaves the folder through a symlink is ignored instead of imported into the image store.
+- **Library path matching follows the platform's case rules** — on Windows and macOS a library path saved with different letter case still matches its files, so per-library settings apply.
 
 ### Performance
 

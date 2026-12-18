@@ -15,6 +15,7 @@ import {
 	normalizePath,
 	resolveConfinedRealPath,
 	resolveWithin,
+	startsWithPathPrefix,
 } from "./path.utils";
 
 // The settings store is process-global — never leak overrides into other tests.
@@ -96,6 +97,22 @@ describe("isNormalizedRelativePath", () => {
 		];
 
 		for (const path of notNormalized) expect(isNormalizedRelativePath(path)).toBe(false);
+	});
+});
+
+describe("startsWithPathPrefix", () => {
+	test("matches an exact prefix without folding", () => {
+		expect(startsWithPathPrefix("/srv/Root/file.mkv", "/srv/Root", false)).toBe(true);
+	});
+
+	test("folds case only when the platform comparison asks for it", () => {
+		expect(startsWithPathPrefix("/srv/root/file.mkv", "/srv/Root", false)).toBe(false);
+		expect(startsWithPathPrefix("/srv/root/file.mkv", "/srv/Root", true)).toBe(true);
+	});
+
+	test("keeps the segment boundary in the prefix under folding", () => {
+		expect(startsWithPathPrefix("/srv/root/file.mkv", "/srv/Root/", true)).toBe(true);
+		expect(startsWithPathPrefix("/srv/root2/file.mkv", "/srv/Root/", true)).toBe(false);
 	});
 });
 

@@ -1,6 +1,8 @@
+import { dirname } from "node:path";
 import type { ExternalIdentifiers } from "@reelvault/sdk/plugin";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
-import type { CanonicalSidecarDocument } from "@/modules/metadata-sidecars/sidecar.types";
+import type { CanonicalSidecarDocument, SidecarArtworkReference } from "@/modules/metadata-sidecars/sidecar.types";
+import { createConfinedRealPathResolver } from "@/utils/filesystem/path.utils";
 import { type LocalNfoChain, type LocalNfoLookupOptions, locateLocalNfoChain } from "./local-nfo.locator";
 import { invalidateSidecarDocumentCache, readCachedSidecarDocument } from "./local-sidecar-document.cache";
 
@@ -44,11 +46,39 @@ export async function readSidecarMetadataHint(
 	return await readSeriesHint(chain);
 }
 
+/**
+ * Artwork named by an NFO resolves through its real path and must stay inside the
+ * document's own directory: the mapper's lexical check refuses `../` but a symlink
+ * planted beside the NFO could still point the image import outside the library.
+ */
+async function confineDocumentArtwork(documentPath: string, document: CanonicalSidecarDocument): Promise<CanonicalSidecarDocument> {
+	const { poster, backdrop, thumbnail } = document.artwork;
+	if (!(poster || backdrop || thumbnail)) return document;
+
+	const confine = createConfinedRealPathResolver([dirname(documentPath)]);
+	const confinedReference = async (reference: SidecarArtworkReference | undefined): Promise<SidecarArtworkReference | undefined> => {
+		if (!reference) return undefined;
+		const real = await confine(reference.path);
+
+		return real.status === "confined" ? { path: real.path } : undefined;
+	};
+	const [confinedPoster, confinedBackdrop, confinedThumbnail] = await Promise.all([
+		confinedReference(poster),
+		confinedReference(backdrop),
+		confinedReference(thumbnail),
+	]);
+
+	return { ...document, artwork: { poster: confinedPoster, backdrop: confinedBackdrop, thumbnail: confinedThumbnail } };
+}
+
 /** Reads one chain document when the chain declares it. */
 async function readIfPresent(documentPath: string | undefined): Promise<CanonicalSidecarDocument | undefined> {
 	if (!documentPath) return undefined;
 
-	return await readDocument(documentPath);
+	const document = await readDocument(documentPath);
+	if (!document) return undefined;
+
+	return await confineDocumentArtwork(documentPath, document);
 }
 
 /** Fields a movie and a series document share, mapped once. */

@@ -93,6 +93,24 @@ export function isNormalizedRelativePath(path: string): boolean {
 	return true;
 }
 
+// NTFS and APFS (the defaults on Windows and macOS) compare names
+// case-insensitively, so a library root configured with one casing must still
+// match a stored file path with another. A case-sensitive volume keeps the
+// exact compare: there two names differing only in case are different files.
+const PATH_CASE_INSENSITIVE = process.platform === "win32" || process.platform === "darwin";
+
+/**
+ * True when `candidate` starts with `prefix`. On case-insensitive platforms the
+ * comparison folds case after an exact match failed, so the common path stays
+ * allocation-free. Callers that need a segment boundary check it themselves.
+ */
+export function startsWithPathPrefix(candidate: string, prefix: string, caseInsensitive: boolean = PATH_CASE_INSENSITIVE): boolean {
+	if (candidate.startsWith(prefix)) return true;
+	if (!caseInsensitive) return false;
+
+	return candidate.slice(0, prefix.length).toLowerCase() === prefix.toLowerCase();
+}
+
 export function isSubpath(candidatePath: string, parentDir: string): boolean {
 	// Canonical inputs (realpath outputs qualify) need no resolve: a separator
 	// boundary right after the parent is exactly the old prefix test. The root
@@ -108,8 +126,8 @@ export function isSubpath(candidatePath: string, parentDir: string): boolean {
 
 		return (
 			candidatePath.length > parentDir.length &&
-			candidatePath.startsWith(parentDir) &&
-			candidatePath.charCodeAt(parentDir.length) === 47 /* / */
+			candidatePath.charCodeAt(parentDir.length) === 47 /* / */ &&
+			startsWithPathPrefix(candidatePath, parentDir)
 		);
 	}
 
@@ -119,7 +137,7 @@ export function isSubpath(candidatePath: string, parentDir: string): boolean {
 	// when the parent does not already end with one.
 	const prefix = resolvedParent.endsWith(sep) ? resolvedParent : `${resolvedParent}${sep}`;
 
-	return resolvedCandidate.startsWith(prefix);
+	return startsWithPathPrefix(resolvedCandidate, prefix);
 }
 
 /**
@@ -267,8 +285,8 @@ function isSubpathOfPreparedRoot(candidatePath: string, candidateFast: boolean, 
 
 		return (
 			candidatePath.length > prepared.parentDir.length &&
-			candidatePath.startsWith(prepared.parentDir) &&
-			candidatePath.charCodeAt(prepared.parentDir.length) === 47 /* / */
+			candidatePath.charCodeAt(prepared.parentDir.length) === 47 /* / */ &&
+			startsWithPathPrefix(candidatePath, prepared.parentDir)
 		);
 	}
 
@@ -277,7 +295,7 @@ function isSubpathOfPreparedRoot(candidatePath: string, candidateFast: boolean, 
 		prepared.resolvedPrefix = resolvedParent.endsWith(sep) ? resolvedParent : `${resolvedParent}${sep}`;
 	}
 
-	return resolve(candidatePath).startsWith(prepared.resolvedPrefix);
+	return startsWithPathPrefix(resolve(candidatePath), prepared.resolvedPrefix);
 }
 
 /**

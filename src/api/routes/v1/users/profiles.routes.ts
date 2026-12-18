@@ -148,7 +148,7 @@ export const profilesRoutes = new Elysia({
 			// Deleting the profile this client is acting as must not leave its id (and PIN unlock proof)
 			// in cookies — every later request would otherwise resolve a profile that no longer exists.
 			if (profile?.id === params.id) {
-				const cookieDomain = getCookieDomainFromOrigin(request.headers.get("origin"));
+				const cookieDomain = getCookieDomainFromOrigin(request.headers.get("origin"), request.headers.get("host"));
 				const clearOptions = profileCookieOptions(isSecureRequest(request), cookieDomain, 0);
 				current_profile_id?.set({ value: "", ...clearOptions });
 				profile_unlock?.set({ value: "", ...clearOptions });
@@ -260,7 +260,7 @@ export const meSessionRoutes = new Elysia({ prefix: "/me/sessions", tags: ["Prof
 					typeof current_profile_id?.value === "string" ? current_profile_id.value : (request.headers.get("x-profile-id") ?? undefined),
 				unlockToken: typeof profile_unlock?.value === "string" ? profile_unlock.value : undefined,
 			});
-			const cookieDomain = getCookieDomainFromOrigin(request.headers.get("origin"));
+			const cookieDomain = getCookieDomainFromOrigin(request.headers.get("origin"), request.headers.get("host"));
 			const secure = isSecureRequest(request);
 			current_profile_id?.set({ value: body.profileId, ...profileCookieOptions(secure, cookieDomain, 7 * 86400) });
 			if (results.unlockToken) {

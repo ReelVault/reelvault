@@ -46,6 +46,17 @@ function extractLogMeta(context: LogContext & Partial<AuthContext>, extra?: Reco
 }
 
 /**
+ * Paths polled on a timer (Docker's healthcheck, Prometheus scrapes): their
+ * successful requests are pure volume in the access log, so only failures of
+ * these paths are logged. Failures go through {@link logRequestFailure}.
+ */
+const QUIET_ACCESS_PATHS = [/^\/v1\/health(?:\/|$)/, /^\/metrics$/];
+
+function isQuietAccessPath(path: string): boolean {
+	return QUIET_ACCESS_PATHS.some((pattern) => pattern.test(path));
+}
+
+/**
  * Logs a failed request. Called by the error middleware because Elysia stops at
  * the first `onError` handler that returns a response — the error middleware
  * always returns one, so a request logger's own `onError` would never run.
@@ -58,8 +69,10 @@ export function logRequestFailure(
 	const { method, path } = meta;
 	const suffix = outcome.code === undefined ? "" : ` (${outcome.code})`;
 
-	if (outcome.status >= 400 && outcome.status < 500) {
-		logger.warn(`${String(method)} ${String(path)} → ${String(outcome.status)}${suffix}`, meta);
+	if (outcome.status < 500) {
+		// A 4xx is the caller's request, not a server fault: the dashboard's
+		// "errors" view and the error log stay for 5xx and crashes.
+		logger.info(`${String(method)} ${String(path)} → ${String(outcome.status)}${suffix}`, meta);
 	} else {
 		logger.error(`${String(method)} ${String(path)} → ${String(outcome.status)}${suffix}`, outcome.error, meta);
 	}
@@ -92,6 +105,8 @@ export const requestLoggerMiddleware = new Elysia({ name: "RequestLogger" })
 		// record nobody will write is pure work at warn/error.
 		if (!isInfoLevelEnabled()) return;
 		const meta = extractLogMeta(context, { status });
+		// Health checks and metric scrapes run every few seconds: their successes carry no diagnostic value.
+		if (status < 400 && isQuietAccessPath(String(meta.path))) return;
 		const message = `${String(meta.method)} ${String(meta.path)} → ${String(status)}`;
 		// Production JSON console logs through the access fast path; development
 		// (pino-pretty) and tests fall back to the regular logger.

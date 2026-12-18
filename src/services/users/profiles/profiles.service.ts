@@ -116,10 +116,10 @@ async function findSwitchOrigin(userId: string | undefined, context: ProfileSwit
 	}
 	if (!context.activeProfileId) return undefined;
 
-	const profile = await profilesRepository.findByPrimaryId({ primaryId: context.activeProfileId });
-	if (!profile || profile.userId !== userId) return null;
+	// Filtered by owner at the read: a foreign id never loads another account's row.
+	if (!userId) return null;
 
-	return profile;
+	return (await profilesRepository.findByUserAndId(userId, context.activeProfileId)) ?? null;
 }
 
 function managementRefused(message: string, code: ErrorCode): DomainError {

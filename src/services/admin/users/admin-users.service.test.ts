@@ -676,6 +676,38 @@ describe("admin user sessions", () => {
 	});
 });
 
+describe("admin session revocation safety", () => {
+	test("refuses to revoke the only administrator's session", async () => {
+		await insertSessions(client(), {
+			id: "admin-session",
+			userId: "admin-1",
+			token: "token-admin",
+			expiresAt: new Date("2027-01-01T00:00:00Z"),
+		});
+
+		await expect(adminUsersService.revokeSession("admin-1", "admin-session", { headers: new Headers() })).rejects.toMatchObject({
+			category: "conflict",
+			code: "admin.last_admin_protected",
+		});
+		expect((await selectSessions(client())).map((session) => session.id)).toEqual(["admin-session"]);
+	});
+
+	test("revokes an administrator's session while another administrator remains", async () => {
+		await insertUsers(client(), { id: "admin-2", name: "Second", email: "second@example.com", emailVerified: true, role: "admin" });
+		await insertSessions(client(), {
+			id: "admin-session",
+			userId: "admin-1",
+			token: "token-admin",
+			expiresAt: new Date("2027-01-01T00:00:00Z"),
+		});
+
+		const result = await adminUsersService.revokeSession("admin-1", "admin-session", { headers: new Headers() });
+
+		expect(result).toEqual({ success: true });
+		expect(await selectSessions(client())).toEqual([]);
+	});
+});
+
 describe("admin user profiles", () => {
 	test("creates a profile and stores a hashed PIN", async () => {
 		const profile = await adminUsersService.createProfile(

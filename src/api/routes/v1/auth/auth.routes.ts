@@ -173,7 +173,7 @@ export const authRoutes = new Elysia({
 				secure: isSecureRequest(request),
 				sameSite: "lax" as const,
 				maxAge: 0,
-				domain: getCookieDomainFromOrigin(request.headers.get("origin")),
+				domain: getCookieDomainFromOrigin(request.headers.get("origin"), request.headers.get("host")),
 			};
 			profile_unlock?.set(clearOptions);
 			current_profile_id?.set(clearOptions);

@@ -518,7 +518,11 @@ export class AuthPluginService {
 		const headers = new Headers({ "Content-Type": "application/json" });
 		for (const cookie of cookies) headers.append("Set-Cookie", cookie);
 
-		return rewriteCookieDomain(new Response(JSON.stringify(body), { status: 200, headers }), request.headers.get("origin"));
+		return rewriteCookieDomain(
+			new Response(JSON.stringify(body), { status: 200, headers }),
+			request.headers.get("origin"),
+			request.headers.get("host"),
+		);
 	}
 }
 

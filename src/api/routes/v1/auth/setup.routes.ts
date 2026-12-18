@@ -37,7 +37,11 @@ export const setupRoutes = new Elysia({
 	.post(
 		"/",
 		async ({ body, request }) =>
-			rewriteCookieDomain(await firstRunSetupService.createAdminFromRequest(body, request.headers), request.headers.get("origin")),
+			rewriteCookieDomain(
+				await firstRunSetupService.createAdminFromRequest(body, request.headers),
+				request.headers.get("origin"),
+				request.headers.get("host"),
+			),
 		{
 			body: "setup.admin.body",
 			// The setup token is the only credential — throttle guessing.

@@ -154,6 +154,12 @@ class AdminUsersService {
 	/** Ends one session of a user. */
 	async revokeSession(userId: string, sessionId: string, context?: AdminAuditContext) {
 		return await runSafely(this, "revokeSession", async () => {
+			const user = await usersRepository.findById(userId);
+			assertFound(user, "User", userId);
+			assertFound(await sessionsRepository.findTokenByIdAndUserId({ sessionId, userId }), "Session", sessionId);
+			// The bulk revoke refuses the last administrator; one session at a time must agree.
+			// awaits: sequential — the last-admin check must refuse before the session is revoked.
+			await assertNotLastAdmin(user);
 			const revoked = await revokeUserSession(userId, sessionId, context);
 			assertFound(revoked || undefined, "Session", sessionId);
 

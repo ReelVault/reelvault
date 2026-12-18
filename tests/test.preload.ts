@@ -8,7 +8,9 @@ process.env.NODE_ENV = "test";
 process.env.APP_PORT = "3030";
 process.env.ROOT_DIR = testRoot;
 process.env.DB_FILE_NAME = "reelvault-tests.sqlite";
-process.env.BETTER_AUTH_SECRET ??= "test-secret-with-at-least-32-characters";
+// Unconditional: a shorter or different secret from the developer's shell
+// would fail env validation and take the whole suite down with a config error.
+process.env.BETTER_AUTH_SECRET = "test-secret-with-at-least-32-characters";
 
 // PIDs are reused across runs; without a clean root a leftover migrated DB from
 // an earlier process makes isolated stub-table suites fail intermittently.

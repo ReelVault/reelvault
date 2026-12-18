@@ -91,6 +91,22 @@ describe("access log record", () => {
 		expect(JSON.stringify(accessRecords)).not.toContain("secret-link-value");
 	});
 
+	test("skips successful health checks and metric scrapes but not lookalike paths", async () => {
+		setLogLevel("info");
+		const app = new Elysia()
+			.use(requestLoggerMiddleware)
+			.get("/v1/health/live", () => "ok")
+			.get("/metrics", () => "ok")
+			.get("/v1/healthz", () => "ok");
+		const before = accessRecords.length;
+
+		for (const path of ["/v1/health/live", "/metrics", "/v1/healthz"]) {
+			await app.handle(new Request(`http://localhost${path}`));
+		}
+
+		expect(accessRecords.slice(before).map((record) => record.path)).toEqual(["/v1/healthz"]);
+	});
+
 	test("logs a client failure with its status, code and request id", () => {
 		setLogLevel("info");
 		const chunks: string[] = [];
@@ -110,7 +126,7 @@ describe("access log record", () => {
 
 		const record = JSON.parse(chunks.join("").trim());
 		expect(record).toMatchObject({
-			level: 40,
+			level: 30,
 			requestId: "req-failure-1",
 			path: "/v1/missing",
 			method: "GET",

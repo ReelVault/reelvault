@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SystemResourcesService } from "@/config/system-resources.service";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
@@ -96,6 +96,18 @@ describe("readSidecarMetadataHint", () => {
 		writeFileSync(join(root, "lonely.mkv"), "x");
 
 		await expect(readSidecarMetadataHint(join(root, "lonely.mkv"), "movie")).resolves.toBeUndefined();
+	});
+
+	test("drops artwork a symlink resolves outside the document's directory", async () => {
+		const outside = join(root, "outside.jpg");
+		writeFileSync(outside, "x");
+		unlinkSync(join(movieDir, "folder.jpg"));
+		symlinkSync(outside, join(movieDir, "folder.jpg"));
+
+		const hint = await readSidecarMetadataHint(join(movieDir, "Backrooms.2026.mkv"), "movie");
+
+		expect(hint?.posterPath).toBeUndefined();
+		expect(hint?.backdropPath).toBe(join(movieDir, "backdrop.jpg"));
 	});
 });
 

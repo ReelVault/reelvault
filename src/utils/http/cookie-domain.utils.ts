@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { parseOriginUrl } from "./http.utils";
@@ -6,11 +7,53 @@ import { isLoopbackHost, isOriginAllowed } from "./origin-trust.utils";
 const RAW_IPV4_PATTERN = /^(\d{1,3}\.){3}\d{1,3}$/;
 const COOKIE_DOMAIN_REGEX = /;\s*domain=/i;
 
-export function rewriteCookieDomain(response: Response, origin: string | null | undefined): Response {
+/** A hostname without its port: accepts a URL hostname or a raw `Host` header. */
+function bareHostname(host: string): string {
+	const value = host.trim().toLowerCase();
+	if (value.startsWith("[")) {
+		const end = value.indexOf("]");
+
+		return end === -1 ? value : value.slice(0, end + 1);
+	}
+	const colon = value.indexOf(":");
+
+	return colon === -1 ? value : value.slice(0, colon);
+}
+
+/**
+ * The deepest hostname suffix shared by the Origin host and the host the browser
+ * actually addressed, or undefined when they share nothing below the top level.
+ * A Domain attribute is only honoured when it is a suffix of the request host, so
+ * `.app.rv.lan` set by `api.rv.lan` (the old behaviour: Domain was the Origin host
+ * itself) was dropped by the browser. The shared suffix is the only domain valid
+ * for both sides. IP hosts cannot carry a Domain attribute at all.
+ */
+function sharedHostSuffix(originHost: string, requestHost: string): string | undefined {
+	const origin = bareHostname(originHost);
+	const request = bareHostname(requestHost);
+	if (isIP(origin) || isIP(request)) return undefined;
+
+	const originLabels = origin.split(".");
+	const requestLabels = request.split(".");
+	let shared = 0;
+	while (
+		shared < originLabels.length &&
+		shared < requestLabels.length &&
+		originLabels.at(-(1 + shared)) === requestLabels.at(-(1 + shared))
+	) {
+		shared++;
+	}
+	// One label is a bare TLD (or a single-label LAN name): never a cookie domain.
+	if (shared < 2) return undefined;
+
+	return requestLabels.slice(requestLabels.length - shared).join(".");
+}
+
+export function rewriteCookieDomain(response: Response, origin: string | null | undefined, requestHost?: string | null): Response {
 	// Cookies stay host-only by default. A Domain attribute is appended only
 	// when APP_COOKIE_DOMAIN is set or the admin opt-in
 	// `network.shareCookiesAcrossSubdomains` is on (see getCookieDomainFromOrigin).
-	const domain = getCookieDomainFromOrigin(origin);
+	const domain = getCookieDomainFromOrigin(origin, requestHost);
 	if (!domain) return response;
 
 	const setCookies = response.headers.getSetCookie();
@@ -46,23 +89,27 @@ export function rewriteCookieDomain(response: Response, origin: string | null | 
  * or `APP_COOKIE_DOMAIN`) and the origin is **allowed** (trusted local network,
  * `APP_PUBLIC_URL`, `APP_ALLOWED_ORIGINS`, or `network.allowedOrigins` from the
  * admin panel / system settings store). Untrusted origins never receive a
- * domain-scoped cookie.
+ * domain-scoped cookie. The value is the deepest suffix shared by the origin host
+ * and `requestHost` (the host the browser addressed), because a browser drops a
+ * Domain that is not a suffix of the request host.
  *
  * `APP_COOKIE_DOMAIN` (if set) acts as an explicit override that skips all checks.
  *
- * | Origin                        | Returns          |
- * |-------------------------------|------------------|
- * | `https://rv.lan`              | `.rv.lan`        |
- * | `https://rv.domena.pl`        | `.rv.domena.pl`  |
- * | `http://192.168.0.42:3000`    | `undefined`      |
- * | `http://localhost:3000`       | `undefined`      |
- * | `https://evil.com`            | `undefined`      |
+ * | Origin                        | Request host  | Returns          |
+ * |-------------------------------|---------------|------------------|
+ * | `https://rv.lan`              | `rv.lan`      | `.rv.lan`        |
+ * | `https://app.rv.lan`          | `api.rv.lan`  | `.rv.lan`        |
+ * | `https://rv.domena.pl`        | `api.rv.domena.pl` | `.rv.domena.pl` |
+ * | `https://app.example.com`     | `api.example.com` | `.example.com` |
+ * | `http://192.168.0.42:3000`    | `192.168.0.42`| `undefined`      |
+ * | `http://localhost:3000`       | `localhost`   | `undefined`      |
+ * | `https://evil.com`            | `api.rv.lan`  | `undefined`      |
  *
  * Raw IPs and `localhost` return `undefined` because browsers treat cookies as
  * port-independent for the same hostname, so cross-port sharing already works.
  * With neither opt-in set, every origin returns `undefined` and cookies stay host-only.
  */
-export function getCookieDomainFromOrigin(origin: string | null | undefined): string | undefined {
+export function getCookieDomainFromOrigin(origin: string | null | undefined, requestHost?: string | null): string | undefined {
 	// Explicit env override always wins — skips all dynamic checks.
 	if (env.APP_COOKIE_DOMAIN) return env.APP_COOKIE_DOMAIN;
 
@@ -89,6 +136,12 @@ export function getCookieDomainFromOrigin(origin: string | null | undefined): st
 	// Raw IPv4 address — same logic (port-independent, no domain attr needed)
 	if (RAW_IPV4_PATTERN.test(hostname)) return undefined;
 
-	// Named domain (rv.lan, rv.domena.pl, …) — scope to parent domain
-	return `.${hostname}`;
+	// No request host to validate against (non-HTTP caller): keep the Origin host,
+	// which is what a same-host deployment needs.
+	if (!requestHost) return `.${hostname}`;
+
+	const shared = sharedHostSuffix(hostname, requestHost);
+	if (!shared) return undefined;
+
+	return `.${shared}`;
 }

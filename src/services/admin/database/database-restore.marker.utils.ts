@@ -132,10 +132,13 @@ export async function readRestoreMarker(rootDir: string, timeoutMs: number = FS_
 	}
 
 	let outcome: "completed" | "failed";
+	const swapped = parsed.restoredSha256 !== undefined && (await liveDatabaseMatches(parsed.path, parsed.restoredSha256));
 	if (parsed.outcome === "pending") {
-		let restored = false;
-		if (parsed.restoredSha256) restored = await liveDatabaseMatches(parsed.path, parsed.restoredSha256);
-		outcome = restored ? "completed" : "failed";
+		outcome = swapped ? "completed" : "failed";
+	} else if (parsed.outcome === "failed" && swapped) {
+		// The swap landed and a later step failed (sidecar cleanup, marker write):
+		// the database that is running is the restored one, so report what happened.
+		outcome = "completed";
 	} else {
 		outcome = parsed.outcome;
 	}

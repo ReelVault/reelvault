@@ -467,7 +467,11 @@ export class QuickConnectService {
 			headers.append("Set-Cookie", cookie);
 		}
 
-		return rewriteCookieDomain(new Response(JSON.stringify(responseData), { status: 200, headers }), request.headers.get("origin"));
+		return rewriteCookieDomain(
+			new Response(JSON.stringify(responseData), { status: 200, headers }),
+			request.headers.get("origin"),
+			request.headers.get("host"),
+		);
 	}
 }
 

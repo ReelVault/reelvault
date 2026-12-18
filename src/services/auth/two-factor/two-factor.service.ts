@@ -66,7 +66,7 @@ export const twoFactorService = {
 		const response = await withErrorMapping(betterAuthApi.enableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
 		await publishTwoFactorChanged(headers, true);
 
-		return rewriteCookieDomain(response, headers.get("origin"));
+		return rewriteCookieDomain(response, headers.get("origin"), headers.get("host"));
 	},
 
 	async disable(headers: Headers, password: string): Promise<Response> {
@@ -84,7 +84,7 @@ export const twoFactorService = {
 		const response = await withErrorMapping(betterAuthApi.disableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
 		await publishTwoFactorChanged(headers, false);
 
-		return rewriteCookieDomain(response, headers.get("origin"));
+		return rewriteCookieDomain(response, headers.get("origin"), headers.get("host"));
 	},
 
 	async verifyTotp(headers: Headers, code: string): Promise<Response> {
@@ -108,7 +108,7 @@ export const twoFactorService = {
 			twoFactorAttemptLimiter.reset(addressKey);
 			twoFactorAttemptLimiter.reset(ceilingKey);
 
-			return rewriteCookieDomain(response, headers.get("origin"));
+			return rewriteCookieDomain(response, headers.get("origin"), headers.get("host"));
 		} catch (error) {
 			// A rejected code never signed anyone in, so it is not burned.
 			usedTotpCodes.delete(replayKey);
@@ -130,13 +130,13 @@ export const twoFactorService = {
 		twoFactorAttemptLimiter.reset(addressKey);
 		twoFactorAttemptLimiter.reset(ceilingKey);
 
-		return rewriteCookieDomain(response, headers.get("origin"));
+		return rewriteCookieDomain(response, headers.get("origin"), headers.get("host"));
 	},
 
 	async generateBackupCodes(headers: Headers, password: string): Promise<Response> {
 		const response = await withErrorMapping(betterAuthApi.generateBackupCodes({ password, headers }), "auth.two_factor.invalid_password");
 
-		return rewriteCookieDomain(response, headers.get("origin"));
+		return rewriteCookieDomain(response, headers.get("origin"), headers.get("host"));
 	},
 };
 

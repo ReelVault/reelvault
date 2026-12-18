@@ -154,7 +154,7 @@ export const authService = {
 			const registered = await usersRepository.findByEmail(account.email);
 			if (registered) pluginEventBus.publish("user.registered", { userId: registered.id });
 
-			return rewriteCookieDomain(response, request.headers.get("origin"));
+			return rewriteCookieDomain(response, request.headers.get("origin"), request.headers.get("host"));
 		});
 	},
 
@@ -179,7 +179,7 @@ export const authService = {
 			]);
 			pluginEventBus.publish("user.password-changed", { userId });
 
-			return rewriteCookieDomain(response, request.headers.get("origin"));
+			return rewriteCookieDomain(response, request.headers.get("origin"), request.headers.get("host"));
 		});
 	},
 
@@ -216,7 +216,7 @@ export const authService = {
 				loginAttemptLimiter.reset(addressKey);
 				loginAttemptLimiter.reset(accountCeilingKey);
 
-				return rewriteCookieDomain(response, request.headers.get("origin"));
+				return rewriteCookieDomain(response, request.headers.get("origin"), request.headers.get("host"));
 			} catch (error) {
 				// Failed password logins, account blocks and throttle refusals belong in the
 				// audit trail with the caller IP/User-Agent; never record the submitted password.
@@ -248,7 +248,7 @@ export const authService = {
 				pluginEventBus.publish("user.logged-out", { userId: identity.userId });
 			}
 
-			return rewriteCookieDomain(response, request.headers.get("origin"));
+			return rewriteCookieDomain(response, request.headers.get("origin"), request.headers.get("host"));
 		});
 	},
 

@@ -384,6 +384,33 @@ test("boot resolves a pending marker whose live database does not match the rest
 	});
 });
 
+test("boot reports a failed marker as completed when the live database is the restored one", async () => {
+	const markerPath = join(restoreRoot, RESTORE_MARKER_FILE_NAME);
+	const dbPath = join(restoreRoot, "reelvault.sqlite");
+	const operationId = "34343434-3434-4434-8434-343434343434";
+	const restoredBytes = Buffer.from("restored-database-bytes");
+	await Bun.write(dbPath, restoredBytes);
+	await Bun.write(
+		markerPath,
+		`${JSON.stringify({
+			fileName: "nightly.sqlite",
+			actorUserId: "admin-9",
+			operationId,
+			outcome: "failed",
+			path: dbPath,
+			restoredSha256: expectedBackupSha256(restoredBytes),
+		})}\n`,
+	);
+
+	await consumeRestoreMarker(restoreRoot);
+
+	expect(getMaintenanceStatus(operationId)).toMatchObject({
+		stage: "restore.completed",
+		completed: true,
+		failed: false,
+	});
+});
+
 test("boot flags a restore marker prepared with another secret", async () => {
 	const markerPath = join(restoreRoot, RESTORE_MARKER_FILE_NAME);
 	const operationId = "56565656-5656-4565-8565-565656565656";
