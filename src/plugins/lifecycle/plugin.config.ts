@@ -28,6 +28,17 @@ function isEncryptedConfigValue(value: unknown): value is EncryptedConfigValue {
 	return isRecord(value) && Object.keys(value).length === 1 && typeof value[ENCRYPTED_VALUE_KEY] === "string";
 }
 
+/** One config file read: the opened values plus the keys that were sealed on disk. */
+interface StoredConfig {
+	values: Record<string, unknown>;
+	/** Kept sealed on the next save even when no field descriptor names them (plugin unloaded or field renamed). */
+	sealedKeys: ReadonlySet<string>;
+	code?: ErrorCode;
+	cause?: unknown;
+}
+
+const NO_SEALED_KEYS: ReadonlySet<string> = new Set();
+
 export class PluginConfig {
 	readonly logger = createLogger("PluginConfig");
 	private readonly pluginsDirectory: string;
@@ -57,28 +68,35 @@ export class PluginConfig {
 		return (await this.read(pluginDir)).code;
 	}
 
-	private async read(pluginDir: string): Promise<{ values: Record<string, unknown>; code?: ErrorCode; cause?: unknown }> {
+	private async read(pluginDir: string): Promise<StoredConfig> {
 		const configPath = join(pluginDir, CONFIG_FILENAME);
 		try {
-			if (!(await fileExists(configPath))) return { values: {} };
+			if (!(await fileExists(configPath))) return { values: {}, sealedKeys: NO_SEALED_KEYS };
 
 			const config = await readJsonFile<unknown>(configPath, { silent: true, maxSize: MAX_CONFIG_BYTES });
-			if (isRecord(config)) return { values: this.openSecrets(config) };
+			if (isRecord(config)) return this.openSecrets(config);
 
-			return { values: {}, code: PLUGIN_CONFIG_UNREADABLE, cause: "not a JSON object" };
+			return { values: {}, sealedKeys: NO_SEALED_KEYS, code: PLUGIN_CONFIG_UNREADABLE, cause: "not a JSON object" };
 		} catch (error) {
-			return { values: {}, code: PLUGIN_CONFIG_UNREADABLE, cause: error };
+			return { values: {}, sealedKeys: NO_SEALED_KEYS, code: PLUGIN_CONFIG_UNREADABLE, cause: error };
 		}
 	}
 
 	/** Opens sealed values; a plaintext value from an earlier version passes through unchanged. */
-	private openSecrets(config: Record<string, unknown>): Record<string, unknown> {
+	private openSecrets(config: Record<string, unknown>): StoredConfig {
 		const values: Record<string, unknown> = {};
+		const sealedKeys = new Set<string>();
 		for (const [key, value] of Object.entries(config)) {
-			values[key] = isEncryptedConfigValue(value) ? decryptSecret(value[ENCRYPTED_VALUE_KEY], this.masterSecret) : value;
+			if (isEncryptedConfigValue(value)) {
+				values[key] = decryptSecret(value[ENCRYPTED_VALUE_KEY], this.masterSecret);
+				sealedKeys.add(key);
+				continue;
+			}
+
+			values[key] = value;
 		}
 
-		return values;
+		return { values, sealedKeys };
 	}
 
 	/** Seals the declared secret fields; every other value stays readable on disk. */
@@ -104,8 +122,17 @@ export class PluginConfig {
 		const pluginDir = this.resolvePluginDirectory(pluginName);
 
 		return await this.saveMutex.runExclusive(pluginName, async () => {
-			const existingRaw = await this.load(pluginDir);
-			const mergedConfig: Record<string, unknown> = { ...existingRaw };
+			const stored = await this.read(pluginDir);
+			// An unreadable file still holds the previous (possibly sealed) values: writing now would
+			// silently replace them with a config built from defaults. Refuse like a sealed S3 secret does.
+			if (stored.code !== undefined) {
+				throw new DomainError("internal", `Refusing to overwrite an unreadable plugin config: ${join(pluginDir, CONFIG_FILENAME)}`, {
+					code: PLUGIN_CONFIG_UNREADABLE,
+					...(stored.cause instanceof Error ? { cause: stored.cause } : {}),
+				});
+			}
+
+			const mergedConfig: Record<string, unknown> = { ...stored.values };
 			for (const key of remove) {
 				Reflect.deleteProperty(mergedConfig, key);
 			}
@@ -115,8 +142,10 @@ export class PluginConfig {
 			}
 
 			const persistedConfig = pruneTo ? pruneKeys(mergedConfig, pruneTo) : mergedConfig;
+			// A value sealed on disk stays sealed even when the field set no longer names it.
+			const sealKeys = new Set([...stored.sealedKeys, ...secretKeys]);
 
-			const serialized = `${JSON.stringify(this.sealSecrets(persistedConfig, secretKeys), null, 2)}\n`;
+			const serialized = `${JSON.stringify(this.sealSecrets(persistedConfig, sealKeys), null, 2)}\n`;
 			if (serialized.length > MAX_CONFIG_BYTES) {
 				throw new DomainError("validation", `Plugin configuration exceeds the ${MAX_CONFIG_BYTES} byte limit`, {
 					code: "plugin.config_too_large",

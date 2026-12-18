@@ -27,6 +27,16 @@ const S3_JSON = JSON.stringify([
 	},
 ]);
 
+function failure(run: () => unknown): DomainError {
+	try {
+		run();
+	} catch (error) {
+		if (error instanceof DomainError) return error;
+	}
+
+	throw new Error("expected a DomainError");
+}
+
 function failureCode(run: () => unknown): string {
 	try {
 		run();
@@ -78,6 +88,11 @@ function s3Target(endpoint: string): string {
 
 test("rejects a plain-HTTP S3 endpoint on a public host, where the database copy would travel in clear text", () => {
 	expect(failureCode(() => parseBackupTargets(s3Target("http://s3.example.com"), "/backups"))).toBe("backup.target_invalid");
+	expect(failure(() => parseBackupTargets(s3Target("http://s3.example.com"), "/backups")).params).toEqual({
+		id: "offsite",
+		endpoint: "http://s3.example.com",
+		reason: "plain_http_endpoint",
+	});
 });
 
 test("keeps plain HTTP for an S3 endpoint that is already on the local network", () => {

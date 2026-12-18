@@ -33,6 +33,15 @@ function invalidTarget(id: string): DomainError {
 	return new DomainError("validation", "Invalid offsite backup target", { code: "backup.target_invalid", params: { id } });
 }
 
+/** A target that is well-formed but would send the database copy in clear text: name the host and the fix. */
+function insecureEndpoint(id: string, endpoint: URL): DomainError {
+	return new DomainError(
+		"validation",
+		`S3 backup endpoint ${endpoint.origin} uses plain HTTP on a public host; switch it to HTTPS or a local-network address`,
+		{ code: "backup.target_invalid", params: { id, endpoint: endpoint.origin, reason: "plain_http_endpoint" } },
+	);
+}
+
 function targetId(value: unknown): string {
 	return isNonEmptyString(value) && value.length <= 64 ? value : "unknown";
 }
@@ -182,8 +191,8 @@ function parseS3(value: Record<string, unknown>, id: string): BackupTarget {
 	if (endpoint.username || endpoint.password) throw invalidTarget(id);
 	// A backup is a full copy of the database (and the request carries the S3 secret): plain HTTP is
 	// only tolerable to a host that is already on the local network, never to a public endpoint.
-	const plainHttpToPublicHost = endpoint.protocol === "http:" && !isLocalNetworkHost(endpoint.hostname);
-	if ((endpoint.protocol !== "http:" && endpoint.protocol !== "https:") || plainHttpToPublicHost) throw invalidTarget(id);
+	if (endpoint.protocol === "http:" && !isLocalNetworkHost(endpoint.hostname)) throw insecureEndpoint(id, endpoint);
+	if (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") throw invalidTarget(id);
 
 	const prefix = value.prefix === undefined ? "" : value.prefix;
 	const pathStyle = value.pathStyle === undefined ? true : value.pathStyle;

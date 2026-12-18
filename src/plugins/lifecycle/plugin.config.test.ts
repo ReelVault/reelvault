@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
+import { encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { PluginConfig } from "./plugin.config";
 
@@ -134,6 +135,37 @@ describe("plugin configuration secrets", () => {
 
 		await expect(config.readError(join(pluginsDirectory, pluginName))).resolves.toBe("plugin.config_unreadable");
 		await expect(config.load(join(pluginsDirectory, pluginName))).resolves.toEqual({});
+	});
+
+	test("keeps a sealed value sealed when no field descriptor names it any more", async () => {
+		const pluginsDirectory = await createPluginsDirectory();
+		const pluginName = "org.reelvault.unloaded-definition";
+		const pluginDirectory = join(pluginsDirectory, pluginName);
+		await mkdir(pluginDirectory, { recursive: true });
+		await write(
+			join(pluginDirectory, "config.json"),
+			JSON.stringify({ authHeader: { $encrypted: encryptSecret("Bearer stored-token", "test-master") }, titlePrefix: "Example" }),
+		);
+		const config = new PluginConfig(pluginsDirectory, "test-master");
+
+		await config.save(pluginName, { titlePrefix: "Updated" });
+
+		const stored = await readFile(join(pluginDirectory, "config.json"), "utf8");
+		expect(stored).not.toContain("Bearer stored-token");
+		await expect(config.load(pluginDirectory)).resolves.toEqual({ authHeader: "Bearer stored-token", titlePrefix: "Updated" });
+	});
+
+	test("refuses to overwrite a config it cannot open instead of dropping the sealed values", async () => {
+		const pluginsDirectory = await createPluginsDirectory();
+		const pluginName = "org.reelvault.unreadable-save";
+		const pluginDirectory = join(pluginsDirectory, pluginName);
+		await mkdir(pluginDirectory, { recursive: true });
+		const original = JSON.stringify({ apiKey: { $encrypted: "not-a-payload" } });
+		await write(join(pluginDirectory, "config.json"), original);
+		const config = new PluginConfig(pluginsDirectory, "test-master");
+
+		await expect(config.save(pluginName, { theme: "light" })).rejects.toMatchObject({ code: "plugin.config_unreadable" });
+		expect(await readFile(join(pluginDirectory, "config.json"), "utf8")).toBe(original);
 	});
 });
 

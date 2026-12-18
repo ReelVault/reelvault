@@ -336,6 +336,7 @@
 - **Plugin configuration secrets are sealed at rest** — values of declared secret fields are encrypted on disk with the server's master key and opened for the plugin that owns them; existing plaintext values keep working and are sealed on the next save.
 - **Generated reverse-proxy snippets are complete** — the nginx snippet forwards WebSocket upgrades, pins modern TLS and sends HSTS, and the Caddy snippet sends HSTS, so realtime keeps working and HTTPS deployments are not silently downgraded.
 - **An existing secrets file is made owner-only at boot** — a copied or unzipped `secrets.env` that was readable by other local users is tightened to `0600` with a warning instead of keeping its loose mode forever.
+- **Profile unlock tokens use their own derived signing key** — the proof that a PIN-protected profile was unlocked is now signed with an HKDF-derived key instead of the raw server secret; existing `profile_unlock` cookies are invalidated once, so the profile asks for its PIN again after the upgrade.
 
 ### Performance
 
