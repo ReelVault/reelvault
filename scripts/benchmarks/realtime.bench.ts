@@ -1,6 +1,24 @@
-import { bench, fmtMs, group, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+import {
+	bench,
+	fmtMb,
+	fmtMs,
+	group,
+	metric,
+	type ProcessSample,
+	printTable,
+	readProcessRssBytes,
+	startProcessSampler,
+	suiteArgs,
+	summarizeLatencies,
+	type TaskMetrics,
+	task,
+} from "benchkit";
 import { sleep } from "bun";
-import { MAX_REALTIME_CONNECTIONS_PER_USER } from "@/modules/realtime/realtime.constants";
+import {
+	MAX_REALTIME_CONNECTIONS_PER_USER,
+	STALE_SWEEP_INTERVAL_MS,
+	WS_CLOSE_TRY_AGAIN_LATER,
+} from "@/modules/realtime/realtime.constants";
 import { RealtimeService } from "@/modules/realtime/realtime.service";
 import type { RealtimeSocket } from "@/modules/realtime/realtime.types";
 import { isRecord } from "@/utils/types/type.utils";
@@ -24,6 +42,20 @@ import type { ManagedServer } from "./lib/server.launcher";
 const PING_PACE_MS = 50;
 const EVENT_TIMEOUT_MS = 10_000;
 
+/**
+ * Connection-ramp steps. The old ceiling was 100 sockets, 100x below the server's
+ * MAX_REALTIME_CONNECTIONS (10 000). One local process cannot open the global cap,
+ * so the ramp proves the shape up to 1000 and the per-user probe proves the refusal.
+ */
+const CONNECTION_RAMP_STEPS = [100, 500, 1000];
+const RSS_SAMPLE_INTERVAL_MS = 250;
+/** Settle time after the last socket opens, so RSS reflects every connection. */
+const RAMP_SETTLE_MS = 2000;
+/** At least one stale-sweep tick lands in any window this long; its cost shows in the CPU column. */
+const RAMP_SWEEP_WINDOW_MS = STALE_SWEEP_INTERVAL_MS + RAMP_SETTLE_MS;
+const CLOSE_SETTLE_MS = 500;
+const CAP_PROBE_TIMEOUT_MS = 5000;
+
 interface WsMessage {
 	type: string;
 	payload?: unknown;
@@ -34,6 +66,8 @@ interface WsConnection {
 	socket: WebSocket;
 	queued: WsMessage[];
 	waiters: Array<(message: WsMessage) => void>;
+	/** The server's close code: a socket past a cap is accepted at the transport then closed. */
+	closed: Promise<{ code: number; reason: string }>;
 }
 
 /**
@@ -64,6 +98,10 @@ async function connect(server: ManagedServer, profileId: string, workerIndex = 0
 	const socket = new candidate(`${server.baseUrl.replace("http", "ws")}/v1/events/ws?profileId=${profileId}`, {
 		headers: { cookie: server.workerCookies[workerIndex] ?? server.workerCookies[0] ?? server.cookie },
 	});
+	// Registered before awaiting open: a refused socket may close before the caller reads it.
+	const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+		socket.addEventListener("close", (event) => resolve({ code: event.code, reason: event.reason }));
+	});
 	socket.addEventListener("message", (event: MessageEvent) => {
 		let parsed: unknown;
 		try {
@@ -88,7 +126,7 @@ async function connect(server: ManagedServer, profileId: string, workerIndex = 0
 		});
 	});
 
-	return { socket, queued, waiters };
+	return { socket, queued, waiters, closed };
 }
 
 function nextMessage(connection: WsConnection, timeoutMs: number): Promise<WsMessage> {
@@ -162,6 +200,124 @@ async function pingPongPhase(server: ManagedServer, profileId: string, connectio
 			);
 		},
 	);
+}
+
+function fmtOptionalMb(bytes: number | undefined): string {
+	return bytes === undefined ? "?" : fmtMb(bytes);
+}
+
+interface RampStepResult {
+	row: string[];
+	peakBytes?: number | undefined;
+	cpuMs?: number | undefined;
+}
+
+/**
+ * One ramp step: opens `step` sockets, holds them for `holdMs` while sampling the
+ * server's RSS/CPU, then closes them all. Returns the table row and the top-step
+ * numbers the task records as baseline-comparable metrics.
+ */
+async function rampStep(server: ManagedServer, step: number, holdMs: number): Promise<RampStepResult> {
+	const identities = Math.max(server.workerCookies.length, 1);
+	const connections: WsConnection[] = [];
+	const stopSampler = startProcessSampler(server.pid, RSS_SAMPLE_INTERVAL_MS);
+	const startedAt = performance.now();
+	let openMs = 0;
+	let sample: ProcessSample = { rss: {}, cpu: {} };
+	try {
+		for (let index = 0; index < step; index++) {
+			connections.push(await connect(server, server.profileIdFor(index % identities), index % identities));
+		}
+		openMs = performance.now() - startedAt;
+		await sleep(holdMs);
+		sample = stopSampler();
+	} finally {
+		for (const connection of connections) connection.socket.close();
+		await sleep(CLOSE_SETTLE_MS);
+	}
+
+	const { rss, cpu } = sample;
+	const row = [
+		String(step),
+		(openMs / 1000).toFixed(2),
+		(openMs / step).toFixed(2),
+		(holdMs / 1000).toFixed(0),
+		fmtOptionalMb(rss.startBytes),
+		fmtOptionalMb(rss.peakBytes),
+		fmtOptionalMb(rss.endBytes),
+		fmtOptionalMb(readProcessRssBytes(server.pid)),
+		cpu.deltaMs === undefined ? "?" : `${cpu.deltaMs.toFixed(0)}ms`,
+	];
+
+	return { row, peakBytes: rss.peakBytes, cpuMs: cpu.deltaMs };
+}
+
+/**
+ * Connection ramp: opens sockets up to each step, holds them, and reports the
+ * server's RSS and CPU, so per-connection memory and the stale-sweep cost at
+ * scale are visible. The top step holds across one sweep tick; every step is
+ * closed before the next one starts.
+ */
+async function connectionRampPhase(server: ManagedServer): Promise<TaskMetrics> {
+	const identities = Math.max(server.workerCookies.length, 1);
+	const ceiling = identities * MAX_REALTIME_CONNECTIONS_PER_USER;
+	const top = Math.min(ceiling, CONNECTION_RAMP_STEPS.at(-1) ?? ceiling);
+	const steps = [...CONNECTION_RAMP_STEPS.filter((step) => step < top), top];
+	const rows: string[][] = [];
+	const metrics: TaskMetrics = {};
+
+	for (const step of steps) {
+		const { row, peakBytes, cpuMs } = await rampStep(server, step, step === top ? RAMP_SWEEP_WINDOW_MS : RAMP_SETTLE_MS);
+		rows.push(row);
+		if (step !== top) continue;
+		if (peakBytes !== undefined) metrics["ramp rss peak MB"] = metric(peakBytes / 1024 / 1024, false);
+		if (cpuMs !== undefined) metrics["ramp sweep cpu ms"] = metric(cpuMs, false);
+	}
+
+	printTable(
+		`WS connection ramp (server pid ${server.pid})`,
+		["connections", "open s", "ms/conn", "hold s", "rss start", "rss peak", "rss end", "rss after close", "hold cpu"],
+		rows,
+	);
+
+	return metrics;
+}
+
+/**
+ * Proves the per-user ceiling is real: the socket past
+ * MAX_REALTIME_CONNECTIONS_PER_USER is accepted by the transport, then refused
+ * with 1013. Runs before the ramp so no lagging close of a ramp socket can
+ * consume the probe's slots.
+ */
+async function perUserCapPhase(server: ManagedServer, profileId: string): Promise<boolean> {
+	const connections: WsConnection[] = [];
+	let refusal: { code: number; reason: string } | null = null;
+	try {
+		for (let index = 0; index <= MAX_REALTIME_CONNECTIONS_PER_USER; index++) {
+			connections.push(await connect(server, profileId, 0));
+		}
+		const refused = connections[MAX_REALTIME_CONNECTIONS_PER_USER];
+		refusal = refused ? await Promise.race([refused.closed, sleep(CAP_PROBE_TIMEOUT_MS).then(() => null)]) : null;
+	} finally {
+		for (const connection of connections) connection.socket.close();
+		await sleep(CLOSE_SETTLE_MS);
+	}
+
+	const enforced = refusal?.code === WS_CLOSE_TRY_AGAIN_LATER;
+	printTable(
+		`WS per-user cap (${MAX_REALTIME_CONNECTIONS_PER_USER} sockets allowed)`,
+		["socket", "close code", "reason", "verdict"],
+		[
+			[
+				String(MAX_REALTIME_CONNECTIONS_PER_USER + 1),
+				String(refusal?.code ?? "none"),
+				refusal?.reason ?? "still open",
+				enforced ? "refused as designed" : "NOT ENFORCED",
+			],
+		],
+	);
+
+	return enforced;
 }
 
 async function fanOutPhase(server: ManagedServer, profileId: string, connectionCount: number): Promise<void> {
@@ -377,7 +533,8 @@ group("realtime legacy envelope (per event)", () => {
 });
 
 export const meta = {
-	description: "Realtime WS (ping/pong RTT, playback fan-out, multi-profile fan-out, event burst, legacy-envelope dispatch)",
+	description:
+		"Realtime WS (ping/pong RTT, playback fan-out, multi-profile fan-out, event burst, connection ramp with the per-user cap, legacy-envelope dispatch)",
 };
 
 const args = suiteArgs();
@@ -405,4 +562,13 @@ task("realtime: phases", async () => {
 
 	await multiProfileFanOutPhase(server, Math.min(30, Math.max(10, server.workerCookies.length * 3)));
 	await eventBurstPhase(server, profileId, 10, 20);
+});
+
+task("realtime: connection ramp", async () => {
+	const server = await serverFixture();
+	const profileId = server.profileIdFor(0);
+	const capEnforced = await perUserCapPhase(server, profileId);
+	const metrics = await connectionRampPhase(server);
+
+	return { ok: capEnforced, data: { metrics } };
 });
