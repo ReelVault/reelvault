@@ -642,6 +642,13 @@ describe("webStaticPlugin boot-enumerated routes", () => {
 		expect(Object.keys(routes).toSorted()).toEqual(["/assets/app-Q1W2E3.css", "/assets/app-Q1W2E3.js", "/favicon.ico"]);
 	});
 
+	test("leaves /robots.txt to the robots route instead of enumerating a bundled file", () => {
+		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+		writeFileSync(join(root, "robots.txt"), "User-agent: *\nAllow: /\n");
+
+		expect(buildWebStaticRoutes(root)["/robots.txt"]).toBeUndefined();
+	});
+
 	test("serves an enumerated asset with baked content type, cache policy and ETag", async () => {
 		const root = seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
 		utimesSync(join(root, "assets", "app-Q1W2E3.css"), FIXED_MTIME, FIXED_MTIME);
@@ -731,6 +738,7 @@ describe("webStaticPlugin boot-enumerated routes: security headers", () => {
 		expect(response?.headers.get("Strict-Transport-Security")).toBeNull();
 		expect(response?.headers.get("X-Content-Type-Options")).toBe("nosniff");
 		expect(response?.headers.get("X-Frame-Options")).toBe("DENY");
+		expect(response?.headers.get("X-Robots-Tag")).toBe("noindex, nofollow, noarchive, nosnippet, noimageindex");
 		expect(response?.headers.get("Referrer-Policy")).toBe("no-referrer");
 		expect(response?.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
 		expect(response?.headers.get("Content-Security-Policy")).toBe(
@@ -783,6 +791,7 @@ function identityCssEntries(): Array<[string, string]> {
 		["vary", "Origin, Accept-Encoding"],
 		["x-content-type-options", "nosniff"],
 		["x-frame-options", "DENY"],
+		["x-robots-tag", "noindex, nofollow, noarchive, nosnippet, noimageindex"],
 	];
 }
 
@@ -800,6 +809,7 @@ function identityCssRangeEntries(contentRange: string): Array<[string, string]> 
 		["vary", "Origin, Accept-Encoding"],
 		["x-content-type-options", "nosniff"],
 		["x-frame-options", "DENY"],
+		["x-robots-tag", "noindex, nofollow, noarchive, nosnippet, noimageindex"],
 	];
 }
 
@@ -839,6 +849,7 @@ describe("webStaticPlugin boot-enumerated routes: prebuilt header sets", () => {
 			["vary", "Origin, Accept-Encoding"],
 			["x-content-type-options", "nosniff"],
 			["x-frame-options", "DENY"],
+			["x-robots-tag", "noindex, nofollow, noarchive, nosnippet, noimageindex"],
 		]);
 	});
 
@@ -865,6 +876,7 @@ describe("webStaticPlugin boot-enumerated routes: prebuilt header sets", () => {
 			["vary", "Accept-Encoding"],
 			["x-content-type-options", "nosniff"],
 			["x-frame-options", "DENY"],
+			["x-robots-tag", "noindex, nofollow, noarchive, nosnippet, noimageindex"],
 		]);
 		expect(await response?.text()).toBe("");
 	});

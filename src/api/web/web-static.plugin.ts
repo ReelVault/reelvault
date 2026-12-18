@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { file as bunFile } from "bun";
 import { Elysia } from "elysia";
 import { NotFoundError } from "elysia/error";
-import { resolveWebUiPolicy } from "@/api/middleware/security/security-headers.utils";
+import { ROBOTS_TXT_PATH } from "@/api/api.constants";
+import { ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE, resolveWebUiPolicy } from "@/api/middleware/security/security-headers.utils";
 import { mergeVary } from "@/api/utils/http-response.utils";
 import { isWebApiPath } from "@/api/utils/route-classification.utils";
 import { serverConfig } from "@/config/server/server.config";
@@ -356,6 +357,7 @@ function securityHeaderEntries(policy: string, secure: boolean): Array<readonly 
 		["Referrer-Policy", serverConfig.security.referrerPolicy],
 		["Permissions-Policy", serverConfig.security.permissionsPolicy],
 		["Content-Security-Policy", policy],
+		[ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE],
 	];
 	if (secure) entries.push(["Strict-Transport-Security", `max-age=${serverConfig.security.hstsMaxAgeSeconds}`]);
 
@@ -593,23 +595,36 @@ function collectWebDistFiles(root: string): string[] {
 }
 
 /**
+ * A dist file is enumerable when it is servable, not a sidecar, not API-owned
+ * and not the robots directive. `/robots.txt` is excluded because the robots
+ * route owns it: a bundled file shadowing it in Bun's static routes would
+ * silently replace the crawl directive.
+ */
+function isEnumerableWebFile(relativePath: string): boolean {
+	if (relativePath === HTML_ENTRY) return false;
+	if (!isServableWebPath(relativePath)) return false;
+	if (relativePath.endsWith(".br") || relativePath.endsWith(".gz")) return false;
+	if (isWebApiPath(`/${relativePath}`)) return false;
+
+	return `/${relativePath}` !== ROBOTS_TXT_PATH;
+}
+
+/**
  * Enumerates the web dist into Bun static routes at boot: per file, the ETag,
  * size, content type and cache policy are frozen so requests skip both the
  * Elysia middleware stack and the wildcard's per-request stats. The SPA entry
  * (`index.html`), sidecar files themselves and API-owned paths stay with the
- * wildcard. Enumeration is boot-frozen by design: an in-place dist swap is
- * served by the new routes only after a restart (the updater restarts), and
- * the wildcard remains the safety net for everything not enumerated.
+ * wildcard, and the robots directive with its own route. Enumeration is
+ * boot-frozen by design: an in-place dist swap is served by the new routes
+ * only after a restart (the updater restarts), and the wildcard remains the
+ * safety net for everything not enumerated.
  */
 export function buildWebStaticRoutes(root: string): Record<string, WebStaticRoute> {
 	const routes: Record<string, WebStaticRoute> = {};
 	const realRoot = realRootAtBoot(root);
 
 	for (const relativePath of collectWebDistFiles(root)) {
-		if (relativePath === HTML_ENTRY) continue;
-		if (!isServableWebPath(relativePath)) continue;
-		if (relativePath.endsWith(".br") || relativePath.endsWith(".gz")) continue;
-		if (isWebApiPath(`/${relativePath}`)) continue;
+		if (!isEnumerableWebFile(relativePath)) continue;
 
 		const filePath = join(root, relativePath);
 		const identityStat = statFileAtBoot(filePath);

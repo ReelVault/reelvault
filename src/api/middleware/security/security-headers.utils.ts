@@ -14,6 +14,15 @@ export interface SecurityHeaderSet {
 }
 
 /**
+ * Every response carries this anti-indexing header: a self-hosted server is
+ * reached by its exact address, so nothing it serves may enter a search index.
+ * `noarchive`/`nosnippet`/`noimageindex` also keep cached copies, text snippets
+ * and image results out; `nofollow` stops a crawler from walking any link.
+ */
+export const ROBOTS_TAG_HEADER = "X-Robots-Tag";
+export const ROBOTS_TAG_VALUE = "noindex, nofollow, noarchive, nosnippet, noimageindex";
+
+/**
  * The web-UI policy with the plugins' sources merged in. The registry hands out
  * the same directives object until a plugin changes, so the merged policy is
  * cached against it — merging means splitting the policy into directives and
@@ -44,6 +53,8 @@ export function resolveWebUiPolicy(): string {
 
 /** Applies one security policy to any response, including error responses built by `onError`. */
 export function applySecurityHeaders(request: Request, set: SecurityHeaderSet): void {
+	// Before the OPTIONS return: a preflight answer is still a response a crawler can see.
+	set.headers[ROBOTS_TAG_HEADER] = ROBOTS_TAG_VALUE;
 	if (request.method === "OPTIONS") return;
 
 	const path = getNormalizedPathname(request);

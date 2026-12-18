@@ -18,6 +18,8 @@ function hostlessRequest(path: string, init?: RequestInit): Request {
 	return request;
 }
 
+const NO_INDEX = "noindex, nofollow, noarchive, nosnippet, noimageindex";
+
 test("securityHeadersMiddleware sets default security headers", async () => {
 	const app = new Elysia().use(securityHeadersMiddleware).get("/test", () => "hello");
 
@@ -26,7 +28,17 @@ test("securityHeadersMiddleware sets default security headers", async () => {
 	expect(res.status).toBe(200);
 	expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
 	expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+	expect(res.headers.get("X-Robots-Tag")).toBe(NO_INDEX);
 	expect(res.headers.get("Cache-Control")).toBe("no-store");
+});
+
+test("carries the anti-indexing header on an OPTIONS answer too", async () => {
+	const app = new Elysia().use(securityHeadersMiddleware).options("/test", () => new Response(null, { status: 204 }));
+
+	const res = await app.handle(new Request("http://localhost/test", { method: "OPTIONS" }));
+
+	expect(res.status).toBe(204);
+	expect(res.headers.get("X-Robots-Tag")).toBe(NO_INDEX);
 });
 
 test("error responses carry the same security headers as a successful response", async () => {
@@ -55,6 +67,7 @@ test("error responses carry the same security headers as a successful response",
 		"Content-Security-Policy",
 		"Referrer-Policy",
 		"Permissions-Policy",
+		"X-Robots-Tag",
 		"Cache-Control",
 	] as const;
 	const fromOk = guardedHeaders.map((header) => ok.headers.get(header));
@@ -63,6 +76,7 @@ test("error responses carry the same security headers as a successful response",
 	}
 	expect(badRequest.headers.get("X-Content-Type-Options")).toBe("nosniff");
 	expect(notFound.headers.get("X-Frame-Options")).toBe("DENY");
+	expect(serverError.headers.get("X-Robots-Tag")).toBe(NO_INDEX);
 	expect(serverError.headers.get("Cache-Control")).toBe("no-store");
 });
 

@@ -3,6 +3,9 @@ import { MINUTE } from "@/config/server/server.constants";
 /** Mount point of the versioned HTTP API, shared by the router and path classifiers. */
 export const API_ROUTER_PREFIX = "/v1";
 
+/** Root crawl directive: served by the robots route and reserved from the web-dist enumeration. */
+export const ROBOTS_TXT_PATH = "/robots.txt";
+
 /** Window of the account-security limits: registration, password change, first-admin setup and the profile PIN switch. */
 export const ACCOUNT_SECURITY_WINDOW_MS = 15 * MINUTE;
 

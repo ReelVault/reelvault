@@ -144,6 +144,7 @@
 - **Admin and library deletes answer 204** — revoking an API key, a registration invite or a user session, deleting a download job or the announcement, and removing a library image or icon answer `204 No Content`.
 - **Title history under `/me`** — a profile's viewings of one title moved from `/metadata/:id/history` to `/me/title-history/:metadataId`, and recording a viewing answers `204`.
 - **Discover lists** — `GET /discover` is replaced by `GET /discover/recommendations`, `/discover/trending` and `/discover/recently-added`, each returning `{ data }` and taking `limit`, `type` and `fields`; recommendations also take `include=reasons`.
+- **The server stays out of search engines** - Every response carries an `X-Robots-Tag` header that forbids indexing, following, archiving, snippets and image indexing, and `/robots.txt` disallows every crawler, so a self-hosted instance is reached only by its exact address.
 
 ### Additional measurements
 

@@ -23,6 +23,10 @@ interface SerializedSpec {
 
 const specPath = `${serverConfig.api.openapi.path}/json`;
 
+/** The header is the primary anti-indexing signal; the UI page repeats it in markup as well. */
+const ROBOTS_META_TAG = '<meta name="robots" content="noindex, nofollow">';
+const HTML_HEAD_TAG = "<head>";
+
 /** The assembled host app, structurally: only its route table is read. */
 interface RouteHolder {
 	readonly routes: object;
@@ -33,6 +37,20 @@ type SpecRouteHandler = () => unknown;
 
 function isSpecRouteHandler(value: unknown): value is SpecRouteHandler {
 	return typeof value === "function";
+}
+
+function isResponseThunk(value: unknown): value is () => unknown {
+	return typeof value === "function";
+}
+
+/** Elysia hands a static route value to hooks as the thunk it stores, not the Response itself. */
+function resolveStaticResponse(value: unknown): Response | undefined {
+	if (value instanceof Response) return value;
+	if (!isResponseThunk(value)) return undefined;
+
+	const resolved = value();
+
+	return resolved instanceof Response ? resolved : undefined;
 }
 
 interface OpenApiSpecCache {
@@ -212,6 +230,25 @@ if (serverConfig.api.openapi.enabled) {
 					return generated;
 				})
 				.as("global"),
+		)
+		// Before the plugin registers its routes: a hook only applies to routes
+		// registered after it, and the UI page route is created by the plugin.
+		.use(
+			new Elysia({ name: "OpenApiRobotsMeta" }).onAfterHandle({ as: "global" }, async ({ path, responseValue }) => {
+				if (path !== serverConfig.api.openapi.path && path !== `${serverConfig.api.openapi.path}/`) return;
+
+				const response = resolveStaticResponse(responseValue);
+				if (!response) return;
+
+				// The stored page Response is reused for every request (Elysia clones it
+				// per handler call), so read a clone and leave the original unconsumed.
+				const html = await response.clone().text();
+
+				return new Response(html.replace(HTML_HEAD_TAG, `${HTML_HEAD_TAG}${ROBOTS_META_TAG}`), {
+					status: response.status,
+					headers: response.headers,
+				});
+			}),
 		)
 		.use(
 			openapi({

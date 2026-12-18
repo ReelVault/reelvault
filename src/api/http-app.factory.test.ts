@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import cors from "@elysiajs/cors";
 import Elysia from "elysia";
+import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { createHttpApp } from "./http-app.factory";
+
+const NO_INDEX = "noindex, nofollow, noarchive, nosnippet, noimageindex";
 
 afterEach(() => systemSettingsStore.clearRuntimeValues());
 
@@ -240,6 +245,7 @@ describe("host allow-list in the full stack", () => {
 		);
 
 		expect(response.status).toBe(421);
+		expect(response.headers.get("X-Robots-Tag")).toBe(NO_INDEX);
 		expect(await response.json()).toMatchObject({ code: "network.host_not_allowed" });
 	});
 
@@ -271,5 +277,55 @@ describe("host allow-list in the full stack", () => {
 		expect(response.status).toBe(421);
 		expect(response.headers.get("access-control-allow-origin")).toBeNull();
 		expect(response.headers.get("vary")).toContain("Origin");
+	});
+});
+
+describe("search engine indexing", () => {
+	const cases: Array<[string, string, RequestInit]> = [
+		["API route", "/v1/server", {}],
+		["health probe", "/v1/health", {}],
+		["error envelope", "/v1/no-such-route", {}],
+		["plugin UI asset", "/v1/plugins/ui/org.example.x/dist/ui/app.js", {}],
+		["image asset", "/v1/images/poster/missing.jpg", {}],
+		["metrics refusal", "/metrics", {}],
+		["robots directive", "/robots.txt", {}],
+		["OpenAPI UI", "/openapi", {}],
+		["OpenAPI document", "/openapi/json", {}],
+		[
+			"CORS preflight",
+			"/v1/auth/register",
+			{ method: "OPTIONS", headers: { origin: "http://localhost:5173", "access-control-request-method": "POST" } },
+		],
+	];
+
+	test.each(cases)("stamps the anti-indexing header on the %s response", async (_label, path, init) => {
+		const response = await createHttpApp().handle(new Request(`http://localhost:3030${path}`, init));
+
+		expect(response.headers.get("X-Robots-Tag")).toBe(NO_INDEX);
+	});
+
+	test("serves the robots directive at the root before the web wildcard", async () => {
+		const response = await createHttpApp().handle(new Request("http://localhost:3030/robots.txt"));
+
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("User-agent: *\nDisallow: /\n");
+	});
+
+	test("stamps the header on the web UI shell served from the bundled dist", async () => {
+		const root = mkdtempSync(join(tmpdir(), "reelvault-robots-web-"));
+		writeFileSync(join(root, "index.html"), "<!doctype html><html><head></head><body></body></html>");
+		const previousDist = env.APP_WEB_DIST;
+		env.APP_WEB_DIST = root;
+
+		try {
+			const response = await createHttpApp().handle(new Request("http://localhost:3030/"));
+
+			expect(response.status).toBe(200);
+			expect(response.headers.get("X-Robots-Tag")).toBe(NO_INDEX);
+			expect(await response.text()).toContain("<!doctype html>");
+		} finally {
+			env.APP_WEB_DIST = previousDist;
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

@@ -14,6 +14,7 @@ import { requestBodyLimitMiddleware } from "@/api/middleware/http/request-body-l
 import { requestDedupMiddleware } from "@/api/middleware/http/request-dedup.middleware";
 import { requestLoggerMiddleware } from "@/api/middleware/http/request-logger.middleware";
 import { securityHeadersMiddleware } from "@/api/middleware/security/security.middleware";
+import { ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE } from "@/api/middleware/security/security-headers.utils";
 import { isCastStreamPath } from "@/api/utils/route-classification.utils";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
@@ -23,6 +24,7 @@ import { runWithLogContext } from "@/utils/logging/log-context.utils";
 import { apiRouter } from "./routes/api.routes";
 import { createLegacyApiRoutes } from "./routes/compat/api-1-6.routes";
 import { metricsRoutes } from "./routes/metrics.routes";
+import { robotsRoutes } from "./routes/robots.routes";
 import { buildWebStaticRoutes, type WebStaticRouteHandler, webStaticPlugin } from "./web/web-static.plugin";
 
 interface HttpListenOptions {
@@ -36,7 +38,7 @@ interface HttpListenOptions {
 /** A Bun route handler that may defer to the Elysia fetch handler (a maybe-promise). */
 type FallbackRouteHandler = (request: Request) => Response | Promise<Response> | undefined;
 
-const LOG_CONTEXT_FETCH = Symbol("reelvault.logContextFetch");
+const FETCH_BOUNDARY = Symbol("reelvault.fetchBoundary");
 
 type FetchHandler = (request: Request) => Response | Promise<Response>;
 interface FetchHost {
@@ -46,31 +48,41 @@ interface CompilableFetchHost extends FetchHost {
 	compile: () => unknown;
 }
 
-/** Wraps Elysia's fetch handler so every request carries a validated request id through async work. */
-function installLogContextFetch(app: FetchHost): void {
+/**
+ * Wraps Elysia's fetch handler at the outermost boundary: every request carries
+ * a validated request id through async work, and every response leaves with the
+ * anti-indexing header. The security middleware already sets it on routed
+ * responses, but a CORS preflight is answered from `onRequest` before any
+ * after-handle hook runs, so the boundary is the one place that sees them all.
+ */
+function installFetchBoundary(app: FetchHost): void {
 	const current = app.fetch;
-	if (Reflect.get(current, LOG_CONTEXT_FETCH) === true) return;
+	if (Reflect.get(current, FETCH_BOUNDARY) === true) return;
 
-	const wrapped: FetchHandler = (request) =>
-		runWithLogContext({ requestId: resolveRequestId(request.headers.get("x-request-id")) }, () => current(request));
-	Object.defineProperty(wrapped, LOG_CONTEXT_FETCH, { value: true });
+	const wrapped: FetchHandler = async (request) => {
+		const response = await runWithLogContext({ requestId: resolveRequestId(request.headers.get("x-request-id")) }, () => current(request));
+		response.headers.set(ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE);
+
+		return response;
+	};
+	Object.defineProperty(wrapped, FETCH_BOUNDARY, { value: true });
 	Object.defineProperty(app, "fetch", { value: wrapped, configurable: true, writable: true });
 }
 
 /** Elysia recompiles its fetch handler in `compile()` (called by `listen`); rewrap it after every compile. */
-function keepLogContextAcrossCompile(app: CompilableFetchHost): void {
+function keepFetchBoundaryAcrossCompile(app: CompilableFetchHost): void {
 	const compile = app.compile.bind(app);
 	Object.defineProperty(app, "compile", {
 		value: () => {
 			const compiled = compile();
-			installLogContextFetch(app);
+			installFetchBoundary(app);
 
 			return compiled;
 		},
 		configurable: true,
 		writable: true,
 	});
-	installLogContextFetch(app);
+	installFetchBoundary(app);
 }
 
 /** Boot-enumerated Bun static routes for the web dist, falling back to Elysia when the root changes. */
@@ -171,15 +183,16 @@ export function createHttpApp(): HttpApp {
 		.use(apiRouter)
 		// 1.6 clients until their update lands: translations onto the router above, outside its contract table.
 		.use(createLegacyApiRoutes((request) => apiRouter.handle(request)))
-		// Root-level scrape path before the SPA wildcard; scrapers need no /v1 prefix.
+		// Root-level scrape paths before the SPA wildcard; scrapers need no /v1 prefix.
 		.use(metricsRoutes)
+		.use(robotsRoutes)
 		// After the API router: the wildcard serves the bundled web UI without ever
 		// shadowing /v1 or /openapi (API paths yield to keep the JSON 404 envelope).
 		.use(webStaticPlugin);
 
 	// Carry the validated request id (and, after auth, the caller ids) through the
 	// whole async request so service and query logs correlate with the access line.
-	keepLogContextAcrossCompile(app);
+	keepFetchBoundaryAcrossCompile(app);
 
 	return {
 		listen: (options, callback) => {

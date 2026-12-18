@@ -139,6 +139,17 @@ describe("published OpenAPI document", () => {
 	});
 });
 
+describe("OpenAPI UI page", () => {
+	test("declares noindex robots metadata in the served HTML", async () => {
+		const app = cachedApp();
+		const response = await app.handle(new Request(`http://localhost${serverConfig.api.openapi.path}`));
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toContain("text/html");
+		expect(await response.text()).toContain('<meta name="robots" content="noindex, nofollow">');
+	});
+});
+
 describe("primed OpenAPI document", () => {
 	test("priming a fresh cache captures the published document and freezes it against later routes", () => {
 		const cache = createOpenApiSpecCache();
