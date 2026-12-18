@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, hkdfSync } from "node:crypto";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { constantTimeEquals, createHash } from "@/utils/crypto/crypto.utils";
 
@@ -17,6 +17,10 @@ import { constantTimeEquals, createHash } from "@/utils/crypto/crypto.utils";
 export const PROFILE_UNLOCK_COOKIE = "profile_unlock";
 
 const TOKEN_SEPARATOR = ".";
+/** Domain-separated signing key: the master secret also signs Better Auth state, so this token must not share the raw key. */
+const HKDF_SALT = "reelvault:profile-unlock:v1";
+const HKDF_INFO = "reelvault:profile-unlock-signing-key";
+const SIGNING_KEY_BYTES = 32;
 /** Lifetime of a profile-unlock token. The cookie that carries it must use the
  * same value, so both the signer and the cookie writer read this constant. */
 export const PROFILE_UNLOCK_TTL_SECONDS = 12 * 60 * 60;
@@ -40,8 +44,21 @@ export function profilePinFingerprint(pin: string | null | undefined): string {
 	return fingerprint;
 }
 
+let cachedSigningSecret: string | undefined;
+let cachedSigningKey: Buffer | undefined;
+
+/** HKDF is a pure function of the secret - memoise the derived key, recomputing when the secret changes. */
+function signingKey(secret: string): Buffer {
+	if (cachedSigningSecret === secret && cachedSigningKey) return cachedSigningKey;
+
+	cachedSigningSecret = secret;
+	cachedSigningKey = Buffer.from(hkdfSync("sha256", secret, HKDF_SALT, HKDF_INFO, SIGNING_KEY_BYTES));
+
+	return cachedSigningKey;
+}
+
 function signatureFor(payload: string, secret: string): string {
-	return createHmac("sha256", secret).update(payload).digest("base64url");
+	return createHmac("sha256", signingKey(secret)).update(payload).digest("base64url");
 }
 
 /**

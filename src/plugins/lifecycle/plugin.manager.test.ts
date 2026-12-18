@@ -682,7 +682,14 @@ describe("PluginManager config writes and validation", () => {
 
 		await manager.savePluginConfig("org.reelvault.kept", { theme: "light" });
 
-		expect(await storedConfig(manager, "org.reelvault.kept")).toEqual({ apiKey: "stored", theme: "light" });
+		const stored = await storedConfig(manager, "org.reelvault.kept");
+		expect(Object.keys(stored)).toEqual(["apiKey", "theme"]);
+		expect(stored.theme).toBe("light");
+		// The secret is sealed on disk, and the merged config still opens it for the plugin.
+		expect(JSON.stringify(stored)).not.toContain("stored");
+		expect((await manager.getPluginConfigDetails("org.reelvault.kept")).fields).toContainEqual(
+			expect.objectContaining({ name: "apiKey", type: "secret", hasValue: true }),
+		);
 	});
 
 	test("getPluginConfigDetails reports a plugin with no installed package as not found with its id", async () => {

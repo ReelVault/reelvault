@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createHmac } from "node:crypto";
 import { isProfileLocked, isProfileUnlocked, profilePinFingerprint, signProfileUnlock, verifyProfileUnlock } from "./profile-unlock.utils";
 
 const SECRET = "test-secret-key";
@@ -17,6 +18,15 @@ describe("profile unlock token", () => {
 		const token = signProfileUnlock("profile-1", SECRET, "", 60);
 		expect(verifyProfileUnlock(`${token}x`, SECRET)).toBeNull();
 		expect(verifyProfileUnlock(token, "other-secret")).toBeNull();
+	});
+
+	test("signs with a key derived from the server secret, so a token forged with the raw secret is refused", () => {
+		const token = signProfileUnlock("profile-1", SECRET, "", 60);
+		const payload = token.split(".").slice(0, 3).join(".");
+		const forged = `${payload}.${createHmac("sha256", SECRET).update(payload).digest("base64url")}`;
+
+		expect(verifyProfileUnlock(token, SECRET)?.profileId).toBe("profile-1");
+		expect(verifyProfileUnlock(forged, SECRET)).toBeNull();
 	});
 
 	test("rejects a token under a rotated secret after it verified under the original secret", () => {

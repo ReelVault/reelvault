@@ -11,9 +11,14 @@ import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.h
 import { insertTwoFactors, insertUsers, selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
-import { twoFactorService } from "./two-factor.service";
+import { totpReplayKey, twoFactorService } from "./two-factor.service";
 
 const db = useTestDatabase();
+
+test("keys the used-code cache by digest, never by the code itself", () => {
+	// sha256("123456") base64url.
+	expect(totpReplayKey("replay-user-1", "123456")).toBe("replay-user-1:jZae727K08KaOmKSgOaGzww_XVqGr_PKEgIMkjrcbJI");
+});
 
 const stubs: Array<{ restore(): void }> = [];
 

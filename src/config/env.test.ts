@@ -159,6 +159,18 @@ test("boots with a valid http(s) APP_PUBLIC_URL", () => {
 	expect(result.exitCode).toBe(0);
 });
 
+test("tightens an existing secrets.env that was copied with a world-readable mode", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+	writeFileSync(join(root, "secrets.env"), `BETTER_AUTH_SECRET=${"x".repeat(40)}\n`, { mode: 0o644 });
+
+	const result = boot(root);
+
+	expect(result.exitCode).toBe(0);
+	expect(statSync(join(root, "secrets.env")).mode & 0o777).toBe(0o600);
+	expect(result.stderr.toString()).toContain("600");
+});
+
 test("keeps a backup of an unparseable secrets.env before generating a new secret", () => {
 	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
 	tempDirs.push(root);

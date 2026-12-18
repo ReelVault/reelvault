@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
@@ -90,6 +90,50 @@ describe("plugin configuration", () => {
 
 		const metadata = await stat(join(pluginsDirectory, pluginName, "config.json"));
 		expect(metadata.mode & 0o777).toBe(0o600);
+	});
+});
+
+describe("plugin configuration secrets", () => {
+	test("seals a declared secret field at rest and opens it for the plugin", async () => {
+		const pluginsDirectory = await createPluginsDirectory();
+		const pluginName = "org.reelvault.sealed";
+		await mkdir(join(pluginsDirectory, pluginName), { recursive: true });
+		const config = new PluginConfig(pluginsDirectory);
+
+		await config.save(pluginName, { apiKey: "my-super-secret-api-key", titlePrefix: "Example" }, undefined, [], new Set(["apiKey"]));
+
+		const stored = JSON.parse(await readFile(join(pluginsDirectory, pluginName, "config.json"), "utf8")) as Record<string, unknown>;
+		expect(stored.titlePrefix).toBe("Example");
+		expect(JSON.stringify(stored)).not.toContain("my-super-secret-api-key");
+		await expect(config.load(join(pluginsDirectory, pluginName))).resolves.toEqual({
+			apiKey: "my-super-secret-api-key",
+			titlePrefix: "Example",
+		});
+	});
+
+	test("opens a plaintext secret from an earlier version and seals it on the next save", async () => {
+		const pluginsDirectory = await createPluginsDirectory();
+		const pluginName = "org.reelvault.legacy-secret";
+		await writeConfig(pluginsDirectory, pluginName, { apiKey: "legacy-secret-value" });
+		const config = new PluginConfig(pluginsDirectory);
+
+		await expect(config.load(join(pluginsDirectory, pluginName))).resolves.toEqual({ apiKey: "legacy-secret-value" });
+
+		await config.save(pluginName, {}, undefined, [], new Set(["apiKey"]));
+
+		const stored = await readFile(join(pluginsDirectory, pluginName, "config.json"), "utf8");
+		expect(stored).not.toContain("legacy-secret-value");
+		await expect(config.load(join(pluginsDirectory, pluginName))).resolves.toEqual({ apiKey: "legacy-secret-value" });
+	});
+
+	test("reports a sealed value that cannot be opened instead of handing it to the plugin as text", async () => {
+		const pluginsDirectory = await createPluginsDirectory();
+		const pluginName = "org.reelvault.broken-secret";
+		await writeConfig(pluginsDirectory, pluginName, { apiKey: { $encrypted: "not-a-payload" } });
+		const config = new PluginConfig(pluginsDirectory);
+
+		await expect(config.readError(join(pluginsDirectory, pluginName))).resolves.toBe("plugin.config_unreadable");
+		await expect(config.load(join(pluginsDirectory, pluginName))).resolves.toEqual({});
 	});
 });
 

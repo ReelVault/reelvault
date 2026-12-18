@@ -332,6 +332,10 @@
 - **Continue Watching writes refuse titles above the profile's rating ceiling** — pinning, dismissing or hiding a title the profile may not see answers 404 instead of storing state.
 - **Read-only API keys are offered no admin permissions or actions** — permissions, navigation, action hints and download actions now match what the key can actually do.
 - **Playback session subroutes hide another profile's session with 404** — every playback session endpoint now answers the same not-found as the session read instead of 403.
+- **Offsite S3 backups refuse a public plain-HTTP endpoint** — the database copy and the S3 secret can no longer leave the host in clear text; an endpoint on the local network may still use HTTP.
+- **Plugin configuration secrets are sealed at rest** — values of declared secret fields are encrypted on disk with the server's master key and opened for the plugin that owns them; existing plaintext values keep working and are sealed on the next save.
+- **Generated reverse-proxy snippets are complete** — the nginx snippet forwards WebSocket upgrades, pins modern TLS and sends HSTS, and the Caddy snippet sends HSTS, so realtime keeps working and HTTPS deployments are not silently downgraded.
+- **An existing secrets file is made owner-only at boot** — a copied or unzipped `secrets.env` that was readable by other local users is tightened to `0600` with a warning instead of keeping its loose mode forever.
 
 ### Performance
 

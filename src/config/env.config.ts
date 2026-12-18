@@ -12,6 +12,7 @@ import {
 	readFileSync,
 	renameSync,
 	rmSync,
+	statSync,
 	writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -125,6 +126,30 @@ export function writeSecretsFile(path: string, values: SecretValues): void {
 }
 
 /**
+ * An existing secrets file can arrive with a copied or unzipped mode. It holds the master key
+ * for every sealed value, so a too-open mode is tightened on every boot (POSIX only - Windows
+ * protects the file through ACLs, which `chmod` cannot express).
+ */
+function restrictSecretsFile(path: string): void {
+	if (process.platform === "win32") return;
+
+	let mode: number;
+	try {
+		mode = statSync(path).mode & 0o777;
+	} catch {
+		return; // absent: readSecretsFile handles that
+	}
+	if (mode === 0o600) return;
+
+	try {
+		chmodSync(path, 0o600);
+		console.warn(`Restricted ${path} from ${mode.toString(8)} to 600 - it holds the server's master secret`);
+	} catch (error) {
+		console.warn(`Could not restrict ${path} to owner-only permissions: ${errorMessage(error)}`);
+	}
+}
+
+/**
  * Fills SETUP_TOKEN / BETTER_AUTH_SECRET from the environment, then from
  * `$ROOT_DIR/secrets.env`, generating and persisting whatever is still
  * missing. Keeps sessions stable across restarts without forcing every
@@ -133,6 +158,7 @@ export function writeSecretsFile(path: string, values: SecretValues): void {
 function bootstrapPersistedSecrets(): void {
 	const rootDir = resolveRootDir();
 	const secretsPath = join(rootDir, SECRETS_FILE_NAME);
+	restrictSecretsFile(secretsPath);
 	const fromFile = readSecretsFile(secretsPath);
 	const generated: SecretValues = {};
 	const effective: SecretValues = {};

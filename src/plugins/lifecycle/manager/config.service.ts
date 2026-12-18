@@ -66,6 +66,10 @@ export async function writePluginConfig(
 ): Promise<void> {
 	const dirName = await directoryNameOf(state, pluginId);
 	const definition = state.registry.getConfigDefinition(pluginId);
+	const existing = await state.config.load(state.config.resolvePluginDirectory(dirName));
+	// The same field set the admin API redacts is the one sealed on disk.
+	const fields = definition?.descriptors && definition.descriptors.length > 0 ? definition.descriptors : inferFieldsFromConfig(existing);
+	const secretKeys = new Set(fields.filter((field) => field.type === "secret").map((field) => field.name));
 	let pruneTo: ReadonlySet<string> | undefined;
 	if (definition) {
 		// Drop keys outside the declared schema so arbitrary junk from a stale
@@ -74,11 +78,10 @@ export async function writePluginConfig(
 		// persisted before this guard existed.
 		pruneTo = new Set(definition.descriptors.map((descriptor) => descriptor.name));
 
-		const existing = await state.config.load(state.config.resolvePluginDirectory(dirName));
 		assertSavableConfig(definition, { ...withoutKeys(existing, remove), ...updatedConfig });
 	}
 
-	await state.config.save(dirName, updatedConfig, pruneTo, remove);
+	await state.config.save(dirName, updatedConfig, pruneTo, remove, secretKeys);
 	try {
 		await reloadPlugin(state, pluginId);
 	} catch (error) {

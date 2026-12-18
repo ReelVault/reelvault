@@ -62,6 +62,30 @@ test("rejects an S3 target with no secret with a stable code", () => {
 	expect(failureCode(() => parseBackupTargets(raw, "/backups"))).toBe("backup.target_invalid");
 });
 
+function s3Target(endpoint: string): string {
+	return JSON.stringify([
+		{
+			id: "offsite",
+			type: "s3",
+			endpoint,
+			bucket: "b",
+			region: "r",
+			accessKeyId: "key",
+			secretAccessKey: "secret",
+		},
+	]);
+}
+
+test("rejects a plain-HTTP S3 endpoint on a public host, where the database copy would travel in clear text", () => {
+	expect(failureCode(() => parseBackupTargets(s3Target("http://s3.example.com"), "/backups"))).toBe("backup.target_invalid");
+});
+
+test("keeps plain HTTP for an S3 endpoint that is already on the local network", () => {
+	for (const endpoint of ["http://127.0.0.1:9000", "http://192.168.1.20:9000"]) {
+		expect(parseBackupTargets(s3Target(endpoint), "/backups")[0]).toMatchObject({ type: "s3", endpoint: `${endpoint}/` });
+	}
+});
+
 test("rejects a malformed settings document with a stable code", () => {
 	expect(failureCode(() => parseBackupTargets("not-json", "/backups"))).toBe("backup.targets_invalid");
 });

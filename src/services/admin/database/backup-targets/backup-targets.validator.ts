@@ -6,6 +6,7 @@ import { isSystemSettingKey, SYSTEM_SETTINGS } from "@/config/system-settings.de
 import type { SettingDefinition } from "@/config/system-settings.types";
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { isLocalNetworkHost } from "@/utils/http/origin-trust.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupTarget, RedactedBackupTarget } from "./backup-targets.types";
@@ -178,7 +179,11 @@ function parseS3(value: Record<string, unknown>, id: string): BackupTarget {
 	} catch {
 		throw invalidTarget(id);
 	}
-	if ((endpoint.protocol !== "http:" && endpoint.protocol !== "https:") || endpoint.username || endpoint.password) throw invalidTarget(id);
+	if (endpoint.username || endpoint.password) throw invalidTarget(id);
+	// A backup is a full copy of the database (and the request carries the S3 secret): plain HTTP is
+	// only tolerable to a host that is already on the local network, never to a public endpoint.
+	const plainHttpToPublicHost = endpoint.protocol === "http:" && !isLocalNetworkHost(endpoint.hostname);
+	if ((endpoint.protocol !== "http:" && endpoint.protocol !== "https:") || plainHttpToPublicHost) throw invalidTarget(id);
 
 	const prefix = value.prefix === undefined ? "" : value.prefix;
 	const pathStyle = value.pathStyle === undefined ? true : value.pathStyle;

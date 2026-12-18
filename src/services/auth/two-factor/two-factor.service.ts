@@ -8,6 +8,7 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 import { MemoryCache } from "@/utils/cache/memory.cache";
+import { createHash } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp, toRateLimitKey } from "@/utils/http/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
@@ -36,6 +37,11 @@ const UNKNOWN_CLIENT_ADDRESS = "unknown";
 const TWO_FACTOR_ADDRESS_OVERFLOW_SCOPE = "two-factor-address";
 const TWO_FACTOR_ACCOUNT_OVERFLOW_SCOPE = "two-factor-account";
 const twoFactorAttemptLimiter = new InMemoryRateLimiter();
+
+/** Replay-cache key for a used code: the digest, so a code does not sit in memory in clear text for its TTL. */
+export function totpReplayKey(userId: string, code: string): string {
+	return `${userId}:${createHash("sha256").update(code).digest("base64url")}`;
+}
 
 /**
  * Thin pass-through to the better-auth two-factor plugin. Success responses are
@@ -91,7 +97,7 @@ export const twoFactorService = {
 		// A TOTP code is valid for about 90 seconds and Better Auth keeps no record of used ones, so a code seen once
 		// (shoulder-surfed, or typed into a phishing page) would sign in again. Each code is accepted a single time
 		// per account: the same digits are a different code for every other account.
-		const replayKey = `${userId}:${code}`;
+		const replayKey = totpReplayKey(userId, code);
 		if (usedTotpCodes.get(replayKey)) {
 			throw new DomainError("unauthorized", "Two-factor code was already used", { code: "auth.two_factor.invalid_code" });
 		}
