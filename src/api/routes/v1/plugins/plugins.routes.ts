@@ -16,6 +16,7 @@ import {
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { raceWithAbort } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { getNormalizedPathname, getSearchParams } from "@/utils/http/http.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
@@ -147,8 +148,16 @@ async function handlePluginRouteDispatch({ params, request, set, body, user, pro
 	const rawBody = rawBodies.get(request);
 	const headersObj: Record<string, string> = {};
 	for (const [key, value] of request.headers.entries()) {
-		headersObj[key.toLowerCase()] = value;
+		const name = key.toLowerCase();
+		// The raw forwarding chain is client-controlled; plugins read the trusted
+		// address from CLIENT_IP_HEADER instead. It is re-added below as that one
+		// attested value, so a recipe that still reads X-Forwarded-For cannot be
+		// bypassed by a forged header.
+		if (name === "x-forwarded-for") continue;
+		headersObj[name] = value;
 	}
+	const clientIp = getStampedClientIp(request.headers);
+	if (clientIp) headersObj["x-forwarded-for"] = clientIp;
 	const input: PluginRouteDispatchInput = {
 		pluginId: params.pluginId,
 		method: request.method,

@@ -36,9 +36,9 @@ export const setupRoutes = new Elysia({
 	})
 	.post(
 		"/",
-		async ({ body, request }) =>
+		async ({ body, request, server }) =>
 			rewriteCookieDomain(
-				await firstRunSetupService.createAdminFromRequest(body, request.headers),
+				await firstRunSetupService.createAdminFromRequest(body, request.headers, server?.requestIP(request)?.address),
 				request.headers.get("origin"),
 				request.headers.get("host"),
 			),

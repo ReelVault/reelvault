@@ -312,15 +312,8 @@ function isLocalIpv4(ip: string): boolean {
 	return first === 127 || first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
 }
 
-/**
- * Whether a client address is loopback or private: 127/8, RFC 1918, `::1`,
- * unique-local `fc00::/7` or link-local `fe80::/10`. An address that does not
- * parse is not local.
- */
-export function isLocalClientAddress(value: string | null | undefined): boolean {
-	const ip = normalizeIp(value);
-	if (ip === null) return false;
-
+/** Whether an already normalized address is loopback or private (see `isLocalClientAddress`). */
+function isLocalAddress(ip: string): boolean {
 	if (isIP(ip) === 4) return isLocalIpv4(ip);
 	if (ip === IPV6_LOOPBACK) return true;
 
@@ -332,7 +325,19 @@ export function isLocalClientAddress(value: string | null | undefined): boolean 
 	);
 }
 
-function isLoopbackAddress(ip: string): boolean {
+/**
+ * Whether a client address is loopback or private: 127/8, RFC 1918, `::1`,
+ * unique-local `fc00::/7` or link-local `fe80::/10`. An address that does not
+ * parse is not local.
+ */
+export function isLocalClientAddress(value: string | null | undefined): boolean {
+	const ip = normalizeIp(value);
+
+	return ip !== null && isLocalAddress(ip);
+}
+
+/** Whether an already normalized address is loopback: 127/8 or `::1`. */
+export function isLoopbackAddress(ip: string): boolean {
 	return ip === IPV6_LOOPBACK || (isIP(ip) === 4 && ip.startsWith("127."));
 }
 
@@ -345,6 +350,23 @@ export function isLoopbackClientAddress(value: string | null | undefined): boole
 	if (ip === null) return false;
 
 	return isLoopbackAddress(ip);
+}
+
+/**
+ * Whether a raw `X-Forwarded-For` chain names only loopback hops: true when it
+ * is absent or empty, false as soon as one hop is not a loopback address (an
+ * unparseable hop counts as not loopback). Used where a forwarded chain must
+ * not be able to stand in for a direct loopback connection.
+ */
+export function isLoopbackOnlyForwardedChain(forwardedFor: string | null | undefined): boolean {
+	if (!forwardedFor) return true;
+
+	for (const hop of forwardedFor.split(",")) {
+		const trimmed = hop.trim();
+		if (trimmed.length > 0 && !isLoopbackClientAddress(trimmed)) return false;
+	}
+
+	return true;
 }
 
 /** The network an address belongs to: its IPv4 /24, or its IPv6 /64 as `toRateLimitKey` names it. */
@@ -401,10 +423,14 @@ function forwardedHop(forwardedFor: string, trustedProxyCount: number): string |
  * written by the client itself and is never used. A chain shorter than the
  * configured proxy count means the request bypassed a proxy, so the peer
  * address is returned instead of a client-chosen value.
+ *
+ * The chain is only read when the peer itself is loopback or private: from any
+ * other peer the header is client-controlled (a direct internet client could
+ * otherwise pick its own address), so the peer is returned unchanged.
  */
 export function resolveClientIp({ remoteAddress, forwardedFor, trustedProxyCount }: ResolveClientIpInput): string | null {
 	const peer = normalizeIp(remoteAddress);
-	if (trustedProxyCount <= 0 || !forwardedFor) return peer;
+	if (trustedProxyCount <= 0 || !forwardedFor || peer === null || !isLocalAddress(peer)) return peer;
 
 	return forwardedHop(forwardedFor, trustedProxyCount) ?? peer;
 }

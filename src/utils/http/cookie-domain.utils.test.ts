@@ -45,6 +45,13 @@ describe("getCookieDomainFromOrigin", () => {
 		expect(getCookieDomainFromOrigin("https://rv.lan")).toBeUndefined();
 	});
 
+	test("scopes a same-origin LAN name while the local network setting is off", () => {
+		enableSharing();
+		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", false);
+
+		expect(getCookieDomainFromOrigin("https://app.rv.lan:3030", "app.rv.lan:3030")).toBe(".app.rv.lan");
+	});
+
 	test("scopes a trusted .lan origin to its hostname when sharing is on", () => {
 		enableSharing();
 

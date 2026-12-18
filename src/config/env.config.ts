@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { type SchemaOptions, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 
 const DEFAULT_ROOT_DIR = "./data";
 const DEFAULT_APP_PORT = 3030;
@@ -317,6 +318,19 @@ const envSchema = Type.Object({
  * always strings.
  */
 function parseEnvOrExit(source: Record<string, string>): typeof envSchema.static {
+	const nonCanonicalIntegers = nonCanonicalIntegerVariables(source);
+	if (nonCanonicalIntegers.length > 0) {
+		console.error(
+			describeEnvIssues(
+				nonCanonicalIntegers.map((key) => ({
+					path: `/${key}`,
+					message: "must be a whole number written as plain digits (no decimal point, exponent or hex prefix)",
+				})),
+			),
+		);
+		process.exit(1);
+	}
+
 	const input = Value.Convert(envSchema, Value.Default(envSchema, source));
 	if (!Value.Check(envSchema, input)) {
 		console.error(describeEnvIssues([...Value.Errors(envSchema, input)]));
@@ -324,6 +338,43 @@ function parseEnvOrExit(source: Record<string, string>): typeof envSchema.static
 	}
 
 	return input;
+}
+
+/** A canonical integer env value: decimal digits only. */
+const CANONICAL_INTEGER_PATTERN = /^\d+$/;
+
+function isSchema(value: unknown): value is TSchema {
+	return typeof value === "object" && value !== null;
+}
+
+/** Whether the schema accepts an integer, directly or through a union branch (an optional value is a union with undefined). */
+function schemaAcceptsInteger(schema: TSchema): boolean {
+	if (Reflect.get(schema, "type") === "integer") return true;
+
+	const branches: unknown = Reflect.get(schema, "anyOf");
+
+	return Array.isArray(branches) && branches.some((branch) => isSchema(branch) && schemaAcceptsInteger(branch));
+}
+
+/**
+ * Integer variables whose raw value is not canonical decimal digits. TypeBox's
+ * converter silently reads "3030.9" as 3030, "1e2" as 1 and "0x10" as 16, so a
+ * mistyped APP_TRUSTED_PROXY_COUNT would change a trust setting instead of
+ * failing the boot. Exported for `env.test.ts`.
+ */
+export function nonCanonicalIntegerVariables(source: Record<string, string | undefined>): string[] {
+	const properties: unknown = Reflect.get(envSchema, "properties");
+	if (!isRecord(properties)) return [];
+
+	const invalid: string[] = [];
+	for (const [key, value] of Object.entries(source)) {
+		if (value === undefined || CANONICAL_INTEGER_PATTERN.test(value.trim())) continue;
+
+		const schema: unknown = properties[key];
+		if (isSchema(schema) && schemaAcceptsInteger(schema)) invalid.push(key);
+	}
+
+	return invalid;
 }
 
 /**

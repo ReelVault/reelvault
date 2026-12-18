@@ -37,6 +37,7 @@ import { eventLoopBlockerService } from "@/system/event-loop-blocker.service";
 import { detach, detachCatching, withTimeout } from "@/utils/async/promise.utils";
 import { secureCookiesWarningNeeded } from "@/utils/http/cookie-scheme.utils";
 import { isUsableOriginEntry } from "@/utils/http/origin-entry.utils";
+import { isLoopbackHost } from "@/utils/http/origin-trust.utils";
 import { closeBulkDownloadFetchSession } from "@/utils/http/url-guard.utils";
 import { flushLogs, logger, logLevelOverrideMessage, setLogLevel } from "@/utils/logging/logger.utils";
 import { acquireInstanceLock, INSTANCE_LOCK_FILE_NAME, releaseInstanceLock } from "@/utils/process/instance-lock.utils";
@@ -82,9 +83,6 @@ import { workerService } from "./workers/worker.service";
 
 /** Matches the leading major of FFmpeg versions like `7.0.2`, `6.1.1-3ubuntu5` or `n7.0`. */
 const FFMPEG_MAJOR_VERSION_REGEX = /^n?(\d+)/;
-
-/** Wildcard binds are reachable from any network the host is on. */
-const PUBLIC_BIND_HOSTS: ReadonlySet<string> = new Set(["0.0.0.0", "::", "*"]);
 
 /** Single-instance lock in the data directory; acquired before the database opens, released last at shutdown. */
 const INSTANCE_LOCK_PATH = join(env.ROOT_DIR, INSTANCE_LOCK_FILE_NAME);
@@ -289,7 +287,7 @@ async function checkDependencies(ffmpegProbe: Promise<FfmpegCapabilities>): Prom
 	}
 
 	const setupStatus = await setupStatusPromise;
-	if (setupStatus.required && !setupStatus.tokenRequired && isPublicBindHost(serverConfig.network.host)) {
+	if (setupStatus.required && !setupStatus.tokenRequired && isExposedBindHost(serverConfig.network.host)) {
 		logger.warn(
 			`First-run setup is still pending and the server is bound to ${serverConfig.network.host} without a setup token — it can then only be completed from this machine (loopback). Set SETUP_TOKEN_ENABLED=true before exposing it.`,
 		);
@@ -299,7 +297,7 @@ async function checkDependencies(ffmpegProbe: Promise<FfmpegCapabilities>): Prom
 	warnOnContractMismatch();
 }
 
-/** Logs an HTTPS public URL whose session cookies would be issued without Secure. Boot continues; the line names the fix. */
+/** Logs a Secure-cookie configuration that cannot do what the deployment needs. Boot continues; the line names the fix. */
 function warnOnInsecureSessionCookies(): void {
 	if (
 		!secureCookiesWarningNeeded({
@@ -311,9 +309,20 @@ function warnOnInsecureSessionCookies(): void {
 		return;
 	}
 
-	logger.warn(
-		"APP_PUBLIC_URL is https but session cookies would be issued without Secure — set APP_SECURE=true or set APP_TRUSTED_PROXY_COUNT to the number of TLS proxies in front of the server",
-	);
+	switch (env.APP_SECURE) {
+		case "false":
+			logger.warn("APP_SECURE=false disables Secure cookies and HSTS even over HTTPS — remove it and let the request scheme decide");
+			return;
+		case "true":
+			logger.warn(
+				"APP_SECURE=true only forces Secure cookies while the request scheme is unknown; plain HTTP clients get non-Secure cookies. Prefer APP_TRUSTED_PROXY_COUNT so the scheme decides",
+			);
+			return;
+		case undefined:
+			logger.warn(
+				"APP_PUBLIC_URL is https but session cookies would be issued without Secure — set APP_TRUSTED_PROXY_COUNT to the number of TLS proxies in front of the server, or set APP_SECURE=true",
+			);
+	}
 }
 
 /** Logs a web UI whose API contract differs from this server's. Boot continues; the line says which side to update. */
@@ -670,8 +679,11 @@ function isAddressInUse(error: unknown): boolean {
 	return Reflect.get(error, "code") === "EADDRINUSE" || error.message.includes("EADDRINUSE") || error.message.includes("in use");
 }
 
-function isPublicBindHost(host: string): boolean {
-	return PUBLIC_BIND_HOSTS.has(host);
+function isExposedBindHost(host: string): boolean {
+	// Any non-loopback bind accepts connections from other machines: a wildcard,
+	// a concrete LAN address, or a hostname. The old wildcard-only set missed
+	// `APP_HOST=192.168.x` and named hosts.
+	return !isLoopbackHost(host);
 }
 
 /** Unknown version strings return null — a warning would be noise. */

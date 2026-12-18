@@ -16,8 +16,13 @@ afterEach(() => {
 	serverConfig.network.trustedProxyCount = originalTrustedProxyCount;
 });
 
-function echoApp(paths: string[]): Elysia {
+const PEER_ADDRESS = "10.0.0.1";
+
+// `app.handle` has no listening socket, so the app is handed the peer a real
+// listener would report; without one no forwarded chain is trusted.
+function echoApp(paths: string[], peerAddress: string = PEER_ADDRESS): Elysia {
 	const app = new Elysia().use(clientIpMiddleware);
+	Object.defineProperty(app, "server", { value: { requestIP: () => ({ address: peerAddress }) }, configurable: true });
 	for (const path of paths) {
 		app.all(path, ({ request }) => request.headers.get(CLIENT_IP_HEADER) ?? "none");
 	}
@@ -56,6 +61,14 @@ describe("clientIpMiddleware", () => {
 		const response = await app.handle(stampedRequest(method, path, forwardedFor));
 
 		expect(await response.text()).toBe(expected);
+	});
+
+	test("keeps the peer address when a public peer sends a forged forwarded chain", async () => {
+		const app = echoApp(["/v1/auth/login"], "198.51.100.7");
+
+		const response = await app.handle(stampedRequest("POST", "/v1/auth/login", "127.0.0.1"));
+
+		expect(await response.text()).toBe("198.51.100.7");
 	});
 
 	test.each([

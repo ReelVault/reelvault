@@ -75,7 +75,9 @@ export function daysAgo(days: number) {
  */
 export const serverConstants = {
 	network: {
-		host: env.APP_HOST ?? (env.NODE_ENV === "production" ? "127.0.0.1" : "0.0.0.0"),
+		// Test runs never accept off-machine connections by accident; a developer
+		// who wants LAN access in development still gets the wildcard bind.
+		host: env.APP_HOST ?? (env.NODE_ENV === "development" ? "0.0.0.0" : "127.0.0.1"),
 		trustedProxyCount: env.APP_TRUSTED_PROXY_COUNT,
 	},
 	paths: {

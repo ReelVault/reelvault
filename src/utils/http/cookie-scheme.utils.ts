@@ -24,24 +24,21 @@ export interface RequestSchemeInput {
 	trustedProxyCount: number;
 }
 
-/** Whether the code units in `[start, end)` are exactly `https`, case-insensitively, by char code. */
-function isHttpsSegment(value: string, start: number, end: number): boolean {
-	if (end - start !== 5) return false;
+/** Whether `[start, end)` spells `expected` in ASCII, ignoring case. */
+function matchesAsciiCaseInsensitive(value: string, start: number, end: number, expected: string): boolean {
+	if (end - start !== expected.length) return false;
 
-	const h = value.charCodeAt(start);
-	const firstT = value.charCodeAt(start + 1);
-	const secondT = value.charCodeAt(start + 2);
-	const p = value.charCodeAt(start + 3);
-	const s = value.charCodeAt(start + 4);
+	for (let index = 0; index < expected.length; index++) {
+		const code = value.charCodeAt(start + index);
+		const lower = code >= 65 && code <= 90 ? code + 32 : code;
+		if (lower !== expected.charCodeAt(index)) return false;
+	}
 
-	return (
-		(h === 104 || h === 72) &&
-		(firstT === 116 || firstT === 84) &&
-		(secondT === 116 || secondT === 84) &&
-		(p === 112 || p === 80) &&
-		(s === 115 || s === 83)
-	);
+	return true;
 }
+
+const HTTP_SCHEME = "http";
+const HTTPS_SCHEME = "https";
 
 /**
  * Whether a URL string starts with the `https:` scheme, case-insensitively, by char code.
@@ -51,28 +48,48 @@ function isHttpsSegment(value: string, start: number, end: number): boolean {
 function hasHttpsScheme(url: string): boolean {
 	if (url.length < 6) return false;
 
-	return url.charCodeAt(5) === 58 /* : */ && isHttpsSegment(url, 0, 5);
+	return url.charCodeAt(5) === 58 /* : */ && matchesAsciiCaseInsensitive(url, 0, 5, HTTPS_SCHEME);
+}
+
+/** Whether a URL string starts with the plain `http:` scheme, case-insensitively, by char code. */
+function hasHttpScheme(url: string): boolean {
+	return url.length >= 5 && url.charCodeAt(4) === 58 /* : */ && matchesAsciiCaseInsensitive(url, 0, 4, HTTP_SCHEME);
 }
 
 /**
- * Whether one request is served over HTTPS. `APP_SECURE` decides when it is set. Otherwise the
- * request URL decides, and `X-Forwarded-Proto` counts only behind a trusted proxy: the hop nearest
- * the server is the last entry. An unparseable URL — a host-less HTTP/1.0 request arrives in
- * origin form, with no scheme to read — is not HTTPS by itself and falls through to the forwarded check.
+ * Whether the hop nearest the server in `X-Forwarded-Proto` is `https`: only a
+ * trusted proxy's entry counts, and it is the last one.
  */
-export function resolveSecureRequest(input: RequestSchemeInput): boolean {
-	if (input.appSecure !== undefined) return input.appSecure === "true";
-	if (hasHttpsScheme(input.url)) return true;
-	if (input.trustedProxyCount <= 0 || !input.forwardedProto) return false;
+export function isForwardedHttps(forwardedProto: string | null): boolean {
+	if (!forwardedProto) return false;
 
-	// Only the last hop counts, so scan to the last comma instead of splitting
-	// the whole header; the segment edges are trimmed in place.
-	const forwardedProto = input.forwardedProto;
+	// Scan to the last comma instead of splitting the whole header; the
+	// segment edges are trimmed in place.
 	const hopStart = forwardedProto.lastIndexOf(",") + 1;
 	const start = trimmedStart(forwardedProto, hopStart, forwardedProto.length);
 	const end = trimmedEnd(forwardedProto, start, forwardedProto.length);
 
-	return isHttpsSegment(forwardedProto, start, end);
+	return matchesAsciiCaseInsensitive(forwardedProto, start, end, HTTPS_SCHEME);
+}
+
+/**
+ * Whether one request is served over HTTPS. The request URL's scheme decides,
+ * and `X-Forwarded-Proto` counts only behind a trusted proxy.
+ *
+ * `APP_SECURE=true` is a ceiling, not an override: it forces Secure while the
+ * scheme is unknown (a host-less HTTP/1.0 request arrives in origin form) and on
+ * HTTPS, but never on a request that is plainly HTTP without a forwarded HTTPS
+ * hop - otherwise a LAN HTTP request in a mixed HTTPS/WAN + HTTP/LAN deployment
+ * gets `__Secure-` cookies the browser drops, breaking login. An explicit
+ * `APP_SECURE=false` still disables Secure everywhere.
+ */
+export function resolveSecureRequest(input: RequestSchemeInput): boolean {
+	if (input.appSecure === "false") return false;
+	if (hasHttpsScheme(input.url)) return true;
+	if (input.trustedProxyCount > 0 && isForwardedHttps(input.forwardedProto)) return true;
+	if (input.appSecure === "true") return !hasHttpScheme(input.url);
+
+	return false;
 }
 
 export interface SecureCookiesWarningInput {
@@ -82,19 +99,19 @@ export interface SecureCookiesWarningInput {
 }
 
 /**
- * Whether startup should warn that the configured public URL is HTTPS while session
- * cookies would be issued without `Secure`. Behind a TLS-terminating proxy the server
- * sees plain HTTP, so without `APP_SECURE=true` (or a trusted proxy whose
- * `X-Forwarded-Proto` is honoured) the browser-visible HTTPS deployment silently gets
- * non-Secure cookies. An explicit `APP_SECURE=false` never issues Secure cookies, so
- * it warns even behind a trusted proxy.
+ * Whether startup should warn about the Secure-cookie configuration:
+ * - an explicit `APP_SECURE=false` never issues Secure cookies, so it warns
+ *   whenever the deployment could be HTTPS (a trusted proxy or an https public URL);
+ * - `APP_SECURE=true` without a trusted proxy only forces Secure while the
+ *   request scheme is unknown; plain-HTTP clients get non-Secure cookies, so the
+ *   proxy count is the better configuration;
+ * - an https public URL with no Secure configuration and no trusted proxy means
+ *   the browser-visible HTTPS deployment silently gets non-Secure cookies.
  */
 export function secureCookiesWarningNeeded(input: SecureCookiesWarningInput): boolean {
-	if (input.appSecure === "true") return false;
-	// An explicit false disables Secure even behind a trusted TLS proxy, with or
-	// without a configured public URL.
 	if (input.appSecure === "false")
 		return input.trustedProxyCount > 0 || (input.publicUrl !== undefined && parseOriginUrl(input.publicUrl)?.protocol === "https:");
+	if (input.appSecure === "true") return input.trustedProxyCount === 0;
 	if (!input.publicUrl) return false;
 	if (parseOriginUrl(input.publicUrl)?.protocol !== "https:") return false;
 	if (input.trustedProxyCount > 0) return false;
@@ -104,17 +121,15 @@ export function secureCookiesWarningNeeded(input: SecureCookiesWarningInput): bo
 
 export function isSecureRequest(request: Request): boolean {
 	const appSecure = env.APP_SECURE;
-	if (appSecure !== undefined) return appSecure === "true";
-	if (hasHttpsScheme(request.url)) return true;
-
 	const trustedProxyCount = serverConfig.network.trustedProxyCount;
-	if (trustedProxyCount <= 0) return false;
+	// The forwarded scheme is read only when it can change the verdict: an
+	// explicit false, an HTTPS URL or no trusted proxy never consults it.
+	const readForwardedProto = appSecure !== "false" && !hasHttpsScheme(request.url) && trustedProxyCount > 0;
 
-	// Only a trusted proxy can make a plain-HTTP request Secure, so the header is read last.
 	return resolveSecureRequest({
 		appSecure,
 		url: request.url,
-		forwardedProto: request.headers.get("x-forwarded-proto"),
+		forwardedProto: readForwardedProto ? request.headers.get("x-forwarded-proto") : null,
 		trustedProxyCount,
 	});
 }

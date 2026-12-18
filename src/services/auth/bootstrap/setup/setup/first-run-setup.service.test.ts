@@ -16,7 +16,13 @@ const db = useTestDatabase();
 const TEST_TOKEN = "test-setup-token-0123456789abcdef";
 const MAX_ACTIVE_INVITES = 256;
 
-const ADMIN_INPUT = { name: "Setup Admin", email: "admin@example.com", password: "correct-horse-battery", clientAddress: "127.0.0.1" };
+const ADMIN_INPUT = {
+	name: "Setup Admin",
+	email: "admin@example.com",
+	password: "correct-horse-battery",
+	clientAddress: "127.0.0.1",
+	peerAddress: "127.0.0.1",
+};
 const NEW_USER = { name: "New User", email: "new@example.com", password: "correct-horse-battery" };
 
 let signedUpEmails: string[] = [];
@@ -278,6 +284,58 @@ describe("firstRunSetupService setup address", () => {
 				stubSignUp();
 
 				await firstRunSetupService.createAdmin({ ...ADMIN_INPUT, token: TEST_TOKEN, clientAddress: "203.0.113.9" });
+
+				expect(await firstRunSetupService.getStatus()).toEqual({ required: false, tokenRequired: true });
+			}),
+		);
+	});
+
+	test.each(["192.168.1.20", "203.0.113.9", null])(
+		"createAdmin refuses setup without a token when the TCP peer %p is not loopback, even with a loopback client address",
+		async (peerAddress) => {
+			await withFlag("false", async () => {
+				stubSignUp();
+
+				await expect(firstRunSetupService.createAdmin({ ...ADMIN_INPUT, token: null, peerAddress })).rejects.toMatchObject({
+					category: "forbidden",
+					code: "setup.remote_not_allowed",
+				});
+
+				expect(await firstRunSetupService.isRequired()).toBe(true);
+			});
+		},
+	);
+
+	test("createAdmin refuses setup without a token from a same-host proxy that forwards a remote client", async () => {
+		await withFlag("false", async () => {
+			stubSignUp();
+
+			await expect(
+				firstRunSetupService.createAdmin({
+					...ADMIN_INPUT,
+					token: null,
+					clientAddress: "127.0.0.1",
+					peerAddress: "127.0.0.1",
+					forwardedFor: "203.0.113.9",
+				}),
+			).rejects.toMatchObject({ category: "forbidden", code: "setup.remote_not_allowed" });
+
+			expect(await firstRunSetupService.isRequired()).toBe(true);
+		});
+	});
+
+	test("createAdmin accepts setup with a token from a same-host proxy that forwards a remote client", async () => {
+		await withFlag("true", () =>
+			withToken(TEST_TOKEN, async () => {
+				stubSignUp();
+
+				await firstRunSetupService.createAdmin({
+					...ADMIN_INPUT,
+					token: TEST_TOKEN,
+					clientAddress: "203.0.113.9",
+					peerAddress: "127.0.0.1",
+					forwardedFor: "203.0.113.9",
+				});
 
 				expect(await firstRunSetupService.getStatus()).toEqual({ required: false, tokenRequired: true });
 			}),

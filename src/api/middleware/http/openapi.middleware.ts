@@ -167,7 +167,8 @@ export const openApiDocumentation = {
 				type: "apiKey",
 				in: "cookie",
 				name: "better-auth.session_token",
-				description: "Session cookie set by the auth endpoint",
+				description:
+					"Session cookie set by the auth endpoint. Over HTTPS it is named `__Secure-better-auth.session_token` (a `__Host-better-auth.session_token` cookie is accepted too); over plain HTTP the unprefixed name is used. A machine API key sent as `x-api-key: rv_...` is an alternative credential.",
 			},
 		},
 	},

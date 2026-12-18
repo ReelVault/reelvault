@@ -6,6 +6,8 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { unique } from "@/utils/array/array.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { isLoopbackAddress, normalizeIp } from "./client-ip.utils";
+import { isForwardedHttps } from "./cookie-scheme.utils";
 import { escapeRegex, normalizeHttpUrl, parseOriginUrl } from "./http.utils";
 import { isBareWildcardOrigin, isUsableOriginEntry } from "./origin-entry.utils";
 import { isPublicAddress } from "./url-guard.utils";
@@ -24,13 +26,18 @@ const NEVER_MATCH_REGEX = /(?!)/;
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const LOCAL_DOMAIN_SUFFIXES = [".lan", ".local", ".home", ".home.arpa", ".internal"];
 
+/**
+ * Whether a hostname is loopback: `localhost`, any `127/8` address or `::1`
+ * (with or without brackets). The whole 127/8 range is loopback, so one rule
+ * covers every spelling instead of only `127.0.0.1`.
+ */
 export function isLoopbackHost(hostname: string): boolean {
-	return LOOPBACK_HOSTNAMES.has(hostname);
-}
+	const lower = hostname.toLowerCase();
+	if (lower === "localhost") return true;
 
-/** Single source of truth for non-routable IPv4 ranges: the `url-guard` CIDR table. */
-function isPrivateIpv4(ip: string): boolean {
-	return isIP(ip) === 4 && !isPublicAddress(ip);
+	const ip = normalizeIp(lower);
+
+	return ip !== null && isLoopbackAddress(ip);
 }
 
 /**
@@ -51,13 +58,12 @@ export function isLocalNetworkHost(hostname: string): boolean {
 
 function computeLocalNetworkHost(hostname: string): boolean {
 	const lower = hostname.toLowerCase();
-	if (isLoopbackHost(lower)) {
-		return true;
-	}
+	if (isLoopbackHost(lower)) return true;
 
-	if (isPrivateIpv4(lower)) {
-		return true;
-	}
+	// Every non-routable literal is local, IPv6 included: unique-local
+	// `fd00::/8`, link-local `fe80::/10` and the rest of the `url-guard` table.
+	const ip = normalizeIp(lower);
+	if (ip !== null && !isPublicAddress(ip)) return true;
 
 	return LOCAL_DOMAIN_SUFFIXES.some((suffix) => lower.endsWith(suffix) || lower === suffix.slice(1));
 }
@@ -375,6 +381,23 @@ function requestAuthorityText(url: string): string {
 	return end === -1 ? url : url.slice(0, end);
 }
 
+const PLAIN_HTTP_PREFIX = "http:";
+
+/**
+ * The request URL as the browser sees it. When a trusted proxy terminates TLS the
+ * server receives plain HTTP while the browser's Origin carries `https:`; the
+ * proxy's `X-Forwarded-Proto` restores the scheme, so the same-origin comparison
+ * is not decided by the inner hop's transport. Without a trusted proxy, or when
+ * the attested hop is not HTTPS, the URL is returned unchanged.
+ */
+function browserRequestUrl(request: Request): string {
+	if (serverConfig.network.trustedProxyCount <= 0) return request.url;
+	if (!request.url.startsWith(PLAIN_HTTP_PREFIX)) return request.url;
+	if (!isForwardedHttps(request.headers.get("x-forwarded-proto"))) return request.url;
+
+	return `https:${request.url.slice(PLAIN_HTTP_PREFIX.length)}`;
+}
+
 export function isRequestOriginAllowed(request: Request): boolean {
 	const origin = request.headers.get("origin");
 	// Constant false: no memo entry is worth allocating for a header that cannot change the verdict.
@@ -383,7 +406,8 @@ export function isRequestOriginAllowed(request: Request): boolean {
 	const cached = requestOriginCache.get(request);
 	if (cached?.origin === origin) return cached.allowed;
 
-	const memoKey = `${systemSettingsStore.revision}\0${origin}\0${requestAuthorityText(request.url)}`;
+	const requestUrl = browserRequestUrl(request);
+	const memoKey = `${systemSettingsStore.revision}\0${origin}\0${requestAuthorityText(requestUrl)}`;
 	const memoized = requestOriginMemo.get(memoKey);
 	if (memoized !== null) {
 		requestOriginCache.set(request, { origin, allowed: memoized });
@@ -391,7 +415,7 @@ export function isRequestOriginAllowed(request: Request): boolean {
 		return memoized;
 	}
 
-	const allowed = isOriginAllowed(origin, undefined, request.url);
+	const allowed = isOriginAllowed(origin, undefined, requestUrl);
 	requestOriginMemo.set(memoKey, allowed);
 	requestOriginCache.set(request, { origin, allowed });
 

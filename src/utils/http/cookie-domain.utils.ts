@@ -118,13 +118,19 @@ export function getCookieDomainFromOrigin(origin: string | null | undefined, req
 
 	if (!origin) return undefined;
 
+	const parsed = parseOriginUrl(origin);
+	if (!parsed) return undefined;
+
+	// Evaluate the origin against the URL the request was sent to, not in a
+	// vacuum: a same-origin request on a LAN name is trusted by the self-origin
+	// rule even while `trustLocalNetworks` is off, and the cookie decision must
+	// match what CORS accepts. The Host header carries the authority; the
+	// Origin's scheme is the one the browser is on.
+	const requestUrl = requestHost ? `${parsed.protocol}//${requestHost}` : undefined;
 	// Only set a shared cookie domain for origins that are actually trusted.
 	// isOriginAllowed reads network.allowedOrigins from the system settings store
 	// (admin panel) at call time, so changes take effect without a server restart.
-	if (!isOriginAllowed(origin)) return undefined;
-
-	const parsed = parseOriginUrl(origin);
-	if (!parsed) return undefined;
+	if (!isOriginAllowed(origin, undefined, requestUrl)) return undefined;
 
 	const { hostname } = parsed;
 

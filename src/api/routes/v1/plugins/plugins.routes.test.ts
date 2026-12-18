@@ -263,6 +263,32 @@ test("passes the caller and active profile display names to the plugin user cont
 	expect(await response.json()).toEqual({ name: "Admin", profileName: "Kids" });
 });
 
+test("replaces a client-supplied forwarding chain with the attested client address", async () => {
+	let received: PluginRouteDispatchInput | undefined;
+	stubDispatch((input) => {
+		received = input;
+		return { type: "success" as const, status: 200, body: null };
+	});
+
+	await signedRequest("/ext/org.example.menu/items", {
+		headers: { "x-forwarded-for": "127.0.0.1", "x-reelvault-client-ip": "203.0.113.9" },
+	});
+
+	expect(received?.headers?.["x-forwarded-for"]).toBe("203.0.113.9");
+});
+
+test("drops the forwarding chain when no client address was attested", async () => {
+	let received: PluginRouteDispatchInput | undefined;
+	stubDispatch((input) => {
+		received = input;
+		return { type: "success" as const, status: 200, body: null };
+	});
+
+	await signedRequest("/ext/org.example.menu/items", { headers: { "x-forwarded-for": "127.0.0.1" } });
+
+	expect(received?.headers?.["x-forwarded-for"]).toBeUndefined();
+});
+
 test("gives each plugin its own rate-limit bucket", async () => {
 	stubDispatch((input: PluginRouteDispatchInput) => ({ type: "success" as const, status: 200, body: input.pluginId }));
 

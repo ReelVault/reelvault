@@ -7,6 +7,7 @@ import {
 	getStampedClientIp,
 	isLocalClientAddress,
 	isLoopbackClientAddress,
+	isLoopbackOnlyForwardedChain,
 	isSameNetwork,
 	normalizeIp,
 	type ResolveClientIpInput,
@@ -32,7 +33,7 @@ function normalizeIpReference(value: string | null | undefined): string | null {
 
 function resolveClientIpReference({ remoteAddress, forwardedFor, trustedProxyCount }: ResolveClientIpInput): string | null {
 	const peer = normalizeIpReference(remoteAddress);
-	if (trustedProxyCount <= 0 || !forwardedFor) return peer;
+	if (trustedProxyCount <= 0 || !forwardedFor || peer === null || !isLocalClientAddress(peer)) return peer;
 
 	const hops: string[] = [];
 	for (const hop of forwardedFor.split(",")) {
@@ -214,6 +215,24 @@ describe("resolveClientIp", () => {
 	});
 });
 
+describe("resolveClientIp proxy trust", () => {
+	test("honours a forwarded chain from a loopback peer", () => {
+		expect(resolveClientIp({ remoteAddress: "127.0.0.1", forwardedFor: "203.0.113.9", trustedProxyCount: 1 })).toBe("203.0.113.9");
+	});
+
+	test("honours a forwarded chain from a private peer", () => {
+		expect(resolveClientIp({ remoteAddress: "192.168.1.10", forwardedFor: "203.0.113.9", trustedProxyCount: 1 })).toBe("203.0.113.9");
+	});
+
+	test("ignores a forwarded chain from a public peer", () => {
+		expect(resolveClientIp({ remoteAddress: "198.51.100.7", forwardedFor: "127.0.0.1", trustedProxyCount: 1 })).toBe("198.51.100.7");
+	});
+
+	test("ignores a forwarded chain from an unparseable peer", () => {
+		expect(resolveClientIp({ remoteAddress: "not-an-ip", forwardedFor: "127.0.0.1", trustedProxyCount: 1 })).toBeNull();
+	});
+});
+
 describe("resolveRequestClientIp forwarded header reads", () => {
 	const originalTrustedProxyCount = serverConfig.network.trustedProxyCount;
 	const peerServer = { requestIP: (_request: Request) => ({ address: "10.0.0.1" }) };
@@ -352,6 +371,22 @@ describe("loopback client address", () => {
 		[null, false],
 	])("classifies %s as loopback: %p", (address, expected) => {
 		expect(isLoopbackClientAddress(address)).toBe(expected);
+	});
+});
+
+describe("forwarded chain loopback check", () => {
+	test.each([
+		[null, true],
+		["", true],
+		[" , ", true],
+		["127.0.0.1", true],
+		["127.0.0.1, ::1", true],
+		["::ffff:127.0.0.1", true],
+		["127.0.0.1, 192.168.1.5", false],
+		["203.0.113.9", false],
+		["127.0.0.1, not-an-ip", false],
+	])("classifies %p as loopback-only: %p", (forwardedFor, expected) => {
+		expect(isLoopbackOnlyForwardedChain(forwardedFor)).toBe(expected);
 	});
 });
 

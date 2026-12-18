@@ -22,7 +22,7 @@ function useHttpMismatch(): void {
 }
 
 function useHttpsMatch(): void {
-	env.APP_SECURE = "true";
+	env.APP_SECURE = undefined;
 	serverConfig.auth.secureCookies = true;
 }
 
@@ -52,8 +52,8 @@ const app = new Elysia()
 		});
 	});
 
-async function cookieSeenByHandler(method: string, path: string): Promise<string | null> {
-	const response = await app.handle(new Request(`http://localhost${path}`, { method, headers: { cookie: COOKIE } }));
+async function cookieSeenByHandler(method: string, path: string, baseUrl = "http://localhost"): Promise<string | null> {
+	const response = await app.handle(new Request(`${baseUrl}${path}`, { method, headers: { cookie: COOKIE } }));
 	expect(response.status).toBe(200);
 
 	return (await response.json()).cookie as string | null;
@@ -94,7 +94,7 @@ test.each([
 ])("a %s GET over HTTPS reaches its handler with the cookie header untouched", async (_label, method, path) => {
 	useHttpsMatch();
 
-	expect(await cookieSeenByHandler(method, path)).toBe(COOKIE);
+	expect(await cookieSeenByHandler(method, path, "https://localhost")).toBe(COOKIE);
 });
 
 test("a public image response still carries its session cookie rewritten for HTTP", async () => {

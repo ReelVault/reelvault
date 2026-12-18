@@ -2,7 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { betterAuthSecretStrengthIssue, describeEnvIssues, withoutSecretEnv, writeSecretsFile } from "./env.config";
+import {
+	betterAuthSecretStrengthIssue,
+	describeEnvIssues,
+	nonCanonicalIntegerVariables,
+	withoutSecretEnv,
+	writeSecretsFile,
+} from "./env.config";
 
 test("describeEnvIssues lists one line per invalid variable with a fix hint", () => {
 	const message = describeEnvIssues([
@@ -89,6 +95,23 @@ test("drops credential variables from a child process environment without touchi
 	expect(source.BETTER_AUTH_SECRET).toBe("auth");
 });
 
+test("flags integer variables TypeBox would silently reinterpret", () => {
+	const source = {
+		APP_PORT: "3030.9",
+		APP_TRUSTED_PROXY_COUNT: "1e1",
+		REELVAULT_RATE_LIMIT_GLOBAL_MAX: "0x10",
+		LOG_LEVEL: "1e2",
+	};
+
+	expect(nonCanonicalIntegerVariables(source)).toEqual(["APP_PORT", "APP_TRUSTED_PROXY_COUNT", "REELVAULT_RATE_LIMIT_GLOBAL_MAX"]);
+});
+
+test("accepts canonical integer values and ignores non-integer variables", () => {
+	const source = { APP_PORT: "3030", APP_TRUSTED_PROXY_COUNT: "0", REELVAULT_BENCH_CORES: "8", APP_HOST: "0.0.0.0", SETUP_TOKEN: "" };
+
+	expect(nonCanonicalIntegerVariables(source)).toEqual([]);
+});
+
 const BOOT_SCRIPT = 'await import("./src/config/env.config.ts")';
 const repoRoot = join(import.meta.dir, "../..");
 
@@ -149,6 +172,17 @@ test("an invalid environment exits before generating or persisting secrets", () 
 	expect(result.stderr.toString()).toContain("APP_PORT");
 	expect(existsSync(join(root, "secrets.env"))).toBe(false);
 	expect(readdirSync(root)).toEqual([]);
+});
+
+test("refuses to boot when an integer variable is written as an exponent", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { APP_TRUSTED_PROXY_COUNT: "1e1" });
+
+	expect(result.exitCode).toBe(1);
+	expect(result.stderr.toString()).toContain("APP_TRUSTED_PROXY_COUNT");
+	expect(result.stderr.toString()).toContain("plain digits");
 });
 
 test("refuses to boot with a clear variable line when APP_PUBLIC_URL is not an HTTP(S) URL", () => {

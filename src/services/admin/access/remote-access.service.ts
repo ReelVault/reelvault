@@ -64,13 +64,21 @@ server {
 }`;
 }
 
-function buildEnvSnippet(publicUrl: string | null): string {
+/**
+ * One canonical env block for the proxy setup. No inline comments inside values
+ * (a dotenv parser would read the comment as part of the value), and APP_HOST is
+ * only a commented hint: production already binds loopback, while a Docker image
+ * listens on 0.0.0.0 inside the container and would break with a loopback bind.
+ */
+export function buildEnvSnippet(publicUrl: string | null): string {
 	const { port } = hostPort();
 	const url = publicUrl ?? "https://tv.example.com";
 
 	return `APP_PUBLIC_URL=${url}
 APP_TRUSTED_PROXY_COUNT=1
-APP_HOST=127.0.0.1   # the server stays local; the outside world comes in through the proxy
+# Production binds loopback by default; the proxy reaches the server there.
+# Docker images already listen on 0.0.0.0 inside the container - do not set APP_HOST there.
+# APP_HOST=127.0.0.1
 # APP_PORT=${port}`;
 }
 

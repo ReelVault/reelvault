@@ -14,7 +14,7 @@ import { assertTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-fact
 import { currentLanAccess, type LanAccessStatus } from "@/system/discovery.service";
 import { constantTimeEquals, createHash } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { getStampedClientIp, isLoopbackClientAddress } from "@/utils/http/client-ip.utils";
+import { getStampedClientIp, isLoopbackClientAddress, isLoopbackOnlyForwardedChain } from "@/utils/http/client-ip.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
@@ -25,6 +25,10 @@ interface CreateAdminInput {
 	token: string | null;
 	/** The client address the middleware resolved; without a setup token only a loopback one may create the administrator. */
 	clientAddress: string | null;
+	/** TCP peer of the connection; a forwarded address never stands in for a direct loopback peer. */
+	peerAddress?: string | null | undefined;
+	/** Raw `X-Forwarded-For` header, checked so a same-host proxy cannot pass a remote client off as loopback. */
+	forwardedFor?: string | null | undefined;
 	name: string;
 	email: string;
 	password: string;
@@ -61,6 +65,21 @@ export function effectiveRegistrationMode(): "off" | "open" | "invite" | "domain
 
 function hashInviteToken(token: string): string {
 	return createHash("sha256").update(token).digest("hex");
+}
+
+/**
+ * Whether a first-run setup request provably came from this machine: the TCP
+ * peer is loopback, the resolved client address is loopback too, and no
+ * forwarded hop names a non-loopback client. A same-host proxy makes the peer
+ * loopback, so the forwarded chain is what refuses a remote client there
+ * without a setup token.
+ */
+function isDirectLoopbackSetup(input: CreateAdminInput): boolean {
+	return (
+		isLoopbackClientAddress(input.peerAddress) &&
+		isLoopbackClientAddress(input.clientAddress) &&
+		isLoopbackOnlyForwardedChain(input.forwardedFor)
+	);
 }
 
 /** Host-issued invite proof; the admin route authenticates the caller before issuing one. */
@@ -202,7 +221,7 @@ class FirstRunSetupService {
 		if (this.tokenRequired && (configuredToken.length === 0 || !constantTimeEquals(input.token ?? "", configuredToken))) {
 			throw new DomainError("forbidden", "Invalid first-run setup token", { code: "auth.setup_token_invalid" });
 		}
-		if (!(this.tokenRequired || isLoopbackClientAddress(input.clientAddress))) {
+		if (!(this.tokenRequired || isDirectLoopbackSetup(input))) {
 			throw new DomainError("forbidden", "First-run setup without a setup token is only accepted from a loopback address", {
 				code: "setup.remote_not_allowed",
 			});
@@ -250,11 +269,17 @@ class FirstRunSetupService {
 		});
 	}
 
-	async createAdminFromRequest(body: { name: string; email: string; password: string }, headers: Headers): Promise<Response> {
+	async createAdminFromRequest(
+		body: { name: string; email: string; password: string },
+		headers: Headers,
+		peerAddress?: string | null,
+	): Promise<Response> {
 		return await runSafely(this, "createAdmin", () =>
 			this.createAdmin({
 				token: headers.get("x-setup-token"),
 				clientAddress: getStampedClientIp(headers),
+				peerAddress,
+				forwardedFor: headers.get("x-forwarded-for"),
 				name: body.name,
 				email: body.email,
 				password: body.password,

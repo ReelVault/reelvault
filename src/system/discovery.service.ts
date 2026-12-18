@@ -8,6 +8,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 import { fileExists } from "@/utils/filesystem/file.utils";
 import { normalizeHttpUrl } from "@/utils/http/http.utils";
+import { isLoopbackHost } from "@/utils/http/origin-trust.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 /**
@@ -24,7 +25,6 @@ const REPLIES_PER_SECOND = 20;
 const INSTANCE_ID_FILE = "server-instance.id";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const IPV4_OCTET_PATTERN = /^\d{1,3}$/;
-const LOOPBACK_BIND_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "::1"]);
 const WILDCARD_BIND_HOSTS: ReadonlySet<string> = new Set(["0.0.0.0", "::"]);
 /** Senders that get an answer: loopback, private and link-local IPv4. A probe from any other address is ignored. */
 const LAN_RANGES: ReadonlyArray<readonly [network: string, prefixLength: number]> = [
@@ -166,7 +166,7 @@ export interface AdvertisedAddressInput {
  */
 export function advertisedAddressFor(input: AdvertisedAddressInput): string | undefined {
 	if (input.publicOrigin) return input.publicOrigin;
-	if (LOOPBACK_BIND_HOSTS.has(input.bindHost)) return undefined;
+	if (isLoopbackHost(input.bindHost)) return undefined;
 
 	const host = WILDCARD_BIND_HOSTS.has(input.bindHost) ? lanAddressFor(input.sender, input.interfaces) : input.bindHost;
 	if (!host) return undefined;
@@ -187,7 +187,7 @@ export interface LanBaseUrlsInput {
  * can reach.
  */
 export function lanBaseUrls(input: LanBaseUrlsInput): string[] {
-	if (LOOPBACK_BIND_HOSTS.has(input.bindHost)) return [];
+	if (isLoopbackHost(input.bindHost)) return [];
 	if (!WILDCARD_BIND_HOSTS.has(input.bindHost)) return [baseUrl(input.bindHost, input.port)];
 
 	return externalIpv4Infos(input.interfaces).map((info) => baseUrl(info.address, input.port));
@@ -343,7 +343,7 @@ function publicOrigin(): string | undefined {
 
 /** Whether another device can reach this server: an operator-set public URL, or an HTTP bind beyond loopback. */
 function announceableOnThisServer(): boolean {
-	return publicOrigin() !== undefined || !LOOPBACK_BIND_HOSTS.has(serverConfig.network.host);
+	return publicOrigin() !== undefined || !isLoopbackHost(serverConfig.network.host);
 }
 
 function advertisedAddressForSender(sender: string): string | undefined {

@@ -17,8 +17,28 @@ const PUBLIC_HTTPS = "https://rv.lan/v1/me";
 describe("resolveSecureRequest", () => {
 	test.each([
 		[
-			"APP_SECURE=true marks a plain HTTP request Secure",
+			"APP_SECURE=true is a ceiling on a plain HTTP request",
 			{ appSecure: "true" as const, url: LAN_HTTP, forwardedProto: null, trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"APP_SECURE=true still marks an HTTPS request Secure",
+			{ appSecure: "true" as const, url: PUBLIC_HTTPS, forwardedProto: null, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"APP_SECURE=true keeps a forwarded HTTPS hop behind a trusted proxy",
+			{ appSecure: "true" as const, url: LAN_HTTP, forwardedProto: "https", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"APP_SECURE=true is downgraded when the trusted proxy attests plain HTTP",
+			{ appSecure: "true" as const, url: LAN_HTTP, forwardedProto: "http", trustedProxyCount: 1 },
+			false,
+		],
+		[
+			"APP_SECURE=true still forces Secure when the request scheme is unknown",
+			{ appSecure: "true" as const, url: "/v1/health", forwardedProto: null, trustedProxyCount: 0 },
 			true,
 		],
 		[
@@ -115,6 +135,16 @@ describe("resolveSecureRequest forwarded hops", () => {
 			false,
 		],
 		[
+			"the last forwarded hop decides with two trusted proxies",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https, http", trustedProxyCount: 2 },
+			false,
+		],
+		[
+			"a forwarded HTTPS hop after a comma and space is Secure behind two trusted proxies",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "http, https", trustedProxyCount: 2 },
+			true,
+		],
+		[
 			"a forwarded HTTPS hop after a comma and space is Secure behind a trusted proxy",
 			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "http, https", trustedProxyCount: 1 },
 			true,
@@ -207,9 +237,14 @@ describe("secureCookiesWarningNeeded", () => {
 			true,
 		],
 		[
-			"does not warn for an https public URL with APP_SECURE true",
-			{ publicUrl: "https://rv.example.com", appSecure: "true" as const, trustedProxyCount: 0 },
+			"does not warn for an https public URL with APP_SECURE true and a trusted proxy",
+			{ publicUrl: "https://rv.example.com", appSecure: "true" as const, trustedProxyCount: 1 },
 			false,
+		],
+		[
+			"warns for APP_SECURE true without a trusted proxy",
+			{ publicUrl: "https://rv.example.com", appSecure: "true" as const, trustedProxyCount: 0 },
+			true,
 		],
 		[
 			"does not warn for an https public URL behind a trusted proxy",
@@ -602,16 +637,27 @@ describe("resolveSecureRequest properties", () => {
 		);
 	});
 
-	test("an explicit APP_SECURE wins over the URL and every forwarded hop", () => {
+	test("APP_SECURE=false never marks a request Secure", () => {
 		checkProperty(
 			custom((random) => ({
-				appSecure: random() < 0.5 ? ("true" as const) : ("false" as const),
 				url: random() < 0.5 ? "http://rv.lan/x" : "https://rv.lan/x",
 				forwardedProto: random() < 0.5 ? "https" : "http",
 				trustedProxyCount: Math.floor(random() * 3),
 			})),
 			(input) => {
-				expect(resolveSecureRequest(input)).toBe(input.appSecure === "true");
+				expect(resolveSecureRequest({ ...input, appSecure: "false" })).toBe(false);
+			},
+		);
+	});
+
+	test("APP_SECURE=true is a ceiling on a plainly HTTP request", () => {
+		checkProperty(
+			custom((random) => ({
+				forwardedProto: random() < 0.5 ? "http" : null,
+				trustedProxyCount: Math.floor(random() * 3),
+			})),
+			(input) => {
+				expect(resolveSecureRequest({ ...input, appSecure: "true", url: "http://rv.lan/x" })).toBe(false);
 			},
 		);
 	});
@@ -661,13 +707,24 @@ describe("isSecureRequest header reads", () => {
 		expect(headerReads).toEqual([]);
 	});
 
-	test("marks a plain HTTP request Secure from APP_SECURE=true without reading X-Forwarded-Proto", () => {
+	test("does not mark a plain HTTP request Secure from APP_SECURE=true without reading X-Forwarded-Proto when no proxy is trusted", () => {
 		env.APP_SECURE = "true";
+		serverConfig.network.trustedProxyCount = 0;
 		const headerReads: string[] = [];
 		const request = requestWithForwardedProto(LAN_HTTP, "http", headerReads);
 
-		expect(isSecureRequest(request)).toBe(true);
+		expect(isSecureRequest(request)).toBe(false);
 		expect(headerReads).toEqual([]);
+	});
+
+	test("keeps APP_SECURE=true Secure on a plain HTTP request when a trusted proxy attests HTTPS", () => {
+		env.APP_SECURE = "true";
+		serverConfig.network.trustedProxyCount = 1;
+		const headerReads: string[] = [];
+		const request = requestWithForwardedProto(LAN_HTTP, "https", headerReads);
+
+		expect(isSecureRequest(request)).toBe(true);
+		expect(headerReads).toEqual(["x-forwarded-proto"]);
 	});
 
 	test("never marks a request Secure from APP_SECURE=false without reading X-Forwarded-Proto", () => {

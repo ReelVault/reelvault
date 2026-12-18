@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { join } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
@@ -132,6 +133,7 @@ describe("isLocalNetworkHost", () => {
 	it("identifies loopback hosts", () => {
 		expect(isLocalNetworkHost("localhost")).toBe(true);
 		expect(isLocalNetworkHost("127.0.0.1")).toBe(true);
+		expect(isLocalNetworkHost("127.0.0.2")).toBe(true);
 		expect(isLocalNetworkHost("::1")).toBe(true);
 		expect(isLocalNetworkHost("[::1]")).toBe(true);
 	});
@@ -216,6 +218,8 @@ describe("isOriginAllowed", () => {
 	it("allows loopback origins and refuses LAN and local-domain origins by default", () => {
 		expect(isOriginAllowed("http://localhost:3000")).toBe(true);
 		expect(isOriginAllowed("http://127.0.0.1:3000")).toBe(true);
+		// 127/8 is loopback as a whole, not only 127.0.0.1.
+		expect(isOriginAllowed("http://127.0.0.2:3000")).toBe(true);
 		expect(isOriginAllowed("http://192.168.1.20:3000")).toBe(false);
 		expect(isOriginAllowed("http://reelvault.lan:3000")).toBe(false);
 		expect(isOriginAllowed("http://server.local:3000")).toBe(false);
@@ -227,6 +231,14 @@ describe("isOriginAllowed", () => {
 		expect(isOriginAllowed("http://192.168.1.20:3000")).toBe(true);
 		expect(isOriginAllowed("http://reelvault.lan:3000")).toBe(true);
 		expect(isOriginAllowed("http://server.local:3000")).toBe(true);
+		expect(isOriginAllowed("http://[fd00::1]:3000")).toBe(true);
+		expect(isOriginAllowed("http://[fe80::1]:3000")).toBe(true);
+	});
+
+	it("refuses IPv6 unique-local origins while the local network setting is off", () => {
+		expect(isOriginAllowed("http://[fd00::1]:3000")).toBe(false);
+		expect(isOriginAllowed("http://[fe80::1]:3000")).toBe(false);
+		expect(isOriginAllowed("http://[2001:db8::1]:3000")).toBe(false);
 	});
 
 	it("accepts the server's own origin even when it is a LAN address and the local network setting is off", () => {
@@ -332,6 +344,42 @@ describe("native shell and bare wildcard origin rules", () => {
 		expect(isOriginAllowed("https://evil.example", ["*"])).toBe(false);
 		expect(isOriginAllowed("http://8.8.8.8", ["*"])).toBe(false);
 		expect(isOriginAllowed("http://8.8.8.8", ["http://*"])).toBe(false);
+	});
+});
+
+describe("isRequestOriginAllowed proxy scheme", () => {
+	const originalTrustedProxyCount = serverConfig.network.trustedProxyCount;
+
+	afterEach(() => {
+		serverConfig.network.trustedProxyCount = originalTrustedProxyCount;
+	});
+
+	function proxiedRequest(forwardedProto: string | null): Request {
+		return new Request("http://192.168.1.20:3030/v1/auth/login", {
+			method: "POST",
+			headers: {
+				origin: "https://192.168.1.20:3030",
+				...(forwardedProto === null ? {} : { "x-forwarded-proto": forwardedProto }),
+			},
+		});
+	}
+
+	it("accepts an HTTPS Origin when a trusted proxy attests TLS", () => {
+		serverConfig.network.trustedProxyCount = 1;
+
+		expect(isRequestOriginAllowed(proxiedRequest("https"))).toBe(true);
+	});
+
+	it("refuses an HTTPS Origin when no proxy is trusted", () => {
+		serverConfig.network.trustedProxyCount = 0;
+
+		expect(isRequestOriginAllowed(proxiedRequest("https"))).toBe(false);
+	});
+
+	it("refuses an HTTPS Origin when the trusted proxy attests plain HTTP", () => {
+		serverConfig.network.trustedProxyCount = 1;
+
+		expect(isRequestOriginAllowed(proxiedRequest("http"))).toBe(false);
 	});
 });
 
