@@ -5,7 +5,7 @@ import { problemDetails } from "@/api/utils/problem-details.utils";
 import { env } from "@/config/env.config";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
 import { getNormalizedPathname, normalizeHttpUrl } from "@/utils/http/http.utils";
-import { getNormalizedAllowedHosts, hasAllowedHosts } from "@/utils/http/origin-trust.utils";
+import { getNormalizedAllowedHosts, hasAllowedHosts, isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("HostAllowList");
@@ -121,7 +121,12 @@ function isHostListed(hostName: string): boolean {
  * middleware's `mapResponse` hook runs.
  */
 function misdirectedResponse(request: Request): Response {
-	const headers: Record<string, unknown> = { "content-type": "application/problem+json" };
+	const headers: Record<string, unknown> = { "content-type": "application/problem+json", vary: "Origin" };
+	const origin = request.headers.get("origin");
+	if (origin && isRequestOriginAllowed(request)) {
+		headers["access-control-allow-origin"] = origin;
+		headers["access-control-allow-credentials"] = "true";
+	}
 	applySecurityHeaders(request, { headers });
 
 	const problem = problemDetails(MISDIRECTED_STATUS, HOST_NOT_ALLOWED_CODE, redactCastLinkPath(getNormalizedPathname(request)));

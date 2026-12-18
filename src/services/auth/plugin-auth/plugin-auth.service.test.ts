@@ -7,6 +7,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { PLUGIN_AUTH_FLOW_COOKIE, pluginAuthFlowKey, pluginAuthFlowSignature } from "@/utils/http/plugin-auth-flow.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectAccounts, selectAdminAuditLogs, selectSessions, selectUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -81,16 +82,34 @@ function login(providerId = "ldap", username = "alice", password = "correct") {
 	return service.login(providerId, { username, password }, new Request("http://localhost:3030/v1/auth/providers/ldap/login"));
 }
 
+const flowCookies = new Map<string, string>();
+
 async function begin(providerId = "oidc", methodId = "device") {
-	return await service.begin(providerId, { methodId }, new Request(`http://localhost:3030/v1/auth/providers/${providerId}/begin`));
+	const challenge = await service.begin(
+		providerId,
+		{ methodId },
+		new Request(`http://localhost:3030/v1/auth/providers/${providerId}/begin`),
+	);
+	flowCookies.set(providerId, `${PLUGIN_AUTH_FLOW_COOKIE}=${pluginAuthFlowSignature(providerId, pluginAuthFlowKey(challenge))}`);
+
+	return challenge;
 }
 
-async function complete(providerId: string, body: PluginCompleteInput) {
-	return await service.complete(providerId, body, new Request(`http://localhost:3030/v1/auth/providers/${providerId}/complete`));
+async function complete(providerId: string, body: PluginCompleteInput, headers: Record<string, string> = {}) {
+	const cookie = headers.cookie ?? flowCookies.get(providerId);
+
+	return await service.complete(
+		providerId,
+		body,
+		new Request(`http://localhost:3030/v1/auth/providers/${providerId}/complete`, {
+			headers: { ...headers, ...(cookie ? { cookie } : {}) },
+		}),
+	);
 }
 
 beforeEach(() => {
 	issued.length = 0;
+	flowCookies.clear();
 	service = new AuthPluginService(issueSession);
 	stubs.push(stubMethod(pluginRegistry, "get", () => ({ state: "enabled" })));
 });
@@ -425,6 +444,7 @@ describe("plugin redirect target trust", () => {
 		});
 		const challenge = await service.begin("oidc", { methodId: "login", redirectUri: "http://localhost:3000/login/callback" }, beginRequest);
 		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		flowCookies.set("oidc", `${PLUGIN_AUTH_FLOW_COOKIE}=${pluginAuthFlowSignature("oidc", pluginAuthFlowKey(challenge))}`);
 
 		await expect(
 			complete("oidc", { methodId: "login", state: challenge.state, redirectUri: "https://evil.example/collect" }),
@@ -447,7 +467,7 @@ describe("plugin redirect target trust", () => {
 		const challenge = await begin("oidc", "login");
 		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
 		const request = new Request("http://localhost:3030/v1/auth/providers/oidc/complete", {
-			headers: { origin: "http://127.0.0.1:3030" },
+			headers: { origin: "http://127.0.0.1:3030", cookie: flowCookies.get("oidc") ?? "" },
 		});
 
 		await expect(service.complete("oidc", { methodId: "login", state: challenge.state }, request)).rejects.toMatchObject({
@@ -462,7 +482,7 @@ describe("plugin redirect target trust", () => {
 		registerInteractive(deviceProvider());
 		await begin();
 		const request = new Request("http://localhost:3030/v1/auth/providers/oidc/complete", {
-			headers: { origin: "http://127.0.0.1:3030" },
+			headers: { origin: "http://127.0.0.1:3030", cookie: flowCookies.get("oidc") ?? "" },
 		});
 
 		const response = await service.complete("oidc", { methodId: "device", deviceCode: "device-code" }, request);
@@ -552,6 +572,56 @@ describe("plugin redirect flow failures", () => {
 
 		expect(body.token).toBe("issued-token.signature");
 		expect(JSON.stringify(body)).not.toContain("plugin-minted");
+	});
+});
+
+describe("plugin flow browser binding", () => {
+	test("refuses completion without the browser-bound flow cookie and keeps the challenge available", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(redirectProvider());
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+
+		const request = new Request("http://localhost:3030/v1/auth/providers/oidc/complete", {
+			headers: { "content-type": "application/json" },
+		});
+		await expect(service.complete("oidc", { methodId: "login", state: challenge.state }, request)).rejects.toMatchObject({
+			category: "validation",
+			code: "auth.plugin_state_invalid",
+		});
+		expect(issued).toEqual([]);
+
+		const response = await complete("oidc", { methodId: "login", state: challenge.state });
+
+		expect(response.status).toBe(200);
+		expect(issued).toEqual([{ userId: "user-1" }]);
+	});
+
+	test("refuses a flow cookie minted for another challenge", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(redirectProvider());
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const wrongCookie = `${PLUGIN_AUTH_FLOW_COOKIE}=${pluginAuthFlowSignature("oidc", "another-challenge")}`;
+
+		await expect(complete("oidc", { methodId: "login", state: challenge.state }, { cookie: wrongCookie })).rejects.toMatchObject({
+			category: "validation",
+			code: "auth.plugin_state_invalid",
+		});
+		expect(issued).toEqual([]);
+	});
+
+	test("refuses a device-flow completion without the browser-bound flow cookie", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(deviceProvider());
+		await begin();
+		flowCookies.clear();
+
+		await expect(complete("oidc", { methodId: "device", deviceCode: "device-code" })).rejects.toMatchObject({
+			category: "validation",
+			code: "auth.plugin_device_code_invalid",
+		});
+		expect(issued).toEqual([]);
 	});
 });
 

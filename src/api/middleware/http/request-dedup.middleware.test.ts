@@ -39,30 +39,34 @@ function createApp(handler?: () => string | Promise<string>) {
 	return new Elysia().use(requestDedupMiddleware).get("/test", handler ?? (() => "ok"), { deduplicate: {} });
 }
 
-// Golden keys captured from the array-join implementation before the
-// template-literal change: normalized accept-encoding, if-none-match, range
-// and if-range segments, in that order.
+// Golden keys: normalized accept-encoding, if-none-match, range, if-range and
+// origin segments, in that order.
 const representationCases: ReadonlyArray<{ name: string; headers: Record<string, string>; expected: string }> = [
-	{ name: "no representation headers", headers: {}, expected: "\u0000\u0000\u0000" },
+	{ name: "no representation headers", headers: {}, expected: "\u0000\u0000\u0000\u0000" },
 	{
 		name: "a gzip, deflate and br offer",
 		headers: { "accept-encoding": "gzip, deflate, br" },
-		expected: "gzip,deflate,br\u0000\u0000\u0000",
+		expected: "gzip,deflate,br\u0000\u0000\u0000\u0000",
 	},
 	{
 		name: "an upper-case spaced gzip and br offer",
 		headers: { "accept-encoding": " GZIP , , BR " },
-		expected: "gzip,br\u0000\u0000\u0000",
+		expected: "gzip,br\u0000\u0000\u0000\u0000",
 	},
-	{ name: "an identity offer", headers: { "accept-encoding": "identity" }, expected: "identity\u0000\u0000\u0000" },
+	{ name: "an identity offer", headers: { "accept-encoding": "identity" }, expected: "identity\u0000\u0000\u0000\u0000" },
 	{
 		name: "a validator, range and if-range",
 		headers: { "accept-encoding": "gzip", "if-none-match": '"abc"', range: "bytes=0-99", "if-range": '"xyz"' },
-		expected: 'gzip\u0000"abc"\u0000bytes=0-99\u0000"xyz"',
+		expected: 'gzip\u0000"abc"\u0000bytes=0-99\u0000"xyz"\u0000',
 	},
-	{ name: "an Accept header only", headers: { accept: "application/json" }, expected: "\u0000\u0000\u0000" },
-	{ name: "a Vary header only", headers: { vary: "Origin" }, expected: "\u0000\u0000\u0000" },
-	{ name: "a range only", headers: { range: "bytes=10-" }, expected: "\u0000\u0000bytes=10-\u0000" },
+	{ name: "an Accept header only", headers: { accept: "application/json" }, expected: "\u0000\u0000\u0000\u0000" },
+	{ name: "a Vary header only", headers: { vary: "Origin" }, expected: "\u0000\u0000\u0000\u0000" },
+	{ name: "a range only", headers: { range: "bytes=10-" }, expected: "\u0000\u0000bytes=10-\u0000\u0000" },
+	{
+		name: "an Origin header only",
+		headers: { origin: "https://ui.example" },
+		expected: "\u0000\u0000\u0000\u0000https://ui.example",
+	},
 ];
 
 test.each(representationCases)("builds the literal representation key for $name", ({ headers, expected }) => {
@@ -161,6 +165,33 @@ test("does not share a response between different API keys", async () => {
 	expect(await (await a).text()).toBe("rv_key-a");
 	expect(await (await b).text()).toBe("rv_key-b");
 	expect(calls).toBe(2);
+});
+
+test("does not share a response between different Origins, so each gets its own CORS header", async () => {
+	const release = gate();
+	let calls = 0;
+	const app = new Elysia().use(requestDedupMiddleware).get(
+		"/test",
+		async ({ request, set }) => {
+			calls++;
+			const origin = request.headers.get("origin") ?? "";
+			set.headers["access-control-allow-origin"] = origin;
+			await release.promise;
+
+			return origin;
+		},
+		{ deduplicate: {} },
+	);
+
+	const a = app.handle(new Request("http://localhost/test", { headers: { origin: "https://a.example", cookie: "s=1" } }));
+	const b = app.handle(new Request("http://localhost/test", { headers: { origin: "https://b.example", cookie: "s=1" } }));
+	await settle();
+	release.open();
+
+	const [responseA, responseB] = await Promise.all([a, b]);
+	expect(calls).toBe(2);
+	expect(responseA.headers.get("access-control-allow-origin")).toBe("https://a.example");
+	expect(responseB.headers.get("access-control-allow-origin")).toBe("https://b.example");
 });
 
 test("does not share a response between different x-profile-id headers", async () => {

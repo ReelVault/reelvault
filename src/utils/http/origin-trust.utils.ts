@@ -1,12 +1,13 @@
 import { isIP } from "node:net";
-import { env } from "@/config/env.config";
+import { env, parseAppPublicUrl } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { revisionMemo } from "@/config/settings-revision.cache";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { unique } from "@/utils/array/array.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { escapeRegex, normalizeHttpUrl, parseAllowedOrigins, parseOriginUrl } from "./http.utils";
+import { escapeRegex, normalizeHttpUrl, parseOriginUrl } from "./http.utils";
+import { isBareWildcardOrigin, isUsableOriginEntry } from "./origin-entry.utils";
 import { isPublicAddress } from "./url-guard.utils";
 
 /**
@@ -19,27 +20,12 @@ const HTTP_URL_PATTERN = /^(https?:\/\/)([^/?]*)(.*)$/;
 const HTTP_SCHEME_PREFIX = /^http:/;
 const IP_SHAPED_HOST_PATTERN = /^[0-9.:*]+$/;
 const HOST_BRACKETS_PATTERN = /^\[|\]$/g;
+const NEVER_MATCH_REGEX = /(?!)/;
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const LOCAL_DOMAIN_SUFFIXES = [".lan", ".local", ".home", ".home.arpa", ".internal"];
 
 export function isLoopbackHost(hostname: string): boolean {
 	return LOOPBACK_HOSTNAMES.has(hostname);
-}
-
-/** True when the matcher can use an allowed-origin entry: a wildcard pattern or
- * an http(s) URL/host. A typo (spaces, stray scheme) would otherwise silently
- * never match — boot warns about every entry this rejects. */
-export function isUsableOriginEntry(value: string): boolean {
-	const trimmed = value.trim();
-	if (trimmed.length === 0) return false;
-
-	if (trimmed.includes("*")) return true;
-
-	try {
-		return normalizeHttpUrl(trimmed).hostname.length > 0;
-	} catch {
-		return false;
-	}
 }
 
 /** Single source of truth for non-routable IPv4 ranges: the `url-guard` CIDR table. */
@@ -112,6 +98,14 @@ export function wildcardPatternToRegex(pattern: string): RegExp {
 	const cached = regexPatternCache.get(trimmed);
 	if (cached) return cached;
 
+	if (isBareWildcardOrigin(trimmed)) {
+		// A bare `*` host must never match anything: as an IP-shaped pattern it
+		// previously matched every numeric literal origin.
+		regexPatternCache.set(trimmed, NEVER_MATCH_REGEX);
+
+		return NEVER_MATCH_REGEX;
+	}
+
 	const hasScheme = trimmed.includes("://");
 	const withScheme = hasScheme ? trimmed : `http://${trimmed}`;
 
@@ -157,14 +151,12 @@ function matchesOriginRules(origin: string, rules: ReadonlyArray<string | RegExp
 	return false;
 }
 
-// Static origin lists derived from env — computed once, `env` never changes at runtime.
-const envAllowedOrigins = parseAllowedOrigins(env.APP_ALLOWED_ORIGINS);
 let publicUrlOriginCache: string | null | undefined;
 
 function getPublicUrlOrigin(): string | null {
 	if (publicUrlOriginCache === undefined) {
 		try {
-			publicUrlOriginCache = env.APP_PUBLIC_URL ? normalizeHttpUrl(env.APP_PUBLIC_URL).origin : null;
+			publicUrlOriginCache = parseAppPublicUrl(env.APP_PUBLIC_URL)?.origin ?? null;
 		} catch {
 			publicUrlOriginCache = null;
 		}
@@ -193,7 +185,9 @@ export function resolvePublicOrigin(request: Request, configuredOrigin: string |
  * allowlist (they never share the server's scheme/host):
  * - Tauri desktop: `tauri://localhost` (macOS/Linux) or `http://tauri.localhost` (Windows).
  * - Capacitor mobile: Android WebView serves over https with the appId as
- *   hostname (e.g. `https://pl.reelvault.mobile`), iOS over `capacitor://localhost`.
+ *   hostname (`https://pl.reelvault.mobile`), iOS over `capacitor://localhost`.
+ * Only those exact origins are trusted (no suffix wildcard, no arbitrary
+ * `https://localhost:<port>`); loopback origins are handled by their own rule.
  * All of them must pass CORS **with credentials**, so they need to be explicit.
  */
 function isNativeShellOrigin(parsed: URL): boolean {
@@ -201,15 +195,17 @@ function isNativeShellOrigin(parsed: URL): boolean {
 
 	if (parsed.protocol === "http:" && parsed.hostname === "tauri.localhost") return true;
 
-	if (parsed.protocol === "capacitor:") return true;
+	if (parsed.protocol === "capacitor:" && parsed.hostname === "localhost") return true;
 
-	return parsed.protocol === "https:" && (parsed.hostname === "localhost" || parsed.hostname.endsWith(".reelvault.mobile"));
+	return parsed.protocol === "https:" && parsed.hostname === "pl.reelvault.mobile";
 }
 
 /**
  * Dynamic allowed origins for the current settings revision. The store clones
  * the array on every read, so cache the clone until the revision moves —
- * this runs on every request carrying an `Origin` header.
+ * this runs on every request carrying an `Origin` header. `APP_ALLOWED_ORIGINS`
+ * seeds the setting default, so the stored value is the single source of truth
+ * once an administrator changes it.
  */
 const dynamicOrigins = revisionMemo((): readonly string[] => serverConfig.network.allowedOrigins);
 
@@ -317,18 +313,13 @@ export function isOriginAllowed(
 		return true;
 	}
 
-	// 3. Dynamic allowed origins from database / system settings store
+	// 3. Allowed origins from the database / system settings store (env seeds the default)
 	const allowedOrigins = dynamicOrigins();
 	if (allowedOrigins.length > 0 && matchesOriginRules(reqOrigin, allowedOrigins)) {
 		return true;
 	}
 
-	// 4. Configured origins from env.APP_ALLOWED_ORIGINS
-	if (envAllowedOrigins.length > 0 && matchesOriginRules(reqOrigin, envAllowedOrigins)) {
-		return true;
-	}
-
-	// 5. Explicitly passed origins/regexes (if provided)
+	// 4. Explicitly passed origins/regexes (if provided)
 	if (explicitAllowedOrigins && explicitAllowedOrigins.length > 0 && matchesOriginRules(reqOrigin, explicitAllowedOrigins)) {
 		return true;
 	}
@@ -416,9 +407,8 @@ export function isExplicitlyAllowedOrigin(origin: string): boolean {
 	if (publicOrigin !== null && publicOrigin === parsed.origin) return true;
 
 	const configured = dynamicOrigins();
-	if (configured.length > 0 && matchesOriginRules(origin, configured)) return true;
 
-	return envAllowedOrigins.length > 0 && matchesOriginRules(origin, envAllowedOrigins);
+	return configured.length > 0 && matchesOriginRules(origin, configured);
 }
 
 /**
@@ -458,11 +448,11 @@ const NATIVE_SHELL_ORIGIN_PATTERNS = [
 	"tauri://localhost",
 	"http://tauri.localhost",
 	"capacitor://localhost",
-	"https://*.reelvault.mobile",
+	"https://pl.reelvault.mobile",
 ] as const;
 
-/** Loopback hosts a browser can name in an origin. IPv6 spellings are not valid
- * wildcard hosts; {@link isLoopbackHost} still recognizes them at request time. */
+/** Loopback IPv4/localhost hosts a browser can name in an origin. IPv6
+ * loopback is listed separately below as `[::1]`. */
 const LOOPBACK_ORIGIN_HOSTS = [...LOOPBACK_HOSTNAMES].filter((host) => host === "localhost" || isIP(host) === 4);
 
 /** RFC1918 ranges trusted by {@link isPrivateIpv4}. 172.16/12 is expanded into
@@ -481,15 +471,16 @@ function originPatterns(hosts: readonly string[], schemes: readonly string[]): s
 const STATIC_TRUSTED_ORIGIN_PATTERNS: readonly string[] = [
 	...NATIVE_SHELL_ORIGIN_PATTERNS,
 	...originPatterns(LOOPBACK_ORIGIN_HOSTS, BOTH_SCHEMES),
+	...originPatterns(["[::1]"], BOTH_SCHEMES),
 	...originPatterns(["10.*"], BOTH_SCHEMES),
-	...originPatterns(PRIVATE_IPV4_172_HOSTS, ["http"]),
+	...originPatterns(PRIVATE_IPV4_172_HOSTS, BOTH_SCHEMES),
 	...originPatterns(["192.168.*"], BOTH_SCHEMES),
 	...originPatterns(LOCAL_DOMAIN_ORIGIN_HOSTS, BOTH_SCHEMES),
 ];
 
 let staticTrustedOriginPatterns: string[] | undefined;
 const dynamicPatterns = revisionMemo((): string[] => {
-	const origins = dynamicOrigins();
+	const origins = dynamicOrigins().filter((origin) => isUsableOriginEntry(origin));
 	const base = staticTrustedOriginPatterns ? [...staticTrustedOriginPatterns] : [];
 
 	return origins.length === 0 ? base : unique([...base, ...origins]);
@@ -497,8 +488,8 @@ const dynamicPatterns = revisionMemo((): string[] => {
 
 /**
  * Builds standard wildcard patterns and configured origins for Better Auth and CORS fallback.
- * Static patterns/env origins are computed once; the merged dynamic list is
- * cached per settings revision.
+ * Static patterns are computed once; the merged dynamic list (seeded from env through the
+ * settings default) is cached per settings revision.
  */
 export function getTrustedOriginPatterns(): string[] {
 	if (!staticTrustedOriginPatterns) {
@@ -506,7 +497,6 @@ export function getTrustedOriginPatterns(): string[] {
 		const publicOrigin = getPublicUrlOrigin();
 		if (publicOrigin) base.push(publicOrigin);
 
-		base.push(...envAllowedOrigins);
 		staticTrustedOriginPatterns = unique(base);
 	}
 

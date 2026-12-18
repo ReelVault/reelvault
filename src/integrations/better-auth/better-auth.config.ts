@@ -4,18 +4,17 @@ import { createAuthMiddleware } from "better-auth/api";
 import { admin, openAPI, twoFactor } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import { AUTH_SESSION_LIFETIME_SECONDS, sessionLifetimeSeconds } from "@/config/definitions/system.definitions";
-import { env } from "@/config/env.config";
+import { env, parseAppPublicUrl } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { revisionMemo } from "@/config/settings-revision.cache";
 import { authSession, authUserCreated } from "@/integrations/better-auth/better-auth.ports";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
-import { normalizeHttpUrl, parseAllowedOrigins } from "@/utils/http/http.utils";
 import { getTrustedOriginPatterns, isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
-const publicUrl = env.APP_PUBLIC_URL ? normalizeHttpUrl(env.APP_PUBLIC_URL).toString() : undefined;
+const publicUrl = parseAppPublicUrl(env.APP_PUBLIC_URL)?.toString();
 const baseUrl = publicUrl ?? `http://localhost:${env.APP_PORT}`;
 
 /**
@@ -63,7 +62,7 @@ function isLanOriginPattern(pattern: string): boolean {
  * spreads the returned array, never mutates it.
  */
 const trustedOriginPatterns = revisionMemo((): string[] => {
-	const explicit = new Set([...parseAllowedOrigins(env.APP_ALLOWED_ORIGINS), ...serverConfig.network.allowedOrigins]);
+	const explicit = new Set(serverConfig.network.allowedOrigins);
 
 	return getTrustedOriginPatterns().filter(
 		(pattern) => serverConfig.network.trustLocalNetworks || !isLanOriginPattern(pattern) || explicit.has(pattern),

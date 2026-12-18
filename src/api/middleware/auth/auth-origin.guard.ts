@@ -2,17 +2,104 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { isRequestOriginAllowed, isWebSocketOriginAllowed } from "@/utils/http/origin-trust.utils";
 
 /**
+ * Content types a cross-site HTML form can send without a CORS preflight. A
+ * request without Origin carrying one of these is indistinguishable from a
+ * cross-site form post, so it needs another proof that it came from JS/native
+ * code (a non-simple request header or a same-origin/no-fetch-site marker).
+ */
+const FORM_SAFELISTED_CONTENT_TYPES = new Set(["application/x-www-form-urlencoded", "multipart/form-data", "text/plain"]);
+
+/**
+ * Headers a browser or a reverse proxy adds on its own. They say nothing about
+ * the caller being able to set a custom header, so none of them counts as proof
+ * against a cross-site form post.
+ */
+const CALLER_UNPROVEN_HEADERS = new Set([
+	"accept",
+	"accept-encoding",
+	"accept-language",
+	"cache-control",
+	"connection",
+	"content-language",
+	"content-length",
+	"content-type",
+	"cookie",
+	"dnt",
+	"expect",
+	"forwarded",
+	"host",
+	"origin",
+	"pragma",
+	"priority",
+	"referer",
+	"te",
+	"trailer",
+	"transfer-encoding",
+	"true-client-ip",
+	"upgrade",
+	"user-agent",
+	"via",
+	"x-real-ip",
+	"x-request-id",
+]);
+
+function contentMimeEssence(value: string): string {
+	const semicolon = value.indexOf(";");
+	const essence = semicolon === -1 ? value : value.slice(0, semicolon);
+
+	return essence.trim().toLowerCase();
+}
+
+/** Whether the request carries evidence a simple cross-site HTML form cannot produce. */
+function hasNonSimpleRequestHeader(request: Request): boolean {
+	const contentType = request.headers.get("content-type");
+	if (contentType !== null && !FORM_SAFELISTED_CONTENT_TYPES.has(contentMimeEssence(contentType))) return true;
+
+	for (const name of request.headers.keys()) {
+		const lower = name.toLowerCase();
+		if (CALLER_UNPROVEN_HEADERS.has(lower)) continue;
+		if (lower.startsWith("sec-") || lower.startsWith("proxy-") || lower.startsWith("x-forwarded-")) continue;
+		if (lower === "cf-connecting-ip" || lower === "cf-ray" || lower === "cf-visitor" || lower === "cdn-loop") continue;
+
+		return true;
+	}
+
+	return false;
+}
+
+/**
  * Origin check for state-changing auth requests. Better Auth's own CSRF
  * middleware never runs because `auth.api.*` bypasses its HTTP router, leaving
- * SameSite alone as the defense; non-browser callers that omit Origin are
- * unaffected. Every auth route file applies this before registering routes, so
- * Origin-less cross-site form posts are refused.
+ * SameSite alone as the defense. A present Origin must be trusted. Without one,
+ * a browser that reports cross-site is refused, and a request with neither
+ * Origin nor a browser site marker must prove it can set a non-simple header
+ * (JSON content type, `x-requested-with`, `x-client-shell`, …) so a cross-site
+ * HTML form cannot log a victim into an attacker's account. Native SDK clients
+ * send JSON and/or a custom shell header, so they stay unaffected.
  */
 export function assertAuthRequestOrigin(request: Request): void {
 	const method = request.method.toUpperCase();
 	if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
 
-	assertPresentOriginAllowed(request);
+	if (request.headers.has("origin")) {
+		assertPresentOriginAllowed(request);
+
+		return;
+	}
+
+	const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+	if (secFetchSite === "cross-site") throw originDenied();
+	if (request.headers.has("sec-fetch-site") && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+		if (!hasNonSimpleRequestHeader(request)) throw originDenied();
+
+		return;
+	}
+	if (secFetchSite === "same-origin" || secFetchSite === "none") return;
+	if (!hasNonSimpleRequestHeader(request)) throw originDenied();
+}
+
+function originDenied(): DomainError {
+	return new DomainError("forbidden", "Request origin is not allowed", { code: "auth.origin_denied" });
 }
 
 /**
@@ -24,7 +111,7 @@ export function assertAuthRequestOrigin(request: Request): void {
 export function assertPresentOriginAllowed(request: Request): void {
 	const origin = request.headers.get("origin");
 	if (origin && !isRequestOriginAllowed(request)) {
-		throw new DomainError("forbidden", "Request origin is not allowed", { code: "auth.origin_denied" });
+		throw originDenied();
 	}
 }
 

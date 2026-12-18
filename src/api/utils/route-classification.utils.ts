@@ -28,6 +28,11 @@ export function isPluginUiManifestPath(pathname: string): boolean {
 	return pathname === `${serverConstants.security.pluginUiRoutePrefix}manifest`;
 }
 
+/** Static plugin UI assets: public bundles imported cross-origin without credentials. */
+export function isPluginUiAssetPath(pathname: string): boolean {
+	return isPluginUiPath(pathname) && !isPluginUiManifestPath(pathname);
+}
+
 /** `/playback-sessions/:sessionId/cast/:link/playlist` and `/segments/:segment`. */
 const CAST_STREAM_PATH = /^\/v1\/playback-sessions\/[^/]+\/cast\/[^/]+\/(?:playlist|segments\/[^/]+)$/;
 
@@ -102,7 +107,7 @@ export function isPublicGetRequest(request: Request): boolean {
 	// Plugin UI assets are static bundle files (secret-free) imported cross-origin
 	// as ESM modules — browsers omit credentials on those requests. The manifest
 	// stays authenticated (it is role-filtered), as do plugin API routes.
-	return isPluginUiPath(path) && !isPluginUiManifestPath(path);
+	return isPluginUiAssetPath(path);
 }
 
 /** The HLS segment route: a player fetches many segments per second, so it is exempt from the global limit. */

@@ -131,20 +131,40 @@ test("a state-changing request carrying a session cookie is refused from an untr
 	expect(await response.json()).toMatchObject({ statusCode: 403, code: "auth.origin_denied" });
 });
 
-test("a state-changing request carrying a session cookie is accepted from a trusted or absent origin", async () => {
+test("a state-changing request carrying a session cookie is accepted from a trusted origin or an origin-less request with a non-simple header", async () => {
 	mockSession();
 	const app = probeApp().post("/probe", ({ user }) => ({ userId: user?.id ?? null }));
 
-	for (const origin of ["http://localhost:5173", undefined]) {
+	const cases: Array<Record<string, string>> = [
+		{ origin: "http://localhost:5173" },
+		{ "x-requested-with": "XMLHttpRequest" },
+		{ "content-type": "application/json" },
+	];
+	for (const extra of cases) {
 		const response = await app.handle(
 			new Request("http://localhost/probe", {
 				method: "POST",
-				headers: { cookie: "better-auth.session_token=abc", ...(origin ? { origin } : {}) },
+				headers: { cookie: "better-auth.session_token=abc", ...extra },
 			}),
 		);
 
 		expect(await response.json()).toEqual({ userId: "user-1" });
 	}
+});
+
+test("a cookie-bearing form post without an Origin is refused as login CSRF", async () => {
+	mockSession();
+	const app = probeApp().post("/probe", ({ user }) => ({ userId: user?.id ?? null }));
+
+	const response = await app.handle(
+		new Request("http://localhost/probe", {
+			method: "POST",
+			headers: { cookie: "better-auth.session_token=abc", "content-type": "application/x-www-form-urlencoded" },
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ statusCode: 403, code: "auth.origin_denied" });
 });
 
 test("public GET image requests skip session verification even with credentials", async () => {
@@ -164,7 +184,10 @@ test("public GET image requests skip session verification even with credentials"
 
 	// Non-GET requests to the same prefix still go through verification.
 	const post = await probeApp().handle(
-		new Request("http://localhost/v1/images/cache/poster.webp", { method: "POST", headers: { cookie: "session_token=abc" } }),
+		new Request("http://localhost/v1/images/cache/poster.webp", {
+			method: "POST",
+			headers: { cookie: "session_token=abc", "x-requested-with": "XMLHttpRequest" },
+		}),
 	);
 	expect(post.status).toBe(200);
 	expect(getSessionCalled).toBe(true);

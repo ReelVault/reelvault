@@ -3,11 +3,21 @@ import { createValueCodecs, serializeStringArray, type ValueCodec } from "./valu
 
 export type KeyedDefinition<K extends string, T> = SettingDefinition<T> & { key: K };
 
+interface StringArrayOptions {
+	/** Rejects a write containing an item the setting's own semantics cannot use. */
+	validateItem?: (item: string) => boolean;
+}
+
 interface SettingBuilder {
 	string<K extends string>(key: K, defaultValue: string, meta?: SettingMeta): KeyedDefinition<K, string>;
 	number<K extends string>(key: K, min: number, max: number, defaultValue: number, meta?: SettingMeta): KeyedDefinition<K, number>;
 	boolean<K extends string>(key: K, defaultValue: boolean, meta?: SettingMeta): KeyedDefinition<K, boolean>;
-	stringArray<K extends string>(key: K, defaultValue: readonly string[], meta?: SettingMeta): KeyedDefinition<K, string[]>;
+	stringArray<K extends string>(
+		key: K,
+		defaultValue: readonly string[],
+		meta?: SettingMeta,
+		options?: StringArrayOptions,
+	): KeyedDefinition<K, string[]>;
 	enum<K extends string, T extends string>(key: K, options: readonly T[], defaultValue: T, meta?: SettingMeta): KeyedDefinition<K, T>;
 }
 
@@ -24,7 +34,6 @@ export function defineSettings(...defs: ReadonlyArray<{ key: string }>) {
 const codecs = createValueCodecs();
 const stringCodec = codecs.string();
 const booleanCodec = codecs.boolean();
-const stringArrayCodec = codecs.stringArray();
 
 /** Parses with the codec and falls back when it rejects the input; validation reports the codec's verdict. */
 function fromCodec<T>(codec: ValueCodec<T>, fallback: () => T) {
@@ -94,16 +103,24 @@ export function SystemSettingsCreator(group: SettingGroup, defaults?: { onChange
 			...fromCodec(booleanCodec, () => defaultValue),
 			serialize: (val) => booleanCodec.serialize(Boolean(val)),
 		}),
-		stringArray: (key, defaultValue, meta = {}) => ({
-			key,
-			group,
-			type: "string_array",
-			default: [...defaultValue],
-			...meta,
-			...resolveOnChange(key, meta, creatorDefault),
-			...fromCodec(stringArrayCodec, () => [...defaultValue]),
-			serialize: serializeStringArray,
-		}),
+		stringArray: (key, defaultValue, meta = {}, options = {}) => {
+			const baseCodec = codecs.stringArray();
+			const strictCodec = options.validateItem ? codecs.stringArray(options.validateItem) : baseCodec;
+
+			return {
+				key,
+				group,
+				type: "string_array",
+				default: [...defaultValue],
+				...meta,
+				...resolveOnChange(key, meta, creatorDefault),
+				// Stored legacy rows stay readable (the matcher fails closed on an unusable entry and boot warns);
+				// new writes go through validate, which rejects the whole list when any entry is unusable.
+				parse: (raw) => baseCodec.parse(raw) ?? [...defaultValue],
+				validate: (raw) => strictCodec.parse(raw),
+				serialize: serializeStringArray,
+			};
+		},
 		enum: <K extends string, T extends string>(key: K, options: readonly T[], defaultValue: T, meta: SettingMeta = {}) => ({
 			key,
 			group,

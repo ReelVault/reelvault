@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assertWebSocketRequestOrigin } from "./auth-origin.guard";
+import { assertAuthRequestOrigin, assertWebSocketRequestOrigin } from "./auth-origin.guard";
 
 function upgrade(headers: Record<string, string> = {}, url = "http://localhost:3000/v1/events/ws"): Request {
 	return new Request(url, {
@@ -61,5 +61,68 @@ describe("websocket upgrade origin", () => {
 
 	test("accepts an origin-less upgrade from a non-browser client", () => {
 		expect(assertWebSocketRequestOrigin(upgrade())).toBeUndefined();
+	});
+});
+
+function stateChanging(headers: Record<string, string> = {}, url = "http://localhost:3030/v1/auth/login"): Request {
+	return new Request(url, { method: "POST", headers });
+}
+
+describe("state-changing auth origin guard", () => {
+	test("accepts a trusted origin", () => {
+		expect(assertAuthRequestOrigin(stateChanging({ origin: "http://localhost:3030" }))).toBeUndefined();
+	});
+
+	test("refuses a foreign origin", () => {
+		expect(() => assertAuthRequestOrigin(stateChanging({ origin: "https://evil.example" }))).toThrow(
+			expect.objectContaining({ category: "forbidden", code: "auth.origin_denied" }),
+		);
+	});
+
+	test("ignores safe methods", () => {
+		const request = new Request("http://localhost:3030/v1/auth/session", { headers: { origin: "https://evil.example" } });
+		expect(assertAuthRequestOrigin(request)).toBeUndefined();
+	});
+
+	test("refuses an origin-less form post that no browser marker proves came from JS", () => {
+		const request = stateChanging({ "content-type": "application/x-www-form-urlencoded" });
+
+		expect(() => assertAuthRequestOrigin(request)).toThrow(expect.objectContaining({ category: "forbidden", code: "auth.origin_denied" }));
+	});
+
+	test("refuses an origin-less request with no non-simple header", () => {
+		expect(() => assertAuthRequestOrigin(stateChanging({ accept: "application/json" }))).toThrow(
+			expect.objectContaining({ category: "forbidden", code: "auth.origin_denied" }),
+		);
+	});
+
+	test("accepts an origin-less JSON request and a custom-header request", () => {
+		expect(assertAuthRequestOrigin(stateChanging({ "content-type": "application/json" }))).toBeUndefined();
+		expect(assertAuthRequestOrigin(stateChanging({ "x-requested-with": "XMLHttpRequest" }))).toBeUndefined();
+		expect(assertAuthRequestOrigin(stateChanging({ "x-client-shell": "native" }))).toBeUndefined();
+	});
+
+	test("refuses a cross-site fetch header even with JSON content and without an Origin", () => {
+		const request = stateChanging({
+			"content-type": "application/json",
+			"sec-fetch-site": "cross-site",
+		});
+
+		expect(() => assertAuthRequestOrigin(request)).toThrow(expect.objectContaining({ category: "forbidden", code: "auth.origin_denied" }));
+	});
+
+	test("accepts a same-origin fetch marker and a user-navigation none marker without a custom header", () => {
+		expect(assertAuthRequestOrigin(stateChanging({ "sec-fetch-site": "same-origin" }))).toBeUndefined();
+		expect(assertAuthRequestOrigin(stateChanging({ "sec-fetch-site": "none" }))).toBeUndefined();
+	});
+
+	test("does not count a proxy-added forwarded header as proof against a form post", () => {
+		const request = stateChanging({
+			"content-type": "application/x-www-form-urlencoded",
+			"x-forwarded-for": "203.0.113.5",
+			"x-request-id": "proxied-1",
+		});
+
+		expect(() => assertAuthRequestOrigin(request)).toThrow(expect.objectContaining({ category: "forbidden", code: "auth.origin_denied" }));
 	});
 });

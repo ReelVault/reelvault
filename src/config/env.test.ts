@@ -114,6 +114,26 @@ test("refuses to boot when the environment supplies a short BETTER_AUTH_SECRET",
 	expect(result.stderr.toString()).toContain("BETTER_AUTH_SECRET");
 });
 
+test("refuses to boot with a clear variable line when APP_PUBLIC_URL is not an HTTP(S) URL", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { APP_PUBLIC_URL: "ftp://example.com" });
+
+	expect(result.exitCode).toBe(1);
+	expect(result.stderr.toString()).toContain("APP_PUBLIC_URL");
+	expect(result.stderr.toString()).toContain("http:// or https://");
+});
+
+test("boots with a valid http(s) APP_PUBLIC_URL", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { APP_PUBLIC_URL: "http://192.168.1.20:3030" });
+
+	expect(result.exitCode).toBe(0);
+});
+
 test("keeps a backup of an unparseable secrets.env before generating a new secret", () => {
 	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
 	tempDirs.push(root);

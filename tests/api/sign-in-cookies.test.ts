@@ -67,6 +67,10 @@ describe("sign-in cookies follow the request scheme", () => {
 		const jar: CookieJar = new Map();
 		const signedIn = await signIn(LAN_ORIGIN);
 		expect(signedIn.status).toBe(200);
+		const plainCookie = signedIn.headers.getSetCookie().find((value) => value.startsWith("better-auth.session_token="));
+		expect(plainCookie).toContain("HttpOnly");
+		expect(plainCookie).toContain("SameSite=Lax");
+		expect(plainCookie).not.toContain("Secure");
 		storeSetCookies(jar, signedIn, false);
 		expect([...jar.keys()]).toContain("better-auth.session_token");
 
@@ -82,6 +86,8 @@ describe("sign-in cookies follow the request scheme", () => {
 		expect(signedIn.status).toBe(200);
 		const sessionCookie = signedIn.headers.getSetCookie().find((value) => value.startsWith("__Secure-better-auth.session_token="));
 		expect(sessionCookie?.split("; ")).toContain("Secure");
+		expect(sessionCookie).toContain("HttpOnly");
+		expect(sessionCookie).toContain("SameSite=Lax");
 		storeSetCookies(jar, signedIn, true);
 
 		const me = await call({ origin: HTTPS_ORIGIN, path: "/v1/me", jar });

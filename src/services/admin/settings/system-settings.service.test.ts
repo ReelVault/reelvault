@@ -167,6 +167,29 @@ describe("systemSettingsService scan mode", () => {
 	});
 });
 
+describe("systemSettingsService allowed origins validation", () => {
+	test("refuses an unusable origin entry instead of storing a silent no-op", async () => {
+		await expect(
+			systemSettingsService.updateSettings({ "network.allowedOrigins": ["https://ok.example", "http://exa mple.com"] }),
+		).rejects.toMatchObject({
+			category: "validation",
+			code: "admin.settings.invalid_value",
+			params: { key: "network.allowedOrigins" },
+		});
+
+		expect(await systemSettingsRepository.list()).toEqual([]);
+		expect(systemSettingsStore.get("network.allowedOrigins")).toEqual([]);
+	});
+
+	test("refuses a bare wildcard origin", async () => {
+		await expect(systemSettingsService.updateSettings({ "network.allowedOrigins": ["*"] })).rejects.toMatchObject({
+			category: "validation",
+			code: "admin.settings.invalid_value",
+			params: { key: "network.allowedOrigins" },
+		});
+	});
+});
+
 describe("systemSettingsService notification validation", () => {
 	test("refuses an unknown category in the server-wide opt-out list", async () => {
 		await expect(systemSettingsService.updateSettings({ "notifications.disabledCategories": ["library", "misc"] })).rejects.toMatchObject({

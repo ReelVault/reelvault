@@ -31,13 +31,16 @@ function acceptString(value: unknown): string | null {
 }
 
 /** The value rules of a string array: every item is a string; empty items are dropped. */
-function acceptStringArray(value: unknown): string[] | null {
+function acceptStringArray(value: unknown, validateItem?: (item: string) => boolean): string[] | null {
 	if (!Array.isArray(value)) return null;
 
 	const items = value.filter((item): item is string => typeof item === "string");
 	if (items.length !== value.length) return null;
 
-	return trimAndFilter(items);
+	const trimmed = trimAndFilter(items);
+	if (validateItem && !trimmed.every((item) => validateItem(item))) return null;
+
+	return trimmed;
 }
 
 /**
@@ -76,18 +79,21 @@ export function createValueCodecs() {
 			accept: (value) => (typeof value === "boolean" ? value : null),
 			serialize: (value) => String(value),
 		}),
-		stringArray: (): ValueCodec<string[]> => ({
+		stringArray: (validateItem?: (item: string) => boolean): ValueCodec<string[]> => ({
 			parse: (raw) => {
 				if (!raw) return null;
 
 				const parsed = safeParseJson(raw);
 				if (Array.isArray(parsed)) {
-					return acceptStringArray(parsed.filter((item): item is string => typeof item === "string"));
+					return acceptStringArray(
+						parsed.filter((item): item is string => typeof item === "string"),
+						validateItem,
+					);
 				}
 
-				return acceptStringArray(splitCommaList(raw));
+				return acceptStringArray(splitCommaList(raw), validateItem);
 			},
-			accept: acceptStringArray,
+			accept: (value) => acceptStringArray(value, validateItem),
 			serialize: serializeStringArray,
 		}),
 		enum: <T extends string>(options: readonly T[]): ValueCodec<T> => ({

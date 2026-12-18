@@ -25,6 +25,7 @@ import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
 import { parseOriginUrl } from "@/utils/http/http.utils";
 import { isOriginAllowed, resolvePublicOrigin } from "@/utils/http/origin-trust.utils";
+import { assertPluginAuthFlowCookie } from "@/utils/http/plugin-auth-flow.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { normalizeLower } from "@/utils/types/type.utils";
@@ -334,6 +335,9 @@ export class AuthPluginService {
 
 			throw new DomainError("validation", "Flow challenge expired", { code: expiredCode });
 		}
+		// The challenge must be completed by the browser that started it: the signed flow cookie ties
+		// the pending state to that browser, closing a login-CSRF callback from an attacker-started flow.
+		assertPluginAuthFlowCookie(request, providerId, key, invalidCode);
 		// Completion must present the same trusted redirect begin handed to the provider: an echoed
 		// redirect target must match the stored one exactly, and a redirect completion arriving with
 		// an Origin must come from that target's origin. Device flows carry no redirect target, and a

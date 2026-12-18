@@ -36,7 +36,7 @@ import { heartbeatService } from "@/services/playback/progress/heartbeat.service
 import { eventLoopBlockerService } from "@/system/event-loop-blocker.service";
 import { detach, detachCatching, withTimeout } from "@/utils/async/promise.utils";
 import { secureCookiesWarningNeeded } from "@/utils/http/cookie-scheme.utils";
-import { isUsableOriginEntry } from "@/utils/http/origin-trust.utils";
+import { isUsableOriginEntry } from "@/utils/http/origin-entry.utils";
 import { closeBulkDownloadFetchSession } from "@/utils/http/url-guard.utils";
 import { flushLogs, logger, setLogLevel } from "@/utils/logging/logger.utils";
 import { acquireInstanceLock, INSTANCE_LOCK_FILE_NAME, releaseInstanceLock } from "@/utils/process/instance-lock.utils";

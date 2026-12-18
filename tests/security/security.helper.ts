@@ -129,10 +129,17 @@ export interface SendOptions {
 	headers?: Record<string, string>;
 	/** Raw body text, sent as is (for malformed JSON cases). */
 	rawBody?: string;
+	/** Leaves the Origin header off, for origin-less client/CSRF cases. */
+	omitOrigin?: boolean;
 }
 
 export async function send(method: string, path: string, options: SendOptions = {}): Promise<Response> {
-	const headers: Record<string, string> = { ...options.headers };
+	const headers: Record<string, string> = {};
+	if (!options.omitOrigin) headers.origin = "http://localhost";
+	for (const [key, value] of Object.entries(options.headers ?? {})) {
+		if (options.omitOrigin && key.toLowerCase() === "origin") continue;
+		headers[key] = value;
+	}
 	if (options.role) headers.cookie = `better-auth.session_token=${options.role}-token`;
 	let body: string | undefined;
 	if (options.rawBody !== undefined) {

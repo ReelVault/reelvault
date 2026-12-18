@@ -13,11 +13,13 @@ const STATIC_PREFIX_TRUST_ON = [
 	"tauri://localhost",
 	"http://tauri.localhost",
 	"capacitor://localhost",
-	"https://*.reelvault.mobile",
+	"https://pl.reelvault.mobile",
 	"http://localhost:*",
 	"http://127.0.0.1:*",
 	"https://localhost:*",
 	"https://127.0.0.1:*",
+	"http://[::1]:*",
+	"https://[::1]:*",
 	"http://10.*:*",
 	"https://10.*:*",
 	"http://172.16.*:*",
@@ -36,6 +38,7 @@ const STATIC_PREFIX_TRUST_ON = [
 	"http://172.29.*:*",
 	"http://172.30.*:*",
 	"http://172.31.*:*",
+	...Array.from({ length: 16 }, (_, index) => `https://172.${16 + index}.*:*`),
 	"http://192.168.*:*",
 	"https://192.168.*:*",
 	"http://*.lan:*",
@@ -106,7 +109,7 @@ describe("Better Auth trusted origin lists", () => {
 			"tauri://localhost",
 			"http://tauri.localhost",
 			"capacitor://localhost",
-			"https://*.reelvault.mobile",
+			"https://pl.reelvault.mobile",
 			"http://localhost:*",
 			"http://127.0.0.1:*",
 			"https://localhost:*",
@@ -124,25 +127,27 @@ describe("Better Auth trusted origin lists", () => {
 		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", false);
 		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["http://*.lan:*"]);
 
-		expect(trustedOriginsFor(undefined).slice(0, 9)).toEqual([
+		expect(trustedOriginsFor(undefined).slice(0, 11)).toEqual([
 			"tauri://localhost",
 			"http://tauri.localhost",
 			"capacitor://localhost",
-			"https://*.reelvault.mobile",
+			"https://pl.reelvault.mobile",
 			"http://localhost:*",
 			"http://127.0.0.1:*",
 			"https://localhost:*",
 			"https://127.0.0.1:*",
+			"http://[::1]:*",
+			"https://[::1]:*",
 			"http://*.lan:*",
 		]);
 	});
 
-	test("keeps configured wildcard and localhost origins at the end of the list", () => {
+	test("drops a bare wildcard allowed origin and keeps a configured localhost origin at the end", () => {
 		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["*", "http://localhost:9999"]);
 
 		const patterns = trustedOriginsFor(undefined);
 
-		expect(patterns.at(-2)).toBe("*");
+		expect(patterns).not.toContain("*");
 		expect(patterns.at(-1)).toBe("http://localhost:9999");
 	});
 

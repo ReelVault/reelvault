@@ -61,6 +61,47 @@ describe("cross-origin preflight", () => {
 		expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
 		expect(response.headers.get("access-control-allow-credentials")).toBe("true");
 	});
+
+	test("answers a plugin UI asset preflight from an untrusted origin with wildcard CORS and no credentials", async () => {
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/plugins/ui/org.example.x/dist/ui/app.js", {
+				method: "OPTIONS",
+				headers: {
+					origin: "https://evil.example",
+					"access-control-request-method": "GET",
+					"access-control-request-headers": "authorization, x-api-key",
+				},
+			}),
+		);
+
+		expect(response.status).toBe(204);
+		expect(response.headers.get("access-control-allow-origin")).toBe("*");
+		expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+		expect(response.headers.get("access-control-allow-headers")).toBe("authorization, x-api-key");
+	});
+
+	test("keeps the plugin UI manifest preflight on the trusted-origin allowlist", async () => {
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/plugins/ui/manifest", {
+				method: "OPTIONS",
+				headers: { origin: "https://evil.example", "access-control-request-method": "GET" },
+			}),
+		);
+
+		expect(response.headers.get("access-control-allow-origin")).toBeNull();
+	});
+
+	test("keeps credentials on a plugin UI asset preflight from a trusted origin", async () => {
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/plugins/ui/org.example.x/dist/ui/app.js", {
+				method: "OPTIONS",
+				headers: { origin: "http://localhost:5173", "access-control-request-method": "GET" },
+			}),
+		);
+
+		expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+		expect(response.headers.get("access-control-allow-credentials")).toBe("true");
+	});
 });
 
 describe("cast receiver access", () => {
@@ -200,5 +241,35 @@ describe("host allow-list in the full stack", () => {
 
 		expect(response.status).toBe(421);
 		expect(await response.json()).toMatchObject({ code: "network.host_not_allowed" });
+	});
+
+	test("carries CORS headers for a trusted origin on the 421 refusal", async () => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["nas.lan"]);
+		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["https://ui.example.com"]);
+
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/server", {
+				headers: { host: "rebind.example.org:3030", origin: "https://ui.example.com" },
+			}),
+		);
+
+		expect(response.status).toBe(421);
+		expect(response.headers.get("access-control-allow-origin")).toBe("https://ui.example.com");
+		expect(response.headers.get("access-control-allow-credentials")).toBe("true");
+		expect(response.headers.get("vary")).toContain("Origin");
+	});
+
+	test("keeps the 421 refusal free of CORS approval for an untrusted origin", async () => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["nas.lan"]);
+
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/server", {
+				headers: { host: "rebind.example.org:3030", origin: "https://evil.example" },
+			}),
+		);
+
+		expect(response.status).toBe(421);
+		expect(response.headers.get("access-control-allow-origin")).toBeNull();
+		expect(response.headers.get("vary")).toContain("Origin");
 	});
 });

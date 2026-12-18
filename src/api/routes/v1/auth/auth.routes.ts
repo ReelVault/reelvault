@@ -22,6 +22,7 @@ import { authService } from "@/services/auth/auth.service";
 import { authPluginService } from "@/services/auth/plugin-auth/plugin-auth.service";
 import { getCookieDomainFromOrigin } from "@/utils/http/cookie-domain.utils";
 import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
+import { buildPluginAuthFlowCookieHeader } from "@/utils/http/plugin-auth-flow.utils";
 import { quickConnectRoutes } from "./quick-connect.routes";
 
 export const authRoutes = new Elysia({
@@ -113,7 +114,13 @@ export const authRoutes = new Elysia({
 		async ({ params, body, request }) => {
 			const challenge = await authPluginService.begin(params.providerId, body, request);
 
-			return new Response(JSON.stringify(challenge), { status: 200, headers: { "content-type": "application/json" } });
+			return new Response(JSON.stringify(challenge), {
+				status: 200,
+				headers: {
+					"content-type": "application/json",
+					"set-cookie": buildPluginAuthFlowCookieHeader(params.providerId, challenge, request),
+				},
+			});
 		},
 		{
 			body: "auth.plugin_begin.body",

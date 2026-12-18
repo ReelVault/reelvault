@@ -17,7 +17,7 @@ import {
 import { dirname, join } from "node:path";
 import { type SchemaOptions, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { errorMessage } from "@/utils/errors/domain.errors";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 
 const DEFAULT_ROOT_DIR = "./data";
 const DEFAULT_APP_PORT = 3030;
@@ -350,10 +350,45 @@ export function betterAuthSecretStrengthIssue(secret: string, source: SecretSour
 	};
 }
 
+/**
+ * Parses `APP_PUBLIC_URL` with the same HTTP(S) URL rules the origin trust and
+ * Better Auth layers use: a missing value means unset, a bare host gets
+ * `http://`, and anything else must parse as an HTTP(S) URL. Invalid values
+ * fail boot with a clear variable line instead of an import-time stack trace.
+ */
+export function parseAppPublicUrl(value: string | undefined): URL | undefined {
+	const trimmed = value?.trim();
+	if (!trimmed) return undefined;
+
+	const url = new URL(trimmed.includes("://") ? trimmed : `http://${trimmed}`);
+	if (url.protocol !== "http:" && url.protocol !== "https:") {
+		throw new DomainError("validation", `URL must use HTTP or HTTPS, got: ${url.protocol}`, { code: "http.invalid_protocol" });
+	}
+
+	return url;
+}
+
+/** One readable line for an unusable `APP_PUBLIC_URL`, or null when it is valid/unset. */
+export function appPublicUrlIssue(value: string | undefined) {
+	try {
+		parseAppPublicUrl(value);
+	} catch {
+		return 'Expected an http:// or https:// URL (for example "http://192.168.1.20:3030").';
+	}
+
+	return null;
+}
+
 // Defaults and coercion run before the check: env values are always strings.
 const envInput = Value.Convert(envSchema, Value.Default(envSchema, { ...process.env }));
 if (!Value.Check(envSchema, envInput)) {
 	console.error(describeEnvIssues([...Value.Errors(envSchema, envInput)]));
+	process.exit(1);
+}
+
+const publicUrlIssue = appPublicUrlIssue(envInput.APP_PUBLIC_URL);
+if (publicUrlIssue) {
+	console.error(describeEnvIssues([{ path: "/APP_PUBLIC_URL", message: publicUrlIssue }]));
 	process.exit(1);
 }
 

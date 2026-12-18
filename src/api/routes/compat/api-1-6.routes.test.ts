@@ -88,6 +88,8 @@ const SESSION_COOKIE = "better-auth.session_token=test; current_profile_id=profi
 function legacy(method: string, path: string, body?: unknown, cookie: string | null = SESSION_COOKIE): Promise<Response> {
 	const headers = new Headers();
 	if (cookie) headers.set("cookie", cookie);
+	// A 1.6 browser client sends Origin on state-changing requests; the guard requires it.
+	headers.set("origin", "http://localhost");
 	if (body !== undefined) headers.set("content-type", "application/json");
 
 	return app.handle(new Request(`http://localhost/v1${path}`, { method, headers, body: body === undefined ? null : JSON.stringify(body) }));
@@ -1670,7 +1672,11 @@ test("the 1.6 backup upload reaches the merged backups route as multipart", asyn
 	form.set("file", new File(["sqlite"], "server.sqlite"));
 
 	const response = await app.handle(
-		new Request("http://localhost/v1/admin/database/backups/upload", { method: "POST", headers: { cookie }, body: form }),
+		new Request("http://localhost/v1/admin/database/backups/upload", {
+			method: "POST",
+			headers: { cookie, origin: "http://localhost" },
+			body: form,
+		}),
 	);
 
 	expect(response.status).toBe(403);

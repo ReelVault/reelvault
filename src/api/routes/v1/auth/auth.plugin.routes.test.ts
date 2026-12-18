@@ -4,6 +4,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.mi
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { authPluginService } from "@/services/auth/plugin-auth/plugin-auth.service";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { PLUGIN_AUTH_FLOW_COOKIE, pluginAuthFlowSignature } from "@/utils/http/plugin-auth-flow.utils";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { authRoutes } from "./auth.routes";
 
@@ -173,7 +174,11 @@ test("begin returns the plugin challenge without leaking a session", async () =>
 
 	expect(response.status).toBe(200);
 	expect(payload).toEqual({ type: "redirect", url: "https://idp.example.com/authorize", state: "host-state" });
-	expect(response.headers.get("set-cookie")).toBeNull();
+	const cookie = response.headers.get("set-cookie");
+	expect(cookie).toContain(`${PLUGIN_AUTH_FLOW_COOKIE}=${pluginAuthFlowSignature("oidc", "host-state")}`);
+	expect(cookie).toContain("HttpOnly");
+	expect(cookie).toContain("SameSite=Lax");
+	expect(cookie).toContain("Path=/v1/auth/providers");
 });
 
 test("complete returns only the host-issued login response", async () => {

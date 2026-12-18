@@ -37,6 +37,7 @@ afterAll(() => clearRateLimitBuckets());
 async function signedRequest(path: string, init: RequestInit = {}): Promise<Response> {
 	const headers = new Headers(init.headers);
 	headers.set("cookie", SESSION_COOKIE);
+	if (!headers.has("origin")) headers.set("origin", "http://localhost");
 
 	return await app.handle(new Request(`http://localhost${path}`, { ...init, headers }));
 }

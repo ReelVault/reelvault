@@ -1,15 +1,16 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
+import { join } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import { parseOriginUrl } from "./http.utils";
+import { isUsableOriginEntry } from "./origin-entry.utils";
 import {
 	clearRequestOriginMemo,
 	getTrustedOriginPatterns,
 	isLocalNetworkHost,
 	isOriginAllowed,
 	isRequestOriginAllowed,
-	isUsableOriginEntry,
 	isWebSocketOriginAllowed,
 	resolvePublicOrigin,
 	wildcardPatternToRegex,
@@ -50,6 +51,13 @@ describe("isUsableOriginEntry", () => {
 		expect(isUsableOriginEntry("http://")).toBe(false);
 		expect(isUsableOriginEntry("http://exa mple.com")).toBe(false);
 	});
+
+	it("rejects a bare wildcard host that names no host label", () => {
+		expect(isUsableOriginEntry("*")).toBe(false);
+		expect(isUsableOriginEntry("http://*")).toBe(false);
+		expect(isUsableOriginEntry("https://*:*")).toBe(false);
+		expect(isUsableOriginEntry("*://*")).toBe(false);
+	});
 });
 
 describe("getTrustedOriginPatterns", () => {
@@ -59,14 +67,17 @@ describe("getTrustedOriginPatterns", () => {
 			"tauri://localhost",
 			"http://tauri.localhost",
 			"capacitor://localhost",
-			"https://*.reelvault.mobile",
+			"https://pl.reelvault.mobile",
 			"http://localhost:*",
 			"https://localhost:*",
 			"http://127.0.0.1:*",
 			"https://127.0.0.1:*",
+			"http://[::1]:*",
+			"https://[::1]:*",
 			"http://10.*:*",
 			"https://10.*:*",
 			...Array.from({ length: 16 }, (_, index) => `http://172.${16 + index}.*:*`),
+			...Array.from({ length: 16 }, (_, index) => `https://172.${16 + index}.*:*`),
 			"http://192.168.*:*",
 			"https://192.168.*:*",
 			"http://*.lan:*",
@@ -92,6 +103,28 @@ describe("getTrustedOriginPatterns", () => {
 
 		systemSettingsStore.clearRuntimeValues();
 		expect(getTrustedOriginPatterns()).not.toContain("https://bench.example");
+	});
+});
+
+describe("APP_ALLOWED_ORIGINS seeding", () => {
+	it("seeds the allowed-origin default and a stored override removes the env entry", () => {
+		const script = `const { systemSettingsStore } = await import("./src/config/system-settings.store.ts");
+const { isOriginAllowed } = await import("./src/utils/http/origin-trust.utils.ts");
+const initial = isOriginAllowed("https://env-seed.example");
+systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["https://ui.example"]);
+console.log(JSON.stringify({ initial, after: isOriginAllowed("https://env-seed.example"), ui: isOriginAllowed("https://ui.example") }));`;
+		const result = Bun.spawnSync([process.execPath, "--no-env-file", "-e", script], {
+			cwd: join(import.meta.dir, "../../.."),
+			env: {
+				...Bun.env,
+				NODE_ENV: "test",
+				APP_ALLOWED_ORIGINS: "https://env-seed.example",
+				BETTER_AUTH_SECRET: "test-secret-with-at-least-32-characters",
+			},
+		});
+
+		expect(result.exitCode).toBe(0);
+		expect(JSON.parse(result.stdout.toString())).toEqual({ initial: true, after: false, ui: true });
 	});
 });
 
@@ -161,6 +194,15 @@ describe("wildcardPatternToRegex", () => {
 		expect(regex.test("http://nas.lan:3000")).toBe(true);
 		expect(regex.test("https://nas.lan:3000")).toBe(true);
 		expect(regex.test("http://nas.lan:3001")).toBe(false);
+	});
+
+	it("never matches a bare wildcard host, including numeric literal origins", () => {
+		for (const pattern of ["*", "http://*", "https://*:*", "*://*"]) {
+			const regex = wildcardPatternToRegex(pattern);
+			expect(regex.test("http://8.8.8.8")).toBe(false);
+			expect(regex.test("https://8.8.8.8:3000")).toBe(false);
+			expect(regex.test("https://evil.example")).toBe(false);
+		}
 	});
 
 	it("matches a path wildcard literally after the host", () => {
@@ -255,13 +297,6 @@ describe("isOriginAllowed", () => {
 		expect(isOriginAllowed("http://tauri.localhost")).toBe(true);
 	});
 
-	it("allows Capacitor shell origins (Android appId host, iOS capacitor scheme)", () => {
-		expect(isOriginAllowed("https://pl.reelvault.mobile")).toBe(true);
-		expect(isOriginAllowed("capacitor://localhost")).toBe(true);
-		// A foreign https origin is NOT covered by the appId-host rule.
-		expect(isOriginAllowed("https://evil.reelvault.mobile.example.com")).toBe(false);
-	});
-
 	it("allows origins matching explicit rules", () => {
 		expect(isOriginAllowed("http://my-node.ts:3000", ["http://*.ts:*"])).toBe(true);
 		expect(isOriginAllowed("https://mojadomena.pl", ["https://mojadomena.pl"])).toBe(true);
@@ -278,6 +313,25 @@ describe("isOriginAllowed", () => {
 		expect(isOriginAllowed("http://untrusted-public-ip.com:3000")).toBe(false);
 		expect(isOriginAllowed(null)).toBe(false);
 		expect(isOriginAllowed("")).toBe(false);
+	});
+});
+
+describe("native shell and bare wildcard origin rules", () => {
+	it("allows only the exact native shell origins", () => {
+		expect(isOriginAllowed("https://pl.reelvault.mobile")).toBe(true);
+		expect(isOriginAllowed("capacitor://localhost")).toBe(true);
+		expect(isOriginAllowed("tauri://localhost")).toBe(true);
+		expect(isOriginAllowed("https://evil.reelvault.mobile")).toBe(false);
+		expect(isOriginAllowed("https://evil.reelvault.mobile.example.com")).toBe(false);
+		expect(isOriginAllowed("capacitor://evil.example")).toBe(false);
+		// Loopback over https is still trusted by the loopback rule, not the native rule.
+		expect(isOriginAllowed("https://localhost:8443")).toBe(true);
+	});
+
+	it("refuses a bare wildcard allowed origin even for a numeric literal origin", () => {
+		expect(isOriginAllowed("https://evil.example", ["*"])).toBe(false);
+		expect(isOriginAllowed("http://8.8.8.8", ["*"])).toBe(false);
+		expect(isOriginAllowed("http://8.8.8.8", ["http://*"])).toBe(false);
 	});
 });
 

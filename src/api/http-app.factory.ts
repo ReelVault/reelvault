@@ -8,6 +8,7 @@ import { cookieSchemeMiddleware } from "@/api/middleware/http/cookie-scheme.midd
 import { corsCredentialsMiddleware } from "@/api/middleware/http/cors-credentials.middleware";
 import { hostAllowListMiddleware } from "@/api/middleware/http/host-allow-list.middleware";
 import { openapiMiddleware, primeOpenApiSpec } from "@/api/middleware/http/openapi.middleware";
+import { pluginUiCorsMiddleware } from "@/api/middleware/http/plugin-ui-cors.middleware";
 import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
 import { requestBodyLimitMiddleware } from "@/api/middleware/http/request-body-limit.middleware";
 import { requestDedupMiddleware } from "@/api/middleware/http/request-dedup.middleware";
@@ -126,6 +127,7 @@ export function createHttpApp(): HttpApp {
 		// Before CORS, so its preflight answer carries the per-path credentials decision:
 		// trusted origins get them, cast-stream paths (any receiver origin) never do.
 		.use(corsCredentialsMiddleware)
+		.use(pluginUiCorsMiddleware)
 		.use(
 			cors({
 				origin: (request) => isCastStreamPath(getNormalizedPathname(request)) || isRequestOriginAllowed(request),

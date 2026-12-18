@@ -36,7 +36,7 @@ This page covers the one path that keeps a server on a desktop and opens it from
 - IP literals, `localhost` and the host of `APP_PUBLIC_URL` always pass the Host check.
 - `network.allowedHosts` is empty by default, which keeps the check off. Once it lists names, a request under any other host name is refused with status 421 and `network.host_not_allowed`, so add the name you use on the LAN (for example a local DNS name) before relying on it.
 - The web UI served from the same port is same-origin, and same-origin requests on loopback, local-network or configured host names are always accepted.
-- `network.trustLocalNetworks` defaults to `false`. It only governs credentialed cross-origin access from browsers on private addresses and `.lan` or `.local` names. Leave it off unless a separately hosted UI on the LAN needs it.
+- `network.trustLocalNetworks` defaults to `false`. It only governs credentialed cross-origin access from browsers on private addresses and `.lan` or `.local` names. For a separately hosted web UI on the LAN, prefer listing that UI's exact origin in `network.allowedOrigins` (or `APP_ALLOWED_ORIGINS`), for example `http://192.168.1.20:8080`; that grants credentialed access to that one origin. Turn `trustLocalNetworks` on only when every host on the LAN must be trusted.
 
 ## LAN discovery
 

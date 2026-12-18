@@ -46,7 +46,9 @@ function registerPlugin(routes: PluginHttpRoute[]): void {
 }
 
 async function signedInRequest(method: string, path: string): Promise<Response> {
-	return await app.handle(new Request(`http://localhost${path}`, { method, headers: { cookie: SESSION_COOKIE } }));
+	return await app.handle(
+		new Request(`http://localhost${path}`, { method, headers: { cookie: SESSION_COOKIE, origin: "http://localhost" } }),
+	);
 }
 
 afterEach(() => {

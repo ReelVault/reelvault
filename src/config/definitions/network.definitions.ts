@@ -1,11 +1,12 @@
 import { env } from "@/config/env.config";
 import { defineSettings, SystemSettingsCreator } from "@/config/system-settings.utils";
 import { splitCommaList } from "@/utils/array/array.utils";
+import { isUsableOriginEntry } from "@/utils/http/origin-entry.utils";
 
 const creator = SystemSettingsCreator("network");
 
 export const NETWORK_SETTINGS_DEFINITIONS = defineSettings(
-	creator.stringArray("network.allowedOrigins", splitCommaList(env.APP_ALLOWED_ORIGINS)),
+	creator.stringArray("network.allowedOrigins", splitCommaList(env.APP_ALLOWED_ORIGINS), {}, { validateItem: isUsableOriginEntry }),
 
 	// Host names the server answers to, beyond localhost, IP literals and APP_PUBLIC_URL. Empty keeps the Host check off.
 	creator.stringArray("network.allowedHosts", []),
