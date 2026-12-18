@@ -46,6 +46,7 @@ const METRIC_NAMES = [
 	"reelvault_process_resident_memory_bytes",
 	"reelvault_process_heap_used_bytes",
 	"reelvault_process_heap_total_bytes",
+	"reelvault_process_heap_limit_bytes",
 	"reelvault_process_cpu_cores",
 	"reelvault_streams_active",
 	"reelvault_streams_capacity",

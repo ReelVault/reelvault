@@ -17,6 +17,7 @@ function mockSources(): { readCount: () => number } {
 		readOffset: 100,
 		fileId: "1:2:3",
 		carry: "",
+		modifiedAtMs: 0,
 	};
 	let reads = 0;
 	mockModuleWithRealExports("@/services/admin/admin-logs/tail.utils", {

@@ -17,4 +17,6 @@ export interface LogTailEntry {
 	/** Filesystem identity (dev, inode, birth time) so a rename rotation invalidates the cache even when the new file is larger. */
 	fileId: string;
 	carry: string;
+	/** Last modification time of the tailed file: plain-text lines carry no timestamp of their own. */
+	modifiedAtMs: number;
 }

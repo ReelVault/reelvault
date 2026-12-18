@@ -151,6 +151,9 @@
 
 ### Fixes
 
+- **Log lines keep their real timestamp** - plain-text log entries are dated from the log file instead of the moment the viewer reads them.
+- **The metrics endpoint reports the heap limit** - `/metrics` exposes the process heap limit beside the used heap, so heap usage can be alerted on.
+
 - **State-changing requests without an Origin must prove they are not cross-site forms** — an origin-less mutation carrying a cookie or hitting an auth route now needs a non-simple header (such as a JSON content type or `x-client-shell`) or a same-origin/none `Sec-Fetch-Site` marker, while a cross-site marker is refused, so a cross-site form cannot log a browser into an attacker's account. Plugin redirect and device sign-in flows are bound to the browser that started them with a signed, HttpOnly flow cookie.
 - **Origin trust uses exact native shells and one allowed-origin list** — only the exact Tauri, Capacitor and Android shell origins are trusted, a bare `*` origin entry is rejected and never matches numeric hosts, unusable origins are refused when saved instead of silently ignored, `APP_ALLOWED_ORIGINS` seeds the setting without staying trusted after an administrator removes it, and the static Better Auth list covers HTTPS private ranges and IPv6 loopback.
 - **CORS answers and refusals stay origin-correct** — plugin UI asset preflights from an untrusted origin get the same wildcard answer as their GET, host allow-list 421 refusals carry CORS headers for a trusted origin, and concurrent deduplicated requests from different origins no longer share the leader's CORS headers.

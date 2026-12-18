@@ -1,3 +1,4 @@
+import { getHeapStatistics } from "node:v8";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -131,6 +132,8 @@ export const metricsService = {
 			gauge("reelvault_process_resident_memory_bytes", "Resident set size of the server process.", memory.rss),
 			gauge("reelvault_process_heap_used_bytes", "Used V8 heap of the server process.", memory.heapUsed),
 			gauge("reelvault_process_heap_total_bytes", "Total V8 heap of the server process.", memory.heapTotal),
+			// Without the limit, heap_used cannot be turned into a usage alert.
+			gauge("reelvault_process_heap_limit_bytes", "Heap size limit of the server process.", getHeapStatistics().heap_size_limit),
 			gauge("reelvault_process_cpu_cores", "CPU cores available to the server process.", systemResourcesService.detectAvailableCores()),
 			gauge("reelvault_streams_active", "Playback streams attached right now.", activeStreams),
 			gauge("reelvault_streams_capacity", "Configured maximum number of concurrent playback streams.", streamCapacity),

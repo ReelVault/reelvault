@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFile, mkdtemp, rename, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rename, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
@@ -86,6 +86,16 @@ describe("AdminService getLogs tail cache", () => {
 		expect(afterRotation.data).toHaveLength(40);
 		expect(afterRotation.data[0]).toMatchObject({ msg: "rotated-39" });
 		expect(afterRotation.data.at(-1)).toMatchObject({ msg: "rotated-0" });
+	});
+
+	test("dates a plain-text line from the log file instead of the read time", async () => {
+		const writtenAt = new Date("2026-11-02T03:04:05.000Z");
+		await writeFile(logPath, "ffmpeg: a line with no timestamp of its own\n");
+		await utimes(logPath, writtenAt, writtenAt);
+
+		const page = await adminLogsService.getLogs({ fileId: "reelvault.log", limit: 5 });
+
+		expect(page.data[0]).toMatchObject({ msg: "ffmpeg: a line with no timestamp of its own", timestamp: "2026-11-02T03:04:05.000Z" });
 	});
 
 	test("filters by level and search", async () => {
@@ -226,7 +236,7 @@ describe("AdminService getLogs lines parsed per query", () => {
 	test("the cached tail retains raw lines only", async () => {
 		const tail = await readLogTailLines("reelvault.log");
 
-		expect(Object.keys(tail).toSorted()).toEqual(["carry", "fileId", "lines", "readOffset"]);
+		expect(Object.keys(tail).toSorted()).toEqual(["carry", "fileId", "lines", "modifiedAtMs", "readOffset"]);
 		expect(tail.lines).toEqual([
 			'{"level":30,"time":"2026-10-01T10:00:00.000Z","module":"Test","msg":"alpha info"}',
 			'{"level":50,"time":"2026-10-01T10:01:00.000Z","module":"Test","msg":"ERROR Ünïcödé boom"}',
@@ -327,8 +337,8 @@ describe("AdminService getLogs newest-lines walk", () => {
 
 describe("log tail cache weight and budget", () => {
 	test("weighs a tail window by its retained lines plus carry", () => {
-		expect(weighLogTailEntry({ lines: ["abc", "de"], readOffset: 9, fileId: "1:2:3", carry: "x" })).toBe(364);
-		expect(weighLogTailEntry({ lines: [], readOffset: 0, fileId: "", carry: "" })).toBe(256);
+		expect(weighLogTailEntry({ lines: ["abc", "de"], readOffset: 9, fileId: "1:2:3", carry: "x", modifiedAtMs: 0 })).toBe(364);
+		expect(weighLogTailEntry({ lines: [], readOffset: 0, fileId: "", carry: "", modifiedAtMs: 0 })).toBe(256);
 	});
 
 	test("sizes the log-tail byte budget from installed RAM", () => {

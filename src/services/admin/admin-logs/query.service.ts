@@ -63,6 +63,7 @@ function matchWalkedLogLine(
 	line: string,
 	filter: LogWindowFilter,
 	inWindow: boolean,
+	modifiedAtMs: number,
 ): { matched: boolean; entry: AdminLogEntry | undefined } {
 	const obj = parseJsonLogLine(line);
 
@@ -78,7 +79,7 @@ function matchWalkedLogLine(
 	const lineLower = normalizeLower(line);
 	if (!plainLogLineMatches(line, lineLower, filter)) return { matched: false, entry: undefined };
 
-	return { matched: true, entry: inWindow ? buildPlainLogEntry(line, lineLower) : undefined };
+	return { matched: true, entry: inWindow ? buildPlainLogEntry(line, lineLower, modifiedAtMs) : undefined };
 }
 
 /** A caller that already holds the bounded window does not read it a second time. */
@@ -96,7 +97,7 @@ export async function getLogs(query?: AdminLogsQuery, tail?: LogTailEntry): Prom
 	assertDateRange(query?.from, query?.to);
 
 	const fields = parseFields({ fields: query?.fields });
-	const { lines, readOffset } = await resolveTail(query, tail);
+	const { lines, readOffset, modifiedAtMs } = await resolveTail(query, tail);
 	const maxLines = Math.min(lines.length, LOG_MAX_PARSED_LINES);
 	const parsedEntries: AdminLogEntry[] = [];
 
@@ -117,7 +118,7 @@ export async function getLogs(query?: AdminLogsQuery, tail?: LogTailEntry): Prom
 		if (!line) continue;
 
 		const inWindow = totalMatching >= windowStart && totalMatching < windowEnd;
-		const { matched, entry } = matchWalkedLogLine(line, filter, inWindow);
+		const { matched, entry } = matchWalkedLogLine(line, filter, inWindow, modifiedAtMs);
 		if (!matched) continue;
 
 		if (entry) parsedEntries.push(entry);

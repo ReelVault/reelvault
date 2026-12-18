@@ -92,6 +92,7 @@ async function readLogTailLinesUncoalesced(fileId: string | undefined, filePath:
 				const appended = await bunFile(filePath).slice(cached.readOffset, stats.size).text();
 				appendTailLines(cached, appended);
 				cached.readOffset = stats.size;
+				cached.modifiedAtMs = stats.mtimeMs;
 				logTailCache.set(filePath, cached);
 			}
 
@@ -107,7 +108,7 @@ async function readLogTailLinesUncoalesced(fileId: string | undefined, filePath:
 	} catch (error) {
 		// A log file that does not exist yet (fresh install, after a purge) is an empty log,
 		// not a failure: the dashboard reads logs alongside everything else.
-		if (isMissingFile(error)) return { lines: [], readOffset: 0, fileId: "", carry: "" };
+		if (isMissingFile(error)) return { lines: [], readOffset: 0, fileId: "", carry: "", modifiedAtMs: 0 };
 		if (error instanceof DomainError && error.category === "not_found") throw error;
 
 		adminLogsLog.logger.error("Failed to read log file tail", error, { fileId, filePath });
@@ -154,6 +155,7 @@ async function readLogTailWindow(fileId?: string): Promise<LogTailEntry> {
 		readOffset: stats.size,
 		fileId: logFileIdentity(stats),
 		carry: "",
+		modifiedAtMs: stats.mtimeMs,
 	};
 	appendTailLines(entry, lines.join("\n"));
 	entry.carry = "";

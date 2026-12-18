@@ -1,10 +1,10 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import type { LogMeta } from "@reelvault/sdk/common";
 import { Elysia, status } from "elysia";
 import { currentLogContext, runWithLogContext } from "@/utils/logging/log-context.utils";
 import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
-import { requestLoggerMiddleware, responseStatus } from "./request-logger.middleware";
+import { logRequestFailure, requestLoggerMiddleware, responseStatus } from "./request-logger.middleware";
 
 describe("responseStatus", () => {
 	test("a status(code, body) result is logged with the code it is sent with", () => {
@@ -77,5 +77,45 @@ describe("access log record", () => {
 		const allowedKeys = new Set(["requestId", "path", "method", "durationMs", "status", "code", "clientIp", "userId", "profileId"]);
 		expect(Object.keys(record).filter((key) => !allowedKeys.has(key))).toEqual([]);
 		expect(JSON.stringify(record)).not.toContain("top-secret");
+	});
+
+	test("redacts a cast link from the logged path", async () => {
+		setLogLevel("info");
+		const app = new Elysia().use(requestLoggerMiddleware).get("/playback-sessions/:sessionId/cast/:link", () => "ok");
+
+		const response = await app.handle(new Request("http://localhost/playback-sessions/session-1/cast/secret-link-value"));
+
+		expect(response.status).toBe(200);
+		const record = accessRecords.at(-1) ?? {};
+		expect(record.path).toBe("/playback-sessions/session-1/cast/:link");
+		expect(JSON.stringify(accessRecords)).not.toContain("secret-link-value");
+	});
+
+	test("logs a client failure with its status, code and request id", () => {
+		setLogLevel("info");
+		const chunks: string[] = [];
+		const stdout = spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+			chunks.push(chunk.toString());
+
+			return true;
+		});
+		try {
+			logRequestFailure(
+				{ request: new Request("http://localhost/v1/missing"), set: {}, requestId: "req-failure-1", requestPath: "/v1/missing" },
+				{ status: 404, code: "not_found" },
+			);
+		} finally {
+			stdout.mockRestore();
+		}
+
+		const record = JSON.parse(chunks.join("").trim());
+		expect(record).toMatchObject({
+			level: 40,
+			requestId: "req-failure-1",
+			path: "/v1/missing",
+			method: "GET",
+			status: 404,
+			code: "not_found",
+		});
 	});
 });

@@ -102,8 +102,8 @@ export function plainLogLineMatches(line: string, lineLower: string, filter: Log
 	return passesLogFilters(classifyPlainLogLevel(line, lineLower), lineLower, filter, PLAIN_LOG_SCOPE);
 }
 
-export function buildPlainLogEntry(line: string, lineLower: string): AdminLogEntry {
-	return { msg: line, levelName: classifyPlainLogLevel(line, lineLower), timestamp: new Date().toISOString() };
+export function buildPlainLogEntry(line: string, lineLower: string, modifiedAtMs: number): AdminLogEntry {
+	return { msg: line, levelName: classifyPlainLogLevel(line, lineLower), timestamp: new Date(modifiedAtMs).toISOString() };
 }
 
 /** Parses a `from`/`to` bound; an unparsable value leaves that side open. */
