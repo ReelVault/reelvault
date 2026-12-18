@@ -48,6 +48,7 @@ interface PipelineConfig {
 	downloadError?: Error | undefined;
 	writeSucceeds?: boolean | undefined;
 	sourceSize?: number | undefined;
+	sourceIsFile?: boolean | undefined;
 }
 
 interface PipelineSpies {
@@ -92,7 +93,7 @@ function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadP
 
 			return Promise.resolve({ format: config.metadataFormat ?? "png" });
 		},
-		getFileStats: async () => ({ size: config.sourceSize ?? 1024 }),
+		getFileStats: async () => ({ size: config.sourceSize ?? 1024, isFile: () => config.sourceIsFile ?? true }),
 		optimizeImageWithInfo: (input: string) => {
 			spies.optimizedInputs.push(input);
 
@@ -309,6 +310,18 @@ describe("ImageDownloadPipeline local artwork", () => {
 		await expect(pipeline.prepareLocalArtwork("/media/Movie/folder.jpg", TARGET, "poster", "poster")).rejects.toMatchObject({
 			category: "validation",
 			code: "images.local_source_too_large",
+		});
+		expect(spies.metadataPaths).toEqual([]);
+		expect(spies.optimizedInputs).toEqual([]);
+		expect(spies.deleted).toEqual([]);
+	});
+
+	test("prepareLocalArtwork refuses a local source that is not a regular file before opening it", async () => {
+		const { pipeline, spies } = createPipeline({ sourceIsFile: false });
+
+		await expect(pipeline.prepareLocalArtwork("/media/Movie/folder.jpg", TARGET, "poster", "poster")).rejects.toMatchObject({
+			category: "validation",
+			code: "images.local_source_missing",
 		});
 		expect(spies.metadataPaths).toEqual([]);
 		expect(spies.optimizedInputs).toEqual([]);

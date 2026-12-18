@@ -14,7 +14,7 @@ import {
 	FRAME_BATCH_SIZE,
 } from "@/integrations/ffmpeg/output/ffmpeg.frame-extract";
 import { isStorageBudgetError, resolveCoreArtifactsBudgetBytes } from "@/modules/artifacts/artifacts-budget.utils";
-import { isCoreTrickplayArtifact, TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
+import { listCoreTrickplayArtifacts, TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import { StorageBudgetTracker } from "@/modules/trickplay/trickplay-budget.tracker";
 import { resolveTrickplayLayout, type TrickplayLayout, writeFillerFrames } from "@/modules/trickplay/trickplay-layout.utils";
 import { scaleTrickplayConcurrency } from "@/modules/trickplay/trickplay-limits.utils";
@@ -28,6 +28,7 @@ import { buildTrickplayCues, buildTrickplayVtt } from "@/modules/trickplay/trick
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { writeCoreArtifact } from "@/services/artifacts/core-artifacts.writer";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
+import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
 import { adoptTrickplayPreviews, writeTrickplayManifest } from "@/services/trickplay/trickplay-adoption.service";
 import { resolveTrickplayStorageMode } from "@/services/trickplay/trickplay-storage.service";
 import { resourceAllocator } from "@/system/resource-allocator.service";
@@ -156,13 +157,17 @@ export class TrickplayService {
 				code: "media_file_not_found",
 			});
 
+		const filePath = await resolveConfinedLibraryFilePath(source.filePath);
+		if (!filePath)
+			throw new DomainError("not_found", `Media file '${mediaFileId}' is outside its library roots`, { code: "media_file.missing" });
+
 		// A file whose storage just failed repeatedly is skipped until the health
 		// cooldown passes — spawning another ffmpeg for it only repeats the hang.
-		if (storageHealthService.isFileBlocked(source.filePath)) {
+		if (storageHealthService.isFileBlocked(filePath)) {
 			this.logger.warn("Trickplay skipped: storage marked degraded", {
 				mediaFileId,
-				filePath: source.filePath,
-				root: storageHealthService.getRootForPath(source.filePath),
+				filePath,
+				root: storageHealthService.getRootForPath(filePath),
 			});
 
 			return { mediaFileId, frames: 0, sprites: 0, skipped: "storage-degraded" };
@@ -171,16 +176,16 @@ export class TrickplayService {
 		const durationSeconds = source.duration ?? 0;
 		if (durationSeconds <= 0) return { mediaFileId, frames: 0, sprites: 0, skipped: "no-duration" };
 
-		const pathKey = computeTrickplayPathKey(source.filePath);
+		const pathKey = computeTrickplayPathKey(filePath);
 		// awaits: sequential — the storage mode is resolved before the previous generation is read
-		const storageMode = await resolveTrickplayStorageMode(source.libraryId, source.filePath);
+		const storageMode = await resolveTrickplayStorageMode(source.libraryId, filePath);
 		const previousArtifacts = await listCoreTrickplayArtifacts(mediaFileId);
 		// Only a database with no rows for this file adopts previews. An existing
 		// generation is still regenerated on demand (admin regenerate, file change).
 		if (previousArtifacts.length === 0) {
 			const reused = await adoptTrickplayPreviews({
 				mediaFileId,
-				filePath: source.filePath,
+				filePath,
 				size: source.size ?? null,
 				mtimeMs: source.sourceMtimeMs ?? null,
 				pathKey,
@@ -191,7 +196,7 @@ export class TrickplayService {
 		const previousArtifactBytes = await mediaArtifactsService.getStoredBytesByIds(mediaFileId, previousArtifactIds);
 		// Stop before touching the previous generation when even dropping this
 		// file's own artifacts would not bring core storage back under budget.
-		const budgetPath = resolveArtifactPath(createTrickplayStorageKey(storageMode, source.filePath, pathKey, "budget-check"));
+		const budgetPath = resolveArtifactPath(createTrickplayStorageKey(storageMode, filePath, pathKey, "budget-check"));
 		if (await this.exceedsArtifactBudget(previousArtifactBytes, budgetPath)) {
 			return { mediaFileId, frames: 0, sprites: 0, skipped: "storage-budget" };
 		}
@@ -220,7 +225,7 @@ export class TrickplayService {
 
 		const job: TrickplayJob = {
 			mediaFileId,
-			filePath: source.filePath,
+			filePath,
 			pathKey,
 			storageMode,
 			sourceSize: source.size ?? null,
@@ -654,13 +659,6 @@ export class TrickplayService {
 
 		return result;
 	}
-}
-
-/** The core trickplay artifacts a media file currently has, whichever generation wrote them. */
-async function listCoreTrickplayArtifacts(mediaFileId: string) {
-	const artifacts = await mediaArtifactsService.list(mediaFileId);
-
-	return artifacts.filter((artifact) => isCoreTrickplayArtifact(artifact));
 }
 
 export const trickplayService = new TrickplayService();

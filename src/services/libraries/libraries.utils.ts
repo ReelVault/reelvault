@@ -1,12 +1,35 @@
+import { resolve } from "node:path";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { statWithTimeout } from "@/utils/filesystem/file.utils";
+import { isSubpath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { LANGUAGE_TAG_PATTERN } from "@/utils/text/language.utils";
 import { LIBRARY_ICON_MAX_LENGTH, LUCIDE_ICON_PATTERN } from "./library-icon.utils";
 
 /** The path of every active library folder: the roots a plugin analysis may read its inputs from. */
 export async function activeLibraryRootPaths(): Promise<string[]> {
 	return (await librariesRepository.findActiveLibraryPaths()).map((libraryPath) => libraryPath.path);
+}
+
+/**
+ * Resolves a stored media path against the active library roots, following
+ * symlinks so a file swapped after scanning cannot point outside its library.
+ * Returns the confined real path, or undefined when the path lexically escapes
+ * every active root or resolves outside them. A missing file inside a root
+ * keeps its lexical path so callers report their normal not-found error.
+ */
+export async function resolveConfinedLibraryFilePath(filePath: string): Promise<string | undefined> {
+	const roots = (await activeLibraryRootPaths()).map((root) => resolve(root));
+	if (roots.length === 0) return undefined;
+
+	const candidate = resolve(filePath);
+	if (!roots.some((root) => isSubpath(candidate, root))) return undefined;
+
+	const confined = await resolveConfinedRealPath(candidate, roots, { freshRoots: true });
+	if (confined.status === "confined") return confined.path;
+	if (confined.status === "escaped") return undefined;
+
+	return candidate;
 }
 
 /** Cached routes a library mutation can stale: the list itself and the catalog filter options it feeds. */

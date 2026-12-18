@@ -117,6 +117,7 @@ function createService(
 		softwareTranscodeLimitReached?: boolean;
 		blockPlayback?: boolean;
 		sessionStartedSubscribers?: boolean;
+		rejectInputPath?: boolean;
 	} = {},
 ) {
 	const calls = {
@@ -191,12 +192,28 @@ function createService(
 			? () => Promise.reject(new Error("plugin authorization must not run for a blocked profile"))
 			: (authorization) => pluginPlaybackBus.authorize(authorization),
 		resolvePolicy: async () => ({ ...unrestrictedPolicy(), blockPlayback: options.blockPlayback === true }),
+		resolveInputPath: (filePath) => Promise.resolve(options.rejectInputPath ? undefined : filePath),
 	};
 
 	return { service: new SessionLifecycleService(dependencies), calls };
 }
 
 const body: CreatePlaybackSession = { mediaFileId: "file-1" };
+
+describe("session lifecycle media path confinement", () => {
+	test("refuses to start a stream when the stored media path escapes its active library", async () => {
+		await seedViewer();
+		const mediaFileId = await seedMovieFile();
+		const { service, calls } = createService({ rejectInputPath: true });
+
+		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-escape", { userId: "user-1" })).rejects.toMatchObject({
+			category: "not_found",
+			code: "media_file.missing",
+		});
+		expect(calls.registered).toEqual([]);
+		expect(calls.published).toEqual([]);
+	});
+});
 
 describe("session lifecycle service", () => {
 	test("creates a session: reserves, prepares, enqueues and publishes", async () => {

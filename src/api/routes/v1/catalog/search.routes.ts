@@ -22,7 +22,7 @@ export const searchRoutes = new Elysia({ prefix: "/search", tags: ["Search"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
-	.guard({ auth: true })
+	.guard({ auth: true, profileUnlessOpenAccount: true })
 	.get("/", async ({ query, profile }) => await searchUniversal(query, profile?.id), {
 		rateLimit: routeLimit("universal-search", 120),
 		query: UniversalSearchQuerySchema,

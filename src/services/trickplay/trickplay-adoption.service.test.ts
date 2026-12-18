@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import {
@@ -48,6 +49,13 @@ beforeEach(async () => {
 	mtimeMs = stats.mtimeMs;
 	pathKey = computeTrickplayPathKey(mediaFilePath);
 	mediaFileId = await insertMovieMediaFile(db.client(), mediaFilePath, "trickplay-adoption");
+	const [mediaFile] = await db
+		.client()
+		.select({ libraryId: schema.mediaFiles.libraryId })
+		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.id, mediaFileId));
+	if (!mediaFile) throw new Error("Expected a media file row");
+	await db.client().insert(schema.libraryPaths).values({ libraryId: mediaFile.libraryId, stableKey: "adoption-root", path: libraryRoot });
 	manifestDirectory = resolveTrickplayDirectory("sidecar", mediaFilePath, pathKey);
 	await mkdir(manifestDirectory, { recursive: true });
 });

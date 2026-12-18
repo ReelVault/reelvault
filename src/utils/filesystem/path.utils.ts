@@ -6,8 +6,8 @@ import { revisionMemo } from "@/config/settings-revision.cache";
 // The settings store clones array values on every read, so the extension list
 // identity never matches. Key the Set off the store revision instead.
 const supportedVideoExtensions = revisionMemo(() => new Set(serverConfig.media.supportedVideoExtensions));
-const BACKSLASH_REGEX = /\\+/g;
 const MULTI_SLASH_REGEX = /\/+/g;
+const WINDOWS_SEPARATOR_REGEX = /[\\/]+/g;
 
 export function getFileNameWithoutExt(path: string): string {
 	const base = basename(path);
@@ -26,10 +26,17 @@ export function isVideoFile(path: string): boolean {
 
 export function normalizePath(path: string): string {
 	// Most catalog paths are already forward-slashed with single separators; the
-	// native searches decide (any backslash, or two consecutive slashes), and
-	// only a path that needs rewriting pays for the regex passes.
-	if (path.includes("\\") || path.includes("//")) {
-		return path.replaceAll(BACKSLASH_REGEX, "/").replaceAll(MULTI_SLASH_REGEX, "/");
+	// native searches decide (any backslash on Windows, any repeated slash), and
+	// only a path that needs rewriting pays for the regex passes. A backslash is
+	// an ordinary character in a POSIX file name, never a separator.
+	if (sep === "\\") {
+		if (path.includes("\\")) return path.replaceAll(WINDOWS_SEPARATOR_REGEX, "/");
+		if (path.includes("//")) return path.replaceAll(MULTI_SLASH_REGEX, "/");
+
+		return path;
+	}
+	if (path.includes("//")) {
+		return path.replaceAll(MULTI_SLASH_REGEX, "/");
 	}
 
 	return path;

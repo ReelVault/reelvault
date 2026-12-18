@@ -94,6 +94,25 @@ describe("StaleArtifactCleaner subtitle files", () => {
 		expect(await Bun.file(pathKeyedFile).exists()).toBeFalse();
 	});
 
+	test("deletes an external sidecar subtitle beside a removed video inside an active library", async () => {
+		const client = db.client();
+		const mediaDir = join(workDir, "library");
+		await mkdir(mediaDir);
+		const mediaPath = join(mediaDir, "gone.mkv");
+		const sidecarPath = join(mediaDir, "gone.en.srt");
+		await writeFile(sidecarPath, "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
+		const removedId = await insertMovieMediaFile(client, mediaPath, "movie-sidecar");
+		const libraryId = await libraryIdOf(client, removedId);
+		await client.insert(schema.libraryPaths).values({ libraryId, stableKey: "sidecar-test-root", path: mediaDir });
+		await client
+			.insert(schema.subtitles)
+			.values({ id: "sub-sidecar", mediaFileId: removedId, language: "en", format: "srt", type: "external", filePath: sidecarPath });
+
+		await createCleaner(() => Promise.resolve()).cleanup(libraryId, [mediaPath]);
+
+		expect(await Bun.file(sidecarPath).exists()).toBeFalse();
+	});
+
 	test("never deletes subtitle files stored outside the subtitles root", async () => {
 		const client = db.client();
 		const removedId = await insertMovieMediaFile(client, "/media/gone.mkv", "movie-gone");

@@ -2,7 +2,7 @@ import type { PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
-import { needsAudioStartOffset, probeAudioStartOffsets } from "@/modules/streaming/decisions/audio-start-offset.resolver";
+import { withAudioStartOffsets } from "@/modules/streaming/decisions/audio-start-offset.resolver";
 import type { HdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
 import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
 import { resolveSegmentModes, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
@@ -19,10 +19,10 @@ import type {
 	StreamingSession,
 	TerminatedSessionEntry,
 } from "@/modules/streaming/streaming.types";
-import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
 import { episodeQueueService, type SessionQueue } from "@/services/playback/queue/episode-queue.service";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
@@ -89,6 +89,7 @@ export interface ServiceDependencies {
 	assertEnvironment: typeof assertFFMpegAvailable;
 	authorizePlayback: typeof pluginPlaybackBus.authorize;
 	resolvePolicy: typeof resolveProfilePolicy;
+	resolveInputPath: (filePath: string) => Promise<string | undefined>;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -99,6 +100,7 @@ const defaultDependencies: ServiceDependencies = {
 	assertEnvironment: assertFFMpegAvailable,
 	authorizePlayback: (context) => pluginPlaybackBus.authorize(context),
 	resolvePolicy: (profileId) => resolveProfilePolicy(profileId),
+	resolveInputPath: (filePath) => resolveConfinedLibraryFilePath(filePath),
 };
 
 export class SessionLifecycleService {
@@ -458,6 +460,10 @@ export class SessionLifecycleService {
 		const selection = subtitleFields(subtitle, playbackPreferences);
 		const signature = switchSignature(decision, audioStream?.index, subtitle?.id);
 		const { userId, authSessionId, apiKeyId } = caller ?? {};
+		const inputPath = await this.dependencies.resolveInputPath(file.filePath);
+		if (!inputPath) {
+			throw new DomainError("not_found", `Media file is not inside an active library: ${file.id}`, { code: "media_file.missing" });
+		}
 		// awaits: sequential — the queue is resolved from the reserved session's title before any stream side effect
 		await this.reserveSlot(sessionId, profileId, file.id, userId, preserveSessionId);
 		const queue = await episodeQueueService.getSessionQueue(file.metadataId, file.episodeId, profileId);
@@ -468,7 +474,7 @@ export class SessionLifecycleService {
 				mediaFileId: file.id,
 				profileId,
 				decision,
-				inputPath: file.filePath,
+				inputPath,
 				durationMs: isNullish(file.duration) ? null : file.duration * 1000,
 			});
 			// A switch rebuilds the decision from the original client capabilities;
@@ -490,7 +496,7 @@ export class SessionLifecycleService {
 				{
 					sessionId,
 					mediaFileId: file.id,
-					filePath: file.filePath,
+					filePath: inputPath,
 					decision,
 					...(startTime > 0 ? { startTime } : {}),
 					...(preserveSessionId ? { excludeSessionId: preserveSessionId } : {}),
@@ -586,28 +592,6 @@ export class SessionLifecycleService {
 			}),
 		};
 	}
-}
-
-/** Adds each AC3-family track's start offset, which decides whether it can be remuxed; other files are not probed. */
-async function withAudioStartOffsets<T extends { index: number; codecName: string }>(
-	file: { filePath: string; videoStreams: ReadonlyArray<{ index: number; isDefault: boolean }> },
-	audioStreams: readonly T[],
-): Promise<Array<T & { startOffsetSeconds?: number }>> {
-	const needy = audioStreams.filter((stream) => needsAudioStartOffset([stream.codecName]));
-	const video = selectDefaultOrFirstStream(file.videoStreams);
-	if (needy.length === 0 || !video) return [...audioStreams];
-
-	const offsets = await probeAudioStartOffsets(
-		file.filePath,
-		video.index,
-		needy.map((stream) => stream.index),
-	);
-
-	return audioStreams.map((stream) => {
-		const offset = offsets.get(stream.index);
-
-		return offset === undefined ? stream : { ...stream, startOffsetSeconds: offset };
-	});
 }
 
 export const sessionLifecycleService = new SessionLifecycleService();

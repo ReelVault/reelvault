@@ -11,11 +11,13 @@ import { hasSidecarCachedSubtitleVtt, scanSubtitleVttArtifacts } from "@/modules
 import { findSubtitleSidecarDirectories } from "@/modules/subtitles/files/subtitle-cache-cleanup.service";
 import { createSubtitleVttLocationResolver } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
+import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 import { workerService } from "@/workers/worker.service";
 
 const defaultDependencies: SubtitlePreExtractionDependencies = {
 	findCandidates: async (limit, offset) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
+	resolveMediaFilePath: (mediaFilePath) => resolveConfinedLibraryFilePath(mediaFilePath),
 	scanCachedVtt: async () => {
 		// Capped at the pass budget: reaching it skips the pass, so stat-ing
 		// the remaining roots would only price a scan nobody reads.

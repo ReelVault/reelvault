@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { deleteDownloadOutput, deleteDownloadOutputIfUnreferenced } from "./download-files.utils";
+import { deleteDownloadOutput, deleteDownloadOutputIfUnreferenced, downloadFilePath, resolveDownloadFile } from "./download-files.utils";
 import { downloadDirectoryForPath } from "./download-storage.utils";
 
 const db = useTestDatabase();
@@ -138,6 +139,27 @@ describe("deleteDownloadOutput", () => {
 		expect(existsSync(path)).toBe(false);
 		expect(existsSync(artifactDirectory())).toBe(false);
 		expect(existsSync(byPathRoot())).toBe(true);
+	});
+
+	test("refuses to unlink a path outside the downloads directory", async () => {
+		const outside = join(serverConfig.paths.downloads, "..", `outside-${process.pid}.txt`);
+		writeFileSync(outside, "keep");
+
+		try {
+			await expect(deleteDownloadOutput(outside)).rejects.toMatchObject({ code: "validation.invalid_request" });
+			expect(readFileSync(outside, "utf8")).toBe("keep");
+		} finally {
+			rmSync(outside, { force: true });
+		}
+	});
+
+	test("refuses a stored download name that escapes the downloads directory", async () => {
+		await insertDownload("dl-escape", "completed");
+		await db.client().update(schema.downloads).set({ fileName: "../../outside.mp4" }).where(eq(schema.downloads.id, "dl-escape"));
+		const [row] = await db.client().select().from(schema.downloads).where(eq(schema.downloads.id, "dl-escape"));
+
+		expect(await resolveDownloadFile(row)).toBeNull();
+		expect(() => downloadFilePath("../escape", FINAL_NAME)).toThrow(expect.objectContaining({ code: "validation.invalid_request" }));
 	});
 });
 

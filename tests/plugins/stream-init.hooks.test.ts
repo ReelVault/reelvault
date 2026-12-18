@@ -113,6 +113,7 @@ function createService(liveMediaFileId?: string) {
 		assertEnvironment: () => "/usr/bin/ffmpeg",
 		authorizePlayback: () => Promise.resolve(),
 		resolvePolicy: async () => unrestrictedPolicy(),
+		resolveInputPath: (filePath) => Promise.resolve(filePath),
 	});
 
 	return { service, calls };

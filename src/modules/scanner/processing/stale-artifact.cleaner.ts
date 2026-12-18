@@ -1,3 +1,4 @@
+import { dirname, resolve } from "node:path";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -5,6 +6,7 @@ import { deleteSubtitleVttArtifacts } from "@/modules/subtitles/files/subtitle-f
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { type LibraryPathCleanupItem, mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
+import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
@@ -113,8 +115,14 @@ export class StaleArtifactCleaner {
 		);
 		let allRemoved = removedStorage.every(Boolean);
 
+		const sidecarRoot = item.cleanup.subtitleFilePaths.length > 0 ? dirname(resolve(item.filePath)) : undefined;
+		const sidecarAllowed = sidecarRoot !== undefined && (await resolveConfinedLibraryFilePath(item.filePath)) !== undefined;
 		for (const filePath of item.cleanup.subtitleFilePaths) {
-			if (filePath && isSubpath(filePath, subtitlesRoot) && !(await this.removeSubtitleFile(filePath))) allRemoved = false;
+			if (!filePath) continue;
+			const resolvedPath = resolve(filePath);
+			const allowed =
+				isSubpath(resolvedPath, subtitlesRoot) || (sidecarRoot !== undefined && sidecarAllowed && isSubpath(resolvedPath, sidecarRoot));
+			if (allowed && !(await this.removeSubtitleFile(resolvedPath))) allRemoved = false;
 		}
 
 		const mediaPathBySubtitleId = new Map(

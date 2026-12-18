@@ -1,5 +1,7 @@
+import { dirname, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
 import { isSubpath } from "@/utils/filesystem/path.utils";
@@ -15,12 +17,14 @@ interface ServiceDependencies {
 	deleteFile: (path: string) => Promise<boolean>;
 	getIoConcurrency: () => number;
 	subtitlesPath: () => string;
+	isAllowedLibraryPath: (path: string) => Promise<boolean>;
 }
 
 const defaultDependencies: ServiceDependencies = {
 	deleteFile: (path) => deleteFile(path),
 	getIoConcurrency: () => systemResourcesService.getIoConcurrency(),
 	subtitlesPath: () => serverConfig.paths.subtitles,
+	isAllowedLibraryPath: async (path) => (await resolveConfinedLibraryFilePath(path)) !== undefined,
 };
 
 interface SubtitleVttDeleteParams {
@@ -79,8 +83,19 @@ export class SubtitleFileCleaner {
 	async deleteArtifacts(subtitleId: string, subtitle: SubtitleRowReference, mediaFilePath?: string | null): Promise<void> {
 		const subtitlesPath = this.dependencies.subtitlesPath();
 		const paths = confinedVttPaths(subtitlesPath, mediaFilePath, subtitleId);
-		if (subtitle.type === "external" && subtitle.filePath && isSubpath(subtitle.filePath, subtitlesPath)) {
-			paths.push(subtitle.filePath);
+		if (subtitle.type === "external" && subtitle.filePath) {
+			const sourcePath = resolve(subtitle.filePath);
+			if (isSubpath(sourcePath, subtitlesPath)) {
+				paths.push(sourcePath);
+			} else if (
+				mediaFilePath &&
+				isSubpath(sourcePath, dirname(resolve(mediaFilePath))) &&
+				// Sidecar subtitles live beside their video; delete them only when
+				// that video belongs to an active library.
+				(await this.dependencies.isAllowedLibraryPath(mediaFilePath))
+			) {
+				paths.push(sourcePath);
+			}
 		}
 		await mapConcurrent(paths, this.dependencies.getIoConcurrency(), async (path) => {
 			await this.dependencies.deleteFile(path);

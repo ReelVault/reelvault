@@ -20,6 +20,7 @@ import { GIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { insertLibraryPaths } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { TrickplayService, trickplayService } from "./trickplay.service";
 import { StorageBudgetTracker } from "./trickplay-budget.tracker";
@@ -74,8 +75,26 @@ afterEach(() => {
 	setSystemTime();
 });
 
+async function ensureLibraryRoot(root: string, mediaFileId: string): Promise<void> {
+	const existing = await db
+		.client()
+		.select({ id: schema.libraryPaths.id })
+		.from(schema.libraryPaths)
+		.where(eq(schema.libraryPaths.path, root));
+	if (existing.length > 0) return;
+
+	const [mediaFile] = await db
+		.client()
+		.select({ libraryId: schema.mediaFiles.libraryId })
+		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.id, mediaFileId));
+	if (!mediaFile) throw new Error("Expected a media file row");
+	await insertLibraryPaths(db.client(), { libraryId: mediaFile.libraryId, stableKey: `test-root-${root}`, path: root });
+}
+
 async function seedMediaFile(name: string, duration: number | null): Promise<string> {
 	const mediaFileId = await insertMovieMediaFile(db.client(), `/media/${name}.mkv`, `metadata-${name}`);
+	await ensureLibraryRoot("/media", mediaFileId);
 	await db.client().update(schema.mediaFiles).set({ duration }).where(eq(schema.mediaFiles.id, mediaFileId));
 
 	return mediaFileId;
@@ -127,6 +146,18 @@ describe("trickplayService.generateForMediaFile cancellation", () => {
 });
 
 describe("trickplayService.generateForMediaFile", () => {
+	test("refuses to generate previews for a media path outside the active library roots", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/etc/passwd", "metadata-outside");
+		await ensureLibraryRoot("/media", mediaFileId);
+		await db.client().update(schema.mediaFiles).set({ duration: DURATION_SECONDS }).where(eq(schema.mediaFiles.id, mediaFileId));
+
+		await expect(trickplayService.generateForMediaFile(mediaFileId)).rejects.toMatchObject({
+			category: "not_found",
+			code: "media_file.missing",
+		});
+		expect(ffmpegCommands).toEqual([]);
+	});
+
 	test("stores sprite sheets and a cue track for the file", async () => {
 		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
 
@@ -304,6 +335,7 @@ describe("trickplayService.generateForMediaFile: storage reuse", () => {
 				.set({ trickplayStorageMode: "sidecar" })
 				.where(eq(schema.libraries.id, row?.libraryId ?? ""));
 			libraryId = row?.libraryId ?? "";
+			await insertLibraryPaths(db.client(), { libraryId, stableKey: `test-root-${libraryRoot}`, path: libraryRoot });
 			librariesRepository.clearStatsCache();
 			expect(await resolveTrickplayStorageMode(libraryId, join(libraryRoot, "movie.mkv"))).toBe("sidecar");
 

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
+import { env } from "@/config/env.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { resolveLibraryLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
@@ -244,6 +245,17 @@ describe("getAllLibraries", () => {
 });
 
 describe("updateLibrary paths", () => {
+	test("refuses the filesystem root or the server data directory as a library root", async () => {
+		await expect(createLibrary({ name: "WholeHost", type: "movies", paths: [{ path: "/" }] })).rejects.toMatchObject({
+			category: "validation",
+			code: "library.path_conflict",
+		});
+		await expect(createLibrary({ name: "ServerData", type: "movies", paths: [{ path: env.ROOT_DIR }] })).rejects.toMatchObject({
+			category: "validation",
+			code: "library.path_conflict",
+		});
+	});
+
 	test("allows renaming while an unchanged root is not mounted, but still checks new roots", async () => {
 		const [library] = await insertLibraries(db.client(), { name: "Unmounted", type: "movies" });
 		if (!library) throw new Error("Expected the library insert to return a row");

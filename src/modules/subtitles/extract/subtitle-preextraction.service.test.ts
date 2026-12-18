@@ -13,6 +13,7 @@ function harness(
 	const extractedIds: string[] = [];
 	const dependencies: SubtitlePreExtractionDependencies = {
 		findCandidates: async () => candidates,
+		resolveMediaFilePath: (mediaFilePath) => Promise.resolve(mediaFilePath),
 		scanCachedVtt: async () => ({ paths: new Set<string>(), bytes: 0 }),
 		vttLocationsFor: () => ({
 			locationsFor: (id) => {
@@ -134,6 +135,32 @@ describe("bounded embedded subtitle pre-extraction", () => {
 
 		await expect(preExtractTextSubtitles(dependencies, controller.signal)).rejects.toMatchObject({ name: "CancellationError" });
 		expect(extractedIds).toEqual([]);
+	});
+});
+
+describe("subtitle pre-extraction library confinement", () => {
+	test("skips a candidate whose media path cannot be confined to an active library", async () => {
+		const resolvedFiles: string[] = [];
+		const { dependencies, extractedIds } = harness([embedded("text-1"), embedded("escaped-1", "subrip", "escaped")], {
+			resolveMediaFilePath: (mediaFilePath) => Promise.resolve(mediaFilePath.includes("escaped") ? undefined : mediaFilePath),
+			vttLocationsFor: (mediaFilePath) => {
+				resolvedFiles.push(mediaFilePath);
+
+				return {
+					locationsFor: (id) => {
+						const location = { path: `${id}.vtt`, root: "" };
+
+						return { locations: [location], sidecar: location };
+					},
+				};
+			},
+		});
+
+		const result = await preExtractTextSubtitles(dependencies);
+
+		expect(extractedIds).toEqual(["text-1"]);
+		expect(resolvedFiles).toEqual(["/media/file-1.mkv"]);
+		expect(result).toEqual({ extracted: 1, skipped: 1 });
 	});
 });
 

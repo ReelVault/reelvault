@@ -34,6 +34,19 @@ describe("systemSettingsService.updateSettings validation", () => {
 		expect(await systemSettingsRepository.list()).toEqual([]);
 		expect(systemSettingsStore.get("auth.enforceTwoFactor")).toBe(false);
 	});
+
+	test("refuses a filesystem root or relative path for a configurable data directory", async () => {
+		await expect(systemSettingsService.updateSettings({ "paths.transcodes": "/" })).rejects.toMatchObject({
+			code: "admin.settings.invalid_value",
+			params: { key: "paths.transcodes" },
+		});
+		await expect(systemSettingsService.updateSettings({ "paths.downloads": "relative/downloads" })).rejects.toMatchObject({
+			code: "admin.settings.invalid_value",
+			params: { key: "paths.downloads" },
+		});
+
+		expect(await systemSettingsRepository.list()).toEqual([]);
+	});
 });
 
 describe("systemSettingsService two-factor mode validation", () => {

@@ -2,6 +2,7 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { file as bunFile } from "bun";
+import { isSafeDataDirectoryPath } from "@/config/definitions/paths.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { mapConcurrent } from "@/utils/async/promise.utils";
@@ -59,7 +60,17 @@ export async function ensureDataDirectories(): Promise<void> {
 		serverConfig.paths.backups,
 	];
 
-	const creationResults = await mapConcurrent(directories, systemResourcesService.getIoConcurrency(), async (dir) => ({
+	const safeDirectories: string[] = [];
+	for (const dir of directories) {
+		// A stored legacy value such as `/` must never become a write or cleanup target.
+		if (!isSafeDataDirectoryPath(dir)) {
+			logger.error("Refusing an unsafe configured data directory", { dir });
+			continue;
+		}
+		safeDirectories.push(dir);
+	}
+
+	const creationResults = await mapConcurrent(safeDirectories, systemResourcesService.getIoConcurrency(), async (dir) => ({
 		dir,
 		created: await createDirectory(dir),
 	}));
@@ -93,6 +104,10 @@ export async function cleanupStartupDirectories({
 
 	for (const targetDir of cleanupTargets) {
 		signal?.throwIfAborted();
+		if (!isSafeDataDirectoryPath(targetDir)) {
+			logger.error("Refusing to clean an unsafe startup directory", { targetDir });
+			continue;
+		}
 		try {
 			if (await directoryExists(targetDir)) {
 				const entries = await readdir(targetDir);

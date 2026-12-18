@@ -11,8 +11,15 @@ const CONTROLLER = new AbortController();
  * The stored external file and the ffmpeg extraction are the process boundaries. Each fake
  * returns a body that names the path it came from, so the assertions read the routing outcome.
  */
-function createResolver(overrides: { externalContent?: SubtitleContent | null; embeddedContent?: SubtitleContent | null } = {}) {
+interface ResolverOverrides {
+	externalContent?: SubtitleContent | null;
+	embeddedContent?: SubtitleContent | null;
+	resolveMediaFilePath?: (filePath: string) => Promise<string | undefined>;
+}
+
+function createResolver(overrides: ResolverOverrides = {}) {
 	let capturedSignal: AbortSignal | undefined;
+	let extracted = 0;
 	const resolver = new SubtitleContentResolver({
 		readExternalContent: (info) =>
 			Promise.resolve(
@@ -23,7 +30,9 @@ function createResolver(overrides: { externalContent?: SubtitleContent | null; e
 						}
 					: overrides.externalContent,
 			),
+		resolveMediaFilePath: overrides.resolveMediaFilePath ?? ((filePath) => Promise.resolve(filePath)),
 		extractEmbeddedContent: (id, mediaFilePath, streamIndex, signal) => {
+			extracted += 1;
 			capturedSignal = signal;
 
 			return Promise.resolve(
@@ -37,7 +46,7 @@ function createResolver(overrides: { externalContent?: SubtitleContent | null; e
 		},
 	});
 
-	return { resolver, capturedSignal: () => capturedSignal };
+	return { resolver, capturedSignal: () => capturedSignal, extractedCount: () => extracted };
 }
 
 describe("SubtitleContentResolver", () => {
@@ -155,6 +164,23 @@ describe("SubtitleContentResolver", () => {
 			category: "not_found",
 			code: "subtitle.not_found",
 		});
+	});
+});
+
+describe("SubtitleContentResolver embedded confinement", () => {
+	test("throws not found for an embedded subtitle whose media path escapes its library", async () => {
+		const { resolver, extractedCount } = createResolver({ resolveMediaFilePath: () => Promise.resolve(undefined) });
+
+		await expect(
+			resolver.resolve("sub-escaped", {
+				type: "embedded",
+				mediaFileId: "file-1",
+				streamIndex: 3,
+				format: "subrip",
+				mediaFilePath: "/media/link-to-etc.mkv",
+			}),
+		).rejects.toMatchObject({ category: "not_found", code: "entity.not_found" });
+		expect(extractedCount()).toBe(0);
 	});
 });
 
@@ -312,6 +338,7 @@ describe("external subtitle encodings", () => {
 		await writeFile(filePath, bytes);
 		const resolver = new SubtitleContentResolver({
 			readExternalContent: (info) => readExternalSubtitle(info, subtitlesRoot),
+			resolveMediaFilePath: () => Promise.resolve(undefined),
 			extractEmbeddedContent: () => Promise.resolve(null),
 		});
 
@@ -369,6 +396,7 @@ describe("external subtitle content validation", () => {
 		await writeFile(filePath, "<!doctype html><html><body>not a subtitle</body></html>");
 		const resolver = new SubtitleContentResolver({
 			readExternalContent: (info) => readExternalSubtitle(info, subtitlesRoot),
+			resolveMediaFilePath: () => Promise.resolve(undefined),
 			extractEmbeddedContent: () => Promise.resolve(null),
 		});
 

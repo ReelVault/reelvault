@@ -1,15 +1,82 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { ImageOwnerTarget, PersistedImageInput } from "@/repositories/images/images.repository";
-import { readImageManifest } from "@/services/images/image-manifest.utils";
+import { readImageManifest, recordImageManifest, removeImageManifestEntry } from "@/services/images/image-manifest.utils";
 import { createSemaphore } from "@/utils/async/promise.utils";
 import type { CatalogImageType } from "@/utils/images/image-storage.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { ImageProcessingService, imageProcessingService } from "./image-processing.service";
 import type { UploadedImage } from "./image-upload.service";
+
+interface UploadSpies {
+	placedUploads: Array<{ ownerStableKey: string; imageType: string; sourceHash: string }>;
+	manifests: Array<{ owner: string; imageType: string; stableKey: string }>;
+	removedManifests: string[];
+	deleted: string[];
+}
+
+async function deleteTestFile(spies: UploadSpies, path: string): Promise<boolean> {
+	spies.deleted.push(path);
+	try {
+		await unlink(path);
+
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function placeTestUpload(
+	config: ServiceConfig,
+	spies: UploadSpies,
+	localPath: string,
+	source: { ownerStableKey: string; imageType: string; sourceHash: string },
+): Promise<{ localPath: string; stableKey: string; created: boolean }> {
+	spies.placedUploads.push({ ...source });
+	const stableKey = `${source.ownerStableKey}:${source.imageType}`;
+	if (!config.stableRoot) return { localPath, stableKey, created: false };
+	const stablePath = join(config.stableRoot, `${source.imageType}.webp`);
+	await mkdir(config.stableRoot, { recursive: true });
+	if (await Bun.file(stablePath).exists()) {
+		await rm(localPath, { force: true });
+
+		return { localPath: stablePath, stableKey, created: false };
+	}
+	await rename(localPath, stablePath);
+
+	return { localPath: stablePath, stableKey, created: true };
+}
+
+async function recordTestManifest(
+	config: ServiceConfig,
+	spies: UploadSpies,
+	owner: string,
+	imageType: string,
+	image: PersistedImageInput,
+): Promise<void> {
+	if (config.recordManifestError) throw new Error("manifest unavailable");
+	spies.manifests.push({ owner, imageType, stableKey: image.stableKey });
+	if (config.manifestRoot) await recordImageManifest(owner, imageType, image, config.manifestRoot);
+}
+
+async function removeTestManifest(
+	config: ServiceConfig,
+	spies: UploadSpies,
+	owner: string,
+	imageType: string,
+	stableKey: string,
+): Promise<boolean> {
+	spies.removedManifests.push(`${owner}:${imageType}:${stableKey}`);
+	if (!config.manifestRoot) return false;
+
+	return await removeImageManifestEntry(owner, imageType, stableKey, config.manifestRoot);
+}
 
 const PERSISTED: PersistedImageInput = {
 	localPath: "/images/posters/persisted.webp",
@@ -59,11 +126,18 @@ interface ServiceConfig {
 	adoptable?: PersistedImageInput | undefined;
 	mediaPath?: string | undefined;
 	ioConcurrency?: number | undefined;
+	/** When set, upload placement moves the real temp file here and manifest entries use this root. */
+	stableRoot?: string | undefined;
+	manifestRoot?: string | undefined;
 	/** When set, the download stub sleeps this long before its encode stage. */
 	downloadDelayMs?: number | undefined;
 	encodeDelayMs?: number | undefined;
 	/** Encode-stage semaphore cap, mirroring sharpSemaphore in sharp.actions. */
 	encodeCap?: number | undefined;
+	/** Runs before the replace outcome is decided, so a test can interleave a racing writer. */
+	onReplace?: ((image: PersistedImageInput) => Promise<void> | void) | undefined;
+	/** Makes the manifest record write fail after the upload was placed. */
+	recordManifestError?: boolean | undefined;
 }
 
 const sleep = (ms: number) =>
@@ -168,6 +242,8 @@ function createService(config: ServiceConfig = {}) {
 		replaced: [] as Array<{ owner: string; stableKey: string }>,
 		placedUploads: [] as Array<{ ownerStableKey: string; imageType: string; sourceHash: string }>,
 		existenceChecks: [] as string[],
+		deleted: [] as string[],
+		removedManifests: [] as string[],
 		localArtwork: [] as Array<{ sourcePath: string; variant: string; imageType: string; ownerStableKey: string }>,
 		mediaPathLookups: [] as string[],
 		adoptions: [] as string[],
@@ -181,13 +257,12 @@ function createService(config: ServiceConfig = {}) {
 
 			return Promise.resolve({ ownerStableKey: `meta:${metadataId}`, currentLocalPath: config.currentLocalPath });
 		},
-		replaceMetadataImage: (metadataId, type, image) => {
+		replaceMetadataImage: async (metadataId, type, image) => {
+			await config.onReplace?.(image);
 			const error = config.replaceErrorFor?.(type);
-			if (error) return Promise.reject(error);
+			if (error) throw error;
 
 			spies.replaced.push({ owner: metadataId, stableKey: image.stableKey });
-
-			return Promise.resolve();
 		},
 		getSeasonTarget: (metadataId, seasonId) => {
 			spies.targetsFetched.push(`season:${seasonId}`);
@@ -240,6 +315,7 @@ function createService(config: ServiceConfig = {}) {
 
 			return Promise.resolve(config.fileExists ?? true);
 		},
+		deleteFile: (path) => deleteTestFile(spies, path),
 		findMediaPathForMetadata: (metadataId) => {
 			spies.mediaPathLookups.push(metadataId);
 
@@ -247,11 +323,7 @@ function createService(config: ServiceConfig = {}) {
 		},
 		getIoConcurrency: () => config.ioConcurrency ?? 16,
 		downloadAndPrepare: createDownloadStub(config, spies, runEncode),
-		placeAtStablePath: (localPath, source) => {
-			spies.placedUploads.push({ ...source });
-
-			return Promise.resolve({ localPath, stableKey: `${source.ownerStableKey}:${source.imageType}` });
-		},
+		placeAtStablePath: (localPath, source) => placeTestUpload(config, spies, localPath, source),
 		prepareLocalArtwork: (sourcePath, target, variant, imageType, options) => {
 			spies.localArtwork.push({ sourcePath, variant, imageType, ownerStableKey: target.ownerStableKey });
 			options?.manifestBatch?.record(target.ownerStableKey, imageType, PERSISTED);
@@ -263,11 +335,8 @@ function createService(config: ServiceConfig = {}) {
 
 			return Promise.resolve(config.adoptable);
 		},
-		recordManifest: (owner, imageType, image) => {
-			spies.manifests.push({ owner, imageType, stableKey: image.stableKey });
-
-			return Promise.resolve();
-		},
+		recordManifest: (owner, imageType, image) => recordTestManifest(config, spies, owner, imageType, image),
+		removeManifest: (owner, imageType, stableKey) => removeTestManifest(config, spies, owner, imageType, stableKey),
 	});
 
 	return { service, spies };
@@ -705,6 +774,102 @@ describe("ImageProcessingService threaded artwork policy", () => {
 		expect(spies.mediaPathLookups).toEqual([]);
 		expect(spies.downloads).toEqual([]);
 		expect(spies.replaced).toEqual([]);
+	});
+});
+
+const REPLACE_FAILURE = () => new Error("database down");
+
+/** A fresh upload root with the temp upload written; every file goes afterwards. */
+async function withUploadRoot(
+	prefix: string,
+	run: (paths: { stableRoot: string; manifestRoot: string; tempPath: string }) => Promise<void>,
+): Promise<void> {
+	const root = await mkdtemp(join(tmpdir(), prefix));
+	const stableRoot = join(root, "posters");
+	const manifestRoot = join(root, "images");
+	const tempPath = join(root, "upload.webp");
+	await writeFile(tempPath, "upload-bytes");
+	try {
+		await run({ stableRoot, manifestRoot, tempPath });
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+}
+
+async function expectUploadFailure(service: ImageProcessingService, tempPath: string): Promise<void> {
+	await expect(service.replaceMetadataImageWithUpload("m1", "poster", { ...UPLOADED, localPath: tempPath })).rejects.toMatchObject({
+		category: "internal",
+	});
+}
+
+describe("ImageProcessingService upload failure cleanup", () => {
+	test("replaceMetadataImageWithUpload removes the moved stable-path file and manifest entry when the replace fails", async () => {
+		await withUploadRoot("rv-image-upload-", async ({ stableRoot, manifestRoot, tempPath }) => {
+			const { service } = createService({ replaceErrorFor: REPLACE_FAILURE, stableRoot, manifestRoot });
+
+			await expectUploadFailure(service, tempPath);
+
+			expect(await Bun.file(join(stableRoot, "poster.webp")).exists()).toBe(false);
+			expect((await readImageManifest(manifestRoot, "meta:m1"))?.entries ?? []).toEqual([]);
+		});
+	});
+
+	test("keeps a newer upload's manifest entry and blob when an earlier upload's replace fails", async () => {
+		await withUploadRoot("rv-image-upload-race-", async ({ stableRoot, manifestRoot, tempPath }) => {
+			const newerPath = join(stableRoot, "poster-newer.webp");
+			await mkdir(stableRoot, { recursive: true });
+			await writeFile(newerPath, "newer-bytes");
+			const { service } = createService({
+				replaceErrorFor: REPLACE_FAILURE,
+				stableRoot,
+				manifestRoot,
+				onReplace: async () => {
+					await recordImageManifest(
+						"meta:m1",
+						"poster",
+						{ ...PERSISTED, localPath: newerPath, stableKey: "v1:local:newer", sourceHash: "newer-hash" },
+						manifestRoot,
+					);
+				},
+			});
+
+			await expectUploadFailure(service, tempPath);
+
+			expect((await readImageManifest(manifestRoot, "meta:m1"))?.entries).toEqual([
+				expect.objectContaining({ imageType: "poster", stableKey: "v1:local:newer", localPath: newerPath }),
+			]);
+			expect(await Bun.file(newerPath).text()).toBe("newer-bytes");
+		});
+	});
+
+	test("leaves an existing stable blob and its manifest entry in place when a failed upload reused it", async () => {
+		await withUploadRoot("rv-image-upload-reuse-", async ({ stableRoot, manifestRoot, tempPath }) => {
+			const stablePath = join(stableRoot, "poster.webp");
+			await mkdir(stableRoot, { recursive: true });
+			await writeFile(stablePath, "existing-bytes");
+			await recordImageManifest("meta:m1", "poster", { ...PERSISTED, localPath: stablePath, stableKey: "meta:m1:poster" }, manifestRoot);
+			const { service } = createService({ replaceErrorFor: REPLACE_FAILURE, stableRoot, manifestRoot });
+
+			await expectUploadFailure(service, tempPath);
+
+			expect(await Bun.file(stablePath).text()).toBe("existing-bytes");
+			expect((await readImageManifest(manifestRoot, "meta:m1"))?.entries).toEqual([
+				expect.objectContaining({ imageType: "poster", stableKey: "meta:m1:poster", localPath: stablePath }),
+			]);
+		});
+	});
+
+	test("keeps an existing stable blob when a manifest write fails after an upload reused it", async () => {
+		await withUploadRoot("rv-image-upload-manifest-", async ({ stableRoot, tempPath }) => {
+			const stablePath = join(stableRoot, "poster.webp");
+			await mkdir(stableRoot, { recursive: true });
+			await writeFile(stablePath, "existing-bytes");
+			const { service } = createService({ recordManifestError: true, stableRoot });
+
+			await expectUploadFailure(service, tempPath);
+
+			expect(await Bun.file(stablePath).text()).toBe("existing-bytes");
+		});
 	});
 });
 

@@ -9,6 +9,7 @@ import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.reposit
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
 import { getFileStats, isRegularFile, statWithTimeout } from "@/utils/filesystem/file.utils";
+import { isSubpath, resolveWithin } from "@/utils/filesystem/path.utils";
 import {
 	DOWNLOAD_BY_PATH_DIRECTORY,
 	type DownloadManifest,
@@ -20,9 +21,8 @@ import {
 const FILE_EXTENSION_REGEX = /\.[^.]+$/;
 const ILLEGAL_FILENAME_CHARS_REGEX = /["\\/:*?<>|]+/g;
 
-/** The legacy folder a download writes into: one per download, named after its id. */
-export function downloadDirectory(downloadId: string): string {
-	return join(serverConfig.paths.downloads, downloadId);
+function confinedDownloadPath(root: string, candidate: string): string | undefined {
+	return resolveWithin(root, candidate);
 }
 
 /** The file name of a download's MP4: the source name without its extension or illegal characters, plus the quality. */
@@ -33,9 +33,16 @@ export function downloadFileName(sourceFileName: string, quality: string): strin
 	return `${baseName}.${quality === "original" ? "mp4" : `${quality}.mp4`}`;
 }
 
+function invalidDownloadPath(): DomainError {
+	return new DomainError("validation", "Download path escapes the downloads directory", { code: "validation.invalid_request" });
+}
+
 /** The MP4 of a download inside its directory. */
 export function downloadFilePath(downloadId: string, fileName: string): string {
-	return join(downloadDirectory(downloadId), fileName);
+	const path = confinedDownloadPath(serverConfig.paths.downloads, join(downloadId, fileName));
+	if (!path) throw invalidDownloadPath();
+
+	return path;
 }
 
 /**
@@ -49,15 +56,15 @@ export async function findDownloadFilePath(
 ): Promise<string | undefined> {
 	if (!row.fileName) return undefined;
 
-	const legacy = downloadFilePath(row.id, row.fileName);
-	if (await file(legacy).exists()) return legacy;
+	const legacy = confinedDownloadPath(serverConfig.paths.downloads, join(row.id, row.fileName));
+	if (legacy && (await file(legacy).exists())) return legacy;
 
 	const resolved = source ?? (await mediaRepository.findPathsByIds([row.mediaFileId])).get(row.mediaFileId);
 	if (!resolved?.filePath) return undefined;
 	const sourcePath = resolved.filePath;
 
-	const byPath = join(downloadDirectoryForPath(sourcePath, row.quality), row.fileName);
-	if (await file(byPath).exists()) return byPath;
+	const byPath = confinedDownloadPath(downloadDirectoryForPath(sourcePath, row.quality), row.fileName);
+	if (byPath && (await file(byPath).exists())) return byPath;
 
 	return undefined;
 }
@@ -125,8 +132,8 @@ export async function insertSharedCompletedDownload(params: {
 	if (!completed?.fileName) return null;
 
 	const directory = downloadDirectoryForPath(params.sourceFilePath, params.quality);
-	const artifactPath = join(directory, completed.fileName);
-	if (!(await isRegularFile(artifactPath))) return null;
+	const artifactPath = confinedDownloadPath(directory, completed.fileName);
+	if (!(artifactPath && (await isRegularFile(artifactPath)))) return null;
 
 	if (!params.manifest || params.manifest.fileName !== completed.fileName) return null;
 
@@ -169,7 +176,7 @@ async function findDownloadPartialPath(
 	const resolved = source ?? (await mediaRepository.findPathsByIds([row.mediaFileId])).get(row.mediaFileId);
 	if (!resolved?.filePath) return undefined;
 
-	return join(downloadDirectoryForPath(resolved.filePath, row.quality), downloadPartialFileName(row.fileName, row.id));
+	return confinedDownloadPath(downloadDirectoryForPath(resolved.filePath, row.quality), downloadPartialFileName(row.fileName, row.id));
 }
 
 /** Removes one download's working output. A partial belongs to its download alone, so no shared-artifact check applies. */
@@ -275,6 +282,7 @@ export async function pruneEmptyDownloadAncestors(path: string): Promise<void> {
  * that won) is ENOENT and prunes nothing, exactly as the old existence check did.
  */
 export async function deleteDownloadOutput(path: string): Promise<void> {
+	if (!isSubpath(resolve(path), resolve(serverConfig.paths.downloads))) throw invalidDownloadPath();
 	try {
 		await unlink(path);
 	} catch (error) {

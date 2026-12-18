@@ -10,6 +10,7 @@ import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-ke
 import { isSidecarStorageKey, resolveArtifactPath } from "@/modules/trickplay/trickplay-storage.utils";
 import { contentByteSize, writeFileWithRollback } from "@/plugins/shared/plugin.file-record.utils";
 import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
@@ -483,8 +484,16 @@ class MediaArtifactsService {
 
 		const artifactPath = this.storagePath(artifact.storageKey);
 		if (!(await boundedFileExists(artifactPath))) return null;
+		let allowedRoots: readonly string[] = [serverConfig.paths.artifacts];
+		if (isSidecarStorageKey(artifact.storageKey)) {
+			allowedRoots = (await librariesRepository.findActiveLibraryPaths()).map((libraryPath) => libraryPath.path);
+		}
+		const confined = await resolveConfinedRealPath(artifactPath, allowedRoots);
+		if (confined.status !== "confined") return null;
+		const stats = await getFileStats(confined.path);
+		if (!stats?.isFile()) return null;
 
-		return { artifact: this.toPublicArtifact(artifact), file: file(artifactPath) };
+		return { artifact: this.toPublicArtifact(artifact), file: file(confined.path) };
 	}
 
 	/** Removes every artifact row and file an owner ever produced — used on plugin uninstall so no orphans remain. */

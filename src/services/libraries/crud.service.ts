@@ -1,6 +1,7 @@
-import { resolve } from "node:path";
+import { parse, resolve } from "node:path";
 import type { CreateLibraryPath, FieldsQuery, LibrarySorting, Page, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
 import type { LibraryCreationCandidate } from "@reelvault/sdk/plugin";
+import { env } from "@/config/env.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
@@ -23,6 +24,7 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { invalidateResponseBodiesForPathPrefixes } from "@/utils/cache/response-body.cache";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { checkFileExistence } from "@/utils/filesystem/file.utils";
+import { isSubpath } from "@/utils/filesystem/path.utils";
 import type { LocalCreateLibrary, LocalLibraryFilters, LocalLibraryWithRelations, LocalUpdateLibrary } from "@/utils/media/library.types";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { deleteLibraryIconFiles } from "./icon.service";
@@ -35,6 +37,17 @@ function invalidateLibraryCaches(): void {
 	clearDefaultFacetCache();
 	// The libraries list is part of the global filter values.
 	markCatalogFilterValuesStale();
+}
+
+const SERVER_DATA_ROOT = resolve(env.ROOT_DIR);
+
+/** Refuses the filesystem root and any path overlapping the server data directory. */
+function assertSafeLibraryPath(path: string): void {
+	const rootOfPath = parse(path).root;
+	const overlapsData = path === SERVER_DATA_ROOT || isSubpath(path, SERVER_DATA_ROOT) || isSubpath(SERVER_DATA_ROOT, path);
+	if (path === rootOfPath || overlapsData) {
+		throw new DomainError("validation", `Source path is not allowed as a library root: ${path}`, { code: "library.path_conflict" });
+	}
 }
 
 /**
@@ -53,6 +66,7 @@ async function assertPathsExist(paths: CreateLibraryPath[], existingPaths: reado
 
 	await mapConcurrent(paths, systemResourcesService.getIoConcurrency(), async (item) => {
 		const resolved = resolve(item.path.trim());
+		assertSafeLibraryPath(resolved);
 		if (existing.has(resolved)) return;
 
 		const state = await checkFileExistence(resolved);

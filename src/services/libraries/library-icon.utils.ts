@@ -109,7 +109,12 @@ async function assertSafeSvg(source: Buffer): Promise<void> {
 		throw unsupportedIcon(error);
 	}
 
-	const parsed: unknown = parser.parse(text);
+	let parsed: unknown;
+	try {
+		parsed = parser.parse(text);
+	} catch (error) {
+		throw unsupportedIcon(error);
+	}
 	const roots = isRecord(parsed) ? Object.keys(parsed).filter((key) => !key.startsWith("?")) : [];
 	if (roots.length !== 1 || roots[0] !== "svg") throw unsupportedIcon();
 

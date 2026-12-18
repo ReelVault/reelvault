@@ -12,6 +12,7 @@ import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-ac
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
 import { notificationsService } from "@/services/notifications/core/notifications.service";
 import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -46,6 +47,13 @@ export interface DownloadRunOptions {
 /** A pending download with the source file it transcodes. */
 export interface PendingDownload {
 	row: DownloadRow;
+	/**
+	 * The stored library path. It names the artifact: its directory key, its
+	 * manifest identity and its policy scope all use this value, so serving and
+	 * deletion find the same file even when the library root is a symlink.
+	 */
+	sourcePath: string;
+	/** The confined real path the transcode opens; never used to name, find or delete the artifact. */
 	filePath: string;
 	durationSeconds: number;
 	sourceFileName: string;
@@ -148,7 +156,9 @@ export async function loadPendingDownload(downloadId: string): Promise<PendingDo
 	if (row.status !== "pending") return null;
 
 	const mediaFile = await findDownloadSource(row.mediaFileId);
-	if (!mediaFile?.filePath) {
+	let filePath: string | undefined;
+	if (mediaFile?.filePath) filePath = await resolveConfinedLibraryFilePath(mediaFile.filePath);
+	if (!(mediaFile?.filePath && filePath)) {
 		// Retrying cannot bring the file back, and leaving the row `pending`
 		// pinned the profile's single active-download slot forever.
 		await failMissingSource(row);
@@ -158,7 +168,8 @@ export async function loadPendingDownload(downloadId: string): Promise<PendingDo
 
 	return {
 		row,
-		filePath: mediaFile.filePath,
+		filePath,
+		sourcePath: mediaFile.filePath,
 		durationSeconds: mediaFile.duration ?? 0,
 		sourceFileName: mediaFile.fileName,
 		sourceSizeBytes: mediaFile.size ?? 0,
@@ -185,7 +196,7 @@ function executionDenialCode(error: DomainError): string {
  */
 async function downloadAccessDenialCode(pending: PendingDownload) {
 	if (!serverConfig.downloads.enabled) return "downloads.disabled";
-	if ((await resolveDownloadsPolicy(pending.filePath)) === "disabled") return "downloads.disabled";
+	if ((await resolveDownloadsPolicy(pending.sourcePath)) === "disabled") return "downloads.disabled";
 
 	const profile = await profilesRepository.findByPrimaryIdCached(pending.row.profileId);
 	try {
@@ -221,7 +232,7 @@ export async function cancelIfDownloadAccessRevoked(pending: PendingDownload, co
 		profileId: pending.row.profileId,
 		code: denialCode,
 	});
-	await discardStaleDownloadOutput(pending.row, pending.filePath, pending.sourceFileName);
+	await discardStaleDownloadOutput(pending.row, pending.sourcePath, pending.sourceFileName);
 
 	return true;
 }
@@ -243,7 +254,7 @@ export async function runClaimedDownload(
 	pending: PendingDownload,
 	options: DownloadRunOptions,
 ): Promise<void> {
-	const { row, filePath, durationSeconds, sourceFileName } = pending;
+	const { row, filePath, sourcePath, durationSeconds, sourceFileName } = pending;
 	const processState: DownloadProcessState = { current: undefined, aborted: false };
 	const abortProcess = () => {
 		processState.aborted = true;
@@ -270,7 +281,7 @@ export async function runClaimedDownload(
 			if (!(error instanceof DomainError) || error.code !== "downloads.disk_space_low") throw error;
 
 			const fileName = downloadFileName(sourceFileName, row.quality);
-			const directory = downloadDirectoryForPath(filePath, row.quality);
+			const directory = downloadDirectoryForPath(sourcePath, row.quality);
 			await failFinalizing({
 				downloadId: row.id,
 				profileId: row.profileId,
@@ -284,7 +295,7 @@ export async function runClaimedDownload(
 			return;
 		}
 
-		prepared = await prepareOutput(row.id, row.mediaFileId, row.quality, sourceFileName, filePath);
+		prepared = await prepareOutput(row.id, row.mediaFileId, row.quality, sourceFileName, sourcePath);
 		if (processState.aborted) {
 			await deleteDownloadOutput(prepared.partialPath);
 
@@ -308,7 +319,7 @@ export async function runClaimedDownload(
 			profileId: row.profileId,
 			mediaFileId: row.mediaFileId,
 			quality: row.quality,
-			sourceFilePath: filePath,
+			sourceFilePath: sourcePath,
 			directory: prepared.directory,
 			fileName: prepared.fileName,
 			outputPath: prepared.outputPath,

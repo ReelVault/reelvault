@@ -3,12 +3,12 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { type ImageOwnerTarget, imageRepository, type PersistedImageInput } from "@/repositories/images/images.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { findAdoptableImage } from "@/services/images/image-adoption.service";
-import { ImageManifestBatch, recordImageManifest } from "@/services/images/image-manifest.utils";
+import { ImageManifestBatch, recordImageManifest, removeImageManifestEntry } from "@/services/images/image-manifest.utils";
 import { resolveArtworkPolicy } from "@/services/policies/library-policy.service";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { errorMessage } from "@/utils/errors/domain.errors";
-import { fileExists } from "@/utils/filesystem/file.utils";
+import { deleteFile, fileExists } from "@/utils/filesystem/file.utils";
 import type { CatalogImageType } from "@/utils/images/image-storage.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { BatchGarbageCollector } from "@/utils/memory/mem.utils";
@@ -49,6 +49,7 @@ interface ServiceDependencies {
 	getLibraryTarget: (libraryId: string) => Promise<ImageOwnerTarget>;
 	replaceLibraryImage: (libraryId: string, image: PersistedImageInput) => Promise<{ imageId: string }>;
 	fileExists: (path: string) => Promise<boolean>;
+	deleteFile: (path: string) => Promise<boolean>;
 	/** One bounded lookup per operation: the title's media path locates its library policy. */
 	findMediaPathForMetadata: (metadataId: string) => Promise<string | undefined>;
 	getIoConcurrency: () => number;
@@ -57,7 +58,11 @@ interface ServiceDependencies {
 	placeAtStablePath: ImageDownloadPipeline["placeAtStablePath"];
 	findAdoptableImage: (ownerStableKey: string, imageType: string) => Promise<PersistedImageInput | undefined>;
 	recordManifest: (ownerStableKey: string, imageType: string, image: PersistedImageInput) => Promise<void>;
+	removeManifest: (ownerStableKey: string, imageType: string, stableKey: string) => Promise<boolean>;
 }
+
+/** A persisted image plus whether this upload created its stable blob; reusing an existing blob owns nothing to clean up. */
+type PersistedOwnerImage = PersistedImageInput & { readonly created?: boolean };
 
 const defaultDependencies: ServiceDependencies = {
 	getMetadataTarget: (metadataId, type) => imageRepository.getMetadataTarget(metadataId, type),
@@ -73,6 +78,7 @@ const defaultDependencies: ServiceDependencies = {
 	getLibraryTarget: (libraryId) => imageRepository.getLibraryTarget(libraryId),
 	replaceLibraryImage: (libraryId, image) => imageRepository.replaceLibraryImage(libraryId, image),
 	fileExists: (path) => fileExists(path),
+	deleteFile: (path) => deleteFile(path),
 	findMediaPathForMetadata: async (metadataId) => await mediaRepository.findFirstFilePathByMetadataId(metadataId),
 	getIoConcurrency: () => systemResourcesService.getIoConcurrency(),
 	downloadAndPrepare: (url, target, variant, imageType, options) =>
@@ -82,6 +88,7 @@ const defaultDependencies: ServiceDependencies = {
 	placeAtStablePath: (localPath, source) => imageDownloadPipeline.placeAtStablePath(localPath, source),
 	findAdoptableImage: (ownerStableKey, imageType) => findAdoptableImage(ownerStableKey, imageType),
 	recordManifest: (ownerStableKey, imageType, image) => recordImageManifest(ownerStableKey, imageType, image),
+	removeManifest: (ownerStableKey, imageType, stableKey) => removeImageManifestEntry(ownerStableKey, imageType, stableKey),
 };
 
 /** Provider URLs need a `download` policy; local sidecar art survives `local_only`. */
@@ -201,6 +208,8 @@ export class ImageProcessingService {
 					fetchTarget: () => this.dependencies.getMetadataTarget(metadataId, type),
 					persist: (target) => this.prepareUpload(uploaded, target, type),
 					replace: (persisted) => this.dependencies.replaceMetadataImage(metadataId, type, persisted),
+					uploadedTempPath: uploaded.localPath,
+					uploadedImageType: type,
 				}),
 			{ logContext: { metadataId, type } },
 		);
@@ -230,6 +239,8 @@ export class ImageProcessingService {
 					fetchTarget: () => this.dependencies.getProfileAvatarTarget(profileId),
 					persist: (target) => this.prepareUpload(uploaded, target, "avatar"),
 					replace: (persisted) => this.dependencies.replaceProfileAvatar(profileId, persisted),
+					uploadedTempPath: uploaded.localPath,
+					uploadedImageType: "avatar",
 				}),
 			{ logContext: { profileId } },
 		);
@@ -245,6 +256,8 @@ export class ImageProcessingService {
 					fetchTarget: () => this.dependencies.getLibraryTarget(libraryId),
 					persist: (target) => this.prepareUpload(uploaded, target, "library"),
 					replace: (persisted) => this.dependencies.replaceLibraryImage(libraryId, persisted),
+					uploadedTempPath: uploaded.localPath,
+					uploadedImageType: "library",
 				}),
 			{ logContext: { libraryId } },
 		);
@@ -359,20 +372,42 @@ export class ImageProcessingService {
 		persist,
 		replace,
 		collectGarbage = false,
+		uploadedTempPath,
+		uploadedImageType,
 	}: {
 		signal?: AbortSignal | undefined;
 		fetchTarget: () => Promise<ImageOwnerTarget>;
-		persist: (target: ImageOwnerTarget) => Promise<PersistedImageInput>;
+		persist: (target: ImageOwnerTarget) => Promise<PersistedOwnerImage>;
 		replace: (persisted: PersistedImageInput) => Promise<T>;
 		collectGarbage?: boolean | undefined;
+		/** The uploaded temp file; removed whatever happens after the stable-path move. */
+		uploadedTempPath?: string | undefined;
+		/** The image slot of an upload, removed with its stable path and manifest entry if the replace fails. */
+		uploadedImageType?: string | undefined;
 	}): Promise<T> {
 		throwIfAborted(signal);
-		const target = await fetchTarget();
-		const persisted = await persist(target);
-		const result = await replace(persisted);
-		if (collectGarbage) this.gc.tick();
+		let persisted: PersistedOwnerImage | undefined;
+		let ownerStableKey: string | undefined;
+		try {
+			const target = await fetchTarget();
+			ownerStableKey = target.ownerStableKey;
+			persisted = await persist(target);
+			const result = await replace(persisted);
+			if (collectGarbage) this.gc.tick();
 
-		return result;
+			return result;
+		} catch (error) {
+			// Only a blob this upload created can be cleaned up: a reused stable
+			// path may serve another row. Its manifest entry goes only while it
+			// still names this upload — a newer upload for the slot keeps its own.
+			if (persisted?.created === true && ownerStableKey !== undefined && uploadedImageType !== undefined) {
+				const entryRemoved = await this.dependencies.removeManifest(ownerStableKey, uploadedImageType, persisted.stableKey);
+				if (entryRemoved) await this.dependencies.deleteFile(persisted.localPath);
+			}
+			throw error;
+		} finally {
+			if (uploadedTempPath !== undefined) await this.dependencies.deleteFile(uploadedTempPath);
+		}
 	}
 
 	private async syncOwnerImage({
@@ -452,7 +487,7 @@ export class ImageProcessingService {
 		}
 	}
 
-	private async prepareUpload(uploaded: UploadedImage, target: ImageOwnerTarget, imageType: string): Promise<PersistedImageInput> {
+	private async prepareUpload(uploaded: UploadedImage, target: ImageOwnerTarget, imageType: string): Promise<PersistedOwnerImage> {
 		const placed = await this.dependencies.placeAtStablePath(uploaded.localPath, {
 			ownerStableKey: target.ownerStableKey,
 			imageType,
@@ -460,7 +495,13 @@ export class ImageProcessingService {
 		});
 		const persisted = { ...uploaded, ...placed };
 
-		await this.dependencies.recordManifest(target.ownerStableKey, imageType, persisted);
+		try {
+			await this.dependencies.recordManifest(target.ownerStableKey, imageType, persisted);
+		} catch (error) {
+			// A reused blob belongs to another row; only this upload's own move is undone.
+			if (placed.created) await this.dependencies.deleteFile(persisted.localPath);
+			throw error;
+		}
 
 		return persisted;
 	}

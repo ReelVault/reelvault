@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import type { PluginBlob, PluginBlobMetadata, PluginBlobWriteOptions } from "@reelvault/sdk/plugin";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
@@ -16,6 +15,7 @@ import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
 import { type DirectoryEntry, readDirectoryEntries } from "@/utils/filesystem/directory.utils";
 import { deleteFile, statWithTimeout } from "@/utils/filesystem/file.utils";
+import { resolveWithin } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isExpired } from "@/utils/time/time.utils";
 import { assertPluginBlobWrite } from "./plugin.blobs.validator";
@@ -322,7 +322,14 @@ class PluginBlobsService {
 	}
 
 	private storagePath(storageKey: string): string {
-		return join(serverConfig.paths.pluginBlobs, storageKey);
+		const path = resolveWithin(serverConfig.paths.pluginBlobs, storageKey);
+		if (!path) {
+			throw new DomainError("validation", "Plugin blob storage key escapes the blob storage directory", {
+				code: "plugin.storage.invalid_key",
+			});
+		}
+
+		return path;
 	}
 }
 

@@ -48,6 +48,8 @@ export interface VttLocationsResolver {
 
 export interface SubtitlePreExtractionDependencies {
 	findCandidates: (limit: number, offset?: number) => Promise<PreExtractCandidate[]>;
+	/** Confines a stored media path to the active library roots before it reaches ffmpeg or sidecar paths. */
+	resolveMediaFilePath: (mediaFilePath: string) => Promise<string | undefined>;
 	/** Scans every cache root once per pass, replacing the per-candidate probes and the separate byte tally. */
 	scanCachedVtt: () => Promise<CachedVttIndex>;
 	/**
@@ -86,6 +88,16 @@ interface PreparedTarget {
 
 function isExtractable(candidate: PreExtractCandidate): boolean {
 	return candidate.streamIndex !== null && candidate.streamIndex >= 0 && !isBitmapSubtitleFormat(candidate.format);
+}
+
+/** The confined media path of an extractable candidate, or undefined when it cannot be used. */
+async function resolvedCandidatePath(
+	dependencies: SubtitlePreExtractionDependencies,
+	candidate: PreExtractCandidate,
+): Promise<string | undefined> {
+	if (!(isExtractable(candidate) && candidate.mediaFilePath)) return undefined;
+
+	return await dependencies.resolveMediaFilePath(candidate.mediaFilePath);
 }
 
 /** The memoized resolver for one media file, resolving its directories on first use in the pass. */
@@ -145,10 +157,8 @@ async function collectTargets(
 		for (const candidate of page) {
 			if (targets.length >= EXTRACTION_LIMIT) break;
 			throwIfAborted(signal);
-			if (!isExtractable(candidate)) continue;
-
-			const mediaFilePath = candidate.mediaFilePath;
-			if (!mediaFilePath) continue;
+			const mediaFilePath = await resolvedCandidatePath(dependencies, candidate);
+			if (mediaFilePath === undefined) continue;
 
 			const resolver = resolverFor(resolvers, dependencies, mediaFilePath);
 

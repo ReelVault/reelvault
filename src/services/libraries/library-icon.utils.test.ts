@@ -51,6 +51,16 @@ describe("describeLibraryIcon", () => {
 		);
 	});
 
+	test("refuses an SVG nested deeply enough for the XML parser to reject it", async () => {
+		const nested = `<svg xmlns="http://www.w3.org/2000/svg">${"<g>".repeat(1000)}${"</g>".repeat(1000)}</svg>`;
+		const source = Buffer.from(nested, "utf8");
+
+		await expect(describeLibraryIcon(source)).rejects.toMatchObject({
+			category: "validation",
+			code: "library.icon_unsupported",
+		});
+	});
+
 	test("refuses text whose root is not an svg element", async () => {
 		const source = Buffer.from("<html><body>not an icon</body></html>", "utf8");
 

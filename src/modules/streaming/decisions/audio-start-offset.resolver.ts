@@ -1,4 +1,6 @@
 import { ffProbeService } from "@/integrations/ffprobe/ffprobe.service";
+import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
+import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { fileVersionSignature } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -96,4 +98,29 @@ export async function probeAudioStartOffsets(
 	}
 
 	return new Map();
+}
+
+/** Adds each AC3-family track's start offset, which decides whether it can be remuxed; other files are not probed. */
+export async function withAudioStartOffsets<T extends { index: number; codecName: string }>(
+	file: { filePath: string; videoStreams: ReadonlyArray<{ index: number; isDefault: boolean }> },
+	audioStreams: readonly T[],
+): Promise<Array<T & { startOffsetSeconds?: number }>> {
+	const needy = audioStreams.filter((stream) => needsAudioStartOffset([stream.codecName]));
+	const video = selectDefaultOrFirstStream(file.videoStreams);
+	if (needy.length === 0 || !video) return [...audioStreams];
+
+	const confinedFilePath = await resolveConfinedLibraryFilePath(file.filePath);
+	if (confinedFilePath === undefined) return [...audioStreams];
+
+	const offsets = await probeAudioStartOffsets(
+		confinedFilePath,
+		video.index,
+		needy.map((stream) => stream.index),
+	);
+
+	return audioStreams.map((stream) => {
+		const offset = offsets.get(stream.index);
+
+		return offset === undefined ? stream : { ...stream, startOffsetSeconds: offset };
+	});
 }

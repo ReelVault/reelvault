@@ -4,6 +4,7 @@ import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { subtitleExtractorService } from "@/modules/subtitles/extract/subtitle-extractor.service";
 import { detectSubtitleText } from "@/modules/subtitles/files/subtitle-upload.utils";
 import type { SubtitleContentInfo } from "@/modules/subtitles/info/subtitle-info.cache";
+import { resolveConfinedLibraryFilePath } from "@/services/libraries/libraries.utils";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { getFileStats } from "@/utils/filesystem/file.utils";
@@ -19,6 +20,7 @@ export interface SubtitleContent {
 
 interface ServiceDependencies {
 	readExternalContent: (info: SubtitleContentInfo) => Promise<SubtitleContent | null>;
+	resolveMediaFilePath: (filePath: string) => Promise<string | undefined>;
 	extractEmbeddedContent: (
 		id: string,
 		mediaFilePath: string,
@@ -29,6 +31,7 @@ interface ServiceDependencies {
 
 const defaultDependencies: ServiceDependencies = {
 	readExternalContent: (info) => readExternalSubtitle(info, serverConfig.paths.subtitles),
+	resolveMediaFilePath: (filePath) => resolveConfinedLibraryFilePath(filePath),
 	extractEmbeddedContent: (id, mediaFilePath, streamIndex, signal) =>
 		subtitleExtractorService.extractToVtt(id, mediaFilePath, streamIndex, signal),
 };
@@ -105,9 +108,12 @@ export class SubtitleContentResolver {
 		}
 
 		if (info.type === "embedded" && info.mediaFilePath) {
-			const content = await validateSubtitleContent(
-				await this.dependencies.extractEmbeddedContent(id, info.mediaFilePath, info.streamIndex, signal),
-			);
+			const mediaFilePath = await this.dependencies.resolveMediaFilePath(info.mediaFilePath);
+			let content: SubtitleContent | null = null;
+			if (mediaFilePath) {
+				const extracted = await this.dependencies.extractEmbeddedContent(id, mediaFilePath, info.streamIndex, signal);
+				content = await validateSubtitleContent(extracted);
+			}
 			assertFound(content, "Subtitle content", id);
 
 			return content;

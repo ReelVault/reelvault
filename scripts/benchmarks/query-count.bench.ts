@@ -340,6 +340,7 @@ function similarTitlesCases(): OperationCase[] {
  */
 const PRE_EXTRACTION_DEPENDENCIES = {
 	findCandidates: async (limit: number, offset?: number) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
+	resolveMediaFilePath: (mediaFilePath: string) => Promise.resolve(mediaFilePath),
 	scanCachedVtt: () => Promise.resolve({ paths: new Set<string>(), bytes: 0 }),
 	vttLocationsFor: () => ({
 		locationsFor: (subtitleId: string) => ({

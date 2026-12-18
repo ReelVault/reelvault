@@ -430,6 +430,9 @@
 - **Backup hashing no longer stalls the server** – hashing a large backup hands the event loop back by elapsed time while streaming, so requests keep answering; the digest and byte count are unchanged.
 - **The daily statistics pass yields between connections** – each connection's ANALYZE now runs in its own tick, so a large catalog cannot stall requests for both walks at once; the statistics are unchanged.
 - **Image requests can be tuned past the default limit** – the image-optimization budget now accepts an administrator override like other read-only routes, capped at ten times the default; the default is unchanged.
+- **Playback, previews and subtitle extraction only open files inside active libraries** – a media path whose target changed to a link outside its library is refused instead of read, stored artifacts resolve their confined real paths, download and plugin blob paths stay inside their storage roots, and search requires an active profile on restricted accounts.
+- **Uploads and local artwork are hardened** – subtitle uploads roll back the stored file and row when the manifest cannot be written, decode UTF-16 and sync the file before the manifest; local artwork must be a regular file; uploaded image temp files are removed when persisting fails; and deeply nested SVG library icons answer a validation error instead of a server error.
+- **Configuration paths and library roots are constrained** – startup refuses to clean or create data directories that are a filesystem root or contain the data or install directory, unsafe `paths.*` writes and library roots overlapping the server data directory are rejected, and orphaned sidecar subtitles are cleaned up.
 
 ### Performance
 

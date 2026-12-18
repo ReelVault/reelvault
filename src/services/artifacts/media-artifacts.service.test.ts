@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
@@ -929,6 +929,67 @@ describe("mediaArtifactsService.findFile bounded probe", () => {
 			expect(await mediaArtifactsService.findFile(mediaFileId, written.id)).toBeNull();
 		} finally {
 			existsSpy.mockRestore();
+		}
+	});
+});
+
+describe("mediaArtifactsService.findFile confinement", () => {
+	test("answers null when a stored blob links outside the artifacts root", async () => {
+		const mediaFileId = await seedMediaFile();
+		const artifactId = "linked-artifact";
+		const storageKey = `${mediaFileId}/${artifactId}`;
+		const secret = join(tmpdir(), `reelvault-artifact-secret-${process.pid}.txt`);
+		await writeFile(secret, "secret");
+		await mkdir(dirname(storedPath(storageKey)), { recursive: true });
+		try {
+			await symlink(secret, storedPath(storageKey));
+		} catch {
+			await rm(secret, { force: true });
+			return;
+		}
+		await db
+			.client()
+			.insert(schema.mediaArtifacts)
+			.values({
+				id: artifactId,
+				stableKey: `seeded-${artifactId}`,
+				mediaFileId,
+				pluginId: "core",
+				kind: "chapters",
+				contentType: "text/vtt",
+				storageKey,
+			});
+
+		try {
+			expect(await mediaArtifactsService.findFile(mediaFileId, artifactId)).toBeNull();
+		} finally {
+			await rm(secret, { force: true });
+		}
+	});
+
+	test("answers null when a sidecar storage key names a directory outside the libraries", async () => {
+		const mediaFileId = await seedMediaFile();
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-sidecar-outside-"));
+		const artifactId = "outside-sidecar";
+		const storageKey = `trickplay/sidecar/${Buffer.from(directory).toString("base64url")}/${artifactId}`;
+		await writeFile(join(directory, artifactId), "WEBVTT\n");
+		await db
+			.client()
+			.insert(schema.mediaArtifacts)
+			.values({
+				id: artifactId,
+				stableKey: `seeded-${artifactId}`,
+				mediaFileId,
+				pluginId: "core",
+				kind: "trickplay",
+				contentType: "text/vtt",
+				storageKey,
+			});
+
+		try {
+			expect(await mediaArtifactsService.findFile(mediaFileId, artifactId)).toBeNull();
+		} finally {
+			await rm(directory, { recursive: true, force: true });
 		}
 	});
 });

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { insertCompanies, insertGenres, insertMetadata } from "../../../../../tests/helpers/rows.fixture";
@@ -46,6 +47,17 @@ test("GET /v1/search refuses an anonymous caller", async () => {
 
 	expect(status).toBe(401);
 	expect(body.code).toBe("auth.session_invalid");
+});
+
+test("GET /v1/search requires an active profile on an account with a restricted profile", async () => {
+	stubs.push(stubSignedInSession("user-gated"));
+	await client().insert(schema.users).values({ id: "user-gated", name: "Gated", email: "gated@example.com", emailVerified: true });
+	await client().insert(schema.profiles).values({ id: "profile-gated", userId: "user-gated", name: "Kids", pin: "stored-pin" });
+
+	const { status, body } = await get("/v1/search?q=matrix");
+
+	expect(status).toBe(401);
+	expect(body.code).toBe("auth.profile_required");
 });
 
 test("GET /v1/search accepts comma-separated and repeated type filters", async () => {

@@ -1,12 +1,19 @@
 import { afterAll, afterEach, beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { FFProbeBuilder } from "@/integrations/ffprobe/ffprobe.builder";
 import { ffProbeService } from "@/integrations/ffprobe/ffprobe.service";
 import { fileVersionSignature } from "@/utils/filesystem/file.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
-import { createAudioStartOffsetCache, needsAudioStartOffset, probeAudioStartOffsets } from "./audio-start-offset.resolver";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import {
+	createAudioStartOffsetCache,
+	needsAudioStartOffset,
+	probeAudioStartOffsets,
+	withAudioStartOffsets,
+} from "./audio-start-offset.resolver";
 
 let signatureStats = 0;
 const realFileVersionSignature = fileVersionSignature;
@@ -40,6 +47,8 @@ function probeServingPts(firstPacketByStream: Readonly<Record<number, string>>):
 function failingProbe(): FFProbeBuilder {
 	return new FFProbeBuilder(() => Promise.resolve({ exitCode: 1, stdout: "", stderr: "Invalid data found", timedOut: false }));
 }
+
+const db = useTestDatabase();
 
 let dir = "";
 let lateAudio = "";
@@ -177,6 +186,43 @@ describe("probeAudioStartOffsets", () => {
 		expect(cache.get("first")).toBeNull();
 		expect(cache.get("third")?.get(1)).toBe(3);
 		cache.destroy();
+	});
+});
+
+describe("withAudioStartOffsets confinement", () => {
+	test("does not probe a media path that resolves outside its active library", async () => {
+		const root = await mkdtemp(join(tmpdir(), "audio-confined-"));
+		const outside = await mkdtemp(join(tmpdir(), "audio-outside-"));
+		try {
+			await writeFile(join(outside, "movie.mkv"), "video");
+			await symlink(join(outside, "movie.mkv"), join(root, "link.mkv"));
+			const client = db.client();
+			const [library] = await client
+				.insert(schema.libraries)
+				.values({ name: "Audio", type: "movies" })
+				.returning({ id: schema.libraries.id });
+			if (!library) throw new Error("Expected a library row");
+			await client.insert(schema.libraryPaths).values({ libraryId: library.id, stableKey: "audio-root", path: root });
+			let probes = 0;
+			const create = spyOn(ffProbeService, "create").mockImplementation(() => {
+				probes++;
+
+				return probeServingPts({ 0: "1.000000", 1: "9.000000" });
+			});
+			try {
+				const streams = await withAudioStartOffsets({ filePath: join(root, "link.mkv"), videoStreams: [{ index: 0, isDefault: true }] }, [
+					{ index: 1, codecName: "ac3" },
+				]);
+
+				expect(streams).toEqual([{ index: 1, codecName: "ac3" }]);
+				expect(probes).toBe(0);
+			} finally {
+				create.mockRestore();
+			}
+		} finally {
+			await rm(root, { recursive: true, force: true });
+			await rm(outside, { recursive: true, force: true });
+		}
 	});
 });
 

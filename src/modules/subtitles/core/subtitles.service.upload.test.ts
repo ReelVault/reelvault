@@ -60,6 +60,22 @@ test("upload stores the bytes under the video key and writes a manifest", async 
 	expect(created.mediaFileId).toBe(mediaFileId);
 });
 
+test("upload decodes a UTF-16 subtitle and stores it as UTF-8", async () => {
+	const mediaFileId = await insertMovieMediaFile(db.client(), "/media/movie.mkv", "movie-upload-utf16");
+	const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(SRT, "utf16le")]);
+	const created = await subtitlesService.upload(
+		{ mediaFileId, language: "pl", label: "Polski" },
+		new File([utf16], "movie.srt", { type: "application/x-subrip" }),
+	);
+	const [row] = await db
+		.client()
+		.select({ filePath: schema.subtitles.filePath })
+		.from(schema.subtitles)
+		.where(eq(schema.subtitles.id, created.id));
+
+	expect(await Bun.file(row?.filePath ?? "").text()).toBe(SRT);
+});
+
 test("two uploads for one video get separate directories and rows", async () => {
 	const mediaFileId = await insertMovieMediaFile(db.client(), "/media/movie.mkv", "movie-upload-two");
 	const polish = await upload(mediaFileId, "movie.srt", "pl", "Polski");

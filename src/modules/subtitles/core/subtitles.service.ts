@@ -17,6 +17,7 @@ import type {
 import type { DefinedPage } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { subtitleContentCache } from "@/modules/subtitles/content/subtitle-content.cache";
 import { type SubtitleContent, subtitleContentResolver } from "@/modules/subtitles/content/subtitle-content.resolver";
+import { decodeSubtitleBytes } from "@/modules/subtitles/content/subtitle-encoding.utils";
 import { subtitleExtractorService } from "@/modules/subtitles/extract/subtitle-extractor.service";
 import { subtitleFileCleaner } from "@/modules/subtitles/files/subtitle-file.cleaner";
 import { detectUploadedSubtitleFormat } from "@/modules/subtitles/files/subtitle-upload.utils";
@@ -35,7 +36,7 @@ import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { assertFound, bulkErrorCodeOf, DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
-import { deleteFile } from "@/utils/filesystem/file.utils";
+import { deleteFile, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -150,7 +151,7 @@ export class SubtitlesService {
 	/** Stores an SRT, WebVTT or ASS file as an external subtitle track of the media file; the stored copy is removed if the track cannot be created. */
 	async upload(body: { mediaFileId: string; language: string; label?: string | undefined }, file: File): Promise<Subtitle> {
 		return await runSafely(this, "upload", async () => {
-			const text = await file.text();
+			const text = decodeSubtitleBytes(await file.bytes());
 			const format = detectUploadedSubtitleFormat(file.name, text);
 			if (!format) {
 				throw new DomainError("validation", "Uploaded file is not a readable SRT, WebVTT or ASS subtitle", {
@@ -170,23 +171,33 @@ export class SubtitlesService {
 
 			// awaits: sequential — the directory must exist before the uploaded bytes are written
 			await createDirectory(directory);
-			await Bun.write(storedPath, text);
+			await writeFileAtomic(storedPath, text, { durable: true });
 
+			const createBody = {
+				mediaFileId: body.mediaFileId,
+				language: body.language,
+				format,
+				sourcePath: storedPath,
+				...(body.label === undefined ? {} : { label: body.label }),
+			};
+			let createdEntity: Awaited<ReturnType<typeof subtitlesRepository.createAndRead>>;
 			try {
-				const created = await this.create({
-					mediaFileId: body.mediaFileId,
-					language: body.language,
-					format,
-					sourcePath: storedPath,
-					...(body.label === undefined ? {} : { label: body.label }),
+				createdEntity = await subtitlesRepository.createAndRead(createBody, resolveSubtitleType(createBody));
+			} catch (error) {
+				await deleteFile(storedPath);
+				throw error;
+			}
+			assertFound(createdEntity, "Subtitle", body.mediaFileId);
+			// A second upload in the same language returns the existing row; leave it untouched.
+			if (createdEntity.filePath !== storedPath) {
+				await deleteFile(storedPath);
+				throw new DomainError("conflict", "The media file already has an external subtitle in this language", {
+					code: "subtitle.upload_conflict",
 				});
-				const row = await subtitlesRepository.findByPrimaryId({ primaryId: created.id });
-				// A second upload in the same language returns the existing row; leave it untouched.
-				if (row?.filePath !== storedPath) {
-					throw new DomainError("conflict", "The media file already has an external subtitle in this language", {
-						code: "subtitle.upload_conflict",
-					});
-				}
+			}
+
+			const created = toPublicSubtitle(createdEntity);
+			try {
 				await writeSubtitleUploadManifest(directory, {
 					version: 1,
 					pathKey: computeSubtitleUploadKey(identity),
@@ -199,10 +210,12 @@ export class SubtitlesService {
 					size: Buffer.byteLength(text),
 					subtitleId: created.id,
 				});
+				invalidateResponseBodies();
 
 				return created;
 			} catch (error) {
-				await deleteFile(storedPath);
+				await Promise.all([deleteFile(storedPath), subtitlesRepository.deleteAndReturn(createdEntity.id)]);
+				invalidateResponseBodies();
 				throw error;
 			}
 		});

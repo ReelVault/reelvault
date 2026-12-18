@@ -167,6 +167,35 @@ export async function recordImageManifest(
 }
 
 /**
+ * Removes one failed upload's entry, leaving the owner's other artwork entries
+ * untouched. Only the entry that still names the upload's `stableKey` goes: a
+ * newer upload that took the same slot owns its own entry and stays recorded.
+ * Returns whether the upload's entry was the one removed.
+ */
+export async function removeImageManifestEntry(
+	ownerStableKey: string,
+	imageType: string,
+	stableKey: string,
+	root: string = serverConfig.paths.images,
+): Promise<boolean> {
+	const manifestPath = resolveImageManifestPath(root, ownerStableKey);
+
+	return await manifestWrites.runExclusive(manifestPath, async () => {
+		const existing = await readImageManifestAt(manifestPath);
+		if (!existing || existing.ownerStableKey !== ownerStableKey) return false;
+
+		const entries = existing.entries.filter((entry) => !(entry.imageType === imageType && entry.stableKey === stableKey));
+		if (entries.length === existing.entries.length) return false;
+
+		// awaits: sequential — the directory must exist before the manifest is written
+		await createDirectory(dirname(manifestPath));
+		await writeFileIfChanged(manifestPath, serializeImageManifest({ ...existing, entries }), { durable: true });
+
+		return true;
+	});
+}
+
+/**
  * Collects the entries of one owner's artwork batch and writes each owner's
  * manifest once, at flush. Entries are recorded only after their blob reached
  * its stable path, so a flush never claims an image that was not written; a

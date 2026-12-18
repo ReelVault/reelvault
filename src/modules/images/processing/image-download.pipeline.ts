@@ -18,7 +18,7 @@ import { getContentType } from "./content-types.utils";
 interface ServiceDependencies {
 	download: typeof downloadFile;
 	getImageMetadata: (filePath: string, priority?: boolean) => Promise<{ format: string }>;
-	getFileStats: (filePath: string) => Promise<{ size: number } | null>;
+	getFileStats: (filePath: string) => Promise<{ size: number; isFile: () => boolean } | null>;
 	optimizeImageWithInfo: (
 		input: string,
 		options: SharpImageOptions,
@@ -117,24 +117,34 @@ export class ImageDownloadPipeline {
 		});
 	}
 
+	/**
+	 * Places the optimized bytes at the stable path. `created` is true only when
+	 * this call moved a file into place: a blob that was already there may be
+	 * served by another row, so a failed upload must leave it alone.
+	 */
 	async placeAtStablePath(
 		localPath: string,
 		source: { ownerStableKey: string; imageType: string; sourceHash: string },
-	): Promise<{ localPath: string; stableKey: string }> {
+	): Promise<{ localPath: string; stableKey: string; created: boolean }> {
 		const stableKey = createImageStableKey(source);
+		const placed = await this.moveToStablePath(localPath, stableKey, source.imageType);
 
-		return { localPath: await this.moveToStablePath(localPath, stableKey, source.imageType), stableKey };
+		return { ...placed, stableKey };
 	}
 
-	private async moveToStablePath(localPath: string, stableKey: string, imageType?: string): Promise<string> {
+	private async moveToStablePath(
+		localPath: string,
+		stableKey: string,
+		imageType?: string,
+	): Promise<{ localPath: string; created: boolean }> {
 		const stablePath = createImageStoragePath({ root: this.dependencies.imagesRoot(), stableKey, imageType });
-		if (localPath === stablePath) return stablePath;
+		if (localPath === stablePath) return { localPath: stablePath, created: false };
 
 		await this.dependencies.createDirectory(dirname(stablePath));
 		if (await this.dependencies.fileExists(stablePath)) {
 			await this.dependencies.deleteFile(localPath);
 
-			return stablePath;
+			return { localPath: stablePath, created: false };
 		}
 
 		try {
@@ -143,7 +153,7 @@ export class ImageDownloadPipeline {
 			throw new DomainError("internal", `Cannot move image to stable path: ${stablePath}`, { cause: error, code: "images.save_failed" });
 		}
 
-		return stablePath;
+		return { localPath: stablePath, created: true };
 	}
 
 	/** Temp path + optimize + stable-path placement shared by both acquisition paths. */
@@ -162,7 +172,8 @@ export class ImageDownloadPipeline {
 			sourceHash: source.sourceHash,
 		});
 
-		const persisted = { ...source, ...placed };
+		// The placement flag belongs to the caller that may clean up a failed upload, not to the stored image.
+		const persisted = { ...source, localPath: placed.localPath, stableKey: placed.stableKey };
 		if (acquisition.manifestBatch) {
 			acquisition.manifestBatch.record(target.ownerStableKey, imageType, persisted);
 		} else {
@@ -178,6 +189,13 @@ export class ImageDownloadPipeline {
 		const stats = await this.dependencies.getFileStats(sourceFilePath);
 		if (!stats) {
 			throw new DomainError("not_found", `Local artwork file was not found: ${sourceFilePath}`, {
+				code: "images.local_source_missing",
+			});
+		}
+		// A FIFO blocks sharp's open until a writer appears and a device such as
+		// /dev/zero never ends; only a regular file is an artwork source.
+		if (!stats.isFile()) {
+			throw new DomainError("validation", `Local artwork source is not a regular file: ${sourceFilePath}`, {
 				code: "images.local_source_missing",
 			});
 		}

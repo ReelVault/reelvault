@@ -479,6 +479,27 @@ describe("pluginBlobsService.put — validation boundaries", () => {
 	});
 });
 
+describe("pluginBlobsService storageKey confinement", () => {
+	test("refuses to read a stored blob whose storageKey escapes the blob directory", async () => {
+		await db
+			.client()
+			.insert(schema.pluginBlobs)
+			.values({
+				pluginId: PLUGIN,
+				key: "escaped.bin",
+				storageKey: "../outside-blob",
+				contentType: "text/plain",
+				size: 1,
+				expiresAt: new Date(Date.now() + 60_000),
+			});
+
+		await expect(pluginBlobsService.get(PLUGIN, "escaped.bin")).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.storage.invalid_key",
+		});
+	});
+});
+
 describe("pluginBlobsService.purgeExpired", () => {
 	test("deletes an expired entry and its file", async () => {
 		await pluginBlobsService.put(PLUGIN, "stale.json", bytes("stale"), { contentType: "text/plain", expiresInMs: 60_000 });

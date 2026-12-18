@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { sleep, spawn } from "bun";
 import { eq } from "drizzle-orm";
@@ -26,7 +27,7 @@ import { workerService } from "@/workers/worker.service";
 import { insertProfilePolicies, selectNotifications } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
-import { type DownloadRunContext, runClaimedDownload } from "./download.runner";
+import { type DownloadRunContext, loadPendingDownload, runClaimedDownload } from "./download.runner";
 import { downloadPartialFileName } from "./download-files.utils";
 import { downloadDirectoryForPath } from "./download-storage.utils";
 import { downloadsService } from "./downloads.service";
@@ -62,6 +63,10 @@ async function seedLibrary(): Promise<void> {
 		{ id: "profile-2", userId: "user-1", name: "Ben" },
 	]);
 	await client.insert(schema.libraries).values({ id: "lib-1", name: "Movies", type: "movies" });
+	await client.insert(schema.libraryPaths).values([
+		{ id: "path-default-media", libraryId: "lib-1", stableKey: "path-default-media", path: "/media" },
+		{ id: "path-default-tv", libraryId: "lib-1", stableKey: "path-default-tv", path: "/tv" },
+	]);
 	await client
 		.insert(schema.metadata)
 		.values({ id: "meta-1", stableKey: "movie-heat", title: "Heat", type: "movie", releaseDate: "1995-12-15" });
@@ -87,6 +92,15 @@ async function seedLibraryPath(
 		.update(schema.libraries)
 		.set({ downloadsPolicy: policies.library ?? "inherit" })
 		.where(eq(schema.libraries.id, "lib-1"));
+	const existing = await client.select({ id: schema.libraryPaths.id }).from(schema.libraryPaths).where(eq(schema.libraryPaths.path, path));
+	if (existing.length > 0) {
+		await client
+			.update(schema.libraryPaths)
+			.set({ downloadsPolicy: policies.path ?? null })
+			.where(eq(schema.libraryPaths.path, path));
+
+		return;
+	}
 	await client.insert(schema.libraryPaths).values({
 		id: `path-${path}`,
 		libraryId: "lib-1",
@@ -843,11 +857,20 @@ async function recordSourceFile(sourcePath: string, sizeBytes: number, mtimeMs: 
 /** A real library file on disk, recorded in the library row exactly as a scan would leave it. */
 async function seedRealSourceFile(): Promise<string> {
 	const sourcePath = join(serverConfig.paths.downloads, "library", "My.Movie.mkv");
-	mkdirSync(join(serverConfig.paths.downloads, "library"), { recursive: true });
+	mkdirSync(dirname(sourcePath), { recursive: true });
 	writeFileSync(sourcePath, "x".repeat(1_000));
 	const stamp = new Date(SOURCE_MTIME_MS);
 	utimesSync(sourcePath, stamp, stamp);
 	await recordSourceFile(sourcePath, 1_000, SOURCE_MTIME_MS);
+	await db
+		.client()
+		.insert(schema.libraryPaths)
+		.values({
+			id: "path-real-source",
+			libraryId: "lib-1",
+			stableKey: "path-real-source",
+			path: dirname(sourcePath),
+		});
 
 	return sourcePath;
 }
@@ -1545,7 +1568,14 @@ describe("DownloadsService cancellation during output preparation", () => {
 
 		const run = runClaimedDownload(
 			context,
-			{ row, filePath: "/media/movie.mkv", durationSeconds: 3_600, sourceFileName: "My.Movie.mkv", sourceSizeBytes: 1_000 },
+			{
+				row,
+				sourcePath: "/media/movie.mkv",
+				filePath: "/media/movie.mkv",
+				durationSeconds: 3_600,
+				sourceFileName: "My.Movie.mkv",
+				sourceSizeBytes: 1_000,
+			},
 			{},
 		);
 		expect(context.abortHandles.has("dl-1")).toBe(true);
@@ -1571,7 +1601,14 @@ describe("DownloadsService abort during a run", () => {
 		await expect(
 			runClaimedDownload(
 				context,
-				{ row, filePath: "/media/movie.mkv", durationSeconds: 3_600, sourceFileName: "My.Movie.mkv", sourceSizeBytes: 1_000 },
+				{
+					row,
+					sourcePath: "/media/movie.mkv",
+					filePath: "/media/movie.mkv",
+					durationSeconds: 3_600,
+					sourceFileName: "My.Movie.mkv",
+					sourceSizeBytes: 1_000,
+				},
 				{ signal: controller.signal },
 			),
 		).rejects.toMatchObject({ category: "conflict", code: "downloads.aborted" });
@@ -1596,7 +1633,14 @@ describe("DownloadsService abort during a run", () => {
 		const controller = new AbortController();
 		const run = runClaimedDownload(
 			context,
-			{ row, filePath: "/media/movie.mkv", durationSeconds: 3_600, sourceFileName: "My.Movie.mkv", sourceSizeBytes: 1_000 },
+			{
+				row,
+				sourcePath: "/media/movie.mkv",
+				filePath: "/media/movie.mkv",
+				durationSeconds: 3_600,
+				sourceFileName: "My.Movie.mkv",
+				sourceSizeBytes: 1_000,
+			},
 			{ signal: controller.signal },
 		);
 
@@ -1633,12 +1677,26 @@ describe("DownloadsService concurrent thread budget", () => {
 		const context: DownloadRunContext = { logger: downloadsService.logger, abortHandles: new Map() };
 		const firstRun = runClaimedDownload(
 			context,
-			{ row: first, filePath: "/media/movie.mkv", durationSeconds: 3_600, sourceFileName: "My.Movie.mkv", sourceSizeBytes: 1_000 },
+			{
+				row: first,
+				sourcePath: "/media/movie.mkv",
+				filePath: "/media/movie.mkv",
+				durationSeconds: 3_600,
+				sourceFileName: "My.Movie.mkv",
+				sourceSizeBytes: 1_000,
+			},
 			{},
 		);
 		const secondRun = runClaimedDownload(
 			context,
-			{ row: second, filePath: "/media/third.mkv", durationSeconds: 3_600, sourceFileName: "Third.mkv", sourceSizeBytes: 1_000 },
+			{
+				row: second,
+				sourcePath: "/media/third.mkv",
+				filePath: "/media/third.mkv",
+				durationSeconds: 3_600,
+				sourceFileName: "Third.mkv",
+				sourceSizeBytes: 1_000,
+			},
 			{},
 		);
 		await waitFor(() => started === 2);
@@ -1805,6 +1863,184 @@ describe("DownloadsService.queueSeason outcomes", () => {
 
 		expect(results).toEqual([]);
 		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
+	});
+});
+
+describe("Download source confinement", () => {
+	test("fails a download whose stored source path escapes its active library, without starting ffmpeg", async () => {
+		const root = mkdtempSync(join(tmpdir(), "rv-download-source-"));
+		const outside = mkdtempSync(join(tmpdir(), "rv-download-outside-"));
+		try {
+			writeFileSync(join(outside, "movie.mkv"), "video");
+			symlinkSync(join(outside, "movie.mkv"), join(root, "movie.mkv"));
+			await db.client().insert(schema.libraryPaths).values({
+				id: "path-download-escape",
+				libraryId: "lib-1",
+				stableKey: "path-download-escape",
+				path: root,
+			});
+			await db
+				.client()
+				.insert(schema.mediaFiles)
+				.values({
+					id: "file-escape",
+					libraryId: "lib-1",
+					metadataId: "meta-1",
+					movieId: "movie-1",
+					fileName: "movie.mkv",
+					filePath: join(root, "movie.mkv"),
+					size: 5,
+					duration: 3_600,
+				});
+			await insertDownload({ id: "dl-escape", mediaFileId: "file-escape", status: "pending" });
+			let starts = 0;
+			spies.push(
+				spyOn(ffMpegService, "create").mockImplementation(() => {
+					starts++;
+
+					throw new Error("ffmpeg must not start");
+				}),
+			);
+
+			await downloadsService.process("dl-escape");
+
+			expect(starts).toBe(0);
+			expect(await downloadsRepository.findById("dl-escape")).toMatchObject({ status: "failed", errorText: "download.media_missing" });
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+		}
+	});
+
+	test("resolves a confined source to its real path", async () => {
+		const root = mkdtempSync(join(tmpdir(), "rv-download-real-"));
+		try {
+			writeFileSync(join(root, "movie.mkv"), "video");
+			await db.client().insert(schema.libraryPaths).values({
+				id: "path-download-real",
+				libraryId: "lib-1",
+				stableKey: "path-download-real",
+				path: root,
+			});
+			await db
+				.client()
+				.insert(schema.mediaFiles)
+				.values({
+					id: "file-real",
+					libraryId: "lib-1",
+					metadataId: "meta-1",
+					movieId: "movie-1",
+					fileName: "movie.mkv",
+					filePath: join(root, "movie.mkv"),
+					size: 5,
+					duration: 3_600,
+				});
+			await insertDownload({ id: "dl-real", mediaFileId: "file-real", status: "pending" });
+
+			const pending = await loadPendingDownload("dl-real");
+
+			expect(pending?.filePath).toBe(join(realpathSync(root), "movie.mkv"));
+			expect(pending?.sourcePath).toBe(join(root, "movie.mkv"));
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("Download artifact identity under a symlinked library root", () => {
+	test("completes, serves and deletes a download whose library root is a symlink", async () => {
+		const realRoot = mkdtempSync(join(tmpdir(), "rv-download-symlink-real-"));
+		const mountRoot = mkdtempSync(join(tmpdir(), "rv-download-symlink-mount-"));
+		const libraryRoot = join(mountRoot, "library");
+		try {
+			writeFileSync(join(realRoot, "movie.mkv"), "video");
+			symlinkSync(realRoot, libraryRoot, "dir");
+			const storedPath = join(libraryRoot, "movie.mkv");
+			await db
+				.client()
+				.insert(schema.libraryPaths)
+				.values({ id: "path-download-symlinked", libraryId: "lib-1", stableKey: "path-download-symlinked", path: libraryRoot });
+			await db.client().insert(schema.mediaFiles).values({
+				id: "file-symlinked",
+				libraryId: "lib-1",
+				metadataId: "meta-1",
+				movieId: "movie-1",
+				fileName: "movie.mkv",
+				filePath: storedPath,
+				size: 5,
+				duration: 3_600,
+			});
+			const view = await downloadsService.prepare("profile-1", "file-symlinked");
+			fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, SHARED_BYTES));
+
+			await downloadsService.process(view.id);
+
+			expect(await downloadsRepository.findById(view.id)).toMatchObject({ status: "completed" });
+			const artifactPath = join(downloadDirectoryForPath(storedPath, "720p-mobile"), "movie.720p-mobile.mp4");
+			expect(await fileExists(artifactPath)).toBe(true);
+
+			const served = await resolveOwnedFile(view.id, "profile-1");
+			expect(await served.blob.text()).toBe(SHARED_BYTES);
+
+			await downloadsService.deleteForProfile(view.id, "profile-1");
+
+			expect(await fileExists(artifactPath)).toBe(false);
+		} finally {
+			rmSync(realRoot, { recursive: true, force: true });
+			rmSync(mountRoot, { recursive: true, force: true });
+		}
+	});
+
+	test("cancels a queued download when its symlinked library path is disabled after queueing", async () => {
+		const realRoot = mkdtempSync(join(tmpdir(), "rv-download-policy-real-"));
+		const mountRoot = mkdtempSync(join(tmpdir(), "rv-download-policy-mount-"));
+		const libraryRoot = join(mountRoot, "library");
+		try {
+			writeFileSync(join(realRoot, "movie.mkv"), "video");
+			symlinkSync(realRoot, libraryRoot, "dir");
+			await db.client().insert(schema.libraryPaths).values({
+				id: "path-download-policy",
+				libraryId: "lib-1",
+				stableKey: "path-download-policy",
+				path: libraryRoot,
+				downloadsPolicy: "enabled",
+			});
+			await db
+				.client()
+				.insert(schema.mediaFiles)
+				.values({
+					id: "file-policy",
+					libraryId: "lib-1",
+					metadataId: "meta-1",
+					movieId: "movie-1",
+					fileName: "movie.mkv",
+					filePath: join(libraryRoot, "movie.mkv"),
+					size: 5,
+					duration: 3_600,
+				});
+			const view = await downloadsService.prepare("profile-1", "file-policy");
+			await db
+				.client()
+				.update(schema.libraryPaths)
+				.set({ downloadsPolicy: "disabled" })
+				.where(eq(schema.libraryPaths.id, "path-download-policy"));
+			let starts = 0;
+			spies.push(
+				spyOn(ffMpegService, "create").mockImplementation(() => {
+					starts++;
+
+					throw new Error("ffmpeg must not start");
+				}),
+			);
+
+			await downloadsService.process(view.id);
+
+			expect(starts).toBe(0);
+			expect(await downloadsRepository.findById(view.id)).toMatchObject({ status: "cancelled", errorText: "downloads.disabled" });
+		} finally {
+			rmSync(realRoot, { recursive: true, force: true });
+			rmSync(mountRoot, { recursive: true, force: true });
+		}
 	});
 });
 

@@ -38,7 +38,23 @@ afterEach(async () => {
 });
 
 async function seedMovie(): Promise<string> {
-	return await insertMovieMediaFile(db.client(), "/media/movie.mkv", "meta-1");
+	const mediaFileId = await insertMovieMediaFile(db.client(), "/media/movie.mkv", "meta-1");
+	await ensureMediaRoot(mediaFileId);
+	return mediaFileId;
+}
+
+async function ensureMediaRoot(mediaFileId: string): Promise<void> {
+	const [row] = await db
+		.client()
+		.select({ libraryId: schema.mediaFiles.libraryId })
+		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.id, mediaFileId));
+	if (!row) throw new Error("Expected a media file row");
+	await db
+		.client()
+		.insert(schema.libraryPaths)
+		.values({ libraryId: row.libraryId, stableKey: "subtitle-test-media-root", path: "/media" })
+		.onConflictDoNothing();
 }
 
 /** ffmpeg is the process boundary: the fake names the track it was asked to extract. */

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { seededRandom } from "../../../tests/helpers/random.helper";
 import {
@@ -299,10 +299,18 @@ describe("getFileNameWithoutExt", () => {
 });
 
 describe("normalizePath", () => {
-	test("normalizes multiple slashes and backslashes to single forward slash", () => {
-		expect(normalizePath(String.raw`C:\media\\movies\file.mkv`)).toBe("C:/media/movies/file.mkv");
+	test("normalizes multiple slashes and, on Windows, backslashes to single forward slash", () => {
+		const windowsPath = String.raw`C:\media\\movies\file.mkv`;
+		const expected = sep === "\\" ? "C:/media/movies/file.mkv" : windowsPath;
+		expect(normalizePath(windowsPath)).toBe(expected);
 		expect(normalizePath("/var///log////app.log")).toBe("/var/log/app.log");
 		expect(normalizePath("path/to//something")).toBe("path/to/something");
+	});
+
+	test("keeps a backslash as an ordinary POSIX file-name character", () => {
+		const sample = String.raw`/media/a\b.mkv`;
+		expect(normalizePath(sample)).toBe(sep === "\\" ? "/media/a/b.mkv" : sample);
+		if (sep === "/") expect(isSubpath(normalizePath(sample), "/media/a")).toBe(false);
 	});
 
 	test("leaves paths with single separators and no backslashes untouched", () => {
@@ -323,20 +331,23 @@ describe("normalizePath", () => {
 	});
 
 	test("rewrites backslashes and repeated separators in mixed paths", () => {
-		const cases: Array<readonly [string, string]> = [
+		const windowsExpected = (value: string) => (sep === "\\" ? value : undefined);
+		const cases: Array<readonly [string, string | undefined]> = [
 			["/var//log/app.log", "/var/log/app.log"],
 			["/var///log/app.log", "/var/log/app.log"],
 			["path/to//", "path/to/"],
 			["//", "/"],
-			[String.raw`C:\x`, "C:/x"],
-			[String.raw`a\b\c.mkv`, "a/b/c.mkv"],
-			[String.raw`C:\media//movies\\file.mkv`, "C:/media/movies/file.mkv"],
-			[String.raw`..\movies\file.mkv`, "../movies/file.mkv"],
+			[String.raw`C:\x`, windowsExpected("C:/x")],
+			[String.raw`a\b\c.mkv`, windowsExpected("a/b/c.mkv")],
+			[String.raw`C:\media//movies\\file.mkv`, windowsExpected("C:/media/movies/file.mkv")],
+			[String.raw`..\movies\file.mkv`, windowsExpected("../movies/file.mkv")],
 			["/media/🎬 movie//film.mkv", "/media/🎬 movie/film.mkv"],
-			["a\\", "a/"],
+			[String.raw`a\\`, windowsExpected("a/")],
 		];
 
-		for (const [path, expected] of cases) expect(normalizePath(path)).toBe(expected);
+		for (const [path, expected] of cases) {
+			if (expected !== undefined) expect(normalizePath(path)).toBe(expected);
+		}
 	});
 });
 
