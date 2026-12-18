@@ -1,13 +1,31 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { statSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 import { copyTestBackup, createTestBackup, type TestBackup } from "../../../../../tests/helpers/backup-targets.fixture";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import type { SftpBackupTarget } from "./backup-targets.types";
 import { applySftpRetention, assertSftpSupported, sftpBinariesAvailable, testSftp, uploadSftp } from "./sftp-target.adapter";
+
+const requireModule = createRequire(import.meta.url);
+const realHashBackupFile = (
+	requireModule("@/services/admin/database/backup-file-hash.utils") as typeof import("@/services/admin/database/backup-file-hash.utils")
+).hashBackupFile;
+const hashedModes: number[] = [];
+// The hash is the last step before a downloaded copy is dropped; record the mode it was handed.
+mockModuleWithRealExports("@/services/admin/database/backup-file-hash.utils", {
+	hashBackupFile: async (path: string) => {
+		hashedModes.push(statSync(path).mode & 0o777);
+
+		return await realHashBackupFile(path);
+	},
+});
+afterAll(() => restoreModuleMocks());
 
 const FAKE_SFTP_SCRIPT = [
 	"#!/bin/sh",
@@ -237,6 +255,22 @@ test("retention does not protect a corrupt newest remote copy over a verified ol
 
 	const remaining = (await readdir(fake.remoteDir)).filter((name) => name.endsWith(".sqlite")).toSorted();
 	expect(remaining).toEqual([middle, newest]);
+});
+
+test("a verification download of a world-readable remote copy is owner-only before it is hashed", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp(1);
+	const name = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	await copyTestBackup(backup.replication, fake.remoteDir, name);
+	// `sftp get` gives the local temp copy the remote file's mode.
+	await chmod(join(fake.remoteDir, name), 0o644);
+	hashedModes.length = 0;
+
+	// The hint is absent from the listing, so retention downloads and verifies the copy.
+	await applySftpRetention(fake.target, new AbortController().signal, "reelvault_backup_2026-11-30_00-00-00-000.sqlite");
+
+	expect(hashedModes).toEqual([0o600]);
 });
 
 test("retention reuses the upload's verification instead of downloading the newest copy again", async () => {

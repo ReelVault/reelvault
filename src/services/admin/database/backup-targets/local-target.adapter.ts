@@ -4,7 +4,7 @@ import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { type DomainError, isMissingFile } from "@/utils/errors/domain.errors";
-import { statWithTimeout, withTempPath } from "@/utils/filesystem/file.utils";
+import { restrictToOwnerSync, statWithTimeout, withTempPath } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
@@ -34,6 +34,8 @@ async function copyAtomically(source: string, destination: string, id: string): 
 			async (tempPath) => {
 				// awaits: sequential — the copy is complete before it is promoted over an older backup
 				await copyFile(source, tempPath);
+				// A backup copy is a full database copy: owner-only before it becomes visible under its final name.
+				restrictToOwnerSync(tempPath);
 				await rename(tempPath, destination);
 			},
 			{ cleanupOnFailureOnly: true },
@@ -45,7 +47,7 @@ async function copyAtomically(source: string, destination: string, id: string): 
 
 /** Copies the SQLite file and its sidecar, then re-reads both from the destination before accepting them. */
 export async function uploadLocal(target: LocalBackupTarget, replication: BackupReplication): Promise<void> {
-	await mkdir(target.dir, { recursive: true });
+	await mkdir(target.dir, { recursive: true, mode: 0o700 });
 	const destination = join(target.dir, replication.fileName);
 	// awaits: sequential — the database and its sidecar are copied, then verified, in that order
 	await copyAtomically(replication.filePath, destination, target.id);
@@ -78,7 +80,7 @@ async function findNewestVerified(dir: string, names: readonly string[]): Promis
 
 export async function testLocal(target: LocalBackupTarget): Promise<void> {
 	try {
-		await mkdir(target.dir, { recursive: true });
+		await mkdir(target.dir, { recursive: true, mode: 0o700 });
 	} catch (error) {
 		throw targetError("backup.target_unreachable", "Local backup directory cannot be created", target.id, error);
 	}

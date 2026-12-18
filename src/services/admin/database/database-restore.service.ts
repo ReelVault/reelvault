@@ -472,7 +472,8 @@ export class DatabaseRestoreService {
 					restoredSha256,
 				};
 				const markerPath = restoreMarkerPath(rootDir);
-				await writeFileAtomic(markerPath, `${JSON.stringify(marker)}\n`, { durable: true });
+				// The marker names the account, operation and database path; beside the staged copy it is owner-only.
+				await writeFileAtomic(markerPath, `${JSON.stringify(marker)}\n`, { durable: true, chmod: 0o600 });
 				const completedMarker = `${JSON.stringify({ ...marker, outcome: "completed" })}\n`;
 				const failedMarker = `${JSON.stringify({ ...marker, outcome: "failed" })}\n`;
 

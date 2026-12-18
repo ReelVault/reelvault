@@ -1,6 +1,7 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { chmod, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { copyTestBackup, createTestBackup, type TestBackup } from "../../../../../tests/helpers/backup-targets.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import type { LocalBackupTarget } from "./backup-targets.types";
+import { backupManifestName } from "./backup-targets.utils";
 import { applyLocalRetention, uploadLocal } from "./local-target.adapter";
 
 const requireModule = createRequire(import.meta.url);
@@ -57,6 +59,23 @@ test("copies a verified backup atomically and re-reads the manifest at the desti
 	expect(copiedBytes.equals(sourceBytes)).toBe(true);
 	expect(createHash("sha256").update(copiedBytes).digest("hex")).toBe(backup.replication.manifest.sha256);
 	expect((await inspectBackupManifest(copied)).status).toBe("valid");
+});
+
+test("creates the target folder owner-only and hardens a world-readable copy", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const parent = await mkdtemp(join(tmpdir(), "rv-local-target-"));
+	targetDirs.push(parent);
+	const target: LocalBackupTarget = { id: "nas", type: "local", enabled: true, retentionCount: 7, dir: join(parent, "nested") };
+	// The source mode must not decide the mode of the stored copy.
+	await chmod(backup.replication.filePath, 0o644);
+	await chmod(backupManifestPath(backup.replication.filePath), 0o644);
+
+	await uploadLocal(target, backup.replication);
+
+	expect(statSync(target.dir).mode & 0o777).toBe(0o700);
+	expect(statSync(join(target.dir, backup.replication.fileName)).mode & 0o777).toBe(0o600);
+	expect(statSync(join(target.dir, backupManifestName(backup.replication.fileName))).mode & 0o777).toBe(0o600);
 });
 
 test("fails the target when the copied manifest no longer describes the bytes", async () => {

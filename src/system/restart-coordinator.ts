@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemdNotify } from "@/config/env.config";
 import { detach } from "@/utils/async/promise.utils";
+import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isShutdownInProgress, requestApplicationRestart } from "./shutdown.service";
 import { detectSystemdScope, type SystemdScope } from "./systemd-scope.utils";
@@ -146,6 +147,12 @@ function spawnDetached(command: string, args: readonly string[]): void {
 	});
 }
 
+/** Markers and helper scripts describe a restore or update; they are written owner-only. */
+function writeOwnerOnlyFile(path: string, content: string): void {
+	writeFileSync(path, content, { mode: 0o600 });
+	restrictToOwnerSync(path);
+}
+
 function resolveRuntime(dependencies: RestartCoordinatorDependencies): CoordinatorRuntime {
 	return {
 		platform: dependencies.platform ?? process.platform,
@@ -156,7 +163,7 @@ function resolveRuntime(dependencies: RestartCoordinatorDependencies): Coordinat
 		requestRestart: dependencies.requestRestart ?? requestApplicationRestart,
 		isShutdownInProgress: dependencies.isShutdownInProgress ?? isShutdownInProgress,
 		fallbackMs: dependencies.fallbackMs ?? RESTART_FALLBACK_MS,
-		writeFile: dependencies.writeFile ?? ((path, content) => writeFileSync(path, content)),
+		writeFile: dependencies.writeFile ?? writeOwnerOnlyFile,
 	};
 }
 

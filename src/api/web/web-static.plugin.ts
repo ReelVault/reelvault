@@ -174,6 +174,8 @@ function parsePathSegments(request: Request): string[] | Response {
 			return notFoundResponse();
 		}
 
+		if (decoded.startsWith(".")) return notFoundResponse();
+
 		if (isDotSegment(decoded) || decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")) {
 			return notFoundResponse();
 		}
@@ -182,6 +184,16 @@ function parsePathSegments(request: Request): string[] | Response {
 	}
 
 	return segments;
+}
+
+/** Only regular files with a known static MIME extension and no hidden segment are servable. */
+function isServableWebPath(relativePath: string): boolean {
+	if (relativePath.length === 0) return false;
+
+	const segments = relativePath.split("/");
+	if (segments.some((segment) => segment.length === 0 || segment.startsWith("."))) return false;
+
+	return Object.hasOwn(MIME_TYPES, getExtension(relativePath));
 }
 
 /** Resolves the request to a real file, or to the transformed SPA entry. */
@@ -196,12 +208,14 @@ async function resolveServableEntry(root: string, segments: string[]): Promise<S
 	// same transformed entry as the SPA fallback — without the injected API-origin
 	// marker the service worker would pin an app shell that targets the wrong API
 	// origin, and without no-cache browsers keep a stale shell for an hour.
-	const direct = await resolveEntryStat(root, relativePath, filePath);
+	let direct: { isHtmlEntry: boolean; fileStat: FileStatView | null } = { isHtmlEntry: false, fileStat: null };
+	if (relativePath.length === 0 || hasFileExtension) direct = await resolveEntryStat(root, relativePath, filePath);
 	let isHtmlEntry = direct.isHtmlEntry;
 	let entryStat = direct.fileStat;
 
 	if (!entryStat?.isFile) {
 		if (hasFileExtension) return notFoundResponse();
+		if (relativePath.includes(".") && (await statServableFile(filePath))) return notFoundResponse();
 
 		// SPA fallback: extension-less routes resolve to the app entry.
 		isHtmlEntry = true;
@@ -568,6 +582,7 @@ function collectWebDistFiles(root: string): string[] {
 		}
 
 		for (const entry of entries) {
+			if (entry.name.startsWith(".")) continue;
 			const relativePath = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
 			if (entry.isDirectory()) pending.push(relativePath);
 			else if (entry.isFile()) files.push(relativePath);
@@ -592,6 +607,7 @@ export function buildWebStaticRoutes(root: string): Record<string, WebStaticRout
 
 	for (const relativePath of collectWebDistFiles(root)) {
 		if (relativePath === HTML_ENTRY) continue;
+		if (!isServableWebPath(relativePath)) continue;
 		if (relativePath.endsWith(".br") || relativePath.endsWith(".gz")) continue;
 		if (isWebApiPath(`/${relativePath}`)) continue;
 

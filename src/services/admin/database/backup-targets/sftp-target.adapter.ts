@@ -6,7 +6,7 @@ import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
-import { withTempPath } from "@/utils/filesystem/file.utils";
+import { restrictToOwnerSync, withTempPath } from "@/utils/filesystem/file.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupReplication, SftpBackupTarget } from "./backup-targets.types";
@@ -174,6 +174,8 @@ export async function uploadSftp(target: SftpBackupTarget, replication: BackupRe
 			signal,
 			{ timeoutMs: transferTimeoutMs(replication.manifest.sizeBytes * 2) },
 		);
+		// `sftp get` creates the local copy with the remote file's mode; a backup copy is owner-only while it exists.
+		restrictToOwnerSync(tempPath);
 		const inspection = await inspectBackupManifest(replication.filePath);
 		const { sha256 } = await hashBackupFile(tempPath);
 		if (inspection.status !== "valid" || !constantTimeEquals(sha256, replication.manifest.sha256)) {
@@ -195,6 +197,7 @@ async function downloadRemoteManifest(
 		} catch {
 			return null;
 		}
+		restrictToOwnerSync(tempPath);
 		const raw = await Bun.file(tempPath)
 			.text()
 			.catch(() => null);
@@ -222,6 +225,7 @@ async function isVerifiedRemoteCopy(target: SftpBackupTarget, name: string, sign
 		} catch {
 			return false;
 		}
+		restrictToOwnerSync(tempPath);
 		const { sha256, sizeBytes } = await hashBackupFile(tempPath);
 
 		return sizeBytes === manifest.sizeBytes && constantTimeEquals(sha256, manifest.sha256);

@@ -296,6 +296,23 @@ describe("webStaticPlugin ranges, errors and API routes", () => {
 	});
 });
 
+describe("webStaticPlugin static file allowlist", () => {
+	test("refuses hidden files and files with unknown extensions inside the web root", async () => {
+		const root = seedWebRoot();
+		env.APP_WEB_DIST = root;
+		writeFileSync(join(root, ".env"), "DB_SECRET=top-secret");
+		mkdirSync(join(root, ".git"));
+		writeFileSync(join(root, ".git", "config.json"), '{"secret":"top-secret"}');
+		writeFileSync(join(root, "secret.sh"), "top-secret");
+
+		expect((await get("/.env")).status).toBe(404);
+		expect((await get("/.git/config.json")).status).toBe(404);
+		expect((await get("/secret.sh")).status).toBe(404);
+		expect(await (await get("/.env")).text()).not.toContain("top-secret");
+		expect(await (await get("/secret.sh")).text()).not.toContain("top-secret");
+	});
+});
+
 const CSS = ".card{color:#123456;background:#abcdef;padding:8px;margin:4px}\n".repeat(64);
 const JS = 'console.log("ReelVault");\n'.repeat(80);
 

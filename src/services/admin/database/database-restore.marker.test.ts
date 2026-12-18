@@ -190,6 +190,8 @@ test("a restore writes the swap marker and announces every stage up to the resta
 		"restore.restarting",
 	]);
 	expect(getMaintenanceStatus(operationId)).toMatchObject({ stage: "restore.restarting", operationId });
+	// The marker names the account, operation and database path: owner-only beside the staged copy.
+	expect(statSync(join(restoreRoot, RESTORE_MARKER_FILE_NAME)).mode & 0o777).toBe(0o600);
 	const marker: unknown = JSON.parse(await Bun.file(join(restoreRoot, RESTORE_MARKER_FILE_NAME)).text());
 	expect(marker).toEqual({
 		fileName,
@@ -358,6 +360,8 @@ test("a same-directory rename swaps the staged database in place and removes WAL
 
 	expect(await readFile(swap.dbPath)).toEqual(stagedBytes);
 	expect(statSync(swap.dbPath).ino).toBe(stagedInode);
+	// The swap replaces the live inode: the restored database keeps the staged copy's owner-only mode.
+	expect(statSync(swap.dbPath).mode & 0o777).toBe(0o600);
 	expect(existsSync(swap.stagedPath)).toBe(false);
 	expect(existsSync(`${swap.dbPath}-wal`)).toBe(false);
 	expect(existsSync(`${swap.dbPath}-shm`)).toBe(false);
@@ -392,6 +396,7 @@ test("a failed rename falls back to copying the staged database and removes WAL 
 	await runCapturedSwap(`${stubDir}:/usr/bin:/bin`);
 
 	expect(await readFile(swap.dbPath)).toEqual(stagedBytes);
+	expect(statSync(swap.dbPath).mode & 0o777).toBe(0o600);
 	expect(existsSync(swap.stagedPath)).toBe(false);
 	expect(existsSync(`${swap.dbPath}.restore-copy`)).toBe(false);
 	expect(existsSync(`${swap.dbPath}-wal`)).toBe(false);
@@ -496,6 +501,10 @@ test("a restored backup starts a readable database containing the backed-up sent
 	const restoredPath = join(restoreRoot, "reelvault.sqlite");
 	const restored = new DatabaseFactory(restoredPath);
 	try {
+		// The swap left no sidecars; reopening creates WAL/SHM that inherit the restored file's owner-only mode.
+		for (const suffix of ["", "-wal", "-shm"]) {
+			expect(statSync(`${restoredPath}${suffix}`).mode & 0o777).toBe(0o600);
+		}
 		restored.migrate();
 		const row = restored.sqlite.query<{ id: string }, [string]>("SELECT id FROM users WHERE id = ?").get(sentinelId);
 		expect(row).toEqual({ id: sentinelId });
@@ -524,6 +533,8 @@ test("a restore on Windows registers the database swap with a batch helper inste
 	const scriptPath = join(restoreRoot, "database-restore.cmd");
 	const script = await readFile(scriptPath, "utf8");
 
+	expect(statSync(scriptPath).mode & 0o777).toBe(0o600);
+	expect(statSync(`${swap.markerPath}.completed`).mode & 0o777).toBe(0o600);
 	expect(spawnedHelpers.at(-1)?.command).toBe("cmd");
 	expect(spawnedHelpers.at(-1)?.args).toEqual(["/c", "start", "", scriptPath]);
 	expect(script).toContain('move /y "%STAGED_0%" "%TARGET_0%" >NUL 2>&1');
