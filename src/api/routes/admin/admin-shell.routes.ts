@@ -27,6 +27,6 @@ export function adminShell<const Prefix extends string = "">(options?: { prefix?
 		.use(commonModel)
 		.use(authMiddleware)
 		.use(rateLimitMiddleware)
-		.derive(({ user, request }) => ({ actor: actorContext({ user, request }) }))
+		.derive(({ user, request, session }) => ({ actor: actorContext({ user, request, session }) }))
 		.guard({ adminOnly: true });
 }

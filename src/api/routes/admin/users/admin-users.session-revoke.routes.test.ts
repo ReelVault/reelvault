@@ -126,3 +126,20 @@ test("ending a session by its id removes only that session and answers 404 for a
 		"owner-session-b",
 	]);
 });
+
+test("refuses to end the caller's own current session by id", async () => {
+	await insertSessions(db.client(), {
+		id: "session-revoke-admin",
+		userId: "revoke-admin",
+		token: "current-token",
+		expiresAt: new Date("2027-01-01T00:00:00Z"),
+	});
+
+	const response = await app.handle(
+		new Request("http://localhost/admin/sessions/session-revoke-admin", { method: "DELETE", headers: ADMIN_HEADERS }),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.current_session_revoke_forbidden" });
+	expect((await selectSessions(db.client())).map((session) => session.id)).toContain("session-revoke-admin");
+});

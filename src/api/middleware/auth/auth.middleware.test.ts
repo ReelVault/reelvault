@@ -152,7 +152,7 @@ test("a state-changing request carrying a session cookie is accepted from a trus
 	}
 });
 
-test("a cross-origin cookie mutation is refused before its body is validated", async () => {
+test("a cross-origin cookie mutation is refused before its body is parsed", async () => {
 	mockSession();
 	const app = probeApp().post("/with-body", () => ({ ok: true }), { body: t.Object({ name: t.String() }) });
 
@@ -160,7 +160,9 @@ test("a cross-origin cookie mutation is refused before its body is validated", a
 		new Request("http://localhost/with-body", {
 			method: "POST",
 			headers: { cookie: "better-auth.session_token=abc", origin: "http://evil.example", "content-type": "application/json" },
-			body: JSON.stringify({ name: 42 }),
+			// Malformed on purpose: the parser would reject it before the derive, so only a check
+			// that runs in onRequest can answer the origin error first.
+			body: "{not json",
 		}),
 	);
 

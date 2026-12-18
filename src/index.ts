@@ -245,9 +245,11 @@ async function loadRuntimeSettings(): Promise<void> {
 	// later writes update the store (liveSettings) but never this snapshot.
 	freezeBootConfig();
 	// A stored override replaces the LOG_LEVEL this boot started with; the debug file still requires restart.
-	setLogLevel(serverConfig.logs.level);
+	// The warning goes to the console, not the logger: it must be visible whatever level is stored
+	// (a stored error/fatal would filter the very warning that explains why LOG_LEVEL is ignored).
 	const logLevelOverride = logLevelOverrideMessage(explicitLogLevel, serverConfig.logs.level);
-	if (logLevelOverride) logger.warn(logLevelOverride);
+	if (logLevelOverride) console.warn(logLevelOverride);
+	setLogLevel(serverConfig.logs.level);
 
 	// A typo in an allowed-origin entry would otherwise fail silently at CORS time.
 	const unusableOrigins = serverConfig.network.allowedOrigins.filter((origin) => !isUsableOriginEntry(origin));

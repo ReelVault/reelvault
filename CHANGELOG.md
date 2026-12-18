@@ -370,6 +370,7 @@
 - **A cross-origin cookie request is refused before its body is read** — an untrusted-origin mutation carrying a session cookie answers the origin error even when its body is invalid or large.
 - **Crash-left subtitle uploads are cleaned up** — the daily subtitle sweep removes uploaded files and manifests that no subtitle row references anymore, and keeps the referenced ones.
 - **An invalid environment writes nothing** — startup refuses a bad `.env` before generating or persisting secrets, and an overridden `LOG_LEVEL` is reported instead of silently ignored.
+- **An administrator cannot end their own current session from the admin panel** — single-session revocation refuses the caller's own session with a sign-out hint, the same rule as the account's session list, while every other session still revokes.
 
 ### Performance
 

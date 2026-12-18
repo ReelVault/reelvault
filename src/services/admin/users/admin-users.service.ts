@@ -154,6 +154,12 @@ class AdminUsersService {
 	/** Ends one session of a user. */
 	async revokeSession(userId: string, sessionId: string, context?: AdminAuditContext) {
 		return await runSafely(this, "revokeSession", async () => {
+			// Same rule as the caller's own session list: ending the session you are signed in
+			// with is a sign-out, not a management action, and the bulk revoke excludes the
+			// actor for the same reason.
+			if (context?.sessionId === sessionId) {
+				throw new DomainError("forbidden", "Use logout to revoke the current session", { code: "auth.current_session_revoke_forbidden" });
+			}
 			const user = await usersRepository.findById(userId);
 			assertFound(user, "User", userId);
 			assertFound(await sessionsRepository.findTokenByIdAndUserId({ sessionId, userId }), "Session", sessionId);

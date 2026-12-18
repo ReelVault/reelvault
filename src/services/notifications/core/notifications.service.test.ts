@@ -266,6 +266,25 @@ describe("notificationsService.create link contract", () => {
 
 		expect(await storedNotifications()).toMatchObject([{ userId: "user-1", link: "/details/1" }]);
 	});
+
+	test("refuses an off-site link on the user fan-out path", async () => {
+		await expect(
+			notificationsService.createForUsers(["user-1"], {
+				type: "system",
+				title: "Off-site",
+				data: {},
+				link: "https://evil.example/details/1",
+			}),
+		).rejects.toMatchObject({ code: "validation.failed" });
+		expect(await storedNotifications()).toEqual([]);
+	});
+
+	test("refuses an off-site link when a plugin notifies every administrator", async () => {
+		await expect(
+			notificationsService.createForAdministrators({ type: "system", title: "Off-site", data: {}, link: "//evil.example" }),
+		).rejects.toMatchObject({ code: "validation.failed" });
+		expect(await storedNotifications()).toEqual([]);
+	});
 });
 
 describe("notificationsService new episode batch", () => {

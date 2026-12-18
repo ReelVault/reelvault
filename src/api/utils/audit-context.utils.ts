@@ -11,7 +11,13 @@ import { getPermissions } from "@/services/auth/permissions/permission.service";
  */
 export function actorContext(context: {
 	user?: { id: string; role: AccountRole } | null | undefined;
+	session?: { id: string } | null | undefined;
 	request: Request;
 }): AdminAuditContext {
-	return { actorUserId: context.user?.id, permissions: getPermissions(context.user), headers: context.request.headers };
+	return {
+		actorUserId: context.user?.id,
+		sessionId: context.session?.id,
+		permissions: getPermissions(context.user),
+		headers: context.request.headers,
+	};
 }

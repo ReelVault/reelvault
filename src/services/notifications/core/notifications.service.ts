@@ -405,6 +405,7 @@ class NotificationsService {
 		recipients: Array<{ userId: string; profileId: string }>,
 		notification: { type: string; title: string; link: string; data: Record<string, unknown> },
 	): Promise<void> {
+		assertNotificationLink(notification.link);
 		await createForRecipientsFanout(
 			{
 				emitLive: (event, mutedTypes) => this.emitLive(event, mutedTypes),
@@ -464,6 +465,9 @@ class NotificationsService {
 		notification: Omit<CreateNotification, "userId">,
 		options?: { sourcePluginId?: string | undefined; skipOwnershipCheck?: boolean | undefined },
 	): Promise<number> {
+		// The fan-out writes the link verbatim, so the same link contract as `create` applies here
+		// (and to `createForAdministrators`, which goes through this method).
+		assertNotificationLink(notification.link);
 		assertPluginNotificationType(notification.type, options?.sourcePluginId);
 
 		return await createUserNotificationFanout(
