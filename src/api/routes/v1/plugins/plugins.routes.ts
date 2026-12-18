@@ -361,16 +361,12 @@ async function readRawBody(request: Request, maxBytes: number): Promise<Uint8Arr
 function requestJsonBody(contentType: string | null, parsedBody: unknown, rawBody: Uint8Array | undefined): unknown {
 	if (!contentType?.includes("application/json")) return undefined;
 	if (contentType.startsWith("application/json") && parsedBody !== undefined) return parsedBody;
-
-	return parseJsonBody(rawBody);
-}
-
-function parseJsonBody(rawBody: Uint8Array | undefined): unknown {
 	if (!rawBody) return undefined;
 
 	try {
 		return JSON.parse(new TextDecoder().decode(rawBody));
-	} catch {
-		return undefined;
+	} catch (error) {
+		// A plugin must not receive `undefined` for both "no body" and "the client sent broken JSON".
+		throw new DomainError("validation", "Request body is not valid JSON", { cause: error, code: "validation.invalid_request" });
 	}
 }

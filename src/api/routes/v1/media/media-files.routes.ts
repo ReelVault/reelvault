@@ -2,7 +2,6 @@ import {
 	BulkDeleteBodySchema,
 	BulkRefreshBodySchema,
 	BulkResultSchema,
-	CreateMediaFileSchema,
 	MEDIA_FILE_INCLUDES,
 	MediaChapterSchema,
 	MediaFileFiltersSchema,
@@ -200,7 +199,6 @@ export const mediaFilesRoutes = new Elysia({
 		"media-file.by-id.schema": projectedResponseSchema(MediaFileByIdWithTechnicalStreamsSchema),
 		"media-files.paginated.schema": PageResponseSchema(projectedResponseSchema(MediaFileWithTechnicalStreamsSchema)),
 		"media-files.list.schema": PageResponseSchema(projectedResponseSchema(MediaFileListItemWithTechnicalStreamsSchema)),
-		"media-files.create.body": CreateMediaFileSchema,
 		"media-files.update.body": UpdateMediaFileSchema,
 		"media-files.reassign.body": ReassignMediaFileSchema,
 	})

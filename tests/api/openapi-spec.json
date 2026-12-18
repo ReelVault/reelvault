@@ -16182,378 +16182,6 @@
         },
         "$id": "#/components/schemas/media-files.list.schema"
       },
-      "media-files.create.body": {
-        "$id": "CreateMediaFile",
-        "type": "object",
-        "required": [
-          "libraryId",
-          "metadataId",
-          "movieId",
-          "episodeId",
-          "fileName",
-          "formatName",
-          "duration",
-          "size",
-          "sourceMtimeMs",
-          "bitRate",
-          "source",
-          "edition",
-          "qualityTag",
-          "isEnabled",
-          "filePath",
-          "videoStreams",
-          "audioStreams"
-        ],
-        "properties": {
-          "libraryId": {
-            "type": "string"
-          },
-          "metadataId": {
-            "type": "string"
-          },
-          "movieId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "episodeId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "fileName": {
-            "type": "string"
-          },
-          "formatName": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "duration": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "size": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "sourceMtimeMs": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "bitRate": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "source": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "edition": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "qualityTag": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "isEnabled": {
-            "type": "boolean"
-          },
-          "isDefault": {
-            "type": "boolean"
-          },
-          "filePath": {
-            "type": "string"
-          },
-          "subtitles": {
-            "type": "array",
-            "items": {
-              "$id": "EmbeddedSubtitle",
-              "type": "object",
-              "required": [
-                "language",
-                "label",
-                "format",
-                "streamIndex",
-                "isDefault",
-                "isForced",
-                "isHearingImpaired",
-                "machineTranslated",
-                "foreignPartsOnly",
-                "fps"
-              ],
-              "properties": {
-                "language": {
-                  "type": "string"
-                },
-                "label": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "format": {
-                  "type": "string"
-                },
-                "streamIndex": {
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "isDefault": {
-                  "type": "boolean"
-                },
-                "isForced": {
-                  "type": "boolean"
-                },
-                "isHearingImpaired": {
-                  "type": "boolean"
-                },
-                "machineTranslated": {
-                  "type": "boolean"
-                },
-                "foreignPartsOnly": {
-                  "type": "boolean"
-                },
-                "fps": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                }
-              }
-            }
-          },
-          "videoStreams": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "index",
-                "codecName",
-                "codecLongName",
-                "profile",
-                "width",
-                "height",
-                "pixelFormat",
-                "colorTransfer",
-                "colorPrimaries",
-                "colorSpace",
-                "colorRange",
-                "doviProfile",
-                "frameRate",
-                "bitRate",
-                "language",
-                "title",
-                "isDefault",
-                "isForced"
-              ],
-              "properties": {
-                "index": {
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "codecName": {
-                  "type": "string"
-                },
-                "codecLongName": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "profile": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "width": {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                "height": {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                "pixelFormat": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "colorTransfer": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "colorPrimaries": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "colorSpace": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "colorRange": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "doviProfile": {
-                  "minimum": 0,
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "frameRate": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "bitRate": {
-                  "minimum": 0,
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "language": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "title": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "isDefault": {
-                  "type": "boolean"
-                },
-                "isForced": {
-                  "type": "boolean"
-                }
-              }
-            }
-          },
-          "audioStreams": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "index",
-                "codecName",
-                "codecLongName",
-                "channels",
-                "channelLayout",
-                "sampleRate",
-                "bitRate",
-                "language",
-                "title",
-                "isDefault",
-                "isForced",
-                "isCommentary",
-                "isVisualImpaired"
-              ],
-              "properties": {
-                "index": {
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "codecName": {
-                  "type": "string"
-                },
-                "codecLongName": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "channels": {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                "channelLayout": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "sampleRate": {
-                  "minimum": 1,
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "bitRate": {
-                  "minimum": 0,
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "language": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "title": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "isDefault": {
-                  "type": "boolean"
-                },
-                "isForced": {
-                  "type": "boolean"
-                },
-                "isCommentary": {
-                  "type": "boolean"
-                },
-                "isVisualImpaired": {
-                  "type": "boolean"
-                }
-              }
-            }
-          }
-        }
-      },
       "media-files.update.body": {
         "$id": "UpdateMediaFile",
         "type": "object",
@@ -39979,6 +39607,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -41030,6 +40659,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -41131,6 +40761,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -41225,6 +40856,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -41276,6 +40908,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -41406,6 +41039,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -41459,6 +41093,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -41542,6 +41177,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -42183,6 +41819,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -42267,6 +41904,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -42782,6 +42420,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -45566,6 +45205,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -45605,6 +45245,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -46330,6 +45971,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Playlist identifier.",
               "type": "string"
             },
@@ -46436,6 +46078,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Playlist identifier.",
               "type": "string"
             },
@@ -46605,6 +46248,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Playlist identifier.",
               "type": "string"
             },
@@ -46656,6 +46300,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Playlist identifier.",
               "type": "string"
             },
@@ -47977,6 +47622,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Playlist identifier.",
               "type": "string"
             },
@@ -49313,6 +48959,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Playlist identifier.",
               "type": "string"
             },
@@ -49324,6 +48971,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Item identifier.",
               "type": "string"
             },
@@ -49375,6 +49023,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Playlist identifier.",
               "type": "string"
             },
@@ -53280,6 +52929,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Job identifier.",
               "type": "string"
             },
@@ -53906,6 +53556,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Job identifier.",
               "type": "string"
             },
@@ -53957,6 +53608,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Job identifier.",
               "type": "string"
             },
@@ -54073,6 +53725,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Job identifier.",
               "type": "string"
             },
@@ -54136,6 +53789,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Job identifier.",
               "type": "string"
             },
@@ -54210,6 +53864,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Job identifier.",
               "type": "string"
             },
@@ -55286,6 +54941,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -55455,6 +55111,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -55506,6 +55163,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -55555,6 +55213,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -55968,6 +55627,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -56184,6 +55844,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -56292,6 +55953,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -57793,6 +57455,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -57876,6 +57539,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -58167,6 +57831,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -58320,6 +57985,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -58592,6 +58258,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -58645,6 +58312,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -58730,6 +58398,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -58783,6 +58452,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -58858,6 +58528,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -59160,6 +58831,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -59627,6 +59299,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -59746,6 +59419,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -59850,6 +59524,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -59978,6 +59653,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -60051,6 +59727,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -60135,6 +59812,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -60219,6 +59897,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -60357,6 +60036,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -60418,6 +60098,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -60553,6 +60234,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -60622,6 +60304,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -60683,6 +60366,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Library identifier.",
               "type": "string"
             },
@@ -60694,6 +60378,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Path identifier.",
               "type": "string"
             },
@@ -61727,6 +61412,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -61799,6 +61485,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -61873,6 +61560,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -61981,6 +61669,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -61992,6 +61681,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Artifact identifier.",
               "type": "string"
             },
@@ -62055,6 +61745,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -62155,6 +61846,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -62288,6 +61980,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -62597,6 +62290,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -62658,6 +62352,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -62759,6 +62454,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -62818,6 +62514,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -62924,6 +62621,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -63008,6 +62706,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -63221,6 +62920,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Media file identifier.",
               "type": "string"
             },
@@ -64388,6 +64088,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -64664,6 +64365,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -65446,6 +65148,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -65951,6 +65654,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -66014,6 +65718,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -66025,6 +65730,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "type": "string"
             },
             "description": "Playback segment name within the session."
@@ -66087,6 +65793,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -66177,6 +65884,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -66318,6 +66026,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -66518,6 +66227,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -67188,6 +66898,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -67249,6 +66960,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -67422,6 +67134,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -67912,6 +67625,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -68479,6 +68193,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -68490,9 +68205,11 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 1024,
+              "description": "Cast link.",
               "type": "string"
             },
-            "description": "Cast link token; the credential that authorizes a cast receiver to play this session."
+            "description": "Cast link."
           }
         ],
         "responses": {
@@ -68553,20 +68270,11 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
             "description": "Session identifier."
-          },
-          {
-            "name": "link",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            },
-            "description": "Cast link token; the credential that authorizes a cast receiver to play this session."
           },
           {
             "name": "segment",
@@ -68574,9 +68282,22 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "type": "string"
             },
             "description": "Playback segment name within the session."
+          },
+          {
+            "name": "link",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "maxLength": 1024,
+              "description": "Cast link.",
+              "type": "string"
+            },
+            "description": "Cast link."
           }
         ],
         "responses": {
@@ -69296,6 +69017,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -69357,6 +69079,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -69420,6 +69143,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -69513,6 +69237,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -72333,6 +72058,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -72463,9 +72189,12 @@
             "in": "path",
             "required": true,
             "schema": {
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "Metadata identifier.",
               "type": "string"
             },
-            "description": "Title (metadata) identifier."
+            "description": "Metadata identifier."
           },
           {
             "name": "kind",
@@ -72682,6 +72411,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -72773,6 +72503,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -72877,6 +72608,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -72938,6 +72670,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -73083,6 +72816,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -73237,6 +72971,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -73380,6 +73115,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -73863,6 +73599,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -74395,6 +74132,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Metadata identifier.",
               "type": "string"
             },
@@ -75001,6 +74739,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Collection identifier.",
               "type": "string"
             },
@@ -75668,6 +75407,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Collection identifier.",
               "type": "string"
             },
@@ -75962,6 +75702,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Company identifier.",
               "type": "string"
             },
@@ -76028,6 +75769,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Company identifier.",
               "type": "string"
             },
@@ -76360,6 +76102,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Genre identifier.",
               "type": "string"
             },
@@ -76574,6 +76317,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Keyword identifier.",
               "type": "string"
             },
@@ -76825,6 +76569,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Person identifier.",
               "type": "string"
             },
@@ -76928,6 +76673,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Person identifier.",
               "type": "string"
             },
@@ -77247,6 +76993,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Image identifier.",
               "type": "string"
             },
@@ -77428,6 +77175,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Image identifier.",
               "type": "string"
             },
@@ -77722,6 +77470,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Season identifier.",
               "type": "string"
             },
@@ -77825,6 +77574,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Episode identifier.",
               "type": "string"
             },
@@ -78514,6 +78264,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Episode identifier.",
               "type": "string"
             },
@@ -78617,6 +78368,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Episode identifier.",
               "type": "string"
             },
@@ -80481,6 +80233,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -81366,6 +81119,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -81459,6 +81213,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -81778,6 +81533,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -82120,6 +81876,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -82230,6 +81987,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -82335,6 +82093,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -82346,6 +82105,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Profile identifier.",
               "type": "string"
             },
@@ -82409,6 +82169,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -82420,6 +82181,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Profile identifier.",
               "type": "string"
             },
@@ -82513,6 +82275,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -82524,6 +82287,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Profile identifier.",
               "type": "string"
             },
@@ -82599,6 +82363,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -82610,6 +82375,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Profile identifier.",
               "type": "string"
             },
@@ -82796,6 +82562,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -82807,6 +82574,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Profile identifier.",
               "type": "string"
             },
@@ -82868,6 +82636,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -83220,6 +82989,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "User identifier.",
               "type": "string"
             },
@@ -84567,6 +84337,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Job identifier.",
               "type": "string"
             },
@@ -84632,6 +84403,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Job identifier.",
               "type": "string"
             },
@@ -84716,6 +84488,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Job identifier.",
               "type": "string"
             },
@@ -85040,6 +84813,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Operation identifier.",
               "type": "string"
             },
@@ -85129,6 +84903,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Operation identifier.",
               "type": "string"
             },
@@ -85194,6 +84969,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Operation identifier.",
               "type": "string"
             },
@@ -85324,6 +85100,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Operation identifier.",
               "type": "string"
             },
@@ -88838,6 +88615,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Operation identifier.",
               "type": "string"
             },
@@ -95344,6 +95122,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "File identifier.",
               "type": "string"
             },
@@ -95395,6 +95174,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "File identifier.",
               "type": "string"
             },
@@ -95832,6 +95612,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "type": "string"
             },
             "description": "Name of the file addressed by this route."
@@ -95882,6 +95663,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "type": "string"
             },
             "description": "Name of the file addressed by this route."
@@ -96148,6 +95930,7 @@
                 "properties": {
                   "fileName": {
                     "minLength": 1,
+                    "maxLength": 255,
                     "type": "string"
                   },
                   "force": {
@@ -96193,6 +95976,7 @@
                 "properties": {
                   "fileName": {
                     "minLength": 1,
+                    "maxLength": 255,
                     "type": "string"
                   },
                   "force": {
@@ -96238,6 +96022,7 @@
                 "properties": {
                   "fileName": {
                     "minLength": 1,
+                    "maxLength": 255,
                     "type": "string"
                   },
                   "force": {
@@ -97588,6 +97373,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Operation identifier.",
               "type": "string"
             },
@@ -98961,6 +98747,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Job identifier.",
               "type": "string"
             },
@@ -101176,6 +100963,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -101395,6 +101183,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -101446,6 +101235,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -101815,6 +101605,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Identifier of the addressed resource.",
               "type": "string"
             },
@@ -102592,6 +102383,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },
@@ -102663,6 +102455,7 @@
             "required": true,
             "schema": {
               "minLength": 1,
+              "maxLength": 128,
               "description": "Session identifier.",
               "type": "string"
             },

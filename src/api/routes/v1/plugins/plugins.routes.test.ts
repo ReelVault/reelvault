@@ -211,6 +211,25 @@ test("keeps the raw-byte JSON parse for a content type that only mentions JSON",
 	expect(received).toEqual({ count: 7 });
 });
 
+test("rejects a malformed JSON body instead of handing the plugin undefined", async () => {
+	let dispatched = false;
+	stubDispatch(() => {
+		dispatched = true;
+		return { type: "success" as const, status: 200, body: null };
+	});
+
+	const response = await signedRequest("/ext/org.example.menu/items", {
+		method: "POST",
+		headers: { "content-type": "text/plain; application/json" },
+		body: '{"count":',
+	});
+	const payload = (await response.json()) as { statusCode: number; code: string };
+
+	expect(response.status).toBe(400);
+	expect(payload).toMatchObject({ statusCode: 400, code: "validation.invalid_request" });
+	expect(dispatched).toBe(false);
+});
+
 test("does not interpret a body without a JSON content type as JSON", async () => {
 	stubDispatch((input: PluginRouteDispatchInput) => ({ type: "success" as const, status: 200, body: input.body ?? null }));
 

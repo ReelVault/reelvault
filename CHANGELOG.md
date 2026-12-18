@@ -347,6 +347,9 @@
 - **Expired auth challenges are pruned** — the daily database cleanup removes expired two-factor challenges and trust cookies instead of keeping them forever.
 - **Quick-connect codes die with their account or profile** — pending codes of a deleted account or profile are dropped, and redeeming a voucher whose profile was deleted signs in without that profile instead of setting a cookie for one that no longer exists.
 - **A 1.6 password reset gets the 1.6 answer** — `POST /admin/users/:id/password` answers `{ success: true }` again, matching the released client's contract instead of an empty 204.
+- **CSV exports are text, not formulas** - an exported audit or history cell that starts with `=`, `+`, `-`, `@` or a tab is prefixed with an apostrophe, so a spreadsheet shows it instead of running it.
+- **String settings accept only text** - a setting defined as a string refuses an object or number instead of storing its coercion such as `[object Object]`.
+- **Path parameters are length-bounded** - an `…Id` segment over 128 characters is refused with a validation error before any lookup, while cast links keep their own token bound.
 
 ### Performance
 

@@ -117,6 +117,15 @@ test("the path policy uses exact routes, not substrings", () => {
 	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/uploads/validate/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 });
 
+test("the 1.7 upload routes get the same limit as their t.File schema", () => {
+	expect(requestBodyLimitFor("POST", "/v1/admin/database/backups")).toBe(UPLOAD_BODY_LIMIT_BYTES);
+	expect(requestBodyLimitFor("PUT", "/v1/metadata/m1/images/poster")).toBe(UPLOAD_BODY_LIMIT_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/subtitles")).toBe(1024 * 1024);
+	// The JSON sibling of the same route is not an upload.
+	expect(requestBodyLimitFor("GET", "/v1/admin/database/backups")).toBe(DEFAULT_BODY_LIMIT_BYTES);
+	expect(requestBodyLimitFor("PUT", "/v1/metadata/m1/images/poster/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
+});
+
 test("an avatar or library image upload gets the upload limit under its PUT route", () => {
 	expect(requestBodyLimitFor("PUT", "/v1/me/profiles/p1/avatar")).toBe(2 * 1024 * 1024);
 	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/image")).toBe(UPLOAD_BODY_LIMIT_BYTES);

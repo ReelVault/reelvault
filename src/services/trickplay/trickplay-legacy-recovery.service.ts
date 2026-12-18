@@ -54,7 +54,7 @@ const BACKUP_MEDIA_FILES = "media_files";
 const BACKUP_MEDIA_ARTIFACTS = "media_artifacts";
 
 function backupColumns(backup: Database, table: typeof BACKUP_MEDIA_FILES | typeof BACKUP_MEDIA_ARTIFACTS): Set<string> {
-	const rows = backup.query<{ name: string }, []>(`SELECT name FROM pragma_table_info('${table}')`).all();
+	const rows = backup.query<{ name: string }, [string]>("SELECT name FROM pragma_table_info(?)").all(table);
 
 	return new Set(rows.map((row) => row.name));
 }

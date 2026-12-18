@@ -153,6 +153,9 @@ authorization and lifecycle boundary; the pre-1.7 `/v1/plugins/<id>/…` form no
 - **Contract:** give the route `body`, `query`, `params` and `response` TypeBox schemas. The core
   validates the request against them, and the response schema is what the OpenAPI document and
   generated clients rely on. Name the schemas (`$id`) and describe each field.
+- **Query:** the handler receives the query as a flat object of strings. A repeated key
+  (`?id=a&id=b`) keeps only the last value, so declare an array in the route schema when a
+  caller may send one more than once.
 - **Replies:** use `ok()`, `created()`, `fail(status, code, params?)` and `sse()`. Errors carry a
   stable `code`, never display text. A missing resource is a `404`, a delete is a `204`, and a
   mutation returns the changed resource.

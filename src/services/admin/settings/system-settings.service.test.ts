@@ -13,7 +13,7 @@ import { insertSessions, insertUsers, selectAdminAuditLogs, selectSessions } fro
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { buildSettingsChangePlan } from "./settings-change-plan.builder";
-import { requiredSideEffects, systemSettingsService } from "./system-settings.service";
+import { parseSettingValue, requiredSideEffects, systemSettingsService } from "./system-settings.service";
 
 // Saved settings are read back from the migrated test database. Stubbed: the watcher
 // re-sync (filesystem watchers), the provider cache reset and the admin realtime broadcast,
@@ -34,6 +34,12 @@ describe("systemSettingsService.updateSettings validation", () => {
 
 		expect(await systemSettingsRepository.list()).toEqual([]);
 		expect(systemSettingsStore.get("auth.enforceTwoFactor")).toBe(false);
+	});
+
+	test("refuses a non-string value for a string setting instead of storing its coercion", () => {
+		expect(() => parseSettingValue("system.announcement", { nested: true })).toThrow(
+			expect.objectContaining({ category: "validation", code: "admin.settings.invalid_value" }),
+		);
 	});
 
 	test("refuses a filesystem root or relative path for a configurable data directory", async () => {

@@ -75,6 +75,18 @@ afterEach(() => {
 });
 
 describe("pluginRouteDispatchService", () => {
+	test("refuses a plugin id the root route's params schema would reject", async () => {
+		registerPlugin([echoRoute()]);
+
+		await expect(pluginRouteDispatchService.dispatch(createInput({ pluginId: "bad id" }))).resolves.toMatchObject({
+			type: "invalid_request",
+		});
+		await expect(pluginRouteDispatchService.dispatch(createInput({ pluginId: "a".repeat(129) }))).resolves.toMatchObject({
+			type: "invalid_request",
+		});
+		expect(handled).toEqual([]);
+	});
+
 	test("returns not_found when no route matches the path", async () => {
 		registerPlugin([echoRoute()]);
 

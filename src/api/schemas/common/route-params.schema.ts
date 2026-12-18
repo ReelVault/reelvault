@@ -18,12 +18,17 @@ function idDescription(key: string) {
 	return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} identifier.`;
 }
 
+/** Upper bound for one identifier in a path: a UUID is 36, a prefixed row id well under this. */
+const ID_PARAM_MAX_LENGTH = 128;
+
 /** Builds a param object whose keys all share the identifier rule. */
 export function idParams<const TKeys extends readonly string[]>(...keys: TKeys) {
 	const properties: Record<string, ReturnType<typeof t.String>> = {};
 	for (const key of keys) {
 		const description = idDescription(key);
-		properties[key] = description ? t.String({ minLength: 1, description }) : t.String({ minLength: 1 });
+		properties[key] = description
+			? t.String({ minLength: 1, maxLength: ID_PARAM_MAX_LENGTH, description })
+			: t.String({ minLength: 1, maxLength: ID_PARAM_MAX_LENGTH });
 	}
 	const typed: Record<TKeys[number], ReturnType<typeof t.String>> = properties;
 

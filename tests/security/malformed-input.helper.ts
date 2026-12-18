@@ -72,6 +72,21 @@ export const MALFORMED_SCHEMA_BODIES: Array<{ name: string; rawBody: string }> =
 
 export const MALFORMED_BODIES = [...MALFORMED_PARSER_BODIES, ...MALFORMED_SCHEMA_BODIES];
 
+/** SQL metacharacters in the places a request reaches SQL: values, sort/filter keys, cursors, fields. */
+export const SQL_QUERY_STRINGS = [
+	"?q=' OR 1=1 --",
+	"?q=%27%20UNION%20SELECT%201%20--",
+	"?q=%",
+	"?q=_",
+	"?q=*",
+	"?q=[a-z]",
+	"?sortBy=id%3B%20DROP%20TABLE%20metadata",
+	"?sort=id%3B%20DROP%20TABLE%20metadata",
+	"?filter=title%27%3B%20DROP%20TABLE%20metadata%3B%20--",
+	"?cursor=%27%20OR%201%3D1%20--",
+	"?fields=id%27%2C(select%201)%2C%27",
+];
+
 export const QUERY_STRINGS = [
 	"?limit=-1",
 	"?limit=1e400",
@@ -81,6 +96,7 @@ export const QUERY_STRINGS = [
 	`?q=${"x".repeat(4000)}`,
 	"?ids=1&ids=2&ids=3",
 	"?enabled=maybe",
+	...SQL_QUERY_STRINGS,
 ];
 
 export function isJsonError(response: Response, body: string): boolean {

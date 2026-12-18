@@ -256,7 +256,7 @@ export const metadataRoutes = new Elysia({
 		{
 			rateLimit: routeLimit("metadata-image-write", 20),
 			adminOnly: true,
-			params: t.Object({ metadataId: t.String(), kind: MetadataImageTypeSchema }),
+			params: t.Object({ ...MetadataIdParams.properties, kind: MetadataImageTypeSchema }),
 			body: t.Union([SelectMetadataImageCandidateSchema, t.Object({ file: t.File({ type: "image/*", maxSize: MAX_REQUEST_BODY_BYTES }) })]),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: {

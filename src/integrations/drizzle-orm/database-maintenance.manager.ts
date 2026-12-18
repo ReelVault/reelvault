@@ -213,7 +213,7 @@ export class DatabaseMaintenance {
 		const counts: Record<string, number> = {};
 		for (const name of FTS_OPTIMIZE_INDEXES) {
 			// Raw SQL: FTS5 shadow tables have no Drizzle schema binding.
-			const row = this.connection.sqlite.query(`SELECT count(DISTINCT segid) AS count FROM "${name}_idx"`).get();
+			const row = this.connection.sqlite.query(`SELECT count(DISTINCT segid) AS count FROM ${quoteIdentifier(`${name}_idx`)}`).get();
 			counts[name] = isRecord(row) && typeof row.count === "number" ? row.count : 0;
 		}
 
@@ -250,7 +250,6 @@ export class DatabaseMaintenance {
 	 * froze the whole event loop (playback included) for the entire DB rewrite.
 	 */
 	async backup(targetPath: string): Promise<void> {
-		const escapedTarget = targetPath.replaceAll("'", "''");
 		// A pre-existing target makes VACUUM INTO fail without touching it; never delete it as a partial.
 		const [existedBefore] = await Promise.all([
 			stat(targetPath).then(
@@ -261,7 +260,8 @@ export class DatabaseMaintenance {
 		]);
 		let result: { exitCode: number; stdout: string; stderr: string };
 		try {
-			result = await this.runChildScript([`db.run(${JSON.stringify(`VACUUM INTO '${escapedTarget}'`)});`], {
+			// The path is a bound parameter, not SQL text: no second escaping language to get wrong.
+			result = await this.runChildScript([`db.run("VACUUM INTO ?", ${JSON.stringify(targetPath)});`], {
 				busyTimeoutMs: 15_000,
 				timeoutMs: DATABASE_BACKUP_TIMEOUT_MS,
 			});

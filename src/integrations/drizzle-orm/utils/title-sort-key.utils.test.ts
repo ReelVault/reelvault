@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { titleSortKey, titleSortKeySql } from "./title-sort-key.utils";
+import { foldReplaceChain, titleSortKey, titleSortKeySql } from "./title-sort-key.utils";
 
 const SAMPLES = [
 	["Łowca androidów", "lowca androidow"],
@@ -52,6 +52,13 @@ describe("title sort key", () => {
 		);
 
 		expect(sorted).toEqual(["Lalka", "Łowca androidów", "Sen", "Śnieg", "Żniwa", "Zwierzogród"]);
+	});
+
+	test("escapes a quote in a fold pair instead of ending the SQL literal", async () => {
+		const expression = sql.raw(`LOWER(REPLACE('a''b'${foldReplaceChain([["'", "x"]])})`);
+		const [row] = await db.client().select({ key: expression }).from(sql`(SELECT 1)`);
+
+		expect(row?.key).toBe("axb");
 	});
 
 	test("the SQL key and the JavaScript key both give the expected key", async () => {

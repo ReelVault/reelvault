@@ -52,7 +52,7 @@ const INTEGRITY_CHECKED_AT_HEADER = "X-Admin-Integrity-Checked-At";
 const INTEGRITY_STALE_HEADER = "X-Admin-Integrity-Stale";
 
 const restoreBody = t.Object({
-	fileName: t.String({ minLength: 1 }),
+	fileName: t.String({ minLength: 1, maxLength: 255 }),
 	force: t.Optional(t.Boolean()),
 	pathRemap: t.Optional(t.Array(LibraryPathMappingSchema)),
 });

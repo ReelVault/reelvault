@@ -20,7 +20,7 @@ const HKDF_INFO = "reelvault:cast-link-signing-key";
 const SIGNING_KEY_BYTES = 32;
 const SEPARATOR = ".";
 /** Far above any link this module mints, so an oversized path segment is refused before it is decoded. */
-const MAX_LINK_LENGTH = 1024;
+export const MAX_LINK_LENGTH = 1024;
 /** The playback-session path that carries a link: everything up to and including the `/cast/` marker. */
 const LINK_PATH_PATTERN = /(\/playback-sessions\/[^/]+\/cast\/)[^/]+/;
 

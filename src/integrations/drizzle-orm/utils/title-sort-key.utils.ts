@@ -49,12 +49,27 @@ for (const [from] of FOLD_PAIRS) {
 const FOLD_TABLE = Array.from<string | undefined>({ length: maxFoldCode + 1 });
 for (const [from, to] of FOLD_PAIRS) FOLD_TABLE[from.charCodeAt(0)] = to;
 
+/** A SQL string literal: a single quote is escaped by doubling it. */
+function sqlStringLiteral(value: string): string {
+	return `'${value.replaceAll("'", "''")}'`;
+}
+
+/**
+ * The `REPLACE(...)` tail of the fold chain for the given pairs, closing one
+ * call per pair. Exported so a test can feed a pair containing a quote through
+ * the same escaping the real table uses.
+ */
+export function foldReplaceChain(pairs: ReadonlyArray<readonly [string, string]>): string {
+	return pairs
+		.toReversed()
+		.map(([from, to]) => `, ${sqlStringLiteral(from)}, ${sqlStringLiteral(to)})`)
+		.join("");
+}
+
 // Literals, not bound parameters: SQLite rejects a parameter inside an index expression, and an
 // ORDER BY term only uses an expression index when it is the same expression.
 const FOLD_PREFIX = `LOWER(${"REPLACE(".repeat(FOLD_PAIRS.length)}`;
-const FOLD_SUFFIX = `${FOLD_PAIRS.toReversed()
-	.map(([from, to]) => `, '${from}', '${to}')`)
-	.join("")})`;
+const FOLD_SUFFIX = `${foldReplaceChain(FOLD_PAIRS)})`;
 
 /** The folded, lower-case sort key of a title expression: accents removed, ASCII lower-cased. */
 export function titleSortKeySql(expression: SQLWrapper): SQL {

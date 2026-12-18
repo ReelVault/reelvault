@@ -1,5 +1,5 @@
 import type { ApiKeyScope, ErrorCode } from "@reelvault/sdk/common";
-import type { PluginHttpStream, PluginRouteAccess } from "@reelvault/sdk/plugin";
+import { PLUGIN_ID_PATTERN, type PluginHttpStream, type PluginRouteAccess } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
@@ -99,8 +99,21 @@ function buildContextUser(user: PluginRouteDispatchUser): PluginRequestContext["
 	};
 }
 
+/**
+ * The `/ext/:pluginId/*` wildcard cannot carry a params schema, so the same rule the root route
+ * declares (`PluginIdParams`) is applied here before the id reaches a registry lookup.
+ */
+const MAX_PLUGIN_ID_LENGTH = 128;
+
+function isDispatchablePluginId(pluginId: string): boolean {
+	return pluginId.length <= MAX_PLUGIN_ID_LENGTH && PLUGIN_ID_PATTERN.test(pluginId);
+}
+
 /** Resolves the route, checks the access level and forwards the request to the plugin. */
 async function dispatch(input: PluginRouteDispatchInput): Promise<PluginRouteDispatchResult> {
+	// Same answer as the root route's params schema: a malformed id is a bad request, not a missing plugin.
+	if (!isDispatchablePluginId(input.pluginId)) return { type: "invalid_request", message: "Invalid plugin id" };
+
 	const resolvedRoute = pluginRoutesRegistry.resolve(input.pluginId, input.method, input.path);
 	if (!resolvedRoute || pluginRegistry.get(input.pluginId)?.state !== "enabled") return { type: "not_found" };
 

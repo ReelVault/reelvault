@@ -520,16 +520,17 @@ task("database: WAL autocheckpoint under a write burst", async () => {
 
 		return { factory, dir, dbPath };
 	};
+	// The pragma value is part of the constant statement text: SQLite does not bind a parameter there.
 	const variants = [
-		{ name: "auto 1000 (default)", autoCheckpoint: 1000, passive: false },
-		{ name: "auto 4000", autoCheckpoint: 4000, passive: false },
-		{ name: "no auto + passive", autoCheckpoint: 0, passive: true },
+		{ name: "auto 1000 (default)", pragma: "PRAGMA wal_autocheckpoint = 1000", passive: false },
+		{ name: "auto 4000", pragma: "PRAGMA wal_autocheckpoint = 4000", passive: false },
+		{ name: "no auto + passive", pragma: "PRAGMA wal_autocheckpoint = 0", passive: true },
 	];
 	const results: Array<{ name: string; totalMs: number; maxStallMs: number; walBytes: number }> = [];
 
 	for (const variant of variants) {
 		const { factory, dir, dbPath } = await build();
-		factory.sqlite.run(`PRAGMA wal_autocheckpoint = ${variant.autoCheckpoint}`);
+		factory.sqlite.run(variant.pragma);
 		const update = factory.sqlite.prepare("UPDATE metadata SET popularity = COALESCE(popularity, 0) + 1 WHERE rowid = ?");
 		const burst = await measureStall(() => {
 			for (let index = 0; index < updates; index++) update.run((index % rows) + 1);
@@ -563,6 +564,7 @@ task("database: WAL autocheckpoint under a write burst", async () => {
 task("database: compiled-statement working set", async () => {
 	const { db } = await database();
 	const shapes = 48;
+	// The distinct SQL texts are the thing measured: the id is inlined from a generated constant list, never from input.
 	const shapeIds = Array.from({ length: shapes }, (_, i) => `'meta-${String(i).padStart(7, "0")}'`);
 	const sweepDistinct = (): void => {
 		for (const id of shapeIds) db.query(`SELECT id FROM metadata WHERE id = ${id}`).get();

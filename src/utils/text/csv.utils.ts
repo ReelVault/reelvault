@@ -1,8 +1,15 @@
 /** Quotes a CSV cell when it holds a separator, a quote or a line break. */
 const CSV_SPECIAL_CHARACTERS = /[",\n\r]/;
 
+/** Leading characters a spreadsheet reads as the start of a formula. */
+const CSV_FORMULA_TRIGGER = /^[=+\-@\t\r]/;
+
 function toCsvCell(value: string | number | boolean | null | undefined): string {
-	const text = String(value ?? "");
+	const raw = value ?? "";
+	let text = String(raw);
+	// A leading apostrophe makes the spreadsheet treat the cell as text. Only string cells can
+	// be formulas: a negative number is data and must stay a number.
+	if (typeof raw === "string" && CSV_FORMULA_TRIGGER.test(text)) text = `'${text}`;
 
 	return CSV_SPECIAL_CHARACTERS.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }

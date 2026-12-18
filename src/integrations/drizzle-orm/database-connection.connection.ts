@@ -177,7 +177,7 @@ export class SqliteConnection {
 		return pageCount * pageSize;
 	}
 
-	private readPragmaNumber(connection: Database, name: string): number {
+	private readPragmaNumber(connection: Database, name: "page_count" | "page_size"): number {
 		const row: unknown = connection.query(`PRAGMA ${name}`).get();
 		const value = isRecord(row) ? Object.values(row)[0] : undefined;
 

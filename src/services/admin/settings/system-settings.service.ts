@@ -11,7 +11,7 @@ import {
 	type SystemSettingValue,
 } from "@/config/system-settings.definitions";
 import { serializeSettingValue, systemSettingsStore } from "@/config/system-settings.store";
-import type { SettingCacheDomain, SettingGroup, SettingServiceAction } from "@/config/system-settings.types";
+import type { SettingCacheDomain, SettingDefinition, SettingGroup, SettingServiceAction } from "@/config/system-settings.types";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
 import { assertFFProbeAvailable } from "@/integrations/ffprobe/ffprobe.environment";
 import { realtimeService } from "@/modules/realtime/realtime.service";
@@ -58,15 +58,21 @@ interface CachedSettingRows {
  */
 export function parseSettingValue<K extends SystemSettingKey>(key: K, rawValue: unknown): SystemSettingValue<K> {
 	const def = SYSTEM_SETTINGS[key];
+	// A string setting takes a string. Coercing an object would store "[object Object]" as a
+	// path or a command; arrays are only meaningful where the definition is a string array.
+	if (def.type === "string" && typeof rawValue !== "string") throw invalidSettingValue(key, def);
+
 	const parsedValue = def.validate(serializeSettingValue(rawValue));
-	if (parsedValue === null) {
-		throw new DomainError("validation", `Invalid value for setting "${key}"`, {
-			code: "admin.settings.invalid_value",
-			params: { key, ...(def.min === undefined ? {} : { min: def.min }), ...(def.max === undefined ? {} : { max: def.max }) },
-		});
-	}
+	if (parsedValue === null) throw invalidSettingValue(key, def);
 
 	return parsedValue;
+}
+
+function invalidSettingValue(key: SystemSettingKey, def: SettingDefinition): DomainError {
+	return new DomainError("validation", `Invalid value for setting "${key}"`, {
+		code: "admin.settings.invalid_value",
+		params: { key, ...(def.min === undefined ? {} : { min: def.min }), ...(def.max === undefined ? {} : { max: def.max }) },
+	});
 }
 
 class SystemSettingsService {

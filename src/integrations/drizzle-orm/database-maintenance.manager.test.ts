@@ -26,6 +26,19 @@ test("a failed backup leaves a pre-existing target file untouched", async () => 
 	}
 });
 
+test("backs up into a target whose path contains a quote", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "rv-backup-quoted-target-"));
+	const target = join(dir, "it's a backup.sqlite");
+	const factory = new DatabaseFactory(join(dir, "live.sqlite"));
+	try {
+		await factory.backup(target);
+		expect(readFileSync(target).subarray(0, 15).toString()).toBe("SQLite format 3");
+	} finally {
+		factory.shutdown();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("requires the copied database bytes plus a ten percent or 16 MiB margin", () => {
 	expect(minimumBackupFreeBytes(0)).toBe(16 * MIB);
 	expect(minimumBackupFreeBytes(100 * MIB)).toBe(116 * MIB);

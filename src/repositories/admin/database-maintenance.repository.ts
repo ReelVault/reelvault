@@ -46,10 +46,17 @@ function tableExists(db: Database, name: string): boolean {
 	return db.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== null;
 }
 
+/** SQLite identifiers are double-quoted; an embedded quote is doubled. */
+function quoteIdentifier(identifier: string): string {
+	return `"${identifier.replaceAll('"', '""')}"`;
+}
+
 /** SQLite prefix match with a separator boundary, so `/old/movies` never matches `/old/movies-2`. */
 function prefixCondition(column: string): string {
-	return `substr(${column}, 1, length(?)) = ?
-		AND (length(${column}) = length(?) OR substr(${column}, length(?) + 1, 1) IN ('/', '\\'))`;
+	const quoted = quoteIdentifier(column);
+
+	return `substr(${quoted}, 1, length(?)) = ?
+		AND (length(${quoted}) = length(?) OR substr(${quoted}, length(?) + 1, 1) IN ('/', '\\'))`;
 }
 
 function prefixParams(root: string): string[] {
@@ -66,25 +73,25 @@ function readMigrationTags(db: Database): string[] {
 
 function countPathRemap(db: Database, table: string, column: string, root: string): number {
 	const row = db
-		.query<{ count: number }, string[]>(`SELECT count(*) AS count FROM ${table} WHERE ${prefixCondition(column)}`)
+		.query<{ count: number }, string[]>(`SELECT count(*) AS count FROM ${quoteIdentifier(table)} WHERE ${prefixCondition(column)}`)
 		.get(...prefixParams(root));
 
 	return row?.count ?? 0;
 }
 
 function rewritePathPrefix(db: Database, table: string, column: string, mapping: StoredPathMapping): number {
-	const result = db.run(`UPDATE ${table} SET ${column} = ? || substr(${column}, length(?) + 1) WHERE ${prefixCondition(column)}`, [
-		mapping.to,
-		mapping.from,
-		...prefixParams(mapping.from),
-	]);
+	const quotedColumn = quoteIdentifier(column);
+	const result = db.run(
+		`UPDATE ${quoteIdentifier(table)} SET ${quotedColumn} = ? || substr(${quotedColumn}, length(?) + 1) WHERE ${prefixCondition(column)}`,
+		[mapping.to, mapping.from, ...prefixParams(mapping.from)],
+	);
 
 	return result.changes;
 }
 
 /** Whether a table carries a column; a backup may predate it. */
 function columnExists(db: Database, table: string, column: string): boolean {
-	return db.query<{ name: string }, [string]>(`SELECT name FROM pragma_table_info('${table}') WHERE name = ?`).get(column) !== null;
+	return db.query<{ name: string }, [string, string]>("SELECT name FROM pragma_table_info(?) WHERE name = ?").get(table, column) !== null;
 }
 
 /**

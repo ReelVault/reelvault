@@ -60,6 +60,12 @@ This guide describes the controls **present in the current server tree** and the
 - **Present:** `guardedPluginFetch` layers an optional `plugins.http.allowedDomains` allowlist, local-host and IP-literal rejection, a bounded DNS cache and a 30 s timeout on top of the shared guard (`src/plugins/capabilities/plugin.http.ts`). Provider and plugin HTTP should use this client.
 - **Gap:** plugins are in-process code, so a bare global `fetch` bypasses the guard; the capability gate covers `host.*` only. When a webhook secret is configured, the core notification webhook instead signs `<unix-seconds>.<body>` with HMAC-SHA256 and sends `x-reelvault-timestamp` (unix seconds) and `x-reelvault-signature` (`sha256=<hex>`) over the guarded fetch (`src/services/notifications/delivery/notification-webhook.service.ts`); with no secret configured the delivery is unsigned. That signature carries no nonce, and the core webhook has no replay protection.
 
+## SQL and query construction
+
+- **Present:** every value reaches SQLite as a bound parameter through Drizzle or a `sql` template; identifiers come from the Drizzle schema or a closed module constant, never from request text. Sort and filter keys are checked against per-resource allowlists (`src/integrations/drizzle-orm/query/parsing/query.parser.ts`), LIKE wildcards in user input are escaped with an explicit `ESCAPE` (`filtering.parser.ts`), FTS5 tokens are quoted with doubled quotes (`src/utils/media/media-match/fts-query.utils.ts`), and keyset cursor values are bound after the cursor shape is validated.
+- **Present:** the regression sweep in `tests/security/malformed-input.helper.ts` sends SQL metacharacters (`' OR 1=1 --`, `%`, `_`, `*`, `[a-z]`, `; DROP TABLE`, a malformed cursor and fields projection) to every read route and fails on a crash.
+- **Gap:** no lint rule stops a future commit from interpolating a value into a raw-SQL string; the guarantee rests on review plus the sweep. Raw SQL is allowed only when Drizzle cannot express the statement, and the reason is commented at the site.
+
 ## Paths, files and archive extraction
 
 - **Present:** library/user paths are never stat'ed or checked unbounded: `getFileStats`, `statWithTimeout`, `fileExists` and `isRegularFile` are the required helpers (`src/utils/filesystem/file.utils.ts`). A hung mount must not hang a request.
