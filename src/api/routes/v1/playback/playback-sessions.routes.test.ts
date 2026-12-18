@@ -561,6 +561,50 @@ test("switch reports the disabled feature flag with a stable code", async () => 
 	expect(await response.json()).toMatchObject({ code: "stream.live_switch_disabled" });
 });
 
+test("switch rejects an empty or over-length idempotency key", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+
+	for (const key of ["", "k".repeat(256)]) {
+		const response = await app.handle(
+			new Request("http://localhost/playback-sessions/session-1/switch", {
+				method: "POST",
+				headers: {
+					authorization: "Bearer test",
+					"x-profile-id": "profile-1",
+					"content-type": "application/json",
+					"idempotency-key": key,
+				},
+				body: JSON.stringify({ maxBitrateKbps: 900 }),
+			}),
+		);
+
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
+	}
+});
+
+test("switch accepts a 255-character idempotency key", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	stubSwitchedSession();
+
+	const response = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/switch", {
+			method: "POST",
+			headers: {
+				authorization: "Bearer test",
+				"x-profile-id": "profile-1",
+				"content-type": "application/json",
+				"idempotency-key": "k".repeat(255),
+			},
+			body: JSON.stringify({ maxBitrateKbps: 900 }),
+		}),
+	);
+
+	expect(response.status).toBe(200);
+});
+
 /** The stored session and creation context the read route rebuilds its core from. */
 function stubStoredSession(): void {
 	stubs.push(sessionOwnedBy("profile-1"));

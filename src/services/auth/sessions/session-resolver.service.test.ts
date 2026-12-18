@@ -4,8 +4,9 @@ import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.s
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { stubNoProfileSessionLocks } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { insertSessions, insertUsers, selectSessions } from "../../../../tests/helpers/rows.fixture";
+import { insertSessions, insertUsers, selectAdminAuditLogs, selectSessions } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { sessionResolver } from "./session-resolver.service";
 
 // The resolver deletes sessions rejected by policy and records activity for idle-limited ones.
@@ -36,8 +37,8 @@ afterEach(() => {
 	setSystemTime();
 });
 
-function cookieRequest(token: string): Request {
-	return new Request("http://localhost/v1/me", { headers: { cookie: `better-auth.session_token=${token}` } });
+function cookieRequest(token: string, headers: Record<string, string> = {}): Request {
+	return new Request("http://localhost/v1/me", { headers: { cookie: `better-auth.session_token=${token}`, ...headers } });
 }
 
 function sessionPayload(token: string, banned: boolean, banExpires: Date | null) {
@@ -304,7 +305,7 @@ test("session checks read the row without refresh and record activity after acce
 	expect((await selectSessions(db.client()))[0]?.updatedAt.toISOString()).toBe(NOW.toISOString());
 });
 
-test("a session rejected by its idle policy is deleted and stays invalid", async () => {
+test("a session rejected by its idle policy is deleted, audited and stays invalid", async () => {
 	await insertUsers(db.client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
 	await insertSessions(db.client(), {
 		id: "session-1",
@@ -318,9 +319,63 @@ test("a session rejected by its idle policy is deleted and stays invalid", async
 		sessionIdleSeconds: 600,
 		sessionLifetimeSeconds: 86_400,
 	});
+	const request = cookieRequest("idle-token", {
+		"x-reelvault-client-ip": "203.0.113.70",
+		"x-request-id": "req-session-rejected",
+		"user-agent": "audit-test",
+	});
 
-	const resolved = await sessionResolver.fromSessionCookie(cookieRequest("idle-token"), undefined, undefined, "idle-token");
+	const resolved = await sessionResolver.fromSessionCookie(request, undefined, undefined, "idle-token");
 
 	expect(resolved).toEqual({ user: null, session: null, profile: null });
 	expect(await selectSessions(db.client())).toEqual([]);
+	await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+	const rows = await selectAdminAuditLogs(db.client());
+	expect(rows).toMatchObject([
+		{
+			resourceType: "auth.session_revocation",
+			resourceId: "session-1",
+			actorUserId: "user-1",
+			requestId: "req-session-rejected",
+			ipAddress: "203.0.113.70",
+			userAgent: "audit-test",
+		},
+	]);
+	expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({
+		outcome: "revoked",
+		reason: "session_policy",
+		userId: "user-1",
+	});
+	expect(JSON.stringify(rows)).not.toContain("idle-token");
+});
+
+test("a blocked account's session is deleted and its revocation audited with the block reason", async () => {
+	await insertUsers(db.client(), {
+		id: "user-1",
+		name: "Ann",
+		email: "ann@example.com",
+		emailVerified: true,
+		banned: true,
+	});
+	await insertSessions(db.client(), {
+		id: "session-1",
+		userId: "user-1",
+		token: "banned-token",
+		createdAt: SIGNED_IN_AT,
+		updatedAt: SIGNED_IN_AT,
+		expiresAt: FAR_FUTURE,
+	});
+	stubSession("banned-token", true, null);
+
+	const resolved = await sessionResolver.fromSessionCookie(cookieRequest("banned-token"), undefined, undefined, "banned-token");
+
+	expect(resolved).toEqual({ user: null, session: null, profile: null });
+	expect(await selectSessions(db.client())).toEqual([]);
+	await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+	const rows = await selectAdminAuditLogs(db.client());
+	expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({
+		outcome: "revoked",
+		reason: "account_blocked",
+		userId: "user-1",
+	});
 });

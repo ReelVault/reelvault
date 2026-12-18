@@ -11,6 +11,7 @@ import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertSessions, insertUsers, selectAdminAuditLogs, selectSessions } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { requiredSideEffects, systemSettingsService } from "./system-settings.service";
 
 // Saved settings are read back from the migrated test database. Stubbed: the watcher
@@ -100,12 +101,31 @@ describe("systemSettingsService two-factor mode validation", () => {
 			{ id: "session-member-plain", userId: "member-plain", token: "token-member-plain", expiresAt },
 		]);
 
-		await systemSettingsService.updateSettings({ "auth.twoFactorMode": "admins" });
+		const headers = new Headers({
+			"x-reelvault-client-ip": "198.51.100.30",
+			"x-request-id": "req-settings-2fa",
+			"user-agent": "settings-audit-test",
+		});
+		await systemSettingsService.updateSettings({ "auth.twoFactorMode": "admins" }, { actorUserId: "admin-enrolled", headers });
 
 		expect((await selectSessions(db.client())).map((session) => session.id).toSorted()).toEqual([
 			"session-admin-enrolled",
 			"session-member-plain",
 		]);
+		await waitFor(async () => (await selectAdminAuditLogs(db.client())).some((row) => row.resourceType === "auth.session_revocation"));
+		const revocation = (await selectAdminAuditLogs(db.client())).find((row) => row.resourceType === "auth.session_revocation");
+		expect(revocation).toMatchObject({
+			resourceId: "admin-plain",
+			actorUserId: "admin-enrolled",
+			requestId: "req-settings-2fa",
+			ipAddress: "198.51.100.30",
+			userAgent: "settings-audit-test",
+		});
+		expect(JSON.parse(revocation?.afterJson ?? "{}")).toEqual({
+			outcome: "revoked",
+			reason: "all_sessions",
+			sessionCount: 1,
+		});
 	});
 });
 

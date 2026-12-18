@@ -198,11 +198,10 @@ function sanitizeErrorStack(error: Error): string {
 
 	const paramsAt = stack.indexOf("\nparams:");
 	if (paramsAt === -1) return stack;
-	const nextLine = stack.indexOf("\n", paramsAt + 1);
 
-	return nextLine === -1
-		? `${stack.slice(0, paramsAt)} (params redacted)`
-		: `${stack.slice(0, paramsAt)} (params redacted)${stack.slice(nextLine)}`;
+	// Bound values may contain newlines (and even stack-like lines), so the
+	// whole tail after the params marker is dropped rather than one line.
+	return `${stack.slice(0, paramsAt)} (params redacted)`;
 }
 
 function redactSensitiveText(value: string): string {

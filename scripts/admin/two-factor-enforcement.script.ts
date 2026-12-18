@@ -19,7 +19,7 @@ if (state !== "on" && state !== "off") {
 
 try {
 	await migrateWithBackup();
-	await systemSettingsService.updateSettings({ "auth.enforceTwoFactor": state === "on" });
+	await systemSettingsService.updateSettings({ "auth.enforceTwoFactor": state === "on" }, { requestId: "cli-two-factor-enforcement" });
 	console.log(`Two-factor enforcement is now ${state}. Restart a running server to apply it.`);
 	databaseFactory.shutdown();
 } catch (error) {

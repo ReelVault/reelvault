@@ -7,11 +7,13 @@ import {
 	insertTwoFactors,
 	insertUsers,
 	selectAccounts,
+	selectAdminAuditLogs,
 	selectSessions,
 	selectTwoFactors,
 	selectUsers,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { passwordRecoveryService } from "./password-recovery.service";
 
 // Rows live in the migrated test database. The password is hashed by the real better-auth hasher.
@@ -88,6 +90,46 @@ describe("passwordRecoveryService.resetPassword", () => {
 		expect(await selectTwoFactors(db.client())).toEqual([]);
 		const [user] = await selectUsers(db.client());
 		expect(user?.twoFactorEnabled).toBe(false);
+	});
+
+	test("carries the caller's audit context onto the revocation event", async () => {
+		await seedAlice({ passwordLogin: true, twoFactor: false });
+		await insertUsers(db.client(), {
+			id: "operator-1",
+			name: "Operator",
+			email: "operator@example.com",
+			emailVerified: true,
+			role: "admin",
+		});
+		const headers = new Headers({
+			"x-reelvault-client-ip": "198.51.100.10",
+			"x-request-id": "req-password-recovery",
+			"user-agent": "cli-test",
+		});
+
+		await passwordRecoveryService.resetPassword(
+			{ email: "alice@example.com", newPassword: "a-new-password" },
+			{ actorUserId: "operator-1", headers },
+		);
+
+		await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+		const rows = await selectAdminAuditLogs(db.client());
+		expect(rows).toMatchObject([
+			{
+				resourceType: "auth.session_revocation",
+				resourceId: "u1",
+				actorUserId: "operator-1",
+				requestId: "req-password-recovery",
+				ipAddress: "198.51.100.10",
+				userAgent: "cli-test",
+			},
+		]);
+		expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({
+			outcome: "revoked",
+			reason: "all_sessions",
+			sessionCount: 1,
+		});
+		expect(JSON.stringify(rows)).not.toContain("a-new-password");
 	});
 
 	test("refuses an account without a password login and changes nothing", async () => {

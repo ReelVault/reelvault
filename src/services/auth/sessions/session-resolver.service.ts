@@ -14,6 +14,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { isProfileLocked } from "@/utils/profiles/profile-unlock.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
 import { isSessionWithinPolicy, resolveSessionLimits } from "./session-policy.service";
+import { auditSessionRevocation } from "./session-revocation.service";
 
 const logger = createLogger("SessionResolver");
 const AUTH_CREDENTIALS_REGEX = /(?:^|;\s*)(?:__Secure-|__Host-)?(?:better-auth\.|session_token=)/;
@@ -34,6 +35,19 @@ export interface ResolvedSession {
 /** A ban without an expiry holds until it is lifted; a timed ban ends once its expiry has passed. */
 function isBlockedAccount(user: { banned: boolean; banExpires?: string | null | undefined }, now: Date): boolean {
 	return user.banned && (!user.banExpires || new Date(user.banExpires).getTime() > now.getTime());
+}
+
+/** Why a cookie session must be revoked before it can be used, or null when it is still valid. */
+function sessionRejectionReason(
+	user: User,
+	session: Session,
+	now: Date,
+): "account_blocked" | "session_policy" | "two_factor_required" | null {
+	if (isBlockedAccount(user, now)) return "account_blocked";
+	if (!isSessionWithinPolicy(session, user, now)) return "session_policy";
+	if (!isTwoFactorLoginAllowed(user)) return "two_factor_required";
+
+	return null;
 }
 
 interface ResolvedProfile {
@@ -232,8 +246,18 @@ export const sessionResolver = {
 		// The lifetime/idle and 2FA checks run here as well, so the 5 s session
 		// cache cannot extend an expired or abandoned session by a few seconds.
 		// A rejected session is removed instead of left usable again later.
-		if (isBlockedAccount(user, now) || !isSessionWithinPolicy(viewerSession, user, now) || !isTwoFactorLoginAllowed(user)) {
-			if (viewerSession.id) await sessionsRepository.deleteForUser({ userId: user.id, sessionId: viewerSession.id });
+		const rejectionReason = sessionRejectionReason(user, viewerSession, now);
+		if (rejectionReason) {
+			if (viewerSession.id) {
+				const revoked = await sessionsRepository.deleteForUser({ userId: user.id, sessionId: viewerSession.id });
+				if (revoked) {
+					auditSessionRevocation(
+						viewerSession.id,
+						{ reason: rejectionReason, userId: user.id },
+						{ actorUserId: user.id, headers: request.headers },
+					);
+				}
+			}
 
 			return sessionResolver.anonymous();
 		}

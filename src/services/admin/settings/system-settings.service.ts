@@ -356,11 +356,17 @@ class SystemSettingsService {
 		message: string,
 		context?: AdminAuditContext,
 	): Promise<void> {
-		recordAuditSafe({ ...audit, context: { actorUserId: context?.actorUserId, headers: context?.headers } }, this.logger);
+		recordAuditSafe(
+			{
+				...audit,
+				context: { actorUserId: context?.actorUserId, requestId: context?.requestId, headers: context?.headers },
+			},
+			this.logger,
+		);
 		this.logger.info(message, { keys });
 		this.broadcastChange(keys, context?.actorUserId);
 
-		await this.applySettingsSideEffects(keys);
+		await this.applySettingsSideEffects(keys, context);
 	}
 
 	/** Tells the other administrator sessions which settings changed, so their open pages reload them. */
@@ -378,7 +384,7 @@ class SystemSettingsService {
 	 * failed write never triggers them; the same declarations apply to updates
 	 * and resets.
 	 */
-	private async applySettingsSideEffects(keys: readonly SystemSettingKey[]): Promise<void> {
+	private async applySettingsSideEffects(keys: readonly SystemSettingKey[], context?: AdminAuditContext): Promise<void> {
 		const effects = requiredSideEffects(keys);
 		const invalidate = new Set(effects.invalidate);
 		const services = new Set(effects.services);
@@ -408,7 +414,7 @@ class SystemSettingsService {
 
 		if (services.has("ffmpegReload")) await this.reloadFfmpeg();
 
-		if (services.has("twoFactorEnforcement")) await enforceTwoFactorOnExistingSessions();
+		if (services.has("twoFactorEnforcement")) await enforceTwoFactorOnExistingSessions(context);
 	}
 
 	private async reloadFfmpeg(): Promise<void> {

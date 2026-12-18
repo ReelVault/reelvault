@@ -2,6 +2,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { credentialsRepository } from "@/repositories/auth/credentials.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -19,11 +20,14 @@ export const passwordRecoveryService = {
 	serviceName: "PasswordRecoveryService",
 	logger: createLogger("PasswordRecoveryService"),
 
-	async resetPassword(input: {
-		email: string;
-		newPassword: string;
-		disableTwoFactor?: boolean;
-	}): Promise<{ userId: string; email: string }> {
+	async resetPassword(
+		input: {
+			email: string;
+			newPassword: string;
+			disableTwoFactor?: boolean;
+		},
+		context?: AdminAuditContext,
+	): Promise<{ userId: string; email: string }> {
 		return await runSafely(passwordRecoveryService, "resetPassword", async () => {
 			if (input.newPassword.length < MIN_PASSWORD_LENGTH || input.newPassword.length > MAX_PASSWORD_LENGTH) {
 				throw new DomainError("validation", `Password must be ${MIN_PASSWORD_LENGTH}-${MAX_PASSWORD_LENGTH} characters`, {
@@ -42,7 +46,7 @@ export const passwordRecoveryService = {
 			if (input.disableTwoFactor) await credentialsRepository.clearTwoFactor(user.id);
 
 			// A leaked session token must not survive the reset.
-			await Promise.all([revokeUserSessions([user.id]), apiKeysService.revokeAllForUser(user.id)]);
+			await Promise.all([revokeUserSessions([user.id], context), apiKeysService.revokeAllForUser(user.id)]);
 
 			return { userId: user.id, email: user.email };
 		});

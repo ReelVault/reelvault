@@ -341,6 +341,21 @@ test("sanitizeLogValue strips message, stack and bound params from a real Drizzl
 	});
 });
 
+test("sanitizeLogValue redacts the whole newline-containing bound parameter from the stack", () => {
+	const error = new DrizzleQueryError(
+		"select * from sessions where token = ?",
+		["first-line\n    at forged-frame\nsecret-tail-of-param"],
+		new Error("db cause"),
+	);
+
+	const safe = sanitizeLogValue(error);
+	const serialized = JSON.stringify(safe);
+
+	expect(serialized).not.toContain("first-line");
+	expect(serialized).not.toContain("secret-tail-of-param");
+	expect(serialized).not.toContain("forged-frame");
+});
+
 test("sanitizeLogValue redacts an array of error params even on a plain Error", () => {
 	const error = Object.assign(new Error("query failed"), { params: ["secret-session-token", { value: "secret" }] });
 

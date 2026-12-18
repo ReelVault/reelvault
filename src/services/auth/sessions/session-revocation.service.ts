@@ -11,7 +11,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("SessionRevocation");
 
-function auditSessionRevocation(resourceId: string, after: Record<string, unknown>, context?: AdminAuditContext): void {
+export function auditSessionRevocation(resourceId: string, after: Record<string, unknown>, context?: AdminAuditContext): void {
 	recordSecurityEvent(logger, {
 		action: "delete",
 		resourceType: "auth.session_revocation",

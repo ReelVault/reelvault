@@ -29,11 +29,14 @@ const newPassword = providedPassword ?? randomBytes(12).toString("base64url");
 
 try {
 	await migrateWithBackup();
-	const { email: resolvedEmail } = await passwordRecoveryService.resetPassword({
-		email,
-		newPassword,
-		disableTwoFactor: args.includes("--disable-2fa"),
-	});
+	const { email: resolvedEmail } = await passwordRecoveryService.resetPassword(
+		{
+			email,
+			newPassword,
+			disableTwoFactor: args.includes("--disable-2fa"),
+		},
+		{ requestId: "cli-reset-password" },
+	);
 	console.log(`Password reset for ${resolvedEmail}. All sessions were revoked.`);
 	if (!providedPassword) console.log(`New password (shown once): ${newPassword}`);
 	databaseFactory.shutdown();

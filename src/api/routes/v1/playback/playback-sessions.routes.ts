@@ -8,6 +8,7 @@ import {
 	MediaChaptersResponseSchema,
 	MY_PLAYBACK_SESSIONS_INCLUDES,
 	MyPlaybackSessionsResponseSchema,
+	OptionalIdempotencyKeyHeadersSchema,
 	PLAYBACK_SESSION_INCLUDES,
 	PlaybackCommandResponseSchema,
 	PlaybackCommandSchema,
@@ -29,7 +30,6 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limi
 import { BinaryResponseSchema, commonModel, FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { SessionIdParams, SessionSegmentParams } from "@/api/schemas/common/route-params.schema";
 import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback/playback-diagnostics.schema";
-import { SwitchPlaybackSessionHeadersSchema } from "@/api/schemas/playback/playback-session.schema";
 import { assertRouteMediaAccess, assertRouteSessionAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { serveSessionPlaylist, serveSessionSegment } from "@/api/utils/session-stream.utils";
 import { env } from "@/config/env.config";
@@ -139,7 +139,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			rateLimit: routeLimit("playback-switch", 30),
 			params: SessionIdParams,
 			body: SwitchPlaybackSessionBodySchema,
-			headers: SwitchPlaybackSessionHeadersSchema,
+			headers: OptionalIdempotencyKeyHeadersSchema,
 			response: {
 				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
 				409: "error.response",

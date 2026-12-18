@@ -14,6 +14,13 @@ import { isRecord } from "@/utils/types/type.utils";
 
 const logger = createLogger("RateLimit");
 const rateLimiter = new InMemoryRateLimiter();
+/**
+ * Denied requests are audited at most once per limiter key and window: a flood
+ * that keeps a bucket over its limit must not turn every 429 into an audit row
+ * and log line. The limiter caps and sweeps its map like the request limiter.
+ */
+const denialAuditLimiter = new InMemoryRateLimiter();
+const DENIAL_AUDIT_MAX_PER_WINDOW = 1;
 
 /**
  * Requests that already paid the global consume, so the 1.6 compat layer can skip the duplicate
@@ -89,25 +96,30 @@ function throwRateLimitExceeded(resetMs: number): never {
 function denyRateLimit(input: {
 	scope: "route" | "global";
 	route: string;
+	key: string;
+	windowMs: number;
 	request: Request;
 	userId?: string | undefined;
 	resetMs: number;
 }): never {
 	const retryAfterSeconds = Math.ceil(input.resetMs / 1000);
-	recordSecurityEvent(logger, {
-		action: "create",
-		resourceType: "auth.rate_limit",
-		resourceId: input.route,
-		after: {
-			outcome: "denied",
-			code: "rate_limit.exceeded",
-			scope: input.scope,
-			route: input.route,
-			path: redactCastLinkPath(getNormalizedPathname(input.request)),
-			retryAfterSeconds,
-		},
-		context: { actorUserId: input.userId, headers: input.request.headers },
-	});
+	const shouldAudit = denialAuditLimiter.consume(input.key, DENIAL_AUDIT_MAX_PER_WINDOW, input.windowMs).allowed;
+	if (shouldAudit) {
+		recordSecurityEvent(logger, {
+			action: "create",
+			resourceType: "auth.rate_limit",
+			resourceId: input.route,
+			after: {
+				outcome: "denied",
+				code: "rate_limit.exceeded",
+				scope: input.scope,
+				route: input.route,
+				path: redactCastLinkPath(getNormalizedPathname(input.request)),
+				retryAfterSeconds,
+			},
+			context: { actorUserId: input.userId, headers: input.request.headers },
+		});
+	}
 
 	throwRateLimitExceeded(input.resetMs);
 }
@@ -115,6 +127,7 @@ function denyRateLimit(input: {
 /** Forgets every counted request. Test suites that send many requests through one process call this between tests. */
 export function clearRateLimitBuckets(): void {
 	rateLimiter.clear();
+	denialAuditLimiter.clear();
 }
 
 function getClientIp(request: Request, server: RateLimitContext["server"]): string {
@@ -176,7 +189,15 @@ export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 				// The route's budget is reported on every answer, so clients can pace themselves before a 429.
 				setRateLimitHeaders(set.headers, routeMax, result.remaining, result.resetMs);
 				if (!result.allowed) {
-					denyRateLimit({ scope: "route", route: options.name, request, userId, resetMs: result.resetMs });
+					denyRateLimit({
+						scope: "route",
+						route: options.name,
+						key,
+						windowMs: options.windowMs,
+						request,
+						userId,
+						resetMs: result.resetMs,
+					});
 				}
 			},
 		}),
@@ -203,7 +224,15 @@ export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 		if (!result.allowed) {
 			const { userId } = readRequestSubject(context);
 			setRateLimitHeaders(set.headers, globalMax, result.remaining, result.resetMs);
-			denyRateLimit({ scope: "global", route: "global", request, userId, resetMs: result.resetMs });
+			denyRateLimit({
+				scope: "global",
+				route: "global",
+				key,
+				windowMs: globalWindowMs,
+				request,
+				userId,
+				resetMs: result.resetMs,
+			});
 		}
 
 		return {
