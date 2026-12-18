@@ -56,6 +56,13 @@ const RAMP_SWEEP_WINDOW_MS = STALE_SWEEP_INTERVAL_MS + RAMP_SETTLE_MS;
 const CLOSE_SETTLE_MS = 500;
 const CAP_PROBE_TIMEOUT_MS = 5000;
 const CAP_PROBE_SETTLE_MS = 100;
+/**
+ * Idle hold: three heartbeat periods plus margin. The heartbeat interval equals
+ * the global idle timeout exactly, so a socket that survives several periods
+ * proves the zero margin does not (in practice) cut an idle WebSocket.
+ */
+const IDLE_HOLD_MS = 3 * STALE_SWEEP_INTERVAL_MS + 5000;
+const IDLE_HOLD_SOCKETS = 20;
 
 interface WsMessage {
 	type: string;
@@ -554,7 +561,7 @@ group("realtime legacy envelope (per event)", () => {
 
 export const meta = {
 	description:
-		"Realtime WS (ping/pong RTT, playback fan-out, multi-profile fan-out, event burst, connection ramp with the per-user cap, legacy-envelope dispatch)",
+		"Realtime WS (ping/pong RTT, playback fan-out, multi-profile fan-out, event burst, connection ramp with the per-user cap, idle hold across heartbeat periods, legacy-envelope dispatch)",
 };
 
 const args = suiteArgs();
@@ -591,4 +598,32 @@ task("realtime: connection ramp", async () => {
 	const { metrics, ok } = await connectionRampPhase(server);
 
 	return { ok: capEnforced && ok, data: { metrics } };
+});
+
+task("realtime: idle hold", async () => {
+	const server = await serverFixture();
+	const connections: WsConnection[] = [];
+	const closes: string[] = [];
+	try {
+		for (let index = 0; index < IDLE_HOLD_SOCKETS; index++) {
+			const connection = await connect(server, server.profileIdFor(0));
+			connection.socket.addEventListener("close", (event) => closes.push(`${event.code} ${event.reason}`));
+			connections.push(connection);
+		}
+		const startedAt = performance.now();
+		// Clients send nothing at all: the server heartbeat is the only traffic.
+		await sleep(IDLE_HOLD_MS);
+		const elapsedMs = performance.now() - startedAt;
+		const open = connections.filter((connection) => connection.socket.readyState === WebSocket.OPEN).length;
+		printTable(
+			`WS idle hold (heartbeat every ${STALE_SWEEP_INTERVAL_MS / 1000} s, global idleTimeout 30 s)`,
+			["held s", "sockets", "open at end", "close codes"],
+			[[(elapsedMs / 1000).toFixed(0), String(connections.length), String(open), closes.join(", ") || "-"]],
+		);
+
+		return { ok: open === connections.length, data: { heldMs: Math.round(elapsedMs), sockets: connections.length, open, closes } };
+	} finally {
+		for (const connection of connections) connection.socket.close();
+		await sleep(CLOSE_SETTLE_MS);
+	}
 });

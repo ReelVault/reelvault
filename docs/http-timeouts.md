@@ -36,9 +36,13 @@ The realtime service sends a heartbeat frame on every stale-sweep tick - one per
 `STALE_SWEEP_INTERVAL_MS` (30 s, `src/modules/realtime/realtime.constants.ts`). A
 delivered heartbeat refreshes the connection's liveness, and a connection with no
 successful send for `CLIENT_STALE_TIMEOUT_MS` (60 s) is reaped. The heartbeat interval
-equals the global idle timeout exactly, so there is no margin for timer jitter, and
-whether Bun's idle timer applies to an upgraded WebSocket - or resets on the outbound
-heartbeat - has not been measured. A proxy keeps the long read timeout on
+equals the global idle timeout exactly, so there is no margin for timer jitter. A
+measured hold found no practical problem: 20 sockets kept idle (clients sending
+nothing) for 95 s - three heartbeat periods - stayed open with no close frames on the
+current Bun, and a separate 150 s probe of the same setup also stayed open. Whether
+Bun's idle timer applies to an upgraded WebSocket at all, or resets on the outbound
+heartbeat, is still not documented; the `realtime: idle hold` benchmark phase
+re-checks the behavior after a Bun upgrade. A proxy keeps the long read timeout on
 `/v1/events/ws` either way (below).
 
 ## Recommended reverse-proxy policy
@@ -51,11 +55,13 @@ Two different waits need two different bounds:
 | `/v1/playback-sessions/*` (playlist and segment routes) | `3600s`               | First-segment generation can block ~60 s       |
 | `/v1/events/ws` (WebSocket upgrade)                     | `3600s`               | Idle sockets are kept alive by 30 s heartbeats |
 
-`3600s` is the value already in `nginx/reelvault.conf` for `/v1/`. It is kept unchanged
-on the long paths so the split cannot shorten a legitimate HLS wait. In practice the
-upstream ceiling is Bun's own bound - 30 s for ordinary requests, 255 s for the
-playlist - so a proxy timeout above those never fires first. The point of the split is
-the **short** value on ordinary routes, not a longer one on HLS.
+`3600s` is the read timeout on the long paths in `nginx/reelvault.conf` -
+`/v1/playback-sessions/` and `= /v1/events/ws`; ordinary `/v1/` requests get `60s`
+there. It is kept unchanged on the long paths so the split cannot shorten a
+legitimate HLS wait. In practice the upstream ceiling is Bun's own bound - 30 s for
+ordinary requests, 255 s for the playlist - so a proxy timeout above those never fires
+first. The point of the split is the **short** value on ordinary routes, not a longer
+one on HLS.
 
 These timeouts are between two successive reads/writes, not deadlines for the whole
 response. A segment stream that keeps producing bytes is unaffected by `3600s`.
