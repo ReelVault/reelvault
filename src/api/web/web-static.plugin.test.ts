@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import { Elysia } from "elysia";
+import { compressionMiddleware } from "@/api/middleware/http/compression.middleware";
 import { env } from "@/config/env.config";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
@@ -26,10 +27,24 @@ mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 
 let webRoot: string | undefined;
 
+/**
+ * A deliberately oversized entry (the real 2.7 KB one gzips to 933 B): only a
+ * gzip above the compression middleware's 1 KiB floor lets a double-compressed
+ * body actually show in a test.
+ */
+function entryHtml(): string {
+	const rows = Array.from(
+		{ length: 140 },
+		(_, index) => `<p data-row="${index}">Row ${index}: the quick brown fox jumps over the lazy dog ${(index * 7919) % 10007} times.</p>`,
+	).join("");
+
+	return `<!doctype html><html><head><title>ReelVault</title></head><body><div id="root">ReelVault SPA</div>${rows}<script type="module" src="/assets/app-Q1W2E3.js"></script></body></html>`;
+}
+
 function seedWebRoot(): string {
 	webRoot = mkdtempSync(join(tmpdir(), "reelvault-web-"));
 	mkdirSync(join(webRoot, "assets"));
-	writeFileSync(join(webRoot, "index.html"), "<!doctype html><html><head><title>ReelVault</title></head><body>ReelVault SPA</body></html>");
+	writeFileSync(join(webRoot, "index.html"), entryHtml());
 	writeFileSync(join(webRoot, "assets", "app-Q1W2E3.js"), "console.log('app');");
 	writeFileSync(join(webRoot, "favicon.ico"), "ico");
 	// Stable mtimes → stable ETag assertions across the test run.
@@ -129,12 +144,17 @@ describe("webStaticPlugin", () => {
 	test("answers 304 for a matching If-None-Match", async () => {
 		env.APP_WEB_DIST = seedWebRoot();
 
-		const first = await get("/");
+		const first = await get("/", { "Accept-Encoding": "gzip" });
 		const etag = first.headers.get("ETag");
 
+		// The identity ETag validates both representations, so a client that
+		// cached the gzip one revalidates without offering gzip again.
 		const second = await get("/", { "If-None-Match": etag ?? "" });
 
 		expect(second.status).toBe(304);
+		expect(second.headers.get("ETag")).toBe(etag);
+		expect(second.headers.get("Vary")).toContain("Accept-Encoding");
+		expect(second.headers.get("Content-Encoding")).toBeNull();
 		expect(await second.text()).toBe("");
 	});
 
@@ -431,17 +451,105 @@ describe("webStaticPlugin conditional requests with sidecars", () => {
 		expect(gunzipSync(Buffer.from(await response.arrayBuffer())).toString()).toBe(CSS);
 	});
 
-	test("keeps the transformed app entry identity-encoded and no-cache", async () => {
+	test("keeps the transformed app entry no-cache and gzips it when the browser accepts gzip", async () => {
 		env.APP_WEB_DIST = seedWebRoot();
 
 		const response = await get("/", { "Accept-Encoding": "br, gzip" });
 
 		expect(response.status).toBe(200);
-		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(response.headers.get("Content-Encoding")).toBe("gzip");
 		expect(response.headers.get("Cache-Control")).toBe("no-cache");
-		const html = await response.text();
+		const html = gunzipSync(Buffer.from(await response.arrayBuffer())).toString();
 		expect(html).toContain('meta name="reelvault-api-origin" content="same-origin"');
 		expect(html).toContain("ReelVault SPA");
+	});
+});
+
+describe("webStaticPlugin SPA entry encoding", () => {
+	test("serves the entry gzipped with Vary when the client accepts gzip", async () => {
+		env.APP_WEB_DIST = seedWebRoot();
+
+		const identityHtml = await (await get("/")).text();
+		const response = await get("/", { "Accept-Encoding": "gzip" });
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		expect(response.headers.get("Vary")).toContain("Accept-Encoding");
+		const bytes = Buffer.from(await response.arrayBuffer());
+		expect(gunzipSync(bytes).toString()).toBe(identityHtml);
+		expect(bytes.length).toBeLessThan(Buffer.byteLength(identityHtml));
+	});
+
+	test("serves the entry identity with Vary when the client does not accept gzip", async () => {
+		env.APP_WEB_DIST = seedWebRoot();
+
+		const response = await get("/", { "Accept-Encoding": "br" });
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(response.headers.get("Vary")).toContain("Accept-Encoding");
+		expect(await response.text()).toContain("ReelVault SPA");
+	});
+
+	test("serves the entry identity when the client refuses gzip with q=0", async () => {
+		env.APP_WEB_DIST = seedWebRoot();
+
+		const response = await get("/", { "Accept-Encoding": "gzip;q=0, *" });
+
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(await response.text()).toContain("ReelVault SPA");
+	});
+
+	test("serves the entry gzipped for an uppercase GZIP offer", async () => {
+		env.APP_WEB_DIST = seedWebRoot();
+
+		const response = await get("/", { "Accept-Encoding": "GZIP" });
+
+		expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		expect(gunzipSync(Buffer.from(await response.arrayBuffer())).toString()).toContain("ReelVault SPA");
+	});
+
+	test("merges Vary with the Origin the CORS layer already set", async () => {
+		env.APP_WEB_DIST = seedWebRoot();
+		const app = new Elysia()
+			.onRequest(({ set }) => {
+				set.headers.vary = "Origin";
+			})
+			.use(webStaticPlugin);
+
+		const response = await app.handle(new Request("http://localhost/", { headers: { "Accept-Encoding": "gzip" } }));
+
+		expect(response.headers.get("Vary")).toBe("Origin, Accept-Encoding");
+	});
+
+	test("passes the precompressed entry through the compression middleware without re-encoding it", async () => {
+		// The middleware passes the entry through (its content-encoding bail, and the
+		// octet-stream fallback type for the identity body); the decode assertion is
+		// what catches a re-encoded body, which gunzips to gzip bytes, not HTML.
+		env.APP_WEB_DIST = seedWebRoot();
+		const app = new Elysia().use(compressionMiddleware).use(webStaticPlugin);
+		const identityHtml = await (await app.handle(new Request("http://localhost/"))).text();
+
+		const response = await app.handle(new Request("http://localhost/", { headers: { "Accept-Encoding": "br, gzip" } }));
+
+		expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		expect(gunzipSync(Buffer.from(await response.arrayBuffer())).toString()).toBe(identityHtml);
+	});
+
+	test("rebuilds the precomputed gzip when index.html changes", async () => {
+		const root = seedWebRoot();
+		env.APP_WEB_DIST = root;
+		const first = await get("/", { "Accept-Encoding": "gzip" });
+		expect(gunzipSync(Buffer.from(await first.arrayBuffer())).toString()).toContain("ReelVault SPA");
+
+		// Same byte length, new mtime: only the stat key can notice the swap.
+		writeFileSync(join(root, "index.html"), entryHtml().replace("ReelVault SPA", "ReelVault SPB"));
+		utimesSync(join(root, "index.html"), new Date(1_700_000_000_000), new Date(1_700_000_000_000));
+
+		const second = await get("/", { "Accept-Encoding": "gzip" });
+		const html = gunzipSync(Buffer.from(await second.arrayBuffer())).toString();
+		expect(html).toContain("ReelVault SPB");
+		expect(html).not.toContain("ReelVault SPA");
 	});
 });
 

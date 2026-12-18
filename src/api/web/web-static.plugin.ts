@@ -4,6 +4,7 @@ import { file as bunFile } from "bun";
 import { Elysia } from "elysia";
 import { NotFoundError } from "elysia/error";
 import { resolveWebUiPolicy } from "@/api/middleware/security/security-headers.utils";
+import { mergeVary } from "@/api/utils/http-response.utils";
 import { isWebApiPath } from "@/api/utils/route-classification.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
@@ -32,7 +33,14 @@ const DOT_SEGMENT_REGEX = /^\.+[. ]*$/;
  */
 const API_ORIGIN_META_TAG = '<meta name="reelvault-api-origin" content="same-origin">';
 
-let indexEntryCache: { key: string; body: Buffer } | undefined;
+/** The transformed entry and its precomputed gzip, rebuilt together when index.html changes. */
+interface IndexEntry {
+	key: string;
+	body: Buffer;
+	gzipped: Buffer;
+}
+
+let indexEntryCache: IndexEntry | undefined;
 
 /** Stat fields the handler needs; plain data for the ETag and entry cache key. */
 interface FileStatView {
@@ -95,19 +103,27 @@ async function resolveEntryStat(
 	return { isHtmlEntry: false, fileStat: await statServableFile(filePath) };
 }
 
-async function loadIndexEntry(filePath: string, fileStat: FileStatView): Promise<Buffer> {
+async function loadIndexEntry(filePath: string, fileStat: FileStatView): Promise<IndexEntry> {
 	const key = fileCacheKey(filePath, fileStat);
-	if (indexEntryCache?.key !== key) {
+	let cached = indexEntryCache;
+	if (cached?.key !== key) {
 		const raw = await bunFile(filePath).text();
 		const headIndex = raw.indexOf(HEAD_TAG);
 		let body = raw;
 		if (headIndex !== -1) {
 			body = `${raw.slice(0, headIndex + HEAD_TAG.length)}${API_ORIGIN_META_TAG}${raw.slice(headIndex + HEAD_TAG.length)}`;
 		}
-		indexEntryCache = { key, body: Buffer.from(body) };
+		const identity = Buffer.from(body);
+		// Bun's default level (6), not serverConfig.compression.gzipLevel (1): this runs once per
+		// index mtime on a no-cache entry, so the ~20% smaller body repays the ~8 extra µs. It is
+		// independent of compression.enabled too - these bytes leave with their own content-encoding
+		// and never pass through the middleware.
+		// blocks: ok — one-time gzip of the small SPA entry, recomputed only when index.html changes
+		cached = { key, body: identity, gzipped: Buffer.from(Bun.gzipSync(identity)) };
+		indexEntryCache = cached;
 	}
 
-	return indexEntryCache.body;
+	return cached;
 }
 
 function notFoundResponse(): Response {
@@ -638,14 +654,17 @@ export const webStaticPlugin = new Elysia({ name: "WebStatic" }).get("/*", async
 	const served = await selectRepresentation(entry, request, root);
 	const etag = etagFor(served, entry.entryStat);
 	const cacheControl = cacheControlFor(entry.isHtmlEntry, entry.relativePath);
-	const vary = entry.isHtmlEntry ? undefined : "Accept-Encoding";
+	// The entry negotiates gzip against identity, so it varies on Accept-Encoding too.
+	// Merge into the lowercase key the CORS layer seeds (`vary: Origin`): assigning a
+	// capital `Vary` beside it would put both keys on the wire and repeat Origin.
+	const vary = mergeVary(set.headers.vary, "Accept-Encoding");
 
 	if (matchesIfNoneMatch(request.headers.get("if-none-match"), etag)) {
 		set.status = 304;
 		// A 304 must repeat the validating headers (and keep the HTML entry's type).
 		set.headers["Cache-Control"] = cacheControl;
 		set.headers.ETag = etag;
-		if (vary) set.headers.Vary = vary;
+		set.headers.vary = vary;
 		if (served.encoding) set.headers["Content-Encoding"] = served.encoding;
 		if (entry.isHtmlEntry) set.headers["Content-Type"] = HTML_CONTENT_TYPE;
 
@@ -661,8 +680,18 @@ export const webStaticPlugin = new Elysia({ name: "WebStatic" }).get("/*", async
 		set.headers["Content-Type"] = HTML_CONTENT_TYPE;
 		set.headers["Cache-Control"] = cacheControl;
 		set.headers.ETag = etag;
+		set.headers.vary = vary;
 
-		return await loadIndexEntry(entry.filePath, entry.entryStat);
+		const indexEntry = await loadIndexEntry(entry.filePath, entry.entryStat);
+		if (acceptsStaticEncoding(request.headers.get("accept-encoding"), "gzip")) {
+			// Lowercase on purpose: the compression middleware bails on a lowercase
+			// `content-encoding`, so it never gzips these already-gzipped bytes again.
+			set.headers["content-encoding"] = "gzip";
+
+			return indexEntry.gzipped;
+		}
+
+		return indexEntry.body;
 	}
 
 	const headers: Record<string, string> = {
