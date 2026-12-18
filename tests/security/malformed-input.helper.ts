@@ -1,6 +1,8 @@
 import { afterAll, beforeEach } from "bun:test";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
+import { updateCheckService } from "@/services/updates/update-check.service";
+import { stubMethod } from "../helpers/method-stub.helper";
 import { installSessionStub, listApiRoutes, prepareSecuritySuite, type RouteEntry, type SendOptions, sendWithin } from "./security.helper";
 
 /**
@@ -17,7 +19,13 @@ import { installSessionStub, listApiRoutes, prepareSecuritySuite, type RouteEntr
 export function prepareMalformedInputSuite(): void {
 	prepareSecuritySuite();
 	const sessionStub = installSessionStub();
-	afterAll(() => sessionStub.restore());
+	// The admin update check calls GitHub (DNS + fetch); a slow network must not turn a
+	// malformed-body sweep into a timeout finding. The route still returns its status view.
+	const updateCheckStub = stubMethod(updateCheckService, "checkLatest", async () => undefined);
+	afterAll(() => {
+		sessionStub.restore();
+		updateCheckStub.restore();
+	});
 	beforeEach(() => invalidateSessionCache());
 }
 

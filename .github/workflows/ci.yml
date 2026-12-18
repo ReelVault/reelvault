@@ -63,6 +63,9 @@ jobs:
       - name: Verify the Elysia patch is applied
         run: bun scripts/check-elysia-patch.ts
 
+      - name: Audit dependencies
+        run: bun audit --audit-level=high
+
       - name: Lint, types, dead code, duplicates, migrations
         run: bun run lint --without=oxlint
 
