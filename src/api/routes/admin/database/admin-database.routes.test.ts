@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -26,6 +27,7 @@ let backupsDir: string;
 let originalBackupsDir: string;
 
 beforeEach(async () => {
+	clearRateLimitBuckets();
 	backupsDir = mkdtempSync(join(tmpdir(), "rv-admin-db-routes-"));
 	originalBackupsDir = serverConfig.paths.backups;
 	systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
@@ -67,7 +69,7 @@ test("creating a backup returns the stored backup and records who created it", a
 	});
 });
 
-test("uploading a valid backup returns the stored backup and records the upload", async () => {
+test("uploading a valid backup returns the stored backup with its manifest and records the upload", async () => {
 	systemSettingsStore.setRuntimeValue(UPLOAD_SETTING, true);
 	const sourcePath = join(backupsDir, "source.sqlite");
 	const source = new Database(sourcePath);
@@ -82,7 +84,7 @@ test("uploading a valid backup returns the stored backup and records the upload"
 	expect(response.status).toBe(201);
 	const backup = (await response.json()) as { fileName: string; sizeBytes: number; manifestStatus: string };
 	expect(backup.fileName).toMatch(UPLOAD_NAME_PATTERN);
-	expect(backup.manifestStatus).toBe("legacy");
+	expect(backup.manifestStatus).toBe("valid");
 	expect(backup.sizeBytes).toBe(upload.size);
 	expect((await stat(join(backupsDir, backup.fileName))).size).toBe(upload.size);
 	expect(await readBackupAudit(backup.fileName)).toMatchObject({

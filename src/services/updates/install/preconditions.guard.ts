@@ -1,9 +1,17 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { AdminUpdateAsset, AdminUpdateRelease } from "@reelvault/sdk/common";
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
 import { contractVersionOf, SERVER_VERSION } from "@/config/version.constants";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { updateCheckService } from "@/services/updates/update-check.service";
 import { compareContracts } from "@/services/updates/update-contract.utils";
-import { isPreviousVersionPresent, readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
+import {
+	isPreviousVersionPresent,
+	PREVIOUS_DIR,
+	readInstalledWebVersion,
+	type UpdateComponent,
+} from "@/services/updates/update-environment.utils";
 import { findReleaseAsset, releaseAssetName } from "@/services/updates/update-release.utils";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -89,6 +97,37 @@ export function assertReleaseArchive(release: AdminUpdateRelease, target: Update
 	});
 }
 
+/** Migration tags shipped by the previous server tree, or null when that tree carries no readable migration folder. */
+function previousServerMigrationTags(root: string): string[] | null {
+	const migrationsDir = join(root, PREVIOUS_DIR, "server", "src", "integrations", "drizzle-orm", "migrations");
+	if (!existsSync(migrationsDir)) return null;
+
+	// blocks: ok — lists the small migration-folder names of the previous server tree
+	return readdirSync(migrationsDir, { withFileTypes: true })
+		.filter((entry) => entry.isDirectory() && existsSync(join(migrationsDir, entry.name, "migration.sql")))
+		.map((entry) => entry.name)
+		.toSorted();
+}
+
+/**
+ * A server rollback can only boot when the previous binary knows every migration tag the live
+ * database already carries. Refuse early with the schema-newer code instead of swapping files
+ * and leaving the service in a restart loop; the pre-update backup or a newer release is the way out.
+ */
+function assertRollbackSchemaCompatible(root: string): void {
+	const previousTags = previousServerMigrationTags(root);
+	if (previousTags === null) return;
+
+	const known = new Set(previousTags);
+	const unknownTags = databaseMaintenanceRepository.getAppliedMigrationTags().filter((tag) => !known.has(tag));
+	if (unknownTags.length === 0) return;
+
+	throw new DomainError("validation", "The database schema is newer than the previous server version; restore a backup first", {
+		code: "database.schema_newer",
+		params: { unknownTags: unknownTags.join(", "), unknownTagCount: unknownTags.length },
+	});
+}
+
 export function assertRollbackPreconditions(state: UpdateInstallState, target: UpdateComponent): void {
 	if (state.installType !== "archive") {
 		throw new DomainError("validation", "Rollback is only available for archive installs", {
@@ -101,6 +140,7 @@ export function assertRollbackPreconditions(state: UpdateInstallState, target: U
 			code: "update.no_previous_version",
 		});
 	}
+	if (target === "server") assertRollbackSchemaCompatible(state.root);
 }
 
 /**

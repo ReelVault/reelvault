@@ -222,14 +222,18 @@ export const adminDatabaseRoutes = adminShell()
 				actorUserId: user?.id ?? "",
 				fingerprint,
 			};
-			verifyConfirmation(verification);
-			const operationId = consumeConfirmation(verification);
+			const { operationId } = verifyConfirmation(verification);
 			const result = await databaseRestoreService.restore(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, process.cwd(), {
 				force: body.force,
 				pathRemap: body.pathRemap,
 				signal: request.signal,
 				operationId,
 				actorUserId: user?.id ?? "",
+				// Consumed atomically after the restore guards pass and before the first write/restart, so a
+				// stream-blocked attempt keeps the token while a replay or expiry cannot race the queued restart.
+				onValidated: () => {
+					consumeConfirmation(verification);
+				},
 			});
 			recordAuditSafe(
 				{

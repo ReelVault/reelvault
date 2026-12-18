@@ -13,6 +13,7 @@ import { writeBackupManifest } from "@/services/admin/database/backup-manifest.u
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { databaseRestoreService } from "@/services/admin/database/database-restore.service";
 import { clearConfirmations } from "@/services/admin/database/maintenance-confirmation.service";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
@@ -64,7 +65,16 @@ beforeEach(async () => {
 	clearConfirmations();
 	await insertUsers(db.client(), { id: "admin-1", name: "admin-1", email: "admin-1@example.com", emailVerified: true, role: "admin" });
 	stubs.push(stubSignedInSession("admin-1", "admin"));
-	stubs.push(stubMethod(databaseRestoreService, "restore", async () => restoreResult));
+	stubs.push(
+		stubMethod(
+			databaseRestoreService,
+			"restore",
+			(_file: string, _root: string, _db: string, _cwd: string, options?: { onValidated?: (() => void) | undefined }) => {
+				options?.onValidated?.();
+				return Promise.resolve(restoreResult);
+			},
+		),
+	);
 });
 
 afterEach(() => {
@@ -143,14 +153,62 @@ test("a confirmed restore returns the queued result and records the admin and op
 	});
 });
 
-test("changing the requested force invalidates the preview token", async () => {
+test("a restore blocked by active streams keeps its token usable for the forced retry", async () => {
 	const fileName = await createBackupName();
 	const confirmation = await preview(fileName, false);
-	const response = await post("/database/restore", { dryRun: false, fileName, confirmToken: confirmation.confirmToken, force: true });
+	stubs.push(
+		stubMethod(
+			databaseRestoreService,
+			"restore",
+			(
+				_file: string,
+				_root: string,
+				_db: string,
+				_cwd: string,
+				options?: { force?: boolean | undefined; onValidated?: (() => void) | undefined },
+			) => {
+				if (options?.force !== true) {
+					throw new DomainError("conflict", "Restore is blocked while streams are active", {
+						code: "database.restore_blocked_active_streams",
+						params: { activeStreams: 1 },
+					});
+				}
+				options.onValidated?.();
 
-	expect(response.status).toBe(409);
-	expect(await response.json()).toMatchObject({ code: "maintenance.token_state_changed" });
-	expect((await selectAdminAuditLogs(db.client())).some((row) => row.resourceType === "database_restore")).toBe(false);
+				return Promise.resolve(restoreResult);
+			},
+		),
+	);
+
+	const blocked = await post("/database/restore", { dryRun: false, fileName, confirmToken: confirmation.confirmToken, force: false });
+	expect(blocked.status).toBe(409);
+	expect(await blocked.json()).toMatchObject({ code: "database.restore_blocked_active_streams" });
+
+	const retry = await post("/database/restore", { dryRun: false, fileName, confirmToken: confirmation.confirmToken, force: true });
+	expect(retry.status).toBe(202);
+	expect(await retry.json()).toEqual(restoreResult);
+});
+
+test("a restore failure after validation does not leave the confirmation token reusable", async () => {
+	const fileName = await createBackupName();
+	const confirmation = await preview(fileName, false);
+	stubs.push(
+		stubMethod(
+			databaseRestoreService,
+			"restore",
+			(_file: string, _root: string, _db: string, _cwd: string, options?: { onValidated?: (() => void) | undefined }) => {
+				options?.onValidated?.();
+				throw new DomainError("internal", "staging write failed", { code: "database.backup_failed" });
+			},
+		),
+	);
+
+	const first = await post("/database/restore", { dryRun: false, fileName, confirmToken: confirmation.confirmToken });
+	expect(first.status).toBe(500);
+
+	const replay = await post("/database/restore", { dryRun: false, fileName, confirmToken: confirmation.confirmToken });
+	expect(replay.status).toBe(409);
+	expect(await replay.json()).toMatchObject({ code: "maintenance.invalid_token" });
 });
 
 test("hashes a valid backup once to issue its restore token", async () => {

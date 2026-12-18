@@ -5,9 +5,11 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { registerPreMigrationRepair } from "@/integrations/drizzle-orm/database-migrations.runner";
 import { downloadsPreMigrationRepair } from "@/repositories/downloads/downloads.repository";
 import { playlistItemsPreMigrationRepair } from "@/repositories/playlists/playlist-items.repository";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { deleteFile } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { writeBackupManifest } from "./backup-manifest.utils";
+import { backupManifestPath, writeBackupManifest } from "./backup-manifest.utils";
 import { databaseMaintenanceService } from "./database-maintenance.service";
 
 const migrationSafetyLog = createLogger("MigrationSafety");
@@ -49,17 +51,30 @@ function preDataMigrationBackupName(now: Date): string {
 	return `pre-data-migration-${now.toISOString().replaceAll(":", "-")}.sqlite`;
 }
 
-/** Writes one snapshot and its manifest; the manifest describes the completed snapshot, and a failed backup leaves no manifest behind it. */
+/**
+ * Writes one snapshot, checks SQLite reads it cleanly and writes its manifest; a failed
+ * backup or check removes the partial file so no unverified snapshot can be restored.
+ */
 async function writeSnapshotBackup(
 	factory: DatabaseFactory,
 	backupPath: string,
 	createdAt: string,
 	migrationTags: string[],
 ): Promise<void> {
-	// awaits: sequential — the folder exists before VACUUM INTO, and the manifest describes the completed snapshot
 	await createDirectory(dirname(backupPath));
-	await factory.backup(backupPath);
-	await writeBackupManifest(backupPath, { createdAt, migrationTags });
+	try {
+		await factory.backup(backupPath);
+		if (!(await factory.verifyBackup(backupPath, { requireMigrationsJournal: false }))) {
+			throw new DomainError("internal", "Pre-migration snapshot failed the SQLite quick check", {
+				code: "database.backup_failed",
+				params: { check: "quick_check" },
+			});
+		}
+		await writeBackupManifest(backupPath, { createdAt, migrationTags });
+	} catch (error) {
+		await Promise.all([deleteFile(backupPath), deleteFile(`${backupPath}-journal`), deleteFile(backupManifestPath(backupPath))]);
+		throw error;
+	}
 }
 
 function migrate(factory: DatabaseFactory): { applied: number } {

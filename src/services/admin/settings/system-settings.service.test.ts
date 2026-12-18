@@ -3,6 +3,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
+import { parseBackupTargets } from "@/services/admin/database/backup-targets/backup-targets.validator";
 import { clearDefaultFacetCache, defaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/cache/response-body.cache";
@@ -353,6 +354,35 @@ describe("systemSettingsService secret redaction", () => {
 		const exported = await systemSettingsService.exportSettings();
 
 		expect(exported.settings["notifications.webhookSecretEncrypted"]).toBe("[REDACTED]");
+	});
+
+	test("importing an exported settings document keeps the stored S3 backup target secret", async () => {
+		const target = {
+			id: "offsite-s3",
+			type: "s3",
+			enabled: true,
+			retentionCount: 7,
+			endpoint: "https://s3.example.com",
+			bucket: "reelvault",
+			region: "eu-central-1",
+			accessKeyId: "public-key",
+			secretAccessKey: "super-secret-key",
+			prefix: "",
+			pathStyle: true,
+		};
+		await systemSettingsService.updateSettings({ "system.database.backupTargets": JSON.stringify([target]) });
+		const exported = await systemSettingsService.exportSettings();
+		const exportedTargets = JSON.parse(exported.settings["system.database.backupTargets"] as string) as Array<{ secretAccessKey: string }>;
+		expect(exportedTargets[0]?.secretAccessKey).toBe("***");
+
+		await systemSettingsService.importSettings({
+			format: "reelvault.settings",
+			formatVersion: 1,
+			settings: { "system.database.backupTargets": exported.settings["system.database.backupTargets"] },
+		});
+
+		const row = (await systemSettingsRepository.list()).find((item) => item.key === "system.database.backupTargets");
+		expect(parseBackupTargets(row?.value ?? "[]")[0]).toMatchObject({ id: "offsite-s3", secretAccessKey: "super-secret-key" });
 	});
 });
 

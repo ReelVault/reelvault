@@ -1,11 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { removeTree } from "@/utils/filesystem/directory.utils";
+import { backupManifestPath } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
 
 const UPLOAD_SETTING = "system.database.backupUploadEnabled";
@@ -46,6 +47,9 @@ describe("DatabaseBackupService.uploadBackup", () => {
 
 		expect(backup.fileName.startsWith("reelvault_backup_upload_")).toBe(true);
 		expect(backup.sizeBytes).toBe(upload.size);
+		expect(backup.manifestStatus).toBe("valid");
+		expect(((await stat(backup.filePath)).mode & 0o777).toString(8)).toBe("600");
+		expect((await import("node:fs")).existsSync(backupManifestPath(backup.filePath))).toBe(true);
 		expect((await databaseBackupService.listBackups()).map((item) => item.fileName)).toContain(backup.fileName);
 		expect(await stagingFilesLeft()).toEqual([]);
 	});

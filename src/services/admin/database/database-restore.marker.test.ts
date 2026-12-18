@@ -1,14 +1,16 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { createRestartCoordinator, type RestartCoordinator } from "@/system/restart-coordinator";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { isRecord } from "@/utils/types/type.utils";
@@ -18,7 +20,12 @@ import { useTestDatabase } from "../../../../tests/helpers/test-database.helper"
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { writeBackupManifest } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
-import { consumeRestoreMarker, DatabaseRestoreService, RESTORE_MARKER_FILE_NAME } from "./database-restore.service";
+import {
+	consumeRestoreMarker,
+	DatabaseRestoreService,
+	RESTORE_MARKER_FILE_NAME,
+	sweepAbandonedRestoreFiles,
+} from "./database-restore.service";
 import { clearMaintenanceProgress, getMaintenanceStatus } from "./maintenance-progress.publisher";
 
 // The swap helper is captured instead of spawned, so swap tests can run it against temp files.
@@ -190,8 +197,27 @@ test("a restore writes the swap marker and announces every stage up to the resta
 		operationId,
 		outcome: "pending",
 		path: join(restoreRoot, "reelvault.sqlite"),
+		preRestoreBackup: "pre-restore.sqlite",
+		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 	});
 });
+
+function expectedBackupSha256(bytes: Uint8Array): string {
+	return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** Content hash with SQLite's WAL-rewritten header fields zeroed, matching the staged restore marker. */
+function expectedRestoredContentSha256(bytes: Uint8Array): string {
+	const copy = Buffer.from(bytes);
+	if (copy.length >= 100 && copy.subarray(0, 16).toString("latin1") === "SQLite format 3\0") {
+		copy[18] = 0;
+		copy[19] = 0;
+		copy.fill(0, 24, 28);
+		copy.fill(0, 92, 96);
+	}
+
+	return createHash("sha256").update(copy).digest("hex");
+}
 
 test("boot reports a completed swap from the marker, audits it and removes the marker", async () => {
 	const markerPath = join(restoreRoot, RESTORE_MARKER_FILE_NAME);
@@ -242,6 +268,82 @@ test("boot reports a failed swap from the marker and clears it", async () => {
 	expect(await Bun.file(markerPath).exists()).toBe(false);
 });
 
+test("boot resolves a pending marker after the real database factory rewrites the restored file to WAL", async () => {
+	const markerPath = join(restoreRoot, RESTORE_MARKER_FILE_NAME);
+	const dbPath = join(restoreRoot, "reelvault.sqlite");
+	const operationId = "12121212-1212-4121-8121-121212121212";
+	const source = new Database(dbPath);
+	source.run("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)");
+	source.run("INSERT INTO sentinel (id) VALUES (1)");
+	source.close();
+	const restoredBytes = await readFile(dbPath);
+	await Bun.write(
+		markerPath,
+		`${JSON.stringify({
+			fileName: "nightly.sqlite",
+			actorUserId: "admin-9",
+			operationId,
+			outcome: "pending",
+			path: dbPath,
+			preRestoreBackup: "reelvault_backup_pre.sqlite",
+			restoredSha256: expectedRestoredContentSha256(restoredBytes),
+		})}\n`,
+	);
+	// The real boot imports the global database factory, whose constructor switches
+	// the restored rollback-journal snapshot to WAL before the marker is read.
+	const bootFactory = new DatabaseFactory(dbPath);
+	try {
+		const walBytes = await readFile(dbPath);
+		expect(walBytes.equals(restoredBytes)).toBe(false);
+
+		await consumeRestoreMarker(restoreRoot);
+
+		expect(getMaintenanceStatus(operationId)).toMatchObject({
+			stage: "restore.completed",
+			completed: true,
+			failed: false,
+		});
+		await waitFor(async () => (await selectAdminAuditLogs(db.client())).some((row) => row.resourceId === "nightly.sqlite"));
+		expect((await selectAdminAuditLogs(db.client())).find((row) => row.resourceId === "nightly.sqlite")).toMatchObject({
+			afterJson: JSON.stringify({ outcome: "completed", operationId }),
+		});
+		expect(await Bun.file(markerPath).exists()).toBe(false);
+	} finally {
+		bootFactory.shutdown();
+	}
+});
+
+test("boot resolves a pending marker whose live database does not match the restored hash as failed", async () => {
+	const markerPath = join(restoreRoot, RESTORE_MARKER_FILE_NAME);
+	const dbPath = join(restoreRoot, "reelvault.sqlite");
+	const operationId = "23232323-2323-4232-8232-232323232323";
+	await Bun.write(dbPath, "live-database-bytes");
+	await Bun.write(
+		markerPath,
+		`${JSON.stringify({
+			fileName: "nightly.sqlite",
+			actorUserId: "admin-9",
+			operationId,
+			outcome: "pending",
+			path: dbPath,
+			preRestoreBackup: "reelvault_backup_pre.sqlite",
+			restoredSha256: expectedBackupSha256(Buffer.from("restored-database-bytes")),
+		})}\n`,
+	);
+
+	await consumeRestoreMarker(restoreRoot);
+
+	expect(getMaintenanceStatus(operationId)).toMatchObject({
+		stage: "restore.failed",
+		completed: false,
+		failed: true,
+	});
+	await waitFor(async () => (await selectAdminAuditLogs(db.client())).some((row) => row.resourceId === "nightly.sqlite"));
+	expect((await selectAdminAuditLogs(db.client())).find((row) => row.resourceId === "nightly.sqlite")).toMatchObject({
+		afterJson: JSON.stringify({ outcome: "failed", operationId }),
+	});
+});
+
 test("a same-directory rename swaps the staged database in place and removes WAL sidecars", async () => {
 	const fileName = await createBackupFile();
 	const operationId = "44444444-4444-4444-8444-444444444444";
@@ -265,6 +367,8 @@ test("a same-directory rename swaps the staged database in place and removes WAL
 		operationId,
 		outcome: "completed",
 		path: swap.dbPath,
+		preRestoreBackup: "pre-restore.sqlite",
+		restoredSha256: expectedRestoredContentSha256(stagedBytes),
 	});
 });
 
@@ -279,13 +383,17 @@ test("a failed rename falls back to copying the staged database and removes WAL 
 	const stubDir = join(restoreRoot, "stubbin");
 	await mkdir(stubDir);
 	const failingMv = join(stubDir, "mv");
-	await Bun.write(failingMv, "#!/bin/sh\nexit 1\n");
+	const realMv = Bun.which("mv");
+	if (!realMv) throw new Error("mv must be available on PATH");
+	// Only the direct rename of the staged database fails; the atomic temp-file rename in the fallback succeeds.
+	await Bun.write(failingMv, `#!/bin/sh\nif [ "$1" != "\${1%.restore}" ]; then exit 1; fi\nexec "${realMv}" "$@"\n`);
 	chmodSync(failingMv, 0o755);
 
 	await runCapturedSwap(`${stubDir}:/usr/bin:/bin`);
 
 	expect(await readFile(swap.dbPath)).toEqual(stagedBytes);
 	expect(existsSync(swap.stagedPath)).toBe(false);
+	expect(existsSync(`${swap.dbPath}.restore-copy`)).toBe(false);
 	expect(existsSync(`${swap.dbPath}-wal`)).toBe(false);
 	expect(existsSync(`${swap.dbPath}-shm`)).toBe(false);
 	expect(JSON.parse(await readFile(swap.markerPath, "utf8"))).toEqual({
@@ -294,6 +402,8 @@ test("a failed rename falls back to copying the staged database and removes WAL 
 		operationId,
 		outcome: "completed",
 		path: swap.dbPath,
+		preRestoreBackup: "pre-restore.sqlite",
+		restoredSha256: expectedRestoredContentSha256(stagedBytes),
 	});
 });
 
@@ -322,6 +432,8 @@ test("a missing staged file writes the failed marker and leaves the live databas
 		operationId,
 		outcome: "failed",
 		path: swap.dbPath,
+		preRestoreBackup: "pre-restore.sqlite",
+		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 	});
 	expect((await readFile(swap.dbPath)).toString()).toBe("live-database-bytes");
 	expect((await readFile(`${swap.dbPath}-wal`)).toString()).toBe("wal-bytes");
@@ -345,10 +457,56 @@ test("a read-only live database writes the failed marker and keeps the staged co
 		operationId,
 		outcome: "failed",
 		path: swap.dbPath,
+		preRestoreBackup: "pre-restore.sqlite",
+		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 	});
 	expect((await readFile(swap.dbPath)).toString()).toBe("live-database-bytes");
 	expect(await readFile(swap.stagedPath)).toEqual(stagedBytes);
 	expect((await readFile(`${swap.dbPath}-wal`)).toString()).toBe("wal-bytes");
+});
+
+test("a restored backup starts a readable database containing the backed-up sentinel row", async () => {
+	const sentinelId = "restore-sentinel-user";
+	await db.client().insert(schema.users).values({
+		id: sentinelId,
+		name: "Restore sentinel",
+		email: "restore-sentinel@example.com",
+		emailVerified: true,
+		role: "admin",
+	});
+	const backupName = "boot-sentinel.sqlite";
+	const backupPath = join(backupsDir, backupName);
+	db.sqlite().run(`VACUUM INTO '${backupPath}'`);
+	const { tags, applied } = databaseMaintenanceRepository.getMigrationStatus();
+	await writeBackupManifest(backupPath, { migrationTags: tags.slice(0, applied) });
+	const operationId = "34343434-3434-4434-8434-343434343434";
+	const startScript = join(restoreRoot, "start.sh");
+	await Bun.write(startScript, "#!/bin/sh\nexit 0\n");
+	chmodSync(startScript, 0o755);
+	await new DatabaseRestoreService(undefined, undefined, undefined, capturingCoordinator()).restore(
+		backupName,
+		restoreRoot,
+		"reelvault.sqlite",
+		restoreRoot,
+		{ operationId, actorUserId: "admin-7" },
+	);
+
+	await runCapturedSwap();
+
+	const restoredPath = join(restoreRoot, "reelvault.sqlite");
+	const restored = new DatabaseFactory(restoredPath);
+	try {
+		restored.migrate();
+		const row = restored.sqlite.query<{ id: string }, [string]>("SELECT id FROM users WHERE id = ?").get(sentinelId);
+		expect(row).toEqual({ id: sentinelId });
+	} finally {
+		restored.shutdown();
+	}
+	expect(JSON.parse(await readFile(join(restoreRoot, RESTORE_MARKER_FILE_NAME), "utf8"))).toMatchObject({
+		fileName: backupName,
+		operationId,
+		outcome: "completed",
+	});
 });
 
 test("a restore on Windows registers the database swap with a batch helper instead of a shell helper", async () => {
@@ -379,6 +537,8 @@ test("a restore on Windows registers the database swap with a batch helper inste
 		operationId,
 		outcome: "completed",
 		path: swap.dbPath,
+		preRestoreBackup: "pre-restore.sqlite",
+		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 	});
 	expect(JSON.parse(await readFile(swap.markerPath, "utf8"))).toEqual({
 		fileName,
@@ -386,7 +546,24 @@ test("a restore on Windows registers the database swap with a batch helper inste
 		operationId,
 		outcome: "pending",
 		path: swap.dbPath,
+		preRestoreBackup: "pre-restore.sqlite",
+		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
 	});
 	expect(existsSync(swap.stagedPath)).toBe(true);
 	expect(existsSync(swap.dbPath)).toBe(false);
+});
+
+test("sweep removes a leftover restore staging copy and journal but keeps the live database", async () => {
+	const dbPath = join(restoreRoot, "reelvault.sqlite");
+	const stagedPath = `${dbPath}.restore`;
+	const journalPath = `${stagedPath}-journal`;
+	await Bun.write(dbPath, "live-database-bytes");
+	await Bun.write(stagedPath, "stale-staged-copy");
+	await Bun.write(journalPath, "stale-journal");
+
+	await sweepAbandonedRestoreFiles(restoreRoot, "reelvault.sqlite");
+
+	expect(existsSync(stagedPath)).toBe(false);
+	expect(existsSync(journalPath)).toBe(false);
+	expect(await readFile(dbPath, "utf8")).toBe("live-database-bytes");
 });

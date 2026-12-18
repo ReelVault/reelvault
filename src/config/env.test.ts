@@ -113,3 +113,15 @@ test("refuses to boot when the environment supplies a short BETTER_AUTH_SECRET",
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toContain("BETTER_AUTH_SECRET");
 });
+
+test("keeps a backup of an unparseable secrets.env before generating a new secret", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+	const original = "BETTER_AUTH_SECRET: colon-instead-of-equals\n";
+	writeFileSync(join(root, "secrets.env"), original, { mode: 0o600 });
+
+	const result = boot(root);
+
+	expect(result.exitCode).toBe(0);
+	expect(readFileSync(join(root, "secrets.env.bak"), "utf8")).toBe(original);
+});

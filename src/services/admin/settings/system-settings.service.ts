@@ -25,6 +25,7 @@ import {
 	BACKUP_TARGETS_SETTING_KEY,
 	parseBackupTargets,
 	redactSettingValue,
+	restoreRedactedBackupTargetSecrets,
 	sealBackupTargetSecrets,
 } from "@/services/admin/database/backup-targets/backup-targets.validator";
 import { enforceTwoFactorOnExistingSessions } from "@/services/auth/two-factor/two-factor-enforcement.service";
@@ -197,7 +198,12 @@ class SystemSettingsService {
 		key: K,
 		rawValue: unknown,
 	): { parsedValue: SystemSettingValue<K>; finalSerialized: string } {
-		const parsedValue = parseSettingValue(key, rawValue);
+		let effectiveValue = rawValue;
+		if (key === BACKUP_TARGETS_SETTING_KEY) {
+			const current = systemSettingsStore.get(BACKUP_TARGETS_SETTING_KEY);
+			effectiveValue = restoreRedactedBackupTargetSecrets(serializeSettingValue(rawValue), current);
+		}
+		const parsedValue = parseSettingValue(key, effectiveValue);
 
 		const serialized = SYSTEM_SETTINGS[key].serialize(parsedValue);
 

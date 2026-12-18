@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useRestoreEnvironment } from "../../../../tests/helpers/restore-environment.helper";
 import { backupManifestPath } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
-import { DatabaseRestoreService } from "./database-restore.service";
+import { DatabaseRestoreService, RESTORE_MARKER_FILE_NAME } from "./database-restore.service";
 
 useRestoreEnvironment();
 
@@ -61,14 +63,22 @@ async function restore(fileName: string): Promise<unknown> {
 }
 
 describe("DatabaseRestoreService.restore", () => {
-	test("refuses to restore while streams are active, naming how many", async () => {
+	test("refuses to restore while streams are active, naming how many, without consuming confirmation", async () => {
 		stubs.push(stubMethod(databaseBackupService, "findBackupFile", () => Promise.resolve(LOCATED_BACKUP)));
 		const service = new DatabaseRestoreService(() => 2);
+		let confirmationConsumed = false;
 
-		await expect(service.restore("nightly.sqlite", "/root", "reelvault.sqlite", "/cwd")).rejects.toMatchObject({
+		await expect(
+			service.restore("nightly.sqlite", "/root", "reelvault.sqlite", "/cwd", {
+				onValidated: () => {
+					confirmationConsumed = true;
+				},
+			}),
+		).rejects.toMatchObject({
 			code: "database.restore_blocked_active_streams",
 			params: { activeStreams: 2 },
 		});
+		expect(confirmationConsumed).toBe(false);
 	});
 
 	test("refuses a backup whose checksum no longer matches its manifest", async () => {
@@ -108,6 +118,27 @@ describe("DatabaseRestoreService.restore", () => {
 		const fileName = await validBackup();
 
 		expect(await restore(fileName)).toMatchObject({ success: true, manifestStatus: "valid", restoredFrom: fileName });
+	});
+
+	test("stages a private copy of the backup and records its hash in the swap marker", async () => {
+		const fileName = await validBackup();
+		restoreRoot = await mkdtemp(join(tmpdir(), "rv-restore-stage-"));
+		const backupPath = join(serverConfig.paths.backups, fileName);
+		const backupBytes = await readFile(backupPath);
+
+		await new DatabaseRestoreService().restore(fileName, restoreRoot, "reelvault.sqlite", process.cwd(), {
+			operationId: "99999999-9999-4999-8999-999999999999",
+		});
+
+		const stagedPath = join(restoreRoot, "reelvault.sqlite.restore");
+		expect(((await stat(stagedPath)).mode & 0o777).toString(8)).toBe("600");
+		const marker = JSON.parse(await readFile(join(restoreRoot, RESTORE_MARKER_FILE_NAME), "utf8")) as { restoredSha256: string };
+		const normalized = Buffer.from(backupBytes);
+		normalized[18] = 0;
+		normalized[19] = 0;
+		normalized.fill(0, 24, 28);
+		normalized.fill(0, 92, 96);
+		expect(marker.restoredSha256).toBe(createHash("sha256").update(normalized).digest("hex"));
 	});
 
 	test("an abort while staging leaves the live database untouched and removes the staged copy", async () => {

@@ -9,9 +9,9 @@
  *                                      catalog_media_stats),
  *                                      verification of existing backup manifests and a check that
  *                                      the schema is not newer than this build
- *   bun run db:vacuum                  rewrite the file to reclaim space, then PRAGMA optimize
+ *   bun run db:vacuum                  snapshot the file first, rewrite it to reclaim space, then PRAGMA optimize
  *   bun run db:backup [target.sqlite]  integrity check, then a consistent snapshot
- *                                      (default: <backups dir>/manual-<timestamp>.sqlite)
+ *                                      (default: <backups dir>/reelvault_backup_manual-<timestamp>.sqlite)
  *
  * Both migrate and check refuse a database whose applied migration tags are unknown to this build;
  * neither downgrades or otherwise rewrites such a schema.
@@ -34,6 +34,8 @@ import { findDefaultVideoHeightDrift } from "@/repositories/media/media-files/de
 import { findMediaStatsDrift } from "@/repositories/media/media-stats.repository";
 import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { quickCheckProblems } from "./database-integrity.script";
 
 const [command, target] = process.argv.slice(2);
@@ -167,18 +169,31 @@ try {
 			await assertBackupManifests();
 			console.log("Database integrity check passed.");
 			break;
-		case "vacuum":
+		case "vacuum": {
 			assertHealthy();
+			const timestamp = new Date().toISOString().replaceAll(":", "-");
+			const snapshotPath = join(serverConfig.paths.backups, `reelvault_backup_pre-vacuum-${timestamp}.sqlite`);
+			await mkdir(dirname(snapshotPath), { recursive: true });
+			restrictToOwnerSync(dirname(snapshotPath), "directory");
+			// awaits: sequential — the snapshot must be complete before VACUUM rewrites the live file
+			await databaseFactory.backup(snapshotPath);
+			restrictToOwnerSync(snapshotPath);
+			await writeBackupManifest(snapshotPath);
+			console.log(`Pre-vacuum backup: ${snapshotPath}`);
 			databaseFactory.sqlite.run("VACUUM");
 			databaseFactory.sqlite.run("PRAGMA optimize");
 			console.log("Database vacuumed.");
 			break;
+		}
 		case "backup": {
 			assertHealthy();
-			const destination = target ?? join(serverConfig.paths.backups, `manual-${new Date().toISOString().replaceAll(":", "-")}.sqlite`);
+			const destination =
+				target ?? join(serverConfig.paths.backups, `reelvault_backup_manual-${new Date().toISOString().replaceAll(":", "-")}.sqlite`);
 			await mkdir(dirname(destination), { recursive: true });
+			restrictToOwnerSync(dirname(destination), "directory");
 			// awaits: sequential — the manifest describes the completed snapshot
 			await databaseFactory.backup(destination);
+			restrictToOwnerSync(destination);
 			await writeBackupManifest(destination);
 			console.log(`Backup written to ${destination}`);
 			break;
@@ -189,6 +204,9 @@ try {
 	}
 } catch (error) {
 	console.error(error instanceof Error ? error.message : String(error));
+	if (error instanceof DomainError && error.code === "database.schema_newer") {
+		console.error("The database was migrated by a newer server build. Run that version, or restore a backup from the backups folder.");
+	}
 	process.exitCode = 1;
 } finally {
 	databaseFactory.shutdown();

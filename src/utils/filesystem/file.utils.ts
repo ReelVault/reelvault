@@ -343,6 +343,11 @@ async function syncFile(path: string): Promise<void> {
 	}
 }
 
+/** fsyncs a complete file so its bytes survive a power loss before a swap exposes them. */
+export async function fsyncFile(path: string): Promise<void> {
+	await syncFile(path);
+}
+
 /**
  * fsyncs the directory holding `path` so a completed rename itself survives a
  * power loss. Platforms/filesystems that cannot fsync a directory are logged

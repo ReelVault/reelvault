@@ -300,7 +300,6 @@ describe("DatabaseRestoreService.preview hashing and free space", () => {
 				sizeBytes: manifest.sizeBytes,
 				migrationTags: manifest.migrationTags,
 				manifestStatus: "valid",
-				force: false,
 				pathRemap: MAPPING,
 			}),
 		);
@@ -327,7 +326,6 @@ describe("DatabaseRestoreService.preview hashing and free space", () => {
 				sizeBytes: bytes.length,
 				migrationTags: tags.slice(0, applied),
 				manifestStatus: "legacy",
-				force: false,
 				pathRemap: [],
 			}),
 		);

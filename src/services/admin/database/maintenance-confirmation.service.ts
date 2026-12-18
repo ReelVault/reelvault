@@ -82,11 +82,13 @@ function findConfirmation(input: VerifyConfirmationInput): { key: string; entry:
 }
 
 /** Read-only check used before any planning/side effect; the token is still valid afterwards. */
-export function verifyConfirmation(input: VerifyConfirmationInput): void {
-	findConfirmation(input);
+export function verifyConfirmation(input: VerifyConfirmationInput): { operationId: string } {
+	const { entry } = findConfirmation(input);
+
+	return { operationId: entry.operationId };
 }
 
-/** Single-use consumption immediately before the first write/spawn. */
+/** Single-use consumption after validation and immediately before the first write/spawn; refuses a stale or spent token. */
 export function consumeConfirmation(input: VerifyConfirmationInput): string {
 	const { key, entry } = findConfirmation(input);
 	confirmations.delete(key);

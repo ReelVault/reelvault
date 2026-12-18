@@ -151,6 +151,12 @@
 
 ### Fixes
 
+- **Backups stay complete and verified** — a failed snapshot no longer leaves a partial file that retention counts, backups check free space first, backups and uploads run one at a time, retention keeps the newest verified copy and never deletes the backup a restore is using, and uploaded backups are owner-only with a manifest. Backup verification gets more time for large files instead of deleting a healthy copy on a fixed one-minute timeout, and pre-migration snapshots are checked with SQLite before they are used.
+- **Database restores verify their staging and recover cleanly** — the staged copy is owner-only, fsynced and checked against the manifest before the swap, the copy fallback swaps through a temp file instead of overwriting the live database, a pending swap marker is resolved against the restored file's hash at boot, and leftover staging files are swept. Confirmation is consumed atomically after the restore guards pass and before staging, so a stream-blocked attempt can retry while a replay or expiry cannot race the restart; restore results are logged outside the restored database.
+- **Server rollback refuses an incompatible database** — a rollback to a server version that does not know the live database's migration tags is refused with `database.schema_newer` instead of leaving the server in a restart loop; doctor explains how to recover.
+- **Importing settings keeps stored backup secrets** — importing an exported settings document no longer replaces an S3 backup target's secret with the redaction marker.
+- **Malformed secrets files are preserved** — when a secret cannot be read and must be regenerated, the original file is kept as `secrets.env.bak`.
+- **CLI database backup and vacuum are safer** — `db:backup` writes owner-only backups under the standard backup name pattern, and `db:vacuum` snapshots the database before rewriting it.
 - **Large deduplicated enqueues complete** — batches above a thousand pairs no longer stop with an expression-depth error.
 - **Library filesystem paths are administrator-only** — `GET /libraries`, `GET /libraries/:id` and the 1.6 compatibility reads omit library paths and path health for non-administrators, including every sibling in a `siblings=true` answer; administrators keep the existing `paths` and `health` includes.
 - **Media-file library relations carry only public library fields** — a media file's nested library relation no longer carries administrator configuration such as scan, storage or provider policy, so those fields cannot leak through an include.

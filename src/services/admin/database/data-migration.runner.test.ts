@@ -122,6 +122,7 @@ function stubBackupToWriteFile(): void {
 		stubMethod(databaseFactory, "backup", async (path: string) => {
 			await Bun.write(path, "pre-data-migration-backup");
 		}),
+		stubMethod(databaseFactory, "verifyBackup", () => Promise.resolve(true)),
 	);
 }
 

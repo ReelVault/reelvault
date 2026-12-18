@@ -139,6 +139,22 @@ test("a sealed S3 secret is not stored in clear and still opens to the original 
 	expect(parseBackupTargets(sealBackupTargetSecrets(sealed))[0]).toMatchObject({ secretAccessKey: "super-secret-key" });
 });
 
+test("rejects the redaction marker as an S3 secret instead of sealing it literally", () => {
+	const redacted = JSON.stringify([
+		{
+			id: "offsite-s3",
+			type: "s3",
+			endpoint: "https://s3.example.com",
+			bucket: "reelvault",
+			region: "eu-central-1",
+			accessKeyId: "public-key",
+			secretAccessKey: "***",
+		},
+	]);
+
+	expect(failureCode(() => sealBackupTargetSecrets(redacted))).toBe("backup.target_invalid");
+});
+
 test("refuses to re-seal a secret sealed under another master secret instead of destroying it", () => {
 	const foreignCiphertext = encryptSecret("super-secret-key", "a-different-master-secret");
 	const stored = JSON.stringify([

@@ -6,9 +6,11 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { statWithTimeout as actualStatWithTimeout } from "@/utils/filesystem/file.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -542,6 +544,189 @@ describe("DatabaseBackupService latest backup summary selection", () => {
 		} finally {
 			await rm(backupPath, { force: true });
 			await rm(backupManifestPath(backupPath), { force: true });
+		}
+	});
+});
+
+describe("DatabaseBackupService partial backups and rotation", () => {
+	it("removes a partial backup file and its journal when VACUUM INTO fails", async () => {
+		const backupsDir = serverConfig.paths.backups;
+		await mkdir(backupsDir, { recursive: true });
+		const partialPath = join(backupsDir, "reelvault_backup_2026-01-01_12-00-00-000.sqlite");
+		const journalPath = `${partialPath}-journal`;
+		const stub = stubMethod(databaseMaintenanceRepository, "backup", async (targetPath: string) => {
+			await writeFile(targetPath, "partial bytes");
+			await writeFile(`${targetPath}-journal`, "journal bytes");
+			throw Object.assign(new Error("disk full"), { code: "database.backup_failed" });
+		});
+
+		try {
+			await expect(databaseBackupService.createBackup()).rejects.toBeDefined();
+			expect(existsSync(partialPath)).toBe(false);
+			expect(existsSync(journalPath)).toBe(false);
+		} finally {
+			stub.restore();
+			await rm(partialPath, { force: true });
+			await rm(journalPath, { force: true });
+		}
+	});
+
+	it("does not count a manifestless partial snapshot toward retention and keeps the verified backups", async () => {
+		systemSettingsStore.setRuntimeValue("system.database.backupRetentionCount", 2);
+		const backupsDir = serverConfig.paths.backups;
+		const first = await databaseBackupService.createBackup();
+		const second = await databaseBackupService.createBackup();
+		const partialPath = join(backupsDir, "reelvault_backup_partial_probe.sqlite");
+		await writeFile(partialPath, "partial snapshot");
+		const future = new Date(Date.now() + 60_000);
+		await utimes(partialPath, future, future);
+		let third: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
+
+		try {
+			third = await databaseBackupService.createBackup();
+
+			expect(existsSync(partialPath)).toBe(true);
+			expect(existsSync(join(backupsDir, third.fileName))).toBe(true);
+			expect(existsSync(join(backupsDir, second.fileName))).toBe(true);
+			expect(existsSync(join(backupsDir, first.fileName))).toBe(false);
+		} finally {
+			await rm(partialPath, { force: true });
+			for (const backup of [first, second, third]) {
+				if (backup) await databaseBackupService.deleteBackup(backup.fileName);
+			}
+		}
+	});
+
+	it("serializes concurrent backup requests so two VACUUM INTO runs never overlap", async () => {
+		let active = 0;
+		let maxActive = 0;
+		const backupStub = stubMethod(databaseMaintenanceRepository, "backup", async (targetPath: string) => {
+			active++;
+			maxActive = Math.max(maxActive, active);
+			await Bun.sleep(20);
+			await writeFile(targetPath, "sqlite-stream-bytes");
+			active--;
+		});
+		const verifyStub = stubMethod(databaseMaintenanceRepository, "verifyBackupFile", () => Promise.resolve(true));
+		let first: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
+		let second: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
+
+		try {
+			[first, second] = await Promise.all([databaseBackupService.createBackup(), databaseBackupService.createBackup()]);
+
+			expect(maxActive).toBe(1);
+			expect(first.fileName).not.toBe(second.fileName);
+		} finally {
+			backupStub.restore();
+			verifyStub.restore();
+			for (const backup of [first, second]) {
+				if (backup) await databaseBackupService.deleteBackup(backup.fileName);
+			}
+		}
+	});
+});
+
+describe("DatabaseBackupService upload serialization and restore protection", () => {
+	afterEach(() => {
+		systemSettingsStore.deleteRuntimeValues(["system.database.backupRetentionCount", "system.database.backupUploadEnabled"]);
+	});
+
+	it("an upload waits for an in-progress backup before it runs", async () => {
+		systemSettingsStore.setRuntimeValue("system.database.backupUploadEnabled", true);
+		const backupsDir = serverConfig.paths.backups;
+		await mkdir(backupsDir, { recursive: true });
+		let releaseBackup: (() => void) | undefined;
+		const gate = new Promise<void>((resolve) => {
+			releaseBackup = resolve;
+		});
+		let markEntered: (() => void) | undefined;
+		const entered = new Promise<void>((resolve) => {
+			markEntered = resolve;
+		});
+		const backupStub = stubMethod(databaseMaintenanceRepository, "backup", async (targetPath: string) => {
+			markEntered?.();
+			await gate;
+			await writeFile(targetPath, "sqlite-stream-bytes");
+		});
+		const verifyStub = stubMethod(databaseMaintenanceRepository, "verifyBackupFile", () => Promise.resolve(true));
+		const uploadPath = join(backupsDir, "upload-source.sqlite");
+		const uploadDb = new Database(uploadPath);
+		uploadDb.run("CREATE TABLE __drizzle_migrations (id INTEGER)");
+		uploadDb.close();
+		const upload = new File([await Bun.file(uploadPath).arrayBuffer()], "server.sqlite");
+		let created: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
+		let uploaded: Awaited<ReturnType<typeof databaseBackupService.uploadBackup>> | undefined;
+		let uploadResolved = false;
+
+		try {
+			const backupPromise = databaseBackupService.createBackup();
+			await entered;
+			const uploadPromise = databaseBackupService.uploadBackup(upload).then((backup) => {
+				uploadResolved = true;
+
+				return backup;
+			});
+			await Bun.sleep(20);
+			expect(uploadResolved).toBe(false);
+
+			releaseBackup?.();
+			[created, uploaded] = await Promise.all([backupPromise, uploadPromise]);
+			expect(created.fileName).not.toBe(uploaded.fileName);
+		} finally {
+			releaseBackup?.();
+			backupStub.restore();
+			verifyStub.restore();
+			await rm(uploadPath, { force: true });
+			for (const backup of [created, uploaded]) {
+				if (backup) await databaseBackupService.deleteBackup(backup.fileName);
+			}
+		}
+	});
+
+	it("upload-triggered rotation keeps the restore source and pre-restore backup protected", async () => {
+		systemSettingsStore.setRuntimeValue("system.database.backupRetentionCount", 1);
+		systemSettingsStore.setRuntimeValue("system.database.backupUploadEnabled", true);
+		const backupsDir = serverConfig.paths.backups;
+		const source = await databaseBackupService.createBackup();
+		const preRestore = await databaseBackupService.createBackup({ protectedFileNames: [source.fileName] });
+		databaseBackupService.protectBackupFiles([source.fileName, preRestore.fileName]);
+		const uploadPath = join(backupsDir, "upload-source.sqlite");
+		const uploadDb = new Database(uploadPath);
+		uploadDb.run("CREATE TABLE __drizzle_migrations (id INTEGER)");
+		uploadDb.close();
+		const upload = new File([await Bun.file(uploadPath).arrayBuffer()], "server.sqlite");
+		let uploaded: Awaited<ReturnType<typeof databaseBackupService.uploadBackup>> | undefined;
+
+		try {
+			uploaded = await databaseBackupService.uploadBackup(upload);
+
+			expect(existsSync(join(backupsDir, source.fileName))).toBe(true);
+			expect(existsSync(join(backupsDir, preRestore.fileName))).toBe(true);
+			expect(existsSync(join(backupsDir, uploaded.fileName))).toBe(true);
+		} finally {
+			systemSettingsStore.setRuntimeValue("system.database.backupUploadEnabled", false);
+			await rm(uploadPath, { force: true });
+			for (const backup of [source, preRestore, uploaded]) {
+				if (backup) await databaseBackupService.deleteBackup(backup.fileName);
+			}
+		}
+	});
+
+	it("keeps the backup a restore is about to use when rotation runs for the pre-restore backup", async () => {
+		systemSettingsStore.setRuntimeValue("system.database.backupRetentionCount", 1);
+		const backupsDir = serverConfig.paths.backups;
+		const source = await databaseBackupService.createBackup();
+		let preRestore: Awaited<ReturnType<typeof databaseBackupService.createBackup>> | undefined;
+
+		try {
+			preRestore = await databaseBackupService.createBackup({ protectedFileNames: [source.fileName] });
+
+			expect(existsSync(join(backupsDir, source.fileName))).toBe(true);
+			expect(existsSync(join(backupsDir, preRestore.fileName))).toBe(true);
+		} finally {
+			for (const backup of [source, preRestore]) {
+				if (backup) await databaseBackupService.deleteBackup(backup.fileName);
+			}
 		}
 	});
 });

@@ -21,7 +21,12 @@ import { recommendationCensusStore } from "@/repositories/users/discover/recomme
 import { profilePoliciesService } from "@/services/admin/access/profile-policies.service";
 import { adminFailureNotificationService } from "@/services/admin/dashboard/admin-failure-notification.service";
 import { runDataMigrations } from "@/services/admin/database/data-migration.runner";
-import { consumeRestoreMarker } from "@/services/admin/database/database-restore.service";
+import {
+	type RestoreMarkerNotice,
+	readRestoreMarker,
+	recordRestoreMarkerAudit,
+	sweepAbandonedRestoreFiles,
+} from "@/services/admin/database/database-restore.service";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
@@ -151,15 +156,42 @@ async function buildMetadataStatsIfMissing(): Promise<void> {
  * that holds the SQLite file. Every other data directory follows `paths.*`,
  * whose stored value is readable only after the settings have loaded.
  */
-async function prepareDatabaseStorage(): Promise<void> {
+async function prepareDatabaseStorage(): Promise<RestoreMarkerNotice | null> {
 	logger.info("Checking database directory...");
+	// awaits: sequential — the data directory exists before the restore marker and staging sweep are read
 	await ensureDatabaseDirectory();
+	// Read the restore marker before any migration touches the restored database: a
+	// broken restore must name its pre-restore backup instead of disappearing in the
+	// generic migration failure. Without a marker, a leftover staging copy is garbage.
+	const restoreMarker = await readRestoreMarker(env.ROOT_DIR);
+	if (restoreMarker) {
+		logger.info("Previous database restore marker observed", {
+			restoredFrom: restoreMarker.fileName,
+			outcome: restoreMarker.outcome,
+			preRestoreBackup: restoreMarker.preRestoreBackup,
+		});
+	} else {
+		await sweepAbandonedRestoreFiles(env.ROOT_DIR, env.DB_FILE_NAME);
+	}
 
 	// Apply pending schema migrations before any repository touches the DB. The
 	// pre-migration snapshot reads its own stored `paths.backups` override.
 	logger.info("Applying database migrations...");
-	const { applied, backupPath } = await migrateWithBackup();
-	logger.info("Database migrations applied", { appliedMigrations: applied, preMigrationBackup: backupPath });
+	try {
+		const { applied, backupPath } = await migrateWithBackup();
+		logger.info("Database migrations applied", { appliedMigrations: applied, preMigrationBackup: backupPath });
+	} catch (error) {
+		if (restoreMarker) {
+			logger.error("Database failed to start after a restore; restore the pre-restore backup if needed", {
+				restoredFrom: restoreMarker.fileName,
+				preRestoreBackup: restoreMarker.preRestoreBackup,
+				error,
+			});
+		}
+		throw error;
+	}
+
+	return restoreMarker;
 }
 
 /** Creates and wipes the data directories from the effective settings. Runs after `loadRuntimeSettings`. */
@@ -171,16 +203,16 @@ async function prepareRuntimeStorage(): Promise<void> {
 }
 
 /** Seeds the state the first request reads, once the schema and settings are ready. */
-async function prepareDatabaseState(): Promise<void> {
-	// A detached helper swaps the database after the old process exits, so its terminal
-	// progress and audit entry can only be written against the restored database here.
-	// awaits: sequential — the restore audit is written before the data migrations and backfills touch the restored database
-	await consumeRestoreMarker(env.ROOT_DIR);
+async function prepareDatabaseState(restoreMarker: RestoreMarkerNotice | null): Promise<void> {
+	// A detached helper swaps the database after the old process exits, so the audit
+	// entry for the marker read before migrations can only be written here, now that
+	// the restored schema is ready.
+	if (restoreMarker) recordRestoreMarkerAudit(restoreMarker);
 
 	// Copy-only data migrations move old rows into new tables before any
 	// backfill or service reads them; completed steps skip via their marker.
+	// awaits: sequential — data migrations, backfills and statistics seeding must run in this order
 	await runDataMigrations();
-
 	// Fill the denormalized fields for databases that predate their columns, so
 	// catalog lists and the recently-added rank never miss a title. Steady-state
 	// boots skip the probes once the completion marker matches this version.
@@ -371,7 +403,7 @@ async function setupServer(): Promise<void> {
 		// awaits: sequential — each step needs the state the one before it sets up,
 		// except the capability probe below, which needs only the loaded settings
 		// and is awaited in checkDependencies.
-		await prepareDatabaseStorage();
+		const restoreMarker = await prepareDatabaseStorage();
 		await loadRuntimeSettings();
 		// Probing needs only initialized settings (ffmpeg.path and hwaccel resolve
 		// through the settings store), so start it here and overlap it with
@@ -386,7 +418,7 @@ async function setupServer(): Promise<void> {
 		// awaits: sequential — storage cleanup and database state prepare what
 		// checkDependencies reads; the probe started above overlaps both.
 		await prepareRuntimeStorage();
-		await prepareDatabaseState();
+		await prepareDatabaseState(restoreMarker);
 		await checkDependencies(ffmpegProbe);
 		registerRuntimeProviders();
 		await startServices();

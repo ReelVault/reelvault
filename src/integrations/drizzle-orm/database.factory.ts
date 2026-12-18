@@ -170,8 +170,8 @@ export class DatabaseFactory {
 	}
 
 	/** Checks an uploaded backup out of process; see `DatabaseMaintenance.verifyBackup`. */
-	async verifyBackup(path: string): Promise<boolean> {
-		return await this.maintenance.verifyBackup(path);
+	async verifyBackup(path: string, options: { requireMigrationsJournal?: boolean } = {}): Promise<boolean> {
+		return await this.maintenance.verifyBackup(path, options);
 	}
 
 	/** Reapply the database-size-aware mmap to both connections after the file grows or is replaced. */

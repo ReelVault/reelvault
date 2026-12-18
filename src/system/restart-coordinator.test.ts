@@ -201,7 +201,10 @@ test("a restore on Windows writes a batch helper that swaps the database and cop
 	expect(lines).toContain(`set "TARGET_0=${layout.targetPath}"`);
 	expect(lines).toContain('tasklist /FI "PID eq 4242" 2>NUL | find "4242" >NUL');
 	expect(lines).toContain('move /y "%STAGED_0%" "%TARGET_0%" >NUL 2>&1');
-	expect(lines).toContain('copy /y "%STAGED_0%" "%TARGET_0%" >NUL');
+	expect(lines).toContain('copy /y "%STAGED_0%" "%TARGET_0%.restore-copy" >NUL');
+	expect(lines).toContain('move /y "%TARGET_0%.restore-copy" "%TARGET_0%" >NUL 2>&1');
+	expect(lines).toContain('if exist "%TARGET_0%-wal" goto db_swap_fail_0');
+	expect(lines).toContain('if exist "%TARGET_0%-shm" goto db_swap_fail_0');
 	expect(lines).toContain('copy /y "%COMPLETED_FILE%" "%MARKER%" >NUL');
 	expect(lines).toContain('copy /y "%FAILED_FILE%" "%MARKER%" >NUL');
 	expect(lines).toContain(String.raw`start "" "%LAUNCH_DIR%\start.bat"`);

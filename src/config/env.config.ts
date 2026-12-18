@@ -1,6 +1,19 @@
 // blocks: ok-file — reads and writes the small env file once, while the config loads
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import {
+	chmodSync,
+	closeSync,
+	copyFileSync,
+	existsSync,
+	fchmodSync,
+	fsyncSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { type SchemaOptions, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
@@ -153,6 +166,14 @@ function bootstrapPersistedSecrets(): void {
 
 	if (Object.keys(generated).length > 0) {
 		mkdirSync(rootDir, { recursive: true });
+		// A line the parser could not read (e.g. a colon instead of `=`) is about to be
+		// replaced by a generated value; keep the original file beside it for recovery.
+		if (existsSync(secretsPath)) {
+			const backupPath = `${secretsPath}.bak`;
+			copyFileSync(secretsPath, backupPath);
+			chmodSync(backupPath, 0o600);
+			console.warn(`The existing ${secretsPath} did not provide every secret; kept a copy at ${backupPath}`);
+		}
 		writeSecretsFile(secretsPath, { ...fromFile, ...effective });
 		console.warn(`Generated ${Object.keys(generated).join(", ")} and persisted to ${secretsPath}`);
 	}

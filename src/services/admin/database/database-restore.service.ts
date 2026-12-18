@@ -9,11 +9,11 @@ import { type RestartCoordinator, restartCoordinator as sharedRestartCoordinator
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { withTimeout } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { statfsWithTimeout, writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { deleteFile, fsyncFile, restrictToOwnerSync, statfsWithTimeout, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
-import { hashBackupFile } from "./backup-file-hash.utils";
+import { hashBackupFile, hashSqliteContentFile } from "./backup-file-hash.utils";
 import type { BackupManifestInspection } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
 import { databaseMaintenanceService } from "./database-maintenance.service";
@@ -32,6 +32,8 @@ export interface RestoreOptions {
 	/** Confirmation operation, used to label progress frames and the boot marker. */
 	operationId?: string | undefined;
 	actorUserId?: string | undefined;
+	/** Called after all guards pass, immediately before the first staged write; consumes the caller's confirmation. */
+	onValidated?: (() => void) | undefined;
 }
 
 /** Written before the detached swap: the restarted server reads it and reports the outcome. */
@@ -44,12 +46,29 @@ export interface RestoreMarker {
 	outcome: "pending" | "completed" | "failed";
 	/** Database file the detached helper swaps, recorded with the marker that describes it. */
 	path: string;
+	/** Safety copy taken before the swap, so a failed start can point back to it. */
+	preRestoreBackup?: string | undefined;
+	/** SHA-256 of the staged database the swap was meant to install; resolves a pending marker at boot. */
+	restoredSha256?: string | undefined;
+}
+
+/** Marker facts consumed at boot, after a pending swap is resolved against the live file. */
+export interface RestoreMarkerNotice {
+	fileName: string;
+	actorUserId: string;
+	operationId: string;
+	outcome: "completed" | "failed";
+	preRestoreBackup: string | null;
 }
 
 const markerLogger = createLogger("DatabaseRestoreMarker");
 
 function restoreMarkerPath(rootDir: string): string {
 	return join(rootDir, RESTORE_MARKER_FILE_NAME);
+}
+
+function isOptionalNonEmptyString(value: unknown): value is string | undefined {
+	return value === undefined || isNonEmptyString(value);
 }
 
 function isRestoreMarker(value: unknown): value is RestoreMarker {
@@ -59,7 +78,9 @@ function isRestoreMarker(value: unknown): value is RestoreMarker {
 		isNonEmptyString(value.actorUserId) &&
 		isNonEmptyString(value.operationId) &&
 		(value.outcome === "pending" || value.outcome === "completed" || value.outcome === "failed") &&
-		isNonEmptyString(value.path)
+		isNonEmptyString(value.path) &&
+		isOptionalNonEmptyString(value.preRestoreBackup) &&
+		isOptionalNonEmptyString(value.restoredSha256)
 	);
 }
 
@@ -69,11 +90,26 @@ function reportProgress(operationId: string | undefined, stage: string): void {
 	publishMaintenanceProgress({ operationId, action: "database-restore", stage });
 }
 
+async function liveDatabaseMatches(markerPath: string, expectedSha256: string): Promise<boolean> {
+	if (!(isNonEmptyString(markerPath) && isNonEmptyString(expectedSha256))) return false;
+	try {
+		// The marker hash was taken from the staged snapshot before the swap; boot's
+		// DatabaseFactory already switched the restored file to WAL, rewriting only
+		// SQLite's header counters, so compare with those header fields normalized.
+		const { sha256 } = await hashSqliteContentFile(markerPath);
+
+		return sha256 === expectedSha256;
+	} catch {
+		return false;
+	}
+}
+
 /**
- * Reads and removes the swap marker left by a previous process. The terminal frame and
- * the audit entry are written here: the old process is already gone when the swap ends.
+ * Reads and removes the swap marker left by a previous process, resolves a marker that
+ * died between the swap and its verdict against the live file, and publishes the terminal
+ * frame. The audit entry is recorded separately, once the database is ready to accept it.
  */
-export async function consumeRestoreMarker(rootDir: string, timeoutMs: number = FS_STAT_TIMEOUT_MS): Promise<void> {
+export async function readRestoreMarker(rootDir: string, timeoutMs: number = FS_STAT_TIMEOUT_MS): Promise<RestoreMarkerNotice | null> {
 	const markerPath = restoreMarkerPath(rootDir);
 	const file = Bun.file(markerPath);
 	// One deadline for the whole read-and-remove: the marker is swap telemetry,
@@ -98,20 +134,35 @@ export async function consumeRestoreMarker(rootDir: string, timeoutMs: number = 
 			timeoutMs,
 			`read restore marker ${markerPath}`,
 		);
-		if (!consumed.present) return;
+		if (!consumed.present) return null;
 		parsed = consumed.parsed;
 	} catch (error) {
 		markerLogger.warn("Could not read the database restore marker; continuing boot", { error });
 
-		return;
+		return null;
 	}
 
 	if (!isRestoreMarker(parsed)) {
 		markerLogger.warn("Ignoring an unreadable database restore marker");
-		return;
+		return null;
 	}
 
-	const failed = parsed.outcome !== "completed";
+	let outcome: "completed" | "failed";
+	if (parsed.outcome === "pending") {
+		let restored = false;
+		if (parsed.restoredSha256) restored = await liveDatabaseMatches(parsed.path, parsed.restoredSha256);
+		outcome = restored ? "completed" : "failed";
+	} else {
+		outcome = parsed.outcome;
+	}
+
+	const failed = outcome !== "completed";
+	markerLogger.info("Database restore marker consumed", {
+		fileName: parsed.fileName,
+		outcome,
+		preRestoreBackup: parsed.preRestoreBackup ?? null,
+		operationId: parsed.operationId,
+	});
 	publishMaintenanceProgress({
 		operationId: parsed.operationId,
 		action: "database-restore",
@@ -120,16 +171,51 @@ export async function consumeRestoreMarker(rootDir: string, timeoutMs: number = 
 		failed,
 		message: `Restore from ${parsed.fileName} ${failed ? "failed" : "completed"}`,
 	});
+
+	return {
+		fileName: parsed.fileName,
+		actorUserId: parsed.actorUserId,
+		operationId: parsed.operationId,
+		outcome,
+		preRestoreBackup: parsed.preRestoreBackup ?? null,
+	};
+}
+
+/** Records the boot audit entry for a consumed restore marker against the restored database. */
+export function recordRestoreMarkerAudit(notice: RestoreMarkerNotice): void {
 	recordAuditSafe(
 		{
 			action: "update",
 			resourceType: "database_restore",
-			resourceId: parsed.fileName,
-			after: { outcome: parsed.outcome, operationId: parsed.operationId },
-			context: { actorUserId: parsed.actorUserId },
+			resourceId: notice.fileName,
+			after: { outcome: notice.outcome, operationId: notice.operationId },
+			context: { actorUserId: notice.actorUserId },
 		},
 		markerLogger,
 	);
+}
+
+/**
+ * Reads and removes the swap marker left by a previous process. The terminal frame and
+ * the audit entry are written here: the old process is already gone when the swap ends.
+ */
+export async function consumeRestoreMarker(rootDir: string, timeoutMs: number = FS_STAT_TIMEOUT_MS): Promise<void> {
+	const notice = await readRestoreMarker(rootDir, timeoutMs);
+	if (notice) recordRestoreMarkerAudit(notice);
+}
+
+/**
+ * Removes restore staging files an interrupted restore left in the data folder: a full
+ * database copy (secrets included) plus its remap journal. Safe only when no marker exists
+ * for a swap that may still be pending.
+ */
+export async function sweepAbandonedRestoreFiles(rootDir: string, dbFileName: string): Promise<void> {
+	const dbPath = join(rootDir, dbFileName);
+	const candidates = [`${dbPath}.restore`, `${dbPath}.restore-journal`, `${dbPath}.restore-wal`, `${dbPath}.restore-shm`];
+	for (const path of candidates) {
+		const deleted = await deleteFile(path);
+		if (deleted) markerLogger.info("Removed abandoned restore staging file", { filePath: path });
+	}
 }
 
 export interface RestorePreview {
@@ -218,16 +304,41 @@ function toPreview(validation: RestoreValidation): RestorePreview {
 	};
 }
 
-/** The state a preview described, so a confirmation token cannot outlive a change to the backup. Fixed property order. */
-function restoreFingerprint(preview: RestorePreview, sha256: string, force: boolean): string {
+/**
+ * The state a preview described, so a confirmation token cannot outlive a change to the backup. Fixed property order.
+ * `force` is deliberately not part of the fingerprint: forcing only bypasses the active-stream guard after the admin
+ * has confirmed the same preview, and the blocked-stream retry resends the token issued for that preview.
+ */
+function restoreFingerprint(preview: RestorePreview, sha256: string): string {
 	return JSON.stringify({
 		fileName: preview.fileName,
 		sha256,
 		sizeBytes: preview.backup.sizeBytes,
 		migrationTags: preview.backup.migrationTags,
 		manifestStatus: preview.manifestStatus,
-		force,
 		pathRemap: preview.pathRemap.mappings,
+	});
+}
+
+/**
+ * Checks the staged copy after the write against the manifest (or the source bytes for a
+ * legacy backup): a truncated or bit-flipped copy must never replace the live database.
+ */
+async function verifyStagedCopy(validation: RestoreValidation, stagedPath: string): Promise<void> {
+	const staged = await hashBackupFile(stagedPath);
+	const manifestSha256 = validation.inspection.status === "valid" ? validation.inspection.manifest?.sha256 : undefined;
+	if (manifestSha256 === undefined) {
+		const source = await hashBackupFile(validation.backup.filePath);
+		if (staged.sizeBytes !== source.sizeBytes || staged.sha256 !== source.sha256) throw stagedIntegrityError(validation.backup.fileName);
+	} else if (staged.sizeBytes !== validation.backup.sizeBytes || staged.sha256 !== manifestSha256) {
+		throw stagedIntegrityError(validation.backup.fileName);
+	}
+}
+
+function stagedIntegrityError(fileName: string): DomainError {
+	return new DomainError("validation", "Staged restore copy failed its integrity check", {
+		code: "database.backup_invalid",
+		params: { fileName },
 	});
 }
 
@@ -291,7 +402,7 @@ export class DatabaseRestoreService {
 			const manifestSha256 = validation.inspection.status === "valid" ? validation.inspection.manifest?.sha256 : undefined;
 			const sha256 = manifestSha256 ?? (await hashBackupFile(validation.backup.filePath)).sha256;
 
-			return { preview, fingerprint: restoreFingerprint(preview, sha256, options.force === true) };
+			return { preview, fingerprint: restoreFingerprint(preview, sha256) };
 		});
 	}
 
@@ -302,7 +413,7 @@ export class DatabaseRestoreService {
 		cwd: string,
 		options: RestoreOptions = {},
 	): Promise<AdminDatabaseRestoreWithManifest> {
-		const { signal, operationId, actorUserId } = options;
+		const { signal, operationId, actorUserId, onValidated } = options;
 		let swapScheduled = false;
 		return await runSafely(this, "restore", async () => {
 			try {
@@ -317,28 +428,35 @@ export class DatabaseRestoreService {
 						params: validation.diskSpace,
 					});
 				}
+				// Guards passed: consume the caller's single-use confirmation here, atomically, before
+				// the first staged write or restart. A guard refusal above leaves the token valid; a
+				// concurrent or expired confirmation is refused here before any side effect.
+				onValidated?.();
+				throwIfAborted(signal);
 
 				const stagedPath = `${dbPath}.restore`;
 				reportProgress(operationId, "restore.staging");
 				await Bun.write(stagedPath, Bun.file(validation.backup.filePath));
+				restrictToOwnerSync(stagedPath);
+				let restoredSha256: string;
 				let preRestore: { fileName: string };
 				try {
+					await verifyStagedCopy(validation, stagedPath);
 					throwIfAborted(signal);
 					if (validation.pathRemap.mappings.length > 0) {
 						reportProgress(operationId, "restore.remapping");
 						const rewritten = databaseMaintenanceRepository.applyPathRemaps(stagedPath, validation.pathRemap.mappings);
 						this.logger.info("Remapped library paths in the staged restore", rewritten);
 					}
+					await fsyncFile(stagedPath);
+					restoredSha256 = (await hashSqliteContentFile(stagedPath)).sha256;
 					throwIfAborted(signal);
 					reportProgress(operationId, "restore.safety_backup");
-					preRestore = await databaseBackupService.createBackup();
+					databaseBackupService.protectBackupFiles([validation.backup.fileName]);
+					preRestore = await databaseBackupService.createBackup({ protectedFileNames: [validation.backup.fileName] });
+					databaseBackupService.protectBackupFiles([preRestore.fileName]);
 				} catch (error) {
-					await Bun.file(stagedPath)
-						.delete()
-						.catch(() => {
-							// Best-effort cleanup: the restore is abandoned either way.
-						});
-
+					await Promise.all([deleteFile(stagedPath), deleteFile(`${stagedPath}-journal`)]);
 					throw error;
 				}
 
@@ -350,6 +468,8 @@ export class DatabaseRestoreService {
 					operationId: operationId ?? "",
 					outcome: "pending",
 					path: dbPath,
+					preRestoreBackup: preRestore.fileName,
+					restoredSha256,
 				};
 				const markerPath = restoreMarkerPath(rootDir);
 				await writeFileAtomic(markerPath, `${JSON.stringify(marker)}\n`, { durable: true });

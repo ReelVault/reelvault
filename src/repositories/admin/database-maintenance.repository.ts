@@ -104,10 +104,16 @@ export const databaseMaintenanceRepository = {
 	/**
 	 * Checks an uploaded backup without touching the live database: it must open, pass SQLite's quick check and carry the
 	 * migration journal that every ReelVault database has. The scan runs in a child process, so a large backup cannot
-	 * freeze HTTP, WebSocket or playback; `false` covers every failure, as before.
+	 * freeze HTTP, WebSocket or playback; corrupt or unreadable files answer `false`, while a timeout throws
+	 * `database.integrity_check_failed`.
 	 */
-	async verifyBackupFile(path: string): Promise<boolean> {
-		return await databaseFactory.verifyBackup(path);
+	async verifyBackupFile(path: string, options: { requireMigrationsJournal?: boolean } = {}): Promise<boolean> {
+		return await databaseFactory.verifyBackup(path, options);
+	},
+
+	/** Migration tags recorded as applied in the live database. */
+	getAppliedMigrationTags(): string[] {
+		return databaseFactory.getAppliedMigrationTags();
 	},
 
 	/** Migrations recorded inside a backup, or `null` when the file cannot be opened. */

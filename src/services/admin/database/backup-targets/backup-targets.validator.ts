@@ -6,6 +6,7 @@ import { isSystemSettingKey, SYSTEM_SETTINGS } from "@/config/system-settings.de
 import type { SettingDefinition } from "@/config/system-settings.types";
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { safeParseJson } from "@/utils/text/json.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupTarget, RedactedBackupTarget } from "./backup-targets.types";
 
@@ -108,8 +109,46 @@ function openSecretForSeal(stored: string, id: string): string {
 
 function sealTargetSecret(item: unknown): unknown {
 	if (!(isRecord(item) && item.type === "s3" && typeof item.secretAccessKey === "string")) return item;
+	if (item.secretAccessKey === REDACTED_SECRET || item.secretAccessKey === REDACTED_VALUE) throw invalidTarget(targetId(item.id));
 
 	return { ...item, secretAccessKey: encryptSecret(openSecretForSeal(item.secretAccessKey, targetId(item.id)), env.BETTER_AUTH_SECRET) };
+}
+
+/**
+ * A settings export redacts S3 secrets to `***`. Importing that document back must keep the
+ * stored secret instead of sealing the marker literally, so every redacted target copies its
+ * secret from the currently stored target with the same id; an unmatched marker is refused
+ * by the seal step.
+ */
+export function restoreRedactedBackupTargetSecrets(incoming: string, current: string): string {
+	const incomingParsed = safeParseJson(incoming);
+	if (!Array.isArray(incomingParsed)) return incoming;
+	const incomingItems: unknown[] = incomingParsed;
+
+	const currentParsed = safeParseJson(current);
+	const currentById = new Map<string, Record<string, unknown>>();
+	if (Array.isArray(currentParsed)) {
+		for (const item of currentParsed) {
+			if (isRecord(item) && typeof item.id === "string") currentById.set(item.id, item);
+		}
+	}
+
+	const merged = incomingItems.map((item) => {
+		if (!(isRecord(item) && item.type === "s3" && item.secretAccessKey === REDACTED_SECRET)) return item;
+		const existing = currentById.get(String(item.id));
+		if (
+			existing?.type === "s3" &&
+			typeof existing.secretAccessKey === "string" &&
+			existing.secretAccessKey !== REDACTED_SECRET &&
+			existing.secretAccessKey !== REDACTED_VALUE
+		) {
+			return { ...item, secretAccessKey: existing.secretAccessKey };
+		}
+
+		return item;
+	});
+
+	return JSON.stringify(merged);
 }
 
 /** The document as it is written to the settings table: every S3 secret sealed, so it never lands in a backup in clear. */

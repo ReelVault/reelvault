@@ -2,11 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { assertFreeSpaceFor, assertRollbackPreconditions, assertSameApiContract } from "@/services/updates/install/preconditions.guard";
 import type { UpdateInstallState } from "@/services/updates/install/update-install.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 
 /** Only `root` is read by the free-space check; the rest of the state stays inert. */
 function installState(root: string): UpdateInstallState {
@@ -142,5 +144,44 @@ describe("assertRollbackPreconditions", () => {
 		writeFileSync(join(root, ".previous", "SERVER_VERSION"), "1.0.0");
 
 		expect(rollbackRefusalCodeOf(installState(root), "server")).toBeNull();
+	});
+
+	test("refuses a server rollback when the live database has migration tags the previous version does not know", () => {
+		const root = createRoot();
+		mkdirSync(join(root, ".previous", "server", "src", "integrations", "drizzle-orm", "migrations", "20260101000000_old_release"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(root, ".previous", "server", "src", "integrations", "drizzle-orm", "migrations", "20260101000000_old_release", "migration.sql"),
+			"",
+		);
+		writeFileSync(join(root, ".previous", "SERVER_VERSION"), "1.0.0");
+		const stub = stubMethod(databaseMaintenanceRepository, "getAppliedMigrationTags", () => [
+			"20260101000000_old_release",
+			"20260202000000_new_release",
+		]);
+		try {
+			expect(rollbackRefusalCodeOf(installState(root), "server")).toBe("database.schema_newer");
+		} finally {
+			stub.restore();
+		}
+	});
+
+	test("lets a server rollback proceed when the previous version knows every applied migration tag", () => {
+		const root = createRoot();
+		mkdirSync(join(root, ".previous", "server", "src", "integrations", "drizzle-orm", "migrations", "20260101000000_old_release"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(root, ".previous", "server", "src", "integrations", "drizzle-orm", "migrations", "20260101000000_old_release", "migration.sql"),
+			"",
+		);
+		writeFileSync(join(root, ".previous", "SERVER_VERSION"), "1.0.0");
+		const stub = stubMethod(databaseMaintenanceRepository, "getAppliedMigrationTags", () => ["20260101000000_old_release"]);
+		try {
+			expect(rollbackRefusalCodeOf(installState(root), "server")).toBeNull();
+		} finally {
+			stub.restore();
+		}
 	});
 });

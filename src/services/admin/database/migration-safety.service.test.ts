@@ -60,6 +60,22 @@ describe("pre-migration backup", () => {
 		expect(applied).toBe(knownTagCount());
 	});
 
+	test("refuses to migrate when the pre-migration snapshot fails the SQLite quick check", async () => {
+		const { factory, backupsDir } = createCase("snapshot-check-failure");
+		activeStubs.push(stubMethod(factory, "verifyBackup", () => Promise.resolve(false)));
+
+		let caught: unknown;
+		try {
+			await migrateWithBackup({ factory, backupsDir });
+		} catch (error) {
+			caught = error;
+		}
+
+		expect(caught).toMatchObject({ category: "internal", code: "database.backup_failed", params: { check: "quick_check" } });
+		expect(factory.sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(MIGRATIONS_TABLE_NAME)).toBeNull();
+		expect(sqliteFiles(backupsDir)).toEqual([]);
+	});
+
 	test("refuses to migrate when the pre-migration backup fails", async () => {
 		const { factory, backupsDir } = createCase("backup-failure");
 		activeStubs.push(

@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
+import { rm, stat, statfs } from "node:fs/promises";
+import { dirname } from "node:path";
 import { sleep } from "bun";
-import { withTimeout } from "@/utils/async/promise.utils";
+import { PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
@@ -43,10 +45,30 @@ const ANALYZE_SAMPLE_ROWS = 1_000;
  */
 const FULL_ANALYZE_TABLES = new Set(["media_files", "metadata"]);
 
-/** Hard deadline for the out-of-process SQLite consistency check. */
+/** Base deadline for the out-of-process SQLite consistency check; large files get extra time per MiB. */
 const DATABASE_CHECK_TIMEOUT_MS = 60_000;
+const DATABASE_CHECK_TIMEOUT_PER_MIB_MS = 250;
+const DATABASE_CHECK_TIMEOUT_MAX_MS = 30 * 60_000;
+
+/** A multi-GiB backup on a slow disk must not be deleted as corrupt because a fixed one-minute check expired. */
+export function databaseCheckTimeoutMs(sizeBytes: number): number {
+	const sizeMiB = Math.ceil(Math.max(0, sizeBytes) / MIB);
+
+	return Math.min(DATABASE_CHECK_TIMEOUT_MS + sizeMiB * DATABASE_CHECK_TIMEOUT_PER_MIB_MS, DATABASE_CHECK_TIMEOUT_MAX_MS);
+}
 /** `VACUUM INTO` rewrites the whole database; give a large library a generous but finite window. */
 const DATABASE_BACKUP_TIMEOUT_MS = 10 * 60_000;
+/** Headroom the target volume must have beyond the copied bytes: 10% or 16 MiB, whichever is larger. */
+const DATABASE_BACKUP_FREE_SPACE_MIN_MARGIN_BYTES = 16 * MIB;
+const DATABASE_BACKUP_FREE_SPACE_RATIO = 0.1;
+
+/** Free bytes a backup target volume needs for a database of `sourceBytes`. */
+export function minimumBackupFreeBytes(sourceBytes: number): number {
+	return (
+		sourceBytes +
+		Math.max(DATABASE_BACKUP_FREE_SPACE_MIN_MARGIN_BYTES, Math.ceil(Math.max(0, sourceBytes) * DATABASE_BACKUP_FREE_SPACE_RATIO))
+	);
+}
 
 /** FTS5's special `optimize` insert cannot be expressed through Drizzle; the names come from the fixed index list. */
 const FTS_OPTIMIZE_STATEMENTS: readonly string[] = FTS_OPTIMIZE_INDEXES.map((name) => `INSERT INTO ${name}(${name}) VALUES('optimize')`);
@@ -227,17 +249,62 @@ export class DatabaseMaintenance {
 	 */
 	async backup(targetPath: string): Promise<void> {
 		const escapedTarget = targetPath.replaceAll("'", "''");
-		const { exitCode, stderr } = await this.runChildScript([`db.run(${JSON.stringify(`VACUUM INTO '${escapedTarget}'`)});`], {
-			busyTimeoutMs: 15_000,
-			timeoutMs: DATABASE_BACKUP_TIMEOUT_MS,
-		});
-		if (exitCode !== 0) {
+		// A pre-existing target makes VACUUM INTO fail without touching it; never delete it as a partial.
+		const [existedBefore] = await Promise.all([
+			stat(targetPath).then(
+				() => true,
+				() => false,
+			),
+			this.assertBackupFreeSpace(targetPath),
+		]);
+		let result: { exitCode: number; stdout: string; stderr: string };
+		try {
+			result = await this.runChildScript([`db.run(${JSON.stringify(`VACUUM INTO '${escapedTarget}'`)});`], {
+				busyTimeoutMs: 15_000,
+				timeoutMs: DATABASE_BACKUP_TIMEOUT_MS,
+			});
+		} catch (error) {
+			if (!existedBefore) await this.removePartialBackupFile(targetPath);
+			throw error;
+		}
+		if (result.exitCode !== 0) {
+			if (!existedBefore) await this.removePartialBackupFile(targetPath);
 			// stderr stays in the message for the server log; the response carries only the code and exit status.
-			throw new DomainError("internal", `Database backup failed (exit ${exitCode}): ${stderr.trim()}`, {
+			throw new DomainError("internal", `Database backup failed (exit ${result.exitCode}): ${result.stderr.trim()}`, {
 				code: "database.backup_failed",
-				params: { exitCode },
+				params: { exitCode: result.exitCode },
 			});
 		}
+	}
+
+	/**
+	 * Refuses a snapshot the target volume cannot hold before a full read/write pass fills it.
+	 * A volume whose free space cannot be read here is left to `VACUUM INTO`'s own failure.
+	 */
+	private async assertBackupFreeSpace(targetPath: string): Promise<void> {
+		let sourceBytes: number;
+		let availableBytes: number;
+		try {
+			const [sourceStats, targetStats] = await Promise.all([stat(this.connection.path), statfs(dirname(targetPath))]);
+			sourceBytes = sourceStats.size;
+			availableBytes = targetStats.bavail * targetStats.bsize;
+		} catch {
+			return;
+		}
+		const requiredBytes = minimumBackupFreeBytes(sourceBytes);
+		if (availableBytes >= requiredBytes) return;
+
+		throw new DomainError("internal", "Not enough free disk space for the database backup", {
+			code: "database.backup_failed",
+			params: { reason: "insufficient_disk_space", requiredBytes, availableBytes },
+		});
+	}
+
+	/** A killed or failed `VACUUM INTO` can leave a partial file and its rollback journal behind. */
+	private async removePartialBackupFile(targetPath: string): Promise<void> {
+		await Promise.all([rm(targetPath, { force: true }), rm(`${targetPath}-journal`, { force: true })]).catch(() => {
+			// Best-effort cleanup: the backup already failed with the original error.
+		});
 	}
 
 	/**
@@ -280,22 +347,41 @@ export class DatabaseMaintenance {
 	/**
 	 * Checks an uploaded backup in the same child-process helper as the live
 	 * check: `quick_check` and the migration journal are both SQLite reads that
-	 * would freeze the loop for the whole scan. Any failure — corrupt file,
-	 * timeout, unreadable output — is reported as `false`, matching the old
-	 * repository contract that swallowed every open/read error.
+	 * would freeze the loop for the whole scan. A corrupt, unreadable or
+	 * incorrectly structured backup answers `false`; a verification timeout
+	 * throws `database.integrity_check_failed` so callers do not mistake a slow
+	 * but valid backup for corruption.
 	 */
-	async verifyBackup(path: string): Promise<boolean> {
+	async verifyBackup(path: string, options: { requireMigrationsJournal?: boolean } = {}): Promise<boolean> {
+		const requireMigrationsJournal = options.requireMigrationsJournal !== false;
+		const sizeBytes = await stat(path)
+			.then((stats) => stats.size)
+			.catch(() => 0);
+		const script = ['const checks = db.query("PRAGMA quick_check").all();'];
+		if (requireMigrationsJournal) {
+			script.push(
+				`const journal = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(${JSON.stringify(MIGRATIONS_TABLE_NAME)});`,
+				'console.log(JSON.stringify({ ok: checks.length === 1 && checks[0]?.quick_check === "ok" && journal !== null }));',
+			);
+		} else {
+			script.push('console.log(JSON.stringify({ ok: checks.length === 1 && checks[0]?.quick_check === "ok" }));');
+		}
 		let result: { exitCode: number; stdout: string; stderr: string };
 		try {
-			result = await this.runChildScript(
-				[
-					'const checks = db.query("PRAGMA quick_check").all();',
-					`const journal = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(${JSON.stringify(MIGRATIONS_TABLE_NAME)});`,
-					'console.log(JSON.stringify({ ok: checks.length === 1 && checks[0]?.quick_check === "ok" && journal !== null }));',
-				],
-				{ busyTimeoutMs: 5_000, timeoutMs: DATABASE_CHECK_TIMEOUT_MS, dbPath: path, readonly: true },
-			);
-		} catch {
+			result = await this.runChildScript(script, {
+				busyTimeoutMs: 5_000,
+				timeoutMs: databaseCheckTimeoutMs(sizeBytes),
+				dbPath: path,
+				readonly: true,
+			});
+		} catch (error) {
+			if (error instanceof PromiseTimeoutError) {
+				throw new DomainError("internal", "SQLite backup verification timed out", {
+					code: "database.integrity_check_failed",
+					cause: error,
+				});
+			}
+
 			return false;
 		}
 

@@ -12,6 +12,7 @@ import { MIN_BUN_VERSION } from "@/config/version.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { quickCheckProblems } from "./database-integrity.script";
 
 type Level = "ok" | "warn" | "fail";
@@ -105,6 +106,15 @@ async function checkDatabase(): Promise<Check> {
 			detail: `${serverConfig.paths.sqlite} is sound (${applied} migration(s) applied now, from ${MIGRATIONS_DIR})`,
 		};
 	} catch (error) {
+		if (error instanceof DomainError && error.code === "database.schema_newer") {
+			return {
+				name: "database",
+				level: "fail",
+				detail:
+					"database schema is newer than this server build — run the newer version, or restore a backup from the backups folder before rolling back",
+			};
+		}
+
 		return { name: "database", level: "fail", detail: error instanceof Error ? error.message : String(error) };
 	}
 }

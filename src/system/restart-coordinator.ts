@@ -197,12 +197,17 @@ function planPosixArgs(request: RestartScheduleRequest, pid: number): PosixPlan 
 	return { args: ["-c", "", "sh", String(pid), ...values], actionIndexes, markerIndexes, launchIndex };
 }
 
-/** The staged database replaces the live file by rename, falling back to a copy; sidecars go only on success. */
+/**
+ * The staged database replaces the live file by rename. When the rename fails, the
+ * fallback copies into a sibling temp file, fsyncs it and renames it over the live file,
+ * so an interrupted copy can never leave the live database half-written. Sidecars go
+ * only after the replacement succeeded.
+ */
 function posixSwapDatabaseSnippet(indexes: { staged: number; target: number } | null | undefined): string {
 	const staged = indexes?.staged ?? 0;
 	const target = indexes?.target ?? 0;
 
-	return `( [ ! -e "$${staged}" ] || [ -w "$${target}" ] ) && mv "$${staged}" "$${target}" || cp "$${staged}" "$${target}" && rm -f "$${staged}" "$${target}-wal" "$${target}-shm"`;
+	return `if [ -e "$${staged}" ] && { [ ! -e "$${target}" ] || [ -w "$${target}" ]; }; then if mv "$${staged}" "$${target}" 2>/dev/null; then rm -f "$${staged}" "$${target}-wal" "$${target}-shm"; else tmp="$${target}.restore-copy"; rm -f "$tmp"; if cp "$${staged}" "$tmp" && sync && mv "$tmp" "$${target}"; then rm -f "$${staged}" "$${target}-wal" "$${target}-shm"; else rm -f "$tmp"; false; fi; fi; else false; fi`;
 }
 
 function posixSnippet(action: PostExitAction, indexes: { staged: number; target: number } | null | undefined): string {
@@ -413,11 +418,18 @@ function windowsSwapBackApplicationDirsLines(action: SwapBackApplicationDirsActi
 function windowsSwapDatabaseLines(index: number, hasMarker: boolean): string[] {
 	const stagedVar = `STAGED_${index}`;
 	const targetVar = `TARGET_${index}`;
+	const tempVar = `%${targetVar}%.restore-copy`;
 	const lines = [
 		`move /y "%${stagedVar}%" "%${targetVar}%" >NUL 2>&1`,
 		`if not errorlevel 1 goto db_swap_ok_${index}`,
-		`copy /y "%${stagedVar}%" "%${targetVar}%" >NUL`,
-		`if not errorlevel 1 goto db_swap_ok_${index}`,
+		`if exist "${tempVar}" del "${tempVar}"`,
+		`copy /y "%${stagedVar}%" "${tempVar}" >NUL`,
+		`if errorlevel 1 goto db_swap_fail_${index}`,
+		`move /y "${tempVar}" "%${targetVar}%" >NUL 2>&1`,
+		`if errorlevel 1 goto db_swap_fail_${index}`,
+		`goto db_swap_ok_${index}`,
+		`:db_swap_fail_${index}`,
+		`if exist "${tempVar}" del "${tempVar}"`,
 	];
 	if (hasMarker) lines.push('copy /y "%FAILED_FILE%" "%MARKER%" >NUL');
 	lines.push(
@@ -425,9 +437,11 @@ function windowsSwapDatabaseLines(index: number, hasMarker: boolean): string[] {
 		`:db_swap_ok_${index}`,
 		`if exist "%${stagedVar}%" del "%${stagedVar}%"`,
 		`if exist "%${targetVar}%-wal" del "%${targetVar}%-wal"`,
+		`if exist "%${targetVar}%-wal" goto db_swap_fail_${index}`,
 		`if exist "%${targetVar}%-shm" del "%${targetVar}%-shm"`,
+		`if exist "%${targetVar}%-shm" goto db_swap_fail_${index}`,
 	);
-	if (hasMarker) lines.push('copy /y "%COMPLETED_FILE%" "%MARKER%" >NUL');
+	if (hasMarker) lines.push('copy /y "%COMPLETED_FILE%" "%MARKER%" >NUL', `if errorlevel 1 goto db_swap_fail_${index}`);
 	lines.push(`:db_swap_done_${index}`);
 
 	return lines;

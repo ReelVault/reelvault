@@ -13,7 +13,7 @@ import { resolveConfinedPath } from "@/services/admin/filesystem/admin-files.uti
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
 import { createDirectory, type DirectoryEntry, readDirectoryEntries } from "@/utils/filesystem/directory.utils";
-import { deleteFile, isRegularFile, restrictToOwnerSync, statWithTimeout } from "@/utils/filesystem/file.utils";
+import { deleteFile, fileExists, isRegularFile, restrictToOwnerSync, statWithTimeout } from "@/utils/filesystem/file.utils";
 import { resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -66,13 +66,49 @@ class DatabaseBackupService {
 	readonly logger = createLogger("DatabaseBackupService");
 
 	private heartbeat: BackupWorkerHeartbeat = { lastRunAt: null, lastSuccessAt: null, lastFailureAt: null };
+	/** Serializes backup runs: two concurrent `VACUUM INTO` children would hammer the disk and race one retention pass. */
+	private backupBusy = false;
+	private readonly backupWaiters: Array<() => void> = [];
+	/** Restore source and pre-restore backups stay out of rotation (including upload-triggered rotation) until restart. */
+	private readonly protectedRestoreFiles = new Set<string>();
 
 	/** Last run and last verified success, as observed by this process. */
 	getHeartbeat(): BackupWorkerHeartbeat {
 		return { ...this.heartbeat };
 	}
 
-	async createBackup(): Promise<AdminBackupWithManifest> {
+	private async acquireBackupTurn(): Promise<void> {
+		if (!this.backupBusy) {
+			this.backupBusy = true;
+
+			return;
+		}
+		await new Promise<void>((resolve) => {
+			this.backupWaiters.push(resolve);
+		});
+	}
+
+	private releaseBackupTurn(): void {
+		const next = this.backupWaiters.shift();
+		if (next) next();
+		else this.backupBusy = false;
+	}
+
+	/** Marks backups that rotation must not delete while this process is restoring from them. */
+	protectBackupFiles(fileNames: readonly string[]): void {
+		for (const fileName of fileNames) this.protectedRestoreFiles.add(fileName);
+	}
+
+	async createBackup(options: { protectedFileNames?: readonly string[] } = {}): Promise<AdminBackupWithManifest> {
+		await this.acquireBackupTurn();
+		try {
+			return await this.createBackupLocked(options);
+		} finally {
+			this.releaseBackupTurn();
+		}
+	}
+
+	private async createBackupLocked(options: { protectedFileNames?: readonly string[] }): Promise<AdminBackupWithManifest> {
 		return await runSafely(this, "createBackup", async () => {
 			await createDirectory(serverConfig.paths.backups);
 			restrictToOwnerSync(serverConfig.paths.backups, "directory");
@@ -83,15 +119,14 @@ class DatabaseBackupService {
 			const filePath = join(serverConfig.paths.backups, fileName);
 
 			this.logger.info("Starting SQLite database backup", { targetPath: filePath });
-			await databaseMaintenanceRepository.backup(filePath);
-			// A backup is a full copy of the database, secrets included.
-			restrictToOwnerSync(filePath);
-
 			let manifest: BackupManifest;
 			try {
+				await databaseMaintenanceRepository.backup(filePath);
+				// A backup is a full copy of the database, secrets included.
+				restrictToOwnerSync(filePath);
 				manifest = await writeBackupManifest(filePath, { createdAt: now.toISOString() });
 			} catch (error) {
-				await deleteFile(filePath);
+				await Promise.all([deleteFile(filePath), deleteFile(`${filePath}-journal`), deleteFile(backupManifestPath(filePath))]);
 				throw error;
 			}
 
@@ -108,8 +143,8 @@ class DatabaseBackupService {
 
 			this.logger.info("Database backup created successfully", { fileName, sizeBytes: manifest.sizeBytes });
 
-			// Rotate old backups
-			await this.rotateBackups();
+			// Rotate old backups, never deleting the backup a restore is about to use.
+			await this.rotateBackups(options.protectedFileNames ?? []);
 
 			this.heartbeat = { lastRunAt: now.toISOString(), lastSuccessAt: new Date().toISOString(), lastFailureAt: null };
 			adminFailureNotificationService.clearBackupAlerts();
@@ -137,7 +172,7 @@ class DatabaseBackupService {
 		const reason = quickCheckOk ? (inspection.reason ?? "invalid_manifest") : "quick_check";
 		this.heartbeat = { ...this.heartbeat, lastFailureAt: new Date().toISOString() };
 		adminFailureNotificationService.notifyBackupVerificationFailed(failure, reason, fileName);
-		await Promise.all([deleteFile(filePath), deleteFile(backupManifestPath(filePath))]);
+		await Promise.all([deleteFile(filePath), deleteFile(`${filePath}-journal`), deleteFile(backupManifestPath(filePath))]);
 
 		throw new DomainError("internal", "Database backup failed verification", {
 			code: "backup.verification_failed",
@@ -242,27 +277,48 @@ class DatabaseBackupService {
 				throw new DomainError("validation", "Uploaded file is not a SQLite database", { code: "database.backup_invalid" });
 			}
 
-			await createDirectory(serverConfig.paths.backups);
-			const stagingPath = join(serverConfig.paths.backups, `.upload-${crypto.randomUUID()}.tmp`);
+			await this.acquireBackupTurn();
 			try {
-				await Bun.write(stagingPath, upload);
-				if (!(await databaseMaintenanceRepository.verifyBackupFile(stagingPath))) {
-					throw new DomainError("validation", "Uploaded database failed the SQLite check", { code: "database.backup_invalid" });
+				await createDirectory(serverConfig.paths.backups);
+				restrictToOwnerSync(serverConfig.paths.backups, "directory");
+				const stagingPath = join(serverConfig.paths.backups, `.upload-${crypto.randomUUID()}.tmp`);
+				try {
+					await Bun.write(stagingPath, upload);
+					restrictToOwnerSync(stagingPath);
+					if (!(await databaseMaintenanceRepository.verifyBackupFile(stagingPath))) {
+						throw new DomainError("validation", "Uploaded database failed the SQLite check", { code: "database.backup_invalid" });
+					}
+
+					const now = new Date();
+					const fileName = `reelvault_backup_upload_${backupTimestamp(now)}.sqlite`;
+					const filePath = join(serverConfig.paths.backups, fileName);
+					await rename(stagingPath, filePath);
+					restrictToOwnerSync(filePath);
+					// An upload may come from another server version: describe its own schema tags, not this server's.
+					const migrationTags = databaseMaintenanceRepository.getBackupMigrationTags(filePath) ?? [];
+					let manifest: BackupManifest;
+					try {
+						manifest = await writeBackupManifest(filePath, { createdAt: now.toISOString(), migrationTags });
+					} catch (error) {
+						await Promise.all([deleteFile(filePath), deleteFile(backupManifestPath(filePath))]);
+						throw error;
+					}
+					this.logger.info("Database backup uploaded", { fileName, sizeBytes: manifest.sizeBytes });
+					await this.rotateBackups();
+
+					return {
+						fileName,
+						filePath,
+						sizeBytes: manifest.sizeBytes,
+						createdAt: manifest.createdAt,
+						manifestStatus: "valid",
+					};
+				} catch (error) {
+					await Promise.all([deleteFile(stagingPath), deleteFile(`${stagingPath}-journal`)]);
+					throw error;
 				}
-
-				const now = new Date();
-				const fileName = `reelvault_backup_upload_${backupTimestamp(now)}.sqlite`;
-				const filePath = join(serverConfig.paths.backups, fileName);
-				// awaits: sequential — the file is renamed into place before it is statted
-				await rename(stagingPath, filePath);
-				const stats = await statWithTimeout(filePath);
-				this.logger.info("Database backup uploaded", { fileName, sizeBytes: stats.size });
-
-				// An upload may come from another server version, so it stays legacy until a manifest describes it.
-				return { fileName, filePath, sizeBytes: stats.size, createdAt: now.toISOString(), manifestStatus: "legacy" };
-			} catch (error) {
-				await deleteFile(stagingPath);
-				throw error;
+			} finally {
+				this.releaseBackupTurn();
 			}
 		});
 	}
@@ -387,21 +443,48 @@ class DatabaseBackupService {
 		return files.filter((file) => file !== null).toSorted((a, b) => b.mtimeMs - a.mtimeMs);
 	}
 
-	private async rotateBackups(): Promise<void> {
+	/** First backup, newest first, whose manifest summary verifies: rotation never deletes it. */
+	private async findNewestVerifiedBackup(backups: ReadonlyArray<{ fileName: string }>): Promise<string | null> {
+		for (const backup of backups) {
+			const path = join(serverConfig.paths.backups, backup.fileName);
+			try {
+				const inspection = await readBackupManifestSummary(path);
+				if (inspection.status === "valid") return backup.fileName;
+			} catch (error) {
+				if (!isMissingFile(error))
+					this.logger.warn("Could not read backup manifest summary during rotation", { fileName: backup.fileName, error });
+			}
+		}
+
+		return null;
+	}
+
+	private async rotateBackups(protectedFileNames: readonly string[] = []): Promise<void> {
 		return await runSafely(this, "rotateBackups", async () => {
 			// Retention needs names and ages only. The full listing hashes every retained backup
 			// (gigabytes of reads right after the new backup was written), which starved the
-			// event loop on slow disks.
+			// event loop on slow disks. A file without a manifest sidecar is not counted toward
+			// retention and never deleted: it is either a legacy backup or a partial snapshot,
+			// and it must not displace manifest-backed verified backups.
 			const backups = await this.listBackupFilesNewestFirst();
 			const maxRetainedBackups = serverConfig.database.backupRetentionCount;
-			if (backups.length > maxRetainedBackups) {
-				const toDelete = backups.slice(maxRetainedBackups);
-				await mapConcurrent(toDelete, systemResourcesService.getIoConcurrency(), (backup) => {
-					this.logger.info("Removing old database backup", { fileName: backup.fileName });
-
-					return this.deleteBackup(backup.fileName);
-				});
+			const managed: Array<{ fileName: string }> = [];
+			for (const backup of backups) {
+				if (await fileExists(backupManifestPath(join(serverConfig.paths.backups, backup.fileName)))) managed.push(backup);
 			}
+			if (managed.length <= maxRetainedBackups) return;
+
+			const keep = new Set(managed.slice(0, maxRetainedBackups).map((backup) => backup.fileName));
+			for (const fileName of protectedFileNames) keep.add(fileName);
+			for (const fileName of this.protectedRestoreFiles) keep.add(fileName);
+			const newestVerified = await this.findNewestVerifiedBackup(managed);
+			if (newestVerified) keep.add(newestVerified);
+			const toDelete = managed.filter((backup) => !keep.has(backup.fileName));
+			await mapConcurrent(toDelete, systemResourcesService.getIoConcurrency(), (backup) => {
+				this.logger.info("Removing old database backup", { fileName: backup.fileName });
+
+				return this.deleteBackup(backup.fileName);
+			});
 		});
 	}
 }
