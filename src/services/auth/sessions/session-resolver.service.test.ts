@@ -95,6 +95,16 @@ describe("session cookie account status", () => {
 		expect(resolved.user).toMatchObject({ id: "user-1", banned: true });
 		expect(resolved.session).toMatchObject({ id: "session-1", userId: "user-1" });
 	});
+
+	test("an unknown stored role is normalized to a regular user at the session boundary", async () => {
+		const payload = sessionPayload("viewer-token", false, null);
+		payload.user.role = "viewer";
+		getSessionStub = stubMethod(betterAuthApi, "getSession", async () => payload);
+
+		const resolved = await sessionResolver.fromSessionCookie(cookieRequest("viewer-token"), undefined, undefined, "viewer-token");
+
+		expect(resolved.user?.role).toBe("user");
+	});
 });
 
 function stubPolicySession(token: string, createdAt: Date, updatedAt: Date, policy: Record<string, unknown>): void {

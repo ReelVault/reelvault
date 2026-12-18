@@ -6,6 +6,7 @@ import { type ApiKeyChanges, type ApiKeyRow, apiKeysRepository } from "@/reposit
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { detachCatching } from "@/utils/async/promise.utils";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createHash } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -305,7 +306,7 @@ class ApiKeysService {
 				email: row.userEmail,
 				emailVerified: row.userEmailVerified,
 				image: row.userImage,
-				role: row.userRole,
+				role: normalizeAccountRole(row.userRole),
 				banned: row.userBanned,
 				banReason: row.userBanReason,
 				banExpires: row.userBanExpires?.toISOString() ?? null,

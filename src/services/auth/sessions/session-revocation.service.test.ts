@@ -5,9 +5,17 @@ import { pushDevicesRepository } from "@/repositories/notifications/push-devices
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
-import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../../tests/helpers/rows.fixture";
+import {
+	insertPushDevices,
+	insertSessions,
+	insertUsers,
+	selectAdminAuditLogs,
+	selectPushDevices,
+	selectSessions,
+} from "../../../../tests/helpers/rows.fixture";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import {
 	endSessionsAfterPasswordChange,
 	revokeOtherUserSessions,
@@ -94,6 +102,66 @@ describe("session revocation", () => {
 		expect(await revokeUserSession("user-1", "s-2")).toBe(false);
 
 		expect((await selectSessions(db.client())).map((row) => row.id)).toEqual(["s-2"]);
+	});
+});
+
+describe("session revocation audit trail", () => {
+	test("ending one session records a security event without the session token", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), {
+			id: "s-audit",
+			userId: "user-1",
+			token: "secret-session-token",
+			expiresAt: new Date(Date.now() + 60_000),
+		});
+		const headers = new Headers({
+			"x-reelvault-client-ip": "198.51.100.20",
+			"x-request-id": "req-session-revoke",
+			"user-agent": "audit-test",
+		});
+
+		expect(await revokeUserSession("user-1", "s-audit", { actorUserId: "user-1", headers })).toBe(true);
+		await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+
+		const rows = await selectAdminAuditLogs(db.client());
+		expect(rows).toMatchObject([
+			{
+				resourceType: "auth.session_revocation",
+				resourceId: "s-audit",
+				actorUserId: "user-1",
+				requestId: "req-session-revoke",
+				ipAddress: "198.51.100.20",
+				userAgent: "audit-test",
+			},
+		]);
+		expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({
+			outcome: "revoked",
+			reason: "single_session",
+			userId: "user-1",
+		});
+		expect(JSON.stringify(rows)).not.toContain("secret-session-token");
+	});
+
+	test("ending every session records a security event without any session tokens", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), {
+			id: "s-all-audit",
+			userId: "user-1",
+			token: "another-secret-session-token",
+			expiresAt: new Date(Date.now() + 60_000),
+		});
+
+		expect(await revokeUserSessions(["user-1"])).toBe(1);
+		await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+
+		const rows = await selectAdminAuditLogs(db.client());
+		expect(rows).toMatchObject([{ resourceType: "auth.session_revocation", resourceId: "user-1" }]);
+		expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({
+			outcome: "revoked",
+			reason: "all_sessions",
+			sessionCount: 1,
+		});
+		expect(JSON.stringify(rows)).not.toContain("another-secret-session-token");
 	});
 });
 

@@ -113,10 +113,29 @@ function sanitizeError(error: Error, seen: WeakSet<object>, depth: number): Reco
 		stack: error.stack ? redactSensitiveText(sanitizeErrorStack(error)) : undefined,
 		...(typeof code === "string" && { code: redactSensitiveText(code) }),
 		...(typeof category === "string" && { category: redactSensitiveText(category) }),
-		...(params !== undefined && { params: sanitizeLogValueInner(params, "params", seen, depth + 1) }),
+		...(params !== undefined && { params: sanitizeErrorParams(error, params, seen, depth + 1) }),
 		...(details !== undefined && { details: sanitizeLogValueInner(details, "details", seen, depth + 1) }),
 		...(cause !== undefined && { cause: sanitizeLogValueInner(cause, "cause", seen, depth + 1) }),
 	};
+}
+
+/** Bound SQL parameters are positional and can be secrets; keep only each value's type and length. */
+function summarizeErrorParam(value: unknown): string {
+	if (value === null) return "null";
+	if (value === undefined) return "undefined";
+	if (typeof value === "string") return `string(${value.length})`;
+	if (value instanceof Uint8Array) return `bytes(${value.byteLength})`;
+
+	return typeof value;
+}
+
+function sanitizeErrorParams(error: Error, params: unknown, seen: WeakSet<object>, depth: number): unknown {
+	if (Array.isArray(params)) return params.map((item) => summarizeErrorParam(item));
+	// A Drizzle error's params are its bound SQL values; anything else named
+	// params (DomainError) is a keyed field record that the generic sanitizer handles.
+	if (error.name === "DrizzleQueryError") return "[REDACTED]";
+
+	return sanitizeLogValueInner(params, "params", seen, depth + 1);
 }
 
 function sanitizeLogValueInner(value: unknown, key: string | undefined, seen: WeakSet<object>, depth: number): unknown {

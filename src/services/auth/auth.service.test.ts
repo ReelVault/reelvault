@@ -446,6 +446,46 @@ describe("authService.login security audit", () => {
 		expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({ outcome: "failure", code: "auth.invalid_credentials" });
 		expect(JSON.stringify(rows)).not.toContain("TOP-SECRET-PASSWORD");
 	});
+
+	test("records a login lockout as a security event without the password", async () => {
+		setEnforceTwoFactor(false);
+		systemSettingsStore.setRuntimeValue("auth.rateLimit.loginAccountMaxAttempts", 3);
+		stubs.push(stubMethod(betterAuthApi, "signInEmail", () => Response.json({ code: "INVALID_EMAIL_OR_PASSWORD" }, { status: 401 })));
+		const request = new Request("http://localhost:3030/v1/auth/login", {
+			method: "POST",
+			headers: {
+				"x-reelvault-client-ip": "203.0.113.10",
+				"x-request-id": "req-login-lockout",
+				"user-agent": "audit-test",
+			},
+		});
+
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			await expect(authService.login({ email: "Locked@Example.com", password: "TOP-SECRET-PASSWORD" }, request)).rejects.toMatchObject({
+				code: "auth.invalid_credentials",
+			});
+		}
+		await expect(authService.login({ email: "Locked@Example.com", password: "TOP-SECRET-PASSWORD" }, request)).rejects.toMatchObject({
+			code: "rate_limit.exceeded",
+		});
+		await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 4);
+
+		const rows = await selectAdminAuditLogs(db.client());
+		const lockout = rows.find((row) => row.resourceType === "auth.login_lockout");
+		expect(lockout).toMatchObject({
+			resourceType: "auth.login_lockout",
+			resourceId: "locked@example.com",
+			requestId: "req-login-lockout",
+			ipAddress: "203.0.113.10",
+			userAgent: "audit-test",
+		});
+		expect(JSON.parse(lockout?.afterJson ?? "{}")).toMatchObject({
+			outcome: "locked",
+			code: "rate_limit.exceeded",
+			retryAfterSeconds: expect.any(Number),
+		});
+		expect(JSON.stringify(rows)).not.toContain("TOP-SECRET-PASSWORD");
+	});
 });
 
 describe("authService.login lockout by client address", () => {

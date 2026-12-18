@@ -5,9 +5,17 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
-import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../../tests/helpers/rows.fixture";
+import {
+	insertPushDevices,
+	insertSessions,
+	insertUsers,
+	selectAdminAuditLogs,
+	selectPushDevices,
+	selectSessions,
+} from "../../../../tests/helpers/rows.fixture";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { sessionResolver } from "./session-resolver.service";
 import { sessionsService } from "./sessions.service";
 
@@ -126,6 +134,38 @@ describe("SessionsService.list", () => {
 			"session-1": true,
 			"session-2": false,
 		});
+	});
+});
+
+describe("SessionsService.revoke audit", () => {
+	test("revoking an owned session records a security event without the session token", async () => {
+		const requestHeaders = new Headers({
+			cookie: "session_token=abc",
+			"x-reelvault-client-ip": "198.51.100.30",
+			"x-request-id": "req-user-session-revoke",
+			"user-agent": "audit-test",
+		});
+
+		await expect(sessionsService.revoke("session-2", requestHeaders, "session-1", "user-1")).resolves.toEqual({ success: true });
+		await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+
+		const rows = await selectAdminAuditLogs(db.client());
+		expect(rows).toMatchObject([
+			{
+				resourceType: "auth.session_revocation",
+				resourceId: "session-2",
+				actorUserId: "user-1",
+				requestId: "req-user-session-revoke",
+				ipAddress: "198.51.100.30",
+				userAgent: "audit-test",
+			},
+		]);
+		expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({
+			outcome: "revoked",
+			reason: "user_revoked",
+			userId: "user-1",
+		});
+		expect(JSON.stringify(rows)).not.toContain("token-session-2");
 	});
 });
 

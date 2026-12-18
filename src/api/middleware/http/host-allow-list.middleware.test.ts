@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
 import { hostAllowListMiddleware } from "./host-allow-list.middleware";
 
 const app = new Elysia()
@@ -46,6 +47,45 @@ describe("host allow-list", () => {
 
 		expect(response.status).toBe(421);
 		expect(await response.json()).toMatchObject({ statusCode: 421, code: "network.host_not_allowed" });
+	});
+
+	test("logs a refused host with a redacted cast-link path", async () => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["nas.lan"]);
+		const previousLevel = currentLogLevel();
+		setLogLevel("info");
+		const chunks: string[] = [];
+		const stdout = spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+			chunks.push(chunk.toString());
+
+			return true;
+		});
+		try {
+			const response = await app.handle(
+				new Request("http://localhost:3030/v1/playback-sessions/session-1/cast/secret-cast-link/playlist", {
+					headers: { host: "evil.example.org:3030" },
+				}),
+			);
+
+			expect(response.status).toBe(421);
+		} finally {
+			stdout.mockRestore();
+			setLogLevel(previousLevel);
+		}
+
+		const line = chunks
+			.join("")
+			.split("\n")
+			.find((candidate) => candidate.includes('"msg":"Request host is not allowed"'));
+		expect(line).toBeDefined();
+		expect(JSON.parse(line ?? "{}")).toMatchObject({
+			msg: "Request host is not allowed",
+			host: "evil.example.org:3030",
+			path: "/v1/playback-sessions/session-1/cast/:link/playlist",
+			method: "GET",
+			status: 421,
+			code: "network.host_not_allowed",
+		});
+		expect(chunks.join("")).not.toContain("secret-cast-link");
 	});
 
 	test("refuses a listed name used as a prefix of a longer host name", async () => {

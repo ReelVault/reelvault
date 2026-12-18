@@ -16,6 +16,7 @@ import { assertTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-fact
 import { profileSessionLockService } from "@/services/users/profiles/profile-session-lock.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { secureRandomInt } from "@/utils/crypto/crypto.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp, isSameNetwork } from "@/utils/http/client-ip.utils";
@@ -167,6 +168,7 @@ export class QuickConnectService {
 
 			user = {
 				...row,
+				role: normalizeAccountRole(row.role),
 				createdAt: row.createdAt.toISOString(),
 				updatedAt: row.updatedAt.toISOString(),
 				banExpires: row.banExpires?.toISOString() ?? null,
@@ -249,6 +251,7 @@ export class QuickConnectService {
 				authenticated: true,
 				user: toPublicUser({
 					...user,
+					role: normalizeAccountRole(user.role),
 					createdAt: user.createdAt.toISOString(),
 					updatedAt: user.updatedAt.toISOString(),
 					banExpires: user.banExpires?.toISOString() ?? null,

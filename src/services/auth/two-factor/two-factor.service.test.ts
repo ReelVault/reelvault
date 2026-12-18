@@ -8,7 +8,7 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { isRecord } from "@/utils/types/type.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
-import { insertTwoFactors, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { insertTwoFactors, insertUsers, selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { twoFactorService } from "./two-factor.service";
@@ -134,6 +134,52 @@ test("backup-code guesses from rotating addresses are refused once the account c
 		category: "too_many_requests",
 		code: "rate_limit.exceeded",
 	});
+});
+
+test("records a two-factor rate-limit refusal without the submitted code", async () => {
+	await insertUsers(db.client(), {
+		id: "throttled-two-factor-user",
+		name: "Throttled",
+		email: "throttled@example.com",
+		emailVerified: true,
+	});
+	stubs.push(
+		stubMethod(betterAuthApi, "resolvePendingTwoFactorUserId", () => "throttled-two-factor-user"),
+		stubMethod(betterAuthApi, "verifyBackupCode", () => Response.json({}, { status: 401 })),
+	);
+	const headers = new Headers({
+		"x-reelvault-client-ip": "203.0.113.200",
+		"x-request-id": "req-two-factor-limit",
+		"user-agent": "audit-test",
+	});
+
+	for (let attempt = 0; attempt < 10; attempt += 1) {
+		await expect(twoFactorService.verifyBackupCode(headers, "SUPER-SECRET-BACKUP-CODE")).rejects.toMatchObject({
+			code: "auth.two_factor.invalid_backup_code",
+		});
+	}
+	await expect(twoFactorService.verifyBackupCode(headers, "SUPER-SECRET-BACKUP-CODE")).rejects.toMatchObject({
+		code: "rate_limit.exceeded",
+	});
+	await waitFor(async () => (await selectAdminAuditLogs(db.client())).length === 1);
+	const rows = await selectAdminAuditLogs(db.client());
+	expect(rows).toMatchObject([
+		{
+			resourceType: "auth.rate_limit",
+			resourceId: "throttled-two-factor-user",
+			requestId: "req-two-factor-limit",
+			ipAddress: "203.0.113.200",
+			userAgent: "audit-test",
+		},
+	]);
+	expect(JSON.parse(rows[0]?.afterJson ?? "{}")).toEqual({
+		outcome: "denied",
+		code: "rate_limit.exceeded",
+		scope: "two_factor",
+		limit: "address",
+		retryAfterSeconds: 300,
+	});
+	expect(JSON.stringify(rows)).not.toContain("SUPER-SECRET-BACKUP-CODE");
 });
 
 test("a correct backup code signs in and clears the failures counted against its address", async () => {

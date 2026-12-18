@@ -194,7 +194,7 @@ class AdminUsersService {
 	/** Ends one session of a user. */
 	async revokeSession(userId: string, sessionId: string, context?: AdminAuditContext) {
 		return await runSafely(this, "revokeSession", async () => {
-			const revoked = await revokeUserSession(userId, sessionId);
+			const revoked = await revokeUserSession(userId, sessionId, context);
 			assertFound(revoked || undefined, "Session", sessionId);
 
 			recordAuditSafe({ action: "delete", resourceType: "user_session", resourceId: sessionId, after: { userId }, context }, this.logger);
@@ -272,7 +272,7 @@ class AdminUsersService {
 			// awaits: sequential — sessions are revoked only after the password has changed
 			await betterAuthApi.setUserPassword({ userId, newPassword: body.newPassword, headers: context.headers });
 			// A stolen session token or integration key must not survive a password reset.
-			await revokeUserSessions([userId]);
+			await revokeUserSessions([userId], context);
 			await apiKeysService.revokeAllForUser(userId);
 			pluginEventBus.publish("user.password-changed", { userId });
 			recordAuditSafe(
@@ -309,24 +309,24 @@ class AdminUsersService {
 			if (body.role !== undefined && body.role !== user.role) {
 				// awaits: sequential — the new role must be stored before its old sessions are revoked
 				await betterAuthApi.setRole({ userId, role: body.role, headers: context.headers });
-				await revokeUserSessions([userId]);
+				await revokeUserSessions([userId], context);
 			}
 
 			if (body.banned === true && !user.banned) {
 				// awaits: sequential — the ban must be stored before its sessions are revoked
 				await betterAuthApi.banUser({ userId, banReason: body.banReason ?? undefined, headers: context.headers });
-				await revokeUserSessions([userId]);
+				await revokeUserSessions([userId], context);
 			}
 
 			if (body.banned === false && user.banned) {
 				// awaits: sequential — the unban must be stored before the stale sessions are revoked
 				await betterAuthApi.unbanUser({ userId, headers: context.headers });
-				await revokeUserSessions([userId]);
+				await revokeUserSessions([userId], context);
 			}
 
 			assertSessionPolicyUpdate(body, user.sessionLifetimeSeconds ?? null);
 			// awaits: sequential — the new policy must be stored before the audit reads the row back
-			await this.applySessionPolicy(userId, body);
+			await this.applySessionPolicy(userId, body, context);
 			const updated = await usersRepository.findById(userId);
 			assertFound(updated, "User", userId);
 			recordAuditSafe(
@@ -350,7 +350,7 @@ class AdminUsersService {
 	}
 
 	/** Any policy change revokes live sessions so old limits cannot linger. */
-	private async applySessionPolicy(userId: string, body: AdminUserUpdate): Promise<void> {
+	private async applySessionPolicy(userId: string, body: AdminUserUpdate, context?: AdminAuditContext): Promise<void> {
 		if (body.sessionLifetimeSeconds === undefined && body.sessionIdleSeconds === undefined) return;
 
 		// awaits: sequential — the new limits must be stored before old sessions are revoked
@@ -358,7 +358,7 @@ class AdminUsersService {
 			...(body.sessionLifetimeSeconds === undefined ? {} : { sessionLifetimeSeconds: body.sessionLifetimeSeconds }),
 			...(body.sessionIdleSeconds === undefined ? {} : { sessionIdleSeconds: body.sessionIdleSeconds }),
 		});
-		await revokeUserSessions([userId]);
+		await revokeUserSessions([userId], context);
 	}
 
 	async delete(userId: string, context?: AdminAuditContext): Promise<SuccessResponse> {
@@ -381,7 +381,7 @@ class AdminUsersService {
 			// owner's keys and sign-ins until their TTL, and its streams and sockets
 			// would outlive it until the next revalidation sweep — session revocation
 			// drops the caches and ends playback and sockets with the account.
-			await revokeUserSessions([userId]);
+			await revokeUserSessions([userId], context);
 			pluginEventBus.publish("user.deleted", { userId });
 			recordAuditSafe(
 				{

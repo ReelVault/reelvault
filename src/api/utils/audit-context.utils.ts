@@ -1,3 +1,4 @@
+import type { AccountRole } from "@reelvault/sdk/common";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { getPermissions } from "@/services/auth/permissions/permission.service";
 
@@ -8,6 +9,9 @@ import { getPermissions } from "@/services/auth/permissions/permission.service";
  * client IP and the request id once, in one place. The permissions travel with
  * it so a mutation can attach server-owned actions to the DTO it returns.
  */
-export function actorContext(context: { user?: { id: string; role: string } | null | undefined; request: Request }): AdminAuditContext {
+export function actorContext(context: {
+	user?: { id: string; role: AccountRole } | null | undefined;
+	request: Request;
+}): AdminAuditContext {
 	return { actorUserId: context.user?.id, permissions: getPermissions(context.user), headers: context.request.headers };
 }

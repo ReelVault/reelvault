@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, spyOn, test } from "bun:test";
 import { once } from "node:events";
-import { mkdtemp, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
+import { DrizzleQueryError } from "drizzle-orm";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { readFile } from "@/utils/filesystem/file.utils";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { CoalescingStream } from "./coalescing.stream";
 import { DailyRotatingStream } from "./daily-rotating.stream";
 import { runWithLogContext, updateLogContextIdentity } from "./log-context.utils";
@@ -125,6 +127,29 @@ describe("DailyRotatingStream", () => {
 	});
 });
 
+describe("DailyRotatingStream failure handling", () => {
+	it("disables the sink without crashing when the log path cannot be written", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-log-"));
+		temporaryDirectories.push(directory);
+		const activePath = join(directory, "reelvault.log");
+		await mkdir(activePath);
+		const consoleError = spyOn(console, "error").mockImplementation(() => undefined);
+		const stream = new DailyRotatingStream(activePath);
+		try {
+			await write(stream, "first line\n");
+			await waitFor(() => consoleError.mock.calls.length > 0);
+			await write(stream, "after failure\n");
+
+			expect(stream.destroyed).toBe(false);
+			expect(consoleError.mock.calls[0]?.[0]).toBe("[logger] log write failed; disabling sink:");
+		} finally {
+			consoleError.mockRestore();
+			stream.destroy();
+			await chmod(activePath, 0o700);
+		}
+	});
+});
+
 describe("CoalescingStream", () => {
 	function collector(): { chunks: string[]; target: Writable } {
 		const chunks: string[] = [];
@@ -191,6 +216,28 @@ function write(stream: DailyRotatingStream, value: string): Promise<void> {
 		stream.write(value, (error) => (error ? reject(error) : resolve()));
 	});
 }
+
+test("LOG_LEVEL=trace writes trace records to the debug log sink", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "reelvault-trace-log-"));
+	temporaryDirectories.push(directory);
+	const moduleUrl = new URL("./logger.utils.ts", import.meta.url).href;
+	const script = `import { logger, flushLogs } from ${JSON.stringify(moduleUrl)}; logger.trace("trace-sink-probe"); await flushLogs(); process.exit(0);`;
+	const child = Bun.spawn([process.execPath, "-e", script], {
+		cwd: process.cwd(),
+		env: {
+			HOME: directory,
+			ROOT_DIR: directory,
+			NODE_ENV: "production",
+			LOG_LEVEL: "trace",
+			BETTER_AUTH_SECRET: "test-secret-with-at-least-32-characters",
+		},
+		stdout: "ignore",
+		stderr: "ignore",
+	});
+
+	expect(await child.exited).toBe(0);
+	expect(await readFile(join(directory, "logs", "debug.log"), "utf8")).toContain("trace-sink-probe");
+});
 
 test("sanitizeLogValue redacts credentials and filesystem locations", () => {
 	const safe = sanitizeLogValue({
@@ -280,15 +327,28 @@ test("sanitizeLogValue redacts an Error cause chain", () => {
 	expect(safe.stack).toBe(outer.stack);
 });
 
-test("sanitizeLogValue strips bound parameter values from a Drizzle query error", () => {
-	const error = new Error("Failed query: select * from sessions where token = ?\nparams: super-secret-session-token");
-	error.name = "DrizzleQueryError";
+test("sanitizeLogValue strips message, stack and bound params from a real DrizzleQueryError", () => {
+	const error = new DrizzleQueryError("select * from sessions where token = ?", ["super-secret-session-token", 42], new Error("db cause"));
 
-	const safe = sanitizeLogValue(error) as { message?: string };
+	const safe = sanitizeLogValue(error);
 	const serialized = JSON.stringify(safe);
 
 	expect(serialized).not.toContain("super-secret-session-token");
-	expect(safe.message).toBe("Failed query: select * from sessions where token = ? (params redacted)");
+	expect(safe).toMatchObject({
+		name: "DrizzleQueryError",
+		message: "Failed query: select * from sessions where token = ? (params redacted)",
+		params: ["string(26)", "number"],
+	});
+});
+
+test("sanitizeLogValue redacts an array of error params even on a plain Error", () => {
+	const error = Object.assign(new Error("query failed"), { params: ["secret-session-token", { value: "secret" }] });
+
+	const serialized = JSON.stringify(sanitizeLogValue(error));
+
+	expect(serialized).not.toContain("secret-session-token");
+	expect(serialized).not.toContain("secret");
+	expect(JSON.parse(serialized)).toMatchObject({ params: ["string(20)", "object"] });
 });
 
 test("sanitizeLogValue keeps a DomainError code and sanitized params", () => {

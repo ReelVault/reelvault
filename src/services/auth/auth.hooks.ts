@@ -5,10 +5,11 @@ import { registerTypeboxFormats } from "@/config/typebox-formats.config";
 import type { AuthSessionCreation } from "@/integrations/better-auth/better-auth.ports";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
-import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
 import { assertTwoFactorLoginAllowed, twoFactorEnforcementEnabled } from "@/services/auth/two-factor/two-factor.policy";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
@@ -109,7 +110,7 @@ export async function beforeSessionLogin(session: AuthSessionCreation): Promise<
 	// change) goes through this hook; enforce the 2FA policy before the row exists.
 	if (twoFactorEnforcementEnabled()) {
 		const policyUser = await usersRepository.findById(session.userId);
-		if (policyUser) assertTwoFactorLoginAllowed(policyUser);
+		if (policyUser) assertTwoFactorLoginAllowed({ ...policyUser, role: normalizeAccountRole(policyUser.role) });
 	}
 	if (method === undefined) return;
 	if (!pluginHookBus.hasHandlers(PLUGIN_HOOK_NAMES.userLogin)) return;
@@ -124,16 +125,13 @@ export async function beforeSessionLogin(session: AuthSessionCreation): Promise<
 export async function afterSessionLogin(session: AuthSessionCreation): Promise<void> {
 	const method = sessionLoginMethod(session.path);
 	if (method !== undefined) {
-		recordAuditSafe(
-			{
-				action: "create",
-				resourceType: "auth.login",
-				resourceId: session.userId,
-				after: { outcome: "success", method },
-				context: { actorUserId: session.userId, headers: session.headers },
-			},
-			logger,
-		);
+		recordSecurityEvent(logger, {
+			action: "create",
+			resourceType: "auth.login",
+			resourceId: session.userId,
+			after: { outcome: "success", method },
+			context: { actorUserId: session.userId, headers: session.headers },
+		});
 		pluginEventBus.publish("user.logged-in", { userId: session.userId, method });
 	}
 

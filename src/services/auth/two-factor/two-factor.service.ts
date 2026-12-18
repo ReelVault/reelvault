@@ -3,13 +3,18 @@ import { countEncryptedBackupCodes } from "@/integrations/better-auth/backup-cod
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
+import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp, toRateLimitKey } from "@/utils/http/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isTwoFactorRequiredForAccount } from "./two-factor.policy";
+
+const logger = createLogger("TwoFactorService");
 
 /** One TOTP step is 30 seconds and the verifier accepts one step either side; the record outlives that. */
 const USED_TOTP_CODE_TTL_MS = 120_000;
@@ -63,7 +68,7 @@ export const twoFactorService = {
 		if (userId !== null) {
 			const user = await usersRepository.findById(userId);
 			// Disabling under enforcement would lock the account out on its next sign-in.
-			if (user && isTwoFactorRequiredForAccount(user)) {
+			if (user && isTwoFactorRequiredForAccount({ ...user, role: normalizeAccountRole(user.role) })) {
 				throw new DomainError("forbidden", "Two-factor authentication is required for this account", {
 					code: "auth.two_factor_required",
 				});
@@ -153,11 +158,9 @@ function consumeTwoFactorAttempt(userId: string, headers: Headers): { addressKey
 		TWO_FACTOR_ACCOUNT_OVERFLOW_SCOPE,
 	);
 	if (addressStatus?.remaining === 0 || ceilingStatus?.remaining === 0) {
-		const resetMs = addressStatus?.remaining === 0 ? addressStatus.resetMs : (ceilingStatus?.resetMs ?? TWO_FACTOR_ACCOUNT_WINDOW_MS);
-		throw new DomainError("too_many_requests", "Too many two-factor attempts for this account.", {
-			code: "rate_limit.exceeded",
-			params: { retryAfterSeconds: Math.ceil(resetMs / 1000) },
-		});
+		const addressLimited = addressStatus?.remaining === 0;
+		const resetMs = addressLimited ? addressStatus.resetMs : (ceilingStatus?.resetMs ?? TWO_FACTOR_ACCOUNT_WINDOW_MS);
+		denyTwoFactorAttempt(userId, headers, resetMs, addressLimited ? "address" : "account");
 	}
 	const addressResult = twoFactorAttemptLimiter.consume(
 		addressKey,
@@ -175,13 +178,26 @@ function consumeTwoFactorAttempt(userId: string, headers: Headers): { addressKey
 	);
 	if (!(addressResult.allowed && ceilingResult.allowed)) {
 		const resetMs = addressResult.allowed ? ceilingResult.resetMs : addressResult.resetMs;
-		throw new DomainError("too_many_requests", "Too many two-factor attempts for this account.", {
-			code: "rate_limit.exceeded",
-			params: { retryAfterSeconds: Math.ceil(resetMs / 1000) },
-		});
+		denyTwoFactorAttempt(userId, headers, resetMs, addressResult.allowed ? "account" : "address");
 	}
 
 	return { addressKey, ceilingKey };
+}
+
+function denyTwoFactorAttempt(userId: string, headers: Headers, resetMs: number, limit: "address" | "account"): never {
+	const retryAfterSeconds = Math.ceil(resetMs / 1000);
+	recordSecurityEvent(logger, {
+		action: "create",
+		resourceType: "auth.rate_limit",
+		resourceId: userId,
+		after: { outcome: "denied", code: "rate_limit.exceeded", scope: "two_factor", limit, retryAfterSeconds },
+		context: { actorUserId: userId, headers },
+	});
+
+	throw new DomainError("too_many_requests", "Too many two-factor attempts for this account.", {
+		code: "rate_limit.exceeded",
+		params: { retryAfterSeconds },
+	});
 }
 
 /** Announces a two-factor change once Better Auth stored it; the account is the one the caller's session belongs to. */

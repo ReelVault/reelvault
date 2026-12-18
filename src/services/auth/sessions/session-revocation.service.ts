@@ -5,6 +5,21 @@ import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
+import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+
+const logger = createLogger("SessionRevocation");
+
+function auditSessionRevocation(resourceId: string, after: Record<string, unknown>, context?: AdminAuditContext): void {
+	recordSecurityEvent(logger, {
+		action: "delete",
+		resourceType: "auth.session_revocation",
+		resourceId,
+		after: { outcome: "revoked", ...after },
+		context,
+	});
+}
 
 /**
  * Ends every session of the users. The rows and the users' push devices go first,
@@ -14,7 +29,7 @@ import { apiKeysService } from "@/services/admin/access/api-keys.service";
  * the open sockets. A phone whose session has ended cannot unregister itself, so
  * its device goes with the session.
  */
-export async function revokeUserSessions(userIds: string[]): Promise<number> {
+export async function revokeUserSessions(userIds: string[], context?: AdminAuditContext): Promise<number> {
 	const revoked = await unitOfWorkRepository.run(async (tx) => {
 		const ended = await sessionsRepository.deleteForUsers(userIds, tx);
 		await pushDevicesRepository.deleteForUsers(userIds, tx);
@@ -32,6 +47,17 @@ export async function revokeUserSessions(userIds: string[]): Promise<number> {
 		realtimeService.sendToUser(userId, "auth:session:revoked", { sessionId: "", userId });
 		realtimeService.disconnectUser(userId);
 	}
+	if (revoked > 0) {
+		auditSessionRevocation(
+			userIds.length === 1 ? (userIds[0] ?? "unknown") : "bulk",
+			{
+				reason: "all_sessions",
+				sessionCount: revoked,
+				...(userIds.length > 1 ? { userIds: [...userIds] } : {}),
+			},
+			context,
+		);
+	}
 
 	return revoked;
 }
@@ -40,7 +66,10 @@ export async function revokeUserSessions(userIds: string[]): Promise<number> {
  * Ends every session of the user except the caller's, with the same cache and socket cleanup as {@link revokeUserSessions}.
  * The user's push devices go too, the caller's included: the phones behind the ended sessions cannot be told apart from it.
  */
-export async function revokeOtherUserSessions({ userId, currentSessionId }: { userId: string; currentSessionId: string }): Promise<void> {
+export async function revokeOtherUserSessions(
+	{ userId, currentSessionId }: { userId: string; currentSessionId: string },
+	context?: AdminAuditContext,
+): Promise<void> {
 	const revokedSessionIds = await unitOfWorkRepository.run(async (tx) => {
 		const ended = await sessionsRepository.deleteOtherSessions({ userId, currentSessionId }, tx);
 		await pushDevicesRepository.deleteForUsers([userId], tx);
@@ -48,6 +77,13 @@ export async function revokeOtherUserSessions({ userId, currentSessionId }: { us
 		return ended;
 	});
 	await cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds: revokedSessionIds });
+	if (revokedSessionIds.length > 0) {
+		auditSessionRevocation(
+			userId,
+			{ reason: "other_sessions", sessionCount: revokedSessionIds.filter((sessionId) => sessionId !== currentSessionId).length },
+			context,
+		);
+	}
 }
 
 /**
@@ -55,15 +91,18 @@ export async function revokeOtherUserSessions({ userId, currentSessionId }: { us
  * a new one for the caller (`revokeOtherSessions` is forced on for the change), so the rows are gone. The push devices, the
  * cache and the sockets are left to end here.
  */
-export async function endSessionsAfterPasswordChange({
-	userId,
-	currentSessionId,
-	endedSessionIds,
-}: {
-	userId: string;
-	currentSessionId: string;
-	endedSessionIds: readonly string[];
-}): Promise<void> {
+export async function endSessionsAfterPasswordChange(
+	{
+		userId,
+		currentSessionId,
+		endedSessionIds,
+	}: {
+		userId: string;
+		currentSessionId: string;
+		endedSessionIds: readonly string[];
+	},
+	context?: AdminAuditContext,
+): Promise<void> {
 	// Better Auth has already ended the sessions, so a failed push-device removal must not
 	// skip the cleanup below: the cached sign-ins and open sockets of the ended sessions
 	// would outlive it until their TTL. Remember the failure, clean up unconditionally,
@@ -77,6 +116,11 @@ export async function endSessionsAfterPasswordChange({
 		failure = error;
 	}
 	await cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds });
+	auditSessionRevocation(
+		userId,
+		{ reason: "password_changed", sessionCount: endedSessionIds.filter((sessionId) => sessionId !== currentSessionId).length },
+		context,
+	);
 
 	if (failed) throw failure;
 }
@@ -115,7 +159,7 @@ async function cleanUpEndedSessions({
  * Ends one session of a user, with the same cache and socket cleanup as {@link revokeUserSessions}. The user's push devices
  * go only when a session was actually ended, for the same reason as in {@link revokeOtherUserSessions}.
  */
-export async function revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
+export async function revokeUserSession(userId: string, sessionId: string, context?: AdminAuditContext): Promise<boolean> {
 	const revoked = await unitOfWorkRepository.run(async (tx) => {
 		const ended = await sessionsRepository.deleteForUser({ userId, sessionId }, tx);
 		if (ended) await pushDevicesRepository.deleteForUsers([userId], tx);
@@ -128,6 +172,7 @@ export async function revokeUserSession(userId: string, sessionId: string): Prom
 	if (revoked) await streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked");
 	realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
 	realtimeService.disconnectAuthSession(sessionId);
+	if (revoked) auditSessionRevocation(sessionId, { reason: "single_session", userId }, context);
 
 	return revoked;
 }
@@ -144,8 +189,12 @@ export async function endProfileStreams(profileId: string): Promise<void> {
  * verifications are dropped by the sign-out itself; the account's push devices stay, as a sign-out
  * of one session must not unregister the account's other sign-ins.
  */
-export async function endSignedOutSession({ userId, sessionId }: { userId: string; sessionId: string }): Promise<void> {
+export async function endSignedOutSession(
+	{ userId, sessionId }: { userId: string; sessionId: string },
+	context?: AdminAuditContext,
+): Promise<void> {
 	await streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked");
 	realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
 	realtimeService.disconnectAuthSession(sessionId);
+	auditSessionRevocation(sessionId, { reason: "logout", userId }, context);
 }

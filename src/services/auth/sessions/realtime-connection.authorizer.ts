@@ -2,6 +2,7 @@ import { apiKeysRepository } from "@/repositories/auth/api-keys.repository";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { isTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { isSessionWithinPolicy } from "./session-policy.service";
 
 export type RealtimeConnectionVerdict = "ok" | "reauthenticate" | "revoked";
@@ -21,7 +22,7 @@ export async function authorizeRealtimeConnection(connection: {
 	const user = await usersRepository.findById(connection.userId);
 	if (!user) return "revoked";
 	if (user.banned && (!user.banExpires || new Date(user.banExpires).getTime() > now.getTime())) return "revoked";
-	if (!isTwoFactorLoginAllowed(user)) return "reauthenticate";
+	if (!isTwoFactorLoginAllowed({ ...user, role: normalizeAccountRole(user.role) })) return "reauthenticate";
 
 	if (connection.apiKeyId) {
 		const key = await apiKeysRepository.findById(connection.apiKeyId);

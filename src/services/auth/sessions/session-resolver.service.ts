@@ -7,6 +7,7 @@ import { type ProfileRow, profilesRepository } from "@/repositories/users/profil
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { isTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
 import { profileSessionLockService } from "@/services/users/profiles/profile-session-lock.service";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -80,7 +81,7 @@ function toUser(value: Record<string, unknown>): User {
 		email: String(value.email),
 		emailVerified: value.emailVerified === true,
 		image: isNonEmptyString(value.image) ? value.image : null,
-		role: isNonEmptyString(value.role) ? value.role : "user",
+		role: normalizeAccountRole(value.role),
 		banned: value.banned === true,
 		banReason: isNonEmptyString(value.banReason) ? value.banReason : null,
 		banExpires: banExpiresIso,

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Permission } from "@reelvault/sdk/common";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { getNavigation, getPermissions, hasPermission } from "./permission.service";
 
 const ALL_PERMISSIONS: Permission[] = [
@@ -44,8 +45,8 @@ test("a regular user holds only playback and own-playlists permissions", () => {
 	expect(getPermissions({ role: "user" })).toEqual(SELF_SERVICE_PERMISSIONS);
 });
 
-test("an unknown role keeps the self-service defaults and anonymous holds none", () => {
-	expect(getPermissions({ role: "viewer" })).toEqual(SELF_SERVICE_PERMISSIONS);
+test("an unknown stored role normalizes to a regular user and anonymous holds no permissions", () => {
+	expect(getPermissions({ role: normalizeAccountRole("viewer") })).toEqual(SELF_SERVICE_PERMISSIONS);
 	expect(getPermissions(null)).toEqual([]);
 });
 

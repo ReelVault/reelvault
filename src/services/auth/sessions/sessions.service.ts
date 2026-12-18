@@ -5,10 +5,13 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
+import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
 import { assertPresent, assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { revokeOtherUserSessions } from "./session-revocation.service";
+
+const logger = createLogger("SessionsService");
 
 /** The public view of a session row: dates as ISO strings, tokens never included. */
 export function toSessionView(session: {
@@ -31,7 +34,7 @@ export function toSessionView(session: {
 
 export const sessionsService = {
 	serviceName: "SessionsService",
-	logger: createLogger("SessionsService"),
+	logger,
 
 	async list(headers?: Headers, currentSessionId?: string, userId?: string, query?: PaginationQuery): Promise<ActiveSessionsResponse> {
 		return await runSafely(sessionsService, "list", async () => {
@@ -71,6 +74,13 @@ export const sessionsService = {
 			realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId });
 			// Actually terminate the socket — the event alone left it fully usable.
 			realtimeService.disconnectAuthSession(sessionId);
+			recordSecurityEvent(logger, {
+				action: "delete",
+				resourceType: "auth.session_revocation",
+				resourceId: sessionId,
+				after: { outcome: "revoked", reason: "user_revoked", userId },
+				context: { actorUserId: userId, headers },
+			});
 
 			return { success: true };
 		});
@@ -82,7 +92,7 @@ export const sessionsService = {
 			assertPresent(headers, "Request headers are required to revoke other sessions");
 			assertPresent(currentSessionId, "Current session id is required to revoke other sessions");
 
-			await revokeOtherUserSessions({ userId, currentSessionId });
+			await revokeOtherUserSessions({ userId, currentSessionId }, { actorUserId: userId, headers });
 
 			return { success: true };
 		});

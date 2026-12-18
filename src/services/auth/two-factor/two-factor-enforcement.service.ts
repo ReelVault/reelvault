@@ -1,5 +1,6 @@
 import { usersRepository } from "@/repositories/users/users.repository";
 import { revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { isTwoFactorLoginAllowed } from "./two-factor.policy";
 
 /**
@@ -9,7 +10,9 @@ import { isTwoFactorLoginAllowed } from "./two-factor.policy";
  */
 export async function enforceTwoFactorOnExistingSessions(): Promise<number> {
 	const users = await usersRepository.selectMany();
-	const nonCompliantIds = users.filter((user) => !isTwoFactorLoginAllowed(user)).map((user) => user.id);
+	const nonCompliantIds = users
+		.filter((user) => !isTwoFactorLoginAllowed({ ...user, role: normalizeAccountRole(user.role) }))
+		.map((user) => user.id);
 	if (nonCompliantIds.length === 0) return 0;
 
 	return await revokeUserSessions(nonCompliantIds);

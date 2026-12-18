@@ -19,6 +19,7 @@ import { assertTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-fact
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
@@ -96,6 +97,7 @@ interface SuccessAuditInput {
 function toSdkUser(row: UserRow): User {
 	return {
 		...row,
+		role: normalizeAccountRole(row.role),
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 		banExpires: row.banExpires?.toISOString() ?? null,

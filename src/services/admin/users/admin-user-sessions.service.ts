@@ -57,6 +57,7 @@ interface TargetScope {
 	/** Active administrators not yet revoked by this batch. */
 	remainingAdmins: number;
 	actorUserId: string | undefined;
+	context?: AdminAuditContext | undefined;
 	dryRun: boolean;
 }
 
@@ -85,7 +86,7 @@ async function settleTarget(id: string, scope: TargetScope): Promise<RevokeSessi
 	}
 
 	try {
-		await revokeUserSessions([id]);
+		await revokeUserSessions([id], scope.context);
 		if (activeAdmin) scope.remainingAdmins -= 1;
 
 		return { id, status: "ok" };
@@ -110,6 +111,7 @@ export async function revokeSessionsForAdministration(
 			excludeSelf: body.excludeSelf !== false,
 			remainingAdmins: await usersRepository.countActiveAdministrators(),
 			actorUserId: context?.actorUserId,
+			context,
 			dryRun: body.dryRun === true,
 		};
 

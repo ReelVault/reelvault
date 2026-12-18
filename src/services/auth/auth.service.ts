@@ -18,7 +18,7 @@ import { playlistsRepository } from "@/repositories/playlists/playlists.reposito
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
-import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
 import { afterSessionLogin, beforeSessionLogin, runBeforeUserRegister } from "@/services/auth/auth.hooks";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { endSessionsAfterPasswordChange, endSignedOutSession } from "@/services/auth/sessions/session-revocation.service";
@@ -26,6 +26,7 @@ import { assertTwoFactorLoginAllowed, twoFactorEnforcementEnabled } from "@/serv
 import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
 import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 import { assertFound, assertPresent, assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp, toRateLimitKey } from "@/utils/http/client-ip.utils";
@@ -45,6 +46,20 @@ const LOGIN_ACCOUNT_OVERFLOW_SCOPE = "login-account";
 /** Per (account, client address) throttle: the route-level limiter is per-IP, which distributed attempts against one account can
  * sidestep. The threshold is REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS (see env.ts); the ceiling is counted per account. */
 const loginAttemptLimiter = new InMemoryRateLimiter();
+const logger = createLogger("AuthService");
+
+/** Structured failure description for the security audit; passwords are never part of it. */
+function describeLoginFailure(error: unknown): { resourceType: string; after: Record<string, unknown> } {
+	const code = error instanceof DomainError ? error.code : "auth.login_failed";
+	if (code !== "rate_limit.exceeded") return { resourceType: "auth.login", after: { outcome: "failure", code } };
+
+	const after: Record<string, unknown> = { outcome: "locked", code };
+	if (error instanceof DomainError && typeof error.params?.retryAfterSeconds === "number") {
+		after.retryAfterSeconds = error.params.retryAfterSeconds;
+	}
+
+	return { resourceType: "auth.login_lockout", after };
+}
 
 /**
  * Hands Better Auth its application reactions. Every user Better Auth creates
@@ -120,7 +135,7 @@ function consumeLoginAttempt(addressKey: string, accountCeilingKey: string): voi
 
 export const authService = {
 	serviceName: "AuthService",
-	logger: createLogger("AuthService"),
+	logger,
 
 	async register(body: RegisterRequest, request: Request): Promise<Response> {
 		return await runSafely(authService, "register", async () => {
@@ -157,8 +172,9 @@ export const authService = {
 			if (!response.ok) throw await toAuthFailure(response, "auth.invalid_current_password");
 			// Better Auth has ended every session of the account and opened the caller's new one; the cleanup covers the rest.
 			// A stolen integration key must not survive a password change either.
+			const context = { actorUserId: userId, headers: request.headers };
 			await Promise.all([
-				endSessionsAfterPasswordChange({ userId, currentSessionId, endedSessionIds }),
+				endSessionsAfterPasswordChange({ userId, currentSessionId, endedSessionIds }, context),
 				apiKeysService.revokeAllForUser(userId),
 			]);
 			pluginEventBus.publish("user.password-changed", { userId });
@@ -179,7 +195,7 @@ export const authService = {
 				// the rejection never depends on the password being right.
 				if (twoFactorEnforcementEnabled()) {
 					const user = await usersRepository.findByEmail(body.email.trim());
-					if (user) assertTwoFactorLoginAllowed(user);
+					if (user) assertTwoFactorLoginAllowed({ ...user, role: normalizeAccountRole(user.role) });
 				}
 
 				consumeLoginAttempt(addressKey, accountCeilingKey);
@@ -204,17 +220,14 @@ export const authService = {
 			} catch (error) {
 				// Failed password logins, account blocks and throttle refusals belong in the
 				// audit trail with the caller IP/User-Agent; never record the submitted password.
-				const code = error instanceof DomainError ? error.code : "auth.login_failed";
-				recordAuditSafe(
-					{
-						action: "create",
-						resourceType: "auth.login",
-						resourceId: account,
-						after: { outcome: "failure", code },
-						context: { headers: request.headers },
-					},
-					authService.logger,
-				);
+				const failure = describeLoginFailure(error);
+				recordSecurityEvent(logger, {
+					action: "create",
+					resourceType: failure.resourceType,
+					resourceId: account,
+					after: failure.after,
+					context: { headers: request.headers },
+				});
 				throw error;
 			}
 		});
@@ -231,7 +244,7 @@ export const authService = {
 			if (identity !== null && response.ok) {
 				// The ended sign-in's streams and sockets end with it, like every other
 				// session revocation; its push devices stay (see endSignedOutSession).
-				await endSignedOutSession(identity);
+				await endSignedOutSession(identity, { actorUserId: identity.userId, headers: request.headers });
 				pluginEventBus.publish("user.logged-out", { userId: identity.userId });
 			}
 

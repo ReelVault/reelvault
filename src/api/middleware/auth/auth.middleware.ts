@@ -1,7 +1,7 @@
 import type { User } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { isPublicGetRequest } from "@/api/utils/route-classification.utils";
-import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
 import { type ResolvedSession, sessionResolver } from "@/services/auth/sessions/session-resolver.service";
 import { resolvePolicyById } from "@/services/users/profiles/profile-policy.service";
 import { assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
@@ -120,16 +120,13 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 					// An authenticated caller refused admin access leaves a security trail;
 					// an anonymous 401 probe does not (it would let anyone flood the audit log).
 					if (user && error instanceof DomainError) {
-						recordAuditSafe(
-							{
-								action: "create",
-								resourceType: "auth.admin_access",
-								resourceId: user.id,
-								after: { outcome: "denied", code: error.code },
-								context: { actorUserId: user.id, headers: request.headers },
-							},
-							logger,
-						);
+						recordSecurityEvent(logger, {
+							action: "create",
+							resourceType: "auth.admin_access",
+							resourceId: user.id,
+							after: { outcome: "denied", code: error.code },
+							context: { actorUserId: user.id, headers: request.headers },
+						});
 					}
 					throw error;
 				}

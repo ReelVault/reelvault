@@ -3,12 +3,16 @@ import { isHealthPath, isImageAssetPath, isPlaybackSegmentPath, isPluginUiPath, 
 import { effectiveRouteMax } from "@/config/rate-limit-overrides.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
+import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
+import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { getRequestClientIp, toRateLimitKey } from "@/utils/http/client-ip.utils";
 import { getNormalizedPathname } from "@/utils/http/http.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isRecord } from "@/utils/types/type.utils";
 
+const logger = createLogger("RateLimit");
 const rateLimiter = new InMemoryRateLimiter();
 
 /**
@@ -82,6 +86,32 @@ function throwRateLimitExceeded(resetMs: number): never {
 	});
 }
 
+function denyRateLimit(input: {
+	scope: "route" | "global";
+	route: string;
+	request: Request;
+	userId?: string | undefined;
+	resetMs: number;
+}): never {
+	const retryAfterSeconds = Math.ceil(input.resetMs / 1000);
+	recordSecurityEvent(logger, {
+		action: "create",
+		resourceType: "auth.rate_limit",
+		resourceId: input.route,
+		after: {
+			outcome: "denied",
+			code: "rate_limit.exceeded",
+			scope: input.scope,
+			route: input.route,
+			path: redactCastLinkPath(getNormalizedPathname(input.request)),
+			retryAfterSeconds,
+		},
+		context: { actorUserId: input.userId, headers: input.request.headers },
+	});
+
+	throwRateLimitExceeded(input.resetMs);
+}
+
 /** Forgets every counted request. Test suites that send many requests through one process call this between tests. */
 export function clearRateLimitBuckets(): void {
 	rateLimiter.clear();
@@ -145,11 +175,14 @@ export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 				const result = rateLimiter.consume(key, routeMax, options.windowMs, Date.now(), options.name);
 				// The route's budget is reported on every answer, so clients can pace themselves before a 429.
 				setRateLimitHeaders(set.headers, routeMax, result.remaining, result.resetMs);
-				if (!result.allowed) throwRateLimitExceeded(result.resetMs);
+				if (!result.allowed) {
+					denyRateLimit({ scope: "route", route: options.name, request, userId, resetMs: result.resetMs });
+				}
 			},
 		}),
 	})
-	.derive({ as: "global" }, ({ request, server, set }) => {
+	.derive({ as: "global" }, (context) => {
+		const { request, server, set } = context;
 		if (isExemptFromGlobalLimit(request)) return {};
 
 		const globalMax = serverConfig.api.rateLimit.globalMax;
@@ -168,8 +201,9 @@ export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 		globalConsumedRequests.add(request);
 
 		if (!result.allowed) {
+			const { userId } = readRequestSubject(context);
 			setRateLimitHeaders(set.headers, globalMax, result.remaining, result.resetMs);
-			throwRateLimitExceeded(result.resetMs);
+			denyRateLimit({ scope: "global", route: "global", request, userId, resetMs: result.resetMs });
 		}
 
 		return {
