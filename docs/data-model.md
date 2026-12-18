@@ -153,7 +153,9 @@ So an incremental scan of three discovered files with two changed ones reports
 - `bun run lint migrations` fails when the schema changed without a migration. `bun run db:check`
   runs `PRAGMA quick_check`, the denormalization drift checks and backup-manifest verification.
   `bun run db:migrate` applies pending migrations; `bun run db:backup` writes a consistent snapshot
-  with a manifest.
+  with a manifest. `bun run db:restore <backup.sqlite>` restores one from the command line when the
+  server cannot start (it never opens the live database, keeps the previous file beside it and
+  refuses while the server holds the data directory).
 - A query-plan check belongs with any new exposed filter or sort: `bun run benchmark query-plan
   --strict` fails on a full scan or temp B-tree. See `.claude/rules/benchmarks.md`.
 

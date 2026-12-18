@@ -9,6 +9,17 @@ interface Hasher {
 }
 
 const CHECKSUM_PREFIX_REGEX = /^sha256-/;
+/** Domain separation for {@link secretFingerprint}: the same secret tags differently in another protocol. */
+const SECRET_FINGERPRINT_LABEL = "reelvault:backup-secret-fingerprint:v1";
+const SECRET_FINGERPRINT_HEX_LENGTH = 16;
+
+/**
+ * A short, non-reversible tag of a secret, so two secrets can be told apart
+ * (a backup and the secrets file it needs) without storing or logging either.
+ */
+export function secretFingerprint(secret: string): string {
+	return createHmac("sha256", secret).update(SECRET_FINGERPRINT_LABEL).digest("hex").slice(0, SECRET_FINGERPRINT_HEX_LENGTH);
+}
 
 /** Constant-time string equality. Strings of different byte length are unequal. */
 export function constantTimeEquals(actual: string, expected: string): boolean {

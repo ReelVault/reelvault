@@ -83,6 +83,8 @@ function quoteIdentifier(identifier: string): string {
 export interface DatabaseMaintenanceDependencies {
 	connection: SqliteConnection;
 	writeCoordinator: WriteCoordinator;
+	/** Test seam: free bytes on the volume holding a backup target. */
+	readFreeBytes?: ((path: string) => Promise<number>) | undefined;
 }
 
 /**
@@ -94,10 +96,12 @@ export interface DatabaseMaintenanceDependencies {
 export class DatabaseMaintenance {
 	private readonly connection: SqliteConnection;
 	private readonly writeCoordinator: WriteCoordinator;
+	private readonly readFreeBytes: ((path: string) => Promise<number>) | undefined;
 
 	constructor(dependencies: DatabaseMaintenanceDependencies) {
 		this.connection = dependencies.connection;
 		this.writeCoordinator = dependencies.writeCoordinator;
+		this.readFreeBytes = dependencies.readFreeBytes;
 	}
 
 	/**
@@ -291,9 +295,9 @@ export class DatabaseMaintenance {
 		let sourceBytes: number;
 		let availableBytes: number;
 		try {
-			const [sourceStats, targetStats] = await Promise.all([stat(this.connection.path), statfs(dirname(targetPath))]);
+			const [sourceStats, available] = await Promise.all([stat(this.connection.path), this.readTargetFreeBytes(targetPath)]);
 			sourceBytes = sourceStats.size;
-			availableBytes = targetStats.bavail * targetStats.bsize;
+			availableBytes = available;
 		} catch {
 			return;
 		}
@@ -304,6 +308,14 @@ export class DatabaseMaintenance {
 			code: "database.backup_failed",
 			params: { reason: "insufficient_disk_space", requiredBytes, availableBytes },
 		});
+	}
+
+	private async readTargetFreeBytes(targetPath: string): Promise<number> {
+		if (this.readFreeBytes) return await this.readFreeBytes(dirname(targetPath));
+
+		const stats = await statfs(dirname(targetPath));
+
+		return stats.bavail * stats.bsize;
 	}
 
 	/** A killed or failed `VACUUM INTO` can leave a partial file and its rollback journal behind. */

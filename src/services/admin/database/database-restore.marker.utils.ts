@@ -1,0 +1,204 @@
+import { join } from "node:path";
+import { env } from "@/config/env.config";
+import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
+import { RESTORE_MARKER_FILE_NAME } from "@/integrations/drizzle-orm/restore-marker.recovery";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import { withTimeout } from "@/utils/async/promise.utils";
+import { secretFingerprint } from "@/utils/crypto/crypto.utils";
+import { deleteFile } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
+import { hashSqliteContentFile } from "./backup-file-hash.utils";
+import { publishMaintenanceProgress } from "./maintenance-progress.publisher";
+
+/** Written before the detached swap: the restarted server reads it and reports the outcome. */
+export interface RestoreMarker {
+	fileName: string;
+	actorUserId: string;
+	operationId: string;
+	outcome: "pending" | "completed" | "failed";
+	/** Database file the detached helper swaps, recorded with the marker that describes it. */
+	path: string;
+	/** Safety copy taken before the swap, so a failed start can point back to it. */
+	preRestoreBackup?: string | undefined;
+	/** SHA-256 of the staged database the swap was meant to install; resolves a pending marker at boot. */
+	restoredSha256?: string | undefined;
+	/** Tag of the BETTER_AUTH_SECRET this restore was prepared with, so a lost secrets file is visible at boot. */
+	secretFingerprint?: string | undefined;
+}
+
+/** Marker facts consumed at boot, after a pending swap is resolved against the live file. */
+export interface RestoreMarkerNotice {
+	fileName: string;
+	actorUserId: string;
+	operationId: string;
+	outcome: "completed" | "failed";
+	preRestoreBackup: string | null;
+	/** The boot secret differs from the one the restore was prepared with: stored secrets cannot be decrypted. */
+	fingerprintMismatch: boolean;
+}
+
+const markerLogger = createLogger("DatabaseRestoreMarker");
+
+export function restoreMarkerPath(rootDir: string): string {
+	return join(rootDir, RESTORE_MARKER_FILE_NAME);
+}
+
+function isOptionalNonEmptyString(value: unknown): value is string | undefined {
+	return value === undefined || isNonEmptyString(value);
+}
+
+function isRestoreMarker(value: unknown): value is RestoreMarker {
+	return (
+		isRecord(value) &&
+		isNonEmptyString(value.fileName) &&
+		isNonEmptyString(value.actorUserId) &&
+		isNonEmptyString(value.operationId) &&
+		(value.outcome === "pending" || value.outcome === "completed" || value.outcome === "failed") &&
+		isNonEmptyString(value.path) &&
+		isOptionalNonEmptyString(value.preRestoreBackup) &&
+		isOptionalNonEmptyString(value.restoredSha256) &&
+		isOptionalNonEmptyString(value.secretFingerprint)
+	);
+}
+
+async function liveDatabaseMatches(markerPath: string, expectedSha256: string): Promise<boolean> {
+	if (!(isNonEmptyString(markerPath) && isNonEmptyString(expectedSha256))) return false;
+	try {
+		// The marker hash was taken from the staged snapshot before the swap; boot's
+		// DatabaseFactory already switched the restored file to WAL, rewriting only
+		// SQLite's header counters, so compare with those header fields normalized.
+		const { sha256 } = await hashSqliteContentFile(markerPath);
+
+		return sha256 === expectedSha256;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Reads and removes the swap marker left by a previous process, resolves a marker that
+ * died between the swap and its verdict against the live file, and publishes the terminal
+ * frame. The audit entry is recorded separately, once the database is ready to accept it.
+ */
+export async function readRestoreMarker(rootDir: string, timeoutMs: number = FS_STAT_TIMEOUT_MS): Promise<RestoreMarkerNotice | null> {
+	const markerPath = restoreMarkerPath(rootDir);
+	const file = Bun.file(markerPath);
+	// One deadline for the whole read-and-remove: the marker is swap telemetry,
+	// so a storage read that never settles must not hold up boot (the database
+	// itself already opened on this same storage before the marker is read).
+	let parsed: unknown;
+	try {
+		const consumed = await withTimeout(
+			(async (): Promise<{ present: true; parsed: unknown } | { present: false }> => {
+				if (!(await file.exists())) return { present: false };
+
+				let content: unknown;
+				try {
+					content = JSON.parse(await file.text());
+				} catch {
+					content = undefined;
+				}
+				await file.delete();
+
+				return { present: true, parsed: content };
+			})(),
+			timeoutMs,
+			`read restore marker ${markerPath}`,
+		);
+		if (!consumed.present) return null;
+		parsed = consumed.parsed;
+	} catch (error) {
+		markerLogger.warn("Could not read the database restore marker; continuing boot", { error });
+
+		return null;
+	}
+
+	if (!isRestoreMarker(parsed)) {
+		markerLogger.warn("Ignoring an unreadable database restore marker");
+		return null;
+	}
+
+	// The restore was prepared by a process holding the secret that sealed the restored
+	// database's stored secrets. A different secret at boot means secrets.env was lost or
+	// replaced, and every encrypted value in the restored database is unreadable.
+	const fingerprintMismatch =
+		parsed.secretFingerprint !== undefined && parsed.secretFingerprint !== secretFingerprint(env.BETTER_AUTH_SECRET);
+	if (fingerprintMismatch) {
+		markerLogger.error(
+			"The database restore was prepared with a different BETTER_AUTH_SECRET; stored secrets in the restored database cannot be decrypted. Restore the original secrets.env from the backup.",
+			{ fileName: parsed.fileName },
+		);
+	}
+
+	let outcome: "completed" | "failed";
+	if (parsed.outcome === "pending") {
+		let restored = false;
+		if (parsed.restoredSha256) restored = await liveDatabaseMatches(parsed.path, parsed.restoredSha256);
+		outcome = restored ? "completed" : "failed";
+	} else {
+		outcome = parsed.outcome;
+	}
+
+	const failed = outcome !== "completed";
+	markerLogger.info("Database restore marker consumed", {
+		fileName: parsed.fileName,
+		outcome,
+		preRestoreBackup: parsed.preRestoreBackup ?? null,
+		operationId: parsed.operationId,
+	});
+	publishMaintenanceProgress({
+		operationId: parsed.operationId,
+		action: "database-restore",
+		stage: failed ? "restore.failed" : "restore.completed",
+		completed: !failed,
+		failed,
+		message: `Restore from ${parsed.fileName} ${failed ? "failed" : "completed"}`,
+	});
+
+	return {
+		fileName: parsed.fileName,
+		actorUserId: parsed.actorUserId,
+		operationId: parsed.operationId,
+		outcome,
+		preRestoreBackup: parsed.preRestoreBackup ?? null,
+		fingerprintMismatch,
+	};
+}
+
+/** Records the boot audit entry for a consumed restore marker against the restored database. */
+export function recordRestoreMarkerAudit(notice: RestoreMarkerNotice): void {
+	recordAuditSafe(
+		{
+			action: "update",
+			resourceType: "database_restore",
+			resourceId: notice.fileName,
+			after: { outcome: notice.outcome, operationId: notice.operationId },
+			context: { actorUserId: notice.actorUserId },
+		},
+		markerLogger,
+	);
+}
+
+/**
+ * Reads and removes the swap marker left by a previous process. The terminal frame and
+ * the audit entry are written here: the old process is already gone when the swap ends.
+ */
+export async function consumeRestoreMarker(rootDir: string, timeoutMs: number = FS_STAT_TIMEOUT_MS): Promise<void> {
+	const notice = await readRestoreMarker(rootDir, timeoutMs);
+	if (notice) recordRestoreMarkerAudit(notice);
+}
+
+/**
+ * Removes restore staging files an interrupted restore left in the data folder: a full
+ * database copy (secrets included) plus its remap journal. Safe only when no marker exists
+ * for a swap that may still be pending.
+ */
+export async function sweepAbandonedRestoreFiles(rootDir: string, dbFileName: string): Promise<void> {
+	const dbPath = join(rootDir, dbFileName);
+	const candidates = [`${dbPath}.restore`, `${dbPath}.restore-journal`, `${dbPath}.restore-wal`, `${dbPath}.restore-shm`];
+	for (const path of candidates) {
+		const deleted = await deleteFile(path);
+		if (deleted) markerLogger.info("Removed abandoned restore staging file", { filePath: path });
+	}
+}

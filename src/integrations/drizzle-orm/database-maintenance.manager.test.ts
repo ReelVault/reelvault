@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MIB } from "@/utils/bytes/bytes.utils";
@@ -44,4 +44,20 @@ test("requires the copied database bytes plus a ten percent or 16 MiB margin", (
 	expect(minimumBackupFreeBytes(100 * MIB)).toBe(116 * MIB);
 	expect(minimumBackupFreeBytes(200 * MIB)).toBe(220 * MIB);
 	expect(minimumBackupFreeBytes(1000)).toBe(16 * MIB + 1000);
+});
+
+test("refuses a backup the target volume cannot hold, before VACUUM INTO writes anything", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "rv-backup-no-space-"));
+	const target = join(dir, "backup.sqlite");
+	const factory = new DatabaseFactory(join(dir, "live.sqlite"), { readFreeBytes: () => Promise.resolve(0) });
+	try {
+		await expect(factory.backup(target)).rejects.toMatchObject({
+			code: "database.backup_failed",
+			params: { reason: "insufficient_disk_space" },
+		});
+		expect(existsSync(target)).toBe(false);
+	} finally {
+		factory.shutdown();
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

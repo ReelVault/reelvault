@@ -368,6 +368,22 @@ export function withoutSecretEnv(source: Record<string, string | undefined> = pr
 }
 
 /**
+ * The given environment without empty values: a `.env` line `VAR=` is Bun's
+ * empty string, which means "unset" for an optional variable, not a value that
+ * must satisfy the variable's schema (a bare `SETUP_TOKEN=` used to refuse boot
+ * with "Expected union value"). The source object is not modified.
+ */
+export function withoutEmptyEnv(source: Record<string, string | undefined>): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const [key, value] of Object.entries(source)) {
+		if (value === undefined || value === "") continue;
+		result[key] = value;
+	}
+
+	return result;
+}
+
+/**
  * BETTER_AUTH_SECRET derives the database encryption key, seals stored credentials
  * and backs Better Auth state, so a value supplied or generated on this boot must be
  * at least 32 characters. A shorter value already persisted in secrets.env keeps
@@ -426,7 +442,7 @@ export function appPublicUrlIssue(value: string | undefined) {
 }
 
 // Defaults and coercion run before the check: env values are always strings.
-const envInput = Value.Convert(envSchema, Value.Default(envSchema, { ...process.env }));
+const envInput = Value.Convert(envSchema, Value.Default(envSchema, withoutEmptyEnv({ ...process.env })));
 if (!Value.Check(envSchema, envInput)) {
 	console.error(describeEnvIssues([...Value.Errors(envSchema, envInput)]));
 	process.exit(1);

@@ -26,7 +26,7 @@ import {
 	readRestoreMarker,
 	recordRestoreMarkerAudit,
 	sweepAbandonedRestoreFiles,
-} from "@/services/admin/database/database-restore.service";
+} from "@/services/admin/database/database-restore.marker.utils";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
@@ -169,6 +169,7 @@ async function prepareDatabaseStorage(): Promise<RestoreMarkerNotice | null> {
 			restoredFrom: restoreMarker.fileName,
 			outcome: restoreMarker.outcome,
 			preRestoreBackup: restoreMarker.preRestoreBackup,
+			fingerprintMismatch: restoreMarker.fingerprintMismatch,
 		});
 	} else {
 		await sweepAbandonedRestoreFiles(env.ROOT_DIR, env.DB_FILE_NAME);

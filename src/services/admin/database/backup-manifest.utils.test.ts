@@ -1,8 +1,9 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { env } from "@/config/env.config";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -23,6 +24,17 @@ const FIXTURE_SIZE = 34;
 
 let fixtureDir: string;
 let backupPath: string;
+
+/**
+ * Pinned so the manifest's secret tag is a literal: HMAC-SHA256 of the domain
+ * label under "manifest-test-secret", first 16 hex chars, computed outside the code.
+ */
+const MANIFEST_SECRET_FINGERPRINT = "3545039d09804dc7";
+const originalSecret = env.BETTER_AUTH_SECRET;
+env.BETTER_AUTH_SECRET = "manifest-test-secret";
+afterAll(() => {
+	env.BETTER_AUTH_SECRET = originalSecret;
+});
 
 beforeAll(() => databaseFactory.migrate());
 
@@ -64,6 +76,7 @@ describe("backup manifests", () => {
 			sizeBytes: FIXTURE_SIZE,
 			createdAt: "2026-11-28T10:00:00.000Z",
 			serverVersion: SERVER_VERSION,
+			secretFingerprint: MANIFEST_SECRET_FINGERPRINT,
 		});
 		expect(shippedTags()).toContain(manifest.schemaVersion ?? "");
 		expect(manifest.migrationTags.every((tag) => shippedTags().includes(tag))).toBe(true);

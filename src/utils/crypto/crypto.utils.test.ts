@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assertChecksumMatches, hashProfilePin, secureRandomInt, verifyProfilePin } from "./crypto.utils";
+import { assertChecksumMatches, hashProfilePin, secretFingerprint, secureRandomInt, verifyProfilePin } from "./crypto.utils";
 
 describe("profile pin utils", () => {
 	test("hashes a pin with argon2id and verifies it", async () => {
@@ -42,6 +42,14 @@ describe("secureRandomInt", () => {
 	test("rejects inverted and non-integer ranges with a RangeError", () => {
 		expect(() => secureRandomInt(5, 1)).toThrow(RangeError);
 		expect(() => secureRandomInt(1.5, 3)).toThrow(RangeError);
+	});
+});
+
+describe("secretFingerprint", () => {
+	test("tags a secret with a short HMAC that differs for another secret", () => {
+		// HMAC-SHA256 of the domain label under each key, first 16 hex chars, computed outside the implementation.
+		expect(secretFingerprint("test-secret")).toBe("6d89ae63f3c27200");
+		expect(secretFingerprint("another-secret")).toBe("6381ec1d3eb1362a");
 	});
 });
 

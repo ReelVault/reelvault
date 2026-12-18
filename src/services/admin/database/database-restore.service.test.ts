@@ -5,13 +5,14 @@ import { mkdtemp, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { RESTORE_MARKER_FILE_NAME } from "@/integrations/drizzle-orm/restore-marker.recovery";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useRestoreEnvironment } from "../../../../tests/helpers/restore-environment.helper";
 import { backupManifestPath } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
-import { DatabaseRestoreService, RESTORE_MARKER_FILE_NAME } from "./database-restore.service";
+import { DatabaseRestoreService } from "./database-restore.service";
 
 useRestoreEnvironment();
 

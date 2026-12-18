@@ -1,17 +1,20 @@
 import { Database } from "bun:sqlite";
-import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { RESTORE_MARKER_FILE_NAME } from "@/integrations/drizzle-orm/restore-marker.recovery";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { createRestartCoordinator, type RestartCoordinator } from "@/system/restart-coordinator";
+import { errorMessage } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -20,13 +23,22 @@ import { useTestDatabase } from "../../../../tests/helpers/test-database.helper"
 import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { writeBackupManifest } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
-import {
-	consumeRestoreMarker,
-	DatabaseRestoreService,
-	RESTORE_MARKER_FILE_NAME,
-	sweepAbandonedRestoreFiles,
-} from "./database-restore.service";
+import { consumeRestoreMarker, readRestoreMarker, sweepAbandonedRestoreFiles } from "./database-restore.marker.utils";
+import { DatabaseRestoreService } from "./database-restore.service";
 import { clearMaintenanceProgress, getMaintenanceStatus } from "./maintenance-progress.publisher";
+
+/**
+ * The marker records which secret sealed the restored data. Pinning it for this
+ * file makes the whole-marker assertions literals: HMAC-SHA256 of the domain
+ * label under "marker-test-secret-0123456789abcdef", first 16 hex chars, computed outside the code.
+ */
+const MARKER_SECRET = "marker-test-secret-0123456789abcdef";
+const MARKER_SECRET_FINGERPRINT = "332272d2a9cb0a95";
+const originalSecret = env.BETTER_AUTH_SECRET;
+env.BETTER_AUTH_SECRET = MARKER_SECRET;
+afterAll(() => {
+	env.BETTER_AUTH_SECRET = originalSecret;
+});
 
 // The swap helper is captured instead of spawned, so swap tests can run it against temp files.
 interface SpawnedHelper {
@@ -138,6 +150,31 @@ async function deadProcessId(): Promise<number> {
 	return child.pid;
 }
 
+/** A port the kernel just handed out and the test released, so the booted server can bind it. */
+async function freePort(): Promise<number> {
+	const server = Bun.serve({ port: 0, fetch: () => new Response("") });
+	const port = server.port;
+	await server.stop(true);
+	if (port === undefined) throw new Error("Bun.serve did not report its port");
+
+	return port;
+}
+
+/** Polls a liveness URL until the booted server answers, so the assertions run against a serving process. */
+async function waitForHealth(url: string, timeoutMs: number): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		try {
+			const response = await fetch(url);
+			if (response.ok) return;
+		} catch {
+			// Not listening yet.
+		}
+		if (Date.now() > deadline) throw new Error(`The server did not answer ${url} within ${timeoutMs} ms`);
+		await Bun.sleep(100);
+	}
+}
+
 /** Runs the captured helper with a dead pid in place of the test process, so its wait loop exits at once. */
 async function runCapturedSwap(pathOverride?: string): Promise<void> {
 	const call = spawnedHelpers.at(-1);
@@ -201,6 +238,7 @@ test("a restore writes the swap marker and announces every stage up to the resta
 		path: join(restoreRoot, "reelvault.sqlite"),
 		preRestoreBackup: "pre-restore.sqlite",
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
+		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
 });
 
@@ -346,6 +384,46 @@ test("boot resolves a pending marker whose live database does not match the rest
 	});
 });
 
+test("boot flags a restore marker prepared with another secret", async () => {
+	const markerPath = join(restoreRoot, RESTORE_MARKER_FILE_NAME);
+	const operationId = "56565656-5656-4565-8565-565656565656";
+	await Bun.write(
+		markerPath,
+		`${JSON.stringify({
+			fileName: "nightly.sqlite",
+			actorUserId: "admin-9",
+			operationId,
+			outcome: "completed",
+			path: "/data/reelvault.sqlite",
+			secretFingerprint: "0000000000000000",
+		})}\n`,
+	);
+
+	const notice = await readRestoreMarker(restoreRoot);
+
+	expect(notice).toMatchObject({ outcome: "completed", fingerprintMismatch: true });
+});
+
+test("boot does not flag a restore marker prepared with this boot's secret", async () => {
+	const markerPath = join(restoreRoot, RESTORE_MARKER_FILE_NAME);
+	const operationId = "57575757-5757-4575-8575-575757575757";
+	await Bun.write(
+		markerPath,
+		`${JSON.stringify({
+			fileName: "nightly.sqlite",
+			actorUserId: "admin-9",
+			operationId,
+			outcome: "completed",
+			path: "/data/reelvault.sqlite",
+			secretFingerprint: MARKER_SECRET_FINGERPRINT,
+		})}\n`,
+	);
+
+	const notice = await readRestoreMarker(restoreRoot);
+
+	expect(notice?.fingerprintMismatch).toBe(false);
+});
+
 test("a same-directory rename swaps the staged database in place and removes WAL sidecars", async () => {
 	const fileName = await createBackupFile();
 	const operationId = "44444444-4444-4444-8444-444444444444";
@@ -373,6 +451,7 @@ test("a same-directory rename swaps the staged database in place and removes WAL
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
 		restoredSha256: expectedRestoredContentSha256(stagedBytes),
+		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
 });
 
@@ -409,6 +488,7 @@ test("a failed rename falls back to copying the staged database and removes WAL 
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
 		restoredSha256: expectedRestoredContentSha256(stagedBytes),
+		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
 });
 
@@ -439,6 +519,7 @@ test("a missing staged file writes the failed marker and leaves the live databas
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
+		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
 	expect((await readFile(swap.dbPath)).toString()).toBe("live-database-bytes");
 	expect((await readFile(`${swap.dbPath}-wal`)).toString()).toBe("wal-bytes");
@@ -464,6 +545,7 @@ test("a read-only live database writes the failed marker and keeps the staged co
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
+		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
 	expect((await readFile(swap.dbPath)).toString()).toBe("live-database-bytes");
 	expect(await readFile(swap.stagedPath)).toEqual(stagedBytes);
@@ -518,6 +600,73 @@ test("a restored backup starts a readable database containing the backed-up sent
 	});
 });
 
+test("a restored database boots the real server and serves its data", async () => {
+	const sentinelId = "boot-success-user";
+	await db.client().insert(schema.users).values({
+		id: sentinelId,
+		name: "Boot sentinel",
+		email: "boot-sentinel@example.com",
+		emailVerified: true,
+		role: "admin",
+	});
+	const backupName = "boot-success.sqlite";
+	const backupPath = join(backupsDir, backupName);
+	db.sqlite().run(`VACUUM INTO '${backupPath}'`);
+	const { tags, applied } = databaseMaintenanceRepository.getMigrationStatus();
+	await writeBackupManifest(backupPath, { migrationTags: tags.slice(0, applied) });
+	const startScript = join(restoreRoot, "start.sh");
+	await Bun.write(startScript, "#!/bin/sh\nexit 0\n");
+	chmodSync(startScript, 0o755);
+	await new DatabaseRestoreService(undefined, undefined, undefined, capturingCoordinator()).restore(
+		backupName,
+		restoreRoot,
+		"reelvault.sqlite",
+		restoreRoot,
+		{ operationId: "45454545-4545-4454-8454-454545454545", actorUserId: "admin-7" },
+	);
+	await runCapturedSwap();
+
+	const port = await freePort();
+	const boot = Bun.spawn([process.execPath, "--no-env-file", "src/index.ts"], {
+		cwd: join(import.meta.dir, "..", "..", "..", ".."),
+		env: {
+			...Bun.env,
+			NODE_ENV: "production",
+			ROOT_DIR: restoreRoot,
+			DB_FILE_NAME: "reelvault.sqlite",
+			APP_HOST: "127.0.0.1",
+			APP_PORT: String(port),
+			SETUP_TOKEN_ENABLED: "false",
+			BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
+		},
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const stdoutPromise = new Response(boot.stdout).text();
+	const stderrPromise = new Response(boot.stderr).text();
+	let healthError: Error | undefined;
+	try {
+		await waitForHealth(`http://127.0.0.1:${port}/v1/health/live`, 45_000);
+	} catch (error) {
+		healthError = error instanceof Error ? error : new Error(errorMessage(error));
+	} finally {
+		boot.kill();
+	}
+	const exitCode = await Promise.race([boot.exited, Bun.sleep(10_000).then(() => null)]);
+	if (exitCode === null) boot.kill("SIGKILL");
+	const output = `${await stdoutPromise}${await stderrPromise}`;
+	if (healthError) throw new Error(`${healthError.message}\n--- boot output ---\n${output}`);
+	expect(exitCode).toBe(0);
+
+	const restored = new Database(join(restoreRoot, "reelvault.sqlite"), { readonly: true });
+	try {
+		expect(restored.query<{ id: string }, [string]>("SELECT id FROM users WHERE id = ?").get(sentinelId)).toEqual({ id: sentinelId });
+	} finally {
+		restored.close();
+	}
+	expect(output).toContain("Server started successfully");
+}, 60_000);
+
 test("a restore on Windows registers the database swap with a batch helper instead of a shell helper", async () => {
 	const fileName = await createBackupFile();
 	const operationId = "88888888-8888-4888-8888-888888888888";
@@ -550,6 +699,7 @@ test("a restore on Windows registers the database swap with a batch helper inste
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
+		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
 	expect(JSON.parse(await readFile(swap.markerPath, "utf8"))).toEqual({
 		fileName,
@@ -559,6 +709,7 @@ test("a restore on Windows registers the database swap with a batch helper inste
 		path: swap.dbPath,
 		preRestoreBackup: "pre-restore.sqlite",
 		restoredSha256: expectedRestoredContentSha256(await readFile(join(backupsDir, fileName))),
+		secretFingerprint: MARKER_SECRET_FINGERPRINT,
 	});
 	expect(existsSync(swap.stagedPath)).toBe(true);
 	expect(existsSync(swap.dbPath)).toBe(false);

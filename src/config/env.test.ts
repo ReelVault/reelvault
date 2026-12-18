@@ -159,6 +159,17 @@ test("boots with a valid http(s) APP_PUBLIC_URL", () => {
 	expect(result.exitCode).toBe(0);
 });
 
+test("boots when an optional variable is present but empty", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	// Copying .env.example leaves `SETUP_TOKEN=` behind, which Bun loads as "".
+	const result = boot(root, { SETUP_TOKEN: "", GITHUB_TOKEN: "" });
+
+	expect(result.exitCode).toBe(0);
+	expect(result.stderr.toString()).not.toContain("Expected union value");
+});
+
 test("tightens an existing secrets.env that was copied with a world-readable mode", () => {
 	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
 	tempDirs.push(root);

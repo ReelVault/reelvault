@@ -1,14 +1,18 @@
 import { join } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { env } from "@/config/env.config";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 import { MIGRATIONS_DIR, MIGRATIONS_TABLE_NAME } from "./constants/migrations.constants";
 import type { DatabaseTransaction, DatabaseTransactionOptions, DatabaseType } from "./database.types";
+import { existingInstallationEvidence } from "./database-boot.guard";
 import { pageCacheKiBForMemoryKiB, SqliteConnection } from "./database-connection.connection";
 import { DatabaseMaintenance } from "./database-maintenance.manager";
 import { MigrationRunner } from "./database-migrations.runner";
 import { WriteCoordinator } from "./database-write.coordinator";
 import { DatabaseQueryLogger, instrumentSqliteClient } from "./query-logger.logger";
 import { relations } from "./relations.schema";
+import { recoverPendingRestoreSwap } from "./restore-marker.recovery";
 
 export { MIGRATIONS_TABLE_NAME, pageCacheKiBForMemoryKiB };
 
@@ -23,6 +27,8 @@ export interface DatabaseFactoryOptions {
 	totalMemoryKiB?: number | undefined;
 	/** Test seam: override the measured database size (bytes) for mmap sizing. */
 	databaseSizeBytes?: number | undefined;
+	/** Test seam: free bytes on the volume holding a backup target. */
+	readFreeBytes?: ((path: string) => Promise<number>) | undefined;
 }
 
 /**
@@ -58,7 +64,11 @@ export class DatabaseFactory {
 		this.sqlite = this.connection.sqlite;
 		this.db = drizzle({ client: instrumentSqliteClient(this.sqlite, this.queryLogger), relations, logger: this.queryLogger });
 		this.writeCoordinator = new WriteCoordinator({ connection: this.connection, mainClient: this.db, queryLogger: this.queryLogger });
-		this.maintenance = new DatabaseMaintenance({ connection: this.connection, writeCoordinator: this.writeCoordinator });
+		this.maintenance = new DatabaseMaintenance({
+			connection: this.connection,
+			writeCoordinator: this.writeCoordinator,
+			readFreeBytes: options.readFreeBytes,
+		});
 		this.migrationRunner = new MigrationRunner({ connection: this.connection, db: this.db, maintenance: this.maintenance });
 	}
 
@@ -200,4 +210,57 @@ export class DatabaseFactory {
 	}
 }
 
-export const databaseFactory = new DatabaseFactory();
+// A restore swap whose detached helper died with the previous process (container
+// restart, crash) is finished before the database file is opened, so the next boot
+// starts on the restored bytes instead of reporting the restore failed. This is the
+// one async step at module scope: it must precede the connection, hence the top-level
+// await rather than a call in a later boot phase.
+await recoverPendingRestoreSwap(env.ROOT_DIR, env.DB_FILE_NAME);
+
+/**
+ * A missing database file in a directory that already holds ReelVault data is a
+ * detached disk or a bad mount, not a fresh install: silently creating an empty
+ * database there hides the old data and splits writes across two files. A
+ * genuinely empty directory still starts the first-run setup.
+ */
+async function refuseFreshInstallOverExistingData(dbPath: string): Promise<void> {
+	const evidence = await existingInstallationEvidence(dbPath);
+	if (evidence.length === 0) return;
+
+	console.error(
+		`The database file ${dbPath} is missing, but its directory already contains ReelVault data (${evidence.join(", ")}).\n` +
+			"If a disk or network mount is detached, reconnect it before starting.\n" +
+			"Otherwise restore a backup with `bun run db:restore <backup.sqlite>`, or move the data directory aside to start a fresh install.",
+	);
+	process.exit(1);
+}
+
+await refuseFreshInstallOverExistingData(join(env.ROOT_DIR, env.DB_FILE_NAME));
+
+/** True for the SQLite open failures an operator can recover from (corrupt file, bad mount, no permission). */
+function isDatabaseOpenFailure(error: unknown): boolean {
+	if (!isRecord(error)) return false;
+
+	return typeof error.code === "string" && error.code.startsWith("SQLITE_");
+}
+
+/**
+ * Opens the database, or ends the process with a recovery instruction. The
+ * factory opens at import time, before any error handler runs, so a corrupt
+ * file or a dead mount used to surface as a raw SQLite stack.
+ */
+function createBootDatabaseFactory(): DatabaseFactory {
+	try {
+		return new DatabaseFactory();
+	} catch (error) {
+		if (!isDatabaseOpenFailure(error)) throw error;
+		console.error(
+			`The database at ${join(env.ROOT_DIR, env.DB_FILE_NAME)} could not be opened: ${errorMessage(error)}\n` +
+				"Restore a backup with `bun run db:restore <backup.sqlite>` (a release runs `./start.sh db:restore <backup.sqlite>`), " +
+				"or move the database file aside to start a fresh install.",
+		);
+		process.exit(1);
+	}
+}
+
+export const databaseFactory = createBootDatabaseFactory();

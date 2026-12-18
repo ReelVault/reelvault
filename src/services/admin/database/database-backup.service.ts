@@ -295,10 +295,15 @@ class DatabaseBackupService {
 					await rename(stagingPath, filePath);
 					restrictToOwnerSync(filePath);
 					// An upload may come from another server version: describe its own schema tags, not this server's.
+					// Its stored secrets were sealed by the uploading server's secret, so no fingerprint is recorded.
 					const migrationTags = databaseMaintenanceRepository.getBackupMigrationTags(filePath) ?? [];
 					let manifest: BackupManifest;
 					try {
-						manifest = await writeBackupManifest(filePath, { createdAt: now.toISOString(), migrationTags });
+						manifest = await writeBackupManifest(filePath, {
+							createdAt: now.toISOString(),
+							migrationTags,
+							includeSecretFingerprint: false,
+						});
 					} catch (error) {
 						await Promise.all([deleteFile(filePath), deleteFile(backupManifestPath(filePath))]);
 						throw error;
