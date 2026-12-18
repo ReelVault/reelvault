@@ -1,6 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import type { LogMeta } from "@reelvault/sdk/common";
 import { Elysia, status } from "elysia";
 import { currentLogContext, runWithLogContext } from "@/utils/logging/log-context.utils";
+import { currentLogLevel, setLogLevel } from "@/utils/logging/logger.utils";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { requestLoggerMiddleware, responseStatus } from "./request-logger.middleware";
 
 describe("responseStatus", () => {
@@ -41,5 +44,38 @@ describe("request id correlation", () => {
 		);
 
 		expect(await response.json()).toEqual({ context: { requestId: "ctx-request-id" } });
+	});
+});
+
+describe("access log record", () => {
+	const accessRecords: LogMeta[] = [];
+	const initialLevel = currentLogLevel();
+	mockModuleWithRealExports("@/utils/logging/logger.utils", {
+		logAccessRecord: (_message: string, meta: LogMeta) => {
+			accessRecords.push(meta);
+
+			return true;
+		},
+	});
+	afterAll(() => {
+		setLogLevel(initialLevel);
+		restoreModuleMocks();
+	});
+
+	test("carries only server-side fields, never request headers", async () => {
+		setLogLevel("info");
+		const app = new Elysia().use(requestLoggerMiddleware).get("/safe", () => "ok");
+
+		const response = await app.handle(
+			new Request("http://localhost/safe", { headers: { authorization: "Bearer top-secret", cookie: "session=top-secret" } }),
+		);
+
+		expect(response.status).toBe(200);
+		expect(accessRecords).toHaveLength(1);
+		const record = accessRecords[0] ?? {};
+		// The fast path skips the sanitizer, so its record is pinned to the fields that are safe by construction.
+		const allowedKeys = new Set(["requestId", "path", "method", "durationMs", "status", "code", "clientIp", "userId", "profileId"]);
+		expect(Object.keys(record).filter((key) => !allowedKeys.has(key))).toEqual([]);
+		expect(JSON.stringify(record)).not.toContain("top-secret");
 	});
 });

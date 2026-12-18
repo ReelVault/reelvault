@@ -1,4 +1,5 @@
 import { type Subprocess, spawn } from "bun";
+import { withoutSecretEnv } from "@/config/env.config";
 import { watchForUnreapedProcess } from "./ffmpeg.process";
 import { type FfmpegProcessPurpose, ffmpegProcessTracker } from "./ffmpeg.process-tracker";
 
@@ -73,6 +74,8 @@ export function runTracked({
 		cmd,
 		stdout,
 		stderr: "pipe",
+		// ffmpeg needs PATH, HOME, fonts and driver variables, never the server's secrets.
+		env: withoutSecretEnv(),
 		...(maxBuffer === undefined ? {} : { maxBuffer }),
 		...(onExit === undefined ? {} : { onExit }),
 	});

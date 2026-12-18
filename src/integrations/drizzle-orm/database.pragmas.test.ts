@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
@@ -82,6 +82,16 @@ describe("database connection pragmas", () => {
 		expect(pageCacheKiBForMemoryKiB(8 * 1_024 * 1_024)).toBe(104_857);
 		expect(pageCacheKiBForMemoryKiB(32 * 1_024 * 1_024)).toBe(131_072);
 		expect(pageCacheKiBForMemoryKiB(undefined)).toBe(16_384);
+	});
+
+	test("creates the database, WAL and SHM readable only by the owner", () => {
+		const factory = createFactory(6 * 1_024 * 1_024);
+		// The WAL/SHM appear with the first write; SQLite gives them the database's mode.
+		factory.sqlite.run("CREATE TABLE mode_probe (id INTEGER)");
+
+		for (const suffix of ["", "-wal", "-shm"]) {
+			expect(statSync(`${factory.sqlite.filename}${suffix}`).mode & 0o777).toBe(0o600);
+		}
 	});
 
 	test("refreshes planner statistics without leaving the analyze sample limit behind", async () => {

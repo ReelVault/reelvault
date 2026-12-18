@@ -2,6 +2,16 @@ import { isNullish, isRecord } from "@/utils/types/type.utils";
 
 const SENSITIVE_LOG_KEY = /(authorization|cookie|password|secret|token|api[-_]?key|access[-_]?token|refresh[-_]?token|storage[-_]?key)/i;
 
+/**
+ * Key names that are a credential on their own. Matched per camelCase/separator
+ * segment ("profilePin", "pin_hash") so ordinary words that merely contain the
+ * letters ("mapping", "spinner") stay readable.
+ */
+const SENSITIVE_LOG_SEGMENTS = new Set(["pin", "passphrase", "credential", "credentials", "signature", "privatekey"]);
+
+/** Splits a key into its camelCase and separator-delimited words. */
+const KEY_SEGMENT_SEPARATOR = /[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])/;
+
 // Redaction only rewrites `Bearer <token>` and `kw=<value>` forms. The keyword prefilter is
 // case-insensitive so case variants ("PASSWORD=x", "BEARER x") are redacted too; benign
 // strings that merely contain the words (e.g. "keyboard") still skip the deep clone because
@@ -15,7 +25,17 @@ const SECRET_REDACT = /((?:password|token|secret|api[-_]?key)=)[^&\s]+/gi;
 const MAX_SANITIZE_DEPTH = 8;
 
 function isSensitiveKey(key: string | undefined): boolean {
-	return key !== undefined && key !== "" && SENSITIVE_LOG_KEY.test(key);
+	if (key === undefined || key === "") return false;
+	if (SENSITIVE_LOG_KEY.test(key)) return true;
+
+	const segments = key
+		.split(KEY_SEGMENT_SEPARATOR)
+		.filter((segment) => segment.length > 0)
+		.map((segment) => segment.toLowerCase());
+
+	return segments.some(
+		(segment, index) => SENSITIVE_LOG_SEGMENTS.has(segment) || SENSITIVE_LOG_SEGMENTS.has(segment + (segments[index + 1] ?? "")),
+	);
 }
 
 /** True only for strings the redaction patterns actually rewrite — benign values like "keyboard" no longer force a clone. */

@@ -24,6 +24,7 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import {
 	BACKUP_TARGETS_SETTING_KEY,
 	parseBackupTargets,
+	REDACTED_SETTING_VALUE,
 	redactSettingValue,
 	restoreRedactedBackupTargetSecrets,
 	sealBackupTargetSecrets,
@@ -261,6 +262,8 @@ class SystemSettingsService {
 
 		for (const [rawKey, rawValue] of Object.entries(updates)) {
 			const key = toSettingKey(rawKey);
+			// A redacted export marker is not a secret: importing an export back keeps the stored value.
+			if (SYSTEM_SETTINGS[key].redaction === "secret" && rawValue === REDACTED_SETTING_VALUE) continue;
 			const { parsedValue, finalSerialized } = this.parseAndSerialize(key, rawValue);
 			await assertSettingAllowed(key, parsedValue);
 

@@ -7,7 +7,7 @@ import { downloadsPreMigrationRepair } from "@/repositories/downloads/downloads.
 import { playlistItemsPreMigrationRepair } from "@/repositories/playlists/playlist-items.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
-import { deleteFile } from "@/utils/filesystem/file.utils";
+import { deleteFile, restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { backupManifestPath, writeBackupManifest } from "./backup-manifest.utils";
 import { databaseMaintenanceService } from "./database-maintenance.service";
@@ -62,6 +62,8 @@ async function writeSnapshotBackup(
 	migrationTags: string[],
 ): Promise<void> {
 	await createDirectory(dirname(backupPath));
+	// Same owner-only folder the admin backup path enforces: a snapshot is a full database copy.
+	restrictToOwnerSync(dirname(backupPath), "directory");
 	try {
 		await factory.backup(backupPath);
 		if (!(await factory.verifyBackup(backupPath, { requireMigrationsJournal: false }))) {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
@@ -104,6 +104,8 @@ describe("prepareRuntimeDirectories", () => {
 		expect(existsSync(join(configuredTranscodes, "session-1"))).toBe(false);
 		expect(readdirSync(configuredTranscodes)).toEqual([]);
 		expect(existsSync(configuredBackups)).toBe(true);
+		// The backups folder holds full database copies: owner-only from boot, not after the first backup.
+		expect(statSync(configuredBackups).mode & 0o777).toBe(0o700);
 		expect(existsSync(join(defaultTranscodes, "keep.txt"))).toBe(true);
 		removeTreeSync(defaultTranscodes);
 	});

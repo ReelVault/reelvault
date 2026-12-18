@@ -1,7 +1,7 @@
 import type { SettingsChangePlan, SettingsChangePlanItem } from "@reelvault/sdk/common";
 import { SETTING_KEYS, SYSTEM_SETTINGS } from "@/config/system-settings.definitions";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { redactSettingValue } from "@/services/admin/database/backup-targets/backup-targets.validator";
+import { REDACTED_SETTING_VALUE, redactSettingValue } from "@/services/admin/database/backup-targets/backup-targets.validator";
 import {
 	assertCrossFieldSettings,
 	assertSettingAllowed,
@@ -81,6 +81,21 @@ async function planOneKey(
 
 	if (input.kind === "reset" && !isCustom) {
 		return { item: { key, group: def.group, before, after, status: "unchanged" }, afterValue: value };
+	}
+	// An export publishes a marker for a secret, never the value. Importing it back must
+	// keep the stored secret instead of writing the marker over it.
+	if (def.redaction === "secret" && target === REDACTED_SETTING_VALUE) {
+		return {
+			item: {
+				key,
+				group: def.group,
+				before,
+				after,
+				status: "secret-redacted",
+				reason: "admin.settings.secret_redacted",
+			},
+			afterValue: value,
+		};
 	}
 	if (after === "***" && before !== "***") {
 		return {

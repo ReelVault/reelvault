@@ -8,7 +8,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory, directoryExists, removeTree } from "@/utils/filesystem/directory.utils";
-import { fileExists } from "@/utils/filesystem/file.utils";
+import { fileExists, restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("ServerDataUtils");
@@ -70,10 +70,14 @@ export async function ensureDataDirectories(): Promise<void> {
 		safeDirectories.push(dir);
 	}
 
-	const creationResults = await mapConcurrent(safeDirectories, systemResourcesService.getIoConcurrency(), async (dir) => ({
-		dir,
-		created: await createDirectory(dir),
-	}));
+	const creationResults = await mapConcurrent(safeDirectories, systemResourcesService.getIoConcurrency(), async (dir) => {
+		const created = await createDirectory(dir);
+		// The backups folder holds full database copies: owner-only from the first
+		// boot, not only after the first backup through the admin API.
+		if (created && dir === serverConfig.paths.backups) restrictToOwnerSync(dir, "directory");
+
+		return { dir, created };
+	});
 	// Boot continues (existing installs on odd mounts must not be locked out),
 	// but the failure is reported once here instead of as scattered write errors.
 	const failedDirs = creationResults.filter((entry) => !entry.created).map((entry) => entry.dir);

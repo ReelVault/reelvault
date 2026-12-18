@@ -117,7 +117,8 @@ export async function writeBackupManifest(
 	};
 
 	const manifestPath = backupManifestPath(backupPath);
-	await writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`, { durable: true });
+	// The manifest names the hashed database and its migration tags; beside a 0600 backup it is owner-only too.
+	await writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`, { durable: true, chmod: 0o600 });
 
 	return manifest;
 }

@@ -2,9 +2,11 @@ import type { Database } from "bun:sqlite";
 import { rm, stat, statfs } from "node:fs/promises";
 import { dirname } from "node:path";
 import { sleep } from "bun";
+import { withoutSecretEnv } from "@/config/env.config";
 import { PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
+import { restrictToOwnerSync } from "@/utils/filesystem/file.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { MIGRATIONS_TABLE_NAME } from "./constants/migrations.constants";
 import type { SqliteConnection } from "./database-connection.connection";
@@ -275,6 +277,10 @@ export class DatabaseMaintenance {
 				params: { exitCode: result.exitCode },
 			});
 		}
+		// A backup is a full copy of the database, secrets included. `VACUUM INTO`
+		// creates it with the umask mode (typically 0644), so every caller - API,
+		// migrations, CLI - gets an owner-only file from this one primitive.
+		restrictToOwnerSync(targetPath);
 	}
 
 	/**
@@ -444,9 +450,11 @@ export class DatabaseMaintenance {
 		].join("\n");
 
 		const proc = Bun.spawn({
-			cmd: [process.execPath, "-e", script],
+			// --no-env-file: the helper needs no server configuration, so it must not load the
+			// data folder's .env (and its secrets) on its own either.
+			cmd: [process.execPath, "--no-env-file", "-e", script],
 			// A debugger attached to the server (BUN_INSPECT*) would make the child try to listen on the same inspector socket and exit.
-			env: Object.fromEntries(Object.entries(Bun.env).filter(([name]) => !name.startsWith("BUN_INSPECT"))),
+			env: withoutSecretEnv(Object.fromEntries(Object.entries(Bun.env).filter(([name]) => !name.startsWith("BUN_INSPECT")))),
 			stdout: "pipe",
 			stderr: "pipe",
 			timeout: timeoutMs,

@@ -165,7 +165,9 @@ function bootstrapPersistedSecrets(): void {
 	}
 
 	if (Object.keys(generated).length > 0) {
-		mkdirSync(rootDir, { recursive: true });
+		// The data folder holds the database, its backups and secrets.env: owner-only
+		// from the first creation. An existing folder keeps the operator's mode.
+		mkdirSync(rootDir, { recursive: true, mode: 0o700 });
 		// A line the parser could not read (e.g. a colon instead of `=`) is about to be
 		// replaced by a generated value; keep the original file beside it for recovery.
 		if (existsSync(secretsPath)) {
@@ -319,6 +321,24 @@ export function describeEnvIssues(issues: ReadonlyArray<{ path: string; message:
 export interface SecretStrengthIssue {
 	readonly severity: "warning" | "error";
 	readonly message: string;
+}
+
+/**
+ * Environment variables that carry credentials. A spawned child (ffmpeg,
+ * sftp, the SQLite helper) never needs them, so it does not inherit them.
+ * Every new secret in {@link envSchema} belongs here too.
+ */
+export const SECRET_ENV_KEYS: ReadonlySet<string> = new Set(["BETTER_AUTH_SECRET", "SETUP_TOKEN", "METRICS_TOKEN", "GITHUB_TOKEN"]);
+
+/** The given environment without {@link SECRET_ENV_KEYS}; the source object is not modified. */
+export function withoutSecretEnv(source: Record<string, string | undefined> = process.env): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const [key, value] of Object.entries(source)) {
+		if (value === undefined || SECRET_ENV_KEYS.has(key)) continue;
+		result[key] = value;
+	}
+
+	return result;
 }
 
 /**

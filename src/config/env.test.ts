@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { betterAuthSecretStrengthIssue, describeEnvIssues, writeSecretsFile } from "./env.config";
+import { betterAuthSecretStrengthIssue, describeEnvIssues, withoutSecretEnv, writeSecretsFile } from "./env.config";
 
 test("describeEnvIssues lists one line per invalid variable with a fix hint", () => {
 	const message = describeEnvIssues([
@@ -75,6 +75,20 @@ test("keeps a short BETTER_AUTH_SECRET persisted by an older install working wit
 	expect(issue?.message).toContain("secrets.env");
 });
 
+test("drops credential variables from a child process environment without touching the source", () => {
+	const source = {
+		PATH: "/usr/bin",
+		LANG: "C",
+		BETTER_AUTH_SECRET: "auth",
+		SETUP_TOKEN: "setup",
+		METRICS_TOKEN: "metrics",
+		GITHUB_TOKEN: "github",
+	};
+
+	expect(withoutSecretEnv(source)).toEqual({ PATH: "/usr/bin", LANG: "C" });
+	expect(source.BETTER_AUTH_SECRET).toBe("auth");
+});
+
 const BOOT_SCRIPT = 'await import("./src/config/env.config.ts")';
 const repoRoot = join(import.meta.dir, "../..");
 
@@ -102,6 +116,17 @@ test("boots with a warning when secrets.env holds a short BETTER_AUTH_SECRET", (
 
 	expect(result.exitCode).toBe(0);
 	expect(result.stderr.toString()).toContain("secrets.env");
+});
+
+test("creates a missing data directory owner-only", () => {
+	const parent = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(parent);
+	const root = join(parent, "data");
+
+	const result = boot(root);
+
+	expect(result.exitCode).toBe(0);
+	expect(statSync(root).mode & 0o777).toBe(0o700);
 });
 
 test("refuses to boot when the environment supplies a short BETTER_AUTH_SECRET", () => {

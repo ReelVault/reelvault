@@ -12,6 +12,7 @@ import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertSessions, insertUsers, selectAdminAuditLogs, selectSessions } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
+import { buildSettingsChangePlan } from "./settings-change-plan.builder";
 import { requiredSideEffects, systemSettingsService } from "./system-settings.service";
 
 // Saved settings are read back from the migrated test database. Stubbed: the watcher
@@ -439,6 +440,32 @@ describe("systemSettingsService secret redaction", () => {
 
 		const row = (await systemSettingsRepository.list()).find((item) => item.key === "system.database.backupTargets");
 		expect(parseBackupTargets(row?.value ?? "[]")[0]).toMatchObject({ id: "offsite-s3", secretAccessKey: "super-secret-key" });
+	});
+
+	test("importing a redacted secret marker keeps the stored webhook secret", async () => {
+		await systemSettingsService.updateSettings({ "notifications.webhookSecretEncrypted": CIPHERTEXT });
+
+		await systemSettingsService.importSettings({
+			format: "reelvault.settings",
+			formatVersion: 1,
+			settings: { "notifications.webhookSecretEncrypted": "[REDACTED]" },
+		});
+
+		const row = (await systemSettingsRepository.list()).find((item) => item.key === "notifications.webhookSecretEncrypted");
+		expect(row?.value).toBe(CIPHERTEXT);
+		expect(systemSettingsStore.get("notifications.webhookSecretEncrypted")).toBe(CIPHERTEXT);
+	});
+
+	test("previews a redacted secret marker as kept, not as a change", async () => {
+		await systemSettingsService.updateSettings({ "notifications.webhookSecretEncrypted": CIPHERTEXT });
+
+		const plan = await buildSettingsChangePlan({
+			kind: "import",
+			settings: { "notifications.webhookSecretEncrypted": "[REDACTED]" },
+		});
+
+		expect(plan.items).toEqual([expect.objectContaining({ key: "notifications.webhookSecretEncrypted", status: "secret-redacted" })]);
+		expect(plan.changed).toBe(0);
 	});
 });
 

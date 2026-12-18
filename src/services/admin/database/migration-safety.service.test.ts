@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
@@ -8,7 +8,7 @@ import { DatabaseFactory, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-o
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { inspectBackupManifest } from "./backup-manifest.utils";
+import { backupManifestPath, inspectBackupManifest } from "./backup-manifest.utils";
 import { migrateWithBackup } from "./migration-safety.service";
 
 const root = mkdtempSync(join(tmpdir(), "reelvault-migrate-backup-"));
@@ -58,6 +58,10 @@ describe("pre-migration backup", () => {
 		expect(inspection.status).toBe("valid");
 		expect(inspection.manifest?.migrationTags).toEqual([]);
 		expect(applied).toBe(knownTagCount());
+		// A snapshot is a full database copy: file, manifest and folder are owner-only.
+		expect(statSync(backupPath!).mode & 0o777).toBe(0o600);
+		expect(statSync(backupManifestPath(backupPath!)).mode & 0o777).toBe(0o600);
+		expect(statSync(backupsDir).mode & 0o777).toBe(0o700);
 	});
 
 	test("refuses to migrate when the pre-migration snapshot fails the SQLite quick check", async () => {

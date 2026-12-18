@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { withoutSecretEnv } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { hashBackupFile } from "@/services/admin/database/backup-file-hash.utils";
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/database/backup-manifest.utils";
@@ -100,7 +101,11 @@ async function runBatch(
 		"--",
 		`${target.username}@${target.host}`,
 	];
-	const child = spawn("sftp", args, { signal: timeoutSignal(options.timeoutMs ?? SFTP_BATCH_TIMEOUT_MS, signal) });
+	const child = spawn("sftp", args, {
+		signal: timeoutSignal(options.timeoutMs ?? SFTP_BATCH_TIMEOUT_MS, signal),
+		// sftp needs PATH, HOME and TMPDIR; the server's credentials stay in this process.
+		env: withoutSecretEnv(),
+	});
 	let stdout = "";
 	let stderr = "";
 	let outputBytes = 0;

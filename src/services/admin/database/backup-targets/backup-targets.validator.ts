@@ -16,7 +16,7 @@ export const BACKUP_TARGETS_DEFAULT_VALUE = "[]";
 export const REDACTED_SECRET = "***";
 
 /** A fully secret setting publishes this marker instead of its value. */
-const REDACTED_VALUE = "[REDACTED]";
+export const REDACTED_SETTING_VALUE = "[REDACTED]";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_RETENTION_COUNT = 7;
@@ -109,7 +109,7 @@ function openSecretForSeal(stored: string, id: string): string {
 
 function sealTargetSecret(item: unknown): unknown {
 	if (!(isRecord(item) && item.type === "s3" && typeof item.secretAccessKey === "string")) return item;
-	if (item.secretAccessKey === REDACTED_SECRET || item.secretAccessKey === REDACTED_VALUE) throw invalidTarget(targetId(item.id));
+	if (item.secretAccessKey === REDACTED_SECRET || item.secretAccessKey === REDACTED_SETTING_VALUE) throw invalidTarget(targetId(item.id));
 
 	return { ...item, secretAccessKey: encryptSecret(openSecretForSeal(item.secretAccessKey, targetId(item.id)), env.BETTER_AUTH_SECRET) };
 }
@@ -140,7 +140,7 @@ export function restoreRedactedBackupTargetSecrets(incoming: string, current: st
 			existing?.type === "s3" &&
 			typeof existing.secretAccessKey === "string" &&
 			existing.secretAccessKey !== REDACTED_SECRET &&
-			existing.secretAccessKey !== REDACTED_VALUE
+			existing.secretAccessKey !== REDACTED_SETTING_VALUE
 		) {
 			return { ...item, secretAccessKey: existing.secretAccessKey };
 		}
@@ -282,7 +282,7 @@ export function redactBackupTarget(target: BackupTarget): RedactedBackupTarget {
  * Takes the definition so the decision does not depend on the key registry.
  */
 export function redactSettingValueForDefinition(definition: Pick<SettingDefinition, "redaction">, value: unknown): unknown {
-	if (definition.redaction === "secret") return typeof value === "string" && value.length > 0 ? REDACTED_VALUE : value;
+	if (definition.redaction === "secret") return typeof value === "string" && value.length > 0 ? REDACTED_SETTING_VALUE : value;
 	if (definition.redaction !== "structured" || typeof value !== "string") return value;
 
 	try {

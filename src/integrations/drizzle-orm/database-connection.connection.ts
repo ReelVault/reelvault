@@ -83,8 +83,9 @@ export class SqliteConnection {
 		this.databaseSizeOverrideBytes = options.databaseSizeBytes;
 		// With secrets provided via env, nothing else creates ROOT_DIR before this
 		// constructor runs at import time — a missing directory would surface as a
-		// raw SQLITE_CANTOPEN crash instead of a boot-time recovery.
-		mkdirSync(dirname(path), { recursive: true });
+		// raw SQLITE_CANTOPEN crash instead of a boot-time recovery. Owner-only:
+		// the folder holds the database and its WAL sidecars.
+		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 		this.sqlite = new Database(path);
 		this.configureConnection(this.sqlite);
 		// The database holds password hashes, session tokens and backup credentials; the journal files follow its mode.

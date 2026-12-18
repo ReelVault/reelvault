@@ -73,6 +73,10 @@ describe("DatabaseBackupService", () => {
 		try {
 			expect(backup.fileName).toMatch(BACKUP_NAME_PATTERN);
 			expect(backup.sizeBytes).toBe((await stat(backupPath)).size);
+			// A backup is a full database copy: file, manifest and folder are owner-only.
+			expect((await stat(backupPath)).mode & 0o777).toBe(0o600);
+			expect((await stat(backupManifestPath(backupPath))).mode & 0o777).toBe(0o600);
+			expect((await stat(serverConfig.paths.backups)).mode & 0o777).toBe(0o700);
 			const snapshot = new Database(backupPath, { readonly: true });
 			try {
 				expect(snapshot.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
