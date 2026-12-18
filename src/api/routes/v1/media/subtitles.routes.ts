@@ -21,7 +21,6 @@ import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { mergeVary } from "@/api/utils/http-response.utils";
 import { SUBTITLE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { subtitlesService } from "@/modules/subtitles/core/subtitles.service";
-import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
 
 const SUBTITLE_CONTENT_CACHE_OPTIONS: CacheOptions = { maxAge: 300, private: true };
 const SUBTITLE_CACHE_CONTROL = cacheControlFor(SUBTITLE_CONTENT_CACHE_OPTIONS);
@@ -126,15 +125,17 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 	)
 	.get(
 		"/:id",
-		async ({ params, profile }) => {
+		async ({ params, user, profile }) => {
 			const subtitle = await subtitlesService.getById(params.id);
-			await assertMediaFileVisibleToProfile(profile?.id, subtitle.mediaFileId);
+			// Subtitle metadata is stream-adjacent: apply the full media access
+			// policy (playback block, rating ceiling and plugin read policy).
+			await assertRouteMediaAccess({ user, profile }, subtitle.mediaFileId, "subtitle");
 
 			return subtitle;
 		},
 		{
 			params: IdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "subtitle.schema" },
+			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, 200: "subtitle.schema" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
 				operationId: "getSubtitle",

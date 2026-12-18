@@ -135,7 +135,7 @@ async function composePlaybackView(request: Request, parts: RequestParts, _dispa
 			return await getApi16PlaybackView(
 				mediaFileId,
 				profile?.id,
-				toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy),
+				toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy, resolved?.apiKey?.scope),
 				include,
 			);
 		},

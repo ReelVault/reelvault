@@ -8,6 +8,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { subtitlesService } from "@/modules/subtitles/core/subtitles.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 
@@ -54,7 +55,11 @@ export const lookupRoutes = new Elysia({ prefix: "/lookup", tags: ["Lookup"] })
 	)
 	.get(
 		"/subtitles",
-		async ({ query }) => {
+		async ({ query, user, profile }) => {
+			// Looking up subtitles reads the media item's title, year and external ids
+			// and asks the installed subtitle providers, so it is stream-adjacent: the
+			// same profile ceiling, playback block and plugin access policy apply.
+			await assertRouteMediaAccess({ user, profile }, query.mediaFileId, "subtitle");
 			const languages = parseLanguages(query.language);
 			if (languages === undefined) return await subtitlesService.searchProviders({ mediaFileId: query.mediaFileId });
 
@@ -63,7 +68,7 @@ export const lookupRoutes = new Elysia({ prefix: "/lookup", tags: ["Lookup"] })
 		{
 			rateLimit: routeLimit("lookup-subtitles", 30),
 			query: SubtitleLookupQuerySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED, 200: t.Array(SubtitleProviderSearchResponseSchema) },
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 403: "error.response", 200: t.Array(SubtitleProviderSearchResponseSchema) },
 			detail: {
 				operationId: "lookupSubtitles",
 				summary: "Look subtitles up at the subtitle providers",

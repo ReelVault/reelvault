@@ -72,15 +72,15 @@ test("refuses a cast URL while casting is switched off", async () => {
 	expect(await response.json()).toMatchObject({ code: "cast.disabled" });
 });
 
-test("refuses a cast URL for a session another profile owns", async () => {
+test("a cast URL for a session another profile owns answers the same not-found as a missing session", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	systemSettingsStore.setRuntimeValue("cast.enabled", true);
 	stubs.push(sessionOwnedBy("profile-2"));
 
 	const response = await requestCastUrl();
 
-	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "stream.session_not_owned" });
+	expect(response.status).toBe(404);
+	expect(await response.json()).toMatchObject({ code: "stream.session_not_found" });
 });
 
 test("playlist is refused when the stream-access policy denies the session's media", async () => {
@@ -540,14 +540,14 @@ test("playback session switch hands the presented API key id to the lifecycle as
 	expect(switched.calls[0]?.[4]).toMatchObject({ userId: "user-1", apiKeyId: "key-1" });
 });
 
-test("switch refuses another profile's session", async () => {
+test("switch answers the same not-found for another profile's session", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-2" })));
 
 	const response = await app.handle(switchRequest({ maxBitrateKbps: 900 }));
 
-	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "stream.session_not_owned" });
+	expect(response.status).toBe(404);
+	expect(await response.json()).toMatchObject({ code: "stream.session_not_found" });
 });
 
 test("switch reports the disabled feature flag with a stable code", async () => {

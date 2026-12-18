@@ -4,6 +4,7 @@ import { playbackRepository } from "@/repositories/playback/playback.repository"
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalidation.cache";
 import { assertMetadataExists } from "@/services/users/profiles/metadata-existence.utils";
+import { assertTitlesAllowedForProfile } from "@/services/users/ratings/content-rating.service";
 import { assertProfileId } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
@@ -27,7 +28,10 @@ export async function setContinueWatchingPin(metadataId: string, pinned: boolean
 		// Unpinning is idempotent cleanup and also clears a pin whose title has left the catalog.
 		await databaseFactory.transaction(
 			async (tx) => {
-				if (pinned) await assertMetadataExists([metadataId], tx);
+				if (pinned) {
+					await assertMetadataExists([metadataId], tx);
+					await assertTitlesAllowedForProfile(profileId, [metadataId], tx);
+				}
 				await profilePreferencesRepository.setContinueWatchingPin({ profileId, metadataId, pinned, tx });
 			},
 			{ immediate: true },
@@ -53,7 +57,10 @@ export async function updateContinueWatchingState(
 
 		await databaseFactory.transaction(
 			async (tx) => {
-				if (createsState) await assertMetadataExists([metadataId], tx);
+				if (createsState) {
+					await assertMetadataExists([metadataId], tx);
+					await assertTitlesAllowedForProfile(profileId, [metadataId], tx);
+				}
 				if (state.dismissed !== undefined) {
 					if (state.dismissed) {
 						await playbackRepository.dismissContinueWatching(profileId, metadataId, tx);

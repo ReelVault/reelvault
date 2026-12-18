@@ -1,5 +1,5 @@
 import type { PluginAccessContext } from "@reelvault/sdk/plugin";
-import { assertSessionAccess } from "@/modules/streaming/sessions/session-access.guard";
+import { assertSessionAccess, assertSessionOwnershipById } from "@/modules/streaming/sessions/session-access.guard";
 import { assertActiveStreamAccess, assertActiveStreamAccessMany } from "@/modules/streaming/sessions/stream-access.guard";
 import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
@@ -77,7 +77,36 @@ export function createRouteMediaAccessChecker(
 		});
 }
 
+/**
+ * A session of another profile (or an admin-terminated one) must not be
+ * distinguishable from a missing session on an HTTP route, so every playback
+ * route reports the same 404/stream.session_not_found answer as the GET read.
+ */
+function rethrowSessionNotFound(error: unknown, sessionId: string): never {
+	if (error instanceof DomainError && (error.code === "stream.session_not_owned" || error.code === "stream.session_terminated")) {
+		throw new DomainError("not_found", `Playback session not found: ${sessionId}`, {
+			code: "stream.session_not_found",
+			cause: error,
+		});
+	}
+
+	throw error;
+}
+
 /** Route guard for a playback session: ownership plus the plugin stream-access policy. */
-export async function assertRouteSessionAccess(context: RouteAccessContext, sessionId: string): Promise<void> {
-	await assertSessionAccess(sessionId, context.user?.id, context.profile?.id);
+export async function assertRouteSessionAccess(context: RouteAccessContext, sessionId: string) {
+	try {
+		return await assertSessionAccess(sessionId, context.user?.id, context.profile?.id);
+	} catch (error) {
+		rethrowSessionNotFound(error, sessionId);
+	}
+}
+
+/** Ownership-only route guard for hot paths (HLS segments) with the same uniform 404 mapping. */
+export function assertRouteSessionOwnership(sessionId: string, profileId?: string) {
+	try {
+		return assertSessionOwnershipById(sessionId, profileId);
+	} catch (error) {
+		rethrowSessionNotFound(error, sessionId);
+	}
 }

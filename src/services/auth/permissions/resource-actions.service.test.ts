@@ -50,6 +50,20 @@ test("reports no selected profile as a session fact", () => {
 	});
 });
 
+test("an administrator using a read-only API key gets no catalog management actions", () => {
+	const context = toResourceActionContext({ role: "admin" }, { id: "profile-1" }, CAPABILITIES, undefined, "read_only");
+
+	expect(metadataActions({ ...context, mediaFiles: PLAYABLE_FILES })).toEqual({
+		play: { allowed: true },
+		download: { allowed: true },
+		edit: { allowed: false, code: "permission.denied" },
+		delete: { allowed: false, code: "permission.denied" },
+		refresh: { allowed: false, code: "permission.denied" },
+		identify: { allowed: false, code: "permission.denied" },
+		manage: { allowed: false, code: "permission.denied" },
+	});
+});
+
 test("offers an admin every title action when a profile and a playable file are present", () => {
 	expect(
 		metadataActions({

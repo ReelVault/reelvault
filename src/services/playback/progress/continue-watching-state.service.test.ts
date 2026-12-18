@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { insertMetadata, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { insertMetadata, insertProfilePolicies, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { updateContinueWatchingState } from "./continue-watching-state.service";
 
@@ -42,4 +44,25 @@ test("checks title existence and writes a continued-watching pin in the same tra
 	expect(checkTx).toBe(writeTx);
 	expect(checkTx).not.toBeUndefined();
 	expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "profile-1" })).toEqual(["meta-1"]);
+});
+
+test("refuses to pin or dismiss a title above the profile's rating ceiling", async () => {
+	await insertUsers(db.client(), { id: "user-1", name: "Alice", email: "alice@example.test", emailVerified: true });
+	await insertProfilePolicies(db.client(), {
+		id: "policy-pg",
+		name: "Up to PG",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+	});
+	await insertProfiles(db.client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-pg" });
+	await insertMetadata(db.client(), { id: "meta-r", stableKey: "meta-r", title: "Thriller", type: "movie", releaseDate: "2020-01-01" });
+	await db.client().update(schema.metadata).set({ contentRating: "R" }).where(eq(schema.metadata.id, "meta-r"));
+
+	for (const state of [{ pinned: true }, { dismissed: true }]) {
+		await expect(updateContinueWatchingState("meta-r", state, "profile-kids")).rejects.toMatchObject({
+			category: "not_found",
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "meta-r" },
+		});
+	}
+	expect(await profilePreferencesRepository.getContinueWatchingPins({ profileId: "profile-kids" })).toEqual([]);
 });

@@ -6,6 +6,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.mi
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
@@ -191,6 +192,33 @@ test("include=actions adds the play decision and refuses editing without the per
 	expect(body.actions?.edit?.code).toBe("permission.denied");
 	expect(body).not.toHaveProperty("videoStreams");
 	expect(body).not.toHaveProperty("state");
+});
+
+test("include=actions refuses editing for an administrator using a read-only API key", async () => {
+	stubs.push(
+		stubMethod(apiKeysService, "authenticate", async () => ({
+			id: "key-readonly",
+			scope: "read_only",
+			expiresAt: null,
+			user: { id: "admin-1", name: "Admin", email: "admin@example.com", role: "admin", banned: false, banExpires: null },
+		})),
+	);
+	await client()
+		.insert(schema.users)
+		.values({ id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
+	await client().insert(schema.profiles).values({ id: "admin-profile", userId: "admin-1", name: "Admin" });
+	const mediaFileId = await insertMovieMediaFile(client(), "/media/read-only-actions.mkv");
+
+	const response = await app.handle(
+		new Request(`http://localhost/media-files/${mediaFileId}?include=actions`, {
+			headers: { "x-api-key": "rv_readonly", "x-profile-id": "admin-profile" },
+		}),
+	);
+	const body = (await response.json()) as MediaFileBody;
+
+	expect(response.status).toBe(200);
+	expect(body.actions?.play).toEqual({ allowed: true });
+	expect(body.actions?.edit).toEqual({ allowed: false, code: "permission.denied" });
 });
 
 test("include=state adds the title's in-progress state at half the movie", async () => {

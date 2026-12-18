@@ -209,6 +209,23 @@ test("refuses subtitle content to a blocked profile when its info is not cached"
 	expect(body.code).toBe("profile.playback_blocked");
 });
 
+test("subtitle metadata applies the profile's full media access policy", async () => {
+	await seedContentWorld();
+	const read = (profileId: string) =>
+		app.handle(
+			new Request("http://localhost/subtitles/sub-1", {
+				headers: { authorization: "Bearer test", "x-profile-id": profileId },
+			}),
+		);
+
+	const allowed = await read("profile-adult");
+	const blocked = await read("profile-blocked");
+
+	expect(allowed.status).toBe(200);
+	expect(blocked.status).toBe(403);
+	expect(await blocked.json()).toMatchObject({ code: "profile.playback_blocked" });
+});
+
 test("refuses subtitle content to a blocked profile when its info is already cached", async () => {
 	await seedContentWorld();
 	await subtitleInfoCache.getOrSet("sub-1");

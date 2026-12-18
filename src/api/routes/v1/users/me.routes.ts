@@ -96,7 +96,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	})
 	.get(
 		"/permissions",
-		async ({ user, profile, profileLocked }) => await serverStateService.getMePermissions(requireUser(user), profile, profileLocked),
+		async ({ user, profile, profileLocked, apiKey }) =>
+			await serverStateService.getMePermissions(requireUser(user), profile, profileLocked, apiKey?.scope),
 		{
 			response: { ...ROUTE_ERRORS.AUTH, 200: MePermissionsSchema },
 			detail: {
@@ -109,7 +110,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	)
 	.get(
 		"/navigation",
-		async ({ user, profile, profileLocked }) => await serverStateService.getMeNavigation(requireUser(user), profile, profileLocked),
+		async ({ user, profile, profileLocked, apiKey }) =>
+			await serverStateService.getMeNavigation(requireUser(user), profile, profileLocked, apiKey?.scope),
 		{
 			response: { ...ROUTE_ERRORS.AUTH, 200: MeNavigationSchema },
 			detail: {

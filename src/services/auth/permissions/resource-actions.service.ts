@@ -1,4 +1,4 @@
-import type { ActionDecision, ErrorCode, Permission, ResourceActions, ServerCapabilities, User } from "@reelvault/sdk/common";
+import type { ActionDecision, ApiKeyScope, ErrorCode, Permission, ResourceActions, ServerCapabilities, User } from "@reelvault/sdk/common";
 import type { ResolvedProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { getPermissions, getProfilePermissions } from "./permission.service";
 
@@ -45,9 +45,17 @@ export function toResourceActionContext(
 	profile: { id: string } | null | undefined,
 	capabilities: ServerCapabilities,
 	policy?: ActionPolicyBlocks,
+	apiKeyScope?: ApiKeyScope,
 ): ResourceActionContext {
+	let permissions: readonly Permission[];
+	if (policy) {
+		permissions = getProfilePermissions(user, { lockSwitching: policy.lockSwitching === true }, apiKeyScope);
+	} else {
+		permissions = getPermissions(user, apiKeyScope);
+	}
+
 	return {
-		permissions: policy ? getProfilePermissions(user, { lockSwitching: policy.lockSwitching === true }) : getPermissions(user),
+		permissions,
 		capabilities,
 		hasProfile: Boolean(profile?.id),
 		blockPlayback: policy?.blockPlayback === true,

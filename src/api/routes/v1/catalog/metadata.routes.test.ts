@@ -7,10 +7,11 @@ import { meSeriesRoutes } from "@/api/routes/v1/users/me-series.routes";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-summaries.writer";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { workerService } from "@/workers/worker.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
-import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
+import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import {
 	insertCollections,
 	insertCompanies,
@@ -686,6 +687,34 @@ const MANAGEMENT_DENIED = {
 	identify: { allowed: false, code: "permission.denied" },
 	manage: { allowed: false, code: "permission.denied" },
 };
+
+test("a title's actions refuse catalog management for an administrator using a read-only API key", async () => {
+	stubs.push(
+		stubMethod(apiKeysService, "authenticate", async () => ({
+			id: "key-readonly",
+			scope: "read_only",
+			expiresAt: null,
+			user: { id: "admin-1", name: "Admin", email: "admin@example.com", role: "admin", banned: false, banExpires: null },
+		})),
+	);
+	await insertUsers(client(), { id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
+	await insertProfiles(client(), { id: "admin-profile", userId: "admin-1", name: "Admin" });
+	await seedMovieTitleActions("movie-readonly", [true]);
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata/movie-readonly?fields=id&include=actions", {
+			headers: { "x-api-key": "rv_readonly", "x-profile-id": "admin-profile" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { actions?: unknown };
+	expect(body.actions).toEqual({
+		play: { allowed: true },
+		download: { allowed: true },
+		...MANAGEMENT_DENIED,
+	});
+});
 
 test("a single title without media files refuses playback and download in its actions", async () => {
 	signIn();

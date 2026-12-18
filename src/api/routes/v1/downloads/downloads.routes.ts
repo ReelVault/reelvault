@@ -1,4 +1,5 @@
 import {
+	type ApiKeyScope,
 	AutoDeletePreviewSchema,
 	BulkCreateDownloadsBodySchema,
 	BulkDownloadsBodySchema,
@@ -10,12 +11,14 @@ import {
 	DownloadsListQuerySchema,
 	DownloadsListResponseSchema,
 	IncludeQuerySchema,
+	type Permission,
 	PinDownloadBodySchema,
 	PinDownloadResultSchema,
 	PrepareDownloadSchema,
 	SmartDownloadPlanSchema,
 	SmartDownloadQueueResponseSchema,
 	SuccessResponseSchema,
+	type User,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
@@ -64,15 +67,22 @@ function pruneDownloadsRow<T extends object>(row: T, included: ReadonlySet<strin
 	return base;
 }
 
+/** Download actions are writes: a read-only API key gets none, matching the resolver's non-GET refusal. */
+function actionPermissions(user: User | null | undefined, apiKey: { scope: ApiKeyScope } | null | undefined): Permission[] {
+	if (apiKey?.scope === "read_only") return [];
+
+	return getPermissions(user);
+}
+
 export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Downloads"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.guard({ auth: true, profileRequired: true })
 	.get(
 		"/",
-		async ({ query, profile, user }) => {
+		async ({ query, profile, user, apiKey }) => {
 			const included = parseMetadataIncludes(query.include, DOWNLOADS_LIST_INCLUDE_NAMES);
-			const page = await downloadsService.list(requireProfileId(profile), query, getPermissions(user), included);
+			const page = await downloadsService.list(requireProfileId(profile), query, actionPermissions(user, apiKey), included);
 
 			return { ...page, data: page.data.map((row) => pruneDownloadsRow(row, included)) };
 		},
@@ -98,10 +108,10 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 	})
 	.post(
 		"/",
-		async ({ body, user, profile }) => {
+		async ({ body, user, profile, apiKey }) => {
 			await assertRouteMediaAccess({ user, profile }, body.mediaFileId, "download");
 
-			return await downloadsService.prepare(requireProfileId(profile), body.mediaFileId, body.quality, getPermissions(user));
+			return await downloadsService.prepare(requireProfileId(profile), body.mediaFileId, body.quality, actionPermissions(user, apiKey));
 		},
 		{
 			rateLimit: routeLimit("downloads-prepare", 10),
@@ -116,12 +126,12 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 	)
 	.post(
 		"/bulk-cancel",
-		async ({ body, user, profile }) =>
+		async ({ body, user, profile, apiKey }) =>
 			await downloadsService.bulk(
 				requireProfileId(profile),
 				{ action: "cancel", jobIds: body.ids },
 				(mediaFileId) => assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
-				getPermissions(user),
+				actionPermissions(user, apiKey),
 			),
 		{
 			rateLimit: routeLimit("downloads-bulk-cancel", 30),
@@ -137,12 +147,12 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 	)
 	.post(
 		"/bulk-retry",
-		async ({ body, user, profile }) =>
+		async ({ body, user, profile, apiKey }) =>
 			await downloadsService.bulk(
 				requireProfileId(profile),
 				{ action: "retry", jobIds: body.ids },
 				(mediaFileId) => assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
-				getPermissions(user),
+				actionPermissions(user, apiKey),
 			),
 		{
 			rateLimit: routeLimit("downloads-bulk-retry", 30),
@@ -158,12 +168,12 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 	)
 	.post(
 		"/bulk-delete",
-		async ({ body, user, profile }) =>
+		async ({ body, user, profile, apiKey }) =>
 			await downloadsService.bulk(
 				requireProfileId(profile),
 				{ action: "delete", jobIds: body.ids },
 				(mediaFileId) => assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
-				getPermissions(user),
+				actionPermissions(user, apiKey),
 			),
 		{
 			rateLimit: routeLimit("downloads-bulk-delete", 30),
@@ -225,9 +235,9 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 	)
 	.get(
 		"/:jobId",
-		async ({ params, query, profile, user }) => {
+		async ({ params, query, profile, user, apiKey }) => {
 			const included = parseMetadataIncludes(query.include, DOWNLOADS_LIST_INCLUDE_NAMES);
-			const view = await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile), getPermissions(user), {
+			const view = await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile), actionPermissions(user, apiKey), {
 				included,
 				fields: query.fields,
 			});
@@ -306,11 +316,11 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 	})
 	.post(
 		"/:jobId/retry",
-		async ({ params, user, profile }) => {
+		async ({ params, user, profile, apiKey }) => {
 			const owned = await downloadsService.ownedDownloadForProfile(params.jobId, requireProfileId(profile));
 			await assertRouteMediaAccess({ user, profile }, owned.mediaFileId, "download");
 
-			return await downloadsService.retryForRow(owned, getPermissions(user));
+			return await downloadsService.retryForRow(owned, actionPermissions(user, apiKey));
 		},
 		{
 			rateLimit: routeLimit("downloads-retry", 10),

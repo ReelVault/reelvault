@@ -113,7 +113,7 @@ export const librariesRoutes = new Elysia({
 
 			if (included.has("actions"))
 				actions = libraryActions(
-					toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id)),
+					toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id), apiKey?.scope),
 				);
 			const data = page.data.map((entity) =>
 				libraryListRow(entity, { included, requested, scanByLibraryId, healthByLibraryId, actions, isAdmin }),
@@ -205,7 +205,7 @@ export const librariesRoutes = new Elysia({
 				params.libraryId,
 				query,
 				loadOptions,
-				toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id)),
+				toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id), apiKey?.scope),
 			);
 
 			if (!isRecord(entity)) return entity;

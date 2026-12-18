@@ -1,4 +1,13 @@
-import type { MeNavigation, MePermissions, ServerCapabilities, ServerInfo, SetupNext, SetupState, User } from "@reelvault/sdk/common";
+import type {
+	ApiKeyScope,
+	MeNavigation,
+	MePermissions,
+	ServerCapabilities,
+	ServerInfo,
+	SetupNext,
+	SetupState,
+	User,
+} from "@reelvault/sdk/common";
 import { API_CONTRACT_VERSION, OLDEST_SERVED_API_CONTRACT, SERVER_VERSION } from "@/config/version.constants";
 import type { ProfileRow } from "@/repositories/users/profiles/profiles.repository";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
@@ -45,10 +54,15 @@ const LOCKED_PROFILE_POLICY = { lockSwitching: true } as const;
 const LOCKED_NAVIGATION_POLICY = { blockPlayback: false, blockDownloads: false, blockProfileCreation: false } as const;
 
 /** The permission and capability decisions for the caller's active profile. */
-async function getMePermissions(user: User, profile: ProfileRow | null, profileLocked?: boolean): Promise<MePermissions> {
+async function getMePermissions(
+	user: User,
+	profile: ProfileRow | null,
+	profileLocked?: boolean,
+	apiKeyScope?: ApiKeyScope,
+): Promise<MePermissions> {
 	if (profileLocked === true) {
 		return {
-			permissions: getProfilePermissions(user, LOCKED_PROFILE_POLICY),
+			permissions: getProfilePermissions(user, LOCKED_PROFILE_POLICY, apiKeyScope),
 			capabilities: { ...serverCapabilitiesService.get() },
 			profileSelectionRequired: true,
 		};
@@ -56,20 +70,25 @@ async function getMePermissions(user: User, profile: ProfileRow | null, profileL
 	const policy = await resolveProfilePolicy(profile?.id);
 
 	return {
-		permissions: getProfilePermissions(user, policy),
+		permissions: getProfilePermissions(user, policy, apiKeyScope),
 		capabilities: { ...serverCapabilitiesService.get() },
 		profileSelectionRequired: profile === null,
 	};
 }
 
 /** The page ids the caller's active profile may open. */
-async function getMeNavigation(user: User, profile: ProfileRow | null, profileLocked?: boolean): Promise<MeNavigation> {
+async function getMeNavigation(
+	user: User,
+	profile: ProfileRow | null,
+	profileLocked?: boolean,
+	apiKeyScope?: ApiKeyScope,
+): Promise<MeNavigation> {
 	if (profileLocked === true) {
-		return getNavigation(getProfilePermissions(user, LOCKED_PROFILE_POLICY), LOCKED_NAVIGATION_POLICY);
+		return getNavigation(getProfilePermissions(user, LOCKED_PROFILE_POLICY, apiKeyScope), LOCKED_NAVIGATION_POLICY);
 	}
 	const policy = await resolveProfilePolicy(profile?.id);
 
-	return getNavigation(getProfilePermissions(user, policy), policy);
+	return getNavigation(getProfilePermissions(user, policy, apiKeyScope), policy);
 }
 
 export const serverStateService = { getServerInfo, getServerCapabilities, getSetupState, getMePermissions, getMeNavigation };

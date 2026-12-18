@@ -10,11 +10,12 @@ import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { UP_TO_PG } from "../../../../../tests/helpers/kids-policy.fixture";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../../tests/helpers/media.fixture";
-import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
+import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { insertProfilePolicies, insertProfiles, insertVerifiedUser } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { downloadsRoutes } from "./downloads.routes";
@@ -269,6 +270,30 @@ test("GET /v1/me/downloads/:jobId/status answers 404 for a missing or not-owned 
 	expect(await missing.json()).toMatchObject({ code: "downloads.not_found" });
 	expect(foreign.status).toBe(404);
 	expect(await foreign.json()).toMatchObject({ code: "downloads.not_found" });
+});
+
+test("GET /v1/me/downloads/:jobId offers no write actions to a read-only API key", async () => {
+	stubs.push(
+		stubMethod(apiKeysService, "authenticate", async () => ({
+			id: "key-readonly",
+			scope: "read_only",
+			expiresAt: null,
+			user: { id: "user-1", name: "Ann", email: "user-1@example.com", role: "user", banned: false, banExpires: null },
+		})),
+	);
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-1", mediaFileId });
+
+	const response = await app.handle(
+		new Request("http://localhost/v1/me/downloads/dl-1", {
+			headers: { "x-api-key": "rv_readonly", "x-profile-id": "profile-1" },
+		}),
+	);
+	const body = (await response.json()) as { actions?: { cancel?: unknown; delete?: unknown } };
+
+	expect(response.status).toBe(200);
+	expect(body.actions?.cancel).toEqual({ allowed: false, code: "permission.denied" });
+	expect(body.actions?.delete).toEqual({ allowed: false, code: "permission.denied" });
 });
 
 test("GET /v1/me/downloads/:jobId returns only the fields asked for and the full job without them", async () => {

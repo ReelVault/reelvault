@@ -1,4 +1,4 @@
-import type { MetadataPlaybackProgress, PlaybackItemStatus, SmartPlaySuggestion } from "@reelvault/sdk/common";
+import type { ApiKeyScope, MetadataPlaybackProgress, PlaybackItemStatus, SmartPlaySuggestion } from "@reelvault/sdk/common";
 import { DEFAULT_NEXT_UP_RULES, type EpisodeOrdering, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
@@ -55,13 +55,17 @@ export interface DetailsViewCaller {
  * The caller's facts for the details view, read off the `/me` answer the same way the title route derived them from
  * the resolved session: the profile and user ids, and the action context (role, profile presence, live capabilities).
  */
-export function detailsViewCallerFromMe(meBody: Record<string, unknown>, policy?: ActionPolicyBlocks): DetailsViewCaller {
+export function detailsViewCallerFromMe(
+	meBody: Record<string, unknown>,
+	policy?: ActionPolicyBlocks,
+	apiKeyScope?: ApiKeyScope,
+): DetailsViewCaller {
 	const profile = isRecord(meBody.profile) ? meBody.profile : undefined;
 	const profileId = profile !== undefined && typeof profile.id === "string" ? profile.id : undefined;
 	const user = isRecord(meBody.user) ? meBody.user : undefined;
 	const userId = user !== undefined && typeof user.id === "string" ? user.id : undefined;
 
-	return detailsViewCaller(user, userId, profileId, policy);
+	return detailsViewCaller(user, userId, profileId, policy, apiKeyScope);
 }
 
 /**
@@ -73,7 +77,7 @@ export function detailsViewCallerFromMe(meBody: Record<string, unknown>, policy?
  * path). The profile policy both paths feed in is resolved the same way execution resolves it.
  */
 export function detailsViewCallerFromResolvedSession(resolved: ResolvedSession, policy?: ActionPolicyBlocks): DetailsViewCaller {
-	return detailsViewCaller(resolved.user ?? undefined, resolved.user?.id, resolved.profile?.id, policy);
+	return detailsViewCaller(resolved.user ?? undefined, resolved.user?.id, resolved.profile?.id, policy, resolved.apiKey?.scope);
 }
 
 function detailsViewCaller(
@@ -81,12 +85,14 @@ function detailsViewCaller(
 	userId: string | undefined,
 	profileId: string | undefined,
 	policy?: ActionPolicyBlocks,
+	apiKeyScope?: ApiKeyScope,
 ): DetailsViewCaller {
 	const actionContext = toResourceActionContext(
 		user === undefined ? undefined : { role: user.role === "admin" ? ("admin" as const) : ("user" as const) },
 		profileId === undefined ? undefined : { id: profileId },
 		serverCapabilitiesService.get(),
 		policy,
+		apiKeyScope,
 	);
 
 	return { profileId, userId, actionContext };

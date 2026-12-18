@@ -210,7 +210,7 @@ export const mediaFilesRoutes = new Elysia({
 		async ({ query, profile, user, apiKey }) => {
 			const included = parseMetadataIncludes(query.include, MEDIA_FILE_INCLUDE_NAMES);
 			const [page, policy] = await Promise.all([mediaService.getAll(query, profile?.id, included), resolveProfilePolicy(profile?.id)]);
-			const context = toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy);
+			const context = toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy, apiKey?.scope);
 			const extra = await mediaFileListFragments(page.data, included, profile?.id);
 			const data = page.data.map((row) => mediaFileListRow(row, included, context, extra, adminFragments(user, apiKey, policy)));
 			return { ...page, data };
@@ -440,7 +440,7 @@ export const mediaFilesRoutes = new Elysia({
 			const entity = await mediaService.getById(
 				params.mediaFileId,
 				query,
-				toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy),
+				toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy, apiKey?.scope),
 				included,
 			);
 

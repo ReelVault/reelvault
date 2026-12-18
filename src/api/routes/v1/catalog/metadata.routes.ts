@@ -1,4 +1,5 @@
 import {
+	type ApiKeyScope,
 	BulkDeleteBodySchema,
 	BulkResultSchema,
 	CreateMetadataSchema,
@@ -141,6 +142,7 @@ async function listMetadata(
 	query: Parameters<typeof metadataService.getAll>[0] & IncludeQuery,
 	user: Pick<User, "role"> | null | undefined,
 	profile: { id: string } | null | undefined,
+	apiKeyScope?: ApiKeyScope,
 ) {
 	const includes = parseMetadataIncludes(query.include, METADATA_LIST_INCLUDE_NAMES);
 	const profileId = profile?.id;
@@ -153,7 +155,8 @@ async function listMetadata(
 	}
 	if (!includes.has("actions")) return result;
 
-	const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profile?.id));
+	const policy = await resolveProfilePolicy(profile?.id);
+	const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy, apiKeyScope);
 	const countsByMetadataId = await mediaFilesService.getMediaFileActionCountsByMetadataIds(result.data.map((row) => row.id));
 	const data = result.data.map((row) =>
 		withActions(
@@ -185,7 +188,7 @@ export const metadataRoutes = new Elysia({
 		"metadata.update.body": UpdateMetadataSchema,
 	})
 	.guard({ auth: true, profileUnlessOpenAccount: true })
-	.get("/", async ({ query, user, profile }) => await listMetadata(query, user, profile), {
+	.get("/", async ({ query, user, profile, apiKey }) => await listMetadata(query, user, profile, apiKey?.scope), {
 		query: MetadataListQuerySchema,
 		response: { ...ROUTE_ERRORS.AUTH, 200: "metadata.list.schema" },
 		...cached({ maxAge: 60, private: true }),
@@ -340,7 +343,8 @@ export const metadataRoutes = new Elysia({
 				result = page.data[0] ?? result;
 			}
 			if (!includes.has("actions")) return result;
-			const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get(), await resolveProfilePolicy(profileId));
+			const policy = await resolveProfilePolicy(profileId);
+			const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get(), policy, apiKey?.scope);
 			const mediaFileCounts = await mediaFilesService.getMediaFileActionCounts(params.metadataId);
 			return withActions(result, metadataActionsFromCounts({ ...actionContext, mediaFileCounts }));
 		},

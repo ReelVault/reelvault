@@ -1,4 +1,4 @@
-import type { MeNavigation, Permission, User } from "@reelvault/sdk/common";
+import type { ApiKeyScope, MeNavigation, Permission, User } from "@reelvault/sdk/common";
 import type { ResolvedProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 
 /** The account shape the permission decision needs; `null` is an anonymous request. */
@@ -71,9 +71,14 @@ const ADMIN_ROUTE_IDS: readonly string[] = Object.freeze([
 	"admin.backups",
 ]);
 
-/** The permissions of a role. Unknown roles get the self-service defaults; anonymous gets none. */
-export function getPermissions(user: Principal): Permission[] {
+/**
+ * The permissions of a role. Unknown roles get the self-service defaults; anonymous
+ * gets none. A read-only API key never holds admin permissions, matching the
+ * `adminOnly` guard that refuses it on every admin read as well as every write.
+ */
+export function getPermissions(user: Principal, apiKeyScope?: ApiKeyScope): Permission[] {
 	if (!user) return [];
+	if (apiKeyScope === "read_only") return [...USER_PERMISSIONS];
 
 	return user.role === "admin" ? [...ADMIN_PERMISSIONS] : [...USER_PERMISSIONS];
 }
@@ -83,8 +88,12 @@ export function getPermissions(user: Principal): Permission[] {
  * held by a switch-locking policy keeps only the self-service ones, matching
  * the `adminOnly` guard that refuses it.
  */
-export function getProfilePermissions(user: Principal, policy: Pick<ResolvedProfilePolicy, "lockSwitching"> | undefined): Permission[] {
-	const permissions = getPermissions(user);
+export function getProfilePermissions(
+	user: Principal,
+	policy: Pick<ResolvedProfilePolicy, "lockSwitching"> | undefined,
+	apiKeyScope?: ApiKeyScope,
+): Permission[] {
+	const permissions = getPermissions(user, apiKeyScope);
 	if (!policy?.lockSwitching) return permissions;
 
 	return permissions.filter((permission) => USER_PERMISSIONS.includes(permission));

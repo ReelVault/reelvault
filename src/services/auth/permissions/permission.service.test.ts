@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Permission } from "@reelvault/sdk/common";
 import { normalizeAccountRole } from "@/utils/auth/role.utils";
-import { getNavigation, getPermissions, hasPermission } from "./permission.service";
+import { getNavigation, getPermissions, getProfilePermissions, hasPermission } from "./permission.service";
 
 const ALL_PERMISSIONS: Permission[] = [
 	"admin.access",
@@ -43,6 +43,15 @@ test("an admin holds every documented permission", () => {
 
 test("a regular user holds only playback and own-playlists permissions", () => {
 	expect(getPermissions({ role: "user" })).toEqual(SELF_SERVICE_PERMISSIONS);
+});
+
+test("an administrator with a read-only API key holds only self-service permissions", () => {
+	expect(getPermissions({ role: "admin" }, "read_only")).toEqual(SELF_SERVICE_PERMISSIONS);
+	expect(getProfilePermissions({ role: "admin" }, { lockSwitching: false }, "read_only")).toEqual(SELF_SERVICE_PERMISSIONS);
+});
+
+test("an administrator with a full API key keeps every permission", () => {
+	expect(getPermissions({ role: "admin" }, "full")).toEqual(ALL_PERMISSIONS);
 });
 
 test("an unknown stored role normalizes to a regular user and anonymous holds no permissions", () => {

@@ -4,6 +4,8 @@ import { apiRouter } from "@/api/routes/api.routes";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { isRecord } from "@/utils/types/type.utils";
 import { stubMethod } from "../helpers/method-stub.helper";
 
 /**
@@ -69,15 +71,55 @@ export function installSessionStub() {
 	});
 }
 
-export function listApiRoutes(): RouteEntry[] {
-	const routes = (apiRouter as unknown as { routes: Array<{ method: string; path: string }> }).routes;
+interface RawRouteEntry {
+	method: string;
+	path: string;
+	hooks?: unknown;
+}
 
-	return routes
-		.map((route) => ({
-			method: route.method,
-			template: route.path,
-			path: route.path.replaceAll(/:[A-Za-z_]+/g, "00000000-0000-4000-8000-000000000000").replaceAll("*", "probe"),
-		}))
+function rawApiRoutes(): RawRouteEntry[] {
+	const routes = (apiRouter as unknown as { routes: unknown[] }).routes;
+
+	return routes.filter(
+		(route): route is RawRouteEntry =>
+			isRecord(route) && typeof route.method === "string" && typeof route.path === "string" && "hooks" in route,
+	);
+}
+
+function toRouteEntry(route: RawRouteEntry): RouteEntry {
+	return {
+		method: route.method,
+		template: route.path,
+		path: route.path.replaceAll(/:[A-Za-z_]+/g, "00000000-0000-4000-8000-000000000000").replaceAll("*", "probe"),
+	};
+}
+
+function isAdminOnlyHook(route: RawRouteEntry): boolean {
+	if (!isRecord(route.hooks)) return false;
+	const { beforeHandle } = route.hooks;
+	let hooks: unknown[] = [];
+	if (Array.isArray(beforeHandle)) hooks = beforeHandle;
+	else if (beforeHandle) hooks = [beforeHandle];
+
+	return hooks.some((hook) => {
+		if (!isRecord(hook) || typeof hook.fn !== "function") return false;
+		const source = String(hook.fn);
+
+		return source.includes("requireAdmin") && source.includes("requireUnlockedAdminProfile");
+	});
+}
+
+export function listApiRoutes(): RouteEntry[] {
+	return rawApiRoutes()
+		.map(toRouteEntry)
+		.toSorted((left, right) => `${left.method} ${left.template}`.localeCompare(`${right.method} ${right.template}`));
+}
+
+/** Every route whose route table carries the `adminOnly` macro, including the routes outside `/v1/admin/`. */
+export function listAdminOnlyApiRoutes(): RouteEntry[] {
+	return rawApiRoutes()
+		.filter(isAdminOnlyHook)
+		.map(toRouteEntry)
 		.toSorted((left, right) => `${left.method} ${left.template}`.localeCompare(`${right.method} ${right.template}`));
 }
 
@@ -135,6 +177,8 @@ export function prepareSecuritySuite(): void {
 	beforeEach(() => {
 		clearRateLimitBuckets();
 		invalidateSessionCache();
+		// Another file in the same process can leave a gated-account verdict cached for a shared test user.
+		profilesRepository.invalidateAllCached();
 	});
 	// The last case of a suite leaves its budgets spent. The next file in the same run starts clean.
 	afterAll(() => {

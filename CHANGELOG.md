@@ -320,6 +320,10 @@
 - **Dead auth rate-limit configuration is gone** — the unused Better Auth limiter settings and env switch that never ran behind `auth.api.*` were removed, while the nginx sample now forwards `X-Forwarded-Proto` and cookie clears keep the configured Domain.
 - **A full rate limiter no longer lets one route exhaust another's budget** — overflow buckets are kept per route scope and window, so filling one bucket pool cannot block login or another route.
 - **Session metadata and cookie domain follow every flow** — quick-connect, plugin and Better Auth-created sessions backfill IP and user agent, and 2FA, setup and profile cookie responses apply the shared cookie domain.
+- **Subtitle metadata and subtitle lookup follow profile access** — reading a subtitle record and searching subtitle providers now apply the same rating ceiling, playback block and plugin access policy as the media itself.
+- **Continue Watching writes refuse titles above the profile's rating ceiling** — pinning, dismissing or hiding a title the profile may not see answers 404 instead of storing state.
+- **Read-only API keys are offered no admin permissions or actions** — permissions, navigation, action hints and download actions now match what the key can actually do.
+- **Playback session subroutes hide another profile's session with 404** — every playback session endpoint now answers the same not-found as the session read instead of 403.
 
 ### Performance
 

@@ -20,6 +20,7 @@ import {
 	insertPlaybackProgress,
 	insertPlaylistItems,
 	insertPlaylists,
+	insertProfilePolicies,
 	insertProfiles,
 	insertSeasons,
 	insertUsers,
@@ -600,6 +601,25 @@ describe("playback progress service: reads and language preferences", () => {
 		expect(await storedProgress()).toEqual([
 			expect.objectContaining({ mediaFileId: fileId, position: 600, dismissedAt: expect.any(Date) }),
 		]);
+	});
+
+	test("dismissing a title refuses one above the profile's rating ceiling", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 600 });
+		await insertProfilePolicies(db.client(), {
+			id: "policy-pg",
+			name: "Up to PG",
+			rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+		});
+		await db.client().update(schema.profiles).set({ policyId: "policy-pg" }).where(eq(schema.profiles.id, "profile-1"));
+		await db.client().update(schema.metadata).set({ contentRating: "R" }).where(eq(schema.metadata.id, "meta-1"));
+
+		await expect(createService().dismissContinueWatching("meta-1", "profile-1")).rejects.toMatchObject({
+			category: "not_found",
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "meta-1" },
+		});
+		expect(await storedProgress()).toEqual([expect.objectContaining({ mediaFileId: fileId, dismissedAt: null })]);
 	});
 
 	test("requires an authenticated profile", async () => {

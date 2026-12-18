@@ -253,7 +253,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 		.guard({ auth: true })
 		.get(
 			"/",
-			async ({ query, user, profile }) => {
+			async ({ query, user, profile, apiKey }) => {
 				if (!(listIncludes && listIncludeNames)) return await options.service.getAll(query, undefined, profile?.id);
 
 				const included = parseMetadataIncludes(includeNamesOf(query), listIncludeNames);
@@ -265,6 +265,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 					profile,
 					serverCapabilitiesService.get(),
 					await resolveProfilePolicy(profile?.id),
+					apiKey?.scope,
 				);
 				const context: DetailIncludeContext = { profileId: profile?.id, actionContext };
 				let batched: Map<string, Record<string, unknown>> | undefined;
@@ -300,7 +301,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 		)
 		.get(
 			`/:${paramKey}`,
-			async ({ params, query, user, profile }) => {
+			async ({ params, query, user, profile, apiKey }) => {
 				const id = params[paramKey];
 				assertPresent(id, "Catalog resource route id is missing");
 				const actionContext = toResourceActionContext(
@@ -308,6 +309,7 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 					profile,
 					serverCapabilitiesService.get(),
 					await resolveProfilePolicy(profile?.id),
+					apiKey?.scope,
 				);
 				const included =
 					detailIncludes && detailIncludeNames ? parseMetadataIncludes(includeNamesOf(query), detailIncludeNames) : undefined;

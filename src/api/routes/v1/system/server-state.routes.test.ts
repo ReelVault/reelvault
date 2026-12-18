@@ -7,6 +7,7 @@ import { meRoutes } from "@/api/routes/v1/users/me.routes";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { announcementService } from "@/services/admin/settings/announcement.service";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
@@ -125,6 +126,27 @@ test("an admin with a selected profile gets every permission and the admin navig
 	expect(permissions.body.permissions).toEqual(ALL_PERMISSIONS);
 	expect(navigation.body.admin).toEqual(ADMIN_PAGES);
 	expect(navigation.body.hidden).toEqual([]);
+});
+
+test("an administrator using a read-only API key is offered no admin permissions or pages", async () => {
+	stubs.push(
+		stubMethod(apiKeysService, "authenticate", async () => ({
+			id: "key-readonly",
+			scope: "read_only",
+			expiresAt: null,
+			user: { id: "admin-1", name: "Admin", email: "admin@example.com", role: "admin", banned: false, banExpires: null },
+		})),
+	);
+	const headers = { "x-api-key": "rv_readonly", "x-profile-id": "admin-profile" };
+
+	const permissions = await read("/me/permissions", headers);
+	const navigation = await read("/me/navigation", headers);
+
+	expect(permissions.status).toBe(200);
+	expect(permissions.body.permissions).toEqual(["playback.play", "playlists.manage.own"]);
+	expect(navigation.status).toBe(200);
+	expect(navigation.body.admin).toEqual([]);
+	expect(navigation.body.hidden).toEqual(ADMIN_PAGES);
 });
 
 test("a user without a selected profile is sent to the profile picker", async () => {

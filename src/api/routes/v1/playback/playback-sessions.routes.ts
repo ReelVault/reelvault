@@ -30,7 +30,12 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limi
 import { BinaryResponseSchema, commonModel, FieldsSchema, projectedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { SessionIdParams, SessionSegmentParams } from "@/api/schemas/common/route-params.schema";
 import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback/playback-diagnostics.schema";
-import { assertRouteMediaAccess, assertRouteSessionAccess, requireProfileId } from "@/api/utils/access-context.utils";
+import {
+	assertRouteMediaAccess,
+	assertRouteSessionAccess,
+	assertRouteSessionOwnership,
+	requireProfileId,
+} from "@/api/utils/access-context.utils";
 import { serveSessionPlaylist, serveSessionSegment } from "@/api/utils/session-stream.utils";
 import { env } from "@/config/env.config";
 import { realtimeService } from "@/modules/realtime/realtime.service";
@@ -39,7 +44,7 @@ import { classifyNetwork } from "@/modules/streaming/decisions/quality-profile.r
 import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
 import { listMinePlaybackSessions } from "@/modules/streaming/runtime/streaming.runtime";
 import { seekService } from "@/modules/streaming/seeking/seek.service";
-import { assertSegmentAccess, assertSessionAccess, assertSessionOwnershipById } from "@/modules/streaming/sessions/session-access.guard";
+import { assertSegmentAccess } from "@/modules/streaming/sessions/session-access.guard";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { mediaService } from "@/services/media/media-files/media-files.service";
@@ -174,7 +179,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	.get(
 		"/:sessionId/segments/:segment",
 		async ({ params, request, set, profile, user }) => {
-			const session = assertSessionOwnershipById(params.sessionId, profile?.id);
+			const session = assertRouteSessionOwnership(params.sessionId, profile?.id);
 			await assertSegmentAccess(session, params.sessionId, user?.id);
 
 			return await serveSessionSegment(params.sessionId, params.segment, request, set);
@@ -197,7 +202,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			const userId = user?.id;
 			assertUserId(userId);
 
-			const session = await assertSessionAccess(params.sessionId, userId, profile?.id);
+			const session = await assertRouteSessionAccess({ user, profile }, params.sessionId);
 			const issued = issueCastLink({ sessionId: params.sessionId, mediaFileId: session.mediaFileId, userId });
 			// The link is a bearer credential, so no cache may keep the response.
 			set.headers["Cache-Control"] = "no-store";
@@ -275,19 +280,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			// An unknown include is refused here, before any read runs.
 			const included = parseMetadataIncludes(query.include, PLAYBACK_SESSION_INCLUDE_NAMES);
 
-			try {
-				await assertRouteSessionAccess({ user, profile }, params.sessionId);
-			} catch (error) {
-				// A session of another profile (or an admin-terminated one) must not be
-				// distinguishable from a missing session on this read.
-				if (error instanceof DomainError && (error.code === "stream.session_not_owned" || error.code === "stream.session_terminated")) {
-					throw new DomainError("not_found", `Playback session not found: ${params.sessionId}`, {
-						code: "stream.session_not_found",
-						cause: error,
-					});
-				}
-				throw error;
-			}
+			await assertRouteSessionAccess({ user, profile }, params.sessionId);
 
 			const core = sessionLifecycleService.getPlaybackSessionById(params.sessionId, query.fields);
 			if (!core) {
