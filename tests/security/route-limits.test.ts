@@ -1,8 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { warnUnknownClientAddressOnce } from "@/api/middleware/http/rate-limit.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
+import { serverConfig } from "@/config/server/server.config";
 import { isRecord } from "@/utils/types/type.utils";
+import { installSessionStub, prepareSecuritySuite, type SendOptions, sendWithin } from "./security.helper";
 
 /**
  * Every write route (POST, PUT, PATCH, DELETE) carries its own route budget, so one client cannot spend the
@@ -111,5 +114,64 @@ describe("route budgets", () => {
 		const shared = [...counts.entries()].filter(([, count]) => count > 1).map(([key]) => key);
 
 		expect(shared.toSorted()).toEqual([...SHARED_BUDGETS.keys()].toSorted());
+	});
+});
+
+/**
+ * The route budget is not just a declaration: after the budget is spent the route
+ * answers 429 with the standard envelope, before its handler runs.
+ */
+describe("route budgets refuse at the HTTP layer", () => {
+	prepareSecuritySuite();
+
+	const sessionStub = installSessionStub();
+	afterAll(() => sessionStub.restore());
+
+	/** Sends `attempts` allowed requests, then returns the next response, which the caller asserts is the refusal. */
+	async function exhaustBudget(method: string, path: string, attempts: number, options: SendOptions): Promise<Response> {
+		for (let index = 0; index < attempts; index += 1) {
+			const response = await sendWithin(5000, method, path, options);
+			if (response === "timeout") throw new Error(`${method} ${path} timed out`);
+			expect(response.status).not.toBe(429);
+		}
+		const refused = await sendWithin(5000, method, path, options);
+		if (refused === "timeout") throw new Error(`${method} ${path} timed out`);
+
+		return refused;
+	}
+
+	test("login is refused after five attempts in the minute", async () => {
+		const refused = await exhaustBudget("POST", "/v1/auth/login", 5, { body: { email: "nobody@example.com", password: "wrong-password" } });
+
+		expect(refused.status).toBe(429);
+		expect(await refused.json()).toMatchObject({ code: "rate_limit.exceeded" });
+	});
+
+	test("two-factor code verification is refused after five attempts in the window", async () => {
+		const refused = await exhaustBudget("POST", "/v1/auth/two-factor/verify", 5, { body: { method: "totp", code: "000000" } });
+
+		expect(refused.status).toBe(429);
+		expect(await refused.json()).toMatchObject({ code: "rate_limit.exceeded" });
+	});
+
+	test("profile switching is refused after ten attempts in the window", async () => {
+		const refused = await exhaustBudget("PATCH", "/v1/me/sessions/current", 10, {
+			role: "user",
+			body: { profileId: "00000000-0000-4000-8000-000000000000" },
+		});
+
+		expect(refused.status).toBe(429);
+		expect(await refused.json()).toMatchObject({ code: "rate_limit.exceeded" });
+	});
+});
+
+describe("unknown client address fallback", () => {
+	test("warns once per cleanup window instead of on every request", () => {
+		const now = Date.now();
+		const windowMs = serverConfig.api.rateLimit.cleanupWindowMs;
+		warnUnknownClientAddressOnce(now);
+
+		expect(warnUnknownClientAddressOnce(now + 1)).toBe(false);
+		expect(warnUnknownClientAddressOnce(now + windowMs + 1)).toBe(true);
 	});
 });

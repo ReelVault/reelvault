@@ -3,6 +3,7 @@ import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { ClientConnection, type SendOutcome } from "./connection/client.connection";
 import { ConnectionRegistry } from "./connection/connection.registry";
+import { disconnectConnections } from "./connection/connection-close.utils";
 import {
 	CLIENT_STALE_TIMEOUT_MS,
 	MAX_REALTIME_CONNECTIONS,
@@ -258,12 +259,12 @@ export class RealtimeService {
 	 * sending playback commands until the 60 s stale sweep.
 	 */
 	disconnectAuthSession(sessionId: string, reason = "Session revoked", code = 4001): number {
-		return this.disconnectWhere(this.registry.findConnectionsByAuthSession(sessionId), reason, code);
+		return disconnectConnections(this.registry.findConnectionsByAuthSession(sessionId), (id) => this.unregister(id), reason, code);
 	}
 
 	/** Closes every socket that authenticated with the key, once the key is revoked, rotated or edited. */
 	disconnectApiKey(apiKeyId: string): number {
-		return this.disconnectWhere(this.registry.findConnectionsByApiKey(apiKeyId), "API key revoked");
+		return disconnectConnections(this.registry.findConnectionsByApiKey(apiKeyId), (id) => this.unregister(id), "API key revoked");
 	}
 
 	/** Closes every socket of a user (ban, password change), optionally sparing one auth session. */
@@ -272,7 +273,21 @@ export class RealtimeService {
 			.findConnectionsByUser(userId)
 			.filter((conn) => !exceptSessionId || conn.sessionId !== exceptSessionId);
 
-		return this.disconnectWhere(connections, "Session revoked");
+		return disconnectConnections(connections, (id) => this.unregister(id), "Session revoked");
+	}
+
+	/**
+	 * Closes every socket opened under a profile once its PIN or policy changed: the socket cached
+	 * its admin scope at handshake, and the client re-handshakes with the new one. A retryable code,
+	 * because the client is not signed out - only its cached scope is stale.
+	 */
+	disconnectProfile(profileId: string, reason = "Profile security changed"): number {
+		return disconnectConnections(
+			this.registry.findConnectionsByProfile(profileId),
+			(id) => this.unregister(id),
+			reason,
+			WS_CLOSE_TRY_AGAIN_LATER,
+		);
 	}
 
 	isSubscribedToPlaybackSession(connectionId: string, playbackSessionId: string): boolean {
@@ -380,7 +395,7 @@ export class RealtimeService {
 		this.shuttingDown = true;
 		this.sweepTimer?.stop();
 		this.sweepTimer = null;
-		this.disconnectWhere([...this.registry.getAll()], "Server shutdown", 1001);
+		disconnectConnections([...this.registry.getAll()], (id) => this.unregister(id), "Server shutdown", 1001);
 	}
 
 	/** Control frames use the same wire shape as before; only `seq` varies by caller. */
@@ -557,17 +572,6 @@ export class RealtimeService {
 		connection.resyncPending = false;
 		this.logger.warn("Realtime resync queue overflow; resetting client", { connectionId: connection.connectionId });
 		this.sendOne(connection, this.resyncFrame("resync.reset", connection.lastReplayedSeq, "gap"), at);
-	}
-
-	private disconnectWhere(connections: ClientConnection[], reason: string, code = 4001): number {
-		let closed = 0;
-		for (const conn of connections) {
-			conn.close(code, reason);
-			this.unregister(conn.connectionId);
-			closed++;
-		}
-
-		return closed;
 	}
 
 	/** Sends each socket the wire shape it negotiated, returns how many were delivered. */

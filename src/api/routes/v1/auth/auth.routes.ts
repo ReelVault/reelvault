@@ -55,6 +55,8 @@ export const authRoutes = new Elysia({
 		response: {
 			200: "auth.register.response",
 			400: "error.response",
+			403: "error.response",
+			429: "error.response",
 			500: "error.response",
 		},
 		rateLimit: routeLimit("auth-register", 5, ACCOUNT_SECURITY_WINDOW_MS),
@@ -67,7 +69,7 @@ export const authRoutes = new Elysia({
 	})
 	.post("/login", async ({ body, request }) => await authService.login(body, request), {
 		body: "auth.login.body",
-		response: { 200: "auth.login.response", ...ROUTE_ERRORS.AUTH, 500: "error.response" },
+		response: { 200: "auth.login.response", ...ROUTE_ERRORS.AUTH_LIMITED, 500: "error.response" },
 		rateLimit: routeLimit("auth-login", 5),
 		detail: {
 			operationId: "loginAuth",

@@ -32,6 +32,7 @@ export const quickConnectRoutes = new Elysia({
 	.post("/initiate", async ({ request }) => await quickConnectService.initiate(resolvePublicOrigin(request), request), {
 		response: {
 			200: "quickConnect.initiate.response",
+			429: "error.response",
 			500: "error.response",
 		},
 		rateLimit: routeLimit("qc-initiate", 10),
@@ -50,6 +51,7 @@ export const quickConnectRoutes = new Elysia({
 			200: "quickConnect.check.response",
 			403: "error.response",
 			404: "error.response",
+			429: "error.response",
 			500: "error.response",
 		},
 		rateLimit: routeLimit("qc-check", 60),
@@ -65,7 +67,9 @@ export const quickConnectRoutes = new Elysia({
 		response: {
 			200: "quickConnect.redeem.response",
 			400: "error.response",
+			403: "error.response",
 			404: "error.response",
+			429: "error.response",
 			500: "error.response",
 		},
 		rateLimit: routeLimit("qc-redeem", 5),
@@ -87,7 +91,13 @@ export const quickConnectRoutes = new Elysia({
 		{
 			auth: true,
 			body: "quickConnect.authorize.body",
-			response: { 200: "success.response", ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 500: "error.response" },
+			response: {
+				200: "success.response",
+				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
+				403: "error.response",
+				429: "error.response",
+				500: "error.response",
+			},
 			rateLimit: routeLimit("qc-authorize", 10),
 			detail: {
 				operationId: "authorizeAuthQuickConnect",
@@ -106,7 +116,7 @@ export const quickConnectRoutes = new Elysia({
 		{
 			auth: true,
 			body: "quickConnect.authorize.body",
-			response: { 200: "quickConnect.request.response", ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 500: "error.response" },
+			response: { 200: "quickConnect.request.response", ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 429: "error.response", 500: "error.response" },
 			rateLimit: routeLimit("qc-request", 10),
 			detail: {
 				operationId: "requestAuthQuickConnect",
@@ -124,7 +134,7 @@ export const quickConnectRoutes = new Elysia({
 		},
 		{
 			auth: true,
-			response: { 200: "quickConnect.generate.response", ...ROUTE_ERRORS.AUTH, 500: "error.response" },
+			response: { 200: "quickConnect.generate.response", ...ROUTE_ERRORS.AUTH, 429: "error.response", 500: "error.response" },
 			rateLimit: routeLimit("qc-generate", 10),
 			detail: {
 				operationId: "generateAuthQuickConnect",

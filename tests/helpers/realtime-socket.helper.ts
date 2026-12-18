@@ -9,16 +9,18 @@ export interface SocketProbe {
 const registeredConnectionIds: string[] = [];
 
 /**
- * Registers a socket double for one auth session and returns what its client observes. Call
- * {@link unregisterSocketDoubles} in an `afterEach` so the connections do not outlive the test.
+ * Registers a socket double for one auth session (and optionally one profile) and returns what its
+ * client observes. Call {@link unregisterSocketDoubles} in an `afterEach` so the connections do not
+ * outlive the test.
  */
-export function connectSocketDouble(connectionId: string, userId: string, sessionId: string): SocketProbe {
+export function connectSocketDouble(connectionId: string, userId: string, sessionId: string, profileId?: string): SocketProbe {
 	const messages: string[] = [];
 	let closed = false;
 	realtimeService.register({
 		connectionId,
 		userId,
 		sessionId,
+		profileId,
 		socket: {
 			send(message) {
 				messages.push(message);

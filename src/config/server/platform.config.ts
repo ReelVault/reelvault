@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { ProfilePreferenceDefaults } from "@reelvault/sdk/common";
+import { LOGIN_ACCOUNT_MAX_ATTEMPTS_RANGE } from "@/config/definitions/system.definitions";
 import { env } from "@/config/env.config";
 import { profileDefaultPreferences } from "@/config/profile-default-preferences.config";
 import { DAY, serverConstants } from "@/config/server/server.constants";
@@ -137,7 +138,13 @@ export const platformConfig = {
 		},
 	},
 
-	security: serverConstants.security,
+	security: {
+		...serverConstants.security,
+		/** `APP_HSTS_MAX_AGE` overrides the one-year HSTS lifetime; 0 turns the header off. */
+		get hstsMaxAgeSeconds() {
+			return env.APP_HSTS_MAX_AGE ?? serverConstants.security.hstsMaxAgeSeconds;
+		},
+	},
 	compression: serverConstants.compression,
 
 	auth: {
@@ -168,3 +175,15 @@ export const platformConfig = {
 		},
 	},
 };
+
+/**
+ * The boot warning for a `REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS` outside the setting's own range, or null when it is
+ * unset or in range. The override is a load-test hatch, so it stays honored - but silently changing production
+ * behavior is the footgun this names.
+ */
+export function loginAccountOverrideWarning(value: number | undefined): string | null {
+	const { min, max } = LOGIN_ACCOUNT_MAX_ATTEMPTS_RANGE;
+	if (value === undefined || (value >= min && value <= max)) return null;
+
+	return `REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS=${value} is outside the ${min}..${max} range of the login throttle setting. Remove it unless this is a load test`;
+}

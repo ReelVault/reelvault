@@ -25,7 +25,7 @@ function createMockProfile(overrides: Partial<ProfileRow> = {}): ProfileRow {
 	};
 }
 
-const [{ authMiddleware, peekResolvedSession }, { auth }, { invalidateSessionCache }] = await Promise.all([
+const [{ adminFragments, authMiddleware, peekResolvedSession }, { auth }, { invalidateSessionCache }] = await Promise.all([
 	import("./auth.middleware"),
 	import("@/integrations/better-auth/better-auth.config"),
 	import("@/integrations/better-auth/better-auth.session-cache"),
@@ -452,6 +452,16 @@ test("adminOnly macro admits admins and auth macro admits signed-in users", asyn
 
 	const guarded = await probeApp().handle(new Request("http://localhost/guarded", { headers: { cookie: "session_token=abc" } }));
 	expect(await guarded.json()).toEqual({ ok: true });
+});
+
+test("admin fragments need an admin, a writable key and an unlocked profile", () => {
+	const open = { lockSwitching: false };
+	const locked = { lockSwitching: true };
+
+	expect(adminFragments({ role: "admin" }, undefined, open)).toBe(true);
+	expect(adminFragments({ role: "admin" }, { scope: "read_only" }, open)).toBe(false);
+	expect(adminFragments({ role: "admin" }, undefined, locked)).toBe(false);
+	expect(adminFragments({ role: "user" }, undefined, open)).toBe(false);
 });
 
 test("adminOnly macro refuses an admin account acting as a switch-locked profile, and admits it under a policy without the lock", async () => {

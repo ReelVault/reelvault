@@ -380,6 +380,11 @@
 - **Crash-left subtitle uploads are cleaned up** — the daily subtitle sweep removes uploaded files and manifests that no subtitle row references anymore, and keeps the referenced ones.
 - **An invalid environment writes nothing** — startup refuses a bad `.env` before generating or persisting secrets, and an overridden `LOG_LEVEL` is reported instead of silently ignored.
 - **An administrator cannot end their own current session from the admin panel** — single-session revocation refuses the caller's own session with a sign-out hint, the same rule as the account's session list, while every other session still revokes.
+- **A login flood no longer locks the owner out** — attempts against one account past 50 in five minutes now wait 2 to 5 seconds each instead of being refused, so the correct password still signs in; the account is refused only at 300 attempts.
+- **A profile security change ends its sockets** — changing a profile's PIN or policy, or editing the rules of a policy in use, closes the realtime connections of the affected profiles, so a newly locked profile loses admin-only events at once instead of at its next reconnect.
+- **Password confirmations share one account budget** — changing the password, enabling or disabling two-factor and regenerating backup codes now draw on one per-account counter, so switching profiles or routes no longer multiplies the attempts a caller gets.
+- **A legacy PIN starting with `$` still unlocks its profile** — only real hash prefixes (`$argon2id$`, `$2a$`, `$2b$`, `$scrypt$`) count as hashed; any other stored value is compared as plaintext instead of failing forever.
+- **HSTS can be shortened or turned off** — `APP_HSTS_MAX_AGE` overrides the one-year `Strict-Transport-Security` lifetime (0 removes the header) for setups with a rotating self-signed certificate, and the remote-access proxy snippets follow it.
 
 ### Performance
 

@@ -401,6 +401,8 @@ class ProfilesService {
 			const payload = { ...body, pin };
 			const result = await profilesRepository.updateAndRead(profileId, payload);
 			assertFound(result, "Profile", profileId);
+			// A live socket cached the profile's PIN/policy state at handshake; make it re-handshake from the new row.
+			if (policyChange || pin !== undefined) realtimeService.disconnectProfile(profileId);
 
 			const localized = await this.localizeAndPersistAvatar(profileId, result);
 			const parsedFields = parseFields({ fields: query?.fields });

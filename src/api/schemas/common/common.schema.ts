@@ -204,6 +204,10 @@ const ERROR_RESPONSE = "error.response";
 export const ROUTE_ERRORS = {
 	/** Authenticated route without other documented failures. */
 	AUTH: { 401: ERROR_RESPONSE },
+	/** Auth exchange route: refused credentials, a refused account and rate limiting. */
+	AUTH_LIMITED: { 401: ERROR_RESPONSE, 403: ERROR_RESPONSE, 429: ERROR_RESPONSE },
+	/** Body-validated auth exchange route: validation, refused credentials and rate limiting. */
+	VALIDATED_LIMITED: { 400: ERROR_RESPONSE, 401: ERROR_RESPONSE, 429: ERROR_RESPONSE },
 	/** Admin route without other documented failures. */
 	ADMIN: { 401: ERROR_RESPONSE, 403: ERROR_RESPONSE },
 	/** Authenticated route with a 404 (entity may not exist). */

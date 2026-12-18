@@ -44,6 +44,7 @@ import { acquireInstanceLock, INSTANCE_LOCK_FILE_NAME, releaseInstanceLock } fro
 import { createHttpApp } from "./api/http-app.factory";
 import { env, explicitLogLevel } from "./config/env.config";
 import { freezeBootConfig } from "./config/server/boot.config";
+import { loginAccountOverrideWarning } from "./config/server/platform.config";
 import { serverConfig } from "./config/server/server.config";
 import { MAX_REQUEST_BODY_BYTES, RECOMMENDED_FFMPEG_MAJOR } from "./config/server/server.constants";
 import { resolveWebApiContractVersion } from "./config/server/web-dist.utils";
@@ -294,7 +295,14 @@ async function checkDependencies(ffmpegProbe: Promise<FfmpegCapabilities>): Prom
 	}
 
 	warnOnInsecureSessionCookies();
+	warnOnLoginAccountOverride();
 	warnOnContractMismatch();
+}
+
+/** The env override is a load-test hatch; outside the setting's range it silently changes production behavior. */
+function warnOnLoginAccountOverride(): void {
+	const warning = loginAccountOverrideWarning(env.REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS);
+	if (warning) logger.warn(warning);
 }
 
 /** Logs a Secure-cookie configuration that cannot do what the deployment needs. Boot continues; the line names the fix. */

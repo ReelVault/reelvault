@@ -21,6 +21,7 @@ import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
 import { afterSessionLogin, beforeSessionLogin, runBeforeUserRegister } from "@/services/auth/auth.hooks";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
+import { consumePasswordConfirmation } from "@/services/auth/password/password-confirm.limiter";
 import { endSessionsAfterPasswordChange, endSignedOutSession } from "@/services/auth/sessions/session-revocation.service";
 import { assertTwoFactorLoginAllowed, twoFactorEnforcementEnabled } from "@/services/auth/two-factor/two-factor.policy";
 import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
@@ -38,8 +39,14 @@ import { normalizeLower } from "@/utils/types/type.utils";
 
 const LOGIN_ACCOUNT_WINDOW_MS = 5 * 60_000;
 /** Attempts from every address against one account in the window. Far above the per-address threshold, so one address
- * cannot lock the owner out of an account, yet distributed guessing still runs into a bound. */
+ * cannot lock the owner out of an account, yet distributed guessing still runs into a bound. Past it an attempt waits
+ * instead of being refused, so the owner's correct password always works. */
 const LOGIN_ACCOUNT_CEILING_ATTEMPTS = 50;
+/** The account budget is still finite: at this many attempts in the window every address is refused. */
+const LOGIN_ACCOUNT_HARD_LIMIT_ATTEMPTS = 300;
+/** Each attempt past the ceiling waits this much longer, up to the cap: distributed guessing drops to seconds per guess. */
+const LOGIN_OVERAGE_DELAY_STEP_MS = 2_000;
+const LOGIN_OVERAGE_DELAY_MAX_MS = 5_000;
 const UNKNOWN_CLIENT_ADDRESS = "unknown";
 const LOGIN_ADDRESS_OVERFLOW_SCOPE = "login-address";
 const LOGIN_ACCOUNT_OVERFLOW_SCOPE = "login-account";
@@ -81,8 +88,28 @@ export function registerAuthListeners(): void {
 	});
 }
 
-/** Reserves one sign-in attempt against the address and account budgets or throws rate_limit.exceeded. */
-function consumeLoginAttempt(addressKey: string, accountCeilingKey: string): void {
+/** Throws the shared rate-limit failure for a spent login budget. */
+function throwLoginLimited(resetMs: number): never {
+	throw new DomainError("too_many_requests", "Too many login attempts for this account.", {
+		code: "rate_limit.exceeded",
+		params: { retryAfterSeconds: Math.ceil(resetMs / 1000) },
+	});
+}
+
+/**
+ * How long an attempt waits before the password is checked: none under the account ceiling, then
+ * a growing pause per attempt past it, capped. The delay bounds distributed guessing as well as a
+ * refusal did while never locking the owner out; only the hard limit refuses.
+ */
+function loginDelayMs(accountAttempts: number): number {
+	const overage = accountAttempts - LOGIN_ACCOUNT_CEILING_ATTEMPTS;
+	if (overage <= 0) return 0;
+
+	return Math.min(overage * LOGIN_OVERAGE_DELAY_STEP_MS, LOGIN_OVERAGE_DELAY_MAX_MS);
+}
+
+/** Reserves one sign-in attempt against the address and account budgets; returns how long to wait before verifying. */
+function consumeLoginAttempt(addressKey: string, accountCeilingKey: string): number {
 	const maxAddressAttempts = serverConfig.auth.loginAccountMaxAttempts;
 	const now = Date.now();
 	const addressStatus = loginAttemptLimiter.peek(
@@ -92,22 +119,17 @@ function consumeLoginAttempt(addressKey: string, accountCeilingKey: string): voi
 		LOGIN_ACCOUNT_WINDOW_MS,
 		LOGIN_ADDRESS_OVERFLOW_SCOPE,
 	);
+	if (addressStatus?.remaining === 0) throwLoginLimited(addressStatus.resetMs);
+
 	const ceilingStatus = loginAttemptLimiter.peek(
 		accountCeilingKey,
-		LOGIN_ACCOUNT_CEILING_ATTEMPTS,
+		LOGIN_ACCOUNT_HARD_LIMIT_ATTEMPTS,
 		now,
 		LOGIN_ACCOUNT_WINDOW_MS,
 		LOGIN_ACCOUNT_OVERFLOW_SCOPE,
 	);
-	// Already-rejected requests must not spend the other budget (an exhausted
-	// address bucket used to keep filling the account ceiling).
-	if (addressStatus?.remaining === 0 || ceilingStatus?.remaining === 0) {
-		const resetMs = addressStatus?.remaining === 0 ? addressStatus.resetMs : (ceilingStatus?.resetMs ?? LOGIN_ACCOUNT_WINDOW_MS);
-		throw new DomainError("too_many_requests", "Too many login attempts for this account.", {
-			code: "rate_limit.exceeded",
-			params: { retryAfterSeconds: Math.ceil(resetMs / 1000) },
-		});
-	}
+	if (ceilingStatus?.remaining === 0) throwLoginLimited(ceilingStatus.resetMs);
+
 	// Reserve the attempt before the async password check so parallel guesses
 	// cannot slip past the limit; a success clears both budgets below.
 	const addressResult = loginAttemptLimiter.consume(
@@ -117,20 +139,17 @@ function consumeLoginAttempt(addressKey: string, accountCeilingKey: string): voi
 		now,
 		LOGIN_ADDRESS_OVERFLOW_SCOPE,
 	);
+	if (!addressResult.allowed) throwLoginLimited(addressResult.resetMs);
 	const ceilingResult = loginAttemptLimiter.consume(
 		accountCeilingKey,
-		LOGIN_ACCOUNT_CEILING_ATTEMPTS,
+		LOGIN_ACCOUNT_HARD_LIMIT_ATTEMPTS,
 		LOGIN_ACCOUNT_WINDOW_MS,
 		now,
 		LOGIN_ACCOUNT_OVERFLOW_SCOPE,
 	);
-	if (!(addressResult.allowed && ceilingResult.allowed)) {
-		const resetMs = addressResult.allowed ? ceilingResult.resetMs : addressResult.resetMs;
-		throw new DomainError("too_many_requests", "Too many login attempts for this account.", {
-			code: "rate_limit.exceeded",
-			params: { retryAfterSeconds: Math.ceil(resetMs / 1000) },
-		});
-	}
+	if (!ceilingResult.allowed) throwLoginLimited(ceilingResult.resetMs);
+
+	return loginDelayMs(LOGIN_ACCOUNT_HARD_LIMIT_ATTEMPTS - ceilingResult.remaining);
 }
 
 export const authService = {
@@ -162,6 +181,8 @@ export const authService = {
 		return await runSafely(authService, "changePassword", async () => {
 			assertUserId(userId);
 			assertPresent(currentSessionId, "Current session id is required to end the other sessions");
+			// One account-wide budget with the other password-confirmation routes, before the password is checked.
+			consumePasswordConfirmation(userId);
 			// awaits: sequential — the session ids are read before the password change ends those sessions.
 			const endedSessionIds = await sessionsRepository.findIdsByUserId(userId);
 			const response = await betterAuthApi.changePassword({
@@ -198,7 +219,9 @@ export const authService = {
 					if (user) assertTwoFactorLoginAllowed({ ...user, role: normalizeAccountRole(user.role) });
 				}
 
-				consumeLoginAttempt(addressKey, accountCeilingKey);
+				const delayMs = consumeLoginAttempt(addressKey, accountCeilingKey);
+				// Past the account ceiling the attempt is slowed, not refused: the owner's correct password still gets in.
+				if (delayMs > 0) await Bun.sleep(delayMs);
 
 				// The session hook (beforeUserLogin) reads the client address from these headers.
 				const response = await betterAuthApi.signInEmail({

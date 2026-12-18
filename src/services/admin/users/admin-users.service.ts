@@ -13,6 +13,7 @@ import type {
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { type SessionActivity, sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
@@ -478,11 +479,14 @@ class AdminUsersService {
 			if (body.policyId !== undefined) await assertPolicyExists(body.policyId);
 			const payload: AdminUserProfileUpdate = { ...body };
 			if (body.pin !== undefined) payload.pin = await normalizeProfilePin(body.pin, "clear");
+			const policyChanged = body.policyId !== undefined && body.policyId !== profile.policyId;
 
 			let updated = profile;
 			if (hasEntry(payload)) {
 				updated = (await profilesRepository.updateAndRead(profile.id, payload)) ?? profile;
 			}
+			// A live socket cached the profile's PIN/policy state at handshake; make it re-handshake from the new row.
+			if (policyChanged || payload.pin !== undefined) realtimeService.disconnectProfile(profile.id);
 			recordAuditSafe(
 				{
 					action: "update",

@@ -4,6 +4,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils";
+import { consumePasswordConfirmation } from "@/services/auth/password/password-confirm.limiter";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
@@ -62,6 +63,8 @@ export const twoFactorService = {
 	},
 
 	async enable(headers: Headers, password: string): Promise<Response> {
+		const userId = await betterAuthApi.getSessionUserId(headers);
+		if (userId !== null) consumePasswordConfirmation(userId);
 		// awaits: sequential — the change must be stored before the event reads the caller's session.
 		const response = await withErrorMapping(betterAuthApi.enableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
 		await publishTwoFactorChanged(headers, true);
@@ -79,6 +82,8 @@ export const twoFactorService = {
 					code: "auth.two_factor_required",
 				});
 			}
+			// One account-wide budget with the other password-confirmation routes, before the password is checked.
+			consumePasswordConfirmation(userId);
 		}
 		// awaits: sequential — the change must be stored before the event reads the caller's session.
 		const response = await withErrorMapping(betterAuthApi.disableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
@@ -134,6 +139,8 @@ export const twoFactorService = {
 	},
 
 	async generateBackupCodes(headers: Headers, password: string): Promise<Response> {
+		const userId = await betterAuthApi.getSessionUserId(headers);
+		if (userId !== null) consumePasswordConfirmation(userId);
 		const response = await withErrorMapping(betterAuthApi.generateBackupCodes({ password, headers }), "auth.two_factor.invalid_password");
 
 		return rewriteCookieDomain(response, headers.get("origin"), headers.get("host"));

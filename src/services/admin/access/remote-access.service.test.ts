@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { env } from "@/config/env.config";
 import { buildCaddyfile, buildEnvSnippet, buildNginxConfig } from "./remote-access.service";
 
 test("the nginx snippet forwards WebSocket upgrades and enables HSTS", () => {
@@ -16,6 +17,17 @@ test("the Caddy snippet enables HSTS for the proxied host", () => {
 
 	expect(snippet).toContain("tv.example.com {");
 	expect(snippet).toContain('header Strict-Transport-Security "max-age=31536000"');
+});
+
+test("a zero HSTS lifetime drops the header from both proxy snippets", () => {
+	const previous = env.APP_HSTS_MAX_AGE;
+	env.APP_HSTS_MAX_AGE = 0;
+	try {
+		expect(buildNginxConfig("https://tv.example.com")).not.toContain("Strict-Transport-Security");
+		expect(buildCaddyfile("https://tv.example.com")).not.toContain("Strict-Transport-Security");
+	} finally {
+		env.APP_HSTS_MAX_AGE = previous;
+	}
 });
 
 test("the env snippet keeps comments out of values and never forces a bind host", () => {

@@ -64,6 +64,17 @@ export const profilePoliciesRepository = {
 		return new Map(rows.flatMap((row) => (row.policyId ? [[row.policyId, row.total] as const] : [])));
 	},
 
+	/** Ids of the profiles running under a policy, e.g. to end their sockets when its rules change. */
+	async findProfileIdsByPolicy(policyId: string): Promise<string[]> {
+		const rows = await databaseFactory
+			.getClient()
+			.select({ id: schema.profiles.id })
+			.from(schema.profiles)
+			.where(eq(schema.profiles.policyId, policyId));
+
+		return rows.map((row) => row.id);
+	},
+
 	async create(values: ProfilePolicyValues): Promise<ProfilePolicyRow> {
 		const [row] = await databaseFactory.getClient().insert(table).values(values).returning();
 		invalidate();

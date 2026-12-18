@@ -130,10 +130,31 @@ export function clearRateLimitBuckets(): void {
 	denialAuditLimiter.clear();
 }
 
+const UNKNOWN_CLIENT_ADDRESS = "unknown";
+
+/**
+ * Warns at most once per cleanup window when no client address can be resolved: every such
+ * client shares one rate-limit bucket, and without the line a global 429 in an unusual runtime
+ * (unix socket, exotic server) is undiagnosable. Returns whether this call logged.
+ */
+let lastUnknownAddressWarnAt = Number.NEGATIVE_INFINITY;
+export function warnUnknownClientAddressOnce(now: number): boolean {
+	if (now - lastUnknownAddressWarnAt < serverConfig.api.rateLimit.cleanupWindowMs) return false;
+	lastUnknownAddressWarnAt = now;
+	logger.warn("Client address could not be resolved; every such client shares one rate-limit bucket");
+
+	return true;
+}
+
 function getClientIp(request: Request, server: RateLimitContext["server"]): string {
 	const ip = getRequestClientIp(request, server);
+	if (ip === null) {
+		warnUnknownClientAddressOnce(Date.now());
 
-	return ip === null ? "unknown" : toRateLimitKey(ip);
+		return UNKNOWN_CLIENT_ADDRESS;
+	}
+
+	return toRateLimitKey(ip);
 }
 
 export function isExemptFromGlobalLimit(request: Request): boolean {

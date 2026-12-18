@@ -74,6 +74,17 @@ describe("wsProtocol inbound frame size", () => {
 	});
 });
 
+describe("wsProtocol inbound frame budget", () => {
+	test("closes a connection that sends one frame over the per-window budget", async () => {
+		const { socket, closes } = connect();
+		for (let index = 0; index < 240; index++) await wsProtocol.onMessage(socket, "ping", "user-1");
+
+		await wsProtocol.onMessage(socket, "ping", "user-1");
+
+		expect(closes).toEqual([{ code: 1008, reason: "Message rate limit exceeded" }]);
+	});
+});
+
 describe("wsProtocol handshake resync", () => {
 	test("replays events from the handshake cursor for the authenticated profile", () => {
 		// The replay buffer is process-wide: a fresh profile keeps an earlier test's events out of this replay.

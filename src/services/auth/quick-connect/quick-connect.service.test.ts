@@ -441,6 +441,24 @@ describe("quickConnectService session policy", () => {
 		});
 		expect(issued).toEqual([]);
 	});
+
+	test("issues a session to a two-factor-enabled account without asking the TV for a code", async () => {
+		systemSettingsStore.setRuntimeValue("auth.enforceTwoFactor", false);
+		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "all");
+		const issued: string[] = [];
+		const service = new QuickConnectService((userId) => {
+			issued.push(userId);
+
+			return Promise.resolve({ signedToken: "token.sig", cookies: [] });
+		});
+		const pair = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
+
+		// Trusted transfer: the authorizing device already passed the second factor; the TV cannot type a code.
+		expect(await service.authorize(pair.code, { ...mockUser, twoFactorEnabled: true }, requestFrom(TV_ADDRESS), mockProfile)).toEqual({
+			success: true,
+		});
+		expect(issued).toEqual([mockUser.id]);
+	});
 });
 
 describe("quickConnectService login hook", () => {

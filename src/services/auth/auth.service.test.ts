@@ -9,6 +9,7 @@ import { streamingManager } from "@/modules/streaming/runtime/streaming.manager"
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
+import { clearPasswordConfirmations } from "@/services/auth/password/password-confirm.limiter";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
@@ -42,6 +43,7 @@ afterEach(() => {
 	unregisterSocketDoubles();
 	// The throttle test writes a runtime login limit; a failing assertion must not leave it behind for other files.
 	systemSettingsStore.clearRuntimeValues();
+	clearPasswordConfirmations();
 
 	if (originalEnforceDescriptor) Object.defineProperty(serverConfig.auth, "enforceTwoFactor", originalEnforceDescriptor);
 });
@@ -176,6 +178,22 @@ describe("authService.changePassword", () => {
 		const code = await failureCode(Response.json({ code: "INVALID_PASSWORD" }, { status: 400 }));
 
 		expect(code).toBe("auth.invalid_current_password");
+	});
+
+	test("shares one password-confirmation budget with the other sensitive routes", async () => {
+		stubs.push(stubMethod(betterAuthApi, "changePassword", () => Response.json({ code: "INVALID_PASSWORD" }, { status: 400 })));
+		const attempt = async (): Promise<string | undefined> => {
+			try {
+				await authService.changePassword(body, request, "user-budget", "session-1");
+			} catch (error) {
+				return (error as { code?: string }).code;
+			}
+
+			return undefined;
+		};
+
+		for (let index = 0; index < 10; index += 1) expect(await attempt()).toBe("auth.invalid_current_password");
+		expect(await attempt()).toBe("rate_limit.exceeded");
 	});
 });
 
@@ -489,6 +507,11 @@ describe("authService.login security audit", () => {
 });
 
 describe("authService.login lockout by client address", () => {
+	/** A distinct, valid IPv4 address per index, so one attempt never shares another's address bucket. */
+	function uniqueAddress(index: number): string {
+		return `10.${(index >> 16) & 255}.${(index >> 8) & 255}.${index & 255}`;
+	}
+
 	async function loginFrom(email: string, clientAddress: string): Promise<number | string | undefined> {
 		const request = new Request("http://localhost:3030/v1/auth/login", {
 			method: "POST",
@@ -555,16 +578,41 @@ describe("authService.login lockout by client address", () => {
 		expect(await loginFrom(email, "198.51.100.77")).toBe("auth.invalid_credentials");
 	});
 
-	test("the per-account ceiling locks the account for every address once fifty attempts are used", async () => {
+	test("a correct password signs in after the account ceiling, waiting a capped delay instead of being refused", async () => {
 		systemSettingsStore.setRuntimeValue("auth.rateLimit.loginAccountMaxAttempts", 3);
 		setEnforceTwoFactor(false);
-		stubs.push(stubMethod(betterAuthApi, "signInEmail", () => Response.json({ code: "INVALID_EMAIL_OR_PASSWORD" }, { status: 401 })));
-		const email = "ceiling-target@example.com";
+		let correctPassword = false;
+		const sleepStub = stubMethod(Bun, "sleep", () => Promise.resolve());
+		stubs.push(
+			stubMethod(betterAuthApi, "signInEmail", () =>
+				correctPassword ? new Response("{}", { status: 200 }) : Response.json({ code: "INVALID_EMAIL_OR_PASSWORD" }, { status: 401 }),
+			),
+			sleepStub,
+		);
+		const email = "ceiling-delay@example.com";
 
-		for (let index = 1; index <= 50; index += 1) {
-			expect(await loginFrom(email, `203.0.113.${index}`)).toBe("auth.invalid_credentials");
+		for (let index = 0; index < 52; index += 1) {
+			expect(await loginFrom(email, uniqueAddress(index))).toBe("auth.invalid_credentials");
+		}
+		correctPassword = true;
+		expect(await loginFrom(email, uniqueAddress(52))).toBe(200);
+		// Two seconds per attempt past the ceiling, capped at five.
+		expect(sleepStub.calls).toEqual([[2000], [4000], [5000]]);
+	});
+
+	test("refuses every address once the account reaches its hard attempt limit", async () => {
+		systemSettingsStore.setRuntimeValue("auth.rateLimit.loginAccountMaxAttempts", 3);
+		setEnforceTwoFactor(false);
+		stubs.push(
+			stubMethod(betterAuthApi, "signInEmail", () => Response.json({ code: "INVALID_EMAIL_OR_PASSWORD" }, { status: 401 })),
+			stubMethod(Bun, "sleep", () => Promise.resolve()),
+		);
+		const email = "ceiling-hard-limit@example.com";
+
+		for (let index = 0; index < 300; index += 1) {
+			expect(await loginFrom(email, uniqueAddress(index))).toBe("auth.invalid_credentials");
 		}
 
-		expect(await loginFrom(email, "198.51.100.99")).toBe("rate_limit.exceeded");
+		expect(await loginFrom(email, uniqueAddress(300))).toBe("rate_limit.exceeded");
 	});
 });

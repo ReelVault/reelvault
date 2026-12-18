@@ -182,6 +182,22 @@ test("sends Strict-Transport-Security over HTTPS only, and ignores a forwarded s
 	expect(spoofed.headers.get("Strict-Transport-Security")).toBeNull();
 });
 
+test("APP_HSTS_MAX_AGE overrides the HSTS lifetime and zero turns the header off", async () => {
+	const app = new Elysia().use(securityHeadersMiddleware).get("/test", () => "hello");
+	const previous = env.APP_HSTS_MAX_AGE;
+	try {
+		env.APP_HSTS_MAX_AGE = 60;
+		const custom = await app.handle(new Request("https://media.example.com/test"));
+		expect(custom.headers.get("Strict-Transport-Security")).toBe("max-age=60");
+
+		env.APP_HSTS_MAX_AGE = 0;
+		const off = await app.handle(new Request("https://media.example.com/test"));
+		expect(off.headers.get("Strict-Transport-Security")).toBeNull();
+	} finally {
+		env.APP_HSTS_MAX_AGE = previous;
+	}
+});
+
 test("returns the body and security headers for a request without a Host header", async () => {
 	const app = new Elysia()
 		.use(cookieSchemeMiddleware)

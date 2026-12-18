@@ -114,8 +114,8 @@ export function secureRandomInt(min: number, max: number): number {
 	return min + (value % range);
 }
 
-/** Modular-crypt prefixes Bun.password emits (argon2id default, bcrypt/scrypt supported). */
-const HASH_PREFIX_REGEX = /^\$[a-z0-9]/i;
+/** Modular-crypt prefixes Bun.password emits and verifies: argon2id (the default), bcrypt and scrypt. */
+const HASH_PREFIX_REGEX = /^\$(?:argon2id|scrypt|2[ab])\$/;
 
 /** Whether the stored PIN is already a modular-crypt hash rather than a legacy plaintext value. */
 export function isProfilePinHashed(storedPin: string): boolean {

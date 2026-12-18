@@ -359,7 +359,8 @@ function securityHeaderEntries(policy: string, secure: boolean): Array<readonly 
 		["Content-Security-Policy", policy],
 		[ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE],
 	];
-	if (secure) entries.push(["Strict-Transport-Security", `max-age=${serverConfig.security.hstsMaxAgeSeconds}`]);
+	const hstsMaxAgeSeconds = serverConfig.security.hstsMaxAgeSeconds;
+	if (secure && hstsMaxAgeSeconds > 0) entries.push(["Strict-Transport-Security", `max-age=${hstsMaxAgeSeconds}`]);
 
 	return entries;
 }

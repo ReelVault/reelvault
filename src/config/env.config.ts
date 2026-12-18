@@ -232,6 +232,9 @@ const envSchema = Type.Object({
 	APP_PUBLIC_URL: optional(Type.String()),
 	APP_ALLOWED_ORIGINS: optional(Type.String()),
 	APP_SECURE: optional(choice(["true", "false"])),
+	// HSTS lifetime in seconds for HTTPS answers and the web UI. 0 turns the
+	// header off (e.g. a self-signed/local CA that rotates); unset keeps one year.
+	APP_HSTS_MAX_AGE: optional(Type.Integer({ minimum: 0 })),
 	// Advanced override — normally NOT required.
 	// Cookies are host-only by default. Sharing a cookie across subdomains is
 	// opt-in: set APP_COOKIE_DOMAIN here, or enable the admin setting

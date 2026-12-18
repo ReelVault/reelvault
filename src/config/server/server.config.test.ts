@@ -15,6 +15,7 @@ import {
 } from "@reelvault/sdk/common/plugin-runtime-limits";
 import { env } from "@/config/env.config";
 import { bootConfig, resetBootConfigSnapshot } from "@/config/server/boot.config";
+import { loginAccountOverrideWarning } from "@/config/server/platform.config";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -160,6 +161,14 @@ describe("serverConfig load-test env hatches", () => {
 		expect(serverConfig.api.rateLimit.globalMax).toBe(1_000_000);
 		expect(serverConfig.api.rateLimit.routeMultiplier).toBe(100_000);
 		expect(serverConfig.auth.loginAccountMaxAttempts).toBe(10_000_000);
+	});
+
+	test("warns only for a login throttle override outside the setting's 3..100 range", () => {
+		expect(loginAccountOverrideWarning(undefined)).toBeNull();
+		expect(loginAccountOverrideWarning(3)).toBeNull();
+		expect(loginAccountOverrideWarning(100)).toBeNull();
+		expect(loginAccountOverrideWarning(2)).toContain("REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS=2");
+		expect(loginAccountOverrideWarning(10_000_000)).toContain("3..100");
 	});
 });
 

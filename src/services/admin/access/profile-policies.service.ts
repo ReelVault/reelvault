@@ -8,6 +8,7 @@ import type {
 } from "@reelvault/sdk/common";
 import { DEFAULT_SEEDED_TEMPLATE_IDS, PROFILE_POLICY_TEMPLATES, RATING_SCALES } from "@/config/profile-policy-templates.config";
 import { serverConfig } from "@/config/server/server.config";
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { countContentRatings } from "@/repositories/catalog/metadata/content-rating.reader";
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
@@ -74,6 +75,11 @@ class ProfilePoliciesService {
 			assertFound(row, "Profile policy", id);
 			// A changed ceiling changes every cached title, episode and progress body of its profiles.
 			invalidateResponseBodies();
+			// A socket of a profile under this policy cached its admin scope at handshake; a rule edit may
+			// now restrict it, so every such socket re-handshakes with the new policy.
+			if (body.rules !== undefined) {
+				for (const profileId of await profilePoliciesRepository.findProfileIdsByPolicy(id)) realtimeService.disconnectProfile(profileId);
+			}
 			const counts = await profilePoliciesRepository.countProfilesByPolicy();
 			const policy = toProfilePolicy(row, counts.get(id) ?? 0);
 			recordAuditSafe(

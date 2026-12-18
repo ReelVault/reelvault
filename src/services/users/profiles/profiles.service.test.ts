@@ -717,6 +717,41 @@ describe("profilesService.update", () => {
 	});
 });
 
+describe("profilesService.update realtime scope", () => {
+	test("a PIN write ends the profile's realtime sockets so they re-handshake", async () => {
+		await seedProfile({ id: "profile-1", userId: "user-1", name: "Alex" });
+		await seedProfile({ id: "profile-2", userId: "user-1", name: "Kids" });
+		const changed = connectSocketDouble("conn-pin-changed", "user-1", "session-1", "profile-1");
+		const untouched = connectSocketDouble("conn-pin-untouched", "user-1", "session-1", "profile-2");
+
+		await profilesService.update("profile-1", { pin: "1234" }, undefined, "user-1", { activeProfileId: "profile-1" });
+
+		expect(changed.closed).toBe(true);
+		expect(untouched.closed).toBe(false);
+	});
+
+	test("a policy change ends the profile's realtime sockets so they re-handshake", async () => {
+		await seedProfile({ id: "profile-1", userId: "user-1", name: "Alex" });
+		await seedProfile({ id: "profile-2", userId: "user-1", name: "Kids" });
+		const changed = connectSocketDouble("conn-policy-changed", "user-1", "session-1", "profile-1");
+		const untouched = connectSocketDouble("conn-policy-untouched", "user-1", "session-1", "profile-2");
+
+		await profilesService.update("profile-1", { policyId: "policy-kids" }, undefined, "user-1", { activeProfileId: "profile-1" });
+
+		expect(changed.closed).toBe(true);
+		expect(untouched.closed).toBe(false);
+	});
+
+	test("a rename leaves the profile's realtime sockets connected", async () => {
+		await seedProfile({ id: "profile-1", userId: "user-1", name: "Alex" });
+		const socket = connectSocketDouble("conn-rename", "user-1", "session-1", "profile-1");
+
+		await profilesService.update("profile-1", { name: "Renamed" }, undefined, "user-1", { activeProfileId: "profile-1" });
+
+		expect(socket.closed).toBe(false);
+	});
+});
+
 describe("profilesService.delete", () => {
 	test("refuses deleting a profile without an active profile on a PIN-protected account", async () => {
 		await seedProfile({ id: "profile-1", userId: "user-1", name: "Alex", pin: await kidsPinHash() });

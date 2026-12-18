@@ -12,6 +12,9 @@ export function sessionLifetimeSeconds(days: number): number {
 
 export const AUTH_SESSION_LIFETIME_SECONDS = sessionLifetimeSeconds(AUTH_SESSION_LIFETIME_DAYS);
 
+/** Allowed range of the per-account login throttle, shared by the setting and the env-override warning. */
+export const LOGIN_ACCOUNT_MAX_ATTEMPTS_RANGE = { min: 3, max: 100 } as const;
+
 const creator = SystemSettingsCreator("system");
 
 export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
@@ -60,7 +63,7 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 		unit: "days",
 		onChange: { class: "restart" },
 	}),
-	creator.number("auth.rateLimit.loginAccountMaxAttempts", 3, 100, 10),
+	creator.number("auth.rateLimit.loginAccountMaxAttempts", LOGIN_ACCOUNT_MAX_ATTEMPTS_RANGE.min, LOGIN_ACCOUNT_MAX_ATTEMPTS_RANGE.max, 10),
 	// Off ignores a plugin identity provider's role claim; on lets it promote an existing account to administrator.
 	creator.boolean("auth.pluginRoleClaims", false),
 

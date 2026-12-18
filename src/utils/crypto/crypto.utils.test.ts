@@ -20,6 +20,11 @@ describe("profile pin utils", () => {
 		expect(await verifyProfilePin("1234", "9999")).toBe(false);
 	});
 
+	test("treats a legacy pin that starts with a dollar sign as plaintext, not as a broken hash", async () => {
+		expect(await verifyProfilePin("$ab1", "$ab1")).toBe(true);
+		expect(await verifyProfilePin("$ab1", "$ab2")).toBe(false);
+	});
+
 	test("rejects a malformed hash instead of falling back to plaintext", async () => {
 		expect(await verifyProfilePin("$argon2id$not-a-real-hash", "$argon2id$not-a-real-hash")).toBe(false);
 	});

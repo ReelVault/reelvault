@@ -11,6 +11,7 @@ import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.h
 import { insertTwoFactors, insertUsers, selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
+import { clearPasswordConfirmations } from "../password/password-confirm.limiter";
 import { totpReplayKey, twoFactorService } from "./two-factor.service";
 
 const db = useTestDatabase();
@@ -25,6 +26,23 @@ const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	systemSettingsStore.clearRuntimeValues();
+	clearPasswordConfirmations();
+});
+
+test("the shared password-confirmation budget refuses a two-factor disable after ten confirmations", async () => {
+	stubs.push(
+		stubMethod(betterAuthApi, "getSessionUserId", () => "confirm-budget-user"),
+		stubMethod(betterAuthApi, "disableTwoFactor", () => Response.json({ code: "INVALID_PASSWORD" }, { status: 400 })),
+	);
+	const headers = new Headers();
+
+	for (let attempt = 0; attempt < 10; attempt += 1) {
+		await expect(twoFactorService.disable(headers, "wrong")).rejects.toMatchObject({ code: "auth.two_factor.invalid_password" });
+	}
+	await expect(twoFactorService.disable(headers, "wrong")).rejects.toMatchObject({
+		category: "too_many_requests",
+		code: "rate_limit.exceeded",
+	});
 });
 
 test("a TOTP code that signed someone in is refused the second time, while a rejected code can be retried", async () => {

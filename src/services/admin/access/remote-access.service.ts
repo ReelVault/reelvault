@@ -25,17 +25,20 @@ function hostPort(): { host: string; port: string } {
 export function buildCaddyfile(publicUrl: string | null): string {
 	const host = publicUrl ? publicUrl.replace(HTTP_URL_RE, "").replace(TRAILING_SLASH_RE, "") : "tv.example.com";
 	const { host: bindHost, port } = hostPort();
+	const hstsMaxAge = serverConfig.security.hstsMaxAgeSeconds;
+	const hstsLine = hstsMaxAge > 0 ? `\theader Strict-Transport-Security "max-age=${hstsMaxAge}"\n` : "";
 
 	return `${host} {
 	# Automatic HTTPS (Caddy obtains the certificate itself)
-	header Strict-Transport-Security "max-age=31536000"
-	reverse_proxy ${bindHost}:${port}
+${hstsLine}	reverse_proxy ${bindHost}:${port}
 }`;
 }
 
 export function buildNginxConfig(publicUrl: string | null): string {
 	const host = publicUrl ? publicUrl.replace(HTTP_URL_RE, "").replace(TRAILING_SLASH_RE, "") : "tv.example.com";
 	const { port } = hostPort();
+	const hstsMaxAge = serverConfig.security.hstsMaxAgeSeconds;
+	const hstsLine = hstsMaxAge > 0 ? `\tadd_header Strict-Transport-Security "max-age=${hstsMaxAge}" always;\n` : "";
 
 	return `# WebSocket upgrades (realtime, event stream): empty unless the client asked for one.
 map $http_upgrade $connection_upgrade {
@@ -48,8 +51,7 @@ server {
 	listen 443 ssl;
 	server_name ${host};
 	ssl_protocols TLSv1.2 TLSv1.3;
-	add_header Strict-Transport-Security "max-age=31536000" always;
-
+${hstsLine}
 	location / {
 		proxy_pass http://127.0.0.1:${port};
 		proxy_http_version 1.1;

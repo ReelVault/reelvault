@@ -82,7 +82,8 @@ export function applySecurityHeaders(request: Request, set: SecurityHeaderSet): 
 	set.headers["Content-Security-Policy"] = contentSecurityPolicy;
 	set.headers["Permissions-Policy"] = serverConfig.security.permissionsPolicy;
 
-	if (isSecureRequest(request)) set.headers["Strict-Transport-Security"] = `max-age=${serverConfig.security.hstsMaxAgeSeconds}`;
+	const hstsMaxAgeSeconds = serverConfig.security.hstsMaxAgeSeconds;
+	if (isSecureRequest(request) && hstsMaxAgeSeconds > 0) set.headers["Strict-Transport-Security"] = `max-age=${hstsMaxAgeSeconds}`;
 
 	const existingCacheControl = set.headers["Cache-Control"] ?? set.headers["cache-control"];
 	const isImageResponse = request.method === "GET" && isImageAssetPath(path);

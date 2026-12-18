@@ -8,11 +8,12 @@ import { isExemptFromGlobalLimit } from "./rate-limit.middleware";
  * hops, so a client cannot pick its own identity for rate limiting, audit
  * logs or Better Auth's login limiter by forging the header.
  *
- * Requests exempt from the global rate limit skip the resolve+set: no stamp
- * reader (auth login/2FA/quick-connect/setup, audit, playback create) runs
- * for them, and the per-route rate-limit macro re-resolves via
- * `getRequestClientIp` when it needs an address. The delete stays
- * unconditional so a client-supplied stamp never survives on any path.
+ * Requests exempt from the global rate limit (`isExemptFromGlobalLimit`:
+ * OPTIONS, health, images, plugin UI, playback segments, non-`/v1` GET/HEAD)
+ * skip the resolve+set: no stamp reader runs for them, and the per-route
+ * rate-limit macro re-resolves via `getRequestClientIp` when it needs an
+ * address. The delete stays unconditional so a client-supplied stamp never
+ * survives on any path.
  */
 export const clientIpMiddleware = new Elysia({ name: "ClientIpMiddleware" })
 	.onRequest(({ request, server }) => {
