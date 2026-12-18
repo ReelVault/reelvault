@@ -321,10 +321,12 @@ jobs:
           key: test-timings-${{ github.sha }}-${{ github.run_id }}
 
   # Keeps the required-check name green only when every check passed, so branch
-  # protection rules referencing it keep working.
+  # protection rules referencing it keep working. The randomized suite is included
+  # when it ran: a failed nightly must turn this check red instead of staying a red
+  # run nobody watches (it is skipped on push/PR, where the sharded suite runs).
   quality-gate:
     name: Code quality and tests
-    needs: [checks, type-aware-lint, tests, test-results]
+    needs: [checks, type-aware-lint, tests, test-results, randomized]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -335,12 +337,15 @@ jobs:
           OXLINT_RESULT: ${{ needs.type-aware-lint.result }}
           TESTS_RESULT: ${{ needs.tests.result }}
           RESULTS_RESULT: ${{ needs.test-results.result }}
+          RANDOMIZED_RESULT: ${{ needs.randomized.result }}
         run: |
           set -euo pipefail
           test "$CHECKS_RESULT" = "success"
           test "$OXLINT_RESULT" = "success"
           test "$TESTS_RESULT" = "success"
           test "$RESULTS_RESULT" = "success"
+          # Only the nightly and manual runs execute it; everywhere else it is skipped.
+          if [ "$RANDOMIZED_RESULT" != "skipped" ]; then test "$RANDOMIZED_RESULT" = "success"; fi
 
   # Nightly, and on demand, the suite runs again in random order: the sharded run
   # is ordered by recorded time, and random order is what flushes out a file that

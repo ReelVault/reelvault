@@ -58,14 +58,16 @@ test("registering a token the caller already holds updates that device in place"
 	expect((await selectPushDevices(client())).map((row) => row.id)).toEqual(["device-a"]);
 });
 
-test("a token another account holds moves to the caller and keeps its device id", async () => {
+test("refuses a token another account holds and leaves both accounts unchanged", async () => {
 	await insertPushDevices(client(), pushDeviceSeed("device-a", "user-2", "ExponentPushToken[device-a]"));
 
-	const registration = await pushDevicesService.register("user-1", { token: "ExponentPushToken[device-a]", platform: "android" });
-
-	expect(registration).toMatchObject({ created: false, device: { id: "device-a" } });
-	expect((await pushDevicesService.list("user-2")).data).toEqual([]);
-	expect((await pushDevicesService.list("user-1")).data.map((device) => device.id)).toEqual(["device-a"]);
+	await expect(pushDevicesService.register("user-1", { token: "ExponentPushToken[device-a]", platform: "android" })).rejects.toMatchObject({
+		category: "conflict",
+		code: "conflict",
+	});
+	expect((await selectPushDevices(client())).map((row) => row.userId)).toEqual(["user-2"]);
+	expect((await pushDevicesService.list("user-2")).data.map((device) => device.id)).toEqual(["device-a"]);
+	expect((await pushDevicesService.list("user-1")).data).toEqual([]);
 });
 
 test("refuses a registration for a profile the caller does not own", async () => {

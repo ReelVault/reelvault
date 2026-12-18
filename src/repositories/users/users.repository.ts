@@ -151,6 +151,15 @@ const overrides = {
 		await getUsersRepository().update({ where: eq(users.table.id, userId), values: { role: "admin" } });
 	},
 
+	/**
+	 * Removes one account outright; every owned row (sessions, accounts, profiles, playlists, …) follows its
+	 * foreign-key cascade. First-run setup uses it only to undo an account it just created and could not promote,
+	 * when no administrator session exists that could go through Better Auth's own removal.
+	 */
+	async deleteById(userId: string): Promise<void> {
+		await getUsersRepository().delete({ where: eq(users.table.id, userId) });
+	},
+
 	/** Edits the stored block reason without re-banning: the account keeps its sessions' end state and ban expiry. */
 	async updateBanReason(userId: string, banReason: string | null): Promise<void> {
 		await getUsersRepository().update({ where: eq(users.table.id, userId), values: { banReason } });

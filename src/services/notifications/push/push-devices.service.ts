@@ -53,8 +53,10 @@ function requireRow(row: PushDeviceRow | undefined): PushDeviceRow {
 }
 
 /**
- * Registers the phone's token for the account. A token already on this server is updated in place (same device id);
- * a token registered from another account moves to the caller, because the phone now belongs to that account.
+ * Registers the phone's token for the account. A token the caller already holds is updated in place (same device id).
+ * A token registered by another account is refused: the token alone proves nothing about who owns the phone, so it
+ * must not move an account's notification channel to whoever sends it. The device is unregistered on the phone
+ * (or swept once its account has no live session) before another account can register it.
  */
 export async function registerPushDevice(userId: string | undefined, body: RegisterPushDeviceRequest): Promise<PushDeviceRegistration> {
 	assertUserId(userId);
@@ -80,13 +82,15 @@ export async function registerPushDevice(userId: string | undefined, body: Regis
 
 			return { device: toPushDevice(row), created: false };
 		}
+		// The token belongs to another account: never move it. The caller would otherwise take over that
+		// account's notifications on a phone it does not own, and the owner would silently stop receiving them.
+		if (existing) {
+			throw new DomainError("conflict", "The push token is already registered to another account", {
+				code: "conflict",
+			});
+		}
 
 		await assertRoomForDevice(userId, tx);
-		if (existing) {
-			const row = requireRow(await pushDevicesRepository.update(existing.id, { ...values, userId }, tx));
-
-			return { device: toPushDevice(row), created: false };
-		}
 
 		const row = await pushDevicesRepository.insert({ ...values, userId, token: body.token, createdAt: now }, tx);
 

@@ -5,11 +5,11 @@ import { profiles } from "@/integrations/drizzle-orm/schemas/users/profiles.sche
 
 /**
  * A phone that receives push notifications. `token` is the Expo push token of one app install and is unique on
- * this server: registering it again updates the row, and registering it from another account moves the device to
- * that account. `profile_id` is the profile whose profile-scoped notifications the device receives; NULL means
- * account-level notifications only. Deleting that profile keeps the device and clears the profile. The failure
- * counters record delivery errors Expo reports; a device is removed once they reach the service's bound. The
- * token is never returned by the API.
+ * this server: registering it again updates the row. A token registered by another account is refused, never
+ * moved - a token alone does not prove who owns the phone. `profile_id` is the profile whose profile-scoped
+ * notifications the device receives; NULL means account-level notifications only. Deleting that profile keeps
+ * the device and clears the profile. The failure counters record delivery errors Expo reports; a device is
+ * removed once they reach the service's bound. The token is never returned by the API.
  */
 export const pushDevices = sqliteTable(
 	"push_devices",

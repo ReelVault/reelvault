@@ -3,8 +3,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { clearNamedCaches } from "@/utils/cache/memory-cache/cache-registry.registry";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import {
 	insertEpisodes,
@@ -27,6 +31,12 @@ function useCountedTestDatabase() {
 		tempDir = mkdtempSync(join(tmpdir(), "rv-details-view-"));
 		factory = new DatabaseFactory(join(tempDir, "test.sqlite"), { queryStats: true });
 		factory.migrate();
+		// The caches below are process-wide and outlive this database: a statement count is only
+		// comparable when every test starts cold, whatever file or test ran before it.
+		profilePoliciesRepository.invalidate();
+		profilePreferencesRepository.invalidateAll();
+		profilesRepository.invalidateAllCached();
+		clearNamedCaches();
 		spies = [
 			spyOn(databaseFactory, "getClient").mockImplementation((options) => factory!.getClient(options)),
 			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => factory!.transaction(callback, options)),

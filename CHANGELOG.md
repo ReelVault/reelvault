@@ -362,6 +362,8 @@
 - **A restore marker reports what actually happened** — when the database swap succeeded and a later step failed, the marker reports the restore as completed instead of failed.
 - **NFO artwork must resolve inside its own folder** — a sidecar artwork reference that leaves the folder through a symlink is ignored instead of imported into the image store.
 - **Library path matching follows the platform's case rules** — on Windows and macOS a library path saved with different letter case still matches its files, so per-library settings apply.
+- **A push token belongs to one account** — registering a phone's push token that another account already registered is refused with a conflict instead of silently moving that account's notifications to the caller.
+- **A failed first-run setup can be retried** — when creating the first administrator fails after the account was written, the account is removed again, so the setup screen stays available instead of a server with no administrator counting as set up.
 
 ### Performance
 

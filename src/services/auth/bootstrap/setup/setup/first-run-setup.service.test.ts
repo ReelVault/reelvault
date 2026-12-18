@@ -6,7 +6,8 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { createRegistrationInvitesRepository } from "@/repositories/auth/registration-invites.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
-import { insertUsers, selectRegistrationInvites } from "../../../../../../tests/helpers/rows.fixture";
+import { stubMethod } from "../../../../../../tests/helpers/method-stub.helper";
+import { insertUsers, selectRegistrationInvites, selectUsers } from "../../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../../tests/helpers/test-database.helper";
 import { firstRunSetupService, issueRegistrationInvite } from "./first-run-setup.service";
 
@@ -167,6 +168,62 @@ describe("firstRunSetupService", () => {
 				category: "conflict",
 				code: "auth.setup_completed",
 			});
+		});
+	});
+});
+
+describe("firstRunSetupService failed administrator creation", () => {
+	test("a failed promotion removes the created account so setup stays required and a retry succeeds", async () => {
+		await withFlag("false", async () => {
+			stubSignUp();
+			const failure = new Error("promotion failed");
+			const promote = stubMethod(usersRepository, "promoteToAdmin", () => Promise.reject(failure));
+
+			try {
+				await expect(firstRunSetupService.createAdmin({ ...ADMIN_INPUT, token: null })).rejects.toBe(failure);
+			} finally {
+				promote.restore();
+			}
+
+			expect(await selectUsers(db.client())).toEqual([]);
+			expect(await firstRunSetupService.isRequired()).toBe(true);
+
+			await firstRunSetupService.createAdmin({ ...ADMIN_INPUT, token: null });
+			expect((await usersRepository.findByEmail(ADMIN_INPUT.email))?.role).toBe("admin");
+		});
+	});
+
+	test("a sign-up hook failure removes the account that was already written", async () => {
+		await withFlag("false", async () => {
+			// Better Auth writes the user, then a failing user-created hook turns the response into a 422.
+			betterAuthApi.signUpEmail = async (input) => {
+				await insertUsers(db.client(), { id: "setup-user", name: input.name, email: input.email, emailVerified: true });
+
+				return new Response(JSON.stringify({ code: "FAILED_TO_CREATE_USER", message: "Failed to create user" }), { status: 422 });
+			};
+
+			await expect(firstRunSetupService.createAdmin({ ...ADMIN_INPUT, token: null })).rejects.toMatchObject({
+				category: "validation",
+				code: "auth.request_rejected",
+			});
+
+			expect(await selectUsers(db.client())).toEqual([]);
+			expect(await firstRunSetupService.isRequired()).toBe(true);
+		});
+	});
+
+	test("a sign-up that rejects after writing the account removes it", async () => {
+		await withFlag("false", async () => {
+			const failure = new Error("sign-up transaction failed");
+			betterAuthApi.signUpEmail = async (input) => {
+				await insertUsers(db.client(), { id: "setup-user", name: input.name, email: input.email, emailVerified: true });
+				throw failure;
+			};
+
+			await expect(firstRunSetupService.createAdmin({ ...ADMIN_INPUT, token: null })).rejects.toBe(failure);
+
+			expect(await selectUsers(db.client())).toEqual([]);
+			expect(await firstRunSetupService.isRequired()).toBe(true);
 		});
 	});
 });

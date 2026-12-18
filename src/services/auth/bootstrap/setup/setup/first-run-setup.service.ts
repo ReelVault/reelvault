@@ -214,20 +214,37 @@ class FirstRunSetupService {
 
 			assertTwoFactorLoginAllowed({ role: "admin", twoFactorEnabled: false, createdAt: new Date() });
 
-			const response = await betterAuthApi.signUpEmail({
-				name: input.name,
-				email: input.email,
-				password: input.password,
-				headers: input.headers,
-			});
+			let response: Response;
+			try {
+				response = await betterAuthApi.signUpEmail({
+					name: input.name,
+					email: input.email,
+					password: input.password,
+					headers: input.headers,
+				});
+			} catch (error) {
+				// Better Auth wrote the account before a failing user-created hook threw: undo it, or setup counts as done.
+				await this.discardIncompleteAdministrator(input.email);
+				throw error;
+			}
 
-			if (!response.ok) throw await toAuthFailure(response);
+			if (!response.ok) {
+				// A failing user-created hook surfaces as a 422 after the account row was written; undo it too.
+				await this.discardIncompleteAdministrator(input.email);
+				throw await toAuthFailure(response);
+			}
 
 			const user = await usersRepository.findByEmail(input.email);
 			if (!user)
 				throw new DomainError("internal", "First-run administrator was created without a user record", { code: "auth.setup_user_missing" });
 
-			await usersRepository.promoteToAdmin(user.id);
+			try {
+				await usersRepository.promoteToAdmin(user.id);
+			} catch (error) {
+				// The account exists but has no administrator role; leaving it would close setup with no admin at all.
+				await this.discardIncompleteAdministrator(input.email);
+				throw error;
+			}
 
 			return response;
 		});
@@ -254,6 +271,20 @@ class FirstRunSetupService {
 			await registrationInvitesRepository.release(inviteId);
 		} catch (error) {
 			this.logger.warn("Failed to release a registration invite reservation", { error, inviteId });
+		}
+	}
+
+	/**
+	 * Undoes the account a failed first-run setup created. Setup is only reachable while no account exists, so the
+	 * account behind this e-mail is the one this attempt just made; removing it keeps setup required and retryable.
+	 * A cleanup failure is logged, never allowed to mask the original setup error.
+	 */
+	private async discardIncompleteAdministrator(email: string): Promise<void> {
+		try {
+			const user = await usersRepository.findByEmail(email);
+			if (user) await usersRepository.deleteById(user.id);
+		} catch (error) {
+			this.logger.warn("Failed to remove the account of an incomplete first-run setup", { error });
 		}
 	}
 

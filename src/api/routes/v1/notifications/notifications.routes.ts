@@ -143,7 +143,7 @@ export const pushDevicesRoutes = new Elysia({ prefix: "/me/push-devices", tags: 
 			operationId: "createMePushDevice",
 			summary: "Register this phone's Expo push token for the caller",
 			description:
-				"Register this phone's Expo push token for the caller. A token already registered updates that device; a token registered by another account moves to the caller. The device receives profile-scoped notifications for the given profile, or account-level ones when no profile is given.",
+				"Register this phone's Expo push token for the caller. A token the caller already registered updates that device; a token registered by another account is refused with a conflict. The device receives profile-scoped notifications for the given profile, or account-level ones when no profile is given.",
 		},
 	})
 	.get("/", async ({ user }) => await pushDevicesService.list(user?.id), {
