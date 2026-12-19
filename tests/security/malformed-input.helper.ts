@@ -1,6 +1,7 @@
 import { afterAll, beforeEach } from "bun:test";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
+import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { updateCheckService } from "@/services/updates/update-check.service";
 import { stubMethod } from "../helpers/method-stub.helper";
 import { installSessionStub, listApiRoutes, prepareSecuritySuite, type RouteEntry, type SendOptions, sendWithin } from "./security.helper";
@@ -22,9 +23,15 @@ export function prepareMalformedInputSuite(): void {
 	// The admin update check calls GitHub (DNS + fetch); a slow network must not turn a
 	// malformed-body sweep into a timeout finding. The route still returns its status view.
 	const updateCheckStub = stubMethod(updateCheckService, "checkLatest", async () => undefined);
+	// The bulk-reload route ignores the body and reloads every plugin, so each
+	// malformed body would run a real reload; under a loaded runner one reload can
+	// outlive the sweep's per-request bound. The sweep checks that the handler
+	// survives the body, not the lifecycle work, so only the reload is stubbed.
+	const pluginReloadStub = stubMethod(pluginManager, "reloadAll", async () => undefined);
 	afterAll(() => {
 		sessionStub.restore();
 		updateCheckStub.restore();
+		pluginReloadStub.restore();
 	});
 	beforeEach(() => invalidateSessionCache());
 }

@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readdir, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
@@ -10,16 +10,26 @@ import { backupManifestPath } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
 
 const UPLOAD_SETTING = "system.database.backupUploadEnabled";
+const ORIGINAL_BACKUPS_DIR = serverConfig.paths.backups;
 const uploadedFileNames: string[] = [];
 let fixtureDir: string;
+let backupsDir: string;
 
 beforeEach(async () => {
 	fixtureDir = await mkdtemp(join(tmpdir(), "reelvault-backup-upload-test-"));
+	// Hermetic backups root: the preload's shared data directory is rewritten and
+	// removed by other files in the same worker process, which made this suite fail
+	// with ENOENT on `backups/` in the randomized nightly run.
+	backupsDir = join(fixtureDir, "backups");
+	// Boot creates the data directories; the sweep helpers read the upload staging area.
+	await mkdir(backupsDir, { recursive: true });
+	systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
 });
 
 afterEach(async () => {
 	systemSettingsStore.setRuntimeValue(UPLOAD_SETTING, false);
 	for (const fileName of uploadedFileNames.splice(0)) await databaseBackupService.deleteBackup(fileName);
+	systemSettingsStore.setRuntimeValue("paths.backups", ORIGINAL_BACKUPS_DIR);
 	await removeTree(fixtureDir);
 });
 
@@ -46,6 +56,7 @@ describe("DatabaseBackupService.uploadBackup", () => {
 		uploadedFileNames.push(backup.fileName);
 
 		expect(backup.fileName.startsWith("reelvault_backup_upload_")).toBe(true);
+		expect(backup.filePath.startsWith(backupsDir)).toBe(true);
 		expect(backup.sizeBytes).toBe(upload.size);
 		expect(backup.manifestStatus).toBe("valid");
 		expect(((await stat(backup.filePath)).mode & 0o777).toString(8)).toBe("600");

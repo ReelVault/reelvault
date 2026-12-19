@@ -123,6 +123,8 @@ interface WatchedHistoryCoreRow {
 	history: typeof schema.watchedHistory.$inferSelect;
 	metadataId: string;
 	episodeId: string | null;
+	/** The title row, present only when the metadata relation was requested and the page joined it. */
+	metadata?: typeof schema.metadata.$inferSelect | undefined;
 }
 
 /** A page row with the relations its include set asked for; an unasked relation key is absent. */
@@ -135,12 +137,17 @@ export interface WatchedMediaRow {
 }
 
 /**
- * The lean page: history rows joined to their file only. The file's NOT NULL
- * metadata FK (enforced with foreign keys on) guarantees the title exists, so
- * the title/episode/season rows load by key in `attachWatchedRelations` —
- * and only for the relations the caller asked for.
+ * The lean page: history rows joined to their file, plus their title when the
+ * metadata relation is requested. The file's NOT NULL metadata FK (enforced
+ * with foreign keys on) guarantees the title exists, so the remaining
+ * title/episode/season rows load by key in `attachWatchedRelations` — and only
+ * for the relations the caller asked for.
  */
-async function findWatchedRows(profileId: string, options: WatchedHistoryPageOptions): Promise<WatchedHistoryCoreRow[]> {
+async function findWatchedRows(
+	profileId: string,
+	options: WatchedHistoryPageOptions,
+	includeMetadata: boolean,
+): Promise<WatchedHistoryCoreRow[]> {
 	const { limit = 50, offset = 0, sortBy = "watchedAt", sortOrder = "desc", cursor, filters } = options;
 	const client = databaseFactory.getClient();
 	const sortColumn = sortBy === "createdAt" ? schema.watchedHistory.createdAt : schema.watchedHistory.watchedAt;
@@ -153,6 +160,25 @@ async function findWatchedRows(profileId: string, options: WatchedHistoryPageOpt
 		buildWhereConditions(filters, watchedHistoryQueryMap.filters),
 		cursor ? keysetWhere(schema.watchedHistory.watchedAt, schema.watchedHistory.id, cursor) : undefined,
 	]);
+	const orderBy = orderByFor(cursor, sortColumn, sortOrder);
+	const pageOffset = cursor ? 0 : offset;
+
+	if (includeMetadata) {
+		return await client
+			.select({
+				history: schema.watchedHistory,
+				metadataId: schema.mediaFiles.metadataId,
+				episodeId: schema.mediaFiles.episodeId,
+				metadata: schema.metadata,
+			})
+			.from(schema.watchedHistory)
+			.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
+			.innerJoin(schema.metadata, eq(schema.metadata.id, schema.mediaFiles.metadataId))
+			.where(where)
+			.orderBy(...orderBy)
+			.limit(limit)
+			.offset(pageOffset);
+	}
 
 	return await client
 		.select({
@@ -165,17 +191,9 @@ async function findWatchedRows(profileId: string, options: WatchedHistoryPageOpt
 		.where(where)
 		// Honor the route's declared sortBy/sortOrder contract (audit 2026-09-15).
 		// The id tiebreaker keeps offset pages deterministic for equal timestamps.
-		.orderBy(...orderByFor(cursor, sortColumn, sortOrder))
+		.orderBy(...orderBy)
 		.limit(limit)
-		.offset(cursor ? 0 : offset);
-}
-
-async function loadMetadataById(metadataIds: string[]): Promise<Map<string, typeof schema.metadata.$inferSelect>> {
-	if (metadataIds.length === 0) return new Map();
-
-	const rows = await databaseFactory.getClient().select().from(schema.metadata).where(inArray(schema.metadata.id, metadataIds));
-
-	return new Map(rows.map((row) => [row.id, row]));
+		.offset(pageOffset);
 }
 
 async function loadEpisodesById(episodeIds: string[]): Promise<Map<string, typeof schema.episodes.$inferSelect>> {
@@ -212,22 +230,33 @@ async function loadBackdropByMetadataId(metadataIds: string[]): Promise<Map<stri
 	return backdropByMetadataId;
 }
 
+/** The relations a page loads: every one without an include set, else exactly the named ones. */
+function wantedWatchedRelations(include?: ReadonlySet<string>) {
+	return {
+		metadata: include === undefined || include.has("metadata"),
+		episode: include === undefined || include.has("episode"),
+		season: include === undefined || include.has("season"),
+		backdrop: include === undefined || include.has("backdrop"),
+	};
+}
+
 /**
  * Loads only the relations in `include` (every relation when `include` is
- * omitted) for rows already sliced to the page, and attaches them by key.
+ * omitted) for rows already sliced to the page, and attaches them by key. The
+ * title rides the page statement when it was requested, so it is only mapped
+ * here, never queried again.
  */
 async function attachWatchedRelations(rows: WatchedHistoryCoreRow[], include?: ReadonlySet<string>): Promise<WatchedMediaRow[]> {
-	const wantMetadata = include === undefined || include.has("metadata");
-	const wantEpisode = include === undefined || include.has("episode");
-	const wantSeason = include === undefined || include.has("season");
-	const wantBackdrop = include === undefined || include.has("backdrop");
-	const metadataIds = unique(rows, (row) => row.metadataId);
+	const { metadata: wantMetadata, episode: wantEpisode, season: wantSeason, backdrop: wantBackdrop } = wantedWatchedRelations(include);
+	const metadataById = new Map<string, typeof schema.metadata.$inferSelect>();
+	for (const row of rows) {
+		if (row.metadata) metadataById.set(row.metadataId, row.metadata);
+	}
 	const episodeIds = unique(rows.flatMap((row) => (row.episodeId ? [row.episodeId] : [])));
 
-	const [metadataById, episodeById, backdropByMetadataId] = await Promise.all([
-		loadMetadataById(wantMetadata ? metadataIds : []),
+	const [episodeById, backdropByMetadataId] = await Promise.all([
 		loadEpisodesById(wantEpisode || wantSeason ? episodeIds : []),
-		loadBackdropByMetadataId(wantBackdrop ? metadataIds : []),
+		loadBackdropByMetadataId(wantBackdrop ? unique(rows, (row) => row.metadataId) : []),
 	]);
 	const seasonById = await loadSeasonsById(wantSeason ? unique([...episodeById.values()], (episode) => episode.seasonId) : []);
 	const relations: LoadedWatchedRelations = {
@@ -278,7 +307,7 @@ export async function findWatchedWithMedia(
 	options: WatchedHistoryPageOptions,
 	include?: ReadonlySet<string>,
 ): Promise<WatchedMediaRow[]> {
-	const rows = await findWatchedRows(profileId, options);
+	const rows = await findWatchedRows(profileId, options, wantedWatchedRelations(include).metadata);
 
 	return attachWatchedRelations(rows, include);
 }
@@ -313,16 +342,20 @@ export async function findWatchedPage(
 	const countKey = [["profileId", profileId], ...filterSignature(query, watchedHistoryQueryMap.filters)];
 	const [total, lookaheadRows] = await Promise.all([
 		cachedCount("watchedHistory", countKey, () => countForProfile(profileId, query)),
-		findWatchedRows(profileId, {
-			// One extra row tells us whether a cursor is actually needed; a full
-			// final page no longer promises a next page that has no rows.
-			limit: cursorMode ? pagination.limit + 1 : pagination.limit,
-			offset: pagination.offset,
-			sortBy,
-			sortOrder,
-			cursor,
-			filters: query,
-		}),
+		findWatchedRows(
+			profileId,
+			{
+				// One extra row tells us whether a cursor is actually needed; a full
+				// final page no longer promises a next page that has no rows.
+				limit: cursorMode ? pagination.limit + 1 : pagination.limit,
+				offset: pagination.offset,
+				sortBy,
+				sortOrder,
+				cursor,
+				filters: query,
+			},
+			wantedWatchedRelations(include).metadata,
+		),
 	]);
 
 	const hasMoreRows = cursorMode && lookaheadRows.length > pagination.limit;

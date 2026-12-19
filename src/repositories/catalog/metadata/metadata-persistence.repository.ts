@@ -37,10 +37,10 @@ const RELATION_DELETES: Record<LockedRelation, (metadataId: string, tx: Database
 	companies: (metadataId, tx) => metadataRepository.deleteCompanies({ where: eq(schema.metadataCompanies.metadataId, metadataId), tx }),
 	collections: (metadataId, tx) =>
 		metadataRepository.deleteCollections({ where: eq(schema.metadataCollections.metadataId, metadataId), tx }),
-	ratings: async (metadataId, tx) => {
-		await metadataRepository.deleteRatings({ where: eq(schema.metadataRatings.metadataId, metadataId), tx });
-		await refreshRatingValue([metadataId], tx);
-	},
+	// No rating-value refresh here: every caller processes the ratings right
+	// after this delete, and that pass refreshes the derived value once from the
+	// final rows (a refresh here would be overwritten in the same transaction).
+	ratings: (metadataId, tx) => metadataRepository.deleteRatings({ where: eq(schema.metadataRatings.metadataId, metadataId), tx }),
 };
 
 const ALL_METADATA_RELATIONS: readonly LockedRelation[] = ["cast", "crew", "genres", "keywords", "companies", "collections", "ratings"];
@@ -165,6 +165,7 @@ class MetadataPersistenceRepository {
 				const personImages = await this.createMetadataRelations(metadataId, providerName, metadata, tx, {
 					locked,
 					castReset: !isRelationLocked(locked, "cast"),
+					creditsCleared: true,
 				});
 
 				return { personImages };
@@ -397,13 +398,24 @@ class MetadataPersistenceRepository {
 		providerName: string,
 		metadata: ProviderMetadataResult,
 		tx: DatabaseTransaction,
-		options: { locked?: ReadonlySet<string> | undefined; castReset?: boolean | undefined } = {},
+		options: {
+			locked?: ReadonlySet<string> | undefined;
+			castReset?: boolean | undefined;
+			/** The caller already deleted the unlocked credit rows in this transaction. */
+			creditsCleared?: boolean | undefined;
+		} = {},
 	) {
 		const locked = options.locked ?? new Set<string>();
 		const castReset = options.castReset ?? false;
+		const creditsCleared = options.creditsCleared ?? false;
 		const processCredits = () => {
 			if (locked.has("cast") && locked.has("crew"))
 				return Promise.resolve({ castChanged: false, personImages: [] as MetadataPersonImages });
+			// With the stored rows already deleted and no incoming credits there is
+			// nothing left to reconcile: the row sync would only re-read what this
+			// transaction removed. `castReset` still repairs the derived cast order.
+			const noIncomingCredits = (metadata.cast ?? []).length === 0 && (metadata.crew ?? []).length === 0;
+			if (creditsCleared && noIncomingCredits) return Promise.resolve({ castChanged: false, personImages: [] as MetadataPersonImages });
 			return peopleRepository.processMetadataCredits({
 				metadataId,
 				providerName,
