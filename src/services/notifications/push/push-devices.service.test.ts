@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { seedTwoAccounts } from "../../../../tests/helpers/accounts.fixture";
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
-import { insertPushDevices, selectPushDevices, type TestClient } from "../../../../tests/helpers/rows.fixture";
+import { insertPushDevices, insertSessions, selectPushDevices, type TestClient } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { pushDevicesService } from "./push-devices.service";
 
@@ -33,6 +33,20 @@ test("re-registering a token refreshes the time the device was last seen", async
 	await pushDevicesService.register("user-1", { token: "ExponentPushToken[device-a]", platform: "android" });
 
 	expect((await selectPushDevices(client())).map((row) => row.lastSeenAt)).toEqual([new Date("2026-12-04T10:00:00.000Z")]);
+});
+
+test("binds a registered device to the sign-in session that registered it and moves it on re-registration", async () => {
+	const expiresAt = new Date(Date.now() + 60_000);
+	await insertSessions(client(), [
+		{ id: "session-a", userId: "user-1", token: "token-a", expiresAt },
+		{ id: "session-b", userId: "user-1", token: "token-b", expiresAt },
+	]);
+
+	await pushDevicesService.register("user-1", { token: "ExponentPushToken[device-a]", platform: "android" }, "session-a");
+	expect((await selectPushDevices(client())).map((row) => row.sessionId)).toEqual(["session-a"]);
+
+	await pushDevicesService.register("user-1", { token: "ExponentPushToken[device-a]", platform: "android" }, "session-b");
+	expect((await selectPushDevices(client())).map((row) => row.sessionId)).toEqual(["session-b"]);
 });
 
 test("registers a new token for the caller and lists the device without its token", async () => {

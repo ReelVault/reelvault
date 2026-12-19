@@ -23,6 +23,7 @@ import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { runBeforeUserCreate, runBeforeUserDelete } from "@/services/auth/auth.hooks";
+import { assertPasswordPolicy } from "@/services/auth/password/password-policy";
 import { type ActionViewer, adminUserActions } from "@/services/auth/permissions/admin-actions.service";
 import { quickConnectService } from "@/services/auth/quick-connect/quick-connect.service";
 import { type SessionPolicyInput, sessionPolicyCutoffs } from "@/services/auth/sessions/session-policy.service";
@@ -216,6 +217,7 @@ class AdminUsersService {
 
 	async create(body: AdminCreateUser, context?: AdminAuditContext): Promise<AdminUser> {
 		return await runSafely(this, "create", async () => {
+			assertPasswordPolicy(body.password);
 			assertPresent(context?.headers, "Request headers are required to create an admin user");
 			const existing = await usersRepository.findByEmail(body.email);
 			if (existing) throw new DomainError("conflict", "User with this email already exists", { code: "admin.user_email_conflict" });
@@ -253,6 +255,7 @@ class AdminUsersService {
 
 	async setPassword(userId: string, body: AdminSetUserPassword, context?: AdminAuditContext): Promise<SuccessResponse> {
 		return await runSafely(this, "setPassword", async () => {
+			assertPasswordPolicy(body.newPassword);
 			const user = await usersRepository.findById(userId);
 			assertFound(user, "User", userId);
 			assertPresent(context?.headers, "Request headers are required to set a user password");

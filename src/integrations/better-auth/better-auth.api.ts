@@ -1,5 +1,6 @@
-import { hashPassword, makeSignature } from "better-auth/crypto";
+import { makeSignature } from "better-auth/crypto";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { auth } from "./better-auth.config";
 import { withAuthFailures } from "./better-auth.failures";
 import { getOrSetSession, invalidateSessionCache } from "./better-auth.session-cache";
@@ -47,9 +48,26 @@ export const betterAuthApi = {
 		return await readSessionIdentity(headers);
 	},
 
-	/** Hashes a password exactly the way better-auth stores and verifies it (account recovery writes it directly). */
+	/** Hashes a password through Better Auth's configured account password hasher (account recovery writes it directly). */
 	async hashPassword(password: string): Promise<string> {
-		return await hashPassword(password);
+		const ctx = await auth.$context;
+
+		return await ctx.password.hash(password);
+	},
+
+	/** Confirms the signed-in account's current password through Better Auth's verify-password endpoint. */
+	async verifyCurrentPassword(input: { password: string; headers: Headers }): Promise<boolean> {
+		try {
+			const result = await withAuthFailures(
+				async () => await auth.api.verifyPassword({ body: { password: input.password }, headers: input.headers }),
+				"auth.invalid_current_password",
+			);
+
+			return result.status;
+		} catch (error) {
+			if (error instanceof DomainError && error.code === "auth.invalid_current_password") return false;
+			throw error;
+		}
 	},
 
 	async signUpEmail(input: SignUpInput): Promise<Response> {

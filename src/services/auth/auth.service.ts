@@ -13,6 +13,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { wireAuthSession, wireAuthUserCreated } from "@/integrations/better-auth/better-auth.ports";
+import { credentialsRepository } from "@/repositories/auth/credentials.repository";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
@@ -22,6 +23,7 @@ import { recordSecurityEvent } from "@/services/admin/audit/security-audit.utils
 import { afterSessionLogin, beforeSessionLogin, onLoginCompleted, runBeforeUserRegister } from "@/services/auth/auth.hooks";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { consumePasswordConfirmation } from "@/services/auth/password/password-confirm.limiter";
+import { assertPasswordPolicy } from "@/services/auth/password/password-policy";
 import { endSessionsAfterPasswordChange, endSignedOutSession } from "@/services/auth/sessions/session-revocation.service";
 import { assertTwoFactorLoginAllowed, twoFactorEnforcementEnabled } from "@/services/auth/two-factor/two-factor.policy";
 import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
@@ -29,6 +31,7 @@ import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { normalizeAccountRole } from "@/utils/auth/role.utils";
 import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
+import { hashAccountPassword, passwordHashNeedsRehash } from "@/utils/crypto/password-hash.utils";
 import { assertFound, assertPresent, assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp, toRateLimitKey } from "@/utils/http/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
@@ -153,6 +156,18 @@ function consumeLoginAttempt(addressKey: string, accountCeilingKey: string): num
 	return loginDelayMs(LOGIN_ACCOUNT_HARD_LIMIT_ATTEMPTS - ceilingResult.remaining);
 }
 
+/** Rehashes a legacy or older-parameter password hash after the password was verified during sign-in. */
+async function rehashPasswordAfterLogin(email: string, password: string): Promise<void> {
+	const user = await usersRepository.findByEmail(email);
+	if (!user) return;
+
+	const storedHash = await credentialsRepository.findPasswordHash(user.id);
+	if (!(storedHash && passwordHashNeedsRehash(storedHash))) return;
+
+	const upgraded = await hashAccountPassword(password);
+	await credentialsRepository.setPasswordHash(user.id, upgraded);
+}
+
 export const authService = {
 	serviceName: "AuthService",
 	logger,
@@ -184,6 +199,17 @@ export const authService = {
 			assertPresent(currentSessionId, "Current session id is required to end the other sessions");
 			// One account-wide budget with the other password-confirmation routes, before the password is checked.
 			consumePasswordConfirmation(userId);
+			assertPasswordPolicy(body.newPassword);
+			// Better Auth hashes the new password before checking the current one; verify the
+			// current password first so a wrong guess cannot trigger the expensive new hash.
+			if (
+				!(await betterAuthApi.verifyCurrentPassword({
+					password: body.currentPassword,
+					headers: request.headers,
+				}))
+			) {
+				throw new DomainError("validation", "Current password is incorrect", { code: "auth.invalid_current_password" });
+			}
 			// awaits: sequential — the session ids are read before the password change ends those sessions.
 			const endedSessionIds = await sessionsRepository.findIdsByUserId(userId);
 			const response = await betterAuthApi.changePassword({
@@ -239,6 +265,7 @@ export const authService = {
 				// from this address or against the account ceiling.
 				loginAttemptLimiter.reset(addressKey);
 				loginAttemptLimiter.reset(accountCeilingKey);
+				await rehashPasswordAfterLogin(body.email.trim(), body.password);
 
 				return rewriteCookieDomain(response, request.headers.get("origin"), request.headers.get("host"));
 			} catch (error) {
@@ -266,8 +293,8 @@ export const authService = {
 			const identity = await betterAuthApi.getSessionIdentity(request.headers);
 			const response = await betterAuthApi.signOut(request.headers);
 			if (identity !== null && response.ok) {
-				// The ended sign-in's streams and sockets end with it, like every other
-				// session revocation; its push devices stay (see endSignedOutSession).
+				// The ended sign-in's push device, streams and sockets end with it, like every
+				// other session revocation; the account's other sessions keep theirs.
 				await endSignedOutSession(identity, { actorUserId: identity.userId, headers: request.headers });
 				pluginEventBus.publish("user.logged-out", { userId: identity.userId });
 			}

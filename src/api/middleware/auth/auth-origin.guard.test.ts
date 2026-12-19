@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { serverConfig } from "@/config/server/server.config";
 import { assertAuthRequestOrigin, assertWebSocketRequestOrigin } from "./auth-origin.guard";
 
 function upgrade(headers: Record<string, string> = {}, url = "http://localhost:3000/v1/events/ws"): Request {
@@ -41,6 +42,16 @@ describe("websocket upgrade origin", () => {
 		expect(assertWebSocketRequestOrigin(request)).toBeUndefined();
 	});
 
+	test("refuses the same host on another port or scheme", () => {
+		for (const origin of ["https://api.reelvault.lan:8443", "http://api.reelvault.lan"]) {
+			const request = upgrade({ origin, "sec-fetch-site": "same-site" }, "https://api.reelvault.lan/v1/events/ws");
+
+			expect(() => assertWebSocketRequestOrigin(request)).toThrow(
+				expect.objectContaining({ category: "forbidden", code: "auth.origin_denied" }),
+			);
+		}
+	});
+
 	test("accepts the website origin when the API is on an api. sibling", () => {
 		const request = upgrade({ origin: "https://reelvault.lan", "sec-fetch-site": "same-site" }, "https://api.reelvault.lan/v1/events/ws");
 
@@ -55,12 +66,140 @@ describe("websocket upgrade origin", () => {
 
 	test("accepts native shell origins", () => {
 		expect(assertWebSocketRequestOrigin(upgrade({ origin: "tauri://localhost" }))).toBeUndefined();
+		expect(assertWebSocketRequestOrigin(upgrade({ origin: "http://tauri.localhost" }))).toBeUndefined();
 		expect(assertWebSocketRequestOrigin(upgrade({ origin: "capacitor://localhost" }))).toBeUndefined();
 		expect(assertWebSocketRequestOrigin(upgrade({ origin: "https://pl.reelvault.mobile" }))).toBeUndefined();
 	});
 
+	test("refuses native shell origins with an explicit port", () => {
+		for (const origin of [
+			"tauri://localhost:1234",
+			"http://tauri.localhost:1234",
+			"capacitor://localhost:1234",
+			"https://pl.reelvault.mobile:8443",
+		]) {
+			expect(() => assertWebSocketRequestOrigin(upgrade({ origin }))).toThrow(
+				expect.objectContaining({ category: "forbidden", code: "auth.origin_denied" }),
+			);
+		}
+	});
+
 	test("accepts an origin-less upgrade from a non-browser client", () => {
 		expect(assertWebSocketRequestOrigin(upgrade())).toBeUndefined();
+	});
+});
+
+describe("websocket upgrade origin behind a TLS proxy", () => {
+	const originalTrustedProxyCount = serverConfig.network.trustedProxyCount;
+
+	afterEach(() => {
+		serverConfig.network.trustedProxyCount = originalTrustedProxyCount;
+	});
+
+	function proxiedUpgrade(input: { origin: string; forwardedProto: string; url: string; fetchSite?: string }): Request {
+		return upgrade(
+			{
+				origin: input.origin,
+				"x-forwarded-proto": input.forwardedProto,
+				"sec-fetch-site": input.fetchSite ?? "same-origin",
+			},
+			input.url,
+		);
+	}
+
+	test("accepts a same-host https origin when a trusted proxy attests TLS", () => {
+		serverConfig.network.trustedProxyCount = 1;
+
+		expect(
+			assertWebSocketRequestOrigin(
+				proxiedUpgrade({
+					origin: "https://api.reelvault.lan",
+					forwardedProto: "https",
+					url: "http://api.reelvault.lan/v1/events/ws",
+				}),
+			),
+		).toBeUndefined();
+	});
+
+	test("accepts the api sibling https origin when a trusted proxy attests TLS", () => {
+		serverConfig.network.trustedProxyCount = 1;
+
+		expect(
+			assertWebSocketRequestOrigin(
+				proxiedUpgrade({
+					origin: "https://reelvault.lan",
+					forwardedProto: "https",
+					url: "http://api.reelvault.lan/v1/events/ws",
+					fetchSite: "same-site",
+				}),
+			),
+		).toBeUndefined();
+	});
+
+	test("matches the forwarded https port for same-host and api sibling origins", () => {
+		serverConfig.network.trustedProxyCount = 1;
+
+		expect(
+			assertWebSocketRequestOrigin(
+				proxiedUpgrade({
+					origin: "https://api.reelvault.lan:3030",
+					forwardedProto: "https",
+					url: "http://api.reelvault.lan:3030/v1/events/ws",
+				}),
+			),
+		).toBeUndefined();
+		expect(
+			assertWebSocketRequestOrigin(
+				proxiedUpgrade({
+					origin: "https://reelvault.lan:3030",
+					forwardedProto: "https",
+					url: "http://api.reelvault.lan:3030/v1/events/ws",
+					fetchSite: "same-site",
+				}),
+			),
+		).toBeUndefined();
+	});
+
+	test("refuses a forwarded https origin when no proxy is trusted", () => {
+		serverConfig.network.trustedProxyCount = 0;
+
+		expect(() =>
+			assertWebSocketRequestOrigin(
+				proxiedUpgrade({
+					origin: "https://api.reelvault.lan",
+					forwardedProto: "https",
+					url: "http://api.reelvault.lan/v1/events/ws",
+				}),
+			),
+		).toThrow(expect.objectContaining({ category: "forbidden", code: "auth.origin_denied" }));
+	});
+
+	test("refuses an https origin when the trusted proxy attests plain http", () => {
+		serverConfig.network.trustedProxyCount = 1;
+
+		expect(() =>
+			assertWebSocketRequestOrigin(
+				proxiedUpgrade({
+					origin: "https://api.reelvault.lan",
+					forwardedProto: "http",
+					url: "http://api.reelvault.lan/v1/events/ws",
+				}),
+			),
+		).toThrow(expect.objectContaining({ category: "forbidden", code: "auth.origin_denied" }));
+	});
+
+	test("refuses an http origin even when the trusted proxy attests https", () => {
+		serverConfig.network.trustedProxyCount = 1;
+
+		expect(() =>
+			assertWebSocketRequestOrigin(
+				proxiedUpgrade({
+					origin: "http://api.reelvault.lan",
+					forwardedProto: "https",
+					url: "http://api.reelvault.lan/v1/events/ws",
+				}),
+			),
+		).toThrow(expect.objectContaining({ category: "forbidden", code: "auth.origin_denied" }));
 	});
 });
 

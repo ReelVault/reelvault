@@ -117,6 +117,21 @@ describe("getCookieDomainFromOrigin", () => {
 		expect(getCookieDomainFromOrigin("https://evil.example")).toBe(".override.example");
 		expect(getCookieDomainFromOrigin(null)).toBe(".override.example");
 	});
+
+	test("refuses a malformed APP_COOKIE_DOMAIN override instead of using it in Set-Cookie", () => {
+		for (const malformed of [
+			".override.example; Path=/",
+			".override.example\r\nX-Injected: 1",
+			"https://override.example",
+			".override.example:3030",
+		]) {
+			env.APP_COOKIE_DOMAIN = malformed;
+			const response = responseWithCookies(["session=abc; Path=/"]);
+
+			expect(getCookieDomainFromOrigin("https://evil.example")).toBeUndefined();
+			expect(cookiesOf(rewriteCookieDomain(response, "https://evil.example"))).toEqual(["session=abc; Path=/"]);
+		}
+	});
 });
 
 describe("rewriteCookieDomain", () => {

@@ -20,6 +20,7 @@ import { type SchemaOptions, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { cookieDomainIssue } from "@/utils/http/cookie-domain.validator";
 import { isRecord } from "@/utils/types/type.utils";
 
 const DEFAULT_ROOT_DIR = "./data";
@@ -544,6 +545,12 @@ const envInput = parseEnvOrExit(withoutEmptyEnv({ ...process.env }));
 const publicUrlIssue = appPublicUrlIssue(envInput.APP_PUBLIC_URL);
 if (publicUrlIssue) {
 	console.error(describeEnvIssues([{ path: "/APP_PUBLIC_URL", message: publicUrlIssue }]));
+	process.exit(1);
+}
+
+const cookieDomain = cookieDomainIssue(envInput.APP_COOKIE_DOMAIN);
+if (cookieDomain) {
+	console.error(describeEnvIssues([{ path: "/APP_COOKIE_DOMAIN", message: cookieDomain }]));
 	process.exit(1);
 }
 

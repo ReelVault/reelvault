@@ -29,9 +29,11 @@ export async function cleanupDeletedAccountFiles(avatarUrls: ReadonlyArray<strin
 		}
 		if (avatarImageIds.length > 0) await imageMaintenanceService.purgeOrphanedImages();
 
-		await downloadsService.sweepOrphanArtifacts();
 		// The same active list the refresh worker prunes with; the deleted profiles are not on it.
-		await discoverSnapshotStore.prune(await findProfilesWithDiscoverActivity());
+		await Promise.all([
+			downloadsService.sweepOrphanArtifacts(),
+			findProfilesWithDiscoverActivity().then((profiles) => discoverSnapshotStore.prune(profiles)),
+		]);
 	} catch (error) {
 		logger.warn("Cleanup of a deleted account's files failed", { error: errorMessage(error) });
 	}

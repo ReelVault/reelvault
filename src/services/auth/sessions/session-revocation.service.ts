@@ -64,7 +64,7 @@ export async function revokeUserSessions(userIds: string[], context?: AdminAudit
 
 /**
  * Ends every session of the user except the caller's, with the same cache and socket cleanup as {@link revokeUserSessions}.
- * The user's push devices go too, the caller's included: the phones behind the ended sessions cannot be told apart from it.
+ * The push devices belonging to the ended sessions go too; the caller's session keeps its device.
  */
 export async function revokeOtherUserSessions(
 	{ userId, currentSessionId }: { userId: string; currentSessionId: string },
@@ -72,7 +72,7 @@ export async function revokeOtherUserSessions(
 ): Promise<void> {
 	const revokedSessionIds = await unitOfWorkRepository.run(async (tx) => {
 		const ended = await sessionsRepository.deleteOtherSessions({ userId, currentSessionId }, tx);
-		await pushDevicesRepository.deleteForUsers([userId], tx);
+		await pushDevicesRepository.deleteOtherForUser({ userId, currentSessionId }, tx);
 
 		return ended;
 	});
@@ -157,9 +157,9 @@ async function cleanUpEndedSessions({
 }
 
 /**
- * Ends one session of a user, with the same cache and socket cleanup as {@link revokeUserSessions}. The user's push devices
- * go only when a session was actually ended, for the same reason as in {@link revokeOtherUserSessions} - a caller ending a
- * session that never reached a device (an unredeemed pairing) keeps them with `keepPushDevices`.
+ * Ends one session of a user, with the same cache and socket cleanup as {@link revokeUserSessions}. Only the push device
+ * bound to that session goes, when a session was actually ended; another session's device stays. `keepPushDevices` leaves
+ * even that device in place (an unredeemed pairing whose session never reached a phone).
  */
 export async function revokeUserSession(
 	userId: string,
@@ -169,7 +169,7 @@ export async function revokeUserSession(
 ): Promise<boolean> {
 	const revoked = await unitOfWorkRepository.run(async (tx) => {
 		const ended = await sessionsRepository.deleteForUser({ userId, sessionId }, tx);
-		if (ended && !options.keepPushDevices) await pushDevicesRepository.deleteForUsers([userId], tx);
+		if (ended && !options.keepPushDevices) await pushDevicesRepository.deleteForSession(sessionId, tx);
 
 		return ended;
 	});
@@ -190,17 +190,20 @@ export async function endProfileStreams(profileId: string): Promise<void> {
 }
 
 /**
- * Ends what a sign-out leaves behind for the session that just ended: the playback streams started
- * under it (cast receivers included, which would otherwise keep pulling segments until the link
- * expires) and its open sockets. Better Auth has already deleted the session row and the cached
- * verifications are dropped by the sign-out itself; the account's push devices stay, as a sign-out
- * of one session must not unregister the account's other sign-ins.
+ * Ends what a sign-out leaves behind for the session that just ended: its push device (the phone behind
+ * that sign-in), the playback streams started under it (cast receivers included, which would otherwise
+ * keep pulling segments until the link expires) and its open sockets. The account's other sessions keep
+ * their devices and streams. Better Auth has already deleted the session row and the cached
+ * verifications are dropped by the sign-out itself.
  */
 export async function endSignedOutSession(
 	{ userId, sessionId }: { userId: string; sessionId: string },
 	context?: AdminAuditContext,
 ): Promise<void> {
-	await streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked");
+	await Promise.all([
+		pushDevicesRepository.deleteForSession(sessionId),
+		streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked"),
+	]);
 	realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
 	realtimeService.disconnectAuthSession(sessionId);
 	auditSessionRevocation(sessionId, { reason: "logout", userId }, context);

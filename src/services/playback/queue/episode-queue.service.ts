@@ -125,18 +125,6 @@ export function buildEffectiveOrder(
 	return orderEpisodes(built, ordering);
 }
 
-/** Attaches the viewer's latest progress row per episode; rows for files outside the series are ignored. */
-export function attachProgress(
-	queue: readonly QueueEpisode[],
-	data: SeriesData,
-	progressRows: readonly ProgressRow[],
-	filesByEpisode: FilesByEpisode = groupBy(data.mediaFiles, (file) => file.episodeId),
-): QueueEpisode[] {
-	const byEpisode = latestProgressForFiles(filesByEpisode, progressRows);
-
-	return queue.map((episode) => ({ ...episode, progress: byEpisode.get(episode.id) ?? null }));
-}
-
 /**
  * Attaches progress in place to a queue this call just built, and hands back the
  * per-episode progress map so callers do not rebuild it from the queue.

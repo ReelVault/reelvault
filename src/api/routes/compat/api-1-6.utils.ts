@@ -423,11 +423,6 @@ function parseBodyText(text: string): unknown {
 	}
 }
 
-/** Parsed JSON body, or `undefined` when the request carries none (or something that is not JSON). */
-export function parseBody(bytes: ArrayBuffer): unknown {
-	return parseBodyText(bodyDecoder.decode(bytes));
-}
-
 /** The caller's parts, plus the body once a route has actually read it. Peeking never parses. */
 export interface LazyRequestParts {
 	parts: RequestParts;

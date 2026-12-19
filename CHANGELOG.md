@@ -155,6 +155,14 @@
 
 ### Fixes
 
+- **The Teens profile template locks switching** - creating or seeding the Teens policy now turns on profile switching lock, so a teen cannot leave for an unlocked profile; existing policies are not changed.
+- **Account passwords use current scrypt parameters with a rehash path** - new and changed passwords use a versioned scrypt hash at the 128 MiB OWASP parameters, while existing hashes keep signing in and are upgraded after the next successful sign-in without a password reset.
+- **Common passwords are refused** - registration, first-run setup, password change, admin password set and offline recovery reject a curated set of commonly breached passwords, alongside the existing 8-128 character limit.
+- **Password changes check the current password first** - a wrong current password is refused before the new password is hashed, and a self-service password change also revokes the account's API keys like the admin and recovery paths.
+- **A malformed PIN hash is an internal error** - profile PIN verification reports a stored hash it cannot process as an internal failure instead of a wrong PIN.
+- **One session's sign-out keeps other sessions' push devices** - push devices are bound to the sign-in session that registered them, so revoking one session or signing out removes only that device while revoking all sessions removes all of them.
+- **A natural session expiry ends its playback streams** - streams, including cast receivers, now end when the sign-in session expires or leaves the account's session policy instead of continuing until the cast link expires.
+- **Cookie domains and WebSocket origins are stricter** - a malformed `APP_COOKIE_DOMAIN` is refused at boot and never written to `Set-Cookie`, and a WebSocket origin must match the request's scheme, host and port (with the browser-visible scheme restored behind a trusted TLS proxy) so another port on the same host cannot open an authenticated socket.
 - **A chunked request body is refused with the JSON envelope everywhere** - an upload without a declared length no longer reaches the runtime's plain-text 413; every route answers the same `validation.payload_length_required` problem, and clients that upload files send a length.
 - **The health probe cannot freeze the server on a locked database** - it reads over its own query-only connection with a short lock wait, so `/health` reports the database unavailable instead of stalling the event loop for the main connection's five-second busy timeout.
 - **The release launcher reads one `.env` for everything** - the server and administration commands (`start.sh doctor`, …) both load the `.env` of the installation folder, instead of each reading the one in its own working directory.
@@ -408,6 +416,7 @@
 - **Stored secrets are bound to their field** - sealed values are written in a new payload that authenticates the field they belong to as associated data, so a ciphertext copied into another field is refused instead of decrypting; older payloads stay readable and are re-sealed on the next write.
 - **Backup codes are sealed with a key of their own** - two-factor backup codes no longer reuse the session-signing secret directly: they are sealed under a dedicated key and bound to their field, existing codes keep working, and the remaining list is re-sealed in the new format after a code is used.
 - **A diverging auth secret is reported at boot** - when `BETTER_AUTH_SECRET` is set both in the environment and in `secrets.env` with different values, the server warns (naming no values) that the environment wins and that the other value's sessions and sealed data stop working.
+- **An empty selection still applies the row filter** - a bulk update or delete that carries an empty id list together with a primary id or filter now acts on that target instead of silently doing nothing.
 
 ### Performance
 

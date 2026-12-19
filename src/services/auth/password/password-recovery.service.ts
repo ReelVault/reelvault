@@ -3,13 +3,11 @@ import { credentialsRepository } from "@/repositories/auth/credentials.repositor
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
+import { assertPasswordPolicy } from "@/services/auth/password/password-policy";
 import { revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-
-const MIN_PASSWORD_LENGTH = 8;
-const MAX_PASSWORD_LENGTH = 128;
 
 /**
  * Offline account recovery for self-hosted servers without a mail transport: the operator
@@ -29,11 +27,7 @@ export const passwordRecoveryService = {
 		context?: AdminAuditContext,
 	): Promise<{ userId: string; email: string }> {
 		return await runSafely(passwordRecoveryService, "resetPassword", async () => {
-			if (input.newPassword.length < MIN_PASSWORD_LENGTH || input.newPassword.length > MAX_PASSWORD_LENGTH) {
-				throw new DomainError("validation", `Password must be ${MIN_PASSWORD_LENGTH}-${MAX_PASSWORD_LENGTH} characters`, {
-					code: "auth.weak_password",
-				});
-			}
+			assertPasswordPolicy(input.newPassword);
 
 			const user = await usersRepository.findByEmail(input.email.trim());
 			assertFound(user, "User", input.email);

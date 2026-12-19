@@ -93,6 +93,26 @@ describe("the cached signed-in account lookup", () => {
 	});
 });
 
+describe("current password verification", () => {
+	test("accepts the stored password and refuses a different one", async () => {
+		const email = `verify-password-${crypto.randomUUID()}@example.com`;
+		const signUp = await betterAuthApi.signUpEmail({ name: "Verify", email, password: "correct-horse-battery" });
+		expect(signUp.status).toBe(200);
+		const headers = new Headers({
+			cookie: signUp.headers
+				.getSetCookie()
+				.map((cookie) => cookie.split(";")[0])
+				.join("; "),
+		});
+		try {
+			expect(await betterAuthApi.verifyCurrentPassword({ password: "correct-horse-battery", headers })).toBe(true);
+			expect(await betterAuthApi.verifyCurrentPassword({ password: "wrong-password", headers })).toBe(false);
+		} finally {
+			await databaseFactory.getClient().delete(schema.users).where(eq(schema.users.email, email));
+		}
+	});
+});
+
 describe("the pending two-factor account", () => {
 	test("a pending two-factor challenge belongs to the signed-in account when a session is present", async () => {
 		const reader = stubMethod(betterAuthApi, "getSession", () => sessionPayload(FAR_FUTURE));

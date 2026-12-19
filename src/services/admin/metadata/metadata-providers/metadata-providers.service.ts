@@ -5,10 +5,6 @@ import { auditedChange } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 
-export async function getMetadataProviderConfigurations(): Promise<MetadataProviderConfiguration[]> {
-	return await providerService.getConfigurations();
-}
-
 export async function updateMetadataProviderConfiguration(
 	providerId: string,
 	values: { priority?: number; enabled?: boolean },

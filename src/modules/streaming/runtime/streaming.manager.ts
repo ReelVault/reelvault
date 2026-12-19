@@ -21,6 +21,7 @@ import type {
 import { resolveSeekTimelineStart } from "@/modules/streaming/utils/seek-timeline.utils";
 import { PLAYLIST_FILE_NAME, parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
 import { cleanupIntervalMs, playlistTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
+import { findUnusableAuthSessionIds } from "@/services/auth/sessions/session-validity.service";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -111,6 +112,7 @@ class StreamingManager {
 			softwareFallbackSessions: this.softwareFallbackSessions,
 			fullProbeRetrySessions: this.fullProbeRetrySessions,
 			implicitSeek: implicitSeekCoordinator,
+			releaseExpiredAuthSessions: async (now) => await this.releaseExpiredAuthSessions(now),
 		});
 
 		this.reaper.startInactivityTimer(
@@ -464,6 +466,31 @@ class StreamingManager {
 
 			return context?.userId === userId && context.authSessionId !== undefined && context.authSessionId !== exceptAuthSessionId;
 		}, reason);
+	}
+
+	/**
+	 * Ends every live playback session whose sign-in auth session has naturally
+	 * expired or disappeared, so a cast receiver does not outlive its sign-in
+	 * until the cast link expires. API-key streams carry no auth session id and
+	 * are not matched.
+	 */
+	async releaseExpiredAuthSessions(now: number = Date.now()): Promise<number> {
+		const authSessionIds = new Set<string>();
+		for (const session of this.store.values()) {
+			if (session.state === "ending") continue;
+			const authSessionId = this.store.getContext(session.id)?.authSessionId;
+			if (authSessionId !== undefined) authSessionIds.add(authSessionId);
+		}
+		if (authSessionIds.size === 0) return 0;
+
+		const unusable = await findUnusableAuthSessionIds([...authSessionIds], new Date(now));
+		if (unusable.size === 0) return 0;
+
+		return await this.releaseSessionsMatching((sessionId) => {
+			const context = this.store.getContext(sessionId);
+
+			return context?.authSessionId !== undefined && unusable.has(context.authSessionId);
+		}, "auth-session-expired");
 	}
 
 	/**

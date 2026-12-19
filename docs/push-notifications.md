@@ -31,7 +31,7 @@ Each message contains:
 | `data`  | `notificationId`, `type` and `link` of the notification     |
 | `sound` | `default`                                                   |
 
-The title and body are the same for every notification, so the notification's message text, profile name and translations never leave the server. The app shows the full notification after it opens (`src/services/notifications/push/push-delivery.service.ts`). The API never returns a push token (`push_devices` schema, `GET /v1/notifications/devices`).
+The title and body are the same for every notification, so the notification's message text, profile name and translations never leave the server. The app shows the full notification after it opens (`src/services/notifications/push/push-delivery.service.ts`). The API never returns a push token (`push_devices` schema, `GET /v1/me/push-devices`).
 
 Expo also sees what any outbound HTTPS request reveals, such as the server's address and the time of the call.
 
@@ -41,10 +41,10 @@ The server holds no Firebase Cloud Messaging key and no Apple Push Notification 
 
 ## Which devices receive pushes
 
-- A device registers through `POST /v1/notifications/devices` with the platform `android` or `ios` (`PushDevicePlatformSchema` in `@reelvault/sdk/common`).
+- A device registers through `POST /v1/me/push-devices` with the platform `android` or `ios` (`PushDevicePlatformSchema` in `@reelvault/sdk/common`), and is bound to the sign-in session that registered it.
 - There is no push to TV devices. A TV browser has no push token and cannot register.
 - An account may register at most 10 devices (`MAX_PUSH_DEVICES_PER_USER`). A registration beyond that is refused with `notifications.push_device_limit`.
-- Revoking a user's sessions removes that account's push devices in the same step (`docs/security.md`).
+- Revoking one session or signing out of it removes only the device registered under that session; the account's other sessions keep their devices. Revoking all of an account's sessions removes all of its devices (`docs/security.md`).
 - Expo answers `DeviceNotRegistered` for a token that is no longer valid, and the server deletes that device. Five `InvalidCredentials` answers, counted until a successful send clears the count, also remove the device (`PUSH_MAX_FAILURES`).
 
 ## App build requirements

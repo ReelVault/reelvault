@@ -6,7 +6,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
+import { pushDeviceSeedForSession } from "../../../../tests/helpers/push-devices.fixture";
 import {
 	insertPushDevices,
 	insertSessions,
@@ -302,26 +302,28 @@ describe("SessionsService.revoke", () => {
 });
 
 describe("SessionsService push devices", () => {
-	test("revoking another session removes the account's push devices and keeps other accounts' devices", async () => {
+	test("revoking another session removes only that session's push device and keeps the account's other devices", async () => {
 		await insertPushDevices(db.client(), [
-			pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
-			pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
+			pushDeviceSeedForSession("device-1a", "user-1", "ExponentPushToken[device-1a]", "session-1"),
+			pushDeviceSeedForSession("device-1b", "user-1", "ExponentPushToken[device-1b]", "session-2"),
+			pushDeviceSeedForSession("device-2a", "user-2", "ExponentPushToken[device-2a]", "session-x"),
 		]);
 
 		await sessionsService.revoke("session-2", headers, "session-1", "user-1");
 
-		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a", "device-2a"]);
 	});
 
-	test("revoking the other sessions removes the account's push devices and keeps other accounts' devices", async () => {
+	test("revoking the other sessions removes their devices and keeps the caller's device and other accounts' devices", async () => {
 		await insertPushDevices(db.client(), [
-			pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
-			pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
+			pushDeviceSeedForSession("device-1a", "user-1", "ExponentPushToken[device-1a]", "session-1"),
+			pushDeviceSeedForSession("device-1b", "user-1", "ExponentPushToken[device-1b]", "session-2"),
+			pushDeviceSeedForSession("device-2a", "user-2", "ExponentPushToken[device-2a]", "session-x"),
 		]);
 
 		await sessionsService.revokeOthers(headers, "session-1", "user-1");
 
-		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id).toSorted()).toEqual(["device-1a", "device-2a"]);
 	});
 });
 

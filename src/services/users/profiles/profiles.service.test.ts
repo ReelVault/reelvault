@@ -249,6 +249,15 @@ describe("profilesService.switch", () => {
 		expect(isProfileUnlocked({ id: "profile-kids", pin: stored?.pin }, opened.unlockToken ?? undefined, env.BETTER_AUTH_SECRET)).toBe(true);
 	});
 
+	test("reports a malformed stored PIN hash as an internal failure instead of a wrong PIN", async () => {
+		await seedProfile({ id: "profile-broken", userId: "user-1", name: "Broken", pin: "$argon2id$not-a-real-hash" });
+
+		await expect(profilesService.switch({ profileId: "profile-broken", pin: "1234" }, "user-1")).rejects.toMatchObject({
+			category: "internal",
+			code: "internal",
+		});
+	});
+
 	test("refuses a profile that belongs to another account", async () => {
 		await seedProfile({ id: "profile-other", userId: "user-2", name: "NotMine" });
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { verifyPassword } from "better-auth/crypto";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
+import { verifyAccountPassword } from "@/utils/crypto/password-hash.utils";
 import {
 	insertAccounts,
 	insertSessions,
@@ -66,8 +66,8 @@ describe("passwordRecoveryService.resetPassword", () => {
 
 		expect(result).toEqual({ userId: "u1", email: "alice@example.com" });
 		const stored = await storedPassword();
-		expect(stored).not.toBe("old-hash");
-		expect(await verifyPassword({ hash: stored ?? "", password: "a-new-password" })).toBe(true);
+		expect(stored?.startsWith("$scrypt$v=1$N=131072,r=8,p=1,dkLen=64$")).toBe(true);
+		expect(await verifyAccountPassword({ hash: stored ?? "", password: "a-new-password" })).toBe(true);
 		expect(await sessionCount()).toBe(0);
 		expect(await selectTwoFactors(db.client())).toHaveLength(1);
 	});
@@ -147,6 +147,17 @@ describe("passwordRecoveryService.resetPassword", () => {
 		await seedAlice({ passwordLogin: true, twoFactor: false });
 
 		await expect(passwordRecoveryService.resetPassword({ email: "alice@example.com", newPassword: "short" })).rejects.toMatchObject({
+			code: "auth.weak_password",
+		});
+		expect(await storedPassword()).toBe("old-hash");
+		expect(await sessionCount()).toBe(1);
+	});
+
+	test("refuses a common password before touching the account", async () => {
+		await seedAlice({ passwordLogin: true, twoFactor: false });
+
+		await expect(passwordRecoveryService.resetPassword({ email: "alice@example.com", newPassword: "password123" })).rejects.toMatchObject({
+			category: "validation",
 			code: "auth.weak_password",
 		});
 		expect(await storedPassword()).toBe("old-hash");

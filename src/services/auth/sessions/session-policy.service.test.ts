@@ -3,6 +3,7 @@ import { resetBootConfigSnapshot } from "@/config/server/boot.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import {
 	effectiveSessionExpiryMs,
+	isSessionActiveAt,
 	isSessionWithinPolicy,
 	resolveSessionLimits,
 	serverSessionLifetimeSeconds,
@@ -71,6 +72,23 @@ test("a per-user lifetime cannot outlive the server ceiling", () => {
 
 	expect(isSessionWithinPolicy(session, {}, NOW)).toBe(false);
 	expect(isSessionWithinPolicy(session, { sessionLifetimeSeconds: 3 * 86_400 }, NOW)).toBe(false);
+});
+
+test("isSessionActiveAt treats the stored-expiry boundary as expired and policy boundaries as active", () => {
+	setSystemTime(NOW);
+	systemSettingsStore.setRuntimeValue("auth.sessionLifetimeDays", 7);
+	resetBootConfigSnapshot();
+	const user = { sessionLifetimeSeconds: 600, sessionIdleSeconds: 120 };
+	const base = {
+		createdAt: new Date("2026-06-01T11:50:00.000Z"),
+		updatedAt: new Date("2026-06-01T11:58:00.000Z"),
+		expiresAt: new Date("2026-06-01T12:00:01.000Z"),
+	};
+
+	expect(isSessionActiveAt(base, user, NOW)).toBe(true);
+	expect(isSessionActiveAt({ ...base, expiresAt: NOW }, user, NOW)).toBe(false);
+	expect(isSessionActiveAt({ ...base, createdAt: new Date("2026-06-01T11:49:59.999Z") }, user, NOW)).toBe(false);
+	expect(isSessionActiveAt({ ...base, updatedAt: new Date("2026-06-01T11:57:59.999Z") }, user, NOW)).toBe(false);
 });
 
 test("the cutoffs and the effective expiry agree with the validity check", () => {

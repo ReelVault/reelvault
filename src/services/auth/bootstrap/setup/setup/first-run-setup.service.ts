@@ -10,6 +10,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { type RegistrationInviteReservation, registrationInvitesRepository } from "@/repositories/auth/registration-invites.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
+import { assertPasswordPolicy } from "@/services/auth/password/password-policy";
 import { assertTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
 import { currentLanAccess, type LanAccessStatus } from "@/system/discovery.service";
 import { constantTimeEquals, createHash } from "@/utils/crypto/crypto.utils";
@@ -168,6 +169,7 @@ class FirstRunSetupService {
 	}
 
 	async registerUser(input: CreateUserInput): Promise<Response> {
+		assertPasswordPolicy(input.password);
 		return await this.withExclusiveOperation(async () => {
 			if (await this.isRequired()) {
 				this.logFirstRunHint();
@@ -226,6 +228,8 @@ class FirstRunSetupService {
 				code: "setup.remote_not_allowed",
 			});
 		}
+
+		assertPasswordPolicy(input.password);
 
 		return await this.withExclusiveOperation(async () => {
 			if (!(await this.isRequired()))

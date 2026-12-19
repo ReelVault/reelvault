@@ -135,15 +135,16 @@ export async function hashProfilePin(pin: string | undefined | null): Promise<st
 
 /**
  * Verifies a PIN against its stored value. Legacy plaintext PINs (stored before
- * hashing was introduced) are compared in constant time; anything hash-shaped
- * that fails to verify is rejected — never silently downgraded to a plaintext match.
+ * hashing was introduced) are compared in constant time; wrong PINs return
+ * `false`, while a stored hash the verifier cannot process throws instead of
+ * being reported as a wrong PIN.
  */
 export async function verifyProfilePin(storedPin: string, providedPin: string): Promise<boolean> {
 	if (isProfilePinHashed(storedPin)) {
 		try {
 			return await password.verify(providedPin, storedPin);
-		} catch {
-			return false;
+		} catch (error) {
+			throw new DomainError("internal", "Profile PIN verification failed", { code: "internal", cause: error });
 		}
 	}
 

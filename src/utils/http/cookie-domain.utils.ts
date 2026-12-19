@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
+import { isValidCookieDomain } from "./cookie-domain.validator";
 import { parseOriginUrl } from "./http.utils";
 import { isLoopbackHost, isOriginAllowed } from "./origin-trust.utils";
 
@@ -54,7 +55,7 @@ export function rewriteCookieDomain(response: Response, origin: string | null | 
 	// when APP_COOKIE_DOMAIN is set or the admin opt-in
 	// `network.shareCookiesAcrossSubdomains` is on (see getCookieDomainFromOrigin).
 	const domain = getCookieDomainFromOrigin(origin, requestHost);
-	if (!domain) return response;
+	if (!(domain && isValidCookieDomain(domain))) return response;
 
 	const setCookies = response.headers.getSetCookie();
 	if (setCookies.length === 0) return response;
@@ -110,8 +111,10 @@ export function rewriteCookieDomain(response: Response, origin: string | null | 
  * With neither opt-in set, every origin returns `undefined` and cookies stay host-only.
  */
 export function getCookieDomainFromOrigin(origin: string | null | undefined, requestHost?: string | null): string | undefined {
-	// Explicit env override always wins — skips all dynamic checks.
-	if (env.APP_COOKIE_DOMAIN) return env.APP_COOKIE_DOMAIN;
+	// Explicit env override always wins — skips all dynamic checks, but malformed values are refused.
+	if (env.APP_COOKIE_DOMAIN) {
+		return isValidCookieDomain(env.APP_COOKIE_DOMAIN) ? env.APP_COOKIE_DOMAIN : undefined;
+	}
 
 	// Subdomain sharing is opt-in: host-only cookies are the default.
 	if (!serverConfig.network.shareCookiesAcrossSubdomains) return undefined;

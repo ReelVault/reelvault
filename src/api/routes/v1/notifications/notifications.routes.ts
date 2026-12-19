@@ -130,7 +130,7 @@ export const pushDevicesRoutes = new Elysia({ prefix: "/me/push-devices", tags: 
 	.use(commonModel)
 	.use(authMiddleware)
 	.guard({ auth: true })
-	.post("/", async ({ body, user }) => await pushDevicesService.register(user?.id, body), {
+	.post("/", async ({ body, user, session: authSession }) => await pushDevicesService.register(user?.id, body, authSession?.id), {
 		rateLimit: routeLimit("notification-device-register", 10),
 		body: RegisterPushDeviceRequestSchema,
 		response: {

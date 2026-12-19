@@ -1,8 +1,8 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "6f349b04-ae36-4230-b6ed-eadc8dc045a2",
-	"prevIds": ["1af426e3-f1b4-4223-a81b-893e08bb1e83", "8ad3a8bb-6140-4a01-8136-049064c0e48b"],
+	"id": "474d4438-cf27-41f0-8f18-808907751e47",
+	"prevIds": ["8ad3a8bb-6140-4a01-8136-049064c0e48b"],
 	"ddl": [
 		{
 			"name": "admin_audit_logs",
@@ -2384,6 +2384,16 @@
 		},
 		{
 			"table": "metadata",
+			"name": "folder_path",
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "metadata",
 			"name": "cast_order",
 			"type": "integer",
 			"notNull": true,
@@ -2407,16 +2417,6 @@
 			"name": "updated_at",
 			"type": "integer",
 			"notNull": true,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "metadata",
-			"name": "folder_path",
-			"type": "text",
-			"notNull": false,
 			"autoincrement": false,
 			"default": null,
 			"generated": null,
@@ -5357,6 +5357,16 @@
 			"name": "user_id",
 			"type": "text",
 			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"entityType": "columns"
+		},
+		{
+			"table": "push_devices",
+			"name": "session_id",
+			"type": "text",
+			"notNull": false,
 			"autoincrement": false,
 			"default": null,
 			"generated": null,
@@ -10782,6 +10792,20 @@
 		},
 		{
 			"table": "push_devices",
+			"name": "push_devices_session_idx",
+			"columns": [
+				{
+					"value": "session_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"entityType": "indexes"
+		},
+		{
+			"table": "push_devices",
 			"name": "push_devices_profile_idx",
 			"columns": [
 				{
@@ -12654,6 +12678,17 @@
 			"name": "fk_push_devices_user_id_users_id_fk",
 			"columns": ["user_id"],
 			"tableTo": "users",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
+			"entityType": "fks"
+		},
+		{
+			"table": "push_devices",
+			"name": "fk_push_devices_session_id_session_id_fk",
+			"columns": ["session_id"],
+			"tableTo": "session",
 			"columnsTo": ["id"],
 			"onUpdate": "NO ACTION",
 			"onDelete": "CASCADE",

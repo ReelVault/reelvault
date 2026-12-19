@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, lt, notExists, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
@@ -95,6 +95,34 @@ export const pushDevicesRepository = {
 			.getClient({ tx })
 			.delete(pushDevices)
 			.where(inArray(pushDevices.userId, [...userIds]))
+			.returning({ id: pushDevices.id });
+
+		return deleted.length;
+	},
+
+	/** Removes the devices registered under one auth session. Returns how many were removed. */
+	async deleteForSession(sessionId: string, tx?: DatabaseTransaction): Promise<number> {
+		const deleted = await databaseFactory
+			.getClient({ tx })
+			.delete(pushDevices)
+			.where(eq(pushDevices.sessionId, sessionId))
+			.returning({ id: pushDevices.id });
+
+		return deleted.length;
+	},
+
+	/**
+	 * Removes a user's devices that do not belong to the caller's session: those bound to
+	 * another ended session and legacy rows without a session binding. Returns how many were removed.
+	 */
+	async deleteOtherForUser(
+		{ userId, currentSessionId }: { userId: string; currentSessionId: string },
+		tx?: DatabaseTransaction,
+	): Promise<number> {
+		const deleted = await databaseFactory
+			.getClient({ tx })
+			.delete(pushDevices)
+			.where(and(eq(pushDevices.userId, userId), or(isNull(pushDevices.sessionId), ne(pushDevices.sessionId, currentSessionId))))
 			.returning({ id: pushDevices.id });
 
 		return deleted.length;

@@ -127,6 +127,18 @@ describe("firstRunSetupService", () => {
 		});
 	});
 
+	test("createAdmin refuses a common password before creating the administrator", async () => {
+		await withFlag("false", async () => {
+			await expect(firstRunSetupService.createAdmin({ ...ADMIN_INPUT, password: "password123", token: null })).rejects.toMatchObject({
+				category: "validation",
+				code: "auth.weak_password",
+			});
+
+			expect(signedUpEmails).toEqual([]);
+			expect(await firstRunSetupService.isRequired()).toBe(true);
+		});
+	});
+
 	test("createAdmin ignores a stale token header when disabled", async () => {
 		await withFlag("false", async () => {
 			stubSignUp();

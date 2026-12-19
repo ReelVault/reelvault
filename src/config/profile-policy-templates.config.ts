@@ -32,7 +32,13 @@ export const PROFILE_POLICY_TEMPLATES: readonly ProfilePolicyTemplate[] = [
 	{
 		id: "teens",
 		name: "Teens",
-		rules: { [K.restrictRatings]: true, [K.allowedRatings]: TEEN_RATINGS, [K.includeUnrated]: false, [K.blockProfileCreation]: true },
+		rules: {
+			[K.restrictRatings]: true,
+			[K.allowedRatings]: TEEN_RATINGS,
+			[K.includeUnrated]: false,
+			[K.blockProfileCreation]: true,
+			[K.lockSwitching]: true,
+		},
 	},
 	{ id: "browse-only", name: "Browse only", rules: { [K.blockPlayback]: true, [K.blockDownloads]: true } },
 	{ id: "no-downloads", name: "No downloads", rules: { [K.blockDownloads]: true } },

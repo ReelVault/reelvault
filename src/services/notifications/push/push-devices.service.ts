@@ -58,7 +58,11 @@ function requireRow(row: PushDeviceRow | undefined): PushDeviceRow {
  * must not move an account's notification channel to whoever sends it. The device is unregistered on the phone
  * (or swept once its account has no live session) before another account can register it.
  */
-export async function registerPushDevice(userId: string | undefined, body: RegisterPushDeviceRequest): Promise<PushDeviceRegistration> {
+export async function registerPushDevice(
+	userId: string | undefined,
+	body: RegisterPushDeviceRequest,
+	sessionId?: string,
+): Promise<PushDeviceRegistration> {
 	assertUserId(userId);
 	assertPushEnabled();
 	const profileId = body.profileId ?? null;
@@ -71,6 +75,7 @@ export async function registerPushDevice(userId: string | undefined, body: Regis
 			appVersion: body.appVersion ?? null,
 			deviceName: body.deviceName ?? null,
 			profileId,
+			sessionId: sessionId ?? null,
 			failureCount: 0,
 			lastFailureAt: null,
 			lastSeenAt: now,

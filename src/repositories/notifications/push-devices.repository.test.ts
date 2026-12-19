@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
+import { sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { pushDeviceSeed, pushDeviceSeedForSession } from "../../../tests/helpers/push-devices.fixture";
 import { insertPushDevices, insertSessions, insertUsers, selectPushDevices } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pushDevicesRepository } from "./push-devices.repository";
@@ -24,6 +25,20 @@ async function seedAccounts(): Promise<void> {
 		{ id: "session-expired", userId: "user-expired", token: "token-expired", expiresAt: new Date("2026-12-01T10:00:00.000Z") },
 	]);
 }
+
+describe("push device session binding", () => {
+	test("deleting a session cascades to its bound device and leaves a legacy device without a session", async () => {
+		await seedAccounts();
+		await insertPushDevices(client(), [
+			pushDeviceSeedForSession("device-bound", "user-live", "ExponentPushToken[bound]", "session-live"),
+			pushDeviceSeed("device-legacy", "user-live", "ExponentPushToken[legacy]"),
+		]);
+
+		expect(await sessionsRepository.deleteForUser({ userId: "user-live", sessionId: "session-live" })).toBe(true);
+
+		expect((await selectPushDevices(client())).map((row) => row.id)).toEqual(["device-legacy"]);
+	});
+});
 
 describe("pushDevicesRepository.deleteStale", () => {
 	test("removes a phone not registered since the cutoff even when its account has a live session", async () => {

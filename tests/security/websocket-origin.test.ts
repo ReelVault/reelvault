@@ -48,3 +48,13 @@ test("a different LAN origin is refused even with a same-site fetch header", asy
 	expect(response.status).toBe(403);
 	expect(await response.json()).toMatchObject({ code: "auth.origin_denied" });
 });
+
+test("another port on the same host cannot open an authenticated websocket", async () => {
+	const response = await handshakeHost("api.reelvault.lan", {
+		origin: "https://api.reelvault.lan:8443",
+		"sec-fetch-site": "same-site",
+	});
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.origin_denied" });
+});

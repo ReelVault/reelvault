@@ -6,6 +6,18 @@ const CREDENTIAL_PROVIDER = "credential";
 
 /** Email/password login data (better-auth `account` and `twoFactor` rows) for account recovery. */
 export const credentialsRepository = {
+	/** The stored password hash of a user's email/password login, or null when there is none. */
+	async findPasswordHash(userId: string): Promise<string | null> {
+		const [row] = await databaseFactory
+			.getClient()
+			.select({ password: schema.accounts.password })
+			.from(schema.accounts)
+			.where(and(eq(schema.accounts.userId, userId), eq(schema.accounts.providerId, CREDENTIAL_PROVIDER)))
+			.limit(1);
+
+		return row?.password ?? null;
+	},
+
 	/** Replaces the stored password hash of a user's email/password login. Returns whether such a login exists. */
 	async setPasswordHash(userId: string, passwordHash: string): Promise<boolean> {
 		const updated = await databaseFactory

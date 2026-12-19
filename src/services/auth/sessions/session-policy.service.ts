@@ -74,6 +74,21 @@ export function sessionPolicyCutoffs(user: SessionPolicyInput, now: Date): Sessi
 }
 
 /**
+ * Whether a session can still authorize work at `now`: its stored expiry must be
+ * strictly in the future (`expiresAt <= now` is expired), and it must also pass
+ * the account's lifetime/idle policy (whose cutoffs treat the exact boundary as
+ * still inside the window). Shared by session resolution/realtime revalidation
+ * and the playback-stream expiry sweep.
+ */
+export function isSessionActiveAt(
+	session: { createdAt: Date | string; updatedAt: Date | string; expiresAt: Date | string },
+	user: SessionPolicyInput,
+	now: Date,
+): boolean {
+	return new Date(session.expiresAt).getTime() > now.getTime() && isSessionWithinPolicy(session, user, now);
+}
+
+/**
  * The moment a session stops being usable: its stored expiry or the account
  * policy (lifetime from `createdAt`, idle from `updatedAt`), whichever is first.
  * Better Auth's `expiresAt` alone is a sliding value, not the account limit.

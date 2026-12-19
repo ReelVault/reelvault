@@ -3,7 +3,7 @@ import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-a
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
+import { pushDeviceSeed, pushDeviceSeedForSession } from "../../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
 import {
 	insertPushDevices,
@@ -285,11 +285,12 @@ describe("playback of revoked users", () => {
 });
 
 describe("push devices of ended sessions", () => {
-	test("ending every session of a user removes that user's push devices and keeps other accounts' devices", async () => {
+	test("ending every session removes both bound and legacy unbound push devices and keeps other accounts' devices", async () => {
 		await seedUsers();
 		await insertSessions(db.client(), { id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) });
 		await insertPushDevices(db.client(), [
-			pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
+			pushDeviceSeedForSession("device-bound", "user-1", "ExponentPushToken[device-bound]", "s-1"),
+			pushDeviceSeed("device-legacy", "user-1", "ExponentPushToken[device-legacy]"),
 			pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
 		]);
 
@@ -298,17 +299,21 @@ describe("push devices of ended sessions", () => {
 		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
 	});
 
-	test("ending one session of a user removes that user's push devices", async () => {
+	test("ending one session removes only the push device bound to that session", async () => {
 		await seedUsers();
-		await insertSessions(db.client(), { id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) });
+		await insertSessions(db.client(), [
+			{ id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) },
+			{ id: "s-2", userId: "user-1", token: "token-2", expiresAt: new Date(Date.now() + 60_000) },
+		]);
 		await insertPushDevices(db.client(), [
-			pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
+			pushDeviceSeedForSession("device-1a", "user-1", "ExponentPushToken[device-1a]", "s-1"),
+			pushDeviceSeedForSession("device-1b", "user-1", "ExponentPushToken[device-1b]", "s-2"),
 			pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
 		]);
 
 		expect(await revokeUserSession("user-1", "s-1")).toBe(true);
 
-		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1b", "device-2a"]);
 	});
 
 	test("ending a session that belongs to another user keeps the user's push devices", async () => {
@@ -323,7 +328,7 @@ describe("push devices of ended sessions", () => {
 });
 
 describe("ending the other sessions of a user", () => {
-	test("keeps the caller's session, ends the others and removes every push device of the user", async () => {
+	test("keeps the caller's session and its push device, ending the others and removing their devices and legacy unbound rows", async () => {
 		await seedUsers();
 		await insertSessions(db.client(), [
 			{ id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) },
@@ -331,14 +336,16 @@ describe("ending the other sessions of a user", () => {
 			{ id: "s-3", userId: "user-2", token: "token-3", expiresAt: new Date(Date.now() + 60_000) },
 		]);
 		await insertPushDevices(db.client(), [
-			pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
-			pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
+			pushDeviceSeedForSession("device-current", "user-1", "ExponentPushToken[device-current]", "s-1"),
+			pushDeviceSeedForSession("device-other", "user-1", "ExponentPushToken[device-other]", "s-2"),
+			pushDeviceSeed("device-legacy", "user-1", "ExponentPushToken[device-legacy]"),
+			pushDeviceSeedForSession("device-2a", "user-2", "ExponentPushToken[device-2a]", "s-3"),
 		]);
 
 		await revokeOtherUserSessions({ userId: "user-1", currentSessionId: "s-1" });
 
 		expect((await selectSessions(db.client())).map((row) => row.id).toSorted()).toEqual(["s-1", "s-3"]);
-		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id).toSorted()).toEqual(["device-2a", "device-current"]);
 	});
 
 	test("tells the other sessions' sockets they were revoked and leaves the caller's socket open", async () => {
@@ -522,10 +529,13 @@ describe("failed push device removal during revocation", () => {
 			{ id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) },
 			{ id: "s-2", userId: "user-1", token: "token-2", expiresAt: new Date(Date.now() + 60_000) },
 		]);
-		await insertPushDevices(db.client(), pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"));
+		await insertPushDevices(db.client(), [
+			pushDeviceSeedForSession("device-current", "user-1", "ExponentPushToken[device-current]", "s-1"),
+			pushDeviceSeedForSession("device-other", "user-1", "ExponentPushToken[device-other]", "s-2"),
+		]);
 		const failure = new Error("push devices unavailable");
 		stubs.push(
-			stubMethod(pushDevicesRepository, "deleteForUsers", () => {
+			stubMethod(pushDevicesRepository, "deleteOtherForUser", () => {
 				throw failure;
 			}),
 		);
@@ -533,22 +543,22 @@ describe("failed push device removal during revocation", () => {
 		await expect(revokeOtherUserSessions({ userId: "user-1", currentSessionId: "s-1" })).rejects.toBe(failure);
 
 		expect((await selectSessions(db.client())).map((row) => row.id).toSorted()).toEqual(["s-1", "s-2"]);
-		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-current", "device-other"]);
 
 		restoreStubs();
 		await revokeOtherUserSessions({ userId: "user-1", currentSessionId: "s-1" });
 
 		expect((await selectSessions(db.client())).map((row) => row.id)).toEqual(["s-1"]);
-		expect(await selectPushDevices(db.client())).toEqual([]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-current"]);
 	});
 
-	test("ending one session of a user leaves it in place when the push devices cannot be removed", async () => {
+	test("ending one session of a user leaves it in place when its push device cannot be removed", async () => {
 		await seedUsers();
 		await insertSessions(db.client(), { id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) });
-		await insertPushDevices(db.client(), pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"));
+		await insertPushDevices(db.client(), pushDeviceSeedForSession("device-1a", "user-1", "ExponentPushToken[device-1a]", "s-1"));
 		const failure = new Error("push devices unavailable");
 		stubs.push(
-			stubMethod(pushDevicesRepository, "deleteForUsers", () => {
+			stubMethod(pushDevicesRepository, "deleteForSession", () => {
 				throw failure;
 			}),
 		);

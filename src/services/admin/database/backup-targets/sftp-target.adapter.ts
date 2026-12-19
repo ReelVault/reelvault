@@ -162,8 +162,7 @@ export async function uploadSftp(target: SftpBackupTarget, replication: BackupRe
 	const remote = joinRemoteDir(target.remoteDir, replication.fileName);
 	const remoteManifest = joinRemoteDir(target.remoteDir, backupManifestName(replication.fileName));
 	await withTempPath(join(serverConfig.paths.backups, `.rv-sftp-${replication.fileName}`), ".tmp", async (tempPath) => {
-		// awaits: sequential — one batch puts both files before the verification get runs in the same session,
-		// then the source manifest is inspected and the downloaded copy hashed
+		// One batch puts both files before the verification get runs in the same session.
 		await runBatch(
 			target,
 			[
@@ -176,8 +175,7 @@ export async function uploadSftp(target: SftpBackupTarget, replication: BackupRe
 		);
 		// `sftp get` creates the local copy with the remote file's mode; a backup copy is owner-only while it exists.
 		restrictToOwnerSync(tempPath);
-		const inspection = await inspectBackupManifest(replication.filePath);
-		const { sha256 } = await hashBackupFile(tempPath);
+		const [inspection, { sha256 }] = await Promise.all([inspectBackupManifest(replication.filePath), hashBackupFile(tempPath)]);
 		if (inspection.status !== "valid" || !constantTimeEquals(sha256, replication.manifest.sha256)) {
 			throw targetError("backup.target_verification_failed", "SFTP copy does not match its manifest", target.id);
 		}

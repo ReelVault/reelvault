@@ -193,6 +193,8 @@ export function resolvePublicOrigin(request: Request, configuredOrigin: string |
  * All of them must pass CORS **with credentials**, so they need to be explicit.
  */
 function isNativeShellOrigin(parsed: URL): boolean {
+	if (parsed.port !== "") return false;
+
 	if (parsed.protocol === "tauri:" && parsed.hostname === "localhost") return true;
 
 	if (parsed.protocol === "http:" && parsed.hostname === "tauri.localhost") return true;
@@ -384,7 +386,7 @@ const PLAIN_HTTP_PREFIX = "http:";
  * is not decided by the inner hop's transport. Without a trusted proxy, or when
  * the attested hop is not HTTPS, the URL is returned unchanged.
  */
-function browserRequestUrl(request: Request): string {
+export function browserRequestUrl(request: Request): string {
 	if (serverConfig.network.trustedProxyCount <= 0) return request.url;
 	if (!request.url.startsWith(PLAIN_HTTP_PREFIX)) return request.url;
 	if (!isForwardedHttps(request.headers.get("x-forwarded-proto"))) return request.url;
@@ -450,10 +452,18 @@ export function isWebSocketOriginAllowed(requestUrl: string, origin: string | nu
 
 	const requestHost = parsedRequest.hostname.toLowerCase();
 	const originHost = parsedOrigin.hostname.toLowerCase();
-	if (originHost === requestHost && isTrustedSelfHost(requestHost)) return true;
+	if (parsedOrigin.origin === parsedRequest.origin && isTrustedSelfHost(requestHost)) return true;
 
 	const apiSibling = requestHost.startsWith("api.") ? requestHost.slice(4) : null;
-	if (apiSibling !== null && originHost === apiSibling && (isTrustedSelfHost(requestHost) || isTrustedSelfHost(originHost))) return true;
+	const sameSchemeAndPort = parsedOrigin.protocol === parsedRequest.protocol && parsedOrigin.port === parsedRequest.port;
+	if (
+		apiSibling !== null &&
+		originHost === apiSibling &&
+		sameSchemeAndPort &&
+		(isTrustedSelfHost(requestHost) || isTrustedSelfHost(originHost))
+	) {
+		return true;
+	}
 
 	return isExplicitlyAllowedOrigin(origin);
 }

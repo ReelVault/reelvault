@@ -16,6 +16,7 @@ export function pushDeviceSeed(
 	return {
 		id,
 		userId,
+		sessionId: null,
 		profileId,
 		platform: "android",
 		token,
@@ -24,4 +25,15 @@ export function pushDeviceSeed(
 		createdAt: PUSH_SEEDED_AT,
 		updatedAt: PUSH_SEEDED_AT,
 	};
+}
+
+/** The same seeded device bound to the sign-in session that registered it. */
+export function pushDeviceSeedForSession(
+	id: string,
+	userId: string,
+	token: string,
+	sessionId: string,
+	profileId: string | null = null,
+): PushDeviceSeed {
+	return { ...pushDeviceSeed(id, userId, token, profileId), sessionId };
 }

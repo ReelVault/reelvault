@@ -288,6 +288,7 @@ function relationsGroupThree(r: RelationsHelpers) {
 		sessions: {
 			user: r.one.users({ from: r.sessions.userId, to: r.users.id }),
 			profileLock: r.one.profileSessionLocks({ from: r.sessions.id, to: r.profileSessionLocks.sessionId }),
+			pushDevices: r.many.pushDevices({ from: r.sessions.id, to: r.pushDevices.sessionId }),
 		},
 		profileSessionLocks: {
 			session: r.one.sessions({ from: r.profileSessionLocks.sessionId, to: r.sessions.id }),
@@ -360,6 +361,7 @@ function relationsGroupFour(r: RelationsHelpers) {
 		},
 		pushDevices: {
 			user: r.one.users({ from: r.pushDevices.userId, to: r.users.id }),
+			session: r.one.sessions({ from: r.pushDevices.sessionId, to: r.sessions.id }),
 			profile: r.one.profiles({ from: r.pushDevices.profileId, to: r.profiles.id }),
 		},
 	};

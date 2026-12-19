@@ -235,6 +235,25 @@ test("boots with a valid http(s) APP_PUBLIC_URL", () => {
 	expect(result.exitCode).toBe(0);
 });
 
+test("refuses to boot with a malformed APP_COOKIE_DOMAIN", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { APP_COOKIE_DOMAIN: ".rv.lan\r\nX-Injected: 1" });
+
+	expect(result.exitCode).toBe(1);
+	expect(result.stderr.toString()).toContain("APP_COOKIE_DOMAIN");
+});
+
+test("boots with a valid APP_COOKIE_DOMAIN", () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
+	tempDirs.push(root);
+
+	const result = boot(root, { APP_COOKIE_DOMAIN: ".rv.lan" });
+
+	expect(result.exitCode).toBe(0);
+});
+
 test("boots when an optional variable is present but empty", () => {
 	const root = mkdtempSync(join(tmpdir(), "rv-secrets-boot-"));
 	tempDirs.push(root);

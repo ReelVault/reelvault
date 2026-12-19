@@ -200,9 +200,10 @@ function whereClauseFor<TTable extends DatabaseTables>(
 }
 
 /**
- * Validates the update target, drops no-op updates (empty id list or values)
- * and stamps `updatedAt` when the table has the column and the caller did not
- * set it. Returns `undefined` when there is nothing to update.
+ * Validates the update target (it requires `primaryId`, a non-empty `ids` list,
+ * or `where`), drops no-op updates (empty values) and stamps `updatedAt` when
+ * the table has the column and the caller did not set it. Returns `undefined`
+ * when there is nothing to update.
  */
 function resolveUpdateSet<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
@@ -223,8 +224,6 @@ function resolveUpdateSet<TTable extends DatabaseTables>(
 			code: "table_access.update_target_missing",
 		});
 	}
-
-	if (ids?.length === 0) return undefined;
 
 	if (!hasEntry(values)) return undefined;
 
@@ -307,8 +306,6 @@ export async function runDelete<TTable extends DatabaseTables>(
 			code: "table_access.delete_target_missing",
 		});
 	}
-
-	if (ids?.length === 0) return returning ? [] : undefined;
 
 	const query = databaseFactory.getClient({ tx }).delete(repository.table).where(whereClauseFor(repository, { primaryId, ids, where }));
 

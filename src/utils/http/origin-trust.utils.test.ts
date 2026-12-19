@@ -333,6 +333,7 @@ describe("isOriginAllowed", () => {
 describe("native shell and bare wildcard origin rules", () => {
 	it("allows only the exact native shell origins", () => {
 		expect(isOriginAllowed("https://pl.reelvault.mobile")).toBe(true);
+		expect(isOriginAllowed("http://tauri.localhost")).toBe(true);
 		expect(isOriginAllowed("capacitor://localhost")).toBe(true);
 		expect(isOriginAllowed("tauri://localhost")).toBe(true);
 		expect(isOriginAllowed("https://evil.reelvault.mobile")).toBe(false);
@@ -340,6 +341,17 @@ describe("native shell and bare wildcard origin rules", () => {
 		expect(isOriginAllowed("capacitor://evil.example")).toBe(false);
 		// Loopback over https is still trusted by the loopback rule, not the native rule.
 		expect(isOriginAllowed("https://localhost:8443")).toBe(true);
+	});
+
+	it("refuses a native shell origin with an explicit port", () => {
+		for (const origin of [
+			"tauri://localhost:1234",
+			"http://tauri.localhost:1234",
+			"capacitor://localhost:1234",
+			"https://pl.reelvault.mobile:8443",
+		]) {
+			expect(isOriginAllowed(origin)).toBe(false);
+		}
 	});
 
 	it("refuses a bare wildcard allowed origin even for a numeric literal origin", () => {
@@ -619,11 +631,19 @@ describe("isWebSocketOriginAllowed self-host trust", () => {
 		expect(isWebSocketOriginAllowed("http://api.reelvault.lan:3030/v1/events/ws", "http://reelvault.lan:3030")).toBe(true);
 	});
 
-	it("accepts its own host when the host name is configured", () => {
+	it("accepts its own host when the host name is configured and scheme and port match", () => {
 		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["media.example.com"]);
 
-		expect(isWebSocketOriginAllowed("http://media.example.com:3030/v1/events/ws", "https://media.example.com:8443")).toBe(true);
+		expect(isWebSocketOriginAllowed("https://media.example.com:8443/v1/events/ws", "https://media.example.com:8443")).toBe(true);
+		expect(isWebSocketOriginAllowed("http://media.example.com:3030/v1/events/ws", "https://media.example.com:8443")).toBe(false);
 		expect(isWebSocketOriginAllowed("http://other.example.com:3030/v1/events/ws", "https://other.example.com:8443")).toBe(false);
+	});
+
+	it("refuses the same host on another port or scheme", () => {
+		expect(isWebSocketOriginAllowed("http://localhost:3030/v1/events/ws", "http://localhost:3333")).toBe(false);
+		expect(isWebSocketOriginAllowed("https://api.reelvault.lan:3030/v1/events/ws", "https://api.reelvault.lan:8443")).toBe(false);
+		expect(isWebSocketOriginAllowed("http://api.reelvault.lan:3030/v1/events/ws", "https://api.reelvault.lan:3030")).toBe(false);
+		expect(isWebSocketOriginAllowed("http://api.reelvault.lan:3030/v1/events/ws", "http://reelvault.lan:8443")).toBe(false);
 	});
 });
 
@@ -631,23 +651,29 @@ describe("websocket origin properties", () => {
 	// LAN names: the page's own host is trusted only on loopback/local or configured hosts.
 	const host = custom((random) => `${randomLabel(random)}.${randomLabel(random)}.lan`);
 
-	it("the page's own host is accepted with any scheme and port", () => {
+	it("the page's own host is accepted only with a matching scheme and port", () => {
 		checkProperty(
 			host,
 			(value) => {
-				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `https://${value}:8080`)).toBe(true);
-				expect(isWebSocketOriginAllowed(`https://${value}:443`, `http://${value}`)).toBe(true);
+				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `http://${value}:3000`)).toBe(true);
+				expect(isWebSocketOriginAllowed(`https://${value}`, `https://${value}:443`)).toBe(true);
+				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `https://${value}:8080`)).toBe(false);
+				expect(isWebSocketOriginAllowed(`https://${value}:443`, `http://${value}`)).toBe(false);
+				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `http://${value}:3001`)).toBe(false);
 			},
 			{ runs: 200, seed: 0x57534f48 },
 		);
 	});
 
-	it("an api host accepts its website sibling, and only that direction", () => {
+	it("an api host accepts its website sibling only on the same scheme and port, and only that direction", () => {
 		checkProperty(
 			host,
 			(value) => {
-				expect(isWebSocketOriginAllowed(`http://api.${value}:3000`, `http://${value}:4000`)).toBe(true);
-				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `http://api.${value}:4000`)).toBe(false);
+				expect(isWebSocketOriginAllowed(`http://api.${value}:3000`, `http://${value}:3000`)).toBe(true);
+				expect(isWebSocketOriginAllowed(`https://api.${value}`, `https://${value}`)).toBe(true);
+				expect(isWebSocketOriginAllowed(`http://api.${value}:3000`, `http://${value}:4000`)).toBe(false);
+				expect(isWebSocketOriginAllowed(`http://api.${value}:3000`, `https://${value}:3000`)).toBe(false);
+				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `http://api.${value}:3000`)).toBe(false);
 			},
 			{ runs: 200, seed: 0x41504953 },
 		);
@@ -682,7 +708,10 @@ describe("websocket origin properties", () => {
 		checkProperty(
 			custom((random) => ({
 				request: host.generate(random),
-				native: ["tauri://localhost", "capacitor://localhost", "http://tauri.localhost"][Math.floor(random() * 3)] ?? "tauri://localhost",
+				native:
+					["tauri://localhost", "capacitor://localhost", "http://tauri.localhost", "https://pl.reelvault.mobile"][
+						Math.floor(random() * 4)
+					] ?? "tauri://localhost",
 			})),
 			({ request, native }) => {
 				expect(isWebSocketOriginAllowed(`http://${request}:3000`, native)).toBe(true);
@@ -691,5 +720,19 @@ describe("websocket origin properties", () => {
 			},
 			{ runs: 100, seed: 0x4e415449 },
 		);
+	});
+
+	it("native shells with an explicit port are refused while the canonical origins are accepted", () => {
+		for (const native of ["tauri://localhost", "http://tauri.localhost", "capacitor://localhost", "https://pl.reelvault.mobile"]) {
+			expect(isWebSocketOriginAllowed("http://reelvault.lan:3000", native)).toBe(true);
+		}
+		for (const native of [
+			"tauri://localhost:1234",
+			"http://tauri.localhost:1234",
+			"capacitor://localhost:1234",
+			"https://pl.reelvault.mobile:8443",
+		]) {
+			expect(isWebSocketOriginAllowed("http://reelvault.lan:3000", native)).toBe(false);
+		}
 	});
 });

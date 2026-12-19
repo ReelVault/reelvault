@@ -65,12 +65,15 @@ export async function toAuthFailure(
 }
 
 /** Runs a better-auth server call and rethrows its `APIError` as a DomainError (other errors pass through). */
-export async function withAuthFailures<T>(operation: () => Promise<T>): Promise<T> {
+export async function withAuthFailures<T>(
+	operation: () => Promise<T>,
+	invalidPasswordCode: ErrorCode = DEFAULT_INVALID_PASSWORD_CODE,
+): Promise<T> {
 	try {
 		return await operation();
 	} catch (error) {
 		if (!isAPIError(error)) throw error;
 
-		throw mapFailure(error.statusCode, codeOf(error.body), DEFAULT_INVALID_PASSWORD_CODE, error);
+		throw mapFailure(error.statusCode, codeOf(error.body), invalidPasswordCode, error);
 	}
 }

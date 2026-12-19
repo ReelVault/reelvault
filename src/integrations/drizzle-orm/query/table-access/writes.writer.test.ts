@@ -236,6 +236,8 @@ describe("update and delete by id list with a condition", () => {
 				{ id: "g2", stableKey: "s2", name: "Noir" },
 				{ id: "g3", stableKey: "s3", name: "Comedy" },
 			]);
+	const genreEntries = async () => (await genres.selectMany({ orderBy: asc(genres.table.id) })).map((row) => [row.id, row.name]);
+	const genreIds = async () => (await genres.selectMany({ orderBy: asc(genres.table.id) })).map((row) => row.id);
 
 	test("updates only the listed rows that also match the condition", async () => {
 		await seedGenres();
@@ -261,5 +263,45 @@ describe("update and delete by id list with a condition", () => {
 
 		const rows = await genres.selectMany({ orderBy: asc(genres.table.id) });
 		expect(rows.map((row) => row.id)).toEqual(["g2", "g3"]);
+	});
+
+	test("applies an update to the where condition when the id list is empty", async () => {
+		await seedGenres();
+
+		await genres.update({ ids: [], where: eq(genres.table.name, "Drama"), values: { name: "Thriller" } });
+
+		expect(await genreEntries()).toEqual([
+			["g1", "Thriller"],
+			["g2", "Noir"],
+			["g3", "Comedy"],
+		]);
+	});
+
+	test("deletes the rows matching the condition when the id list is empty", async () => {
+		await seedGenres();
+
+		await genres.delete({ ids: [], where: eq(genres.table.name, "Drama") });
+
+		expect(await genreIds()).toEqual(["g2", "g3"]);
+	});
+
+	test("applies an update to the primary id when the id list is empty", async () => {
+		await seedGenres();
+
+		await genres.update({ ids: [], primaryId: "g2", values: { name: "Thriller" } });
+
+		expect(await genreEntries()).toEqual([
+			["g1", "Drama"],
+			["g2", "Thriller"],
+			["g3", "Comedy"],
+		]);
+	});
+
+	test("deletes the primary id when the id list is empty", async () => {
+		await seedGenres();
+
+		await genres.delete({ ids: [], primaryId: "g2" });
+
+		expect(await genreIds()).toEqual(["g1", "g3"]);
 	});
 });

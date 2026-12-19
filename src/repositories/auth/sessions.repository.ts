@@ -4,6 +4,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
 import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 
@@ -160,6 +161,38 @@ export const sessionsRepository = {
 			.limit(1);
 
 		return session?.token;
+	},
+
+	/** The listed session rows with their account's policy columns, for deciding whether a stream's session still lives. */
+	async findValidityByIds(ids: readonly string[]): Promise<
+		Array<{
+			id: string;
+			createdAt: Date;
+			updatedAt: Date;
+			expiresAt: Date;
+			sessionLifetimeSeconds: number | null;
+			sessionIdleSeconds: number | null;
+		}>
+	> {
+		if (ids.length === 0) return [];
+
+		return await mapChunked(
+			[...ids],
+			async (idChunk) =>
+				await databaseFactory
+					.getClient()
+					.select({
+						id: sessionsRepository.table.id,
+						createdAt: sessionsRepository.table.createdAt,
+						updatedAt: sessionsRepository.table.updatedAt,
+						expiresAt: sessionsRepository.table.expiresAt,
+						sessionLifetimeSeconds: schema.users.sessionLifetimeSeconds,
+						sessionIdleSeconds: schema.users.sessionIdleSeconds,
+					})
+					.from(sessionsRepository.table)
+					.innerJoin(schema.users, eq(sessionsRepository.table.userId, schema.users.id))
+					.where(inArray(sessionsRepository.table.id, idChunk)),
+		);
 	},
 
 	/** Drops sessions that can no longer authenticate anything; Better Auth removes them only on reuse. */

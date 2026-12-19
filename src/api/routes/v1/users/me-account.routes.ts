@@ -2,6 +2,7 @@ import {
 	ActiveSessionsResponseSchema,
 	ChangePasswordRequestSchema,
 	ChangePasswordResponseSchema,
+	PASSWORD_MAX_LENGTH,
 	TwoFactorBackupCodesSchema,
 	TwoFactorConfirmRequestSchema,
 	TwoFactorDisableResponseSchema,
@@ -112,7 +113,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 		},
 	)
 	.post("/two-factor", async ({ request, body }) => await twoFactorService.enable(request.headers, body.password), {
-		body: t.Object({ password: t.String({ minLength: 1, description: "The account password." }) }),
+		body: t.Object({ password: t.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH, description: "The account password." }) }),
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: TwoFactorEnrollmentSchema },
 		rateLimit: routeLimit("two-factor:enable", 10, TWO_FACTOR_MANAGEMENT_WINDOW_MS),
 		detail: {
@@ -134,7 +135,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 		},
 	})
 	.post("/two-factor/disable", async ({ request, body }) => await twoFactorService.disable(request.headers, body.password), {
-		body: t.Object({ password: t.String({ minLength: 1, description: "The account password." }) }),
+		body: t.Object({ password: t.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH, description: "The account password." }) }),
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: TwoFactorDisableResponseSchema },
 		rateLimit: routeLimit("two-factor:disable", 10, TWO_FACTOR_MANAGEMENT_WINDOW_MS),
 		detail: {
@@ -147,7 +148,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 		"/two-factor/backup-codes",
 		async ({ request, body }) => await twoFactorService.generateBackupCodes(request.headers, body.password),
 		{
-			body: t.Object({ password: t.String({ minLength: 1, description: "The account password." }) }),
+			body: t.Object({ password: t.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH, description: "The account password." }) }),
 			response: { ...ROUTE_ERRORS.VALIDATED, 200: TwoFactorBackupCodesSchema },
 			rateLimit: routeLimit("two-factor:backup-codes", 10, TWO_FACTOR_MANAGEMENT_WINDOW_MS),
 			detail: {

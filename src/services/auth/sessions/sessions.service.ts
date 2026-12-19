@@ -81,11 +81,11 @@ export const sessionsService = {
 			await betterAuthApi.revokeSession({ token, headers });
 			// A cached verification of this token would keep answering until the TTL ran out.
 			invalidateSessionCache();
-			// The phone behind the ended session cannot unregister itself, so the account's push devices go with it,
-			// and a stream outlives the cookie that started it: the ended sign-in's playback (cast receivers included)
-			// ends with it, not only its socket below.
+			// The phone behind the ended session cannot unregister itself, so its push device goes with it;
+			// the account's other sessions keep their devices. A stream outlives the cookie that started it,
+			// so the ended sign-in's playback (cast receivers included) ends with it, not only its socket below.
 			await Promise.all([
-				pushDevicesRepository.deleteForUsers([userId]),
+				pushDevicesRepository.deleteForSession(sessionId),
 				streamingManager.releaseSessionsForAuthSession(sessionId, "auth-session-revoked"),
 			]);
 			realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId });

@@ -19,6 +19,14 @@ afterEach(() => {
 	unregisterSocketDoubles();
 });
 
+describe("profilePoliciesService templates", () => {
+	test("the Teens template locks switching so a teen cannot leave for an unlocked profile", () => {
+		const teens = profilePoliciesService.listTemplates().find((template) => template.id === "teens");
+
+		expect(teens?.rules["profiles.lockSwitching"]).toBe(true);
+	});
+});
+
 describe("profilePoliciesService.update", () => {
 	test("a rule edit ends the sockets of every profile under the policy", async () => {
 		const affected = connectSocketDouble("conn-affected", "user-1", "session-1", "profile-kids");

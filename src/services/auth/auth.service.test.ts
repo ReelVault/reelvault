@@ -8,16 +8,20 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { clearPasswordConfirmations } from "@/services/auth/password/password-confirm.limiter";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { verifyAccountPassword } from "@/utils/crypto/password-hash.utils";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
+import { pushDeviceSeedForSession } from "../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../tests/helpers/realtime-socket.helper";
 import {
+	insertAccounts,
 	insertPushDevices,
 	insertSessions,
 	insertUsers,
+	selectAccounts,
 	selectAdminAuditLogs,
 	selectPushDevices,
 	selectSessions,
@@ -164,7 +168,10 @@ describe("authService.changePassword", () => {
 	const request = new Request("http://localhost:3030/v1/me/password", { method: "POST" });
 
 	async function failureCode(response: Response): Promise<string | undefined> {
-		stubs.push(stubMethod(betterAuthApi, "changePassword", () => response));
+		stubs.push(
+			stubMethod(betterAuthApi, "verifyCurrentPassword", () => Promise.resolve(true)),
+			stubMethod(betterAuthApi, "changePassword", () => response),
+		);
 		try {
 			await authService.changePassword(body, request, "user-1", "session-1");
 		} catch (error) {
@@ -180,8 +187,46 @@ describe("authService.changePassword", () => {
 		expect(code).toBe("auth.invalid_current_password");
 	});
 
+	test("refuses a wrong current password before hashing or changing the password", async () => {
+		let changes = 0;
+		stubs.push(
+			stubMethod(betterAuthApi, "verifyCurrentPassword", () => Promise.resolve(false)),
+			stubMethod(betterAuthApi, "changePassword", () => {
+				changes += 1;
+
+				return Promise.resolve(Response.json({}, { status: 200 }));
+			}),
+		);
+
+		await expect(authService.changePassword(body, request, "user-1", "session-1")).rejects.toMatchObject({
+			category: "validation",
+			code: "auth.invalid_current_password",
+		});
+		expect(changes).toBe(0);
+	});
+
+	test("refuses a common new password before verifying or changing it", async () => {
+		let verifications = 0;
+		stubs.push(
+			stubMethod(betterAuthApi, "verifyCurrentPassword", () => {
+				verifications += 1;
+
+				return Promise.resolve(true);
+			}),
+			stubMethod(betterAuthApi, "changePassword", () => Promise.resolve(Response.json({}, { status: 200 }))),
+		);
+
+		await expect(
+			authService.changePassword({ currentPassword: "old-password", newPassword: "password123" }, request, "user-1", "session-1"),
+		).rejects.toMatchObject({
+			category: "validation",
+			code: "auth.weak_password",
+		});
+		expect(verifications).toBe(0);
+	});
+
 	test("shares one password-confirmation budget with the other sensitive routes", async () => {
-		stubs.push(stubMethod(betterAuthApi, "changePassword", () => Response.json({ code: "INVALID_PASSWORD" }, { status: 400 })));
+		stubs.push(stubMethod(betterAuthApi, "verifyCurrentPassword", () => Promise.resolve(false)));
 		const attempt = async (): Promise<string | undefined> => {
 			try {
 				await authService.changePassword(body, request, "user-budget", "session-1");
@@ -210,9 +255,24 @@ async function seedAccountsWithSessionsAndDevices(): Promise<void> {
 		{ id: "session-x", userId: "user-2", token: "token-x", expiresAt },
 	]);
 	await insertPushDevices(db.client(), [
-		pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
-		pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
+		pushDeviceSeedForSession("device-1a", "user-1", "ExponentPushToken[device-1a]", "session-1"),
+		pushDeviceSeedForSession("device-1b", "user-1", "ExponentPushToken[device-1b]", "session-2"),
+		pushDeviceSeedForSession("device-2a", "user-2", "ExponentPushToken[device-2a]", "session-x"),
 	]);
+}
+
+function sessionLogoutRequest(): Request {
+	return new Request("http://localhost:3030/v1/auth/logout", {
+		method: "POST",
+		headers: { cookie: "better-auth.session_token=token-1" },
+	});
+}
+
+function stubLogout(sessionId = "session-1"): void {
+	stubs.push(
+		stubMethod(betterAuthApi, "getSessionIdentity", () => ({ userId: "user-1", sessionId })),
+		stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })),
+	);
 }
 
 describe("authService sessions and push devices", () => {
@@ -224,6 +284,7 @@ describe("authService sessions and push devices", () => {
 		const caller = connectSocketDouble("conn-caller", "user-1", "session-1");
 		const otherPhone = connectSocketDouble("conn-phone", "user-1", "session-2");
 		stubs.push(
+			stubMethod(betterAuthApi, "verifyCurrentPassword", () => Promise.resolve(true)),
 			stubMethod(betterAuthApi, "changePassword", async () => {
 				// Better Auth deletes every session of the account and opens one for the caller (its revokeOtherSessions flag is forced on).
 				await sessionsRepository.deleteForUsers(["user-1"]);
@@ -246,30 +307,26 @@ describe("authService sessions and push devices", () => {
 
 	test("a refused password change keeps every session and push device", async () => {
 		await seedAccountsWithSessionsAndDevices();
-		stubs.push(stubMethod(betterAuthApi, "changePassword", () => Response.json({ code: "INVALID_PASSWORD" }, { status: 400 })));
+		stubs.push(
+			stubMethod(betterAuthApi, "verifyCurrentPassword", () => Promise.resolve(false)),
+			stubMethod(betterAuthApi, "changePassword", () => Response.json({ code: "INVALID_PASSWORD" }, { status: 400 })),
+		);
 
 		await expect(authService.changePassword(body, request, "user-1", "session-1")).rejects.toMatchObject({
 			code: "auth.invalid_current_password",
 		});
 
 		expect((await selectSessions(db.client())).map((row) => row.id).toSorted()).toEqual(["session-1", "session-2", "session-x"]);
-		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a", "device-2a"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a", "device-1b", "device-2a"]);
 	});
 
-	test("signing out of one session keeps the account's push devices", async () => {
+	test("signing out of one session removes only that session's push device and keeps the other sessions' devices", async () => {
 		await seedAccountsWithSessionsAndDevices();
-		stubs.push(
-			stubMethod(betterAuthApi, "getSessionIdentity", () => ({ userId: "user-1", sessionId: "session-1" })),
-			stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })),
-		);
-		const logoutRequest = new Request("http://localhost:3030/v1/auth/logout", {
-			method: "POST",
-			headers: { cookie: "better-auth.session_token=token-1" },
-		});
+		stubLogout();
 
-		await authService.logout(logoutRequest);
+		await authService.logout(sessionLogoutRequest());
 
-		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a", "device-2a"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1b", "device-2a"]);
 	});
 
 	test("signing out ends the streams and socket of the signed-out session and leaves the account's other session playing", async () => {
@@ -300,17 +357,10 @@ describe("authService sessions and push devices", () => {
 		}
 		const ownSocket = connectSocketDouble("conn-logout-own", "user-1", "session-1");
 		const otherSocket = connectSocketDouble("conn-logout-other", "user-1", "session-2");
-		stubs.push(
-			stubMethod(betterAuthApi, "getSessionIdentity", () => ({ userId: "user-1", sessionId: "session-1" })),
-			stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })),
-		);
-		const logoutRequest = new Request("http://localhost:3030/v1/auth/logout", {
-			method: "POST",
-			headers: { cookie: "better-auth.session_token=token-1" },
-		});
+		stubLogout();
 
 		try {
-			await authService.logout(logoutRequest);
+			await authService.logout(sessionLogoutRequest());
 
 			expect(streamingManager.getSessionAccess("logout-playback-own")).toBeUndefined();
 			expect(streamingManager.getSessionAccess("logout-playback-other")).toEqual({ mediaFileId: "media-1", profileId: "profile-user-1" });
@@ -321,6 +371,36 @@ describe("authService sessions and push devices", () => {
 		} finally {
 			await streamingManager.discardSession("logout-playback-other");
 		}
+	});
+});
+
+describe("authService password change API keys", () => {
+	const body = { currentPassword: "old-password", newPassword: "new-password-1" };
+	const request = new Request("http://localhost:3030/v1/me/password", { method: "POST" });
+
+	test("a password change revokes the account's API keys and keeps other accounts' keys", async () => {
+		await seedAccountsWithSessionsAndDevices();
+		const ownKey = await apiKeysService.create({ name: "own", scope: "full", creatorUserId: "user-1" });
+		const otherKey = await apiKeysService.create({ name: "other", scope: "read_only", creatorUserId: "user-2" });
+		stubs.push(
+			stubMethod(betterAuthApi, "verifyCurrentPassword", () => Promise.resolve(true)),
+			stubMethod(betterAuthApi, "changePassword", async () => {
+				await sessionsRepository.deleteForUsers(["user-1"]);
+				await insertSessions(db.client(), {
+					id: "session-new",
+					userId: "user-1",
+					token: "token-new",
+					expiresAt: new Date(Date.now() + DAY),
+				});
+
+				return Response.json({ token: "token-new" }, { status: 200 });
+			}),
+		);
+
+		await authService.changePassword(body, request, "user-1", "session-1");
+
+		expect(await apiKeysService.authenticate(ownKey.key)).toBeUndefined();
+		expect((await apiKeysService.authenticate(otherKey.key))?.id).toBe(otherKey.id);
 	});
 });
 
@@ -396,6 +476,53 @@ describe("authService.logout announcements", () => {
 		}
 
 		expect(announced).toEqual([]);
+	});
+});
+
+describe("authService.login password hash upgrade", () => {
+	const LEGACY_HASH =
+		"00112233445566778899aabbccddeeff:c3b39f3eda79a45635ff935ee89c8c242531c4d6c6b5fe6bc27a369e3e1e16527bc69395cf710c41dcab0029263692fd327e358e9dc6bcdc7367f97f93ca44a0";
+
+	test("rehashes a legacy password hash after a successful sign-in", async () => {
+		setEnforceTwoFactor(false);
+		await insertUsers(db.client(), { id: "legacy-user", name: "Legacy", email: "legacy-hash@example.com", emailVerified: true });
+		await insertAccounts(db.client(), {
+			id: "legacy-account",
+			accountId: "legacy-user",
+			providerId: "credential",
+			userId: "legacy-user",
+			password: LEGACY_HASH,
+		});
+		stubs.push(stubMethod(betterAuthApi, "signInEmail", () => new Response("{}", { status: 200 })));
+
+		const response = await authService.login({ email: "legacy-hash@example.com", password: "legacy-password" }, loginRequest());
+		const [account] = await selectAccounts(db.client());
+
+		expect(response.status).toBe(200);
+		expect(account?.password?.startsWith("$scrypt$v=1$N=131072,r=8,p=1,dkLen=64$")).toBe(true);
+		expect(await verifyAccountPassword({ hash: account?.password ?? "", password: "legacy-password" })).toBe(true);
+	});
+
+	test("leaves the stored hash unchanged when sign-in fails", async () => {
+		setEnforceTwoFactor(false);
+		await insertUsers(db.client(), { id: "legacy-fail", name: "Legacy", email: "legacy-fail@example.com", emailVerified: true });
+		await insertAccounts(db.client(), {
+			id: "legacy-fail-account",
+			accountId: "legacy-fail",
+			providerId: "credential",
+			userId: "legacy-fail",
+			password: LEGACY_HASH,
+		});
+		stubs.push(stubMethod(betterAuthApi, "signInEmail", () => Response.json({ code: "INVALID_EMAIL_OR_PASSWORD" }, { status: 401 })));
+
+		await expect(authService.login({ email: "legacy-fail@example.com", password: "wrong-password" }, loginRequest())).rejects.toMatchObject(
+			{
+				code: "auth.invalid_credentials",
+			},
+		);
+		const [account] = await selectAccounts(db.client());
+
+		expect(account?.password).toBe(LEGACY_HASH);
 	});
 });
 

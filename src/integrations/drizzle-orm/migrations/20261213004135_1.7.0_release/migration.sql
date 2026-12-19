@@ -1,6 +1,22 @@
+CREATE TABLE `notification_deliveries` (
+	`id` text PRIMARY KEY,
+	`notification_id` text NOT NULL,
+	`channel` text NOT NULL,
+	`target` text NOT NULL,
+	`payload` text,
+	`attempt` integer DEFAULT 0 NOT NULL,
+	`next_attempt_at` integer NOT NULL,
+	`status` text DEFAULT 'pending' NOT NULL,
+	`last_error_code` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_notification_deliveries_notification_id_notifications_id_fk` FOREIGN KEY (`notification_id`) REFERENCES `notifications`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
 ALTER TABLE `metadata` ADD `title_key` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `sort_title_key` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `folder_path` text;--> statement-breakpoint
+ALTER TABLE `push_devices` ADD `session_id` text REFERENCES session(id) ON DELETE CASCADE;--> statement-breakpoint
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
 CREATE TABLE `__new_people` (
 	`id` text PRIMARY KEY,
@@ -27,6 +43,23 @@ CREATE TABLE `__new_people` (
 INSERT INTO `__new_people`(`id`, `stable_key`, `image_id`, `name`, `biography`, `gender`, `birthday`, `known_credits`, `popularity`, `created_at`, `updated_at`) SELECT `id`, `stable_key`, `image_id`, `name`, `biography`, `gender`, `birthday`, `known_credits`, `popularity`, `created_at`, `updated_at` FROM `people`;--> statement-breakpoint
 DROP TABLE `people`;--> statement-breakpoint
 ALTER TABLE `__new_people` RENAME TO `people`;--> statement-breakpoint
+PRAGMA foreign_keys=ON;--> statement-breakpoint
+PRAGMA foreign_keys=OFF;--> statement-breakpoint
+CREATE TABLE `__new_playlists` (
+	`id` text PRIMARY KEY,
+	`profile_id` text NOT NULL,
+	`kind` text DEFAULT 'custom' NOT NULL,
+	`name` text,
+	`description` text,
+	`auto_remove_watched` integer DEFAULT true NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_playlists_profile_id_profiles_id_fk` FOREIGN KEY (`profile_id`) REFERENCES `profiles`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
+INSERT INTO `__new_playlists`(`id`, `profile_id`, `name`, `description`, `created_at`, `updated_at`) SELECT `id`, `profile_id`, `name`, `description`, `created_at`, `updated_at` FROM `playlists`;--> statement-breakpoint
+DROP TABLE `playlists`;--> statement-breakpoint
+ALTER TABLE `__new_playlists` RENAME TO `playlists`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
 CREATE TABLE `__new_media_files` (
@@ -67,6 +100,7 @@ DROP TABLE `media_files`;--> statement-breakpoint
 ALTER TABLE `__new_media_files` RENAME TO `media_files`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
 UPDATE `metadata` SET `folder_path` = (SELECT min(`library_paths`.`path`) FROM `media_files` INNER JOIN `library_paths` ON `library_paths`.`library_id` = `media_files`.`library_id` WHERE `media_files`.`metadata_id` = `metadata`.`id`);--> statement-breakpoint
+DROP INDEX IF EXISTS `people_popularity_idx`;--> statement-breakpoint
 DROP INDEX `person_providers_provider_idx`;--> statement-breakpoint
 DROP INDEX `downloads_profile_status_idx`;--> statement-breakpoint
 DROP INDEX `metadata_type_sort_title_nocase_id_idx`;--> statement-breakpoint
@@ -82,6 +116,8 @@ CREATE INDEX `people_created_id_idx` ON `people` (`created_at`,`id`);--> stateme
 CREATE INDEX `people_updated_id_idx` ON `people` (`updated_at`,`id`);--> statement-breakpoint
 CREATE UNIQUE INDEX `people_stable_key_idx` ON `people` (`stable_key`);--> statement-breakpoint
 CREATE INDEX `people_image_idx` ON `people` (`image_id`);--> statement-breakpoint
+CREATE INDEX `playlists_profile_created_idx` ON `playlists` (`profile_id`,`created_at`,`id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `playlists_profile_default_unique` ON `playlists` (`profile_id`) WHERE "playlists"."kind" = 'watchlist';--> statement-breakpoint
 CREATE UNIQUE INDEX `media_files_path_unlinked_unique` ON `media_files` (`file_path`) WHERE "media_files"."episode_id" IS NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX `media_files_path_episode_unique` ON `media_files` (`file_path`,`episode_id`) WHERE "media_files"."episode_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX `media_files_file_path_idx` ON `media_files` (`file_path`);--> statement-breakpoint
@@ -102,6 +138,12 @@ CREATE INDEX `media_files_default_created_idx` ON `media_files` (`created_at`,`i
 CREATE INDEX `media_files_disabled_created_idx` ON `media_files` (`created_at`,`id`) WHERE "media_files"."is_enabled" = 0;--> statement-breakpoint
 CREATE INDEX `media_files_metadata_duration_id_idx` ON `media_files` (`metadata_id`,`duration`,`id`);--> statement-breakpoint
 CREATE INDEX `media_files_metadata_library_id_idx` ON `media_files` (`metadata_id`,`library_id`,`id`);--> statement-breakpoint
+CREATE INDEX `metadata_folders_first_expr_idx` ON `metadata` (coalesce("folder_path", zeroblob(1)),`title_key`,`id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `notification_deliveries_channel_unique` ON `notification_deliveries` (`notification_id`,`channel`,`target`);--> statement-breakpoint
+CREATE INDEX `notification_deliveries_status_next_idx` ON `notification_deliveries` (`status`,`next_attempt_at`,`created_at`,`id`);--> statement-breakpoint
+CREATE INDEX `notification_deliveries_channel_target_idx` ON `notification_deliveries` (`channel`,`target`,`status`,`created_at`,`id`);--> statement-breakpoint
+CREATE INDEX `push_devices_session_idx` ON `push_devices` (`session_id`);--> statement-breakpoint
+CREATE INDEX `subtitles_created_id_idx` ON `subtitles` (`created_at`,`id`);--> statement-breakpoint
 CREATE INDEX `downloads_profile_status_idx` ON `downloads` (`profile_id`,`status`,`size_bytes`);--> statement-breakpoint
 CREATE INDEX `metadata_type_sort_title_nocase_id_idx` ON `metadata` (`type`,`sort_title_key`,`id`);--> statement-breakpoint
 CREATE INDEX `metadata_title_key_id_latest_media_idx` ON `metadata` (`title_key`,`id`,`latest_media_created_at`);--> statement-breakpoint
@@ -111,47 +153,7 @@ CREATE INDEX `metadata_has_poster_type_title_id_idx` ON `metadata` (`has_poster`
 CREATE INDEX `metadata_has_poster_title_id_idx` ON `metadata` (`has_poster`,`title_key`,`id`);--> statement-breakpoint
 CREATE INDEX `metadata_status_title_id_idx` ON `metadata` (`status`,`title_key`,`id`);--> statement-breakpoint
 CREATE INDEX `metadata_origin_country_title_id_idx` ON `metadata` (`origin_country`,`title_key`,`id`);--> statement-breakpoint
-CREATE INDEX `metadata_folders_first_expr_idx` ON `metadata` (coalesce("folder_path", zeroblob(1)),`title_key`,`id`);--> statement-breakpoint
 UPDATE `people` SET `provider_name` = `pr`.`name`, `provider_external_id` = `pr`.`external_id` FROM `person_providers` AS `pp` INNER JOIN `providers` AS `pr` ON `pr`.`id` = `pp`.`provider_id` WHERE `pp`.`personId` = `people`.`id`;--> statement-breakpoint
 DELETE FROM `providers` WHERE `entity_type` = 'person';--> statement-breakpoint
 DROP TABLE `person_providers`;--> statement-breakpoint
-ALTER TABLE `user_ratings` DROP COLUMN `rating_value`;PRAGMA foreign_keys=OFF;--> statement-breakpoint
-CREATE TABLE `__new_playlists` (
-	`id` text PRIMARY KEY,
-	`profile_id` text NOT NULL,
-	`kind` text DEFAULT 'custom' NOT NULL,
-	`name` text,
-	`description` text,
-	`auto_remove_watched` integer DEFAULT true NOT NULL,
-	`created_at` integer NOT NULL,
-	`updated_at` integer NOT NULL,
-	CONSTRAINT `fk_playlists_profile_id_profiles_id_fk` FOREIGN KEY (`profile_id`) REFERENCES `profiles`(`id`) ON DELETE CASCADE
-);
---> statement-breakpoint
-INSERT INTO `__new_playlists`(`id`, `profile_id`, `name`, `description`, `created_at`, `updated_at`) SELECT `id`, `profile_id`, `name`, `description`, `created_at`, `updated_at` FROM `playlists`;--> statement-breakpoint
-DROP TABLE `playlists`;--> statement-breakpoint
-ALTER TABLE `__new_playlists` RENAME TO `playlists`;--> statement-breakpoint
-PRAGMA foreign_keys=ON;--> statement-breakpoint
-CREATE INDEX `playlists_profile_created_idx` ON `playlists` (`profile_id`,`created_at`,`id`);--> statement-breakpoint
-CREATE UNIQUE INDEX `playlists_profile_default_unique` ON `playlists` (`profile_id`) WHERE "playlists"."kind" = 'watchlist';
-DROP INDEX IF EXISTS `people_popularity_idx`;
---> statement-breakpoint
-CREATE TABLE `notification_deliveries` (
-	`id` text PRIMARY KEY,
-	`notification_id` text NOT NULL,
-	`channel` text NOT NULL,
-	`target` text NOT NULL,
-	`payload` text,
-	`attempt` integer DEFAULT 0 NOT NULL,
-	`next_attempt_at` integer NOT NULL,
-	`status` text DEFAULT 'pending' NOT NULL,
-	`last_error_code` text,
-	`created_at` integer NOT NULL,
-	`updated_at` integer NOT NULL,
-	CONSTRAINT `fk_notification_deliveries_notification_id_notifications_id_fk` FOREIGN KEY (`notification_id`) REFERENCES `notifications`(`id`) ON DELETE CASCADE
-);
---> statement-breakpoint
-CREATE UNIQUE INDEX `notification_deliveries_channel_unique` ON `notification_deliveries` (`notification_id`,`channel`,`target`);--> statement-breakpoint
-CREATE INDEX `notification_deliveries_status_next_idx` ON `notification_deliveries` (`status`,`next_attempt_at`,`created_at`,`id`);--> statement-breakpoint
-CREATE INDEX `notification_deliveries_channel_target_idx` ON `notification_deliveries` (`channel`,`target`,`status`,`created_at`,`id`);--> statement-breakpoint
-CREATE INDEX `subtitles_created_id_idx` ON `subtitles` (`created_at`,`id`);
+ALTER TABLE `user_ratings` DROP COLUMN `rating_value`;

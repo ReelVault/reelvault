@@ -12,6 +12,7 @@ import { authSession, authUserCreated } from "@/integrations/better-auth/better-
 import { loginObserverPlugin } from "@/integrations/better-auth/login-observer.plugin";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { hashAccountPassword, verifyAccountPassword } from "@/utils/crypto/password-hash.utils";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
 import { getTrustedOriginPatterns, isRequestOriginAllowed } from "@/utils/http/origin-trust.utils";
 import { isRecord } from "@/utils/types/type.utils";
@@ -141,6 +142,10 @@ export const auth = betterAuth({
 	},
 	emailAndPassword: {
 		enabled: serverConfig.auth.emailAndPasswordEnabled,
+		password: {
+			hash: hashAccountPassword,
+			verify: verifyAccountPassword,
+		},
 	},
 	hooks: {
 		before: createAuthMiddleware((ctx) => {

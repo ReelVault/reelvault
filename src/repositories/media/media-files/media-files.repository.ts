@@ -26,7 +26,6 @@ import {
 	findPlaybackSessionData,
 	getCatalogAuditRevision,
 	scanAuditRows,
-	type TechnicalRefreshLeanRow,
 } from "./playback.reader";
 import { findPlaybackContext } from "./playback-context.reader";
 import { findEpisodeFileRowsForPlugins, findFileRowsPageForPlugins } from "./plugin-media.reader";
@@ -74,8 +73,7 @@ import {
 	updatePaths,
 } from "./writes.writer";
 
-export type { PlaybackContext } from "./playback-context.reader";
-export type { LibraryPathCleanupItem, MediaFileAdoptionSource, MediaFileAuditRow, TechnicalRefreshLeanRow };
+export type { LibraryPathCleanupItem, MediaFileAdoptionSource, MediaFileAuditRow };
 
 /**
  * Facade over the media file store. The behavior lives in `media-files/`, grouped

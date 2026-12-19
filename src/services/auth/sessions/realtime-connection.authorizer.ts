@@ -3,7 +3,7 @@ import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { isTwoFactorLoginAllowed } from "@/services/auth/two-factor/two-factor.policy";
 import { normalizeAccountRole } from "@/utils/auth/role.utils";
-import { isSessionWithinPolicy } from "./session-policy.service";
+import { isSessionActiveAt } from "./session-policy.service";
 
 export type RealtimeConnectionVerdict = "ok" | "reauthenticate" | "revoked";
 
@@ -32,7 +32,7 @@ export async function authorizeRealtimeConnection(connection: {
 	}
 	if (connection.sessionId) {
 		const session = await sessionsRepository.findForUser({ userId: connection.userId, sessionId: connection.sessionId });
-		const active = session !== undefined && session.expiresAt.getTime() > now.getTime() && isSessionWithinPolicy(session, user, now);
+		const active = session !== undefined && isSessionActiveAt(session, user, now);
 
 		return active ? "ok" : "reauthenticate";
 	}

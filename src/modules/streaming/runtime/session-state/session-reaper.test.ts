@@ -20,7 +20,7 @@ function registration(store: SessionStore, id: string) {
 	});
 }
 
-function createReaper() {
+function createReaper(releaseExpiredAuthSessions?: (now: number) => Promise<unknown>) {
 	const store = new SessionStore();
 	const reservations = new SessionReservationTracker(store, 5);
 	const implicitSeekInvalidations: string[] = [];
@@ -55,6 +55,7 @@ function createReaper() {
 				implicitSeekInvalidations.push(id);
 			},
 		},
+		...(releaseExpiredAuthSessions ? { releaseExpiredAuthSessions } : {}),
 	});
 
 	return { reaper, store, reservations, implicitSeekInvalidations };
@@ -157,6 +158,23 @@ describe("session reaper", () => {
 		} finally {
 			await reaper.shutdown(async () => "released");
 		}
+	});
+
+	test("each tick sweeps streams whose auth session expired", async () => {
+		const observed: number[] = [];
+		const { reaper, store } = createReaper((now) => {
+			observed.push(now);
+
+			return Promise.resolve(0);
+		});
+		registration(store, "s1");
+		const now = 1_800_000_000_000;
+
+		reaper.runReaperTick(now, { inactivityTimeout: () => 60_000 }, async () => "released");
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(observed).toEqual([now]);
 	});
 });
 

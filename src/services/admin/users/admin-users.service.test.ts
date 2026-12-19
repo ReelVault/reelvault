@@ -335,6 +335,24 @@ describe("admin user mutations", () => {
 	});
 });
 
+describe("admin user password policy", () => {
+	test("refuses a common password before calling the auth adapter", async () => {
+		let changed = false;
+		stubs.push(
+			stubMethod(betterAuthApi, "setUserPassword", () => {
+				changed = true;
+
+				return Promise.resolve();
+			}),
+		);
+
+		await expect(adminUsersService.setPassword("user-1", { newPassword: "password123" }, { headers: new Headers() })).rejects.toMatchObject(
+			{ category: "validation", code: "auth.weak_password" },
+		);
+		expect(changed).toBe(false);
+	});
+});
+
 describe("admin user deletion cleanup", () => {
 	test("deleting a user ends the user's playback and closes its sockets at once", async () => {
 		registerPlayback("delete-account-playback", "blocked-1", "s-deleted");

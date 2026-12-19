@@ -1,5 +1,5 @@
 import { DomainError } from "@/utils/errors/domain.errors";
-import { isRequestOriginAllowed, isWebSocketOriginAllowed } from "@/utils/http/origin-trust.utils";
+import { browserRequestUrl, isRequestOriginAllowed, isWebSocketOriginAllowed } from "@/utils/http/origin-trust.utils";
 
 /**
  * Content types a cross-site HTML form can send without a CORS preflight. A
@@ -126,7 +126,7 @@ export function assertPresentOriginAllowed(request: Request): void {
 export function assertWebSocketRequestOrigin(request: Request): void {
 	const origin = request.headers.get("origin");
 	const crossSite = request.headers.get("sec-fetch-site") === "cross-site";
-	if (crossSite || (origin && !isWebSocketOriginAllowed(request.url, origin))) {
+	if (crossSite || (origin && !isWebSocketOriginAllowed(browserRequestUrl(request), origin))) {
 		throw new DomainError("forbidden", "Request origin is not allowed", { code: "auth.origin_denied" });
 	}
 }

@@ -26,6 +26,8 @@ interface SessionReaperDeps {
 	softwareFallbackSessions: Set<string>;
 	fullProbeRetrySessions?: Set<string> | undefined;
 	implicitSeek: { invalidate(id: string): void };
+	/** Sweeps streams whose sign-in auth session expired; absent in unit tests without a session store. */
+	releaseExpiredAuthSessions?: ((now: number) => Promise<unknown>) | undefined;
 }
 
 /** Best-effort cleanup step: a failure here must not stop the other cleanup steps. */
@@ -49,6 +51,7 @@ export class SessionReaper {
 	private readonly implicitSeek: { invalidate(id: string): void };
 	private readonly softwareFallbackSessions: Set<string>;
 	private readonly fullProbeRetrySessions: Set<string>;
+	private readonly releaseExpiredAuthSessions: (now: number) => Promise<unknown>;
 	private lastTerminationAt = 0;
 
 	constructor(deps: SessionReaperDeps) {
@@ -61,6 +64,7 @@ export class SessionReaper {
 		this.softwareFallbackSessions = deps.softwareFallbackSessions;
 		this.fullProbeRetrySessions = deps.fullProbeRetrySessions ?? new Set<string>();
 		this.implicitSeek = deps.implicitSeek;
+		this.releaseExpiredAuthSessions = deps.releaseExpiredAuthSessions ?? (() => Promise.resolve(0));
 	}
 
 	/**
@@ -131,6 +135,16 @@ export class SessionReaper {
 					})(),
 				);
 			}
+
+			detach(
+				(async () => {
+					try {
+						await this.releaseExpiredAuthSessions(now);
+					} catch (error) {
+						this.logger.error("Auth session expiry sweep failed", error);
+					}
+				})(),
+			);
 
 			// A `creating` session past the deadline with no process is stuck. Do NOT
 			// also require `reservations.isPending(id)`: a start failure releases the

@@ -32,7 +32,6 @@ async function copyAtomically(source: string, destination: string, id: string): 
 			destination,
 			".tmp",
 			async (tempPath) => {
-				// awaits: sequential — the copy is complete before it is promoted over an older backup
 				await copyFile(source, tempPath);
 				// A backup copy is a full database copy: owner-only before it becomes visible under its final name.
 				restrictToOwnerSync(tempPath);
